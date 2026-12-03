@@ -13,6 +13,10 @@ namespace FFXU.Runtime
     {
         private const int Quads = FrameHistory.Capacity + 2;
         private const float FastMs = 6.25f, GoodMs = 10f, PlotMaxMs = 20f;
+        // The card, in the 1280×720 reference units every UI panel here shares.
+        private const float Left = 8, Top = 8, Width = 107, Height = 32, RowHeight = 17, PlotHeight = 12;
+        /// <summary>Where the card ends; BoosterView moves its badges below it.</summary>
+        internal const float BottomRef = Top + Height;
         private static readonly Color32 Fast = new Color32(112, 223, 161, 255);
         private static readonly Color32 Good = new Color32(255, 208, 103, 255);
         private static readonly Color32 Slow = new Color32(255, 113, 108, 255);
@@ -62,22 +66,21 @@ namespace FFXU.Runtime
 #endif
         }
 
+        // Prefixes, like Boot.SelfEndingFlags and GameHost.IsToolRun: --shot-dir= (UiSelfTest) and
+        // --bench-log=/--bench-json= (ClassicFrameTimes, BenchTest) take pictures or time runs too.
+        private static readonly string[] AutomationPrefixes = { "--selftest", "--shot", "--bench", "--ux-shots", "--world-frame-times" };
+
         public static bool IsAutomated(string[] args)
         {
             for (int i = 1; i < args.Length; i++)
             {
                 string arg = args[i];
-                if (arg.Equals("-batchmode", StringComparison.OrdinalIgnoreCase) ||
-                    arg.StartsWith("--selftest", StringComparison.Ordinal) ||
-                    IsOption(arg, "--shot") || IsOption(arg, "--bench") ||
-                    IsOption(arg, "--ux-shots") || IsOption(arg, "--world-frame-times")) return true;
+                if (arg.Equals("-batchmode", StringComparison.OrdinalIgnoreCase)) return true;
+                foreach (string prefix in AutomationPrefixes)
+                    if (arg.StartsWith(prefix, StringComparison.Ordinal)) return true;
             }
             return false;
         }
-
-        private static bool IsOption(string arg, string option) =>
-            arg.StartsWith(option, StringComparison.Ordinal) &&
-            (arg.Length == option.Length || arg[option.Length] == '=');
 
         public static bool InitialVisibility(bool dev, string[] args)
         {
@@ -176,26 +179,28 @@ namespace FFXU.Runtime
             root.pickingMode = PickingMode.Ignore;
             var card = _card = new VisualElement { pickingMode = PickingMode.Ignore };
             card.style.position = Position.Absolute;
-            card.style.left = card.style.top = 8;
-            card.style.width = 107;
-            card.style.height = 32;
+            card.style.left = Left;
+            card.style.top = Top;
+            card.style.width = Width;
+            card.style.height = Height;
             card.style.paddingLeft = card.style.paddingRight = 5;
             card.style.backgroundColor = (Color)new Color32(18, 22, 29, 226);
             card.style.color = (Color)new Color32(241, 245, 250, 255);
             root.Add(card);
 
+            // The theme's default label margins and padding pushed the digits below the row and into
+            // the plot. Without them the text fits, and the fixed, clipped row keeps it above the plot.
             var row = new VisualElement { pickingMode = PickingMode.Ignore };
-            row.style.height = 17;
+            row.style.height = RowHeight;
+            row.style.flexShrink = 0;
+            row.style.overflow = Overflow.Hidden;
             row.style.flexDirection = FlexDirection.Row;
             row.style.alignItems = Align.FlexEnd;
-            _readout = new Label { pickingMode = PickingMode.Ignore };
-            _readout.style.fontSize = 14;
+            _readout = HeaderLabel(row, string.Empty, 14);
             _readout.style.unityFontStyleAndWeight = FontStyle.Bold;
-            var unit = new Label("FPS") { pickingMode = PickingMode.Ignore };
-            unit.style.fontSize = 8;
+            var unit = HeaderLabel(row, "FPS", 8);
+            unit.style.marginLeft = 3;
             unit.style.color = (Color)new Color32(177, 187, 199, 255);
-            row.Add(_readout);
-            row.Add(unit);
             card.Add(row);
 
             _vertices = new Vertex[Quads * 4];
@@ -211,9 +216,19 @@ namespace FFXU.Runtime
                 _indices[i + 5] = v;
             }
             _plot = new VisualElement { pickingMode = PickingMode.Ignore };
-            _plot.style.height = 12;
+            _plot.style.height = PlotHeight;
             _plot.generateVisualContent += Draw;
             card.Add(_plot);
+        }
+
+        private static Label HeaderLabel(VisualElement row, string text, float size)
+        {
+            var label = new Label(text) { pickingMode = PickingMode.Ignore };
+            label.style.fontSize = size;
+            label.style.marginTop = label.style.marginRight = label.style.marginBottom = label.style.marginLeft = 0;
+            label.style.paddingTop = label.style.paddingRight = label.style.paddingBottom = label.style.paddingLeft = 0;
+            row.Add(label);
+            return label;
         }
 
         private void Draw(MeshGenerationContext context)

@@ -63,15 +63,15 @@ pub fn check_game(
     let mut report = |stage, done, total| progress(Progress { stage, done, total });
     report(Stage::Archive, 0, 0);
     let path = game.join("data/FFX_Data.vbf");
-    let archive = if !path.is_file() {
+    let archive = if path.is_file() {
+        ffx_vbf::Archive::open(path)
+            .map(|archive| archive.entries().len())
+            .map_err(|e| format!("Could not open data/FFX_Data.vbf. In Steam, choose Verify integrity of game files. ({e})"))
+    } else {
         Err(
             "data/FFX_Data.vbf is missing. Choose the folder Steam opens with Browse local files."
                 .into(),
         )
-    } else {
-        ffx_vbf::Archive::open(path)
-            .map(|archive| archive.entries().len())
-            .map_err(|e| format!("Could not open data/FFX_Data.vbf. In Steam, choose Verify integrity of game files. ({e})"))
     };
     report(Stage::Hash, 0, 0);
     let path = game.join("FFX.exe");
@@ -90,8 +90,13 @@ pub fn check_game(
     // Optional loose overrides are probed by the core but fall back to the archive.
     let startup_error = ["msvcr110.dll"].into_iter().find_map(|name| {
         let path = game.join(name);
-        File::open(&path).and_then(|file| file.metadata()).ok().filter(|meta| meta.is_file() && meta.len() > 0).is_none().then(|| {
-            format!("{name} is missing or unreadable. In Steam, choose Verify integrity of game files.")
+        let readable = File::open(&path)
+            .and_then(|file| file.metadata())
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0);
+        (!readable).then(|| {
+            format!(
+                "{name} is missing or unreadable. In Steam, choose Verify integrity of game files."
+            )
         })
     });
     GameCheck {
@@ -177,7 +182,7 @@ pub fn cache_space(cache: &Path) -> io::Result<CacheSpace> {
                     "cache path is not a directory",
                 ));
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
     }
@@ -220,7 +225,7 @@ pub fn import_all(
             ["chr", _, name, ..]
                 if character_model_path(name).as_deref() == Some(file.as_str()) =>
             {
-                jobs.push((2, (*name).to_string()))
+                jobs.push((2, (*name).to_string()));
             }
             _ => {}
         }

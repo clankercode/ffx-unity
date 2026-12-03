@@ -241,7 +241,9 @@ namespace FFXU.Runtime.Setup
             _loading = false;
             Screen("Find your game.", "In Steam, open Properties → Installed Files → Browse. You can paste that folder below.", reason);
             Debug.Log("FFXU setup: picker " + reason);
-            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            // Automated runs browse only their own data folder, never the machine owner's home.
+            string home = SetupDiscovery.AutomatedRun(Environment.GetCommandLineArgs()) ? _data
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var entry = new TextField("Game folder") { value = path ?? home };
             entry.AddToClassList("setup-path"); _body.Add(entry);
             var use = Button("Use this folder", () => Validate(entry.value), true);

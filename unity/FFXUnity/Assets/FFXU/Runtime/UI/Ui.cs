@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Saves;
+using UnityEngine.InputSystem;
 using UnityEngine;
 using UnityEngine.UIElements;
 using UnityEngine.TextCore.Text;
@@ -18,6 +20,8 @@ namespace FFXU.Runtime.UI
         internal FlashScreens Flash { get; private set; }
         internal PauseView Pause { get; private set; }
         internal FieldMenuView Field => _field;
+        internal AnywhereLoadView OwnedSaves => _saves;
+        internal int OwnedSaveKind => _saveScreen;
         internal int DamageNumbers => _hud.VisibleNumbers;
         private PanelSettings _settings;
         private FontAsset _textFont;
@@ -25,7 +29,16 @@ namespace FFXU.Runtime.UI
         private readonly List<FontAsset> _fontFallbacks = new();
         private BattleHudView _hud;
         private FieldMenuView _field;
-        private SaveLoadView _saves;
+        private SaveLoadView _legacySaves;
+        private AnywhereLoadView _saves;
+        private SaveController _saveController;
+        internal SaveThumbnail SaveCapture { get; } = new();
+        private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
+        private string _thumbnailLevel;
+        private bool _ownSaves, _closingSave, _saveThumbnailTracking;
+        private int _saveScreen;
+        private double _closeDeadline;
+        private readonly Dictionary<int, string> _savePlaces = new();
         private OpeningView _opening;
         private BoosterView _boosters;
         private long _decoded = -1;
@@ -65,6 +78,13 @@ namespace FFXU.Runtime.UI
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = new Vector2Int(1280, 720);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
+            if (GameSettings.Flag("selftest-save-input") && float.TryParse(GameSettings.Arg("selftest-save-scale"),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale)
+                && scale is >= 0.75f and <= 1.5f)
+            {
+                _settings.scaleMode = PanelScaleMode.ConstantPixelSize;
+                _settings.scale = scale;
+            }
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             _settings.sortingOrder = 10;
             var doc = gameObject.AddComponent<UIDocument>();
@@ -80,11 +100,28 @@ namespace FFXU.Runtime.UI
             _hud = new BattleHudView(root);
             _field = new FieldMenuView(root, this);
             Battle = new BattleMenuView(root, this);
-            _saves = new SaveLoadView(root, this);
+            _legacySaves = new SaveLoadView(root, this);
             Messages = new MessageView(root, this);
             _boosters = new BoosterView(root);
             _opening = new OpeningView(root);
             Pause = new PauseView(root, this);
+            root.Add(_saves = new AnywhereLoadView());
+            _saveController = new SaveController(Paths.Data);
+            _saveController.Notice += message =>
+            {
+                _saves.Operation(false, message);
+                if (GameSettings.Flag("selftest-saves") || GameSettings.Arg("selftest-saves") != null)
+                    Debug.Log($"ffx selftest: save operation: {message}");
+            };
+            _saveController.LoadQueued += CloseOwnedSave;
+            _saveController.NumberedSaved += CloseOwnedSave;
+            _saves.Closed += CloseOwnedSave;
+            _saves.Load += entry => { _saves.Operation(true, "Loading save…"); _saveController.Load(entry); };
+            _saves.Save += entry => {
+                if (GameHost.Instance?.Game is not { } game) return;
+                _saves.Operation(true, "Saving game…");
+                _saveController.SaveNumbered(game, entry, _sphereThumbnail);
+            };
         }
 
         private void InstallFonts(VisualElement root)
@@ -123,11 +160,17 @@ namespace FFXU.Runtime.UI
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
             try
             {
-                if (!_startup) { _startup = true; OptionsPanel.ApplyStartup(game); }
+                if (!_startup)
+                {
+                    _startup = true;
+                    OptionsPanel.ApplyStartup(game);
+                    // Keep explicit legacy Flash screenshot diagnostics operable.
+                    _ownSaves = !GameSettings.Flag("selftest-legacy-save-screen") && game.OwnSaveScreen();
+                }
                 double now = Time.realtimeSinceStartupAsDouble;
                 Flash.Poll(game, now);
                 _opening.Tick(host, game, Flash, now);
-                if (host.View.Current is not { } s) return;
+                if (host.StartupPackPending || host.View.Current is not { } s) return;
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
                 if (_decoded != host.View.Decoded)
@@ -141,11 +184,25 @@ namespace FFXU.Runtime.UI
                 OptionsPanel.ApplyGlow();
                 _hud.Place();
                 Battle.Place();
-                _saves.Render(s, Flash);
+                _legacySaves.Render(s, Flash);
+                // A sphere's prompt/fade removes field control before the native save
+                // screen reservation. Freeze the last playable frame at that first edge.
+                bool field = s.World.PlayerControl && !s.World.Paused && !s.World.Battle &&
+                    !s.World.MapLoading && s.Menus.MainMask == 0 && !s.Menus.EscMenu && !Pause.Blocking && game.SaveScreen == 0;
+                if (_thumbnailLevel != s.World.Level || field) _lastFieldThumbnail = null;
+                if (!field && _saveThumbnailTracking && _thumbnailLevel == s.World.Level)
+                    _lastFieldThumbnail = SaveCapture.Freeze();
+                _thumbnailLevel = s.World.Level;
+                _saveThumbnailTracking = field;
+                SaveCapture.Track(field);
+                bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
+                bool wasPause = Pause.Blocking;
                 _boosters.Render(s, Flash, now);
-                Pause.Tick(host, game, s, _text, Flash, now);
+                if (!saveBlocking) Pause.Tick(host, game, s, _text, Flash, now);
+                if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
+                if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
-                    _menus[i].Pump(host, now, Pause.Blocking);
+                    if (!saveBlocking) _menus[i].Pump(host, now, Pause.Blocking);
             }
             catch (Exception e)
             {
@@ -155,10 +212,69 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        private bool TickOwnedSave(GameHost host, FfxGame game, double now)
+        {
+            _saveController.Tick(game);
+            int kind = game.SaveScreen;
+            if (kind != 0 && _saveScreen == 0)
+            {
+                _sphereThumbnail = kind == 2 && game.AnywhereActive ? _lastFieldThumbnail : null;
+                _saveScreen = kind;
+                host.Capture(_saves, true);
+                _savePlaces.Clear();
+                _saves.Open(_saveController.Library, !game.AnywhereActive, kind == 2,
+                    place => _savePlaces.TryGetValue(place, out var name) ? name :
+                        _savePlaces[place] = MessageView.Clean(game.PlaceName(place, _text.Language)),
+                    member =>
+                    {
+                        string language = MessageView.LanguageCode(member.Language);
+                        LoadCjkFonts(language);
+                        return MessageView.Clean(game.DecodeText(member.Name, language));
+                    }, _text.Language == "jp");
+                return true;
+            }
+            if (_saveScreen == 0) return false;
+            if (kind == 0)
+            {
+                // Consume the dismiss action until released, not just for one frame.
+                if (Keyboard.current?.escapeKey.isPressed == true || Keyboard.current?.xKey.isPressed == true ||
+                    Gamepad.current?.buttonEast.isPressed == true) return true;
+                _saves.Hide();
+                _sphereThumbnail = null;
+                host.Capture(_saves, false);
+                _saveScreen = 0;
+                _closingSave = false;
+                return true;
+            }
+            if (!_closingSave && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
+                Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true))
+                _saves.GoBack();
+            if (_closingSave && now >= _closeDeadline)
+            {
+                _closingSave = false;
+                _saves.Operation(false, "The game did not close the save screen. Try Back again.");
+            }
+            return true;
+        }
+
+        private void CloseOwnedSave()
+        {
+            if (_closingSave || GameHost.Instance?.Game is not { } game || game.SaveScreen == 0) return;
+            if (!game.CloseSaveScreen()) { _saves.Operation(false, game.LastError); return; }
+            _closingSave = true;
+            _closeDeadline = Time.realtimeSinceStartupAsDouble + 5;
+            _saves.Operation(true, "Closing…");
+        }
+
+        // B7 calls this from Save here; eligibility and toast remain with the menu integration.
+        internal void SaveHere(FfxGame game) => _saveController.Save(game, _pauseThumbnail);
+
         private void OnDestroy()
         {
+            SaveCapture.Dispose();
             if (Instance == this) Instance = null;
             GameHost.Instance?.Capture(Pause, false);
+            GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
             foreach (var font in _fontFallbacks) Destroy(font);
             if (_textFont != null) Destroy(_textFont);
@@ -205,8 +321,9 @@ namespace FFXU.Runtime.UI
     {
         internal FfxGame Game { get; private set; }
         internal string Language { get; private set; }
-        private readonly Dictionary<string, string> _raw = new();
-        private readonly Dictionary<int, string> _kernel = new(), _loc = new(), _grid = new();
+        private readonly Dictionary<string, string> _raw = new(), _decoded = new();
+        private readonly Dictionary<(int, bool), string> _loc = new();
+        private readonly Dictionary<int, string> _kernel = new(), _grid = new();
         private readonly Dictionary<long, string> _gear = new();
 
         internal void Bind(FfxGame game, byte language)
@@ -214,16 +331,20 @@ namespace FFXU.Runtime.UI
             var code = MessageView.LanguageCode(language);
             if (ReferenceEquals(Game, game) && Language == code) return;
             Game = game; Language = code;
-            _raw.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
+            _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
         }
 
-        internal string Raw(byte[] bytes)
+        internal string Raw(byte[] bytes) => Cached(bytes, _raw, true);
+        internal string Decoded(byte[] bytes) => Cached(bytes, _decoded, false);
+
+        private string Cached(byte[] bytes, Dictionary<string, string> cache, bool plain)
         {
             if (bytes.Length == 0) return "";
             string key = Convert.ToBase64String(bytes);
-            if (_raw.TryGetValue(key, out var value)) return value;
-            if (_raw.Count >= 512) _raw.Clear();
-            return _raw[key] = MessageView.Clean(Game.DecodeText(bytes, Language));
+            if (cache.TryGetValue(key, out var value)) return value;
+            if (cache.Count >= 512) cache.Clear();
+            value = Game.DecodeText(bytes, Language);
+            return cache[key] = plain ? MessageView.Clean(value) : value;
         }
 
         internal string Kernel(int id)
@@ -232,9 +353,29 @@ namespace FFXU.Runtime.UI
             return value.Length == 0 ? $"0x{id:x4}" : value;
         }
 
-        internal string Loc(int id, string fallback)
+        internal string Message(Snapshot snapshot, Message message)
         {
-            if (!_loc.TryGetValue(id, out var value)) _loc[id] = value = MessageView.Clean(Game.LocTextUtf8(id, Language).Replace("@el@", "\n"));
+            var result = Game.MessageText(snapshot.Update, message.Window, Language);
+            return result.Length > 0 ? result : Decoded(message.Text);
+        }
+
+        internal string BattleHelp(Snapshot snapshot) =>
+            MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue, Language));
+
+        // All current non-Tk kit calls belong to the old Flash Esc pages. Keep
+        // their encoding explicit and do not interpret literal UTF-8 as TO markup.
+        internal string Loc(int id, string fallback) => Loc(id, fallback, true);
+        internal string TkLoc(int id, string fallback) => Loc(id, fallback, false);
+
+        private string Loc(int id, string fallback, bool flash)
+        {
+            if (id < 0) return fallback;
+            var key = (id, flash);
+            if (!_loc.TryGetValue(key, out var value))
+            {
+                value = Game.LocalizedText((uint)id, Language, flash);
+                _loc[key] = value = flash ? value.Replace("@el@", "\n").Trim() : MessageView.Clean(value);
+            }
             return value.Length == 0 ? fallback : value;
         }
 

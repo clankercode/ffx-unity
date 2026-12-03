@@ -28,6 +28,7 @@ namespace FFXU.Runtime
         private readonly MapPrefetch _prefetch = new();
         private readonly Dictionary<(uint, int), List<ClassicLibrary.Part>> _objectNodes = new();
         private readonly Dictionary<uint, SceneObject> _previousObjects = new();
+        private static readonly int MorphId = Shader.PropertyToID("_Morph"), UvOffsetId = Shader.PropertyToID("_UvOffset");
         private readonly MaterialPropertyBlock _morphBlock = new();
         private readonly Dictionary<Renderer, (int Kind, Vector2 Last)> _morphs = new();
         private readonly Dictionary<ushort, ActorNode> _actors = new();
@@ -256,8 +257,8 @@ namespace FFXU.Runtime
                                 else
                                 {
                                     r.GetPropertyBlock(_morphBlock);
-                                    if (morph.Kind == 2) _morphBlock.SetFloat("_Morph", v.x);
-                                    else _morphBlock.SetVector("_UvOffset", new Vector4(v.x, v.y, 0, 0));
+                                    if (morph.Kind == 2) _morphBlock.SetFloat(MorphId, v.x);
+                                    else _morphBlock.SetVector(UvOffsetId, new Vector4(v.x, v.y, 0, 0));
                                     r.SetPropertyBlock(_morphBlock);
                                 }
                             }

@@ -29,9 +29,10 @@ on demand (the cache grows with play) or 9.7 GiB for the measured full import
 with previews. Less than the startup estimate is an error; less than the full
 estimate produces a warning.
 
-On the available Steam archive, `--list` identifies 296 3D maps, 146 2D map
-layers, and 872 each of characters and motion previews (2,186 jobs; listing
-needs no cache and writes no files).
+`--list` counts what `--all` would import, with the same `--include-motions`
+choice; it needs no cache and writes no files. On the available Steam archive
+it finds 296 3D maps, 146 2D map layers and 872 characters (1,314 jobs), and
+872 motion previews more with `--include-motions` (2,186 jobs).
 
 Full import, measured (2026-12-03, release build, equivalent to `--all --include-motions --jobs 4`, 32-thread
 Linux machine, cold cache): **270 s, 9.7 GiB** (10,136,432 KiB), peak memory
