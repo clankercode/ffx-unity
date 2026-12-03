@@ -115,14 +115,15 @@ namespace FFXU.Runtime.Setup
             var seen = new HashSet<string>(StringComparer.Ordinal);
             void Add(string label, string path) { if (seen.Add(path)) places.Add((label, path)); }
             if (!string.IsNullOrEmpty(home)) Add("Home", home!);
+            // Best effort: a drive the runtime cannot describe is left out; it never breaks the picker.
             DriveInfo[] drives;
             try { drives = DriveInfo.GetDrives(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { drives = Array.Empty<DriveInfo>(); }
-            var mounts = new List<(string Name, string Format, DriveType Type)>();
+            catch (Exception) { drives = Array.Empty<DriveInfo>(); }
+            var mounts = new List<(string? Name, string? Format, DriveType Type)>();
             foreach (var drive in drives)
             {
-                try { mounts.Add((drive.Name, drive.IsReady ? drive.DriveFormat : "", drive.DriveType)); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                try { mounts.Add((drive.Name, drive.IsReady ? drive.DriveFormat : null, drive.DriveType)); }
+                catch (Exception) { }
             }
             foreach (var mount in UsefulMounts(mounts, System.IO.Path.DirectorySeparatorChar == '\\'))
                 Add(mount, mount);
@@ -137,15 +138,17 @@ namespace FFXU.Runtime.Setup
         private static readonly string[] SystemRoots = { "/proc", "/sys", "/dev", "/run", "/boot", "/snap", "/var", "/usr", "/etc", "/tmp", "/opt", "/srv", "/lib", "/bin", "/sbin" };
 
         /// <summary>The mounts worth offering, in order (testable without real drives).</summary>
-        public static IReadOnlyList<string> UsefulMounts(IEnumerable<(string Name, string Format, DriveType Type)> mounts, bool windows)
+        /// <remarks>A mount's name or format may be null (Mono reports no format for some mounts, such as an autofs
+        /// mount point not mounted yet): an unnamed mount is skipped, an unknown format is treated as a real one.</remarks>
+        public static IReadOnlyList<string> UsefulMounts(IEnumerable<(string? Name, string? Format, DriveType Type)> mounts, bool windows)
         {
             var result = new List<string>();
             foreach (var (name, format, type) in mounts)
             {
-                if (type is DriveType.CDRom or DriveType.Ram) continue;
-                if (windows) { result.Add(name); continue; }
-                var path = name.Length > 1 ? name.TrimEnd('/') : name;
-                if (Array.IndexOf(VirtualFormats, format.ToLowerInvariant()) >= 0) continue;
+                if (string.IsNullOrEmpty(name) || type is DriveType.CDRom or DriveType.Ram) continue;
+                if (windows) { result.Add(name!); continue; }
+                var path = name!.Length > 1 ? name.TrimEnd('/') : name;
+                if (!string.IsNullOrEmpty(format) && Array.IndexOf(VirtualFormats, format!.ToLowerInvariant()) >= 0) continue;
                 bool media = path.StartsWith("/mnt/", StringComparison.Ordinal) || path.StartsWith("/media/", StringComparison.Ordinal)
                     || path.StartsWith("/run/media/", StringComparison.Ordinal);
                 bool topLevel = path.LastIndexOf('/') == 0 && path.Length > 1
