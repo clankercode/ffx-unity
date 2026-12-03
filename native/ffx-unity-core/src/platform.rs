@@ -167,6 +167,9 @@ pub fn audio_target() -> usize {
 }
 /// Frames the queue keeps at most (half a second); older ones are dropped.
 pub const AUDIO_MAX_QUEUE: usize = 24_000;
+/// How long a flush keeps dropping pushes: a few feeder periods (4 ms), so
+/// a block mixed before the flush is not queued after it.
+pub const FLUSH_HOLD: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// The samples between the game's mixer and Unity's player.
 #[derive(Debug, Default)]
@@ -187,9 +190,16 @@ struct AudioRing {
     span: f64,
     /// When the queue last changed (push or fill).
     since: Option<Instant>,
+    /// Silent until then: pushes are dropped and fills hand out silence
+    /// (a skipped movie's sound, until the game has zeroed its channel).
+    hold_until: Option<Instant>,
 }
 
 impl AudioRing {
+    fn held(&self, now: Instant) -> bool {
+        self.hold_until.is_some_and(|t| now < t)
+    }
+
     fn active(&self, now: Instant) -> bool {
         self.last_pull.is_some_and(|t| {
             now.saturating_duration_since(t) < std::time::Duration::from_millis(250)
@@ -252,6 +262,8 @@ pub struct AudioQueue {
     dropped: AtomicU64,
     /// Frames handed to the player.
     pulled: AtomicU64,
+    /// The RMS (f32 bits) of the last fill: what the device got.
+    output_level: std::sync::atomic::AtomicU32,
 }
 
 /// The output's counters (diagnostics).
@@ -288,6 +300,41 @@ impl AudioQueue {
         lock(&self.ring).clear();
     }
 
+    /// Drops what is queued and not yet pulled and holds the output silent
+    /// for `hold` (pushes dropped, fills silent; the feeder follows the wall
+    /// clock meanwhile): a skipped movie's sound, from the press until the
+    /// game has zeroed its channel ([`AudioQueue::flush`]). Returns the
+    /// frames dropped.
+    pub fn hold(&self, hold: std::time::Duration) -> usize {
+        let now = Instant::now();
+        let mut r = lock(&self.ring);
+        let n = r.samples.len() / 2;
+        r.clear();
+        r.hold_until = Some(now + hold);
+        n
+    }
+
+    /// Drops what is queued and not yet pulled and ends a [`hold`] after
+    /// [`FLUSH_HOLD`] (a block the feeder mixed before the flush is not
+    /// queued after it): the player hears silence until the prefill is
+    /// queued again. Returns the frames dropped.
+    ///
+    /// [`hold`]: AudioQueue::hold
+    pub fn flush(&self) -> usize {
+        let now = Instant::now();
+        let mut r = lock(&self.ring);
+        let n = r.samples.len() / 2;
+        r.clear();
+        r.hold_until = Some(now + FLUSH_HOLD);
+        n
+    }
+
+    /// The RMS (0..1) of the last fill: what the device got last.
+    #[must_use]
+    pub fn output_level(&self) -> f32 {
+        f32::from_bits(self.output_level.load(Ordering::Relaxed))
+    }
+
     /// Silence fast-run output and discard its audio rather than playing it on resume.
     pub(crate) fn set_muted(&self, muted: bool) {
         let mut ring = lock(&self.ring);
@@ -315,9 +362,10 @@ impl AudioQueue {
     }
 
     fn running_at(&self, now: Instant) -> bool {
-        self.started.load(Ordering::Acquire)
-            && !self.muted.load(Ordering::Acquire)
-            && lock(&self.ring).active(now)
+        self.started.load(Ordering::Acquire) && !self.muted.load(Ordering::Acquire) && {
+            let r = lock(&self.ring);
+            r.active(now) && !r.held(now)
+        }
     }
 
     /// Frames queued and not pulled yet.
@@ -342,6 +390,7 @@ impl AudioQueue {
     fn push_at(&self, block: &[f32], now: Instant) {
         let mut r = lock(&self.ring);
         if !r.active(now)
+            || r.held(now)
             || !self.started.load(Ordering::Acquire)
             || self.muted.load(Ordering::Acquire)
         {
@@ -384,8 +433,10 @@ impl AudioQueue {
             r.since = None;
         }
         r.last_pull = Some(now);
-        if !self.started.load(Ordering::Acquire) || self.muted.load(Ordering::Acquire) {
+        if !self.started.load(Ordering::Acquire) || self.muted.load(Ordering::Acquire) || r.held(now)
+        {
             out.fill(0.0);
+            self.output_level.store(0, Ordering::Relaxed);
             return 0;
         }
         r.tick(now);
@@ -404,6 +455,14 @@ impl AudioQueue {
         drop(r);
         out[2 * n..].fill(0.0);
         self.pulled.fetch_add(n as u64, Ordering::Relaxed);
+        let sum: f32 = out[..2 * n].iter().map(|x| x * x).sum();
+        #[allow(clippy::cast_precision_loss)] // a level
+        let rms = if out.is_empty() {
+            0.0
+        } else {
+            (sum / out.len() as f32).sqrt()
+        };
+        self.output_level.store(rms.to_bits(), Ordering::Relaxed);
         n
     }
 
@@ -1320,6 +1379,54 @@ mod tests {
         q.start();
         q.attach(true);
         q
+    }
+
+    #[test]
+    fn a_flush_drops_the_queue_and_waits_for_the_prefill_again() {
+        let q = running_queue();
+        for _ in 0..4 {
+            q.push(&block(0.5));
+        }
+        let mut out = [0.0f32; 64];
+        assert_eq!(q.fill(&mut out), 32, "playing after the prefill");
+        assert_eq!(q.flush(), 6400 - 32);
+        assert_eq!(q.queued(), 0);
+        q.push(&block(0.75));
+        assert_eq!(q.queued(), 0, "a block pushed just after the flush is dropped");
+        std::thread::sleep(FLUSH_HOLD + std::time::Duration::from_millis(5));
+        q.push(&block(0.25));
+        assert_eq!(q.fill(&mut out), 0, "silence until the prefill is queued again");
+        assert_eq!(out, [0.0; 64]);
+        assert!(q.running(), "still started and attached");
+        for _ in 0..3 {
+            q.push(&block(0.25));
+        }
+        assert_eq!(q.fill(&mut out), 32);
+        assert_eq!(out[0], 0.25, "the new sound, not the flushed one");
+        assert!((q.output_level() - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_hold_silences_the_output_until_its_flush() {
+        let q = running_queue();
+        for _ in 0..4 {
+            q.push(&block(0.5));
+        }
+        assert_eq!(q.hold(std::time::Duration::from_secs(5)), 6400);
+        assert!(!q.running(), "the feeder follows the wall clock while held");
+        q.push(&block(0.5));
+        assert_eq!(q.queued(), 0, "pushes are dropped while held");
+        let mut out = [1.0f32; 64];
+        assert_eq!(q.fill(&mut out), 0);
+        assert_eq!(out, [0.0; 64]);
+        assert!(q.output_level().abs() < f32::EPSILON);
+        q.flush();
+        std::thread::sleep(FLUSH_HOLD + std::time::Duration::from_millis(5));
+        assert!(q.running(), "the flush ends the hold");
+        for _ in 0..3 {
+            q.push(&block(0.25));
+        }
+        assert_eq!(q.fill(&mut out), 32);
     }
 
     #[test]

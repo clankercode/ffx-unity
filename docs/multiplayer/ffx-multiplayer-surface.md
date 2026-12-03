@@ -60,3 +60,77 @@ yet.
   - a 30 s grace.
 
   It comes in the netlab spec, which the chief sends when it lands.
+
+## 2026-12-04: protocol 2 spec final (designed, not merged)
+
+ffx-multiplayer reports the network lab and protocol 2 (resume after a drop) spec is final: ff33's
+`notes/mp-netlab/spec.md`. Lanes are starting; nothing is merged yet. A future FFXU client implements its §3
+(the wire table in §3.2, the counted frames in §3.3) and §4.1-4.3 (client link, session, one paused clock).
+
+- **Negotiation.** `Hello.proto = 2`. An older relay answers `Error {bad_proto}`: reconnect at once with
+  `proto = 1` and remember that for the server address until restart. Rooms never mix versions: a JoinRoom from the
+  other version gets `not_allowed`.
+- **New messages.**
+  - Client: Resume `0x0E` (proto, player id, 16-byte token, rx), Ack `0x0F`, Bye `0x10`, ReportLink `0x11`.
+  - Server: Welcome v2 adds the token and `grace_ms`; Resumed `0x8F`, ResumeDone `0x90`, ResumeFailed `0x91` (reasons
+    1 unknown, 2 expired, 3 backlog_lost, 4 bad_count, 5 kicked), Ack `0x92`, MemberLink `0x93`, LinkTable `0x94`.
+  - All little-endian and packed. After ResumeFailed the connection stays open: send a fresh Hello.
+- **Counted frames.** Only the room stream is counted, per peer, from 1, spanning rooms, with no index on the wire.
+  The exact counted/uncounted table is §3.3. The server counts a frame even when it refuses it.
+- **Timers.** A 30 s grace window. A 5 s dead-link timer for native clients (WebSocket clients keep at least 10 s).
+- **MemberLeft** gains reason 5, `link_lost`: show it as "lost connection".
+- **An "away" link state (§3.13).** ReportLink gains a flags byte, and MemberLink gains state 3, `away`. The
+  browser sets it for hidden tabs. A desktop client never sends it but must decode it, e.g. to show a member as
+  away.
+- **Token.** Issued once in Welcome, never rotated, held in memory only, compared in constant time. The player id is
+  guessable and is never the credential.
+- **Golden encodings** will be in the relay repo's `docs/proto2-vectors.json` once its lane P0 lands. A client's
+  codec tests check against that file. v1 stays byte-identical.
+
+Nothing changes in FFXU now: no multiplayer lane is planned yet. When one starts, it reads the spec at its
+then-current version and the vectors file.
+
+## 2026-12-04: battle sync rounds 1-5 merged
+
+ffx-multiplayer merged battle sync rounds 1-5 into the mod's main branch (`a455838`). The wire is unchanged. A
+compatible client must match this behaviour (the mod's design.md, sections 3.6-3.10, on main):
+
+- **The load barrier.** The host's load barrier releases every player who has left, whether or not they held a seat.
+- **Seats move only on a real departure:** a MemberLeft, or a Dropped scoped to the battle. A HostChanged on its
+  own moves nothing.
+- **A guest waits 10 s** for the ordered Seat of each departed seat holder.
+
+**Next, in design:** host transfer becomes a handshake. The host offers, the candidate confirms its state, then the
+host commits or cancels. The chief sends the spec when it's written.
+
+## 2026-12-04: chat spec final (designed, not merged)
+
+ffx-multiplayer reports the chat spec is final: ff33's `notes/mp-chat/design.md`. Its sections 1-3 cover the wire,
+section 2 the text policy and section 9 speech bubbles. Lanes are queued; nothing is merged yet. What a compatible
+client implements:
+
+- **Protocol 2 handshake, amendment A1** (also in the netlab spec, section 3.2).
+  - Hello v2 is the v1 fields plus `features u32` (bit 0: CHAT).
+  - Welcome v2 is the v1 fields plus `token[16]`, `grace_ms u32`, `features u32` and `handle str` (a unique name
+    the server assigns).
+  - Protocol-1 clients keep working, without chat.
+- **New frames**, sent only to connections that negotiated CHAT.
+  - Client to server: Say `0x12`, ChatSub `0x13`, Who `0x14`, Block `0x15`, Admin `0x16` (optional).
+  - Server to client: Said `0x95`, ChatRefused `0x96`, WhoList `0x97`, ContactState `0x98`, ChatHistoryDone
+    `0x99`, AdminDone `0x9A`.
+- **Scopes:** Party (the co-op room), Region (a u8 id from the live place index), World and DM.
+- **Bubbles.** A party member's bubble anchors at their live pose plus head height. A Region line may carry a
+  spot (a room u16 plus x, y, z); the relay forwards it only to players in the same FFX room.
+- **Text:** at most 200 characters and 800 bytes, normalised by the server. Bit 6 of a pose's `state` means
+  "typing".
+- **Golden encodings:** `docs/chat-vectors.json` on the relay's `chat` branch. The chief sends its commit when the
+  contract lands.
+
+**What this means for FFXU:**
+- **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
+  map's title. That's the save record's `+0x0e`, or `+0xd4` when `+0xd6` is set. The mod debounces it over 3 s and
+  freezes it during battle, so a beach/pier flip within one room settles before a ChatSub goes out. A client
+  should do the same.
+- **Bubbles:** they reuse FFXU's world-anchored UI.
+
+Nothing changes now. No multiplayer lane is planned yet.

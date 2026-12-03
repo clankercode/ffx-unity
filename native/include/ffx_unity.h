@@ -25,6 +25,7 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_media.h"
 #include "ffx_unity_flash.h"
 #include "ffx_unity_fx.h"
+#include "ffx_unity_battle.h"
 #include "ffx_unity_map.h"
 
 /* Pre-game setup: safe on a worker. Optional callback runs synchronously on the
