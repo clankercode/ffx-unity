@@ -21,6 +21,22 @@ namespace FFXU.Interop
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_take_save_load(IntPtr game, [Out] byte[] text, uint cap);
 
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_set_owned_save_screen(IntPtr game, int on);
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_save_screen(IntPtr game);
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_close_save_screen(IntPtr game);
+
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_save_picture(uint place, float x, float y, float z, int japanese, out NativeMethods.Buffer bytes);
+
+        public static byte[] SavePicture(int place, float[] position, bool japanese) =>
+            Bytes(ffxu_save_picture((uint)place, position[0], position[1], position[2], japanese ? 1 : 0, out var bytes), bytes);
+
+        public bool OwnSaveScreen() => ffxu_set_owned_save_screen(_game, 1) == 1;
+        public int SaveScreen => ffxu_save_screen(_game);
+        public bool CloseSaveScreen() => ffxu_close_save_screen(_game) == 1;
         public int SaveAvailability => ffxu_save_availability(_game);
         public bool AnywhereActive => ffxu_save_book(_game) == 1;
         public bool RequestSavePack() => ffxu_request_save_pack(_game) == 1;

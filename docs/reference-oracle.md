@@ -51,6 +51,11 @@ All output goes to `.scratch/refs/gd-ffx/`, ignored by git. Keep both the images
 
 ### Unity classic checkpoint
 
+Run `tools/sweep.sh all` (or pass one or more save numbers) to force Classic with
+`--look=classic`, which overrides both the look and effects for the process. A
+capture without confirmation of the active Classic look and effects fails the
+self-check. The sweep reports its count within 12/255 in `.scratch/sweep/`.
+
 Build the Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`),
 export `FFX_GAME_DIR` with `tools/find-game.sh`, and use a private display and
 runtime directory. Keep the cache, saves, logs and pictures under `.scratch/`.

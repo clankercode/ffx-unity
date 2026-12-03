@@ -23,9 +23,10 @@ namespace FFXU.Runtime.Saves
             root.style.backgroundColor = (Color)new Color32(23, 42, 50, 255);
             root.style.alignItems = Align.Center;
             root.style.justifyContent = Justify.Center;
-            var panel = new AnywhereLoadView { style = { width = Length.Percent(86), maxWidth = 660, maxHeight = Length.Percent(92),
-                paddingLeft = 20, paddingRight = 20, paddingTop = 20, paddingBottom = 20,
-                backgroundColor = (Color)new Color32(239, 244, 245, 255), color = (Color)new Color32(23, 42, 50, 255) } };
+            root.AddToClassList("ui-game");
+            var theme = Resources.Load<StyleSheet>("ffxu");
+            if (theme != null) root.styleSheets.Add(theme);
+            var panel = new AnywhereLoadView();
             root.Add(panel);
             panel.Present(new[]
             {
