@@ -43,3 +43,8 @@ caches. Check `Decoded` for changes, and respect `Cut` when interpolating.
 `Camera()`, `FieldTransform()`, and `FieldPoint()` already return Unity
 space; for raw render-space geometry use `FFXU.Gd.Space`. glTFast imports
 already mirrored and must not be converted again.
+
+`ImportMovie` extracts a named stock WebM to the classic cache on a worker,
+without using the live game handle. `RequestMovieSkip` queues a skip for the
+current native movie player; the game thread rechecks it before seeking to
+EOF and setting completion. Neither call operates on the Flash opening.

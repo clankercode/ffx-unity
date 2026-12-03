@@ -13,6 +13,7 @@ namespace FFXU.Runtime
         private bool _audio, _movie, _done;
         private double _started, _warmup, _maxMix;
         private int _moviePhase, _requestFrame;
+        private long _requestUpdate;
         private long _pulled, _underruns, _dropped, _firstFrame;
         private uint _initialMap;
         private IDisposable? _registration;
@@ -88,14 +89,18 @@ namespace FFXU.Runtime
                 case 1 when movie.PictureVisible && playback.frame > _firstFrame + 12:
                     var shot = GameSettings.Arg("movie-screenshot");
                     if (!string.IsNullOrEmpty(shot)) ScreenCapture.CaptureScreenshot(Path.GetFullPath(shot));
-                    _moviePhase++;
+                    _moviePhase = 4;
+                    break;
+                case 4:
+                    _moviePhase = 2;
                     if (GameSettings.Flag("movie-natural")) break;
                     if (!movie.Skip()) { Finish(false, "skip request rejected"); break; }
                     _requestFrame = Time.frameCount;
+                    _requestUpdate = game.SnapshotUpdate;
                     break;
                 case 2 when !movie.PictureVisible && (!playback.playing || playback.ended):
                     if (!GameSettings.Flag("movie-natural"))
-                        Debug.Log($"ffx: movie selftest: picture hidden {Time.frameCount - _requestFrame} Unity frame(s) after skip request");
+                        Debug.Log($"ffx: movie selftest: native end observed after {game.SnapshotUpdate - _requestUpdate} game update(s), {Time.frameCount - _requestFrame} Unity frame(s)");
                     _moviePhase++;
                     break;
                 case 3 when world.Map != _initialMap || world.PlayerControl:
