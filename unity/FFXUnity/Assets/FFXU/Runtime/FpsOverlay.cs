@@ -26,7 +26,7 @@ namespace FFXU.Runtime
             // Boot adds its own copy for no-game; the host's copy takes over when the game starts.
             if (_live != (GameHost.Instance?.Started == true)) return;
             _history.Add(Time.unscaledDeltaTime);
-            if (Keyboard.current?.f3Key.wasPressedThisFrame == true)
+            if (Keyboard.current?.f9Key.wasPressedThisFrame == true)
             {
                 _visible = !_visible;
                 if (_visible && _card == null) CreatePanel();
@@ -64,7 +64,7 @@ namespace FFXU.Runtime
             card.style.paddingTop = card.style.paddingBottom = 8;
             card.style.backgroundColor = (Color)new Color32(25, 25, 25, 250);
             card.style.color = (Color)new Color32(233, 239, 244, 255);
-            var title = new Label("FRAME TIME  /  F3") { pickingMode = PickingMode.Ignore };
+            var title = new Label("FRAME TIME  /  F9") { pickingMode = PickingMode.Ignore };
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
             card.Add(title);
             _readout = new Label { pickingMode = PickingMode.Ignore };

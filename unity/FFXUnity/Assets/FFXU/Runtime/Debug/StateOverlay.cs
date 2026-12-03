@@ -34,8 +34,11 @@ namespace FFXU.Runtime
             var host = GameHost.Instance;
             if (host == null || host.Game is not { } game) return;
             var keys = Keyboard.current;
-            if (keys?.f12Key.wasPressedThisFrame == true) SetMode(host, false, !_full);
-            if (keys?.f10Key.wasPressedThisFrame == true) SetMode(host, !_compact, false);
+            if (keys?.f12Key.wasPressedThisFrame == true)
+            {
+                bool shift = keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed;
+                SetMode(host, shift && !_compact, !shift && !_full);
+            }
             double now = Time.realtimeSinceStartupAsDouble;
             if ((!_compact && !_full && !_request) || now < _next) return;
             _next = now + .25;
@@ -105,7 +108,7 @@ namespace FFXU.Runtime
             style.backgroundColor = (Color)new Color32(25, 25, 25, 246);
             style.color = (Color)new Color32(233, 239, 244, 255);
             root.Add(card);
-            var title = new Label(_full ? "DEVELOPER TOOLS  /  F12" : "STATE  /  F10") { pickingMode = PickingMode.Ignore };
+            var title = new Label(_full ? "DEVELOPER TOOLS  /  F12" : "STATE  /  SHIFT+F12") { pickingMode = PickingMode.Ignore };
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
             card.Add(title);
             _summary = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
