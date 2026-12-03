@@ -1,0 +1,19 @@
+# Copied from gd-ffx at dc64581; ffx-unity uses local ffx-rust paths.
+[package]
+name = "ffx-state-cs"
+description = "Generates the C# bindings of ffx-rust's game-state API (ffx-state) for the Unity project"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.94"
+repository = "https://github.com/yutamago/gd-ffx"
+publish = false
+
+[dependencies]
+ffx-state = { path = "../../upstream/ffx-rust/crates/ffx-state" }
+
+[lints]
+rust.unsafe_op_in_unsafe_fn = "deny"
+clippy.pedantic = { level = "warn", priority = -1 }
+clippy.module_name_repetitions = "allow"
+clippy.missing_panics_doc = "allow"
