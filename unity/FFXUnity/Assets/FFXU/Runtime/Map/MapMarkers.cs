@@ -1,0 +1,382 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using FFXU.Api;
+using Unity.Collections;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime.RoomMap
+{
+    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping }
+
+    /// <summary>
+    /// One thing marked on the map. The game's own markers and any other source's (a multiplayer layer's
+    /// players, fiends and pings) are the same thing to the view.
+    /// </summary>
+    public struct MapMarker
+    {
+        /// <summary>Where it is, in Unity space (<see cref="AtField"/> takes the game's field space).</summary>
+        public Vector3 Position;
+        /// <summary>The shape it is drawn with.</summary>
+        public MarkerKind Icon;
+        public Color32 Colour;
+        /// <summary>Its size against the icon's own (1).</summary>
+        public float Size;
+        /// <summary>Beyond the minimap's edge it stays on the rim with a pointer; otherwise it is not drawn there.</summary>
+        public bool Pinned;
+        /// <summary>The way it faces (the game's yaw, radians), for icons that point; NaN for none.</summary>
+        public float Facing;
+        /// <summary>Shown beside it in the room map (null: none). Keep the same string while it does not change.</summary>
+        public string? Label;
+        /// <summary>Drawing order, low first: 0 exits, 1 people, 2 things to walk to, 3 other sources, 4 the player.</summary>
+        public byte Layer;
+
+        /// <summary>A marker of <paramref name="icon"/> with that icon's colour, order and rim behaviour.</summary>
+        public static MapMarker Of(MarkerKind icon, Vector3 position) => new()
+        {
+            Position = position, Icon = icon, Colour = MapMarkers.Colour(icon), Size = 1, Facing = float.NaN,
+            Pinned = icon is MarkerKind.Exit or MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.Ping,
+            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest => 2, MarkerKind.Ping => 3, MarkerKind.Player => 4, _ => 1 })
+        };
+
+        /// <summary>The same, from a point in the game's field space (y down).</summary>
+        public static MapMarker AtField(MarkerKind icon, Vector3 field) => Of(icon, GameStateView.FieldPoint(field));
+    }
+
+    /// <summary>The frame's markers. Refilled every frame; it never grows, so filling it allocates nothing.</summary>
+    public sealed class MapMarkerList
+    {
+        private readonly MapMarker[] _items;
+        public int Count { get; private set; }
+        public MapMarkerList(int capacity) => _items = new MapMarker[capacity];
+        public ref readonly MapMarker this[int index] => ref _items[index];
+        public void Clear() => Count = 0;
+        /// <summary>False when the list is full (the marker is dropped).</summary>
+        public bool Add(in MapMarker marker)
+        {
+            if (Count >= _items.Length) return false;
+            _items[Count++] = marker;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Something that puts markers on the map. Called once a frame while the map shows, on the main thread;
+    /// it must not allocate. Register with <see cref="MapMarkers.Register"/>.
+    /// </summary>
+    public interface IMapMarkerSource
+    {
+        void Collect(MapMarkerList markers);
+    }
+
+    /// <summary>What the map marks, from the game's live state only: nothing is guessed.</summary>
+    public static class MapMarkers
+    {
+        private static readonly List<IMapMarkerSource> Others = new();
+        /// <summary>The sources besides the game's own.</summary>
+        public static IReadOnlyList<IMapMarkerSource> Sources => Others;
+        public static void Register(IMapMarkerSource source) { if (!Others.Contains(source)) Others.Add(source); }
+        public static void Unregister(IMapMarkerSource source) => Others.Remove(source);
+
+        /// <summary>
+        /// A character's marker from its kind (0 party, 1 monster, 2 NPC, 3 aeon, 5 object) and model. Of the
+        /// objects only two are marked: the save sphere (<c>f001</c> on every map) and the treasure chests
+        /// (<c>f002</c> and the Al Bhed <c>f170</c>, the only two models the game's scripts give the chest's
+        /// open stand to). Weapons, props and skeletons are not marked.
+        /// </summary>
+        public static MarkerKind Classify(byte kind, string model, bool player)
+        {
+            if (player) return MarkerKind.Player;
+            switch (kind)
+            {
+                case 0: return MarkerKind.Party;
+                case 2: return MarkerKind.Person;
+                case 1: case 3: return MarkerKind.Creature;
+                case 5: return model == "f001" ? MarkerKind.SaveSphere : model == "f002" || model == "f170" ? MarkerKind.Chest : MarkerKind.None;
+                default: return MarkerKind.None;
+            }
+        }
+
+        /// <summary>
+        /// Whether the character is in the room: not hidden by an event, an effect or a battle, not faded out and
+        /// not parked at zero size. The distance cull (hidden bits 8 and 0x20) does not count: the map shows the
+        /// people the game's camera cannot see.
+        /// </summary>
+        public static bool Present(Actor a) => (a.Hidden & ~0x28) == 0 && a.Alpha > 0 && !GameStateView.ZeroSize(a.World);
+
+        /// <summary>The ground direction a character faces (the game's yaw turns from +x towards +z).</summary>
+        public static Vector3 Facing(float yaw) => new(Mathf.Cos(yaw), 0, Mathf.Sin(yaw));
+
+        public static Color32 Colour(MarkerKind kind) => kind switch
+        {
+            MarkerKind.Player => new Color32(255, 214, 122, 255),
+            MarkerKind.Party => new Color32(126, 232, 196, 255),
+            MarkerKind.Person => new Color32(214, 233, 240, 255),
+            MarkerKind.Creature => new Color32(255, 150, 120, 255),
+            MarkerKind.SaveSphere => new Color32(104, 200, 255, 255),
+            MarkerKind.Chest => new Color32(240, 176, 74, 255),
+            MarkerKind.Exit => new Color32(255, 200, 104, 255),
+            MarkerKind.Ping => new Color32(255, 240, 150, 255),
+            _ => new Color32(255, 255, 255, 255)
+        };
+
+        /// <summary>The marker's radius in the UI's units.</summary>
+        public static float Radius(MarkerKind kind) => kind switch
+        {
+            MarkerKind.Player => 6.6f,
+            MarkerKind.Party => 3.6f,
+            MarkerKind.Person => 2.7f,
+            MarkerKind.Creature => 3.1f,
+            MarkerKind.SaveSphere => 4.6f,
+            MarkerKind.Chest => 4.2f,
+            MarkerKind.Exit => 4.4f,
+            MarkerKind.Ping => 2.6f,
+            _ => 3
+        };
+
+        internal static int Shape(MarkerKind kind) => kind switch
+        {
+            MarkerKind.Player => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest => 3, MarkerKind.Exit => 4, _ => 0
+        };
+        internal const int PointerShape = 5, PulseShape = 6;
+        /// <summary>The quad's half size over the shape's radius (the shader's PAD).</summary>
+        internal const float Pad = 2.2f;
+
+        /// <summary>
+        /// How a marker is drawn this frame (bits): on the picture, on the minimap's rim, a thing that keeps clear of
+        /// other things, (set by <see cref="Spread"/>) a thing the player stands on, left under the arrow, and a
+        /// thing on the ground that one can stand on (an exit's line), which alone can be left there.
+        /// </summary>
+        public const byte Drawn = 1, OnRim = 2, Thing = 4, Held = 8, Ground = 16;
+        /// <summary>How far past its radius a shape reaches with its outline (the arrow's point, a save sphere's ring).</summary>
+        private const float Reach = 1.3f;
+
+        /// <summary>
+        /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another.
+        /// Marker <paramref name="keep"/> is the player and never moves (-1 for none). An exit the player stands on
+        /// (a <see cref="Ground"/> thing, its middle within half the arrow's radius) stays where it is, under the
+        /// arrow, and gets <see cref="Held"/>; one that only overlaps the arrow moves clear of it, the more the
+        /// further out it is, so nothing jumps as the player walks up to it. A save sphere or a chest always moves
+        /// clear of the arrow: the player stands beside those, and the map must not hide them. People stay where
+        /// they stand. Things on the same spot part in
+        /// a fixed direction, so the picture does not flicker. <paramref name="clear"/> is working space of the
+        /// same length. Allocates nothing.
+        /// </summary>
+        public static void Spread(Vector2[] at, float[] radius, byte[] how, float[] clear, int count, int keep, float gap)
+        {
+            const byte thing = Drawn | Thing;
+            bool kept = keep >= 0 && keep < count && (how[keep] & Drawn) != 0;
+            for (int i = 0; i < count; i++)
+            {
+                clear[i] = 0;
+                how[i] &= unchecked((byte)~Held);
+                if (!kept || i == keep || (how[i] & thing) != thing) continue;
+                float near = (how[i] & Ground) == 0 ? 1
+                    : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(radius[keep] * .5f, radius[keep], Vector2.Distance(at[i], at[keep])));
+                if (near <= 0) how[i] |= Held;
+                else clear[i] = ((radius[i] + radius[keep]) * Reach + gap) * near;
+            }
+            for (int round = 0; round < 6; round++)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (i == keep || (how[i] & (thing | Held)) != thing) continue;
+                    for (int j = i + 1; j < count; j++)
+                        if (j != keep && (how[j] & (thing | Held)) == thing)
+                            Part(ref at[i], ref at[j], radius[i] + radius[j] + gap, .5f, i * 7 + j);
+                }
+                if (!kept) continue;
+                for (int i = 0; i < count; i++)
+                {
+                    if (clear[i] <= 0) continue;
+                    var still = at[keep];
+                    Part(ref at[i], ref still, clear[i], 1, i);
+                }
+            }
+        }
+
+        private static void Part(ref Vector2 a, ref Vector2 b, float apart, float share, int seed)
+        {
+            var d = a - b;
+            float distance = d.magnitude;
+            if (distance >= apart) return;
+            if (distance < 1e-3f) { float angle = seed * 2.39996f + .6f; d = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)); }
+            else d /= distance;
+            a += d * ((apart - distance) * share);
+            b -= d * ((apart - distance) * (1 - share));
+        }
+
+        /// <summary>
+        /// Where a marker goes in a round frame of <paramref name="radius"/> pixels: itself when inside, else
+        /// (only with <paramref name="pin"/>) on the rim towards it, fading with its distance beyond the rim.
+        /// </summary>
+        public static bool PlaceInCircle(Vector2 at, float radius, float inset, bool pin, out Vector2 placed, out float alpha, out bool pinned)
+        {
+            float limit = Mathf.Max(radius - inset, 1), distance = at.magnitude;
+            placed = at; alpha = 1; pinned = false;
+            if (distance <= limit) return true;
+            if (!pin) return false;
+            pinned = true;
+            placed = at / distance * limit;
+            alpha = Mathf.Clamp01(1 - (distance - limit) / (radius * 2.5f));
+            alpha = .55f + .45f * alpha;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Where a label goes beside the marker (or group of markers) it names, and the line that joins the two. All in
+    /// one measure, y down. Allocates nothing.
+    /// </summary>
+    public static class MapLabels
+    {
+        public struct Placed
+        {
+            public Rect Label;
+            /// <summary>The line from the group's edge to the label: straight up, down or across, as a thin rectangle.</summary>
+            public Rect Leader;
+            /// <summary>False when no side was free and the label was put above regardless.</summary>
+            public bool Fits;
+        }
+
+        /// <summary>A label this far from everything else is far enough: beyond it the nearer side wins.</summary>
+        private const float Comfort = 40;
+
+        /// <summary>
+        /// Tries above, below, right and left of <paramref name="own"/>, near then far, and takes the side with
+        /// the most room around it. A place is free when the label and its line stay inside
+        /// <paramref name="bounds"/> and touch none of <paramref name="taken"/> (the player's arrow, its tag, other
+        /// markers, labels and lines placed before), except what lies inside <paramref name="own"/> itself. The
+        /// line starts on the edge of <paramref name="own"/>, so it never runs through the group it belongs to.
+        /// </summary>
+        public static Placed Place(Rect own, Vector2 size, Rect[] taken, int count, Rect bounds, float near, float far, float thickness = 2)
+        {
+            var best = default(Placed);
+            float bestScore = float.MinValue;
+            for (int k = 0; k < 8; k++)
+            {
+                var c = Candidate(own, size, k & 3, k < 4 ? near : far, thickness);
+                if (!Within(bounds, c.Label)) continue;
+                bool free = true;
+                float clearance = Comfort;
+                for (int t = 0; t < count; t++)
+                {
+                    var r = taken[t];
+                    if (Within(own, r)) continue; // a part of the group itself
+                    if (c.Label.Overlaps(r) || c.Leader.Overlaps(r)) { free = false; break; }
+                    clearance = Mathf.Min(clearance, Gap(c.Label, r));
+                }
+                float score = clearance - k * 3;
+                if (!free || score <= bestScore) continue;
+                bestScore = score; best = c; best.Fits = true;
+            }
+            if (best.Fits) return best;
+            best = Candidate(own, size, 0, near, thickness);
+            best.Label.x = Mathf.Clamp(best.Label.x, bounds.xMin, Mathf.Max(bounds.xMin, bounds.xMax - size.x));
+            return best;
+        }
+
+        private static Placed Candidate(Rect own, Vector2 size, int side, float lift, float thickness)
+        {
+            float cx = own.center.x, cy = own.center.y, half = thickness * .5f;
+            return side switch
+            {
+                0 => new Placed { Label = new Rect(cx - size.x * .5f, own.yMin - lift - size.y, size.x, size.y), Leader = new Rect(cx - half, own.yMin - lift, thickness, lift) },
+                1 => new Placed { Label = new Rect(cx - size.x * .5f, own.yMax + lift, size.x, size.y), Leader = new Rect(cx - half, own.yMax, thickness, lift) },
+                2 => new Placed { Label = new Rect(own.xMax + lift, cy - size.y * .5f, size.x, size.y), Leader = new Rect(own.xMax, cy - half, lift, thickness) },
+                _ => new Placed { Label = new Rect(own.xMin - lift - size.x, cy - size.y * .5f, size.x, size.y), Leader = new Rect(own.xMin - lift, cy - half, lift, thickness) }
+            };
+        }
+
+        public static bool Within(Rect outer, Rect inner) =>
+            inner.xMin >= outer.xMin - 1e-3f && inner.xMax <= outer.xMax + 1e-3f && inner.yMin >= outer.yMin - 1e-3f && inner.yMax <= outer.yMax + 1e-3f;
+
+        public static Rect Union(Rect a, Rect b) =>
+            Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
+
+        private static float Gap(Rect a, Rect b)
+        {
+            float dx = Mathf.Max(0, Mathf.Max(a.xMin - b.xMax, b.xMin - a.xMax)), dy = Mathf.Max(0, Mathf.Max(a.yMin - b.yMax, b.yMin - a.yMax));
+            return Mathf.Sqrt(dx * dx + dy * dy);
+        }
+    }
+
+    /// <summary>The frame's markers as one mesh of quads, refilled each frame without allocating.</summary>
+    internal sealed class MarkerMesh : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Vertex { public Vector3 Position; public Color32 Colour; public Vector4 Uv, Data; }
+        public const int Capacity = 192;
+        private NativeArray<Vertex> _vertices = new(Capacity * 4, Allocator.Persistent);
+        public readonly Mesh Mesh = new() { name = "Map markers", hideFlags = HideFlags.HideAndDontSave };
+        public int Count { get; private set; }
+        private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices
+            | MeshUpdateFlags.DontNotifyMeshUsers | MeshUpdateFlags.DontResetBoneBounds;
+
+        public MarkerMesh()
+        {
+            Mesh.MarkDynamic();
+            Mesh.SetVertexBufferParams(Capacity * 4,
+                new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+                new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4));
+            var indices = new ushort[Capacity * 6];
+            for (int q = 0; q < Capacity; q++)
+            {
+                int i = q * 6, v = q * 4;
+                indices[i] = (ushort)v; indices[i + 1] = (ushort)(v + 1); indices[i + 2] = (ushort)(v + 2);
+                indices[i + 3] = (ushort)v; indices[i + 4] = (ushort)(v + 2); indices[i + 5] = (ushort)(v + 3);
+            }
+            Mesh.SetIndexBufferParams(indices.Length, IndexFormat.UInt16);
+            Mesh.SetIndexBufferData(indices, 0, 0, indices.Length, Quiet);
+            Mesh.subMeshCount = 1;
+            Mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e5f);
+        }
+
+        /// <summary>A number that changes when what was added changes: the same picture gives the same number.</summary>
+        public int Signature { get; private set; }
+        public void Clear() { Count = 0; Signature = 17; }
+        private static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
+
+        /// <summary>
+        /// One marker: its centre in pixels from the picture's centre, the way its top points (a unit vector),
+        /// its shape and radius in pixels.
+        /// </summary>
+        public void Add(Vector2 centre, Vector2 up, int shape, float radius, Color32 colour, float variant = 0, float pulse = 0)
+        {
+            if (Count >= Capacity) return;
+            float half = radius * MapMarkers.Pad;
+            var right = new Vector2(up.y, -up.x) * half;
+            up *= half;
+            var data = new Vector4(shape, radius, variant, pulse);
+            unchecked
+            {
+                int h = Signature;
+                h = h * 31 + Bits(centre.x); h = h * 31 + Bits(centre.y); h = h * 31 + Bits(up.x); h = h * 31 + Bits(up.y);
+                h = h * 31 + Bits(radius); h = h * 31 + Bits(pulse); h = h * 31 + shape + ((int)variant << 8);
+                h = h * 31 + (colour.r | colour.g << 8 | colour.b << 16 | colour.a << 24);
+                Signature = h;
+            }
+            int v = Count++ * 4;
+            _vertices[v] = new Vertex { Position = centre - right - up, Colour = colour, Uv = new Vector4(-1, -1), Data = data };
+            _vertices[v + 1] = new Vertex { Position = centre + right - up, Colour = colour, Uv = new Vector4(1, -1), Data = data };
+            _vertices[v + 2] = new Vertex { Position = centre + right + up, Colour = colour, Uv = new Vector4(1, 1), Data = data };
+            _vertices[v + 3] = new Vertex { Position = centre - right + up, Colour = colour, Uv = new Vector4(-1, 1), Data = data };
+        }
+
+        public void Upload()
+        {
+            if (Count > 0) Mesh.SetVertexBufferData(_vertices, 0, 0, Count * 4, 0, Quiet);
+            Mesh.SetSubMesh(0, new SubMeshDescriptor(0, Count * 6) { firstVertex = 0, vertexCount = Count * 4 }, Quiet);
+        }
+
+        public void Dispose()
+        {
+            if (_vertices.IsCreated) _vertices.Dispose();
+            UnityEngine.Object.Destroy(Mesh);
+        }
+    }
+}

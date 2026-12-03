@@ -16,5 +16,8 @@ namespace FFXU.Runtime
         // Command line: --fx-remaster=false, --fx-pyreflies=false, --fx-footsteps=false.
         public bool RemasteredEffects = FxSwitch("fx-remaster"), RemasteredPyreflies = FxSwitch("fx-pyreflies"), RemasteredFootsteps = FxSwitch("fx-footsteps");
         private static bool FxSwitch(string name) => !bool.TryParse(GameSettings.Arg(name), out bool on) || on;
+
+        // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
+        public RoomMap.MapSettings Minimap = new();
     }
 }

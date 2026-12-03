@@ -1,0 +1,767 @@
+using System.Collections.Generic;
+using FFXU.Runtime;
+using FFXU.Runtime.RoomMap;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    /// <summary>Lane B12: the room's data, the floor's geometry, the markers' places and the room map's state.</summary>
+    public sealed class RoomMapTests
+    {
+        // Two events share one map file: a square floor of two open triangles, a strip the player cannot enter
+        // (kind 14) beyond it, and section 9's 1000-unit quad as page 7.
+        private const string Json = @"{
+          ""level"": ""/map/test/test00/"", ""key"": ""test00"",
+          ""events"": [
+            {""name"": ""test0000"", ""map"": 70, ""mapFile"": ""a/mapout.vpa"", ""script"": {
+              ""entrances"": [{""index"": 0, ""position"": [10, -2, 20], ""yaw"": 1.5}, {""index"": 1, ""position"": [30, 0, 5], ""yaw"": 0}],
+              ""workers"": [
+                {""index"": 1, ""type"": 2, ""line"": [[0, 0, 100], [100, 0, 100]], ""exits"": [{""map"": 20, ""entrance"": 0, ""entry"": 4}]},
+                {""index"": 2, ""type"": 2, ""line"": [[0, 0, 100], [100, 0, 100]], ""exits"": [{""map"": 21, ""entrance"": 1, ""entry"": 4}, {""map"": 20, ""entrance"": 2, ""entry"": 4}]},
+                {""index"": 3, ""type"": 3, ""box"": [5, 5, null], ""point"": [50, -4, 0], ""exits"": [{""map"": 30, ""entrance"": 0, ""entry"": 2}]},
+                {""index"": 4, ""type"": 4, ""exits"": [{""map"": 99, ""entrance"": 0, ""entry"": 2}]},
+                {""index"": 5, ""type"": 1, ""model"": ""n030"", ""position"": [1, 2, 3]}
+              ]}},
+            {""name"": ""test0001"", ""map"": 71, ""mapFile"": ""a/mapout.vpa"", ""script"": {""entrances"": [], ""workers"": []}}
+          ],
+          ""mapFiles"": {""a/mapout.vpa"": {""sections"": [], ""cameras"": [], ""walkMeshes"": [
+            {""page"": 7, ""version"": 4611, ""scale"": 10, ""vertices"": [-500,0,-500, 500,0,-500, 500,0,500, -500,0,500], ""triangles"": [0,1,2,-1,-1,1,0, 0,2,3,-1,-1,0,0]},
+            {""page"": 0, ""version"": 4611, ""scale"": 10,
+             ""vertices"": [0,0,0, 100,0,0, 100,0,100, 0,0,100, 200,-10,0, 200,-10,100],
+             ""triangles"": [0,1,2, -1,3,1, 0,   0,2,3, 0,-1,-1, 0,   1,4,5, -1,-1,3, 14,   1,5,2, 2,-1,0, 14]}
+          ]}}
+        }";
+
+        private static void Near(Vector3 expected, Vector3 actual, float tolerance = 1e-3f) =>
+            Assert.That(Vector3.Distance(expected, actual), Is.LessThan(tolerance), $"expected {expected:F4}, got {actual:F4}");
+
+        // ---- the room's data --------------------------------------------------------------------------------------
+
+        [Test]
+        public void TheFloorIsTheLowestPageNotSectionNine()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            Assert.That(data.Level, Is.EqualTo("/map/test/test00/"));
+            Assert.That(data.Walk!.TriangleCount, Is.EqualTo(4));
+            Assert.That(data.Walk.Vertices.Length, Is.EqualTo(18));
+            Assert.That(data.Walk.Blocked(0), Is.False);
+            Assert.That(data.Walk.Blocked(2), Is.True, "kind 14 keeps the player out");
+            Assert.That(data.Walk.Kind(2), Is.EqualTo(14));
+        }
+
+        [Test]
+        public void EntrancesAndExitsAreInUnitySpace()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            Assert.That(data.Entrances.Length, Is.EqualTo(2));
+            // field y points down: (x, y, z) is (x, -y, z) in Unity
+            Near(new Vector3(10, 2, 20), data.Entrances[0].Position);
+            Near(GameStateView.FieldPoint(new Vector3(10, -2, 20)), data.Entrances[0].Position);
+            Assert.That(data.Entrances[0].Yaw, Is.EqualTo(1.5f));
+        }
+
+        [Test]
+        public void ExitsOnOneLineMergeAndPlacelessOnesAreLeftOut()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            Assert.That(data.Exits.Length, Is.EqualTo(2), "two triggers on one line are one exit; the trigger with no place is not shown");
+            Assert.That(data.Exits[0].IsLine, Is.True);
+            Assert.That(data.Exits[0].Maps, Is.EqualTo(new[] { 20, 21 }));
+            Near(new Vector3(50, 0, 100), data.Exits[0].Middle);
+            Assert.That(data.Exits[1].IsLine, Is.False);
+            Near(new Vector3(50, 4, 0), data.Exits[1].Middle);
+        }
+
+        [Test]
+        public void TheEventOfTheCurrentMapIsUsed()
+        {
+            var other = MapData.Parse(Json, 71)!;
+            Assert.That(other.Exits, Is.Empty);
+            Assert.That(other.Walk!.TriangleCount, Is.EqualTo(4), "events of one level share its map file");
+            Assert.That(MapData.Parse(Json, 9999)!.Exits.Length, Is.EqualTo(2), "an unknown map number falls back to the first event");
+        }
+
+        [TestCase("")]
+        [TestCase("not json")]
+        [TestCase("{\"level\": \"x\"")]
+        public void UnusableAnswersGiveNothing(string json) => Assert.That(MapData.Parse(json, 1), Is.Null);
+
+        [Test]
+        public void AWalkMeshWithAVertexOutOfRangeIsRefused()
+        {
+            string broken = Json.Replace("1,5,2, 2,-1,0, 14", "1,9,2, 2,-1,0, 14");
+            Assert.That(MapData.Parse(broken, 70)!.Walk, Is.Null);
+        }
+
+        [Test]
+        public void PlaceNamesComeByMapNumberInTheCataloguesLanguage()
+        {
+            const string catalogue = @"{""languages"": [""us""], ""levels"": [
+              {""key"": ""a"", ""place"": {""us"": ""Besaid - Port""}, ""events"": [
+                {""map"": 70, ""place"": {""us"": ""Besaid - Beach""}}, {""map"": 71, ""place"": {}}, {""map"": 70, ""place"": {""us"": ""later""}}]},
+              {""key"": ""b"", ""place"": {}, ""events"": [{""map"": 72, ""place"": {}}]}]}";
+            var places = MapData.ParsePlaces(catalogue);
+            Assert.That(places[70], Is.EqualTo("Besaid - Beach"));
+            Assert.That(places[71], Is.EqualTo("Besaid - Port"), "an event without a place takes its level's");
+            Assert.That(places.ContainsKey(72), Is.False, "no name: none is made up");
+            Assert.That(MapData.ParsePlaces(""), Is.Empty);
+        }
+
+        // ---- the floor's geometry ---------------------------------------------------------------------------------
+
+        [Test]
+        public void TheFloorMeshFacesUpAndMarksWhatThePlayerCannotEnter()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            var g = WalkGeometry.Build(data.Walk!, data.Exits, 64);
+            Assert.That(g.FloorVertices.Length, Is.EqualTo(12));
+            Assert.That(g.FloorIndices.Length, Is.EqualTo(12));
+            Assert.That(g.OpenTriangles, Is.EqualTo(2));
+            for (int t = 0; t < 4; t++)
+            {
+                Vector3 a = g.FloorVertices[t * 3], b = g.FloorVertices[t * 3 + 1], c = g.FloorVertices[t * 3 + 2];
+                Assert.That(Vector3.Cross(b - a, c - a).y, Is.GreaterThan(0), $"triangle {t} faces up");
+                Assert.That(g.FloorColours[t * 3].r, Is.EqualTo(t < 2 ? 0 : 255));
+            }
+            // the blocked strip rises to y = +10 in Unity (field y -10)
+            Assert.That(g.FloorVertices[7].y + g.FloorVertices[8].y, Is.GreaterThan(9));
+        }
+
+        [Test]
+        public void TheRimFollowsTheOpenFloorsEdges()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            var g = WalkGeometry.Build(data.Walk!, data.Exits, 64);
+            // the square's four sides: three without a neighbour, one against the strip the player cannot enter
+            Assert.That(g.BorderEdges, Is.EqualTo(4));
+            Assert.That(g.Rim.Quads, Is.EqualTo(8), "a flat strip and a fence per edge");
+            Assert.That(g.Skirt.Quads, Is.EqualTo(4));
+            Assert.That(g.Gates.Quads, Is.EqualTo(1), "only the exit with a line gets a gate");
+            Near(new Vector3(50, 0, 50), g.Bounds.center);
+            Near(new Vector3(100, 0, 100), g.Bounds.size);
+            // the flat rim strips point into the floor
+            for (int q = 0; q < g.Rim.Quads; q += 2)
+            {
+                var edge = (g.Rim.Vertices[q * 4] + g.Rim.Vertices[q * 4 + 1]) * .5f;
+                var inward = g.Rim.Normals[q * 4];
+                Assert.That(Vector3.Dot(inward, g.Bounds.center - edge), Is.GreaterThan(0), $"rim {q} points inward");
+                Assert.That(inward.magnitude, Is.EqualTo(WalkGeometry.RimWidth).Within(1e-3f));
+            }
+        }
+
+        [Test]
+        public void TheFloorFieldKnowsTheDistanceToTheFloorAndItsHeight()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            var g = WalkGeometry.Build(data.Walk!, data.Exits, 128);
+            float texel = g.FieldRect.z / g.FieldSize;
+            Assert.That(g.SampleField(50, 50).x, Is.EqualTo(0), "on the floor");
+            Assert.That(g.SampleField(50, 50).y, Is.EqualTo(0).Within(.01f));
+            Assert.That(g.SampleField(-30, 50).x, Is.EqualTo(30).Within(texel * 2), "30 units west of the floor");
+            Assert.That(g.SampleField(50, 140).x, Is.EqualTo(40).Within(texel * 2));
+            // the strip the player cannot enter is not floor
+            Assert.That(g.SampleField(140, 50).x, Is.EqualTo(40).Within(texel * 2));
+            Assert.That(g.SampleField(-30, -30).x, Is.EqualTo(30 * Mathf.Sqrt(2)).Within(texel * 3));
+        }
+
+        // ---- markers ----------------------------------------------------------------------------------------------
+
+        [TestCase((byte)0, "c001", true, MarkerKind.Player)]
+        [TestCase((byte)0, "c002", false, MarkerKind.Party)]
+        [TestCase((byte)2, "n030", false, MarkerKind.Person)]
+        [TestCase((byte)1, "m334", false, MarkerKind.Creature)]
+        [TestCase((byte)3, "s001", false, MarkerKind.Creature)]
+        [TestCase((byte)5, "f001", false, MarkerKind.SaveSphere)]
+        [TestCase((byte)5, "f002", false, MarkerKind.Chest)]
+        [TestCase((byte)5, "f170", false, MarkerKind.Chest)]
+        [TestCase((byte)5, "f069", false, MarkerKind.None)]
+        [TestCase((byte)4, "w041", false, MarkerKind.None)]
+        [TestCase((byte)6, "k001", false, MarkerKind.None)]
+        public void ActorsAreMarkedByKindAndModel(byte kind, string model, bool player, MarkerKind expected) =>
+            Assert.That(MapMarkers.Classify(kind, model, player), Is.EqualTo(expected));
+
+        [Test]
+        public void HiddenByTheGameIsNotMarkedButCulledByDistanceIs()
+        {
+            var actor = new FFXU.Api.Actor { Alpha = 1 };
+            actor.World[0] = actor.World[5] = actor.World[10] = .001f;
+            Assert.That(MapMarkers.Present(actor), Is.True);
+            actor.Hidden = 8; Assert.That(MapMarkers.Present(actor), Is.True, "the distance cull");
+            actor.Hidden = 0x20; Assert.That(MapMarkers.Present(actor), Is.True);
+            actor.Hidden = 1; Assert.That(MapMarkers.Present(actor), Is.False, "hidden by an event");
+            actor.Hidden = 0x10; Assert.That(MapMarkers.Present(actor), Is.False, "hidden by a battle");
+            actor.Hidden = 0; actor.Alpha = 0; Assert.That(MapMarkers.Present(actor), Is.False);
+            actor.Alpha = 1; actor.World[0] = actor.World[5] = actor.World[10] = 0;
+            Assert.That(MapMarkers.Present(actor), Is.False, "parked at zero size");
+        }
+
+        [Test]
+        public void AFieldPointLandsWhereTheCameraPutsIt()
+        {
+            var size = new Vector2(400, 300);
+            var pose = new MapPose(MapData.World(10, -5, 20), 0, 90, 200, 30);
+            var projector = new MapProjector(pose, size, 500);
+            Assert.That(projector.Project(MapData.World(10, -5, 20), out var centre), Is.True);
+            Assert.That(centre.magnitude, Is.LessThan(.01f), "the target is the picture's centre");
+            // looking straight down with yaw 0: +z is up on the screen and +x is right
+            float perUnit = size.y * .5f / (200 * Mathf.Tan(15 * Mathf.Deg2Rad));
+            projector.Project(MapData.World(10, -5, 50), out var north);
+            Assert.That(north.x, Is.EqualTo(0).Within(.01f));
+            Assert.That(north.y, Is.EqualTo(30 * perUnit).Within(.05f));
+            projector.Project(MapData.World(40, -5, 20), out var east);
+            Assert.That(east.x, Is.EqualTo(30 * perUnit).Within(.05f));
+            Assert.That(east.y, Is.EqualTo(0).Within(.01f));
+            // a quarter turn: what was right is now up
+            var turned = new MapProjector(new MapPose(pose.Target, 90, 90, 200, 30), size, 500);
+            turned.Project(MapData.World(40, -5, 20), out var ahead);
+            Assert.That(ahead.y, Is.EqualTo(30 * perUnit).Within(.05f));
+            Assert.That(ahead.x, Is.EqualTo(0).Within(.05f));
+            // higher ground (field y is down) comes nearer the camera, so it spreads from the centre
+            projector.Project(MapData.World(40, -55, 20), out var raised);
+            Assert.That(raised.x, Is.GreaterThan(east.x));
+            Assert.That(projector.Project(pose.Eye + Vector3.up * 50, out _), Is.False, "behind the camera");
+        }
+
+        [Test]
+        public void TheTiltedCameraKeepsItsTargetCentredAndItsHeadingUp()
+        {
+            var pose = new MapPose(new Vector3(3, 4, 5), 40, 56, 300, 30);
+            var projector = new MapProjector(pose, new Vector2(256, 256), 500);
+            projector.Project(pose.Target, out var centre);
+            Assert.That(centre.magnitude, Is.LessThan(.01f));
+            var ahead = Quaternion.Euler(0, 40, 0) * Vector3.forward;
+            projector.Project(pose.Target + ahead * 20, out var up);
+            Assert.That(Mathf.Abs(up.x), Is.LessThan(.05f));
+            Assert.That(up.y, Is.GreaterThan(1));
+            Assert.That(MapPose.Heading(ahead, 0), Is.EqualTo(40).Within(1e-3f));
+            Assert.That(MapPose.Heading(Vector3.up, 12), Is.EqualTo(12), "a camera looking straight down keeps the last heading");
+        }
+
+        [Test]
+        public void FacingTurnsFromEastTowardsNorth()
+        {
+            Near(Vector3.right, MapMarkers.Facing(0));
+            Near(Vector3.forward, MapMarkers.Facing(Mathf.PI / 2));
+        }
+
+        [Test]
+        public void MarkersBeyondTheRimArePinnedOrDropped()
+        {
+            Assert.That(MapMarkers.PlaceInCircle(new Vector2(10, 5), 100, 8, false, out var inside, out float alpha, out bool pinned), Is.True);
+            Assert.That(inside, Is.EqualTo(new Vector2(10, 5)));
+            Assert.That(alpha, Is.EqualTo(1));
+            Assert.That(pinned, Is.False);
+            Assert.That(MapMarkers.PlaceInCircle(new Vector2(300, 0), 100, 8, false, out _, out _, out _), Is.False, "people beyond the rim are not shown");
+            Assert.That(MapMarkers.PlaceInCircle(new Vector2(0, -300), 100, 8, true, out var rim, out alpha, out pinned), Is.True);
+            Assert.That(pinned, Is.True);
+            Assert.That(Vector2.Distance(rim, new Vector2(0, -92)), Is.LessThan(1e-3f));
+            Assert.That(alpha, Is.InRange(.55f, .999f));
+            MapMarkers.PlaceInCircle(new Vector2(0, -5000), 100, 8, true, out _, out float far, out _);
+            Assert.That(far, Is.EqualTo(.55f).Within(1e-4f), "far exits stay readable");
+        }
+
+        private sealed class Pings : IMapMarkerSource
+        {
+            public void Collect(MapMarkerList markers)
+            {
+                var ping = MapMarker.AtField(MarkerKind.Ping, new Vector3(10, -5, 20));
+                ping.Label = "Rikku";
+                markers.Add(ping);
+            }
+        }
+
+        [Test]
+        public void OtherSourcesAddMarkersThroughTheSameList()
+        {
+            var source = new Pings();
+            MapMarkers.Register(source);
+            MapMarkers.Register(source);
+            try
+            {
+                Assert.That(MapMarkers.Sources, Has.Count.EqualTo(1), "registered once");
+                var list = new MapMarkerList(2);
+                MapMarkers.Sources[0].Collect(list);
+                Assert.That(list.Count, Is.EqualTo(1));
+                Near(new Vector3(10, 5, 20), list[0].Position);
+                Assert.That(list[0].Icon, Is.EqualTo(MarkerKind.Ping));
+                Assert.That(list[0].Label, Is.EqualTo("Rikku"));
+                Assert.That(list[0].Pinned, Is.True, "a ping beyond the edge stays on the rim");
+                Assert.That(list[0].Layer, Is.EqualTo(3));
+                Assert.That(list.Add(MapMarker.Of(MarkerKind.Person, Vector3.zero)), Is.True);
+                Assert.That(list.Add(MapMarker.Of(MarkerKind.Person, Vector3.zero)), Is.False, "a full list drops, it never grows");
+                Assert.That(list.Count, Is.EqualTo(2));
+            }
+            finally { MapMarkers.Unregister(source); }
+            Assert.That(MapMarkers.Sources, Is.Empty);
+        }
+
+        [Test]
+        public void MarkersTakeTheirIconsDefaults()
+        {
+            Assert.That(MapMarker.Of(MarkerKind.Exit, Vector3.zero).Layer, Is.EqualTo(0));
+            Assert.That(MapMarker.Of(MarkerKind.Person, Vector3.zero).Pinned, Is.False);
+            Assert.That(MapMarker.Of(MarkerKind.Chest, Vector3.zero).Pinned, Is.True);
+            Assert.That(MapMarker.Of(MarkerKind.Player, Vector3.zero).Layer, Is.EqualTo(4), "the player is drawn last");
+            Assert.That(float.IsNaN(MapMarker.Of(MarkerKind.Party, Vector3.zero).Facing), Is.True);
+            Assert.That(MapMarker.Of(MarkerKind.SaveSphere, Vector3.zero).Colour, Is.EqualTo(MapMarkers.Colour(MarkerKind.SaveSphere)));
+        }
+
+        // ---- the room map's camera and state -----------------------------------------------------------------------
+
+        [Test]
+        public void TheRoomMapFramesTheWholeRoom()
+        {
+            var bounds = new Bounds(new Vector3(0, 10, 0), new Vector3(400, 60, 900));
+            foreach (float yaw in new[] { 0f, 35f, 90f, 200f })
+            {
+                float distance = MapPose.DistanceToFrame(bounds, yaw, 52, 30, 16f / 9, .8f);
+                var projector = new MapProjector(new MapPose(bounds.center, yaw, 52, distance, 30), new Vector2(1600, 900), 900);
+                float reach = 0;
+                for (int i = 0; i < 8; i++)
+                {
+                    var corner = bounds.center + Vector3.Scale(bounds.extents, new Vector3((i & 1) * 2 - 1, (i >> 1 & 1) * 2 - 1, (i >> 2 & 1) * 2 - 1));
+                    Assert.That(projector.Project(corner, out var at), Is.True);
+                    reach = Mathf.Max(reach, Mathf.Max(Mathf.Abs(at.x) / 800, Mathf.Abs(at.y) / 450));
+                }
+                Assert.That(reach, Is.EqualTo(.8f).Within(.005f), $"yaw {yaw}: the room touches the frame's inner margin");
+            }
+        }
+
+        [Test]
+        public void TheRoomMapCentresAndFillsOnTheFloorsOutline()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            var g = WalkGeometry.Build(data.Walk!, data.Exits, 32);
+            Assert.That(g.Hull.Length, Is.EqualTo(4), "the square floor's four corners; the strip the player cannot enter is not framed");
+            // an L-shaped outline far from the given centre
+            var outline = new[] { new Vector3(100, 0, 0), new Vector3(700, 5, 0), new Vector3(700, 0, 200), new Vector3(300, 20, 900), new Vector3(100, 0, 900) };
+            foreach (float yaw in new[] { 0f, 60f, 215f })
+            {
+                var pose = MapPose.Frame(outline, new Vector3(0, 0, 0), yaw, 52, 30, 16f / 9, .8f);
+                var projector = new MapProjector(pose, new Vector2(1600, 900), 900);
+                float left = 1, right = -1, bottom = 1, top = -1;
+                foreach (var point in outline)
+                {
+                    Assert.That(projector.Project(point, out var at), Is.True);
+                    left = Mathf.Min(left, at.x / 800); right = Mathf.Max(right, at.x / 800);
+                    bottom = Mathf.Min(bottom, at.y / 450); top = Mathf.Max(top, at.y / 450);
+                }
+                Assert.That(Mathf.Max(Mathf.Max(-left, right), Mathf.Max(-bottom, top)), Is.EqualTo(.8f).Within(.03f), $"yaw {yaw}: fills the frame to its margin");
+                Assert.That(Mathf.Abs(left + right), Is.LessThan(.06f), $"yaw {yaw}: centred across");
+                Assert.That(Mathf.Abs(bottom + top), Is.LessThan(.06f), $"yaw {yaw}: centred up and down");
+            }
+        }
+
+        [Test]
+        public void TheRoomMapKeepsTheRoomClearOfTheTitleAndTheLegend()
+        {
+            var outline = new[] { new Vector3(-300, 0, -900), new Vector3(250, 0, -900), new Vector3(400, 30, 700), new Vector3(-300, 0, 500) };
+            // the window the panel leaves: narrower, and lower than the middle (a title above, a legend below)
+            var window = new Rect(-.9f, -.8f, 1.8f, 1.5f);
+            foreach (float yaw in new[] { 0f, 135f, 290f })
+            {
+                var pose = MapPose.Frame(outline, new Vector3(50, 0, 60), yaw, 52, 30, 1.72f, window);
+                var projector = new MapProjector(pose, new Vector2(1720, 1000), 1600);
+                float left = 2, right = -2, bottom = 2, top = -2;
+                foreach (var point in outline)
+                {
+                    Assert.That(projector.Project(point, out var at), Is.True);
+                    left = Mathf.Min(left, at.x / 860); right = Mathf.Max(right, at.x / 860);
+                    bottom = Mathf.Min(bottom, at.y / 500); top = Mathf.Max(top, at.y / 500);
+                }
+                Assert.That(left, Is.GreaterThan(window.xMin - .02f), $"yaw {yaw}: inside on the left");
+                Assert.That(right, Is.LessThan(window.xMax + .02f), $"yaw {yaw}: inside on the right");
+                Assert.That(bottom, Is.GreaterThan(window.yMin - .02f), $"yaw {yaw}: above the legend");
+                Assert.That(top, Is.LessThan(window.yMax + .02f), $"yaw {yaw}: below the title");
+                Assert.That((left + right) * .5f, Is.EqualTo(window.center.x).Within(.04f), $"yaw {yaw}: centred across the window");
+                Assert.That((bottom + top) * .5f, Is.EqualTo(window.center.y).Within(.04f), $"yaw {yaw}: centred up and down the window");
+                Assert.That(Mathf.Max((right - left) / window.width, (top - bottom) / window.height), Is.EqualTo(1).Within(.04f), $"yaw {yaw}: fills the window one way");
+            }
+        }
+
+        [Test]
+        public void ThingsPartAndWhatThePlayerStandsOnStaysUnderTheArrow()
+        {
+            // the player on an exit, a second exit half under the arrow, a chest just beside it, a person, a chest far
+            // off, a marker that is not drawn, and a save sphere on the very spot the player stands on
+            var at = new[] { new Vector2(100, 50), new Vector2(102, 51), new Vector2(109, 50), new Vector2(100, 62), new Vector2(104, 52), new Vector2(400, 0), new Vector2(100, 50), new Vector2(99, 49) };
+            var radius = new[] { 10f, 7, 7, 6, 4, 6, 7, 7 };
+            const byte thing = MapMarkers.Drawn | MapMarkers.Thing, ground = thing | MapMarkers.Ground;
+            var how = new byte[] { MapMarkers.Drawn, ground, ground, thing, MapMarkers.Drawn, thing, 0, thing };
+            var clear = new float[at.Length];
+            MapMarkers.Spread(at, radius, how, clear, at.Length, 0, 2);
+            Assert.That(at[0], Is.EqualTo(new Vector2(100, 50)), "the player stays");
+            Assert.That(at[1], Is.EqualTo(new Vector2(102, 51)), "the exit the player stands on stays, under the arrow");
+            Assert.That(how[1] & MapMarkers.Held, Is.Not.Zero, "and is marked as held");
+            Assert.That(Vector2.Distance(at[2], at[0]), Is.InRange(14f, 30f), "the exit half under the arrow moves most of the way out");
+            Assert.That(how[2] & MapMarkers.Held, Is.Zero);
+            Assert.That(Vector2.Distance(at[3], at[0]), Is.GreaterThanOrEqualTo(17.9f), "the chest beside the arrow is clear of it");
+            Assert.That(Vector2.Distance(at[2], at[3]), Is.GreaterThanOrEqualTo(14f), "and the two are clear of each other");
+            Assert.That(Vector2.Distance(at[3], at[0]), Is.LessThan(45), "but still beside the spot");
+            Assert.That(at[4], Is.EqualTo(new Vector2(104, 52)), "people stay where they stand");
+            Assert.That(at[5], Is.EqualTo(new Vector2(400, 0)), "a marker with room is not moved");
+            Assert.That(at[6], Is.EqualTo(new Vector2(100, 50)), "a marker that is not drawn is not moved");
+            Assert.That(Vector2.Distance(at[7], at[0]), Is.GreaterThanOrEqualTo(18.9f), "a save sphere is never left under the arrow");
+            Assert.That(how[7] & MapMarkers.Held, Is.Zero);
+            for (int i = 2; i < 8; i++)
+                for (int j = i + 1; j < 8; j++)
+                    if ((how[i] & thing) == thing && (how[j] & thing) == thing)
+                        Assert.That(Vector2.Distance(at[i], at[j]), Is.GreaterThanOrEqualTo(radius[i] + radius[j] + 1f), $"things {i} and {j} are clear of each other");
+            // walking up to a thing does not make it jump: a little further in, a little less moved
+            float before = float.MaxValue;
+            for (float d = 10; d >= 5; d -= .25f)
+            {
+                var pair = new[] { Vector2.zero, new Vector2(d, 0) };
+                MapMarkers.Spread(pair, new[] { 10f, 7f }, new[] { MapMarkers.Drawn, ground }, new float[2], 2, 0, 2);
+                Assert.That(pair[1].x, Is.LessThanOrEqualTo(before + 1e-3f), $"at {d}");
+                Assert.That(before == float.MaxValue || before - pair[1].x < 3.5f, Is.True, $"at {d}: no jump ({before} to {pair[1].x})");
+                before = pair[1].x;
+            }
+            // the same input gives the same picture: no flicker
+            var again = new[] { new Vector2(100, 50), new Vector2(120, 50), new Vector2(120, 50) };
+            MapMarkers.Spread(again, radius, new[] { MapMarkers.Drawn, thing, thing }, new float[3], 3, 0, 2);
+            var third = new[] { new Vector2(100, 50), new Vector2(120, 50), new Vector2(120, 50) };
+            MapMarkers.Spread(third, radius, new[] { MapMarkers.Drawn, thing, thing }, new float[3], 3, 0, 2);
+            Assert.That(again, Is.EqualTo(third));
+            Assert.That(Vector2.Distance(again[1], again[2]), Is.GreaterThanOrEqualTo(14f), "two things on one spot part");
+            // without a player the things still part
+            var alone = new[] { new Vector2(0, 0), new Vector2(0, 0) };
+            MapMarkers.Spread(alone, new[] { 5f, 5f }, new[] { thing, thing }, new float[2], 2, -1, 2);
+            Assert.That(Vector2.Distance(alone[0], alone[1]), Is.GreaterThanOrEqualTo(11.9f));
+        }
+
+        private static readonly Rect Panel = Rect.MinMaxRect(-800, -360, 800, 400);
+
+        private static void AssertClear(MapLabels.Placed placed, Rect own, Rect[] taken, int count, string what)
+        {
+            Assert.That(placed.Fits, Is.True, what + ": a free place was found");
+            Assert.That(MapLabels.Within(Panel, placed.Label), Is.True, what + ": the label is inside the panel");
+            for (int i = 0; i < count; i++)
+            {
+                if (MapLabels.Within(own, taken[i])) continue;
+                Assert.That(placed.Label.Overlaps(taken[i]), Is.False, $"{what}: the label covers nothing ({i})");
+                Assert.That(placed.Leader.Overlaps(taken[i]), Is.False, $"{what}: the line crosses nothing ({i})");
+            }
+            // the line joins the group's edge to the label and stays outside the group
+            Assert.That(placed.Leader.width * placed.Leader.height, Is.GreaterThan(0), what + ": there is a line");
+            var inner = Rect.MinMaxRect(own.xMin + .5f, own.yMin + .5f, own.xMax - .5f, own.yMax - .5f);
+            Assert.That(placed.Leader.Overlaps(inner), Is.False, what + ": the line does not run through its own group");
+        }
+
+        [Test]
+        public void ALabelSitsAboveItsMarkerWhenNothingIsInTheWay()
+        {
+            var spot = new Rect(-8, 92, 16, 16);
+            var taken = new[] { spot };
+            var placed = MapLabels.Place(spot, new Vector2(150, 25), taken, 1, Panel, 9, 34);
+            AssertClear(placed, spot, taken, 1, "alone");
+            Assert.That(placed.Label.yMax, Is.EqualTo(spot.yMin - 9).Within(1e-3f), "above, near");
+            Assert.That(placed.Label.center.x, Is.EqualTo(spot.center.x).Within(1e-3f));
+            Assert.That(placed.Leader.yMax, Is.EqualTo(spot.yMin).Within(1e-3f), "the line ends on the marker's edge");
+        }
+
+        [Test]
+        public void NoLabelOrLineCrossesThePlayersArrowItsTagOrAnotherMarker()
+        {
+            // the player stands on an exit: the arrow, the tag under it, the exit under the arrow, a save sphere to
+            // the right, people above, and a second exit a little way off
+            var arrow = new Rect(88, 188, 24, 24);
+            var tag = new Rect(76, 215, 48, 20);
+            var exit = new Rect(92, 193, 16, 16);
+            var sphere = new Rect(115, 190, 18, 18);
+            var person = new Rect(94, 150, 10, 10);
+            var other = new Rect(40, 262, 16, 16);
+            var taken = new Rect[16];
+            int n = 0;
+            taken[n++] = arrow; taken[n++] = tag; taken[n++] = exit; taken[n++] = sphere; taken[n++] = person; taken[n++] = other;
+            var group = MapLabels.Union(MapLabels.Union(arrow, tag), exit);
+            var first = MapLabels.Place(group, new Vector2(150, 25), taken, n, Panel, 9, 34);
+            AssertClear(first, group, taken, n, "the exit under the player");
+            Assert.That(first.Label.xMax, Is.LessThan(group.xMin), "on the side away from the save sphere");
+            Assert.That(first.Leader.Overlaps(arrow) || first.Leader.Overlaps(tag), Is.False, "the line never crosses the arrow or its tag");
+            taken[n++] = first.Label; taken[n++] = first.Leader;
+            // the second exit's label keeps clear of all of that, the first label and its line too
+            var second = MapLabels.Place(other, new Vector2(170, 25), taken, n, Panel, 9, 34);
+            AssertClear(second, other, taken, n, "the exit beside it");
+            Assert.That(second.Label.Overlaps(first.Label), Is.False);
+            taken[n++] = second.Label; taken[n++] = second.Leader;
+            // a marker straight above an exit: the line does not go through it
+            var below = new Rect(292, 100, 16, 16);
+            var above = new Rect(294, 70, 12, 12);
+            taken[n++] = below; taken[n++] = above;
+            var third = MapLabels.Place(below, new Vector2(120, 25), taken, n, Panel, 9, 34);
+            AssertClear(third, below, taken, n, "an exit under another marker");
+            Assert.That(third.Leader.Overlaps(above), Is.False);
+        }
+
+        [Test]
+        public void ALabelWithNoFreeSideSaysSoAndStaysInThePanel()
+        {
+            var spot = new Rect(-8, -8, 16, 16);
+            var taken = new[] { new Rect(-400, -200, 800, 400) };
+            var placed = MapLabels.Place(spot, new Vector2(150, 25), taken, 1, Panel, 9, 34);
+            Assert.That(placed.Fits, Is.False);
+            Assert.That(placed.Label.xMin, Is.GreaterThanOrEqualTo(Panel.xMin));
+            Assert.That(placed.Label.xMax, Is.LessThanOrEqualTo(Panel.xMax));
+            // at the panel's edge the label takes a side that is inside
+            var edge = new Rect(Panel.xMax - 30, -340, 16, 16);
+            var corner = MapLabels.Place(edge, new Vector2(150, 25), new[] { edge }, 1, Panel, 9, 34);
+            Assert.That(corner.Fits, Is.True);
+            Assert.That(MapLabels.Within(Panel, corner.Label), Is.True);
+        }
+
+        private static Rect Screen(MapPose pose, Vector3[] points, float aspect)
+        {
+            var projector = new MapProjector(pose, new Vector2(1000 * aspect, 1000), 4000);
+            float left = 9, right = -9, bottom = 9, top = -9;
+            foreach (var point in points)
+            {
+                Assert.That(projector.Project(point, out var at), Is.True);
+                left = Mathf.Min(left, at.x / (500 * aspect)); right = Mathf.Max(right, at.x / (500 * aspect));
+                bottom = Mathf.Min(bottom, at.y / 500); top = Mathf.Max(top, at.y / 500);
+            }
+            return Rect.MinMaxRect(left, bottom, right, top);
+        }
+
+        [Test]
+        public void WallsNeverMakeTheFloorSmallOnTheRoomMap()
+        {
+            var floor = new[] { new Vector3(0, 0, 0), new Vector3(400, 0, 0), new Vector3(400, 0, 300), new Vector3(0, 0, 300) };
+            var window = new Rect(-.9f, -.8f, 1.8f, 1.5f);
+            const float aspect = 1.72f;
+            float before = -1;
+            // walls ever further out, to one side more than the other
+            foreach (float margin in new[] { 10f, 40f, 80f, 120f, 200f, 400f, 900f })
+            {
+                var walls = WalkGeometry.Outline(floor, new Bounds(new Vector3(200 + margin * .5f, 30, 150), new Vector3(400 + margin * 3, 80, 300 + margin * 2)), margin, 50);
+                foreach (float yaw in new[] { 0f, 70f, 200f })
+                {
+                    var pose = MapPose.FrameRoom(floor, walls, new Vector3(200, 0, 150), yaw, 52, 30, aspect, window);
+                    var on = Screen(pose, floor, aspect);
+                    float fills = Mathf.Max(on.width / window.width, on.height / window.height);
+                    Assert.That(fills, Is.GreaterThanOrEqualTo(.68f), $"margin {margin}, yaw {yaw}: the floor fills the free area");
+                    Assert.That(on.xMin, Is.GreaterThan(window.xMin - .02f), $"margin {margin}, yaw {yaw}: the floor is inside on the left");
+                    Assert.That(on.xMax, Is.LessThan(window.xMax + .02f), $"margin {margin}, yaw {yaw}: inside on the right");
+                    Assert.That(on.yMin, Is.GreaterThan(window.yMin - .02f), $"margin {margin}, yaw {yaw}: above the legend");
+                    Assert.That(on.yMax, Is.LessThan(window.yMax + .02f), $"margin {margin}, yaw {yaw}: below the title");
+                    if (margin <= 10)
+                    {
+                        // tight walls: all of them are in the frame too
+                        var all = Screen(pose, walls, aspect);
+                        Assert.That(all.xMin, Is.GreaterThan(window.xMin - .02f)); Assert.That(all.xMax, Is.LessThan(window.xMax + .02f));
+                        Assert.That(all.yMin, Is.GreaterThan(window.yMin - .02f)); Assert.That(all.yMax, Is.LessThan(window.yMax + .02f));
+                    }
+                }
+                // the same view with the walls a little further out: the camera moves a little, it does not jump
+                var here = MapPose.FrameRoom(floor, walls, new Vector3(200, 0, 150), 30, 52, 30, aspect, window);
+                if (before > 0) Assert.That(here.Distance, Is.GreaterThanOrEqualTo(before - 1e-2f), $"margin {margin}: further walls never bring the camera nearer");
+                before = here.Distance;
+            }
+            // far walls all round: the floor at its least size, in the middle of the free area
+            var far = WalkGeometry.Outline(floor, null, 2000, 50);
+            var centred = Screen(MapPose.FrameRoom(floor, far, new Vector3(200, 0, 150), 0, 52, 30, aspect, window), floor, aspect);
+            Assert.That(Mathf.Max(centred.width / window.width, centred.height / window.height), Is.EqualTo(.7f).Within(.03f));
+            Assert.That(centred.center.x, Is.EqualTo(window.center.x).Within(.04f));
+            Assert.That(centred.center.y, Is.EqualTo(window.center.y).Within(.04f));
+        }
+
+        [Test]
+        public void TheRoomMapTurnsALongRoomAcrossThePanel()
+        {
+            // a room three times as deep as it is wide, seen along its length
+            var deep = new[] { new Vector3(0, 0, 0), new Vector3(300, 0, 0), new Vector3(300, 0, 900), new Vector3(0, 0, 900) };
+            const float aspect = 2f;
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, 20), Is.EqualTo(90).Within(2.1f), "turned the short way: a quarter turn to the right from 20");
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, -30), Is.EqualTo(-90).Within(2.1f), "and to the left from -30");
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, 200), Is.EqualTo(270).Within(2.1f), "the nearer of the two ways round, whatever the heading");
+            foreach (float near in new[] { 20f, -30f, 200f, 5f })
+            {
+                float yaw = MapPose.YawToFill(deep, 52, aspect, near);
+                Assert.That(Mathf.Abs(Mathf.DeltaAngle(near, yaw)), Is.LessThanOrEqualTo(92f), $"from {near}: never more than a quarter turn");
+                var window = new Rect(-.9f, -.8f, 1.8f, 1.5f);
+                float turned = MapPose.Frame(deep, Vector3.zero, yaw, 52, 30, aspect, window).Distance, straight = MapPose.Frame(deep, Vector3.zero, near, 52, 30, aspect, window).Distance;
+                Assert.That(turned, Is.LessThan(straight * .75f), $"from {near}: the room is shown much larger");
+            }
+            // already across the panel, or nearly square: the minimap's heading is kept
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, 90), Is.EqualTo(90));
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, 84), Is.EqualTo(84), "a few degrees off gain too little to turn for");
+            var wide = new[] { new Vector3(0, 0, 0), new Vector3(900, 0, 0), new Vector3(900, 0, 300), new Vector3(0, 0, 300) };
+            Assert.That(MapPose.YawToFill(wide, 52, aspect, 0), Is.EqualTo(0));
+            Assert.That(MapPose.YawToFill(wide, 52, aspect, 180), Is.EqualTo(180));
+            Assert.That(MapPose.YawToFill(new[] { Vector3.zero, Vector3.right }, 52, aspect, 33), Is.EqualTo(33), "nothing to frame: no turn");
+            // a room that lies at a slant is turned to its own long side, not to the map's axes
+            var slant = new Vector3[4];
+            for (int i = 0; i < 4; i++) slant[i] = Quaternion.Euler(0, 35, 0) * deep[i];
+            float found = MapPose.YawToFill(slant, 52, aspect, 0);
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(found, 35 + 90)) < 3 || Mathf.Abs(Mathf.DeltaAngle(found, 35 - 90)) < 3, Is.True, $"turned to {found}");
+            Assert.That(found, Is.EqualTo(-55).Within(3f), "the nearer way from 0");
+        }
+
+        [Test]
+        public void TheRoomMapFramesTheWallsAroundTheFloor()
+        {
+            var hull = new[] { new Vector3(0, 0, 0), new Vector3(400, 0, 0), new Vector3(400, 10, 300), new Vector3(0, 0, 300) };
+            // open country: the ground around the floor, as far as the map draws it, and the walls' height
+            var open = WalkGeometry.Outline(hull, new Bounds(new Vector3(200, 0, 150), new Vector3(9000, 4000, 9000)), 60, 50);
+            Assert.That(open.Length, Is.EqualTo(8));
+            var b = new Bounds(open[0], Vector3.zero);
+            foreach (var p in open) b.Encapsulate(p);
+            Assert.That(b.min.x, Is.EqualTo(-60 * Mathf.Sqrt(.64f)).Within(1f));
+            Assert.That(b.max.y, Is.EqualTo(60).Within(1e-3f), "the walls' tops are framed");
+            Assert.That(b.min.y, Is.EqualTo(0).Within(1e-3f));
+            // a room with tight walls is framed on its walls, with the least margin where the floor reaches past them
+            var shell = new Bounds(new Vector3(200, 20, 180), new Vector3(430, 40, 300));
+            var tight = WalkGeometry.Outline(hull, shell, 60, 50);
+            b = new Bounds(tight[0], Vector3.zero);
+            foreach (var p in tight) b.Encapsulate(p);
+            Assert.That(b.min.x, Is.EqualTo(shell.min.x).Within(1e-3f), "out to the wall");
+            Assert.That(b.max.x, Is.EqualTo(shell.max.x).Within(1e-3f));
+            Assert.That(b.max.y, Is.EqualTo(shell.max.y).Within(1e-3f), "up to the wall's top");
+            Assert.That(b.min.z, Is.LessThan(-5f), "the floor past the walls keeps a margin");
+            foreach (var p in hull) Assert.That(b.Contains(p), Is.True, "the floor is always inside");
+            // a painted room: the floor and the least margin
+            var flat = WalkGeometry.Outline(hull, null, 0, 0);
+            b = new Bounds(flat[0], Vector3.zero);
+            foreach (var p in flat) b.Encapsulate(p);
+            Assert.That(b.size.y, Is.EqualTo(10).Within(1e-3f));
+            Assert.That(b.min.x, Is.InRange(-12f, -8f));
+        }
+
+        [Test]
+        public void PosesBlendTheShortWayRound()
+        {
+            var a = new MapPose(Vector3.zero, 350, 56, 100, 30);
+            var b = new MapPose(new Vector3(10, 0, 0), 10, 52, 400, 30);
+            var mid = MapPose.Lerp(a, b, .5f);
+            Assert.That(Mathf.DeltaAngle(mid.Yaw, 0), Is.EqualTo(0).Within(1e-3f));
+            Assert.That(mid.Distance, Is.EqualTo(200).Within(1e-2f), "the distance changes by ratio");
+            Near(new Vector3(5, 0, 0), mid.Target);
+            Assert.That(MapPose.Lerp(a, b, 0).Distance, Is.EqualTo(100));
+            Assert.That(MapPose.Lerp(a, b, 1).Pitch, Is.EqualTo(52));
+        }
+
+        [Test]
+        public void OpeningAndClosingTakeAThirdOfASecond()
+        {
+            var state = new MapOpenState();
+            Assert.That(state.Current, Is.EqualTo(MapOpenState.Phase.Closed));
+            Assert.That(state.Active, Is.False);
+            Assert.That(MapOpenState.Duration, Is.LessThanOrEqualTo(.35f));
+            state.Toggle();
+            Assert.That(state.Current, Is.EqualTo(MapOpenState.Phase.Opening));
+            Assert.That(state.HoldsGame, Is.True, "the game is held from the press");
+            state.Advance(MapOpenState.Duration / 2);
+            Assert.That(state.Progress, Is.EqualTo(.5f).Within(1e-4f));
+            Assert.That(state.Eased, Is.EqualTo(.5f).Within(1e-4f));
+            state.Advance(MapOpenState.Duration);
+            Assert.That(state.Current, Is.EqualTo(MapOpenState.Phase.Open));
+            Assert.That(state.Progress, Is.EqualTo(1));
+            state.Advance(5);
+            Assert.That(state.Current, Is.EqualTo(MapOpenState.Phase.Open));
+            state.Toggle();
+            Assert.That(state.Current, Is.EqualTo(MapOpenState.Phase.Closing));
+            Assert.That(state.HoldsGame, Is.False, "the game runs again as the map shrinks");
+            Assert.That(state.Active, Is.True, "but the keys stay the map's until it is shut");
+            state.Advance(MapOpenState.Duration * .25f);
+            state.Toggle();
+            Assert.That(state.Current, Is.EqualTo(MapOpenState.Phase.Opening), "pressed again half way: it grows back from where it is");
+            Assert.That(state.Progress, Is.EqualTo(.75f).Within(1e-4f));
+            state.Close();
+            state.Advance(MapOpenState.Duration);
+            Assert.That(state.Current, Is.EqualTo(MapOpenState.Phase.Closed));
+            Assert.That(state.Progress, Is.EqualTo(0));
+            state.Open(); state.Reset();
+            Assert.That(state.Active, Is.False);
+        }
+
+        [Test]
+        public void TheEaseStartsAndEndsAtRest()
+        {
+            Assert.That(MapOpenState.Ease(0), Is.EqualTo(0));
+            Assert.That(MapOpenState.Ease(1), Is.EqualTo(1));
+            Assert.That(MapOpenState.Ease(.01f), Is.LessThan(.001f));
+            Assert.That(MapOpenState.Ease(.99f), Is.GreaterThan(.999f));
+            float last = 0;
+            for (int i = 1; i <= 100; i++)
+            {
+                float e = MapOpenState.Ease(i / 100f);
+                Assert.That(e, Is.GreaterThanOrEqualTo(last));
+                last = e;
+            }
+        }
+
+        [Test]
+        public void TheMapPausesOnlyWhenNobodyElseHas()
+        {
+            var claim = new MapPauseClaim();
+            Assert.That(claim.Update(true, false, false), Is.EqualTo(MapPauseClaim.Action.Pause));
+            Assert.That(claim.Mine, Is.True);
+            Assert.That(claim.Update(true, false, true), Is.EqualTo(MapPauseClaim.Action.None), "its own pause is not taken twice");
+            Assert.That(claim.Update(false, false, true), Is.EqualTo(MapPauseClaim.Action.Resume));
+            Assert.That(claim.Mine, Is.False);
+            Assert.That(claim.Update(false, false, false), Is.EqualTo(MapPauseClaim.Action.None));
+        }
+
+        [Test]
+        public void APauseThatWasAlreadyThereIsLeftAlone()
+        {
+            var claim = new MapPauseClaim();
+            Assert.That(claim.Update(true, false, true), Is.EqualTo(MapPauseClaim.Action.None), "the developer overlay holds the game");
+            Assert.That(claim.Mine, Is.False);
+            Assert.That(claim.Update(false, false, true), Is.EqualTo(MapPauseClaim.Action.None), "closing the map does not resume it");
+            Assert.That(claim.Update(true, false, false), Is.EqualTo(MapPauseClaim.Action.Pause), "next time nobody holds it");
+        }
+
+        [Test]
+        public void TheEscMenuOwnsThePauseWhileItIsUp()
+        {
+            var claim = new MapPauseClaim();
+            Assert.That(claim.Update(true, true, false), Is.EqualTo(MapPauseClaim.Action.None), "the menu is up: the map asks for nothing");
+            claim = new MapPauseClaim();
+            claim.Update(true, false, false);
+            // the menu opens over the room map (which shuts): the map must not resume under the menu
+            Assert.That(claim.Update(false, true, true), Is.EqualTo(MapPauseClaim.Action.None));
+            Assert.That(claim.Mine, Is.True);
+            Assert.That(claim.Update(false, true, true), Is.EqualTo(MapPauseClaim.Action.None));
+            // the menu closed (and resumed): the map lets go of its own request
+            Assert.That(claim.Update(false, false, false), Is.EqualTo(MapPauseClaim.Action.Resume));
+            Assert.That(claim.Mine, Is.False);
+        }
+
+        // ---- settings and the key ---------------------------------------------------------------------------------
+
+        [Test]
+        public void MIsTheMapsKeyAndNeverReachesTheGame()
+        {
+            Assert.That(MapView.OpenKeyName, Is.EqualTo("M"));
+            Assert.That(MapView.OpenKeyScan, Is.EqualTo(0x32), "the key the game would see as DIK_M");
+            Assert.That(MapView.OpenKeyIsOurs, Is.True, "GameInput keeps it from the game");
+        }
+
+        [Test]
+        public void SettingsDefaultOnAndTakeARunsOverrides()
+        {
+            var settings = new MapSettings();
+            Assert.That(settings.Enabled && settings.HeadingUp && settings.Markers, Is.True);
+            Assert.That(settings.Size, Is.EqualTo(MapSettings.DefaultSize));
+            var args = new Dictionary<string, string>
+            {
+                ["minimap"] = "off", ["minimap-size"] = "9999", ["minimap-opacity"] = "0.5", ["minimap-rotation"] = "fixed", ["minimap-markers"] = "off"
+            };
+            var run = settings.WithOverrides(name => args.TryGetValue(name, out var value) ? value : null);
+            Assert.That(run.Enabled, Is.False);
+            Assert.That(run.Size, Is.EqualTo(MapSettings.MaxSize), "clamped");
+            Assert.That(run.Opacity, Is.EqualTo(.5f));
+            Assert.That(run.HeadingUp, Is.False);
+            Assert.That(run.Markers, Is.False);
+            Assert.That(settings.Enabled, Is.True, "the saved settings are not touched");
+            var same = settings.WithOverrides(_ => null);
+            Assert.That(same.Enabled && same.HeadingUp && same.Markers, Is.True);
+            var broken = new MapSettings { Size = float.NaN, Opacity = -3 };
+            broken.Clamp();
+            Assert.That(broken.Size, Is.EqualTo(MapSettings.DefaultSize));
+            Assert.That(broken.Opacity, Is.EqualTo(.35f));
+        }
+    }
+}
