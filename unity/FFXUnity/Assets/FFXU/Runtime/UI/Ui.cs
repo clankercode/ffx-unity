@@ -171,13 +171,16 @@ namespace FFXU.Runtime.UI
                 if (!_startup)
                 {
                     _startup = true;
-                    OptionsPanel.ApplyStartup(game);
                     // Keep explicit legacy Flash screenshot diagnostics operable.
                     _ownSaves = !GameSettings.Flag("selftest-legacy-save-screen") && game.OwnSaveScreen();
                 }
                 double now = Time.realtimeSinceStartupAsDouble;
-                Flash.Poll(game, now);
-                _opening.Tick(host, game, Flash, now);
+                if (!Pause.Blocking)
+                {
+                    Flash.Poll(game, now);
+                    _opening.Tick(host, game, Flash, now);
+                }
+                Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
                 if (host.StartupPackPending || host.View.Current is not { } s) return;
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
@@ -189,10 +192,12 @@ namespace FFXU.Runtime.UI
                     Battle.Render(s, _text);
                     Messages.Render(s, _text);
                 }
-                OptionsPanel.ApplyGlow();
-                _hud.Place();
-                Battle.Place();
-                _legacySaves.Render(s, Flash);
+                if (!Pause.Blocking)
+                {
+                    _hud.Place();
+                    Battle.Place();
+                    _legacySaves.Render(s, Flash);
+                }
                 // A sphere's prompt/fade removes field control before the native save
                 // screen reservation. Freeze the last playable frame at that first edge.
                 bool field = s.World.PlayerControl && !s.World.Paused && !s.World.Battle &&
@@ -206,8 +211,8 @@ namespace FFXU.Runtime.UI
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
-                _boosters.Render(s, Flash, now);
-                if (!saveBlocking) Pause.Tick(host, game, s, _text, Flash, now);
+                if (!Pause.Blocking) _boosters.Render(s, Flash, now);
+                if (!saveBlocking) Pause.Tick(host, game, s, _text);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
@@ -316,7 +321,7 @@ namespace FFXU.Runtime.UI
         {
             SaveCapture.Dispose();
             if (Instance == this) Instance = null;
-            GameHost.Instance?.Capture(Pause, false);
+            Pause?.Dispose();
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
             foreach (var font in _fontFallbacks) Destroy(font);
@@ -356,6 +361,8 @@ namespace FFXU.Runtime.UI
         {
             if (label.text != text) label.text = text;
         }
+
+        internal void SetScale(float scale) { if (_settings != null) _settings.scale = scale; }
 
         internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
     }
