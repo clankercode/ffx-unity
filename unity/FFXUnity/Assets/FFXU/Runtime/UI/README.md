@@ -10,7 +10,7 @@ PC options shell owns only its own navigation and calls into the game for
 parameter changes and boosters. Save rows and prompts come from the game's
 Flash calls, not from files in Steam's save directory.
 
-Use Esc for the PC menu, V for the field menu, B / Start for pause, and the
+Use Esc for the PC menu, F10 for options, V for the field menu, B / Start for pause, and the
 arrow keys and Enter / pad confirm to choose. System setting writes the UI
 preferences to `ui-settings.json` in `--data-dir`. The intro preference is
 available to the movie lane as `OptionsPanel.SkipIntro`. The startup notice
