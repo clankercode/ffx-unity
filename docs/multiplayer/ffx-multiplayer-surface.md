@@ -47,6 +47,13 @@ yet.
   the browser client. Desktop and native clients keep raw TCP on port 33333, unchanged.
   - **If FFXU ever targets WebGL:** `wss://<relay-host>/ffxmp`, subprotocol `ffxmp.v1` or `ffxmp.v2`, and one binary
     message per frame body. Section 2 of that design has the rules.
+  - **Also, from the exe-wasm-conversion session's relay of the same design:** TLS at Caddy on port 443, while
+    port 33333 tells TCP and WebSocket apart. Hello.proto must match the subprotocol. Auth and resume happen in
+    band only. After a fatal Error frame, the relay closes with code 4000 plus the ErrorCode. Messages are at most
+    1 MiB, and there's an Origin allow-list.
+  - **A WebSocket client:** offers `ffxmp.v1` now (and `ffxmp.v2` once protocol 2 ships), keeps a dead-man timer
+    of at least 10 s, and decides resume from in-band frames only (section 8, Q5).
+  - Hosting is the owner's decision. Questions go to ffx-multiplayer directly.
 - **A new ErrorCode 13, `bad_origin`.** TCP clients never receive it, but a client decodes it as a known code.
 - **Protocol 2 (resume after a drop) is the part a client must implement:**
   - counted frames, Ack, ResumeDone and Bye;
