@@ -32,7 +32,11 @@ namespace FFXU.Runtime.Setup
         private Material? _sea;
         private RenderTexture? _seaTexture;
         private Texture2D? _seaStill;
-        private VisualElement _horizon = null!;
+        private VisualElement _horizon = null!, _horizonStill = null!;
+        // the live sea's own clock (it starts where the still was taken) and the still's fade over it
+        private double _seaStart = -1, _seaShown = -1;
+        private float _stillOpacity = 1;
+        private const float SeaFade = 0.3f;
         private SetupChoice? _saved;
         private SetupDiscovery.Candidate? _candidate;
         private IReadOnlyList<SetupDiscovery.Candidate> _candidates = Array.Empty<SetupDiscovery.Candidate>();
@@ -94,7 +98,7 @@ namespace FFXU.Runtime.Setup
             if (host.Started) { BuildPanel(); return; }
             _active = true;
             _host.Capture(this, true);
-            _seaStill = Resources.Load<Texture2D>("SetupSeaStill");
+            _seaStill = Resources.Load<Texture2D>(SetupSea.StillFor(UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height)));
             // The still is drawn by IMGUI until the panel exists; an OnGUI left enabled afterwards runs every frame.
             if (_seaStill != null) gameObject.AddComponent<SeaStill>().Texture = _seaStill;
         }
@@ -120,6 +124,9 @@ namespace FFXU.Runtime.Setup
             _root.AddToClassList("setup-root");
             _horizon = new VisualElement { pickingMode = PickingMode.Ignore };
             _horizon.AddToClassList("setup-horizon"); _root.Add(_horizon); Ui.Show(_horizon, false);
+            // the still over the live sea until the sea has drawn, then faded out (SeaFade)
+            _horizonStill = new VisualElement { pickingMode = PickingMode.Ignore };
+            _horizonStill.AddToClassList("setup-horizon-still"); _horizon.Add(_horizonStill);
             _card = new VisualElement(); _card.AddToClassList("setup-frame"); _root.Add(_card);
             var brand = new Label("FFX Unity") { pickingMode = PickingMode.Ignore };
             brand.AddToClassList("setup-brand"); _card.Add(brand);
@@ -166,7 +173,9 @@ namespace FFXU.Runtime.Setup
             private void OnGUI()
             {
                 if (Texture == null || Event.current.type != EventType.Repaint) return;
-                GUI.DrawTexture(new Rect(0, 0, UnityEngine.Screen.width, UnityEngine.Screen.height), Texture, ScaleMode.StretchToFill);
+                // cropped to the window's aspect, as the panel shows it (never stretched)
+                var crop = SetupSea.Crop(Texture.width / (float)Texture.height, UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height));
+                GUI.DrawTextureWithTexCoords(new Rect(0, 0, UnityEngine.Screen.width, UnityEngine.Screen.height), Texture, crop);
             }
         }
 
@@ -183,14 +192,24 @@ namespace FFXU.Runtime.Setup
         private void DrawSea()
         {
             if (!_active || _sea == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
-            if (_seaTexture == null)
+            float aspect = UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height);
+            // Low-frequency scenery at the stills' height, full-resolution UI; the texture has the window's aspect.
+            int width = Mathf.Clamp(Mathf.RoundToInt(SetupSea.Height * aspect), 160, 2048);
+            if (_seaTexture == null || _seaTexture.width != width)
             {
-                // Low-frequency scenery, full-resolution UI. Its aspect is independent of this texture.
-                _seaTexture = new RenderTexture(640, 360, 0, RenderTextureFormat.ARGB32);
+                if (_seaTexture != null) Destroy(_seaTexture);
+                _seaTexture = new RenderTexture(width, SetupSea.Height, 0, RenderTextureFormat.ARGB32) { name = "FFXU setup sea", wrapMode = TextureWrapMode.Clamp };
                 _horizon.style.backgroundImage = Background.FromRenderTexture(_seaTexture);
             }
-            _sea.SetFloat("_Aspect", UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height));
-            Graphics.Blit(null, _seaTexture, _sea);
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (_seaStart < 0) _seaStart = now;
+            SetupSea.Draw(_sea, _seaTexture, aspect, (float)(now - _seaStart));
+            // the still stays over the sea for its first frame, then fades out
+            if (_seaShown < 0) { _seaShown = now; return; }
+            if (_stillOpacity <= 0) return;
+            _stillOpacity = Mathf.Clamp01(1 - (float)(now - _seaShown) / SeaFade);
+            _horizonStill.style.opacity = _stillOpacity;
+            if (_stillOpacity <= 0) Ui.Show(_horizonStill, false);
         }
 
         private void Hide()
@@ -661,7 +680,7 @@ namespace FFXU.Runtime.Setup
                 _uiWarmed = true;
                 BuildPanel();
                 Show();
-                if (_seaStill != null) _horizon.style.backgroundImage = Background.FromTexture2D(_seaStill);
+                if (_seaStill != null) _horizonStill.style.backgroundImage = Background.FromTexture2D(_seaStill);
                 Ui.Show(_card, false);
                 Discover();
                 Ui.BuildDeferred();
