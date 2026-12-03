@@ -48,8 +48,9 @@ namespace FFXU.Runtime.UI.Battle
         {
             public ClassicLibrary.Instance? Model;
             public double Built, First;
-            // a person's head: the bone that was highest when it was first framed, and the height it stood then
-            public int Head = -1;
+            // a person's head, from the skeleton as it was bound: the lowest and the highest bone of its top
+            // (-2: not looked for yet, -1: not found), and the body's size when it was first framed
+            public int Head = -2, Crown = -1;
             public float Height;
             public readonly List<Draw> Draws = new();
         }
@@ -170,12 +171,56 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < Cells; i++)
             {
                 var c = _cells[i];
-                if (i < Lives ? c.Battler < 0 : c.Key < 0) continue;
+                if (i < Lives ? c.Battler < 0 : c.Key < 0 || _now - c.Used >= InUse) continue;
                 line.Append(line.Length > 0 ? "; " : "").Append(i < Lives ? "live " : "still ").Append(i).Append(" battler ").Append(c.Battler)
                     .Append(c.Ready ? " ready" : " no picture").Append(c.Ready || c.Why == null ? "" : " (" + c.Why + ")");
                 if (c.Framed) line.Append(" at ").Append(c.Centre.ToString("F1")).Append(" radius ").Append(c.Radius.ToString("F1"));
             }
             return line.ToString();
+        }
+
+        private const string BoneName = "SkeletonNode_";
+        private static readonly List<Matrix4x4> Binds = new();
+        private static readonly List<(int Element, float Y)> Bound = new();
+
+        /// <summary>
+        /// The head of a model that stands upright as bound: of the bones in the top sixth of its height, the lowest
+        /// (the head's own) and the highest (the crown). A bone's snapshot element is in its name. Which way is up
+        /// in the bound pose is read off the posed bones (most keep their order from feet to head).
+        /// </summary>
+        private static void FindHead(ClassicLibrary.Instance model, DrawList list, Actor a)
+        {
+            list.Head = list.Crown = -1;
+            Bound.Clear();
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer skin || part.Mesh == null) continue;
+                var bones = skin.bones;
+                part.Mesh.GetBindposes(Binds);
+                for (int k = 0; k < bones.Length && k < Binds.Count; k++)
+                    if (bones[k] != null && bones[k].name.StartsWith(BoneName, System.StringComparison.Ordinal)
+                        && int.TryParse(bones[k].name.Substring(BoneName.Length), out int element) && element < a.Bones.Count)
+                        Bound.Add((element, Binds[k].inverse.m13));
+            }
+            Binds.Clear();
+            if (Bound.Count < 8) { Bound.Clear(); return; }
+            float meanBound = 0, meanPosed = 0;
+            foreach (var b in Bound) { meanBound += b.Y; meanPosed += GameStateView.BonePoint(a.World, a.Bones[b.Element].Matrix).y; }
+            meanBound /= Bound.Count; meanPosed /= Bound.Count;
+            float along = 0;
+            foreach (var b in Bound) along += (b.Y - meanBound) * (GameStateView.BonePoint(a.World, a.Bones[b.Element].Matrix).y - meanPosed);
+            float up = along < 0 ? -1 : 1, lo = float.PositiveInfinity, hi = float.NegativeInfinity;
+            foreach (var b in Bound) { lo = Mathf.Min(lo, up * b.Y); hi = Mathf.Max(hi, up * b.Y); }
+            float band = hi - (hi - lo) / 6, head = float.PositiveInfinity, crown = float.NegativeInfinity;
+            foreach (var b in Bound)
+            {
+                float y = up * b.Y;
+                if (y < band) continue;
+                if (y < head) { head = y; list.Head = b.Element; }
+                if (y > crown) { crown = y; list.Crown = b.Element; }
+            }
+            Bound.Clear();
+            if (list.Crown < 0) list.Head = -1;
         }
 
         /// <summary>For the checks: where a battler's root, bones and drawn meshes are.</summary>
@@ -459,22 +504,14 @@ namespace FFXU.Runtime.UI.Battle
             int bones = a.Bones.Count;
             if (person)
             {
-                // The head is the bone that is highest as the battler stands at the battle's start. It is followed
-                // from then on, so a leap or a fall keeps the face in the picture.
-                if ((uint)list.Head >= (uint)bones)
-                {
-                    list.Head = -1; list.Height = Mathf.Max(h, w);
-                    float best = float.NegativeInfinity;
-                    for (int i = 0; i < bones; i++)
-                    {
-                        var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
-                        if (box.Contains(p) && p.y > best) { best = p.y; list.Head = i; }
-                    }
-                }
-                if (list.Head >= 0)
+                // The head's bones are found once, in the pose the model was bound in, and followed from then on:
+                // a leap, a raised arm or a fall keeps the face in the picture.
+                if (list.Head == -2) { FindHead(model, list, a); list.Height = Mathf.Max(h, w); }
+                if (list.Head >= 0 && list.Head < bones && list.Crown < bones)
                 {
                     radius = .19f * list.Height;
-                    centre = GameStateView.BonePoint(a.World, a.Bones[list.Head].Matrix) - .45f * radius * Vector3.up;
+                    centre = .5f * (GameStateView.BonePoint(a.World, a.Bones[list.Head].Matrix) + GameStateView.BonePoint(a.World, a.Bones[list.Crown].Matrix))
+                        - .22f * radius * Vector3.up;
                 }
                 else radius = .36f * size.magnitude;
             }
