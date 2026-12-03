@@ -40,3 +40,16 @@ yet.
 - **Lane B10's battle UI and lane B13's text:** speech bubbles and a chat panel later reuse FFXU's text and
   world-anchored UI. No work now.
 - When a multiplayer lane starts, it reads the specs above at their then-current versions.
+
+## 2026-12-04 update
+
+- **The relay's WebSocket transport is designed, not built:** `notes/mp-ws/design.md` in ff33's notes. It's for
+  the browser client. Desktop and native clients keep raw TCP on port 33333, unchanged.
+  - **If FFXU ever targets WebGL:** `wss://<relay-host>/ffxmp`, subprotocol `ffxmp.v1` or `ffxmp.v2`, and one binary
+    message per frame body. Section 2 of that design has the rules.
+- **A new ErrorCode 13, `bad_origin`.** TCP clients never receive it, but a client decodes it as a known code.
+- **Protocol 2 (resume after a drop) is the part a client must implement:**
+  - counted frames, Ack, ResumeDone and Bye;
+  - a 30 s grace.
+
+  It comes in the netlab spec, which the chief sends when it lands.
