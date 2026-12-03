@@ -12,5 +12,9 @@ int ffxu_c_smoke(void) {
     ffxu_buf held = { (const uint8_t *)buf, 1 };
     if (ffxu_fx_hooks() != 0 || ffxu_fx_events(NULL, &held) != 0) return 5;
     if (ffxu_fx_draw_owners(NULL, 1, &held) != 0 || ffxu_fx_events(NULL, NULL) != 0) return 6;
+    /* lane B10: no name and no battle view without a game */
+    if (ffxu_battler_name(NULL, 0, buf, sizeof buf) >= 0 || !*buf) return 7;
+    ffxu_buf view = { (const uint8_t *)buf, 1 };
+    if (ffxu_battle_view(NULL, &view) != 0 || view.ptr != NULL || view.len != 0) return 8;
     return 0;
 }

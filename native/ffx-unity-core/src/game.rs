@@ -603,6 +603,11 @@ fn run_game(
     crate::esc::register(&mut table);
     crate::flash::register(&mut table);
     crate::media::register(&mut table);
+    crate::movie_eof::register(&mut table);
+    crate::fmod_trace::register(&mut table);
+    if crate::abi::diagnostics::atel_stall_enabled() {
+        crate::atel_stall::register(&mut table);
+    }
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
@@ -611,6 +616,7 @@ fn run_game(
     };
     let s = exec.shared();
     crate::snapshots::observe(s);
+    crate::battle::observe(s);
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);

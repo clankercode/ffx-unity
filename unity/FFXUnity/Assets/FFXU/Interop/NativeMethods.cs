@@ -51,6 +51,9 @@ namespace FFXU.Interop
         internal static extern int ffxu_stop(IntPtr g, double timeout);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_enable_atel_stall_check();
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_is_running(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -257,10 +260,10 @@ namespace FFXU.Interop
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_movie_state(IntPtr g, [Out] byte[] buf, uint cap);
 
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-        internal static extern int ffxu_request_movie_skip(IntPtr g, uint player);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_request_movie_skip(IntPtr g, uint player, uint seq);
 
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_import_movie([MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

@@ -200,3 +200,27 @@ Checks for this addendum:
 - A save at a sphere through FFXU's screen, which the game's own loader then reads back.
 - Pictures of the screen with 3 saves and with 1,000.
 - The visual-review-and-fix skill until both reviews pass.
+
+## Follow-up round (after B7 lands): owner bug first
+
+**"Load requires the title screen or free control in the field", shown on the title** (the owner, 2026-12-04,
+progress build 010). Their session:
+1. load a save from the title;
+2. play;
+3. return to the title;
+4. pick Load again.
+
+The log shows title → `znkd06` → title three times.
+
+**Likely cause:** `native/ffx-unity-core/src/abi/saves/load.rs` `load()` treats the title as settled only while
+`g_SaveData+2` still holds the opening map (`0x15c`). After a game has been loaded or played, `g_SaveData` holds
+that game's map. So a later title is never "settled", and the field check (`eligibility`) refuses it.
+
+**What to do:**
+- **Reproduce first:** a self-check that loads from the title, returns to the title, and loads again (and a third
+  time).
+- **The check:** accept the title whenever the title map is up and its menu is idle, without depending on what
+  `g_SaveData` holds. Upstream `ffx-hook/src/loadsave.rs` has no such guard. Find the game's own signal that the
+  title menu can take input: the title script's state or its ctrl work, not the save data.
+- **Keep refusing:** a pending jump, and a title that is still fading in.
+- **Gate:** the repeated-load self-check passes, and both books (Classic and Anywhere) load from a second title.
