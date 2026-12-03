@@ -82,9 +82,12 @@ variation, so prefer a same-session frozen comparison for renderer changes.
 
 For example, x-alpha save 21 held global update 275 at event frame 511; the
 oracle log's status samples bracketing that picture were event frames 240 and
-294. The Unity camera applied the transform in the held snapshot. The
-published pictures record their global update, not the exact event frame at
-capture; do not infer an event-frame target from those periodic samples.
+294. Save 21's camera transform and FOV were identical in four probe runs
+(x-alpha scores 4.842 and 17.301/255), while save 22 at update 1234 had a
+native vertical FOV of 21.09° on x-alpha versus 32.24–33.77° on x-left;
+Unity applied the camera it received in both cases. The published pictures
+record their global update, not the exact event frame at capture; do not
+infer an event-frame target from those periodic samples.
 
 Two known oracle defects are kept in the raw scores rather than matched by
 Unity:
