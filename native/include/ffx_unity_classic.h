@@ -73,6 +73,8 @@ int32_t ffxu_classic_texture_is_cube(ffxu_game *g, const char *path);
 int32_t ffxu_classic_effect_switches(ffxu_game *g, const char *effect, const char *const *names, uint32_t count, char *buf, uint32_t cap);
 int32_t ffxu_grid_node_name(ffxu_game *g, int64_t kind, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_place_name(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
+/* JPEG from the installed game, selected with the recorded position and place. */
+int32_t ffxu_save_picture(uint32_t place, float x, float y, float z, int32_t japanese, ffxu_buf *out);
 int32_t ffxu_weapon_name(ffxu_game *g, int64_t record, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_loc_text(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_loc_text_utf8(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);

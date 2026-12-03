@@ -35,6 +35,35 @@ namespace FFXU.Runtime.Saves
             | (uint)data[i + 2] << 16 | (uint)data[i + 3] << 24;
     }
 
+    public sealed class SavedPartyMember
+    {
+        public int Id { get; }
+        public uint Hp { get; }
+        public uint MaxHp { get; }
+        public byte SphereLevels { get; }
+        public byte[] Name { get; }
+        public byte Language { get; }
+
+        internal SavedPartyMember(int id, byte language, BinaryReader reader)
+        {
+            Id = id;
+            Language = language;
+            // PC header + PartyMember record and name table (ffx-state save reader).
+            long record = 0x40 + 0x55cc + id * 0x94;
+            reader.BaseStream.Position = record + 0x1c;
+            Hp = reader.ReadUInt32();
+            reader.ReadUInt32(); // MP
+            MaxHp = reader.ReadUInt32();
+            reader.BaseStream.Position = record + 0x3b;
+            SphereLevels = reader.ReadByte();
+            reader.BaseStream.Position = 0x40 + 0x634c + id * 20;
+            var name = reader.ReadBytes(20);
+            int end = Array.IndexOf(name, (byte)0);
+            if (end >= 0) Array.Resize(ref name, end);
+            Name = name;
+        }
+    }
+
     [Serializable]
     public sealed class SaveEntry
     {
@@ -172,6 +201,45 @@ namespace FFXU.Runtime.Saves
             }
         }
 
+        internal byte[] ReadPicture(SaveEntry entry, bool japanese)
+        {
+            using var reader = new BinaryReader(new MemoryStream(Load(entry), writable: false));
+            if (entry.Thumbnail.Length != 0 && IsPlain(entry.Thumbnail, false))
+            {
+                try
+                {
+                    using var png = new BinaryReader(System.IO.File.OpenRead(entry.Thumbnail));
+                    if (png.BaseStream.Length is > 0 and <= 2097152)
+                    {
+                        var bytes = png.ReadBytes((int)png.BaseStream.Length);
+                        // Only accept bounded PNG dimensions before handing bytes to Unity.
+                        if (bytes.Length >= 24 && bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 &&
+                            bytes[16] == 0 && bytes[17] == 0 && bytes[18] < 8 &&
+                            bytes[20] == 0 && bytes[21] == 0 && bytes[22] < 8) return bytes;
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            reader.BaseStream.Position = 0xdc;
+            var position = new[] { reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle() };
+            return Interop.FfxGame.SavePicture(entry.Header?.Place ?? 0, position, japanese);
+        }
+
+        public List<SavedPartyMember> ReadParty(SaveEntry entry)
+        {
+            using var reader = new BinaryReader(new MemoryStream(Load(entry), writable: false));
+            reader.BaseStream.Position = 5;
+            var ids = reader.ReadBytes(7);
+            // MenuSave_PackSave writes TOGetFFXLang here; stock Load also uses it to detect a rename.
+            byte language = reader.ReadByte();
+            var party = new List<SavedPartyMember>(ids.Length);
+            var seen = new HashSet<byte>();
+            foreach (byte id in ids)
+                if (id < 18 && seen.Add(id)) party.Add(new SavedPartyMember(id, language, reader));
+            return party;
+        }
+
         public List<SaveEntry> Read()
         {
             lock (_gate)
@@ -206,6 +274,11 @@ namespace FFXU.Runtime.Saves
                     if (entry == null || entry.version != 1 || entry.id != id ||
                         !DateTime.TryParseExact(entry.saved, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _)) continue;
                     SetPaths(entry, dir);
+                    using var reader = new BinaryReader(System.IO.File.OpenRead(entry.File));
+                    if (reader.BaseStream.Length != SaveSize) continue;
+                    var header = reader.ReadBytes(0x40);
+                    if (header.Length != 0x40) continue;
+                    entry.Header = new SaveHeader(header);
                     list.Add(entry);
                 }
                 catch (ArgumentException) { }
@@ -321,14 +394,110 @@ namespace FFXU.Runtime.Saves
                     if (sidecar?.version == 1)
                     {
                         entry.metadata = sidecar.metadata;
-                        if (IsPlain(file + ".png", false)) entry.Thumbnail = file + ".png";
+
                     }
                 }
                 catch (ArgumentException) { }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
+            if (IsPlain(file + ".png", false)) entry.Thumbnail = file + ".png";
             return entry;
+        }
+
+        public void WriteNumbered(bool classic, SaveEntry? overwrite, byte[] bytes,
+            string? metadata = null, byte[]? thumbnail = null)
+        {
+            if (bytes.Length != SaveSize) throw new InvalidDataException("Not an FFX PC save.");
+            lock (_gate)
+            {
+                EnsureDirectory(_root);
+                var directory = _root;
+                foreach (var part in classic ? new[] { "documents", "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X" } : new[] { "anywhere" })
+                {
+                    directory = Path.Combine(directory, part);
+                    EnsureDirectory(directory);
+                }
+                int slot = 1;
+                if (overwrite != null)
+                {
+                    if (!overwrite.Stock || overwrite.Classic != classic
+                        || !int.TryParse(overwrite.Id, NumberStyles.None, CultureInfo.InvariantCulture, out slot)
+                        || slot <= 0 || !IsPlain(SlotPath(directory, slot), false))
+                        throw new IOException("The selected save is no longer available to overwrite.");
+                }
+                else
+                {
+                    var occupied = new HashSet<int>(SlotNumbers(directory));
+                    while (occupied.Contains(slot) || SidecarExists(SlotPath(directory, slot) + ".json")
+                        || SidecarExists(SlotPath(directory, slot) + ".png")) slot = checked(slot + 1);
+                }
+                string target = SlotPath(directory, slot);
+                string staged = Path.Combine(directory, ".write-" + Guid.NewGuid().ToString("N"));
+                var sidecars = new[]
+                {
+                    (Suffix: ".json", Bytes: metadata == null ? null : System.Text.Encoding.UTF8.GetBytes(
+                        JsonUtility.ToJson(new SaveEntry { metadata = metadata }))),
+                    (Suffix: ".png", Bytes: thumbnail),
+                };
+                // Publish sidecars first, then commit the game file. Readers of this
+                // library take the same lock. Keep backups until the commit succeeds.
+                int published = 0;
+                bool committed = false;
+                try
+                {
+                    System.IO.File.WriteAllBytes(staged, bytes);
+                    foreach (var (suffix, payload) in sidecars)
+                    {
+                        if (overwrite != null && SidecarExists(target + suffix) && !IsPlain(target + suffix, false))
+                            throw new IOException("Save sidecar must be a regular file.");
+                        if (payload != null) System.IO.File.WriteAllBytes(staged + suffix, payload);
+                    }
+                    foreach (var (suffix, payload) in sidecars)
+                    {
+                        string path = target + suffix, temp = staged + suffix, backup = temp + ".old";
+                        if (overwrite != null && IsPlain(path, false))
+                        {
+                            if (payload != null) System.IO.File.Replace(temp, path, backup);
+                            else System.IO.File.Move(path, backup);
+                        }
+                        else if (payload != null) System.IO.File.Move(temp, path);
+                        ++published;
+                    }
+                    if (overwrite == null) System.IO.File.Move(staged, target);
+                    else System.IO.File.Replace(staged, target, null);
+                    committed = true;
+                }
+                finally
+                {
+                    if (!committed)
+                    {
+                        for (int i = published - 1; i >= 0; --i)
+                        {
+                            var (suffix, payload) = sidecars[i];
+                            string path = target + suffix, backup = staged + suffix + ".old";
+                            if (System.IO.File.Exists(backup))
+                            {
+                                if (payload != null) System.IO.File.Replace(backup, path, null);
+                                else System.IO.File.Move(backup, path);
+                            }
+                            else if (payload != null) System.IO.File.Delete(path);
+                        }
+                    }
+                    System.IO.File.Delete(staged);
+                    foreach (var (suffix, _) in sidecars)
+                    {
+                        System.IO.File.Delete(staged + suffix);
+                        if (committed) System.IO.File.Delete(staged + suffix + ".old");
+                    }
+                }
+            }
+        }
+
+        private static bool SidecarExists(string path)
+        {
+            try { System.IO.File.GetAttributes(path); return true; }
+            catch (FileNotFoundException) { return false; }
         }
 
         public SaveEntry CopyAutosave(bool classic)

@@ -16,7 +16,11 @@ namespace FFXU.Runtime.Saves
         private byte[]? _thumbnail;
         private Task<SaveEntry>? _write;
         private Task<byte[]>? _read;
-        private bool _loading, _classic;
+        private bool _loading, _classic, _numbered;
+        private bool _numberedWrite;
+        private SaveEntry? _overwrite;
+        internal SaveLibrary Library => _library;
+        internal event Action? NumberedSaved;
         internal bool Busy => _packed != null || _write != null || _read != null || _loading;
         internal event Action<string>? Notice;
         internal event Action? LoadQueued;
@@ -24,6 +28,16 @@ namespace FFXU.Runtime.Saves
         internal Task<List<SaveEntry>> Read() => Task.Run(_library.Read);
         internal Task Delete(SaveEntry entry) => Task.Run(() => _library.Delete(entry));
         internal Task Keep(SaveEntry entry) => Task.Run(() => _library.Keep(entry, entry.Label));
+
+        internal void SaveNumbered(FfxGame game, SaveEntry? overwrite, byte[]? thumbnail = null)
+        {
+            if (Busy) return;
+            Save(game, thumbnail);
+            if (_packed == null) return;
+            _numbered = true;
+            _classic = !game.AnywhereActive;
+            _overwrite = overwrite;
+        }
 
         internal void Save(FfxGame game, byte[]? thumbnail)
         {
@@ -51,14 +65,30 @@ namespace FFXU.Runtime.Saves
                     var thumbnail = _thumbnail;
                     _thumbnail = null;
                     var metadata = FfxGame.SaveResponseText(_text);
-                    if (code == 1) _write = Task.Run(() => _library.Save(packed, metadata, thumbnail, "Quick save", false));
+                    bool numbered = _numbered, classic = _classic;
+                    var overwrite = _overwrite;
+                    _numbered = false; _overwrite = null;
+                    if (code == 1)
+                    {
+                        _numberedWrite = numbered;
+                        _write = Task.Run(() =>
+                        {
+                            if (!numbered) return _library.Save(packed, metadata, thumbnail, "Quick save", false);
+                            _library.WriteNumbered(classic, overwrite, packed, metadata, thumbnail);
+                            return overwrite ?? new SaveEntry();
+                        });
+                    }
                     else Notice?.Invoke(code == -2 ? "Save details are too large." : metadata);
                 }
             }
             if (_write is { IsCompleted: true } write)
             {
                 _write = null;
-                if (write.IsCompletedSuccessfully) Notice?.Invoke("Saved here.");
+                if (write.IsCompletedSuccessfully)
+                {
+                    Notice?.Invoke(_numberedWrite ? "Game saved." : "Saved here.");
+                    if (_numberedWrite) NumberedSaved?.Invoke();
+                }
                 else Notice?.Invoke(write.Exception?.GetBaseException().Message ?? "Save canceled.");
             }
             if (_read is { IsCompleted: true } read)
