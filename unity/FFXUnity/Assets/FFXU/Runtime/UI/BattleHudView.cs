@@ -32,8 +32,8 @@ namespace FFXU.Runtime.UI
         internal bool BarEnabled = true;
         internal static bool Measure;
         internal static long MeasuredTicks, MeasuredBytes;
-        /// <summary>The same time by part: the bar's rows per update, its motion per frame, the avatars.</summary>
-        internal static long RenderTicks, TickTicks, PortraitTicks;
+        /// <summary>The same time by part: the bar's rows per update, its motion per frame (the avatars count their own).</summary>
+        internal static long RenderTicks, TickTicks;
 
         internal BattleHudView(VisualElement root)
         {
@@ -99,19 +99,18 @@ namespace FFXU.Runtime.UI
             for (int i = _popCount; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
         }
 
-        /// <summary>Every frame: the bar's motion, the avatars due, and the damage numbers over their battlers.</summary>
+        /// <summary>Every frame: the bar's motion, the request for the avatars due, and the damage numbers over their battlers.</summary>
         internal void Place()
         {
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
             _bar.Tick(Time.unscaledDeltaTime);
-            long mid = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (_bar.Rows > 0 && GameHost.Instance?.View.Current is { } s)
-                _portraits.Render(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
+                _portraits.Request(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
             if (Measure)
             {
-                long end = System.Diagnostics.Stopwatch.GetTimestamp();
-                MeasuredTicks += end - ticks; TickTicks += mid - ticks; PortraitTicks += end - mid;
+                long took = System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+                MeasuredTicks += took; TickTicks += took;
                 MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
             if (_popCount == 0 || Ui.Camera == null) return;

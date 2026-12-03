@@ -17,7 +17,9 @@ namespace FFXU.Runtime.UI.Battle
     /// that rate and its target takes the rest; while a target is chosen (both stand idle) they share evenly.
     ///
     /// A cell is drawn with a command buffer: the battler's renderers with their own materials, under a portrait
-    /// camera's matrices (no camera object, no culling pass, no layer). The framing comes from the snapshot's bones.
+    /// camera's matrices (no camera object, no culling pass, no layer). The cells are drawn just before the
+    /// frame's own cameras render: the models are posed and skinned for this frame by then, and the framing is
+    /// read off the same posed bones, so a fast move cannot leave the picture.
     /// At most one live cell and one still are drawn in a frame, more only while pictures are missing.
     /// </summary>
     internal sealed class BattlePortraits
@@ -56,6 +58,7 @@ namespace FFXU.Runtime.UI.Battle
             // a person's head, from the skeleton as it was bound: the lowest and the highest bone of its top
             // (-2: not looked for yet, -1: not found), and the body's size when it was first framed
             public int Head = -2, Crown = -1;
+            public Transform? HeadBone, CrownBone;
             public float Height;
             public readonly List<Draw> Draws = new();
         }
@@ -90,15 +93,51 @@ namespace FFXU.Runtime.UI.Battle
         internal int Version { get; private set; }
         /// <summary>Cells drawn since the start (for the checks).</summary>
         internal long Drawn { get; private set; }
-        /// <summary>For the cost check: the time spent handing the draws to the graphics device.</summary>
+        /// <summary>
+        /// For the cost check: the time and the allocations of drawing the avatars, and of that the time spent
+        /// handing the draws to the graphics device.
+        /// </summary>
         internal static bool Measure;
-        internal static long ExecuteTicks;
+        internal static long Ticks, Bytes, ExecuteTicks;
+
+        private Snapshot? _request;
+        private BattleView? _requestView;
+        private double _requestAt;
 
         internal BattlePortraits()
         {
             for (int i = 0; i < Cells; i++) _cells[i].Key = _cells[i].Battler = -1;
             Layout(UnitFor(Screen.height));
-            Application.quitting += Release;
+            RenderPipelineManager.beginContextRendering += BeforeRendering;
+            Application.quitting += Quit;
+        }
+
+        private void Quit()
+        {
+            RenderPipelineManager.beginContextRendering -= BeforeRendering;
+            Release();
+        }
+
+        /// <summary>Asks for this frame's avatars: they are drawn once the frame's models are posed and skinned.</summary>
+        internal void Request(Snapshot s, BattleView v, double now)
+        {
+            _request = s; _requestView = v; _requestAt = now;
+        }
+
+        private void BeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            if (_request is not { } s || _requestView is not { } v) return;
+            // another view's own render (a map, a preview) may come first: wait for the frame's
+            if (StateView3D.ClassicCamera is { } main && !cameras.Contains(main)) return;
+            _request = null;
+            long ticks = 0, bytes = 0;
+            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
+            Render(s, v, _requestAt);
+            if (Measure)
+            {
+                Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+                Bytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
+            }
         }
 
         /// <summary>
@@ -192,7 +231,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private const string BoneName = "SkeletonNode_";
         private static readonly List<Matrix4x4> Binds = new();
-        private static readonly List<(int Element, float Y)> Bound = new();
+        private static readonly List<(int Element, float Y, Transform Bone)> Bound = new();
 
         /// <summary>
         /// The head of a model that stands upright as bound: of the bones in the top sixth of its height, the lowest
@@ -211,7 +250,7 @@ namespace FFXU.Runtime.UI.Battle
                 for (int k = 0; k < bones.Length && k < Binds.Count; k++)
                     if (bones[k] != null && bones[k].name.StartsWith(BoneName, System.StringComparison.Ordinal)
                         && int.TryParse(bones[k].name.Substring(BoneName.Length), out int element) && element < a.Bones.Count)
-                        Bound.Add((element, Binds[k].inverse.m13));
+                        Bound.Add((element, Binds[k].inverse.m13, bones[k]));
             }
             Binds.Clear();
             if (Bound.Count < 8) { Bound.Clear(); return; }
@@ -227,8 +266,8 @@ namespace FFXU.Runtime.UI.Battle
             {
                 float y = up * b.Y;
                 if (y < band) continue;
-                if (y < head) { head = y; list.Head = b.Element; }
-                if (y > crown) { crown = y; list.Crown = b.Element; }
+                if (y < head) { head = y; list.Head = b.Element; list.HeadBone = b.Bone; }
+                if (y > crown) { crown = y; list.Crown = b.Element; list.CrownBone = b.Bone; }
             }
             Bound.Clear();
             if (list.Crown < 0) list.Head = -1;
@@ -309,7 +348,7 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>Draws what is due this frame.</summary>
-        internal void Render(Snapshot s, BattleView v, double now)
+        private void Render(Snapshot s, BattleView v, double now)
         {
             _now = now;
             // the world shows the battle once its map is up: until then the models stand where they last were
@@ -531,11 +570,12 @@ namespace FFXU.Runtime.UI.Battle
                 // The head's bones are found once, in the pose the model was bound in, and followed from then on:
                 // a leap, a raised arm or a fall keeps the face in the picture.
                 if (list.Head == -2) { FindHead(model, list, a); list.Height = Mathf.Max(h, w); }
-                if (list.Head >= 0 && list.Head < bones && list.Crown < bones)
+                if (list.HeadBone != null && list.CrownBone != null)
                 {
+                    // the bones as the model is posed this frame (between two of the game's poses), not the
+                    // newest snapshot's: in a fast move those are further apart than the picture is wide
                     radius = .19f * list.Height;
-                    centre = .5f * (GameStateView.BonePoint(a.World, a.Bones[list.Head].Matrix) + GameStateView.BonePoint(a.World, a.Bones[list.Crown].Matrix))
-                        - .22f * radius * Vector3.up;
+                    centre = .5f * (list.HeadBone.position + list.CrownBone.position) - .22f * radius * Vector3.up;
                 }
                 else radius = .36f * size.magnitude;
             }

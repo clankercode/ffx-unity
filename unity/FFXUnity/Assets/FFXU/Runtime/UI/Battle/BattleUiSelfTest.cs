@@ -230,7 +230,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (on == 1) { _own += (double)_ownTicks / Stopwatch.Frequency * 1000 / _n; _ownBytes += (double)_ownAlloc / _n; }
                     Debug.Log($"ffx battle-ui: cost segment {_segment} (bar {(on == 1 ? "on" : "off")}): {_n} frames, GPU {_gpuSum / _n:F3} ms, main thread {_mainSum / _n:F3} ms"
                         + (on == 1 ? $", the bar's own code {(double)_ownTicks / Stopwatch.Frequency * 1000 / _n:F4} ms and {(double)_ownAlloc / _n:F1} B a frame"
-                            + $" (rows {Ms(BattleHudView.RenderTicks, _n)}, motion {Ms(BattleHudView.TickTicks, _n)}, avatars {Ms(BattleHudView.PortraitTicks, _n)} of which the draw hand-over {Ms(BattlePortraits.ExecuteTicks, _n)};"
+                            + $" (rows {Ms(BattleHudView.RenderTicks, _n)}, motion {Ms(BattleHudView.TickTicks, _n)}, avatars {Ms(BattlePortraits.Ticks, _n)} of which the draw hand-over {Ms(BattlePortraits.ExecuteTicks, _n)};"
                             + $" {hud.Portraits.Drawn - _drawnAt} cell(s) drawn)" : ""));
                 }
                 _segment++;
@@ -267,7 +267,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_mainRecorder.Valid) _mainSum += _mainRecorder.LastValue * 1e-6;
             if (_allocRecorder.Valid) _allocSum += _allocRecorder.LastValue;
             _frameSum += Time.unscaledDeltaTime * 1000;
-            _ownTicks = BattleHudView.MeasuredTicks; _ownAlloc = BattleHudView.MeasuredBytes;
+            _ownTicks = BattleHudView.MeasuredTicks + BattlePortraits.Ticks; _ownAlloc = BattleHudView.MeasuredBytes + BattlePortraits.Bytes;
         }
 
         // ---- the acting battler's avatar over consecutive frames, as a contact sheet ----
@@ -323,7 +323,8 @@ namespace FFXU.Runtime.UI.Battle
         private void Zero(BattleHudView hud)
         {
             BattleHudView.MeasuredTicks = BattleHudView.MeasuredBytes = 0;
-            BattleHudView.RenderTicks = BattleHudView.TickTicks = BattleHudView.PortraitTicks = BattlePortraits.ExecuteTicks = 0;
+            BattleHudView.RenderTicks = BattleHudView.TickTicks = 0;
+            BattlePortraits.Ticks = BattlePortraits.Bytes = BattlePortraits.ExecuteTicks = 0;
             _drawnAt = hud.Portraits.Drawn;
         }
         private static string Ms(long ticks, int frames) => ((double)ticks / Stopwatch.Frequency * 1000 / frames).ToString("F4");
