@@ -185,6 +185,11 @@ namespace FFXU.Runtime.Saves
 
         private bool PlainQuick() => IsPlain(_root, true) && IsPlain(Path.Combine(_root, "anywhere"), true) && IsPlain(_quick, true);
 
+        internal List<SaveEntry> ReadManagedEntries()
+        {
+            lock (_gate) return ReadQuick();
+        }
+
         private List<SaveEntry> ReadQuick()
         {
             var list = new List<SaveEntry>();
