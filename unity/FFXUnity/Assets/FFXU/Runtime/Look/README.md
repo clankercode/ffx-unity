@@ -24,6 +24,8 @@ Three ways to use one field:
 
 - **A texture:** `new CausticsTexture(field, width, height, highPrecision, mips, updateRate, wrap)`, then
   `texture.Update()` once a frame. R8, or R16 with `highPrecision`. `updateRate` 0 draws every frame.
+  `texture.MinStep = n` redraws only once the pattern has moved `n` of the texture's pixels (by `field.Pace`,
+  the fastest wave's speed) or the settings have changed; the caustic glass sets it to one pixel of the picture.
 - **Inline in a shader:** `#include "Assets/FFXU/Runtime/Look/Caustics/Caustics.hlsl"`, call
   `Caustics(uv, _CausticsTone.w)`, and set the uniforms with `field.Apply(material)`, `Apply(block)` or
   `ApplyGlobal()`.
@@ -61,7 +63,8 @@ The source is halved into a pyramid once (dual Kawase, up to seven small texture
 pixels in all). The last pass reads, per pixel, the two levels around the radius its mask value asks for, each
 through a bicubic filter, and mixes them by variance. The radius changes continuously across the picture.
 `mask` may be `TextureHandle.nullHandle` for a plain blur at the maximum radius. Recording uses only raster
-passes and pooled pass data.
+passes and pooled pass data. The pyramid is only as deep as the largest radius needs (`MaskedBlur.LevelsFor`):
+four levels for a radius of 12 at 1080 lines.
 
 `MaskedBlurPass` is the same as a `ScriptableRenderPass` over a camera's picture (`Settings`, `Mask`, and an
 optional `Source` to show a still in the camera's place). `MaskedBlurFeature` wraps it as a renderer feature with
@@ -71,14 +74,14 @@ a mask texture set in the inspector.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `MinRadius`, `MaxRadius` | 0, 12 | The blur where the mask asks for none and for all: a Gaussian sigma |
+| `MinRadius`, `MaxRadius` | 0, 12 | The blur where the mask asks for none and for all: a Gaussian sigma. A thin sharp streak in a blurred picture shows the picture's fine texture as a row of dots; a minimum of about 4 avoids that |
 | `MaskContrast`, `MaskBias` | 1, 0 | `(mask - 0.5) x contrast + 0.5 + bias`, clamped |
 | `Polarity` | `BrightIsSharp` | Or `BrightIsBlurred` |
 | `MaskScale`, `MaskOffset` | 1, 0 | The mask's UV from the picture's |
 | `MaskChannel` | red | Weights of the mask's channels |
 | `Tint`, `Brightness`, `Saturation` | white, 1, 1 | Colour of the result |
 | `Light` | black | Light added where the mask is bright |
-| `Refraction` | 0 (off) | How far the mask's slope bends the view |
+| `Refraction` | 0 (off) | How far the mask's slope bends the view; the slope is read over 3 pixels either way, whatever the mask's size |
 | `Chromatic` | 0 (off) | How much further red bends, and blue less |
 | `ShowAmount` | off | Shows the blur amount as grey, for tuning a mask |
 
@@ -115,6 +118,33 @@ Dev builds only. `--look-test=caustic-glass|caustics|amount|off`, over the world
 `--no-game` or `--look-card`. See `LookTest.cs` for `--look-json`, `--look-polarity`, `--look-clock`,
 `--look-shot`, `--look-parity` and `--look-bench`.
 
+## Caustic glass
+
+`CausticGlass` owns a field, its texture and a `MaskedBlurPass`; `Look` is a `CausticGlassLook` (the caustics'
+settings, the blur's, and the mask's height in lines of a 1080-line picture, 432 by default) and `Strength` fades
+it. `CausticGlassLook.Default` is frosted water glass with bright = sharp: scale 1.5, speed 0.35, sharpness 0.35,
+blur 4 to 12, and a trace of light on the filaments. `look.ToJson()` and `CausticGlassLook.FromJson(json, fallback)`
+carry a look as text.
+
 ## Costs
 
-Not measured yet.
+Measured on the test box (Radeon RX 5700 XT, Vulkan, a window of 1861 x 1024, which is 92% of 1080p's pixels) at
+Besaid with the game held, by `--look-test=caustic-glass --look-bench=4`, 2026-12-04. Times at 1080p are those
+times 1.09 (by pixel count).
+
+| What | GPU time | Frame time |
+| --- | --- | --- |
+| The blur, default look (4 levels), once | 0.43 ms (0.47 ms at 1080p) | +0.58 to +0.60 ms |
+| The caustics, 512 x 512, one draw | about 0.006 ms | too small to measure |
+| The glass's own caustics (745 x 410), redrawn or held | 0.003 to 0.005 ms apart | 0.02 to 0.04 ms apart |
+
+- Frame rate with the glass on: 178 to 181 frames a second, against 199 to 203 with it off.
+- The frame time a pass adds is more than its GPU time: each of the blur's five passes also costs both CPU
+  threads (0.07 ms each for the five together).
+- A variant that made the blurred picture at half size, then showed it at full size, took less GPU time (0.31 ms)
+  and more frame time (+0.83 to +1.04 ms) on the same box, so it was dropped: frame time is what is seen.
+- With a redraw only once the pattern has moved a pixel, the glass's caustics were drawn on 37% of frames at 178
+  frames a second.
+- Allocation: the blur and the caustics add none that can be measured. Bytes allocated per frame, with the look
+  off, on, and repeated 9 and 17 times, follow one line in frame time (other threads allocate by the clock) to
+  within 5 bytes.
