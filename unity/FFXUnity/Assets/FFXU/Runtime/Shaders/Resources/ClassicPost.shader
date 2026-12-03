@@ -43,7 +43,7 @@ Shader "Hidden/FFXU/Classic/Post"
         {
             float4 c=SAMPLE_TEXTURE2D_X(_BlitTexture,sampler_PointClamp,i.texcoord);
             float3 g=Blur(TEXTURE2D_X_ARGS(_ffx_glow_texture,sampler_LinearClamp),i.texcoord,float2(0,2*_BlitTexture_TexelSize.y));
-            return float4(SRGBToLinear(saturate(c.rgb+saturate(g*_ffx_glow.z))),c.a);
+            return float4(saturate(c.rgb+saturate(g*_ffx_glow.z)),c.a);
         }
         float4 Decode(Varyings i):SV_Target
         {
