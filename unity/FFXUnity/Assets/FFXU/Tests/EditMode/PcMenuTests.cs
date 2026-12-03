@@ -152,7 +152,7 @@ namespace FFXU.Tests
             string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             try
             {
-                var fresh = UserSettings.Load(dir, false);
+                var fresh = UserSettings.Load(dir);
                 Assert.That(fresh.Background, NUnit.Framework.Is.EqualTo(1));
                 Assert.That(fresh.Movies, NUnit.Framework.Is.EqualTo(1));
                 Assert.That(fresh.MuteMusic, NUnit.Framework.Is.False);
@@ -161,7 +161,7 @@ namespace FFXU.Tests
                 System.IO.Directory.CreateDirectory(dir);
                 System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "settings.json"),
                     "{\"Background\":4,\"Movies\":-1,\"MuteVoice\":true,\"Voice\":0.4,\"ShowFps\":true}");
-                var loaded = UserSettings.Load(dir, false);
+                var loaded = UserSettings.Load(dir);
                 Assert.That(loaded.Background, NUnit.Framework.Is.EqualTo(1));
                 Assert.That(loaded.Movies, NUnit.Framework.Is.Zero);
                 Assert.That(loaded.MuteVoice, NUnit.Framework.Is.True);
@@ -170,7 +170,7 @@ namespace FFXU.Tests
                 loaded.Background = 0.25f; loaded.MuteMusic = true;
                 loaded.Save(dir);
                 loaded.Save(dir); // replaces the existing file
-                var again = UserSettings.Load(dir, false);
+                var again = UserSettings.Load(dir);
                 Assert.That(again.Background, NUnit.Framework.Is.EqualTo(0.25f).Within(1e-6));
                 Assert.That(again.MuteMusic, NUnit.Framework.Is.True);
             }
