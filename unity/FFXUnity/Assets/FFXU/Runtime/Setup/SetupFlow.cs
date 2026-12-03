@@ -53,6 +53,12 @@ namespace FFXU.Runtime.Setup
             ui.AddComponent<SetupFlow>().Initialize(host);
         }
 
+        /// <summary>
+        /// Shows the folder screens over the running game so the player can pick another copy for the next start
+        /// (the PC menu's Game page calls this). Main thread only. It never stops or restarts the running game: the
+        /// choice is saved to setup.json and used the next time FFX Unity starts. Does nothing before the game has
+        /// started or while the welcome is already showing.
+        /// </summary>
         public static void RequestChangeFolder()
         {
             if (GameHost.Instance is not { Started: true } host) return;
@@ -295,7 +301,7 @@ namespace FFXU.Runtime.Setup
         {
             ++_folderVersion;
             _loading = false;
-            bool prompt = reason.StartsWith("Choose ", StringComparison.Ordinal);
+            bool prompt = reason.StartsWith("Choose ", StringComparison.Ordinal) && !_changing;
             Screen("Find your game.", "Choose the folder with FFX.exe. In Steam: Properties → Installed Files → Browse.", prompt ? "" : reason);
             Debug.Log("FFXU setup: picker " + reason);
             // Automated runs browse only their own data folder, never the machine owner's home.
