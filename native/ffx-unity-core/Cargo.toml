@@ -8,6 +8,7 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+ffx-battle.workspace = true
 ffx-bridge.workspace = true
 ffx-host.workspace = true
 ffx-state.workspace = true

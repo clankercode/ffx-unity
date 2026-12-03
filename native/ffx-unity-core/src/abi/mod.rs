@@ -1,4 +1,5 @@
 //! C boundary helpers. These never dereference an audio-thread handle.
+mod battle;
 mod classic;
 mod core;
 #[cfg(test)]
