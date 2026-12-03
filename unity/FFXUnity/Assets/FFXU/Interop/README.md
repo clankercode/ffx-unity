@@ -75,7 +75,7 @@ field, battle, or cutscene states.
 The native PC menu wrapper does not use Flash: `ParametersEnabled` reads the
 last frame-boundary eligibility, `RequestParameters` queues a confirmed action,
 and `ParametersResult` polls the ticket without allocating. A successful gil
-request returns the authoritative gil plus one without advancing the game. The
-normal snapshot sees the new value after resuming. `CloseUnexpectedPcMenu` is a
+request returns the authoritative gil plus one. N1 currently grants one update
+to run a job, publishes the result in the next snapshot, and parks again. `CloseUnexpectedPcMenu` is a
 recovery request, not a way to operate the original menu. The native library
-exports 90 `ffxu_*` symbols at this revision.
+exports 95 `ffxu_*` symbols at this revision.

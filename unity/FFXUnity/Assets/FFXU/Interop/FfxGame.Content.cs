@@ -94,7 +94,6 @@ namespace FFXU.Interop
         public long RequestParameters(int action) => ffxu_parameters_request(_game, action);
         public long ParametersResult(long ticket) => ffxu_parameters_result(_game, ticket);
         public void CloseUnexpectedPcMenu() => ffxu_pc_menu_close(_game);
-        public bool SetPcMenuPaused(bool paused) => ffxu_set_paused(_game, Bit(paused)) != 0;
         public void SetNativeOpening(bool on) => ffxu_set_native_opening(_game, Bit(on));
         public (bool Waiting, bool FinishSent, bool Ended, bool TimedOut) OpeningState()
         {

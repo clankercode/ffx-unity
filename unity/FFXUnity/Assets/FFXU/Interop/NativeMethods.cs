@@ -279,9 +279,6 @@ namespace FFXU.Interop
         internal static extern void ffxu_pc_menu_close(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern int ffxu_set_paused(IntPtr g, int on);
-
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void ffxu_set_native_opening(IntPtr g, int on);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

@@ -29,7 +29,6 @@ namespace FFXU.Runtime.UI
         private int _cursor, _param;
         private GameHost _host;
         private FfxGame _game;
-        private Snapshot _snapshot;
         private UiText _text;
         private bool _open, _dirty, _pad, _warnedIggy, _direct;
         private int _openedAt;
@@ -93,8 +92,9 @@ namespace FFXU.Runtime.UI
             {
                 if (!(escape || view || settings)) return;
                 _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = view;
-                _openedAt = Time.frameCount; _cursor = 0; _note = "";
+                _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
                 host.CapturePcMenu(true);
+                AudioListener.pause = true;
                 PcMenuCore.Pause(game, true);
                 _background.Start();
                 _measurements?.Opened();
@@ -139,7 +139,7 @@ namespace FFXU.Runtime.UI
 
         internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
         {
-            _host = host; _game = game; _snapshot = s; _text = text;
+            _host = host; _game = game; _text = text;
             double now = Time.realtimeSinceStartupAsDouble;
             if (s.Menus.EscMenu && !_warnedIggy)
             {
@@ -156,7 +156,7 @@ namespace FFXU.Runtime.UI
                 return;
             }
             _background.Tick(_page == Page.Options && _options.Preview);
-            bool available = PcMenuCore.ParametersEnabled(game);
+            bool available = game.IsPaused && PcMenuCore.ParametersEnabled(game);
             if (_homeEnabled[3] != available) { _homeEnabled[3] = available; _dirty = true; }
             if (_pending != 0)
             {
@@ -171,6 +171,7 @@ namespace FFXU.Runtime.UI
             if (!_dirty) return;
             _dirty = false;
             bool options = _page == Page.Options;
+            _box.EnableInClassList("pc-shell-compact", !options);
             Ui.Show(_menu.Root, !options);
             Ui.Show(_categories.Root, options);
             Ui.Text(_help, (_pad ? PadHelp : KeyboardHelp)[_page == Page.Home ? 0 : 1]);
@@ -258,6 +259,7 @@ namespace FFXU.Runtime.UI
             _open = false; _options.Hide(); _background.Stop(); _dim.pickingMode = PickingMode.Ignore;
             Ui.Show(_box, false); Ui.Show(_dim, false);
             _host.CapturePcMenu(false);
+            AudioListener.pause = false;
             PcMenuCore.Pause(_game, false);
         }
         public void Dispose() { Resume(); _background.Dispose(); _measurements?.Dispose(); }
