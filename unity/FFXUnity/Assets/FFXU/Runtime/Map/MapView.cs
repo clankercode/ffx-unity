@@ -824,8 +824,8 @@ namespace FFXU.Runtime.RoomMap
             {
                 float r = _extent[_playerMarker] / scale;
                 arrow = new Rect(me.x - r, me.y - r, r * 2, r * 2);
-                // the tag hangs under the arrow; over it when a marker or the legend is below; not shown with no room
-                side = _tagSide = MapLabels.TagSide(TagBox(me, 1), TagBox(me, -1), _taken, 2, taken, free, _tagSide);
+                // the tag hangs under the arrow; over it or beside it when a marker or the legend is in the way; not shown with no room
+                side = _tagSide = MapLabels.TagSide(TagBox(me, 1), TagBox(me, -1), TagBox(me, 2), TagBox(me, -2), _taken, 2, taken, free, _tagSide);
                 tag = side != 0 ? TagBox(me, side) : arrow;
                 group = MapLabels.Union(arrow, tag);
             }
@@ -868,16 +868,28 @@ namespace FFXU.Runtime.RoomMap
                 used++;
             }
             for (int i = used; i < MaxLabels && _labels[i].style.visibility.value != Visibility.Hidden; i++) { Visible(_labels[i], false); Visible(_stems[i], false); }
-            if (side != 0 && side != _tagShown) { _tagShown = side; _you!.style.top = side > 0 ? TagDrop : -TagDrop - TagHeight; }
+            if (side != 0 && side != _tagShown)
+            {
+                _tagShown = side;
+                var you = _you!.style;
+                you.top = side == 1 ? TagDrop : side == -1 ? -TagDrop - TagHeight : -TagHeight * .5f;
+                you.left = side == 2 ? TagDrop + 2 : new StyleLength(StyleKeyword.Auto);
+                you.right = side == -2 ? TagDrop + 2 : new StyleLength(StyleKeyword.Auto);
+            }
             Pin(_you!.parent, player && side != 0, me, room);
         }
 
         /// <summary>The legend bar's height; the tag's distance from the arrow's middle, its height and half its width (UI units).</summary>
         private const float LegendBar = 46, TagDrop = 17, TagHeight = 16, TagHalf = 22;
 
-        /// <summary>The "YOU" tag's box on the panel, below (1) or above (-1) the arrow.</summary>
-        private static Rect TagBox(Vector2 me, int side) =>
-            new(me.x - TagHalf, side > 0 ? me.y + TagDrop - 1 : me.y - TagDrop - TagHeight - 1, TagHalf * 2, TagHeight + 2);
+        /// <summary>The "YOU" tag's box on the panel: below (1), above (-1), right (2) or left (-2) of the arrow.</summary>
+        private static Rect TagBox(Vector2 me, int side) => side switch
+        {
+            1 => new Rect(me.x - TagHalf, me.y + TagDrop - 1, TagHalf * 2, TagHeight + 2),
+            -1 => new Rect(me.x - TagHalf, me.y - TagDrop - TagHeight - 1, TagHalf * 2, TagHeight + 2),
+            2 => new Rect(me.x + TagDrop + 1, me.y - TagHeight * .5f - 1, TagHalf * 2, TagHeight + 2),
+            _ => new Rect(me.x - TagDrop - 1 - TagHalf * 2, me.y - TagHeight * .5f - 1, TagHalf * 2, TagHeight + 2)
+        };
 
         /// <summary>A marker's square on the panel, as far as its shape reaches: UI units from the picture's centre, y down.</summary>
         private Rect Spot(int index, float scale)
