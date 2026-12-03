@@ -757,7 +757,7 @@ public sealed partial class Menus
     /// list, `+0x44` count; `id &gt;&gt; 12`: 2 item, 3 command, 4 or 6
     /// monster command); none at level -1.
     /// </summary>
-    public byte[] BattleIds = [];
+    public byte[] BattleIds = Array.Empty<byte>();
     /// <summary>
     /// The PC save/load screen's state (`g_SaveMachineState`: 1..6
     /// saving, 0xb..0x11 loading, 0 closed).
@@ -888,7 +888,7 @@ public sealed partial class MenuOption
     /// Its name in the game's encoding (`MsMenuGetText(9, id, kana)`, the
     /// menu text the game loaded; kana names when the config says so).
     /// </summary>
-    public byte[] Name = [];
+    public byte[] Name = Array.Empty<byte>();
 
     /// <summary>Reads one from the encoding.</summary>
     public static MenuOption Read(ref StateReader r) => Read(ref r, null);
@@ -958,7 +958,7 @@ public sealed partial class Message
     /// the dictionary codes (`0x19`..`0x22`) and anything that cannot be
     /// read stay as their codes.
     /// </summary>
-    public byte[] Text = [];
+    public byte[] Text = Array.Empty<byte>();
     /// <summary>
     /// The option picked, once the player confirmed it: the record's
     /// first pick (`+0x18`, what `TOGetTableKind2Data` gives
@@ -1157,7 +1157,7 @@ public sealed partial class EffectInstance
     /// <summary>
     /// Its targets' character indices (`+0x10`, `+8` the count).
     /// </summary>
-    public byte[] Targets = [];
+    public byte[] Targets = Array.Empty<byte>();
 
     /// <summary>Reads one from the encoding.</summary>
     public static EffectInstance Read(ref StateReader r) => Read(ref r, null);
@@ -1562,7 +1562,7 @@ public sealed partial class MenuWindow
     /// The opener's five words (`+0x58`..`+0x6b`: kind, character,
     /// index, ...), `u32` little-endian each.
     /// </summary>
-    public byte[] Args = [];
+    public byte[] Args = Array.Empty<byte>();
 
     /// <summary>Reads one from the encoding.</summary>
     public static MenuWindow Read(ref StateReader r) => Read(ref r, null);
@@ -1856,12 +1856,12 @@ public sealed partial class Save
     /// The front line: 3 character indices (`+0x3d58`,
     /// `g_SaveInParty`; observed: 0xff in an empty place).
     /// </summary>
-    public byte[] Frontline = [];
+    public byte[] Frontline = Array.Empty<byte>();
     /// <summary>
     /// The back line: 17 (`+0x3d5b`, `g_SaveOutParty`; observed: 0xff
     /// in an empty place).
     /// </summary>
-    public byte[] Backline = [];
+    public byte[] Backline = Array.Empty<byte>();
     /// <summary>
     /// The 18 characters (`ply_save`, `+0x55cc`, 0x94 bytes each; and
     /// their names, `+0x634c`).
@@ -1875,13 +1875,13 @@ public sealed partial class Save
     /// <summary>
     /// The key items, a bit each (`+0x448c`, 8 `u16`, as bytes).
     /// </summary>
-    public byte[] KeyItems = [];
+    public byte[] KeyItems = Array.Empty<byte>();
     /// <summary>
     /// The commands from `0x3060` learnt by everybody
     /// (`g_SaveSharedCommands`, `+0x3d6c`, 56 bytes): command `0x3060 +
     /// i` is bit `i % 16` of `u16` `i / 16` (`MsSetSaveCommand`).
     /// </summary>
-    public byte[] SharedCommands = [];
+    public byte[] SharedCommands = Array.Empty<byte>();
 
     /// <summary>Reads one from the encoding.</summary>
     public static Save Read(ref StateReader r) => Read(ref r, null);
@@ -1944,7 +1944,7 @@ public sealed partial class PartyMember
     /// bytes at `+0x634c + 20 i`, up to the first 0; decode with the
     /// game's character set).
     /// </summary>
-    public byte[] Name = [];
+    public byte[] Name = Array.Empty<byte>();
     /// <summary>
     /// Joined (`+0x2c` bit 0, `MsGetSavePlyJoin`).
     /// </summary>
@@ -1960,7 +1960,7 @@ public sealed partial class PartyMember
     /// The 8 stats (`+0x2f`..`+0x36`): strength, defence, magic, magic
     /// defence, agility, luck, evasion, accuracy.
     /// </summary>
-    public byte[] Stats = [];
+    public byte[] Stats = Array.Empty<byte>();
     /// <summary>
     /// AP and all AP gained (`+0x18`, `+0x14`).
     /// </summary>
@@ -1995,7 +1995,7 @@ public sealed partial class PartyMember
     /// bytes): command `0x3000 + i` is bit `i % 16` of `u16` `i / 16`
     /// (`MsSetSaveCommand`); later ones are `Save.shared_commands`.
     /// </summary>
-    public byte[] Commands = [];
+    public byte[] Commands = Array.Empty<byte>();
     /// <summary>
     /// The overdrive mode in use (`+0x38`, copied to the battle actor's
     /// `+0x5bb` by `MsSetChrParam`/`MsSetSaveData`) and the modes had,
@@ -2144,7 +2144,7 @@ public sealed partial class ConfigRow
     /// The title in the game's encoding (`MsMenuGetText(7, id, kana)`,
     /// `TkMenuConfigMes`); empty on the PC row.
     /// </summary>
-    public byte[] Title = [];
+    public byte[] Title = Array.Empty<byte>();
     /// <summary>
     /// The value chosen (`+8`): an index into `options`.
     /// </summary>
@@ -2204,7 +2204,7 @@ public sealed partial class ConfigOption
     /// Its text in the game's encoding (`TkMenuConfigMes`); empty on
     /// the PC row.
     /// </summary>
-    public byte[] Text = [];
+    public byte[] Text = Array.Empty<byte>();
 
     /// <summary>Reads one from the encoding.</summary>
     public static ConfigOption Read(ref StateReader r) => Read(ref r, null);
@@ -2258,7 +2258,7 @@ public sealed partial class BattleEnd
     /// The AP each character still has to count (`g_TkBtlEndResults`
     /// `0x02310f20`, 18 `u32` little-endian, counted down to 0).
     /// </summary>
-    public byte[] Ap = [];
+    public byte[] Ap = Array.Empty<byte>();
     /// <summary>
     /// The results rows (`g_TkBtlEndList`, 14-byte entries from
     /// `0x01869f20`, the count byte `0x01869f18`).
@@ -2273,7 +2273,7 @@ public sealed partial class BattleEnd
     /// The gear won (`i8` count `0x02310f72`, up to 6 `u16` ids at
     /// `0x02310f8e`, `MsGetSaveWeapon`'s), `u16` little-endian each.
     /// </summary>
-    public byte[] Gear = [];
+    public byte[] Gear = Array.Empty<byte>();
     /// <summary>
     /// The gear doesn't fit (`0x0186a184`): the exchange pages.
     /// </summary>
@@ -2794,7 +2794,7 @@ public sealed partial class GearSpoil
     /// The name as the game gives it (`MsGetSaveWeaponName`), in the
     /// game's encoding; empty for a record not in use.
     /// </summary>
-    public byte[] Name = [];
+    public byte[] Name = Array.Empty<byte>();
 
     /// <summary>Reads one from the encoding.</summary>
     public static GearSpoil Read(ref StateReader r) => Read(ref r, null);
@@ -2845,7 +2845,7 @@ public sealed partial class MessageVar
     /// What `{VAR:n}` expands to, in the game's encoding (empty when
     /// it expands to nothing).
     /// </summary>
-    public byte[] Text = [];
+    public byte[] Text = Array.Empty<byte>();
     /// <summary>
     /// For `0x37`: the treasure's kind (`takara` record `+0`: 2 an
     /// item, 5 gear, 10 a key item, others gil; `msFieldItemGet`), else

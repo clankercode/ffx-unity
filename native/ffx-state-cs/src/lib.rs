@@ -54,7 +54,7 @@ fn cs_type(ty: Ty) -> String {
 fn cs_init(ty: Ty) -> &'static str {
     match ty {
         Ty::Str => " = \"\";",
-        Ty::Bytes => " = [];",
+        Ty::Bytes => " = Array.Empty<byte>();",
         Ty::Rgb => " = new byte[3];",
         Ty::Mat34 => " = new float[12];",
         Ty::Mat4 => " = new float[16];",
@@ -194,5 +194,7 @@ mod tests {
         assert!(g.contains("public List<Actor> Actors = new();"));
         assert!(g.contains("public Vector3 Position;"));
         assert!(g.contains("public float[] World = new float[12];"));
+        assert!(g.contains("public byte[] BattleIds = Array.Empty<byte>();"));
+        assert!(!g.contains(" = [];"), "Unity compiles with C# 9");
     }
 }
