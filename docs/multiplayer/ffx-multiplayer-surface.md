@@ -60,3 +60,29 @@ yet.
   - a 30 s grace.
 
   It comes in the netlab spec, which the chief sends when it lands.
+
+## 2026-12-04: protocol 2 spec final (designed, not merged)
+
+ffx-multiplayer reports the network lab and protocol 2 (resume after a drop) spec is final: ff33's
+`notes/mp-netlab/spec.md`. Lanes are starting; nothing is merged yet. A future FFXU client implements its §3
+(the wire table in §3.2, the counted frames in §3.3) and §4.1-4.3 (client link, session, one paused clock).
+
+- **Negotiation.** `Hello.proto = 2`. An older relay answers `Error {bad_proto}`: reconnect at once with
+  `proto = 1` and remember that for the server address until restart. Rooms never mix versions: a JoinRoom from the
+  other version gets `not_allowed`.
+- **New messages.**
+  - Client: Resume `0x0E` (proto, player id, 16-byte token, rx), Ack `0x0F`, Bye `0x10`, ReportLink `0x11`.
+  - Server: Welcome v2 adds the token and `grace_ms`; Resumed `0x8F`, ResumeDone `0x90`, ResumeFailed `0x91` (reasons
+    1 unknown, 2 expired, 3 backlog_lost, 4 bad_count, 5 kicked), Ack `0x92`, MemberLink `0x93`, LinkTable `0x94`.
+  - All little-endian and packed. After ResumeFailed the connection stays open: send a fresh Hello.
+- **Counted frames.** Only the room stream is counted, per peer, from 1, spanning rooms, with no index on the wire.
+  The exact counted/uncounted table is §3.3. The server counts a frame even when it refuses it.
+- **Timers.** A 30 s grace window. A 5 s dead-link timer for native clients (WebSocket clients keep at least 10 s).
+- **MemberLeft** gains reason 5, `link_lost`: show it as "lost connection".
+- **Token.** Issued once in Welcome, never rotated, held in memory only, compared in constant time. The player id is
+  guessable and is never the credential.
+- **Golden encodings** will be in the relay repo's `docs/proto2-vectors.json` once its lane P0 lands. A client's
+  codec tests check against that file. v1 stays byte-identical.
+
+Nothing changes in FFXU now: no multiplayer lane is planned yet. When one starts, it reads the spec at its
+then-current version and the vectors file.
