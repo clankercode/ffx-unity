@@ -17,6 +17,7 @@ namespace FFXU.Runtime
         private readonly bool[] _mouseButtons = new bool[5];
         private readonly Gamepad[] _pads = new Gamepad[4];
         private readonly PadState[] _sentPads = new PadState[4];
+        private readonly PadVibration[] _sentVibration = new PadVibration[4];
         private bool _mouseInside;
         private Vector2Int _mousePosition;
 
@@ -242,6 +243,7 @@ namespace FFXU.Runtime
                     _pads[i] = null;
                     _sentPads[i] = default;
                     _blockedPads[i] = default;
+                    _sentVibration[i] = default;
                 }
             foreach (var pad in Gamepad.all)
             {
@@ -255,6 +257,13 @@ namespace FFXU.Runtime
             for (int i = 0; i < _pads.Length; i++)
             {
                 if (_pads[i] == null) continue;
+                var vibration = active ? game.GetPadVibration(i) : default;
+                var previous = _sentVibration[i];
+                if (vibration.LowFrequency != previous.LowFrequency || vibration.HighFrequency != previous.HighFrequency)
+                {
+                    _pads[i].SetMotorSpeeds(vibration.LowFrequency / 65535f, vibration.HighFrequency / 65535f);
+                    _sentVibration[i] = vibration;
+                }
                 var next = active ? FilterPad(ReadPad(_pads[i]), ref _blockedPads[i]) : default;
                 var old = _sentPads[i];
                 if (next.Buttons == old.Buttons && next.LeftTrigger == old.LeftTrigger && next.RightTrigger == old.RightTrigger

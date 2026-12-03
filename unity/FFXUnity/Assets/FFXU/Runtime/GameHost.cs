@@ -256,8 +256,13 @@ namespace FFXU.Runtime
         {
             _audio?.Detach();
             if (Game == null) return;
-            try { Game.Dispose(); Game = null; Started = false; }
-            catch (TimeoutException e) { Debug.LogError($"ffx: {e.Message}"); } // OnDestroy retries after OnApplicationQuit.
+            try { _input.ReleaseHeld(Game); }
+            finally
+            {
+                try { Game.Dispose(); }
+                catch (TimeoutException e) { Debug.LogError($"ffx: {e.Message}"); }
+                finally { Game = null; Started = false; }
+            }
         }
     }
 }

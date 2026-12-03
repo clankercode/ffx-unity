@@ -26,7 +26,9 @@ int32_t ffxu_version(char *buf, uint32_t cap);
  * failure. Pass the game directory and a separate absolute save directory. A new
  * or empty save directory is marked as a sandbox on first use. */
 ffxu_game *ffxu_start(const char *game_dir, const char *documents, char *error, uint32_t cap);
-/* Returns 1 and destroys g, or 0 on timeout; then retry stop on the same g. */
+/* Waits at most 2 seconds (or a shorter timeout in seconds). Returns 1 if
+ * stopped, -1 if detached on timeout, 0 for NULL. Always consumes non-NULL g.
+ * Do not unload the library before process exit if a thread was detached. */
 int32_t ffxu_stop(ffxu_game *g, double timeout);
 int32_t ffxu_is_running(ffxu_game *g);
 int32_t ffxu_last_error(ffxu_game *g, char *buf, uint32_t cap);
@@ -64,6 +66,9 @@ int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
+/* Removes native frame pacing and mutes audio; snapshots still publish.
+ * The frontend chooses whether to present them. Returns 0 if not booted. */
+int32_t ffxu_set_fast(ffxu_game *g, int32_t on);
 
 void ffxu_scan_input(ffxu_game *g, int64_t scan, int32_t down);
 void ffxu_mouse_input(ffxu_game *g, const ffxu_mouse *event);
@@ -72,8 +77,13 @@ void ffxu_set_window(ffxu_game *g, const ffxu_vec2i *size, const ffxu_vec2i *scr
                      const ffxu_vec2i *origin);
 void ffxu_set_focus(ffxu_game *g, int32_t focused);
 void ffxu_set_poll_pads(ffxu_game *g, int32_t on);
+/* Increment (wrapping is allowed) when any pad input changes. The game
+ * decodes a pad only when packet_number differs from its last poll. */
 void ffxu_pad_state(ffxu_game *g, int32_t index, const ffxu_pad *state);
 void ffxu_pad_removed(ffxu_game *g, int32_t index);
+typedef struct ffxu_vibration { uint16_t low_frequency, high_frequency; } ffxu_vibration;
+/* Returns 1 for a connected pad; otherwise returns 0 and zeroes out. */
+int32_t ffxu_pad_vibration(ffxu_game *g, int32_t index, ffxu_vibration *out);
 /* Writes frames of interleaved 48-kHz stereo, returning the queued frames
  * copied. The remainder is zeroed. Safe on Unity's audio thread. Resample
  * and remap channels in Unity if its output format differs. */
