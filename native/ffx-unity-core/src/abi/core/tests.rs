@@ -101,11 +101,29 @@ fn headless_real_clock_and_besaid_devsave() {
         json["update"],
         u32::from_le_bytes(packet[8..12].try_into().unwrap())
     );
+    use crate::abi::saves::{ffxu_request_save_pack, ffxu_take_save_pack};
+    let mut packed = [0_u8; 0x6900];
+    let mut metadata = [0; 1024];
+    let mut take_pack = || unsafe {
+        ffxu_take_save_pack(
+            g,
+            packed.as_mut_ptr(),
+            packed.len() as u32,
+            metadata.as_mut_ptr(),
+            metadata.len() as u32,
+        )
+    };
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    wait_for(g, || match take_pack() {
+        0 => false,
+        -1 => true,
+        other => panic!("title unexpectedly packed a field save: {other}"),
+    });
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
     let mut reply = String::new();
     wait_for(g, || {
         reply = text(g, ffxu_request_results);
-        reply != "[]"
+        reply.contains("developer save 7") || reply.contains("err ")
     });
     eprintln!("DevSave(7): {reply}");
     assert!(!reply.contains("err "));
@@ -113,6 +131,21 @@ fn headless_real_clock_and_besaid_devsave() {
         let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
         s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
     });
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    wait_for(g, || match take_pack() {
+        0 => false,
+        1 => true,
+        other => panic!("Besaid did not pack a save: {other}"),
+    });
+    assert_eq!(u16::from_le_bytes([packed[0xfa], packed[0xfb]]), 0x46);
+    assert_eq!(
+        u16::from_le_bytes([packed[0xf8], packed[0xf9]]),
+        u16::from(packed[0x4c])
+    );
+    assert_eq!(&packed[0x1a..0x1c], &packed[0x64f4..0x64f6]);
+    let summary: serde_json::Value =
+        serde_json::from_slice(unsafe { CStr::from_ptr(metadata.as_ptr()) }.to_bytes()).unwrap();
+    assert_eq!(summary["map"], 0x46);
     // A setter is accepted synchronously, but completion is reported by the
     // game-thread observer at the next frame boundary.
     let party = [0, 1, 2, 3, 4, 5, 6, 0xff];
