@@ -13,15 +13,15 @@ namespace FFXU.Runtime.UI
     // Shared save-screen presentation. The host owns the game's open/close handshake.
     internal sealed class AnywhereLoadView : VisualElement
     {
-        private const int PageSize = 24;
+        private const int PageSize = 24, RowHeight = 68;
         private readonly Label _title;
         private readonly VisualElement _panel, _body;
         private readonly Image _picture = new() { scaleMode = ScaleMode.ScaleToFit };
         private readonly Label _details, _party;
         private Func<int, string>? _placeName;
-        private Func<byte[], string>? _decode;
+        private Func<SavedPartyMember, string>? _decode;
         private SaveEntry? _shown;
-        private readonly ListView _list = new() { fixedItemHeight = 62, virtualizationMethod = CollectionVirtualizationMethod.FixedHeight };
+        private readonly ListView _list = new() { fixedItemHeight = RowHeight, virtualizationMethod = CollectionVirtualizationMethod.FixedHeight };
         private readonly Label _status = new();
         private readonly Button _classic, _anywhere, _primary, _copy, _keep, _delete;
         private readonly VisualElement _confirmation = new();
@@ -69,14 +69,18 @@ namespace FFXU.Runtime.UI
             _list.style.minHeight = 0;
             _list.makeItem = MakeRow;
             _list.bindItem = BindRow;
-            _list.unbindItem = (element, _) => ((Row)element).ClearPicture();
+            _list.unbindItem = (element, _) => ((Row)element).Unbind();
             _list.destroyItem = element => ((Row)element).ClearPicture();
-            _list.selectionChanged += _ => UpdateActions();
+            _list.selectionChanged += _ =>
+            {
+                _list.Query<Row>().ForEach(row => row.SetSelected(_list.selectedIndex));
+                UpdateActions();
+            };
             _list.itemsChosen += _ => Submit();
             var actions = Bar(); _panel.Add(actions);
             _primary = ActionButton(actions, "Load", Submit);
             _copy = ActionButton(actions, "Copy autosave to a new slot", Copy);
-            _keep = ActionButton(actions, "Keep", () => ChangeManaged(false));
+            _keep = ActionButton(actions, "Protect from rotation", () => ChangeManaged(false));
             _delete = ActionButton(actions, "Delete", () => ChangeManaged(true));
             ActionButton(actions, "Back", GoBack);
             _panel.Add(_status);
@@ -104,7 +108,7 @@ namespace FFXU.Runtime.UI
         }
 
         internal void Open(SaveLibrary library, bool classic, bool saving, Func<int, string>? placeName = null,
-            Func<byte[], string>? decode = null, bool japanese = false)
+            Func<SavedPartyMember, string>? decode = null, bool japanese = false)
         {
             _library = library;
             _thumbnail = null; _placeName = placeName; _decode = decode; _japanese = japanese;
@@ -185,18 +189,21 @@ namespace FFXU.Runtime.UI
         private void BindRow(VisualElement element, int index)
         {
             var row = (Row)element;
-            row.ClearPicture();
+            row.Unbind();
+            row.Index = index;
+            row.SetSelected(_list.selectedIndex);
             var entry = Entry(index);
-            if (_saving && index == 0) { row.Label.text = "New save"; return; }
+            if (_saving && index == 0) { row.Heading.text = "New save"; return; }
             if (entry == null)
             {
                 int slotIndex = index - Prefix;
-                row.Label.text = _loadedPages.Contains(slotIndex / PageSize)
+                row.Heading.text = _loadedPages.Contains(slotIndex / PageSize)
                     ? "Save unavailable" : $"Save {_slots[slotIndex]}";
                 FetchPage(slotIndex / PageSize);
                 return;
             }
-            row.Label.text = $"{entry.Label}  ·  {Location(entry)}\n{PlayTime(entry)}  ·  {SavedAt(entry)}";
+            row.Heading.text = $"{entry.Label}  ·  {Location(entry)}";
+            row.Subtitle.text = $"{PlayTime(entry)}  ·  {SavedAt(entry)}";
             if (_thumbnail?.Invoke(entry) is { } image) row.Picture.image = image;
             else if (_library != null) FillRowPicture(row, entry);
 
@@ -368,7 +375,7 @@ namespace FFXU.Runtime.UI
                 var lines = new List<string>(party.Count);
                 foreach (var member in party)
                 {
-                    var name = _decode?.Invoke(member.Name);
+                    var name = _decode?.Invoke(member);
                     if (string.IsNullOrEmpty(name)) name = $"Party member {member.Id + 1}";
                     lines.Add($"{name}   S.Lv {member.SphereLevels}   HP {member.Hp:N0}/{member.MaxHp:N0}");
                 }
@@ -418,19 +425,30 @@ namespace FFXU.Runtime.UI
         private sealed class Row : VisualElement
         {
             internal readonly Image Picture = new() { scaleMode = ScaleMode.ScaleToFit };
-            internal readonly Label Label = new();
+            internal readonly Label Heading, Subtitle;
+            internal int Index = -1;
+            internal int Binding;
             internal Row()
             {
-                style.flexDirection = FlexDirection.Row;
-                style.alignItems = Align.Center;
-                style.height = 60;
-                Picture.style.width = 96; Picture.style.height = 54; Picture.style.flexShrink = 0;
                 AddToClassList("ui-row");
-                Label.enableRichText = false;
-                Label.style.flexGrow = 1; Label.style.minWidth = 0; Label.style.overflow = Overflow.Hidden;
-                Add(Picture); Add(Label);
+                AddToClassList("save-row");
+                style.height = RowHeight - 2;
+                Picture.style.width = 96; Picture.style.height = 54; Picture.style.flexShrink = 0;
+                Add(Picture);
+                var text = new VisualElement { pickingMode = PickingMode.Ignore };
+                text.AddToClassList("save-row-text");
+                Add(text);
+                Heading = Ui.Label(text, "save-row-heading");
+                Subtitle = Ui.Label(text, "save-row-subtitle");
             }
-            internal int Binding;
+            internal void SetSelected(int selected) => EnableInClassList("save-row-selected", Index >= 0 && Index == selected);
+            internal void Unbind()
+            {
+                Index = -1;
+                SetSelected(-1);
+                ClearPicture();
+                Heading.text = Subtitle.text = "";
+            }
             internal void ClearPicture()
             {
                 ++Binding;

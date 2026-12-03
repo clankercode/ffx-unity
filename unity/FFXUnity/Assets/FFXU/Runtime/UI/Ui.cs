@@ -75,6 +75,13 @@ namespace FFXU.Runtime.UI
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = new Vector2Int(1280, 720);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
+            if (GameSettings.Flag("selftest-save-input") && float.TryParse(GameSettings.Arg("selftest-save-scale"),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale)
+                && scale is >= 0.75f and <= 1.5f)
+            {
+                _settings.scaleMode = PanelScaleMode.ConstantPixelSize;
+                _settings.scale = scale;
+            }
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             _settings.sortingOrder = 10;
             var doc = gameObject.AddComponent<UIDocument>();
@@ -201,7 +208,12 @@ namespace FFXU.Runtime.UI
                 _saves.Open(_saveController.Library, !game.AnywhereActive, kind == 2,
                     place => _savePlaces.TryGetValue(place, out var name) ? name :
                         _savePlaces[place] = MessageView.Clean(game.PlaceName(place, _text.Language)),
-                    _text.Raw, _text.Language == "jp");
+                    member =>
+                    {
+                        string language = MessageView.LanguageCode(member.Language);
+                        LoadCjkFonts(language);
+                        return MessageView.Clean(game.DecodeText(member.Name, language));
+                    }, _text.Language == "jp");
                 return true;
             }
             if (_saveScreen == 0) return false;
