@@ -43,8 +43,13 @@ yet.
 
 ## 2026-12-04 update
 
-- **The relay's WebSocket transport is designed, not built:** `notes/mp-ws/design.md` in ff33's notes. It's for
-  the browser client. Desktop and native clients keep raw TCP on port 33333, unchanged.
+- **The relay's WebSocket transport is merged** (relay main `6e09755`; it was only designed when this section was
+  first written): the same binary protocol, v1 and protocol 2 with resume, over RFC 6455 binary frames on the same
+  port, where the first bytes `GET ` select WebSocket. Spec: the relay's `docs/protocol.md` §1.1; conformance:
+  `docs/ws-conformance.md`. A session resumes across transports (TCP to WebSocket and back), and that's tested. The
+  production URL `wss://relay.ffx.xk.io/ffxmp` is not live yet (no tunnel). FFXU needs nothing new: desktop and
+  native clients keep raw TCP on port 33333, unchanged; WebSocket only if FFXU ever targets WebGL or must pass a
+  proxy. The design: `notes/mp-ws/design.md` in ff33's notes.
   - **If FFXU ever targets WebGL:** `wss://<relay-host>/ffxmp`, subprotocol `ffxmp.v1` or `ffxmp.v2`, and one binary
     message per frame body. Section 2 of that design has the rules.
   - **Also, from the exe-wasm-conversion session's relay of the same design:** TLS at Caddy on port 443, while
