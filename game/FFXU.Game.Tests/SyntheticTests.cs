@@ -1,0 +1,158 @@
+using System;
+using System.Buffers.Binary;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using FFXU.Game.Archive;
+using FFXU.Game.Atel.Script;
+using FFXU.Game.Atel.Text;
+using FFXU.Game.Data;
+using FFXU.Game.Saves;
+using Xunit;
+
+namespace FFXU.Game.Tests;
+
+public sealed class SyntheticTests
+{
+    [Fact]
+    public void VbfReadsRawAndCompressedBlocks()
+    {
+        const string name = "test/example.bin";
+        byte[] raw = Enumerable.Range(0, VbfArchive.BlockSize).Select(i => (byte)i).ToArray();
+        byte[] tail = Enumerable.Repeat((byte)13, 125).ToArray();
+        using var compressed = new MemoryStream();
+        using (var zip = new ZLibStream(compressed, CompressionLevel.Fastest, leaveOpen: true)) zip.Write(tail);
+        byte[] pathBytes = Encoding.UTF8.GetBytes(name + "\0");
+        byte[] header = new byte[64 + 4 + pathBytes.Length + 4];
+        U32(header, 0, VbfArchive.Magic);
+        U32(header, 4, (uint)header.Length);
+        U32(header, 8, 1);
+        MD5.HashData(Encoding.UTF8.GetBytes(name)).CopyTo(header, 16);
+        U32(header, 40, (uint)(raw.Length + tail.Length));
+        U32(header, 48, (uint)header.Length);
+        U32(header, 64, (uint)(4 + pathBytes.Length));
+        pathBytes.CopyTo(header, 68);
+        U16(header, header.Length - 2, (ushort)compressed.Length);
+        string path = Path.GetTempFileName();
+        try
+        {
+            using (var file = File.Create(path))
+            {
+                file.Write(header);
+                file.Write(raw);
+                file.Write(compressed.ToArray());
+                file.Write(MD5.HashData(header));
+            }
+            using var archive = VbfArchive.Open(path);
+            Assert.Single(archive.Entries);
+            Assert.Null(archive.Find("missing"));
+            Assert.Equal(raw.Concat(tail).ToArray(), archive.Read("TEST\\EXAMPLE.BIN"));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void AssemblesAndReadsSyntheticEvent()
+    {
+        var assembler = new WorkerAssembler(1, 1);
+        assembler.Add("e0:\n pushimm -9\n l0:\n end\n");
+        var worker = assembler.Finish();
+        var image = new ScriptImage();
+        image.Workers.Add(new WorkerImage { Type = 2, Code = worker.Code, Entries = worker.Entries, Labels = worker.Labels });
+        var bytes = image.Write();
+        var container = new byte[64 + bytes.Length];
+        Encoding.ASCII.GetBytes("EV01").CopyTo(container, 0);
+        U32(container, 4, 64);
+        U32(container, 8, uint.MaxValue);
+        bytes.CopyTo(container, 64);
+        var file = ScriptFile.Parse(container);
+        string disasm = Assembly.Disassemble(file.Script);
+        Assert.Contains("pushimm -9", disasm);
+        Assert.Equal(container, file.ReplaceScript(Assembly.Assemble(file.Script, disasm)).ToArray());
+        Assert.Throws<AssemblyException>(() => Assembly.Assemble(file.Script, "worker 0\ne0:\n end"));
+        Assert.Throws<ScriptFormatException>(() => ScriptFile.Parse(new byte[4]));
+    }
+
+    [Fact]
+    public void DecodesMessagesAndAlternateFlags()
+    {
+        var charset = new Charset(Encoding.UTF8.GetBytes("xyz"), GameLanguage.English);
+        var bytes = charset.Encode("xyz{0a:41}x");
+        Assert.Equal("xyz{0a:41}x", charset.Decode(bytes));
+        var table = new MessageTable(new Message[] { new(bytes, 7, (bytes, 3)), new(null, 0) });
+        byte[] file = table.Write();
+        var reread = MessageTable.Parse(file);
+        Assert.Equal((ushort)3, reread.Messages[0].Alternate!.Value.Flags);
+        Assert.Null(reread.Messages[1].Text);
+        Assert.Equal(file, reread.Write());
+        file[^1] = 1;
+        Assert.Throws<InvalidDataException>(() => MessageTable.Parse(file));
+    }
+
+    [Fact]
+    public void KernelKeepsSparseIdsAndStringAux()
+    {
+        var file = new byte[44];
+        U16(file, 0, 2);
+        U16(file, 8, 4); U16(file, 10, 4); U16(file, 12, 4); U16(file, 14, 4); U32(file, 16, 32);
+        U16(file, 20, 8); U16(file, 22, 8); U16(file, 24, 4); U16(file, 26, 4); U32(file, 28, 36);
+        U16(file, 34, 7); U16(file, 36, 2);
+        Encoding.ASCII.GetBytes("hello\0").AsSpan(0, 4).CopyTo(file.AsSpan(40));
+        var table = KernelTable.Parse(file);
+        Assert.Equal(new ushort[] { 4, 8 }, table.Ids);
+        Assert.Null(table.Record(5));
+        Assert.Equal(((ushort)0, (ushort)7), table.StringReference(4, 0));
+        Assert.Equal("ll", Encoding.ASCII.GetString(table.String(8, 0)!.Value.Span));
+        file[28] = 35;
+        Assert.Throws<InvalidDataException>(() => KernelTable.Parse(file));
+    }
+
+    [Fact]
+    public void EncounterBlocksMayBeSharedAndFormationSlotsMayBeEmpty()
+    {
+        var bytes = new byte[53];
+        U32(bytes, 4, 16); U32(bytes, 8, 44); U32(bytes, 12, 53);
+        U16(bytes, 16, 5); U16(bytes, 30, 6);
+        new byte[] { 1, 1, 1, 13, 0, 4, 3, 7, 0x23 }.CopyTo(bytes, 44);
+        var table = EncounterTable.Parse(bytes);
+        Assert.Equal(2, table.Fields.Count);
+        var formation = Assert.Single(Assert.Single(Assert.Single(table.Blocks)).Formations);
+        Assert.Equal((byte)3, formation.Weight);
+        Assert.Equal((byte)2, formation.CurrentWeight);
+        var container = new byte[16 + 28];
+        U32(container, 0, 3); U32(container, 12, 16);
+        U16(container, 28, ushort.MaxValue); U16(container, 30, 0x1001);
+        var slots = FormationFile.Parse(container).MonsterSlots!;
+        Assert.Null(slots[0]);
+        Assert.Equal((ushort)0x1001, slots[1]);
+        Assert.Throws<InvalidDataException>(() => MonsterFile.Parse(container));
+    }
+
+    [Fact]
+    public void SavePreservesAllBytesAndChecksBothChecksums()
+    {
+        byte[] bytes = new byte[SaveFile.FileSize];
+        Assert.Equal((ushort)0xffff, SaveFile.Parse(bytes).ComputedChecksum); // TkCRC's entry 255 is zero.
+        U16(bytes, 0x40, 123);
+        U16(bytes, 0x40 + 0xbec, 987);
+        bytes[^1] = 0x75;
+        ushort crc = SaveFile.Parse(bytes).ComputedChecksum;
+        U16(bytes, 0x1a, crc); U32(bytes, 0x64f4, crc);
+        var save = SaveFile.Read(new MemoryStream(bytes));
+        Assert.True(save.HasValidChecksum);
+        Assert.Equal((ushort)123, save.Map);
+        Assert.Equal((ushort)987, save.StoryProgress);
+        Assert.Equal((byte)0x75, save.Tail[^1]);
+        using var output = new MemoryStream();
+        save.Write(output);
+        Assert.Equal(bytes, output.ToArray());
+        bytes[0x64f6] = 1;
+        Assert.False(SaveFile.Parse(bytes).HasValidChecksum);
+        Assert.Throws<InvalidDataException>(() => SaveFile.Parse(bytes.AsSpan(1)));
+    }
+
+    private static void U16(byte[] data, int at, ushort n) => BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(at), n);
+    private static void U32(byte[] data, int at, uint n) => BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at), n);
+}

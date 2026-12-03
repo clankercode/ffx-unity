@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FFXU.Game.Archive/FFXU.Game.Archive.csproj" />
+    <ProjectReference Include="../FFXU.Game.Atel/FFXU.Game.Atel.csproj" />
+    <ProjectReference Include="../FFXU.Game.Data/FFXU.Game.Data.csproj" />
+    <ProjectReference Include="../FFXU.Game.Saves/FFXU.Game.Saves.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+</Project>
