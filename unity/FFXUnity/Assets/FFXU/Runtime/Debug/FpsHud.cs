@@ -62,22 +62,21 @@ namespace FFXU.Runtime
 #endif
         }
 
+        // Prefixes, like Boot.SelfEndingFlags and GameHost.IsToolRun: --shot-dir= (UiSelfTest) and
+        // --bench-log=/--bench-json= (ClassicFrameTimes, BenchTest) take pictures or time runs too.
+        private static readonly string[] AutomationPrefixes = { "--selftest", "--shot", "--bench", "--ux-shots", "--world-frame-times" };
+
         public static bool IsAutomated(string[] args)
         {
             for (int i = 1; i < args.Length; i++)
             {
                 string arg = args[i];
-                if (arg.Equals("-batchmode", StringComparison.OrdinalIgnoreCase) ||
-                    arg.StartsWith("--selftest", StringComparison.Ordinal) ||
-                    IsOption(arg, "--shot") || IsOption(arg, "--bench") ||
-                    IsOption(arg, "--ux-shots") || IsOption(arg, "--world-frame-times")) return true;
+                if (arg.Equals("-batchmode", StringComparison.OrdinalIgnoreCase)) return true;
+                foreach (string prefix in AutomationPrefixes)
+                    if (arg.StartsWith(prefix, StringComparison.Ordinal)) return true;
             }
             return false;
         }
-
-        private static bool IsOption(string arg, string option) =>
-            arg.StartsWith(option, StringComparison.Ordinal) &&
-            (arg.Length == option.Length || arg[option.Length] == '=');
 
         public static bool InitialVisibility(bool dev, string[] args)
         {
