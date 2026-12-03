@@ -21,6 +21,7 @@ namespace FFXU.Runtime.UI
         private readonly MenuList _menu, _categories;
         private readonly OptionsPanel _options;
         private readonly PcMenuBackdrop _background;
+        private readonly PcMenuMeasurements _measurements;
         private readonly string[][] _rows = { Home, null, new string[4], new string[3], new string[2], new[] { "Keep playing", "Quit to desktop" } };
         private readonly bool[] _homeEnabled = { true, true, true, false, true };
         private readonly Action<int, bool> _select, _category;
@@ -47,6 +48,8 @@ namespace FFXU.Runtime.UI
 
         internal PauseView(VisualElement root, Ui ui)
         {
+            if (GameSettings.Flag("selftest-ux") || GameSettings.Flag("pc-menu-metrics"))
+                _measurements = new PcMenuMeasurements(() => _open);
             _select = Select;
             _category = SetCategory;
             var style = Resources.Load<StyleSheet>("pc-menu");
@@ -94,6 +97,7 @@ namespace FFXU.Runtime.UI
                 host.CapturePcMenu(true);
                 PcMenuCore.Pause(game, true);
                 _background.Start();
+                _measurements?.Opened();
                 if (settings) { _page = Page.Options; _options.Show(game); }
                 else _page = Page.Home;
                 _dim.pickingMode = PickingMode.Position;
@@ -250,11 +254,12 @@ namespace FFXU.Runtime.UI
         private void Resume()
         {
             if (!_open) return;
+            _measurements?.Report();
             _open = false; _options.Hide(); _background.Stop(); _dim.pickingMode = PickingMode.Ignore;
             Ui.Show(_box, false); Ui.Show(_dim, false);
             _host.CapturePcMenu(false);
             PcMenuCore.Pause(_game, false);
         }
-        public void Dispose() { Resume(); _background.Dispose(); }
+        public void Dispose() { Resume(); _background.Dispose(); _measurements?.Dispose(); }
     }
 }
