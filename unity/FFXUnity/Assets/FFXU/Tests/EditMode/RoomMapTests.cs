@@ -261,6 +261,52 @@ namespace FFXU.Tests.EditMode
             Assert.That(far, Is.EqualTo(.35f).Within(1e-4f), "far exits stay readable");
         }
 
+        private sealed class Pings : IMapMarkerSource
+        {
+            public void Collect(MapMarkerList markers)
+            {
+                var ping = MapMarker.AtField(MarkerKind.Ping, new Vector3(10, -5, 20));
+                ping.Label = "Rikku";
+                markers.Add(ping);
+            }
+        }
+
+        [Test]
+        public void OtherSourcesAddMarkersThroughTheSameList()
+        {
+            var source = new Pings();
+            MapMarkers.Register(source);
+            MapMarkers.Register(source);
+            try
+            {
+                Assert.That(MapMarkers.Sources, Has.Count.EqualTo(1), "registered once");
+                var list = new MapMarkerList(2);
+                MapMarkers.Sources[0].Collect(list);
+                Assert.That(list.Count, Is.EqualTo(1));
+                Near(new Vector3(10, 5, 20), list[0].Position);
+                Assert.That(list[0].Icon, Is.EqualTo(MarkerKind.Ping));
+                Assert.That(list[0].Label, Is.EqualTo("Rikku"));
+                Assert.That(list[0].Pinned, Is.True, "a ping beyond the edge stays on the rim");
+                Assert.That(list[0].Layer, Is.EqualTo(3));
+                Assert.That(list.Add(MapMarker.Of(MarkerKind.Person, Vector3.zero)), Is.True);
+                Assert.That(list.Add(MapMarker.Of(MarkerKind.Person, Vector3.zero)), Is.False, "a full list drops, it never grows");
+                Assert.That(list.Count, Is.EqualTo(2));
+            }
+            finally { MapMarkers.Unregister(source); }
+            Assert.That(MapMarkers.Sources, Is.Empty);
+        }
+
+        [Test]
+        public void MarkersTakeTheirIconsDefaults()
+        {
+            Assert.That(MapMarker.Of(MarkerKind.Exit, Vector3.zero).Layer, Is.EqualTo(0));
+            Assert.That(MapMarker.Of(MarkerKind.Person, Vector3.zero).Pinned, Is.False);
+            Assert.That(MapMarker.Of(MarkerKind.Chest, Vector3.zero).Pinned, Is.True);
+            Assert.That(MapMarker.Of(MarkerKind.Player, Vector3.zero).Layer, Is.EqualTo(4), "the player is drawn last");
+            Assert.That(float.IsNaN(MapMarker.Of(MarkerKind.Party, Vector3.zero).Facing), Is.True);
+            Assert.That(MapMarker.Of(MarkerKind.SaveSphere, Vector3.zero).Colour, Is.EqualTo(MapMarkers.Colour(MarkerKind.SaveSphere)));
+        }
+
         // ---- the room map's camera and state -----------------------------------------------------------------------
 
         [Test]

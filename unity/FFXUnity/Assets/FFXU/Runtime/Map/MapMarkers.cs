@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using FFXU.Api;
 using Unity.Collections;
@@ -8,11 +9,77 @@ using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.RoomMap
 {
-    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit }
+    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping }
+
+    /// <summary>
+    /// One thing marked on the map. The game's own markers and any other source's (a multiplayer layer's
+    /// players, fiends and pings) are the same thing to the view.
+    /// </summary>
+    public struct MapMarker
+    {
+        /// <summary>Where it is, in Unity space (<see cref="AtField"/> takes the game's field space).</summary>
+        public Vector3 Position;
+        /// <summary>The shape it is drawn with.</summary>
+        public MarkerKind Icon;
+        public Color32 Colour;
+        /// <summary>Its size against the icon's own (1).</summary>
+        public float Size;
+        /// <summary>Beyond the minimap's edge it stays on the rim with a pointer; otherwise it is not drawn there.</summary>
+        public bool Pinned;
+        /// <summary>The way it faces (the game's yaw, radians), for icons that point; NaN for none.</summary>
+        public float Facing;
+        /// <summary>Shown beside it in the room map (null: none). Keep the same string while it does not change.</summary>
+        public string? Label;
+        /// <summary>Drawing order, low first: 0 exits, 1 people, 2 things to walk to, 3 other sources, 4 the player.</summary>
+        public byte Layer;
+
+        /// <summary>A marker of <paramref name="icon"/> with that icon's colour, order and rim behaviour.</summary>
+        public static MapMarker Of(MarkerKind icon, Vector3 position) => new()
+        {
+            Position = position, Icon = icon, Colour = MapMarkers.Colour(icon), Size = 1, Facing = float.NaN,
+            Pinned = icon is MarkerKind.Exit or MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.Ping,
+            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest => 2, MarkerKind.Ping => 3, MarkerKind.Player => 4, _ => 1 })
+        };
+
+        /// <summary>The same, from a point in the game's field space (y down).</summary>
+        public static MapMarker AtField(MarkerKind icon, Vector3 field) => Of(icon, GameStateView.FieldPoint(field));
+    }
+
+    /// <summary>The frame's markers. Refilled every frame; it never grows, so filling it allocates nothing.</summary>
+    public sealed class MapMarkerList
+    {
+        private readonly MapMarker[] _items;
+        public int Count { get; private set; }
+        public MapMarkerList(int capacity) => _items = new MapMarker[capacity];
+        public ref readonly MapMarker this[int index] => ref _items[index];
+        public void Clear() => Count = 0;
+        /// <summary>False when the list is full (the marker is dropped).</summary>
+        public bool Add(in MapMarker marker)
+        {
+            if (Count >= _items.Length) return false;
+            _items[Count++] = marker;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Something that puts markers on the map. Called once a frame while the map shows, on the main thread;
+    /// it must not allocate. Register with <see cref="MapMarkers.Register"/>.
+    /// </summary>
+    public interface IMapMarkerSource
+    {
+        void Collect(MapMarkerList markers);
+    }
 
     /// <summary>What the map marks, from the game's live state only: nothing is guessed.</summary>
     public static class MapMarkers
     {
+        private static readonly List<IMapMarkerSource> Others = new();
+        /// <summary>The sources besides the game's own.</summary>
+        public static IReadOnlyList<IMapMarkerSource> Sources => Others;
+        public static void Register(IMapMarkerSource source) { if (!Others.Contains(source)) Others.Add(source); }
+        public static void Unregister(IMapMarkerSource source) => Others.Remove(source);
+
         /// <summary>
         /// A character's marker from its kind (0 party, 1 monster, 2 NPC, 3 aeon, 5 object) and model. Of the
         /// objects only two are marked: the save sphere (<c>f001</c> on every map) and the treasure chests
@@ -50,7 +117,8 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Creature => new Color32(255, 150, 120, 255),
             MarkerKind.SaveSphere => new Color32(104, 200, 255, 255),
             MarkerKind.Chest => new Color32(240, 176, 74, 255),
-            MarkerKind.Exit => new Color32(190, 255, 214, 255),
+            MarkerKind.Exit => new Color32(255, 200, 104, 255),
+            MarkerKind.Ping => new Color32(255, 240, 150, 255),
             _ => new Color32(255, 255, 255, 255)
         };
 
@@ -64,6 +132,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.SaveSphere => 4.6f,
             MarkerKind.Chest => 4.2f,
             MarkerKind.Exit => 4.4f,
+            MarkerKind.Ping => 2.6f,
             _ => 3
         };
 

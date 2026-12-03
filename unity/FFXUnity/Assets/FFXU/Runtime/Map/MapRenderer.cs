@@ -50,7 +50,7 @@ namespace FFXU.Runtime.RoomMap
         }
 
         private readonly CommandBuffer _cmd = new() { name = "FFXU map" };
-        private readonly Shader _surfaceShader;
+        private readonly Shader? _surfaceShader;
         private readonly Material _composite, _markers, _floor, _rim, _gate, _slabTop, _slabSide;
         private readonly Mesh _quad;
         private readonly List<RoomPart> _room = new();
@@ -150,7 +150,7 @@ namespace FFXU.Runtime.RoomMap
             bool solid = family == "FFXU/Classic/Map" && source.HasProperty("_DstBlend") && source.GetFloat("_DstBlend") < .5f;
             if (water || solid)
             {
-                m = Make(_surfaceShader);
+                m = Make(_surfaceShader!);
                 if (source.HasProperty("_Tex")) m.SetTexture("_Tex", source.GetTexture("_Tex"));
                 m.SetVector("_Tint", !water && source.HasProperty("_MaterialColour") ? source.GetVector("_MaterialColour") : Vector4.one);
                 m.SetFloat("_Cut", !water && source.IsKeywordEnabled("FFX_ALPHA_TEST") && source.HasProperty("_AlphaThreshold") ? source.GetFloat("_AlphaThreshold") : 0);
