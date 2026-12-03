@@ -4,7 +4,9 @@ Unity embeds the pinned ffx-rust host as `ffx_unity_core`. The host supplies the
 logic and runs on its own threads; Unity feeds input and draws from game-state
 packets. No game data is bundled. Give the library a read-only Steam HD Remaster
 installation containing `FFX.exe` and `data/FFX_Data.vbf`, and a separate,
-frontend-private documents folder for settings and saves. The Unity platform
+absolute, frontend-private documents folder for settings and saves. Use a
+new or empty folder on first launch; the library writes a `.ffxu-sandbox`
+marker to permit reuse. Never use the real game's save directory. The Unity platform
 has no Steam backend. No Unicorn or Ruffle features are enabled.
 
 ## Build and test
@@ -40,7 +42,9 @@ headers are the reference for each function and its JSON fields.
   when a playable scene is ready. Poll `ffxu_state` for `booted` and `outcome`;
   `ffxu_last_error` reports startup or rejected-request details. The upstream
   platform and other state are process-lifetime: restart the process to start
-  another game. Call `ffxu_set_native_opening(NULL, 1)` before boot to opt into
+  another game (including a second Editor Play session). Arrange for the Unity
+  owner to stop before a managed domain reload; losing the only handle leaves
+  restarting the process as the way to recover. Call `ffxu_set_native_opening(NULL, 1)` before boot to opt into
   native opening instead of skipping it.
 - `ffxu_stop` requests shutdown. A timeout returns 0 without destroying the
   handle, so the caller may retry. Returning 1 consumes the handle. Do not
@@ -59,7 +63,10 @@ headers are the reference for each function and its JSON fields.
 - `ffxu_audio_pull` is the only audio-thread function. Provide `2 * frames`
   floats at 48 kHz; the remainder beyond the returned frame count is silent.
   It does not allocate or wait for the producer lock. Unity must quiesce the
-  callback before destroying the handle. Unity's own hardware/mixer latency
+  callback before destroying the handle. When Unity stops pulling for 250 ms,
+  the mixer follows the wall clock and drops its stale audio before resuming.
+  Resample and remap channels on the Unity side if its output is not 48 kHz
+  stereo. Unity's own hardware/mixer latency
   is not measured by the native state.
 - `ffxu_request_battle` and `ffxu_request_devsave` queue a game-thread request;
   `ffxu_request_results` drains completion strings. `ffxu_set_battle_party`

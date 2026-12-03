@@ -175,7 +175,7 @@ struct AudioRing {
     samples: VecDeque<f32>,
     /// Unity's side has a player pulling (kept under the lock, so a push
     /// never lands after the player left).
-    attached: bool,
+    last_pull: Option<Instant>,
     /// Handing frames to the player (false at the start and after an
     /// underrun until the prefill frames are queued).
     playing: bool,
@@ -190,6 +190,12 @@ struct AudioRing {
 }
 
 impl AudioRing {
+    fn active(&self, now: Instant) -> bool {
+        self.last_pull.is_some_and(|t| {
+            now.saturating_duration_since(t) < std::time::Duration::from_millis(250)
+        })
+    }
+
     fn clear(&mut self) {
         self.samples.clear();
         // room for the most the queue holds and one more block, so a push
@@ -269,6 +275,7 @@ pub struct AudioStats {
 impl AudioQueue {
     /// The game asked for the output.
     pub fn start(&self) {
+        let _ = audio_target(); // Resolve the override off the callback thread.
         lock(&self.ring).clear();
         self.started.store(true, Ordering::Release);
     }
@@ -285,7 +292,7 @@ impl AudioQueue {
     #[cfg(test)]
     pub fn attach(&self, on: bool) {
         let mut r = lock(&self.ring);
-        r.attached = on;
+        r.last_pull = on.then(Instant::now);
         r.clear();
         r.area = 0.0;
         r.span = 0.0;
@@ -295,7 +302,11 @@ impl AudioQueue {
     /// Whether the output runs: the game started it and a player pulls.
     #[must_use]
     pub fn running(&self) -> bool {
-        self.started.load(Ordering::Acquire) && lock(&self.ring).attached
+        self.running_at(Instant::now())
+    }
+
+    fn running_at(&self, now: Instant) -> bool {
+        self.started.load(Ordering::Acquire) && lock(&self.ring).active(now)
     }
 
     /// Frames queued and not pulled yet.
@@ -319,7 +330,7 @@ impl AudioQueue {
 
     fn push_at(&self, block: &[f32], now: Instant) {
         let mut r = lock(&self.ring);
-        if !r.attached || !self.started.load(Ordering::Acquire) {
+        if !r.active(now) || !self.started.load(Ordering::Acquire) {
             return;
         }
         r.tick(now);
@@ -352,7 +363,17 @@ impl AudioQueue {
                 return 0;
             }
         };
-        r.attached = true;
+        if !r.active(now) {
+            // Drop stale samples without reserving or reallocating in the callback.
+            r.samples.clear();
+            r.playing = false;
+            r.since = None;
+        }
+        r.last_pull = Some(now);
+        if !self.started.load(Ordering::Acquire) {
+            out.fill(0.0);
+            return 0;
+        }
         r.tick(now);
         let queued = r.samples.len() / 2;
         if !r.playing && queued >= audio_target() {
@@ -1263,6 +1284,24 @@ mod tests {
         q.start();
         q.attach(true);
         q
+    }
+
+    #[test]
+    fn stalled_audio_callback_releases_feeder_and_discards_stale_samples() {
+        let q = AudioQueue::default();
+        let t = Instant::now();
+        let mut out = [0.5; 8];
+        q.start();
+        q.fill_at(&mut out, t);
+        assert!(q.running());
+        q.push(&block(0.5));
+        assert_eq!(q.queued(), 1600);
+        let resumed = t + std::time::Duration::from_secs(1);
+        assert!(!q.running_at(resumed));
+        assert_eq!(q.fill_at(&mut out, resumed), 0);
+        assert_eq!(q.queued(), 0);
+        assert_eq!(out, [0.0; 8]);
+        assert!(q.running_at(resumed));
     }
 
     #[test]
