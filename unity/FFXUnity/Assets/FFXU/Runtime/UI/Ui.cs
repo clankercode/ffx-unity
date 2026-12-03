@@ -127,7 +127,7 @@ namespace FFXU.Runtime.UI
                 double now = Time.realtimeSinceStartupAsDouble;
                 Flash.Poll(game, now);
                 _opening.Tick(host, game, Flash, now);
-                if (host.View.Current is not { } s) return;
+                if (host.StartupPackPending || host.View.Current is not { } s) return;
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
                 if (_decoded != host.View.Decoded)
