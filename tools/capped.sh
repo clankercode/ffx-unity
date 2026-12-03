@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Runs a heavy command (cargo, the Unity editor, the game, Godot) inside this
 # project's shared cap: the systemd user slice `ffxu.slice` (MemoryMax 18G, no
-# swap, at most 12 of the machine's cores in total, CPUWeight 50;
+# swap, at most 8 of the machine's cores in total, CPUWeight 50;
 # ~/.config/systemd/user/ffxu.slice). Each command also gets its own scope,
-# limited to FFXU_CPU_QUOTA (default 400%, four cores), so one job can't take
+# limited to FFXU_CPU_QUOTA (default 300%, three cores), so one job can't take
 # the whole machine and several at once stay inside the slice's ceiling.
 #
 #   tools/capped.sh cargo build --release ...
 #   tools/capped.sh unity run ...
-#   FFXU_CPU_QUOTA=1200% tools/capped.sh ...   # a real-GPU benchmark that needs more
+#   FFXU_CPU_QUOTA=800% tools/capped.sh ...    # a real-GPU benchmark that needs more
 #
 # The slice unit is installed on first use from tools/ffxu.slice, and updated
 # when the tracked copy changes.
@@ -37,4 +37,4 @@ if [[ ${1:-} == --runtime-max=* ]]; then
     properties=(--property="RuntimeMaxSec=${seconds}s" --property=TimeoutStopSec=5s)
     shift
 fi
-exec systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-400%}" "${properties[@]}" "$@"
+exec systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-300%}" "${properties[@]}" "$@"
