@@ -20,7 +20,7 @@ current graphics; design 2a).
 - **Developer overlay** (F12; design 10.1), from gd-ffx's `DebugView.cs` as the reference: the game's state (map,
   entrance, story progress, battle, control), actors, a snapshot inspector, the requests (developer saves, battles by
   formation, speed), time controls (pause, step one update, speed). Absorb B1's F10 `StateOverlay` into it (you own it
-  now; keep F10 working as a compact view).
+  now; F10 is the options (B4's), so the compact view moves into F12's overlay as its collapsed mode).
 - **Bench mode** `--bench=<scene>` (gd-ffx's `BenchTest.cs`): scenes `besaid` (devsave 7), `besaid-walk`, `luca`
   (devsave 22), `battle` (devsave 7, battle 3,0,0); a 4 s settle then a 10 s window; uncapped (`vSyncCount=0`,
   `targetFrameRate=-1`); writes JSON (fps, mean, p50, p99, max, frames over 6.25/10/16.7 ms, GC collections, main
