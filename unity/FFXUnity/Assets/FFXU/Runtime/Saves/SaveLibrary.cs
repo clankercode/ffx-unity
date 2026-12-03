@@ -42,10 +42,12 @@ namespace FFXU.Runtime.Saves
         public uint MaxHp { get; }
         public byte SphereLevels { get; }
         public byte[] Name { get; }
+        public byte Language { get; }
 
-        internal SavedPartyMember(int id, BinaryReader reader)
+        internal SavedPartyMember(int id, byte language, BinaryReader reader)
         {
             Id = id;
+            Language = language;
             // PC header + PartyMember record and name table (ffx-state save reader).
             long record = 0x40 + 0x55cc + id * 0x94;
             reader.BaseStream.Position = record + 0x1c;
@@ -229,10 +231,12 @@ namespace FFXU.Runtime.Saves
             using var reader = new BinaryReader(new MemoryStream(Load(entry), writable: false));
             reader.BaseStream.Position = 5;
             var ids = reader.ReadBytes(7);
+            // MenuSave_PackSave writes TOGetFFXLang here; stock Load also uses it to detect a rename.
+            byte language = reader.ReadByte();
             var party = new List<SavedPartyMember>(ids.Length);
             var seen = new HashSet<byte>();
             foreach (byte id in ids)
-                if (id < 18 && seen.Add(id)) party.Add(new SavedPartyMember(id, reader));
+                if (id < 18 && seen.Add(id)) party.Add(new SavedPartyMember(id, language, reader));
             return party;
         }
 

@@ -22,6 +22,7 @@ namespace FFXU.Runtime
         private const int Besaid = 70, Title = 0x17, Campfire = 0x15d;
         private bool _load, _done, _inputCheck;
         private int _inputStep, _loggedStep = -1;
+        private string? _expectedParty;
         private Keyboard? _keyboard;
         private Gamepad? _pad;
         private Mouse? _mouse;
@@ -44,6 +45,7 @@ namespace FFXU.Runtime
         private void Prepare(string? mode)
         {
             _load = mode == "load";
+            _expectedParty = GameSettings.Arg("selftest-save-party");
             if (mode != null && !_load) { Finish(false, "use --selftest-saves or --selftest-saves=load"); return; }
             // Never automate the owner's save folder, including an existing Unity data directory.
             if (GameSettings.Arg("data-dir") == null) { Finish(false, "an explicit fresh --data-dir under .scratch is required"); return; }
@@ -60,10 +62,10 @@ namespace FFXU.Runtime
             try
             {
                 _folder = Path.Combine(Paths.Documents, "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X");
-                if (_load)
+                if (_load || _expectedParty != null)
                 {
                     if (!File.Exists(marker) || !HasManualSave()) { Finish(false, "run the save phase on this fresh data folder first"); return; }
-                    if (GameSettings.Flag("selftest-save-input"))
+                    if (_load && _expectedParty == null && GameSettings.Flag("selftest-save-input"))
                         File.Copy(Path.Combine(_folder, "ffx_001"), Path.Combine(_folder, "ffx_002"), false);
                 }
                 else
@@ -115,7 +117,7 @@ namespace FFXU.Runtime
                         && StateView3D.Instance?.MapLevel == s.World.Level:
                         Next(Phase.Settle); break;
                     case Phase.Settle when elapsed > 2 && s.World.PlayerControl:
-                        if (_inputCheck)
+                        if (_inputCheck && _expectedParty == null)
                         {
                             Directory.CreateDirectory(_folder);
                             File.WriteAllBytes(Path.Combine(_folder, "ffx_001"), new byte[0x6900]);
@@ -193,10 +195,17 @@ namespace FFXU.Runtime
             switch (_inputStep)
             {
                 case 0:
-                    ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, _load ? "title-load.png" : "sphere-save.png"));
                     InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.DownArrow)); break;
                 case 2:
                     if (list.selectedIndex != 1) throw new InvalidOperationException("Down did not select row two.");
+                    if (_expectedParty != null)
+                    {
+                        var party = view.Query<Label>().ToList().Find(label => label.text.Contains("S.Lv "));
+                        if (party == null || view.Query<Image>().ToList().FindAll(image => image.image != null).Count < 2) return true;
+                        if (!party.text.Contains(_expectedParty + "   S.Lv "))
+                            throw new InvalidOperationException($"Expected saved party member '{_expectedParty}', got '{party.text}'.");
+                    }
+                    ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, _load ? "title-load.png" : "sphere-save.png"));
                     InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.Enter)); break;
                 case 4:
                     if (!view.Confirming) throw new InvalidOperationException("Enter did not open confirmation.");

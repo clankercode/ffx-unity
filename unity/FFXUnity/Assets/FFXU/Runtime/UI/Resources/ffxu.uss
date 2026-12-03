@@ -26,7 +26,17 @@
 .save-body { flex-direction: row; flex-shrink: 1; min-height: 0; height: 400px; margin-top: 8px; margin-bottom: 10px; }
 .save-list { flex-grow: 1; flex-basis: 52%; min-width: 0; min-height: 0; }
 .save-list .unity-collection-view__item { background-color: rgba(0,0,0,0); }
-.save-list .unity-collection-view__item--selected > .ui-row { border-left-color: #f3c787; background-color: #21464d; }
+.save-list .save-row { background-color: #142e38; }
+.save-list .save-row:hover { background-color: #27535b; }
+.save-list .save-row.save-row-selected { border-left-color: #f3c787; background-color: #326069; }
+.save-list .save-row.save-row-selected:hover { background-color: #396a73; }
+.save-row-text { flex-grow: 1; min-width: 0; margin-left: 8px; }
+.save-row-heading, .save-row-subtitle {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    margin: 0; padding: 0;
+}
+.save-row-heading { font-size: 17px; -unity-font-style: bold; }
+.save-row-subtitle { color: #c3ddd4; font-size: 15px; margin-top: 3px; }
 .save-details { flex-basis: 48%; flex-grow: 1; min-width: 0; min-height: 0; padding-left: 14px; border-left-width: 1px; border-left-color: #426a70; font-size: 18px; }
 .save-body-narrow { flex-direction: column; }
 .save-body-narrow .save-details { padding-left: 0; border-left-width: 0; padding-top: 6px; border-top-width: 1px; border-top-color: #426a70; }
