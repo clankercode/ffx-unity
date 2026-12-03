@@ -59,6 +59,20 @@ update, the battlers' names, and the results model. The models in
   run time into one render texture with a command buffer: two live cells (who
   acts, who is aimed at) and one still per party member or kind of fiend,
   refreshed one at a time. Nothing of the game is stored.
+- **The command window** names who is choosing, lists the game's commands or
+  targets with the game's own cursor, and ends with the game's help line for
+  what the cursor is on (`UiText.BattleHelp`). Under "Target" it names the one
+  battler aimed at, or "All enemies" / "All allies".
+- **The results** (`BattleEndView`) follow the game's own count, so Confirm, a
+  click or a tap skips it as in the game. Each character has the bar to the
+  next sphere level with a pip per level gained; "+N AP" and "+N gil" stay on
+  screen and fill as they are counted. The game fades the battle out before
+  this screen and draws its menu background, so the layer paints a backdrop of
+  its own. When the gear won does not fit, the game's exchange runs: the gear
+  held (rows from `ffxu_battle_view`, six shown as in the game, scrolled with
+  the game's Up and Down) beside the gear won. "Done" sends the game's Select
+  and "Back" its Cancel, as the scan codes of the game's default keys; the
+  buttons carry no key name until FFXU has a binding table to read it from.
 - **Layout.** Everything anchored to the screen sits in
   `Battle/BattleLayout.Container` (an element named `battle-safe` that fills the
   panel). A safe area for wide and narrow screens only has to size that element.
@@ -66,7 +80,11 @@ update, the battlers' names, and the results model. The models in
 Player check: `--selftest-battle-ui --devsave=7 [--battle=F,G,N]` fights a
 battle to its end and checks the bar, the names and the results;
 `--battle-ui-shots=DIR` saves a picture of each stage, and `--battle-ui-cost`
-measures what the bar costs per frame (run it on a real GPU).
+measures what the bar costs per frame (run it on a real GPU). The exchange
+opens only with 200 pieces of gear held, which no developer save has: with
+pictures asked for, the check lays it out from a made-up state
+(`BattleEndView.Staged`) and names those pictures `staged-`. They show the
+layout, not the game.
 
 Lato Regular by Łukasz Dziedzic is bundled under the SIL Open Font License,
 version 1.1; see [Lato-LICENSE.txt](Lato-LICENSE.txt). Game text is decoded

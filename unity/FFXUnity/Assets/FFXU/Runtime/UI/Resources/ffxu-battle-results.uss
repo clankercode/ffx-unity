@@ -1,0 +1,125 @@
+/* The battle results (BattleEndView). Sea-glass panels from ffxu.uss; sand marks what is being counted. */
+/* Theme classes are overridden with a .br-root prefix so these rules win whatever the sheets' order. */
+
+/* .br-root paints its own backdrop (BattleEndView.Backdrop) */
+
+.br-root .br-panel {
+    width: 90%; max-width: 1080px; max-height: 100%; overflow: hidden;
+    padding: 14px 22px 12px 22px;
+}
+
+/* the head: title and the phase */
+.br-head { flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.br-root .br-head .ui-title { margin-bottom: 0; font-size: 22px; }
+.br-phase {
+    font-size: 14px; color: #b1dccc; padding: 2px 10px 3px 10px;
+    border-width: 1px; border-color: #426a70; border-radius: 10px;
+    transition-property: color, background-color; transition-duration: 160ms;
+}
+.br-phase-busy { border-color: #f3c787; color: #ffe1aa; background-color: rgba(243, 199, 135, 0.12); }
+
+/* sections: the one being counted (or chosen from) is marked in sand */
+.br-section-head { flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.br-label, .br-col-title { font-size: 15px; color: #84c8ba; -unity-font-style: bold; letter-spacing: 1px; }
+.br-bonus { font-size: 15px; color: #f3c787; }
+.br-members.br-section-active .br-label { color: #ffe1aa; }
+
+/* a character's row */
+.br-root .br-member { min-height: 46px; padding-right: 6px; transition-property: background-color; transition-duration: 120ms; }
+.br-root .br-member.br-front { border-left-color: #426a70; }
+.br-flash { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #f3c787; opacity: 0; }
+.br-name {
+    width: 19%; min-width: 118px; flex-shrink: 0; font-size: 21px; color: #c9d6cf;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.br-front .br-name { color: #f4f5ec; }
+.br-growth { flex-grow: 1; flex-shrink: 1; flex-direction: row; align-items: center; min-width: 0; }
+.br-level { min-width: 70px; flex-shrink: 0; font-size: 17px; color: #b1dccc; }
+.br-bar {
+    flex-grow: 1; min-width: 60px; height: 10px; margin: 0 10px 0 4px;
+    background-color: #1b363c; border-width: 1px; border-color: #345960; border-radius: 5px; overflow: hidden;
+}
+.br-bar-fill { height: 100%; width: 0; background-color: #84c8ba; border-radius: 4px; }
+.br-pips { flex-direction: row; align-items: center; width: 92px; flex-shrink: 0; padding-left: 2px; }
+.br-pip {
+    width: 10px; height: 10px; margin: 0 3px; rotate: 45deg;
+    background-color: #f3c787; border-width: 1px; border-color: #ffe1aa;
+}
+.br-more { font-size: 15px; color: #ffe1aa; -unity-font-style: bold; margin-left: 4px; }
+.br-next { min-width: 124px; flex-shrink: 0; font-size: 15px; color: #9fbfb8; -unity-text-align: middle-right; }
+.br-ap-cell { width: 148px; flex-shrink: 0; align-items: flex-end; justify-content: center; }
+
+/* "+N AP" and "+N gil": a dim copy and a bright one clipped to the count's progress */
+.br-amount { flex-direction: row; align-self: flex-start; flex-shrink: 0; }
+.br-ap-cell .br-amount { align-self: flex-end; transform-origin: 100% 50%; }
+.br-amount-dim, .br-amount-lit { margin: 0; padding: 0; white-space: nowrap; -unity-font-style: bold; -unity-text-align: middle-left; }
+.br-amount-dim { color: rgba(244, 245, 236, 0.26); }
+.br-amount-clip { position: absolute; left: 0; top: 0; bottom: 0; width: 0; overflow: hidden; }
+.br-amount-lit { position: absolute; left: 0; top: 0; bottom: 0; }
+.br-amount-edge { position: absolute; right: 0; top: 12%; bottom: 12%; width: 2px; background-color: #fff3d6; opacity: 0.9; }
+.br-ap .br-amount-dim, .br-ap .br-amount-lit { font-size: 22px; }
+.br-ap .br-amount-lit { color: #c4f2e2; }
+.br-gil { transform-origin: 0% 50%; margin-top: 2px; }
+.br-gil .br-amount-dim, .br-gil .br-amount-lit { font-size: 34px; }
+.br-gil .br-amount-lit { color: #ffe1aa; }
+.br-zero { opacity: 0.5; }
+
+/* many characters: tighter rows so the spoils and the controls still fit at 16:9 */
+.br-members { flex-shrink: 0; }
+.br-root .br-dense .br-member { min-height: 34px; }
+.br-dense .br-name { font-size: 18px; }
+.br-dense .br-ap .br-amount-dim, .br-dense .br-ap .br-amount-lit { font-size: 19px; }
+
+/* the spoils: gil, items, gear won; in the exchange the gear held and the gear won */
+.br-spoils { flex-direction: row; align-items: stretch; margin: 10px -6px 0 -6px; flex-shrink: 1; min-height: 0; overflow: hidden; }
+.br-exchange .br-col-gil, .br-exchange .br-col-items { display: none; }
+.br-col {
+    flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-width: 0; margin: 0 6px; padding: 7px 10px 8px 10px; overflow: hidden;
+    background-color: rgba(6, 21, 28, 0.42); border-radius: 4px; border-top-width: 2px; border-top-color: #345960;
+    transition-property: border-top-color, background-color; transition-duration: 180ms;
+}
+.br-col.br-section-active { border-top-color: #f3c787; background-color: rgba(33, 70, 77, 0.55); }
+.br-col-title { padding-bottom: 3px; margin-bottom: 6px; border-bottom-width: 1px; border-bottom-color: #345960; }
+.br-col-title.br-col-title-active { color: #ffe1aa; border-bottom-color: #f3c787; }
+.br-col.br-section-active > .br-col-title { color: #ffe1aa; }
+
+.br-party { flex-direction: row; justify-content: space-between; align-items: center; margin-top: 8px; }
+.br-party-label { font-size: 15px; color: #9fbfb8; }
+.br-party-value { font-size: 22px; color: #f4f5ec; }
+.br-counted { font-size: 14px; color: #9fbfb8; margin-top: 4px; white-space: normal; }
+
+.br-item {
+    flex-direction: row; justify-content: space-between; align-items: center; min-height: 28px;
+    padding: 0 4px; border-bottom-width: 1px; border-bottom-color: rgba(52, 89, 96, 0.6);
+}
+.br-item:hover { background-color: #27535b; }
+.br-item-name { font-size: 18px; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-item-count { font-size: 18px; color: #ffe1aa; -unity-font-style: bold; margin-left: 8px; flex-shrink: 0; }
+.br-empty { font-size: 16px; color: #7f9e9a; margin-top: 2px; }
+#spoils-gear .ui-row, #spoils-held .ui-row { min-height: 32px; padding-left: 4px; padding-right: 6px; }
+#spoils-gear Label, #spoils-held Label { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#spoils-gear .ui-row > Label, #spoils-held .ui-row > Label { flex-shrink: 1; }
+#spoils-gear .ui-cursor, #spoils-held .ui-cursor { flex-shrink: 0; }
+/* how much more of the gear held there is above and below the six rows; a click scrolls */
+.br-more-rows { font-size: 14px; color: #9fbfb8; padding: 2px 6px; -unity-text-align: middle-center; border-radius: 3px; }
+.br-more-rows:hover { background-color: #27535b; color: #ffe1aa; }
+
+/* the exchange call-out and the controls */
+.br-full {
+    margin-top: 8px; padding: 5px 10px 6px 10px; font-size: 16px; color: #ffe1aa; white-space: normal;
+    background-color: rgba(243, 199, 135, 0.14); border-left-width: 3px; border-left-color: #f3c787;
+}
+.br-hint {
+    flex-direction: row; justify-content: space-between; align-items: center;
+    margin-top: 10px; padding-top: 6px; border-top-width: 1px; border-top-color: #345960;
+}
+.br-hint-key { font-size: 15px; color: #b1dccc; }
+.br-hint-pointer { font-size: 15px; color: #7f9e9a; flex-grow: 1; margin-left: 16px; -unity-text-align: middle-right; }
+.br-done {
+    margin-left: 12px; padding: 4px 16px 5px 16px; font-size: 16px; color: #112f36; -unity-font-style: bold;
+    background-color: #84c8ba; border-radius: 12px;
+}
+.br-back { background-color: rgba(0, 0, 0, 0); color: #b1dccc; border-width: 1px; border-color: #84c8ba; }
+.br-done:hover { background-color: #f3c787; color: #112f36; }
+.br-done:active { background-color: #ffe1aa; }
+.br-col:hover { background-color: rgba(39, 83, 91, 0.45); }

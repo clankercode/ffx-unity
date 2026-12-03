@@ -15,7 +15,7 @@ namespace FFXU.Runtime.UI
     internal sealed class BattleMenuView
     {
         private readonly VisualElement _root, _panel;
-        private readonly Label _who, _title, _target;
+        private readonly Label _who, _title, _target, _help;
         private readonly MenuList _commands, _targets;
         private readonly List<string> _rows = new(), _targetNames = new();
         private readonly List<int> _targetIds = new();
@@ -23,7 +23,8 @@ namespace FFXU.Runtime.UI
         private readonly BattleEndView _end;
         private int _handsOpen;
         internal MenuList Commands => _commands;
-        internal string Target => _target.text;
+        /// <summary>Who the game aims at: a battler's name, or the side when the command takes all of it.</summary>
+        internal string Target { get; private set; } = "";
         internal bool TargetOpen => _handsOpen > 0;
         internal bool PanelOpen { get; private set; }
         internal BattleEndView End => _end;
@@ -36,7 +37,8 @@ namespace FFXU.Runtime.UI
             _panel.style.left = BattleLayout.Margin; _panel.style.bottom = BattleLayout.Margin;
             _who = Ui.Label(_panel, "battle-who");
             _title = Ui.Label(_panel, "ui-title"); _commands = ui.Menu(_panel, "commands");
-            _target = Ui.Label(_panel); _targets = ui.Menu(_panel, "targets");
+            _target = Ui.Label(_panel, "battle-target"); _targets = ui.Menu(_panel, "targets");
+            _help = Ui.Label(_panel, "battle-help");
             _end = new BattleEndView(root, ui);
             Ui.Show(_panel, false);
             BattleData.Shared.PickTarget = (actor, confirm) =>
@@ -68,6 +70,11 @@ namespace FFXU.Runtime.UI
                 _rows.Add(text.Kernel(m.BattleIds[i] | m.BattleIds[i + 1] << 8));
             _commands.Present(_rows, targeting ? -1 : m.BattleCursor, m.BattleDepth * 32 + m.BattleCharacter);
             Ui.Show(_target, targeting); Ui.Show(_targets.Root, targeting);
+            // the game's help line for the command under its cursor (empty while the game shows none). For a target
+            // the game's line only names it again ("A: Piranha"), which the list already does.
+            string help = targeting ? "" : text.BattleHelp(s);
+            Ui.Show(_help, help.Length > 0);
+            Ui.Text(_help, help);
             if (!targeting) return;
             _targetNames.Clear(); _targetIds.Clear();
             int active = -1;
@@ -78,8 +85,13 @@ namespace FFXU.Runtime.UI
                 _targetIds.Add(b.Index); _targetNames.Add(BattleHudView.Name(s, text, b.Index));
             }
             _targets.Present(_targetNames, active, target.Side);
-            string side = target.Side == 1 ? "enemies" : "party";
-            Ui.Text(_target, $"Target: {BattleHudView.Name(s, text, target.Character)} ({side}" + (target.Count > 1 ? $", {target.Cursor + 1}/{target.Count})" : ")"));
+            // The heading says "Target" and the list marks the one aimed at. A command that takes a whole side says
+            // so in a line of its own (the list can mark only one row).
+            int aimed = 0;
+            for (uint mask = target.Mask; mask != 0; mask &= mask - 1) aimed++;
+            Target = aimed > 1 ? target.Side == 1 ? "All enemies" : "All allies" : BattleHudView.Name(s, text, target.Character);
+            Ui.Show(_target, aimed > 1);
+            Ui.Text(_target, aimed > 1 ? Target : "");
             for (int i = 0; i < 28; i++)
             {
                 if ((target.Mask & (1u << i)) == 0 || BattleHudView.ActorOf(s, i) is not { } a) continue;
@@ -103,6 +115,7 @@ namespace FFXU.Runtime.UI
 
         internal void Place()
         {
+            _end.Tick(Time.unscaledDeltaTime);
             var camera = Ui.Camera;
             for (int i = 0; i < _hands.Count; i++)
             {

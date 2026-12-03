@@ -34,18 +34,34 @@ namespace FFXU.Runtime.UI.Battle
         public uint Ap;
     }
 
+    /// <summary>A row of the gear held, as the results screen's exchange lists it (the game's equipment slot).</summary>
+    public struct GearInfo
+    {
+        public int Id, NameRecord, Flags, Character, WornBy;
+        public bool InUse;
+        /// <summary>Somebody wears it: the game refuses to exchange it.</summary>
+        public bool Worn => InUse && WornBy != 0xff;
+    }
+
     /// <summary>
     /// The native battle view ("FXBV", native/include/ffx_unity_battle.h) parsed into reused storage: the turn order
     /// as the game's CTB window computes it, with and without the command being chosen.
     /// </summary>
     public sealed class BattleView
     {
-        public const int MaxBattlers = 31, MaxTurns = 32, MaxCharacters = 18, NoActor = 0xff;
+        public const int MaxBattlers = 31, MaxTurns = 32, MaxCharacters = 18, MaxGear = 200, MaxWindow = 16, NoActor = 0xff;
         public uint Update, PreviewTargets, ActingTargets, WindowTargets, OverkillAp;
         public bool InBattle, HasPreview, CtbHidden;
         public int PreviewActor = NoActor, PreviewRank, PreviewCommand = 0xffff;
         public int ActingActor = NoActor, ActingCommand = 0xffff, Overkills;
         public int BattlerCount, TurnCount, CharacterCount;
+        /// <summary>The gear held, in the game's order: only while the results screen's exchange runs.</summary>
+        public int GearCount;
+        /// <summary>The rows of the game's own CTB window as it last arranged them: what the checks compare the bar with.</summary>
+        public int WindowCount;
+        public readonly TurnInfo[] Window = new TurnInfo[MaxWindow];
+        public bool GearKana;
+        public readonly GearInfo[] Gear = new GearInfo[MaxGear];
         public readonly BattlerInfo[] Battlers = new BattlerInfo[MaxBattlers];
         public readonly TurnInfo[] Order = new TurnInfo[MaxTurns], Preview = new TurnInfo[MaxTurns];
         public readonly GrowthInfo[] Growth = new GrowthInfo[MaxCharacters];
@@ -60,7 +76,8 @@ namespace FFXU.Runtime.UI.Battle
             InBattle = HasPreview = CtbHidden = false;
             PreviewActor = ActingActor = NoActor;
             PreviewCommand = ActingCommand = 0xffff;
-            BattlerCount = TurnCount = Overkills = 0;
+            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = 0;
+            GearKana = false;
             PreviewTargets = ActingTargets = WindowTargets = OverkillAp = 0;
         }
 
@@ -81,9 +98,15 @@ namespace FFXU.Runtime.UI.Battle
         public bool Parse(byte[] b, int length)
         {
             Clear();
-            if (length < 48 || U32(b, 0) != 0x56425846 || U16(b, 4) != 1) return false;
+            if (length < 48 || U32(b, 0) != 0x56425846) return false;
+            // version 1 has no gear rows (bytes 34, 42 and 43 are 0 there) and none of the game's window
+            int version = U16(b, 4);
+            if (version != 1 && version != 2) return false;
             int header = U16(b, 6), battlers = b[30], turns = b[31], size = b[40], characters = b[41];
-            if (header < 48 || size < 12 || length < header + battlers * size + 8 * turns + 12 * characters) return false;
+            int gear = version < 2 ? 0 : U16(b, 34), gearSize = version < 2 ? 0 : b[43];
+            int window = version < 2 || header < 49 ? 0 : b[48];
+            if (header < 48 || size < 12 || gear > 0 && gearSize < 8) return false;
+            if (length < header + battlers * size + 8 * turns + 12 * characters + 4 * window + gear * gearSize) return false;
             Update = U32(b, 8);
             InBattle = b[12] != 0; HasPreview = b[13] != 0; PreviewActor = b[14]; PreviewRank = b[15];
             PreviewTargets = U32(b, 16); PreviewCommand = U16(b, 20); ActingActor = b[22]; CtbHidden = b[23] != 0;
@@ -114,6 +137,21 @@ namespace FFXU.Runtime.UI.Battle
                 int o = at + 12 * c;
                 Growth[c].NextAp = (int)U32(b, o); Growth[c].Ap = U32(b, o + 4);
                 Growth[c].Levels = b[o + 8]; Growth[c].Spent = b[o + 9];
+            }
+            at += 12 * characters;
+            WindowCount = Math.Min(window, MaxWindow);
+            for (int k = 0; k < WindowCount; k++)
+            {
+                Window[k].Actor = b[at + 4 * k]; Window[k].Ticks = U16(b, at + 4 * k + 2);
+            }
+            at += 4 * window;
+            GearKana = version >= 2 && b[42] != 0;
+            GearCount = Math.Min(gear, MaxGear);
+            for (int k = 0; k < GearCount; k++)
+            {
+                int o = at + gearSize * k;
+                Gear[k].Id = U16(b, o); Gear[k].NameRecord = U16(b, o + 2); Gear[k].InUse = b[o + 4] != 0;
+                Gear[k].Flags = b[o + 5]; Gear[k].Character = b[o + 6]; Gear[k].WornBy = b[o + 7];
             }
             return true;
         }

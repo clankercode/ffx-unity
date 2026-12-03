@@ -87,6 +87,7 @@ namespace FFXU.Runtime.UI.Battle
                 int focus = v.ActingActor != BattleView.NoActor ? v.ActingActor : _model.Rows[0].Actor;
                 int focusTarget = choosing ? target.Character : Single(aimed);
                 if (focusTarget == focus) focusTarget = -1;
+                _portraits.Pass();
                 _portraits.Live(0, focus);
                 _portraits.Live(1, focusTarget);
                 bool names = _namesVersion != data.NamesVersion;

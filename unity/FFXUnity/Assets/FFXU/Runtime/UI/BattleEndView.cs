@@ -1,49 +1,683 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using FFXU.Api;
+using FFXU.Runtime.UI.Battle;
+using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
 {
+    /// <summary>
+    /// The battle results screen, drawn over the game's own. It follows the game's count (the shared
+    /// <see cref="ResultsModel"/>, refreshed per snapshot) and eases between snapshots: each character's bar fills
+    /// toward the next sphere level and pops a pip per level gained, and "+N AP" and "+N gil" stay on screen with a
+    /// bright fill sweeping across them as they are counted in. A skip (Confirm, a click or a tap) shows the end at
+    /// once, as the game does.
+    ///
+    /// When the gear won does not fit, the game's exchange runs (<c>TkBtlEndCtrl</c> states 0x1c to 0x29): the gear
+    /// held (the native battle view's rows, six shown as in the game) beside the gear won, each with the game's own
+    /// cursor. A piece is picked on one side and swapped with one chosen on the other; the game's Select leaves.
+    ///
+    /// The game fades the battle out before this screen and draws its menu background, so the layer is a backdrop
+    /// of its own (<see cref="Backdrop"/>), not a window onto the battle.
+    /// </summary>
     internal sealed class BattleEndView
     {
-        private readonly VisualElement _panel;
-        private readonly Label _ap, _gil, _spoils;
-        private readonly MenuList _gear;
-        private readonly List<string> _rows = new();
+        private const uint BattleEndMask = 0x20000;
+        /// <summary>
+        /// What the views send the game: Confirm (Enter), the arrows, and the scan codes of the game's own default
+        /// keys for Cancel and Select, which is how FFXU names those two actions (the exchange's Select leaves it).
+        /// </summary>
+        private const int ConfirmKey = 0x1c, UpKey = 0xc8, DownKey = 0xd0, LeftKey = 0xcb, RightKey = 0xcd;
+        private const int CancelAction = 0x2d, SelectAction = 0x31;
+        private const int MaxItems = 8, MaxPips = 4, HeldRows = 6, ScrollStep = 5;
+        /// <summary>The easing's time constant: settled in about 120 ms, about 40 ms behind a steady count.</summary>
+        private const float EaseTime = 0.04f, MaxLag = 0.15f, SkipStep = 0.35f;
+        private const float PanelIn = 0.22f, RowIn = 0.26f, RowStagger = 0.06f, PipPop = 0.2f, PipStagger = 0.07f;
+        private const float FlashTime = 0.45f, LandPop = 0.22f;
+        private const string Active = "br-section-active", TitleActive = "br-col-title-active";
+        private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
+        private static readonly string[] Plus = Series("+", 100), Times = Series("×", 256);
+
+        private readonly VisualElement _root, _panel, _apSection, _gilSection, _itemsColumn, _gearColumn, _heldColumn;
+        private readonly Label _phase, _bonus, _party, _counted, _noItems, _noGear, _wonTitle, _heldTitle, _full;
+        private readonly Label _hint, _pointer, _done, _back, _above, _below;
+        private readonly Amount _gil;
+        private readonly MemberRow[] _rows = new MemberRow[ResultsModel.MaxMembers];
+        private readonly ItemRow[] _items = new ItemRow[MaxItems];
+        private readonly MenuList _gear, _held;
+        private readonly List<string> _gearNames = new(), _heldNames = new();
+        private readonly List<bool> _heldEnabled = new();
+        private readonly GearSpoil _named = new() { Used = true };
+        private readonly string[] _wornName = new string[HeldRows], _wornBy = new string[HeldRows], _wornText = new string[HeldRows];
+        private readonly Action<int, bool> _otherSide;
+        private bool _open, _exchange, _picked, _heldActive;
+        private int _count, _side, _top, _lastTop, _aboveKey = -1, _belowKey = -1, _scrollTo = -1, _scrollTries;
+        private uint _scrollSent;
+        private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
+        private float _appear = 1;
+        /// <summary>
+        /// For the layout check: a made-up results state and gear list shown instead of the game's. The exchange
+        /// only opens with 200 pieces of gear held, which no developer save has.
+        /// </summary>
+        internal BattleEnd Staged;
+        internal BattleView StagedView;
+        private readonly ResultsModel _stagedResults = new();
+        /// <summary>For the checks: the exchange is shown, and the rows of the gear held.</summary>
+        internal bool ExchangeOpen => _open && _exchange;
+        internal IReadOnlyList<string> HeldNames => _heldNames;
 
         internal BattleEndView(VisualElement root, Ui ui)
         {
-            _panel = Ui.Panel(root, "battle-end", 610);
-            Ui.Center(_panel); Ui.Show(_panel, false);
-            Ui.Label(_panel, "ui-title", "Battle results");
-            _ap = Ui.Label(_panel); _gil = Ui.Label(_panel); _spoils = Ui.Label(_panel);
-            _gear = ui.Menu(_panel, "spoils-gear");
+            // a full-container layer that centres the panel: it holds at 4:3, 16:9 and 21:9 without screen positions
+            _root = new Backdrop { name = "battle-results", pickingMode = PickingMode.Ignore };
+            _root.AddToClassList("br-root");
+            _root.style.position = Position.Absolute;
+            _root.style.left = _root.style.top = _root.style.right = _root.style.bottom = 0;
+            _root.style.alignItems = Align.Center;
+            _root.style.justifyContent = Justify.Center;
+            _root.style.paddingLeft = _root.style.paddingRight = BattleLayout.Margin;
+            _root.style.paddingTop = _root.style.paddingBottom = BattleLayout.Margin;
+            if (Resources.Load<StyleSheet>("ffxu-battle-results") is { } sheet) _root.styleSheets.Add(sheet);
+            BattleLayout.Container(root).Add(_root);
+
+            _panel = Ui.Panel(_root, "battle-end");
+            _panel.AddToClassList("br-panel");
+            _panel.style.position = Position.Relative;
+            _panel.pickingMode = PickingMode.Position;
+            // trickle-down: the gear rows stop their clicks, and the panel must still see the ones they don't use
+            _panel.RegisterCallback<ClickEvent>(OnClick, TrickleDown.TrickleDown);
+            var head = Box(_panel, "br-head");
+            Ui.Label(head, "ui-title", "Battle results");
+            _phase = Ui.Label(head, "br-phase");
+
+            _apSection = Box(_panel, "br-members");
+            _apSection.AddToClassList("br-section");
+            var apHead = Box(_apSection, "br-section-head");
+            Ui.Label(apHead, "br-label", "AP earned");
+            _bonus = Ui.Label(apHead, "br-bonus");
+            for (int i = 0; i < _rows.Length; i++) _rows[i] = new MemberRow(_apSection);
+
+            var spoils = Box(_panel, "br-spoils");
+            // the exchange replaces the gil and item pages, as the game's does (the AP rows stay)
+            _gilSection = Column(spoils, "Gil", out _);
+            _gilSection.AddToClassList("br-col-gil");
+            _gil = new Amount(_gilSection, "br-gil");
+            var party = Box(_gilSection, "br-party");
+            Ui.Label(party, "br-party-label", "Party gil");
+            _party = Ui.Label(party, "br-party-value");
+            _counted = Ui.Label(_gilSection, "br-counted");
+
+            _itemsColumn = Column(spoils, "Items", out _);
+            _itemsColumn.AddToClassList("br-col-items");
+            for (int i = 0; i < _items.Length; i++) _items[i] = new ItemRow(_itemsColumn);
+            _noItems = Ui.Label(_itemsColumn, "br-empty", "No items");
+
+            // as the game's exchange: the gear held on the left (side 0, Left), the gear won on the right (side 1, Right)
+            _heldColumn = Column(spoils, "Equipment held", out _heldTitle);
+            _above = More(_heldColumn, -ScrollStep);
+            _held = ui.Menu(_heldColumn, "spoils-held");
+            _below = More(_heldColumn, ScrollStep);
+            _heldColumn.RegisterCallback<WheelEvent>(e =>
+            {
+                if (_heldActive && e.delta.y != 0) { Scroll(e.delta.y > 0 ? 1 : -1); e.StopPropagation(); }
+            });
+            // a row of the side the game's cursor is not on does nothing by itself: the click on its column moves there
+            _otherSide = (_, _) => { };
+
+            _gearColumn = Column(spoils, "Equipment won", out _wonTitle);
+            _gear = ui.Menu(_gearColumn, "spoils-gear");
+            _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
+            _full = Ui.Label(_panel, "br-full");
+
+            var hint = Box(_panel, "br-hint");
+            _hint = Ui.Label(hint, "br-hint-key");
+            _pointer = Ui.Label(hint, "br-hint-pointer");
+            _back = Ui.Label(hint, "br-done", "Back");
+            _back.AddToClassList("br-back");
+            _back.pickingMode = PickingMode.Position;
+            // the game's Select leaves the exchange; the button is how a mouse or a finger sends it
+            _done = Ui.Label(hint, "br-done", "Done");
+            _done.pickingMode = PickingMode.Position;
+            Ui.Show(_root, false);
+        }
+
+        /// <summary>A row above or below the gear held saying how much more there is; a click scrolls that way.</summary>
+        private Label More(VisualElement parent, int rows)
+        {
+            var more = Ui.Label(parent, "br-more-rows");
+            more.pickingMode = PickingMode.Position;
+            more.RegisterCallback<ClickEvent>(e =>
+            {
+                if (e.button != 0 || !_heldActive) return;
+                Scroll(rows);
+                e.StopPropagation();
+            });
+            return more;
+        }
+
+        /// <summary>Asks for the gear held to scroll by <paramref name="rows"/>; <see cref="Render"/> sends the game's Up and Down.</summary>
+        private void Scroll(int rows)
+        {
+            int from = _scrollTo >= 0 ? _scrollTo : _top;
+            _scrollTo = Math.Clamp(from + rows, 0, _lastTop);
+            _scrollTries = 0;
         }
 
         internal void Render(Snapshot s, UiText text)
         {
-            var e = s.Menus.BattleEnd;
-            bool open = e.Open && (s.Menus.MainMask & 0x20000) != 0;
-            Ui.Show(_panel, open);
-            if (!open) return;
-            _rows.Clear();
-            foreach (var r in e.Rows)
+            var e = Staged ?? s.Menus.BattleEnd;
+            var view = StagedView ?? BattleData.Shared.View;
+            bool open = Staged != null || e.Open && (s.Menus.MainMask & BattleEndMask) != 0;
+            if (open != _open)
             {
-                int c = r.Character;
-                if (r.Kind is 0 or 5 || c < 0) continue;
-                uint ap = 4 * c + 4 <= e.Ap.Length ? BitConverter.ToUInt32(e.Ap, 4 * c) : 0;
-                int levels = c < s.Save.Members.Count ? s.Save.Members[c].SphereLevels : 0;
-                _rows.Add($"{text.Member(s, c)}    AP {ap}    S.Lv {levels}" + (r.Flash > 0 ? "    Level up!" : ""));
+                _open = open;
+                Ui.Show(_root, open);
+                if (open) Restart();
             }
-            Ui.Text(_ap, string.Join("\n", _rows));
-            Ui.Text(_gil, $"Gil {e.GilWon - Math.Min(e.GilWon, e.GilLeft):N0} / {e.GilWon:N0}   (party {s.Save.Gil:N0})");
-            _rows.Clear();
-            foreach (var item in e.Items) _rows.Add($"{text.Kernel(item.Id)} ×{item.Count}");
-            Ui.Text(_spoils, _rows.Count == 0 ? "No item spoils" : string.Join(", ", _rows));
-            _rows.Clear();
-            foreach (var item in e.GearSpoils) if (item.Used) _rows.Add(text.Gear(item));
-            _gear.Present(_rows, e.CursorWon, (int)e.State);
+            if (!open) return;
+            var r = BattleData.Shared.Results;
+            bool growth = BattleData.Shared.Available;
+            if (Staged != null) { _stagedResults.Update(Staged, view); r = _stagedResults; growth = true; }
+
+            _count = Math.Min(r.Count, _rows.Length);
+            _apSection.EnableInClassList("br-dense", _count > 4);
+            for (int i = 0; i < _rows.Length; i++)
+                if (i < _count) _rows[i].Render(s, text, in r.Members[i], growth);
+                else Ui.Show(_rows[i].Root, false);
+            // overkills are the battle's, not a character's: said once, in the head, with what they were worth
+            Ui.Show(_bonus, r.Overkills > 0);
+            long bonus = (long)r.Overkills << 32 | r.OverkillAp;
+            if (r.Overkills > 0 && bonus != _bonusKey)
+            {
+                _bonusKey = bonus;
+                _bonus.text = "Overkill ×" + r.Overkills.ToString(Numbers)
+                    + (r.OverkillAp > 0 ? "   bonus +" + r.OverkillAp.ToString("N0", Numbers) + " AP" : "");
+            }
+
+            _gil.Render(r.GilWon, " gil", r.GilProgress);
+            if (s.Save.Gil != _partyGil) { _partyGil = s.Save.Gil; _party.text = s.Save.Gil.ToString("N0", Numbers); }
+            bool gilCounting = r.GilLeft > 0 && r.GilLeft < r.GilWon;
+            Ui.Show(_counted, gilCounting);
+            long counted = (long)r.GilCounted << 32 | r.GilStep;
+            if (gilCounting && counted != _countedKey)
+            {
+                _countedKey = counted;
+                _counted.text = r.GilCounted.ToString("N0", Numbers) + " of " + r.GilWon.ToString("N0", Numbers)
+                    + " counted, +" + r.GilStep.ToString("N0", Numbers) + " per step";
+            }
+
+            int items = Math.Min(e.Items.Count, MaxItems);
+            for (int i = 0; i < _items.Length; i++)
+                if (i < items) _items[i].Render(text, e.Items[i]);
+                else Ui.Show(_items[i].Root, false);
+            Ui.Show(_noItems, items == 0);
+
+            // the phases run in the game's order: rows and level-ups, the AP count, the gil count, the spoils
+            uint state = e.State;
+            _exchange = e.GearFull && state >= 0x1c && state <= 0x29;
+            _panel.EnableInClassList("br-exchange", _exchange);
+
+            // The exchange (TkBtlEndCtrl 0x20 and 0x25): up and down move the list of the side the cursor is on; once
+            // a piece is picked they move the other list instead, and both cursors show. A list the keys do not move
+            // takes no clicks of its own.
+            _side = (int)e.Side; _picked = _exchange && e.Picked;
+            _heldActive = _exchange && (_picked ? _side == 1 : _side == 0);
+            bool wonActive = _exchange && (_picked ? _side == 0 : _side == 1);
+            int scope = (int)state << 2 | _side << 1 | (_picked ? 1 : 0);
+            _gearNames.Clear();
+            foreach (var g in e.GearSpoils) if (g.Used) _gearNames.Add(text.Gear(g));
+            _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
+                !_exchange || wonActive ? null : _otherSide);
+            Ui.Show(_noGear, _gearNames.Count == 0);
+
+            // the gear held: the six rows the game shows from its list's top
+            _top = Math.Max(0, e.Top);
+            int total = view.GearCount;
+            _lastTop = Math.Max(0, total - HeldRows);
+            _heldNames.Clear(); _heldEnabled.Clear();
+            for (int i = 0; _exchange && i < HeldRows && _top + i < total; i++)
+            {
+                var g = view.Gear[_top + i];
+                if (!g.InUse) { _heldNames.Add("Empty slot"); _heldEnabled.Add(true); continue; }
+                _named.NameId = (ushort)g.NameRecord; _named.Character = (byte)g.Character; _named.Kana = view.GearKana;
+                string name = text.Gear(_named);
+                // the game refuses to swap out what somebody wears
+                if (g.Worn)
+                {
+                    string wearer = text.Member(s, g.WornBy);
+                    if (!ReferenceEquals(name, _wornName[i]) || wearer != _wornBy[i])
+                    {
+                        _wornName[i] = name; _wornBy[i] = wearer;
+                        _wornText[i] = name + "  (worn by " + wearer + ")";
+                    }
+                    name = _wornText[i];
+                }
+                _heldNames.Add(name);
+                _heldEnabled.Add(!g.Worn);
+            }
+            bool held = _heldNames.Count > 0;
+            _held.Present(_heldNames, _exchange && (_side == 0 || _picked) ? e.Cursor : -1, scope, _heldEnabled,
+                _heldActive ? null : _otherSide);
+            int above = held ? _top : 0, below = held ? Math.Max(0, total - _top - HeldRows) : 0;
+            Ui.Show(_above, above > 0); Ui.Show(_below, below > 0);
+            if (above != _aboveKey) { _aboveKey = above; _above.text = "↑  " + above.ToString(Numbers) + " more"; }
+            if (below != _belowKey) { _belowKey = below; _below.text = "↓  " + below.ToString(Numbers) + " more"; }
+            Pump(s, state);
+
+            Ui.Show(_full, e.GearFull);
+            Ui.Text(_full, !_exchange ? "Your equipment is full: next, choose what to keep."
+                : state is 0x22 or 0x23 or 0x28 or 0x29 ? "The spoils include a weapon that cannot be left behind. Make room for it."
+                : _picked ? "Now choose the piece to swap it with."
+                : "Your equipment is full. Pick a piece you hold and a piece you won to swap them; what stays in the list on the right is left behind.");
+            // TkBtlEndCtrl: 0xb..0xd count the AP, 0x14..0x18 the gil; Confirm finishes a count at once
+            bool apCounting = !r.ApDone && state >= 0xb && state <= 0xd;
+            bool counting = apCounting || r.GilLeft > 0 && state >= 0x14 && state <= 0x18;
+            int active = _exchange ? 3 : !r.ApDone ? 0 : r.GilLeft > 0 ? 1 : 2;
+            Ui.Text(_phase, _exchange ? "Gear exchange" : apCounting ? "Counting AP" : counting ? "Counting gil"
+                : r.Done ? "All counted" : r.ApDone ? "AP counted" : "Results");
+            _phase.EnableInClassList("br-phase-busy", counting);
+            _apSection.EnableInClassList(Active, active == 0);
+            _gilSection.EnableInClassList(Active, active == 1);
+            _itemsColumn.EnableInClassList(Active, active == 2);
+            _gearColumn.EnableInClassList(Active, active >= 2);
+            _heldColumn.EnableInClassList(Active, active == 3);
+
+            // the exchange's two sides: 0 the gear held (its list scrolls), 1 the gear won. Without the native rows
+            // (an older library) the held side has nothing to show and stays out.
+            Ui.Show(_heldColumn, _exchange && held);
+            Ui.Show(_done, _exchange && !_picked);
+            Ui.Show(_back, _picked);
+            _wonTitle.EnableInClassList(TitleActive, wonActive);
+            _heldTitle.EnableInClassList(TitleActive, _heldActive);
+
+            Ui.Text(_hint, !_exchange ? counting ? "Confirm: skip the count" : "Confirm: continue"
+                : _picked ? "↑ ↓  choose     Confirm: swap     Cancel: back"
+                : "← →  switch list     ↑ ↓  choose     Confirm: pick     Select: done");
+            Ui.Text(_pointer, !_exchange ? counting ? "Click or tap to skip" : "Click or tap to continue"
+                : _picked ? "Click the piece to swap it with" : "Click a list, then a piece of gear");
+        }
+
+        /// <summary>
+        /// Scrolls the gear held toward the row asked for with the game's own Up and Down: at the window's edge they
+        /// scroll the list one row. One press per answer from the game, and none while its scroll runs (0x21, 0x26).
+        /// </summary>
+        private void Pump(Snapshot s, uint state)
+        {
+            if (_scrollTo < 0) return;
+            if (!_heldActive || _top == _scrollTo || _scrollTries > 6 * HeldRows) { _scrollTo = -1; return; }
+            if (state != 0x20 && state != 0x25 || unchecked(s.Update - _scrollSent) < 5) return;
+            if (GameHost.Instance is not { } host || Ui.Instance is { Pause: { Blocking: true } }) return;
+            host.TapUpdates(_top < _scrollTo ? DownKey : UpKey);
+            _scrollSent = s.Update;
+            _scrollTries++;
+        }
+
+        internal void Tick(float dt)
+        {
+            if (!_open) return;
+            dt = Mathf.Clamp(dt, 0f, 0.1f);
+            float k = 1f - Mathf.Exp(-dt / EaseTime);
+            if (_appear < 1f)
+            {
+                _appear = Mathf.Min(1f, _appear + dt / PanelIn);
+                float e = EaseOut(_appear);
+                _root.style.opacity = e;
+                _panel.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(16f * (1f - e))));
+            }
+            for (int i = 0; i < _count; i++) _rows[i].Tick(dt, k, i);
+            _gil.Tick(dt, k);
+        }
+
+        private void Restart()
+        {
+            _appear = 0f;
+            _root.style.opacity = 0f;
+            for (int i = 0; i < _rows.Length; i++) _rows[i].Restart();
+            _gil.Reset();
+        }
+
+        /// <summary>
+        /// A click or tap on the panel sends the game's Confirm (it skips a count or goes on). In the exchange a click
+        /// on a list moves the game to that side (while nothing is picked: then the game keeps the side), its gear
+        /// rows then act themselves, Back drops the pick (Cancel) and Done leaves (Select).
+        /// </summary>
+        private void OnClick(ClickEvent evt)
+        {
+            if (!_open || GameHost.Instance is not { } host) return;
+            if (evt.pointerType == UnityEngine.UIElements.PointerType.mouse && evt.button != 0) return;
+            if (Ui.Instance is { Pause: { Blocking: true } }) return;
+            if (!_exchange) { host.TapUpdates(ConfirmKey); return; }
+            Vector2 at = evt.position;
+            if (_picked) { if (_back.worldBound.Contains(at)) host.TapUpdates(CancelAction); return; }
+            if (_done.worldBound.Contains(at)) host.TapUpdates(SelectAction);
+            else if (_heldColumn.worldBound.Contains(at)) { if (_side != 0) host.TapUpdates(LeftKey); }
+            else if (_gearColumn.worldBound.Contains(at) && _side != 1) host.TapUpdates(RightKey);
+        }
+
+        private static VisualElement Column(VisualElement parent, string title, out Label heading)
+        {
+            var column = Box(parent, "br-col", PickingMode.Position);
+            column.AddToClassList("br-section");
+            heading = Ui.Label(column, "br-col-title", title);
+            return column;
+        }
+
+        private static VisualElement Box(VisualElement parent, string style, PickingMode picking = PickingMode.Ignore)
+        {
+            var e = new VisualElement { pickingMode = picking };
+            e.AddToClassList(style);
+            parent.Add(e);
+            return e;
+        }
+
+        private static void Visible(VisualElement e, bool visible)
+        {
+            var v = visible ? Visibility.Visible : Visibility.Hidden;
+            if (e.style.visibility.value != v) e.style.visibility = v;
+        }
+
+        private static float EaseOut(float t) { float u = 1f - t; return 1f - u * u * u; }
+
+        /// <summary>0 to 1 with about 10 % overshoot.</summary>
+        private static float BackOut(float t)
+        {
+            const float c1 = 1.70158f, c3 = c1 + 1f;
+            float u = t - 1f;
+            return 1f + c3 * u * u * u + c1 * u * u;
+        }
+
+        private static string[] Series(string prefix, int count)
+        {
+            var strings = new string[count];
+            for (int i = 0; i < count; i++) strings[i] = prefix + i.ToString(CultureInfo.InvariantCulture);
+            return strings;
+        }
+
+        /// <summary>
+        /// The layer behind the panel: the game shows its menu background here (it has faded the battle out), FFXU a
+        /// deep sea-glass wash, lighter toward the top left. One quad with a colour per corner.
+        /// </summary>
+        private sealed class Backdrop : VisualElement
+        {
+            private static readonly Color32 TopLeft = new(22, 58, 68, 255), TopRight = new(11, 34, 44, 255);
+            private static readonly Color32 BottomLeft = new(9, 30, 39, 255), BottomRight = new(4, 14, 20, 255);
+
+            internal Backdrop() => generateVisualContent += Generate;
+
+            private void Generate(MeshGenerationContext context)
+            {
+                var r = contentRect;
+                if (r.width < 1 || r.height < 1) return;
+                // the padding is part of the layer
+                r = new Rect(0, 0, layout.width, layout.height);
+                var mesh = context.Allocate(4, 6);
+                mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMin, Vertex.nearZ), tint = TopLeft });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMax, r.yMin, Vertex.nearZ), tint = TopRight });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMax, r.yMax, Vertex.nearZ), tint = BottomRight });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMax, Vertex.nearZ), tint = BottomLeft });
+                mesh.SetNextIndex(0); mesh.SetNextIndex(1); mesh.SetNextIndex(2);
+                mesh.SetNextIndex(0); mesh.SetNextIndex(2); mesh.SetNextIndex(3);
+            }
+        }
+
+        /// <summary>
+        /// A value that follows the game's at 30 Hz: eased, snapped on a skip (one step over <see cref="SkipStep"/>)
+        /// and never more than <see cref="MaxLag"/> behind.
+        /// </summary>
+        private struct Eased
+        {
+            internal float Shown, Target, Since;
+            internal bool Fresh => Shown < 0f;
+
+            internal void Reset() { Shown = -1f; Target = 0f; Since = 0f; }
+
+            internal void Aim(float target)
+            {
+                if (Shown < 0f || Math.Abs(target - Target) > SkipStep) Shown = target;
+                if (target != Target) Since = 0f;
+                Target = target;
+            }
+
+            internal void Step(float dt, float k)
+            {
+                if (Shown < 0f || Shown == Target) return;
+                Since += dt;
+                Shown = Since >= MaxLag || Math.Abs(Target - Shown) < 0.0005f ? Target : Shown + (Target - Shown) * k;
+            }
+        }
+
+        /// <summary>
+        /// "+N unit" as masked text: a dim copy, and a bright copy in a clip whose width follows the count's progress,
+        /// with a glint at the sweep's edge. It pops once when the count lands.
+        /// </summary>
+        private sealed class Amount
+        {
+            internal readonly VisualElement Root;
+            private readonly VisualElement _clip, _edge;
+            private readonly Label _dim, _lit;
+            private Eased _sweep;
+            private long _value = -1;
+            private float _set = -1f, _pop = LandPop;
+            private bool _full;
+
+            internal Amount(VisualElement parent, string style)
+            {
+                Root = Box(parent, "br-amount");
+                Root.AddToClassList(style);
+                _dim = Ui.Label(Root, "br-amount-dim");
+                _clip = Box(Root, "br-amount-clip");
+                _lit = Ui.Label(_clip, "br-amount-lit");
+                _edge = Box(_clip, "br-amount-edge");
+                // the bright copy keeps the full width inside its narrower clip, so the two copies line up
+                _dim.RegisterCallback<GeometryChangedEvent>(e => _lit.style.width = e.newRect.width);
+                Reset();
+            }
+
+            internal void Reset()
+            {
+                _sweep.Reset();
+                _set = -1f;
+                _pop = LandPop;
+                Root.style.scale = new StyleScale(new Scale(Vector3.one));
+            }
+
+            internal void Render(long value, string unit, float progress)
+            {
+                if (value != _value)
+                {
+                    _value = value;
+                    string t = "+" + value.ToString("N0", Numbers) + unit;
+                    _dim.text = t; _lit.text = t;
+                }
+                bool fresh = _sweep.Fresh;
+                _sweep.Aim(Mathf.Clamp01(progress));
+                if (fresh) _full = _sweep.Shown >= 1f;
+            }
+
+            internal void Tick(float dt, float k)
+            {
+                if (_sweep.Fresh) return;
+                _sweep.Step(dt, k);
+                float p = _sweep.Shown;
+                if (Math.Abs(p - _set) > 0.0005f)
+                {
+                    _set = p;
+                    _clip.style.width = Length.Percent(p * 100f);
+                    Ui.Show(_edge, p > 0.002f && p < 0.998f);
+                }
+                if (p >= 1f && !_full) _pop = 0f;
+                _full = p >= 1f;
+                if (_pop >= LandPop) return;
+                _pop = Mathf.Min(LandPop, _pop + dt);
+                float scale = 1f + 0.12f * Mathf.Sin(_pop / LandPop * Mathf.PI);
+                Root.style.scale = new StyleScale(new Scale(new Vector3(scale, scale, 1f)));
+            }
+        }
+
+        /// <summary>A character's row: name, sphere level, the bar to the next level with its pips, and the AP.</summary>
+        private sealed class MemberRow
+        {
+            internal readonly VisualElement Root;
+            private readonly VisualElement _growth, _fill, _flash;
+            private readonly VisualElement[] _pips = new VisualElement[MaxPips];
+            private readonly float[] _pipAge = new float[MaxPips];
+            private readonly Label _name, _level, _more, _next;
+            private readonly Amount _ap;
+            private Eased _bar;
+            private string _language;
+            private int _character = -1, _names = -1, _levels = -1, _gained, _shownPips;
+            private long _nextValue = long.MinValue;
+            private float _age, _in, _setFill = -1f, _flashAge = FlashTime;
+            private bool _front, _levelUp;
+
+            internal MemberRow(VisualElement parent)
+            {
+                Root = Box(parent, "ui-row", PickingMode.Position);
+                Root.AddToClassList("br-member");
+                _flash = Box(Root, "br-flash");
+                _name = Ui.Label(Root, "br-name");
+                _growth = Box(Root, "br-growth");
+                _level = Ui.Label(_growth, "br-level");
+                var bar = Box(_growth, "br-bar");
+                _fill = Box(bar, "br-bar-fill");
+                var pips = Box(_growth, "br-pips");
+                for (int i = 0; i < MaxPips; i++) _pips[i] = Box(pips, "br-pip");
+                _more = Ui.Label(pips, "br-more");
+                _next = Ui.Label(_growth, "br-next");
+                _ap = new Amount(Box(Root, "br-ap-cell"), "br-ap");
+                Restart();
+                Ui.Show(Root, false);
+            }
+
+            internal void Restart()
+            {
+                _character = -1; _age = 0f; _in = -1f; _setFill = -1f; _flashAge = FlashTime;
+                _levelUp = false; _shownPips = 0; _gained = 0;
+                _bar.Reset();
+                _ap.Reset();
+                for (int i = 0; i < MaxPips; i++) { Ui.Show(_pips[i], false); _pipAge[i] = PipPop; }
+                Ui.Show(_more, false);
+                _flash.style.opacity = 0f;
+                Root.style.opacity = 0f;
+            }
+
+            internal void Render(Snapshot s, UiText text, in ResultsModel.Member m, bool growth)
+            {
+                Ui.Show(Root, true);
+                int names = BattleData.Shared.NamesVersion;
+                if (m.Character != _character || names != _names || !ReferenceEquals(text.Language, _language))
+                {
+                    if (_character >= 0 && m.Character != _character) Restart();
+                    _character = m.Character; _names = names; _language = text.Language;
+                    Ui.Text(_name, BattleHudView.Name(s, text, m.Character));
+                }
+                if (m.InParty != _front) { _front = m.InParty; Root.EnableInClassList("br-front", _front); }
+                Ui.Show(_growth, growth);
+                if (m.Levels != _levels) { _levels = m.Levels; _level.text = "S.Lv " + m.Levels.ToString(Numbers); }
+                long next = !growth ? -1 : m.NextAp <= 0 ? -2 : m.ToNext;
+                if (next != _nextValue)
+                {
+                    _nextValue = next;
+                    _next.text = next == -1 ? "" : next == -2 ? "to next: -----" : "to next: " + next.ToString("N0", Numbers);
+                }
+                _ap.Render(m.Earned, " AP", m.Progress);
+                _ap.Root.EnableInClassList("br-zero", m.Earned == 0);
+                // one continuous value across levels: the whole part is the levels gained, the rest the bar
+                _gained = growth ? m.LevelsGained : 0;
+                _bar.Aim(growth ? m.LevelsGained + m.Fill : 0f);
+                if (m.LevelUp && !_levelUp) _flashAge = 0f;
+                _levelUp = m.LevelUp;
+            }
+
+            internal void Tick(float dt, float k, int index)
+            {
+                if (_in < 1f)
+                {
+                    _age += dt;
+                    float t = Mathf.Clamp01((_age - index * RowStagger) / RowIn);
+                    if (t != _in)
+                    {
+                        _in = t;
+                        float e = EaseOut(t);
+                        Root.style.opacity = e;
+                        Root.style.translate = new StyleTranslate(new Translate(new Length(-28f * (1f - e)), new Length(0f)));
+                    }
+                }
+                _ap.Tick(dt, k);
+                if (_flashAge < FlashTime)
+                {
+                    _flashAge = Mathf.Min(FlashTime, _flashAge + dt);
+                    _flash.style.opacity = 0.38f * (1f - _flashAge / FlashTime);
+                }
+                if (_bar.Fresh) return;
+                _bar.Step(dt, k);
+                float v = _bar.Shown;
+                int whole = Math.Max(0, Math.Min((int)(v + 0.0001f), _gained));
+                if (whole != _shownPips) Pips(whole);
+                float width = Mathf.Clamp01(v - whole);
+                if (Math.Abs(width - _setFill) > 0.0005f)
+                {
+                    _setFill = width;
+                    _fill.style.width = Length.Percent(width * 100f);
+                }
+                int popping = Math.Min(_shownPips, MaxPips);
+                for (int i = 0; i < popping; i++)
+                {
+                    if (_pipAge[i] >= PipPop) continue;
+                    _pipAge[i] = Mathf.Min(PipPop, _pipAge[i] + dt);
+                    float scale = BackOut(Mathf.Clamp01(_pipAge[i] / PipPop));
+                    _pips[i].style.scale = new StyleScale(new Scale(new Vector3(scale, scale, 1f)));
+                }
+            }
+
+            /// <summary>Shows <paramref name="whole"/> level pips; new ones pop in one after another and flash the row.</summary>
+            private void Pips(int whole)
+            {
+                for (int i = 0; i < MaxPips; i++)
+                {
+                    bool show = i < whole;
+                    if (show && i >= _shownPips)
+                    {
+                        _pipAge[i] = -(i - _shownPips) * PipStagger;
+                        _pips[i].style.scale = new StyleScale(new Scale(Vector3.zero));
+                    }
+                    Ui.Show(_pips[i], show);
+                }
+                if (whole > _shownPips) _flashAge = 0f;
+                _shownPips = whole;
+                Ui.Show(_more, whole > 0);
+                Ui.Text(_more, Plus[Math.Min(whole, Plus.Length - 1)]);
+            }
+        }
+
+        /// <summary>An item won: its name and the count.</summary>
+        private sealed class ItemRow
+        {
+            internal readonly VisualElement Root;
+            private readonly Label _name, _count;
+            private string _language;
+            private int _id = -1;
+
+            internal ItemRow(VisualElement parent)
+            {
+                Root = Box(parent, "br-item", PickingMode.Position);
+                _name = Ui.Label(Root, "br-item-name");
+                _count = Ui.Label(Root, "br-item-count");
+                Ui.Show(Root, false);
+            }
+
+            internal void Render(UiText text, ItemStack item)
+            {
+                Ui.Show(Root, true);
+                if (item.Id != _id || !ReferenceEquals(text.Language, _language))
+                {
+                    _id = item.Id; _language = text.Language;
+                    Ui.Text(_name, text.Kernel(item.Id));
+                }
+                Ui.Text(_count, Times[Math.Min((int)item.Count, Times.Length - 1)]);
+            }
         }
     }
 }
