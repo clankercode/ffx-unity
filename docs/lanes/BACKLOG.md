@@ -10,6 +10,11 @@ entry, move it into that lane's brief and delete it here.
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
   and unobtrusive, and play while the save is written. Goes to a UI-polish lane after B7, B8 and B10, or to the
   remaster art pass.
+- **The full import shows its files too** (B8 part 2's review, 2026-12-04). The welcome's "Preparing your game."
+  screen, during the optional full import (`ffxu_setup_import_all`: hundreds of maps and characters over minutes),
+  still shows only a progress bar. Have `ffx_import::setup::import_all` report each job's name into the classic
+  library's recent-files ring, and show the same file list there as the loading screen does (no showcase model:
+  nothing is loaded yet). About 1-2 h with the native change, tests and pictures. B8 part 3, after part 2 lands.
 - **Log unsupported game-text pen arguments once each** (B13's review, 2026-12-04). `MessageView.Clean` drops
   `{07:xx}` codes it doesn't support without saying so. Log each unsupported argument once, as it already does for
   other unhandled codes. The reviewer left draft tests for this, plus a warm-capture allocation check for
