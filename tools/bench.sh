@@ -27,12 +27,16 @@ try:
         sys.exit(f'Refusing software or unknown renderer: {gpu!r}')
     if (d['width'], d['height']) != (1920, 1080):
         sys.exit('Benchmark is not 1920×1080')
-    print(f"{d['scene']:16} {d['fps']:9.1f} {d['mean_ms']:8.2f} {d['p99_ms']:8.2f} {gpu}")
+    start, end, cores = d.get('load_1m_start', -1), d.get('load_1m_end', -1), d.get('logical_cpus', 0)
+    load = f'{start:.1f}→{end:.1f}/{cores}' if min(start, end) >= 0 and cores > 0 else 'n/a'
+    mean = 'meets' if d['fps'] >= 160 else 'misses'
+    tail = 'meets' if d['p99_ms'] <= 6.25 else 'misses'
+    print(f"{d['scene']:16} {d['fps']:9.1f} {d['mean_ms']:8.2f} {d['p99_ms']:8.2f} {mean:7} {tail:7} {load:19} {gpu}")
 except (OSError, ValueError, KeyError) as exc:
     sys.exit(f'No usable benchmark report: {exc}')
 PY
 }
-printf '%-16s %9s %8s %8s %s\n' 'Scene' 'FPS' 'Mean ms' 'P99 ms' 'GPU'
+printf '%-16s %9s %8s %8s %7s %7s %-19s %s\n' 'Scene' 'FPS' 'Mean ms' 'P99 ms' 'Mean160' 'P99@160' '1m load start→end/CPU' 'GPU'
 for scene; do
     json=$out/$scene.json
     log=$out/$scene.log

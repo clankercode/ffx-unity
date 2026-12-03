@@ -4,6 +4,9 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Globalization;
+using Unity.Profiling.LowLevel.Unsafe;
 using FFXU.Interop;
 using Unity.Profiling;
 using UnityEngine;
@@ -23,6 +26,24 @@ namespace FFXU.Runtime
         private int _gc0, _gc1, _gc2, _mainCount, _drawCount, _gpuCount;
         private double _mainSum, _drawSum, _gpuSum;
         private ProfilerRecorder _main, _draws, _gpu;
+        private double _loadStart;
+        private readonly List<Timing> _timings = new();
+        private static readonly HashSet<string> TimingNames = new(StringComparer.Ordinal)
+        {
+            "Update/ScriptRunBehaviourUpdate", "PreLateUpdate/ScriptRunBehaviourLateUpdate",
+            "PostLateUpdate/FinishFrameRendering", "PostLateUpdate/PresentAfterDraw",
+            "PostLateUpdate/UpdateAllRenderers", "PostLateUpdate/UpdateAllSkinnedMeshes",
+            "PostLateUpdate/UpdateAudio", "GC.Collect", "Gfx.WaitForPresentOnGfxThread",
+            "RenderPipelineManager.DoRenderLoop_Internal", "UIElements.UpdatePanels",
+        };
+
+        private sealed class Timing
+        {
+            internal string Name = "";
+            internal ProfilerRecorder Recorder;
+            internal double Sum;
+            internal int Samples;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -46,6 +67,16 @@ namespace FFXU.Runtime
             _main = Recorder(ProfilerCategory.Internal, "Main Thread");
             _draws = Recorder(ProfilerCategory.Render, "Draw Calls Count");
             _gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
+            var handles = new List<ProfilerRecorderHandle>();
+            ProfilerRecorderHandle.GetAvailable(handles);
+            foreach (var handle in handles)
+            {
+                var desc = ProfilerRecorderHandle.GetDescription(handle);
+                if (desc.UnitType != ProfilerMarkerDataUnit.TimeNanoseconds || !TimingNames.Contains(desc.Name)) continue;
+                var options = ProfilerRecorderOptions.Default | ProfilerRecorderOptions.CollectOnlyOnCurrentThread;
+                var recorder = ProfilerRecorder.StartNew(desc.Category, desc.Name, 1, options);
+                if (recorder.Valid) _timings.Add(new Timing { Name = desc.Name, Recorder = recorder });
+            }
             Debug.Log($"ffx bench: {_scene}, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType})");
         }
 
@@ -83,7 +114,8 @@ namespace FFXU.Runtime
                     return;
                 }
                 if (now - _ready < SettleSeconds) return;
-                _window = _previous = now;
+                _loadStart = LoadAverage();
+                _window = _previous = Time.realtimeSinceStartupAsDouble;
                 _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
                 if (_scene == "besaid-walk")
                 {
@@ -98,6 +130,8 @@ namespace FFXU.Runtime
             Read(_main, ref _mainSum, ref _mainCount);
             Read(_draws, ref _drawSum, ref _drawCount);
             Read(_gpu, ref _gpuSum, ref _gpuCount);
+            foreach (var timing in _timings)
+                Read(timing.Recorder, ref timing.Sum, ref timing.Samples);
             if (now - _window >= WindowSeconds) Finish(now - _window);
         }
 
@@ -106,6 +140,21 @@ namespace FFXU.Runtime
             if (!recorder.Valid || recorder.Count == 0 || recorder.LastValue <= 0) return;
             sum += recorder.LastValue;
             n++;
+        }
+
+        private static double LoadAverage()
+        {
+            if (Application.platform != RuntimePlatform.LinuxPlayer) return -1;
+            try
+            {
+                using var stream = File.OpenText("/proc/loadavg");
+                var fields = stream.ReadLine()?.Split(' ');
+                if (fields is { Length: > 0 } && double.TryParse(fields[0], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var load)) return load;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return -1;
         }
 
         private void Walk(bool on)
@@ -123,6 +172,15 @@ namespace FFXU.Runtime
             report.scene = _scene; report.level = _level; report.seconds = seconds;
             report.gpu = SystemInfo.graphicsDeviceName; report.graphics_api = SystemInfo.graphicsDeviceType.ToString();
             report.width = Screen.width; report.height = Screen.height;
+            report.logical_cpus = Environment.ProcessorCount;
+            report.load_1m_start = _loadStart;
+            report.load_1m_end = LoadAverage();
+            var costs = new List<BenchCost>();
+            foreach (var timing in _timings)
+                if (timing.Samples > 0) costs.Add(new BenchCost { marker = timing.Name,
+                    ms_per_frame = timing.Sum / report.frames * 1e-6, sampled_frames = timing.Samples });
+            costs.Sort((a, b) => b.ms_per_frame.CompareTo(a.ms_per_frame));
+            report.main_thread_costs = costs.ToArray();
             report.gc_gen0 = GC.CollectionCount(0) - _gc0;
             report.gc_gen1 = GC.CollectionCount(1) - _gc1;
             report.gc_gen2 = GC.CollectionCount(2) - _gc2;
@@ -153,6 +211,7 @@ namespace FFXU.Runtime
         {
             if (_walking) Walk(false);
             _main.Dispose(); _draws.Dispose(); _gpu.Dispose();
+            foreach (var timing in _timings) timing.Recorder.Dispose();
         }
     }
 }
