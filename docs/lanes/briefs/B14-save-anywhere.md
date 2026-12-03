@@ -229,3 +229,50 @@ that game's map. So a later title is never "settled", and the field check (`elig
   title menu can take input: the title script's state or its ctrl work, not the save data.
 - **Keep refusing:** a pending jump, and a title that is still fading in.
 - **Gate:** the repeated-load self-check passes, and both books (Classic and Anywhere) load from a second title.
+
+## Addendum 2: a Saves menu in the Esc menu (the owner, 2026-12-04)
+
+> "from the esc pause menu (maybe as a menu unto itself): make a quicksave, copy autosave/quicksave to slot (promote
+> to normal save), view saves (loading saves enabled if in the field/overworld/etc, otherwise show load button etc
+> as disabled), and any other relevant features you can think of."
+
+Do this after the owner bug above, in the same round. Most of it reuses what this lane has already landed:
+`SaveLibrary` (quick saves, `Keep`, `Delete`, `CopyAutosave`), `SaveController` and the save screen.
+
+1. **A "Saves" row on the Esc menu's Home page**, after Resume (`PauseView.HomeRow`, `HomeLabels`). It opens the
+   Saves page. F6 opens it directly, if the game binds neither F5 nor F6 (see design item 6).
+2. **The Saves page is the save screen from addendum 1**, opened from the Esc menu, with an action bar above the
+   list:
+   - **Quick save** (also F5): writes a rotating quick save in the Anywhere book, shows the toast with its
+     thumbnail, and never blocks a frame.
+   - **Load the latest quick save.**
+   - **Last saved:** a quiet line, for example "Last saved 12 min ago (quick save)". It counts game time since the
+     last save of any kind: autosave, quick, sphere or kept.
+3. **Per-save actions** on the highlighted save (buttons, plus pad and keys, as in addendum 1 item 8):
+   - **Load:** enabled only where loading is allowed: free control in the field or on the world map, or the title.
+     It uses the same check as the native `eligibility`, fixed by the owner bug above. Elsewhere it's shown disabled
+     with the reason ("Not in battle", "Not during a cutscene").
+   - **Keep as a save** (the owner's "promote"), for the autosave and quick saves: copy it byte for byte, with its
+     sidecar and picture, to the next free numbered slot of the same book, then highlight the new row. Books never
+     mix: a quick save becomes a kept Anywhere save, and the Classic autosave a Classic slot. This generalises
+     `CopyAutosave`.
+   - **Rename** (the sidecar's label), **Pin/Unpin** a quick save, and **Delete** with confirmation, all through
+     the library's existing calls.
+   - Browsing, details, keeping, renaming and deleting work everywhere the Esc menu opens, battle included. Only
+     Load and Quick save depend on where the player is.
+4. **Safety, other useful parts:**
+   - **Undo a load:** before a load from the Esc menu, if saving is allowed and there's unsaved progress, write a
+     quick save labelled "Before loading <name>" first. The confirmation then says the current progress is kept as
+     a quick save, not lost.
+   - **Save and quit:** the Quit page gets a "Quick save and quit" row where saving is allowed.
+   - **Settings** (B7's Gameplay page): the number of rotating quick slots (default 10). The existing setting
+     hides the Anywhere rows and keys for a pure run (design item 8), and it hides this page's Quick save and
+     Keep rows too, but never the list or Load.
+5. **Checks:**
+   - EditMode: "keep as a save" for the autosave and a quick save in both books (byte-identical, next free number,
+     the same book, sidecar and picture copied); the enabled rules per place (field, world map, battle, cutscene,
+     title); the "before loading" quick save.
+   - A player run from `--devsave=7`: Esc → Saves → Quick save → keep it as a save → load it. Then the same page
+     opened in a battle (`--battle=3,0,0`): Load and Quick save are disabled with the reason, and Keep still works.
+   - Pictures of the Saves page in the field and in battle, then the visual-review-and-fix skill until both
+     reviews pass.
