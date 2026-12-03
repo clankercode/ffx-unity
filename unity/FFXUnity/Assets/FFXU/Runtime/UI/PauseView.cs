@@ -3,54 +3,77 @@ using FFXU.Api;
 using FFXU.Interop;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
 {
+    /// <summary>
+    /// FFXU's PC menu (Esc, pad View/Back, F10) and the game's own cutscene pause, restyled. The menu holds the game at
+    /// its frame boundary while it is open. Its trees are built at start-up and warmed (<see cref="WarmUp"/>) before
+    /// the first Escape can open it, and its steady state allocates nothing per frame.
+    /// </summary>
     internal sealed class PauseView : IDisposable
     {
         private enum Page { Home, Options, Features, Parameters, Confirm, Quit }
-        private static readonly string[] Home = { "Resume", "Settings", "Special features", "Change parameters", "Quit to desktop" };
+        /// <summary>The Home page's rows, in order. Add a row here and to <see cref="HomeLabels"/>; nothing else is
+        /// indexed by number.</summary>
+        internal enum HomeRow { Resume, Settings, Features, Parameters, Quit }
+        private static readonly string[] HomeLabels = { "Resume", "Settings", "Special features", "Change parameters", "Quit to desktop" };
         private static readonly string[] Parameters = { "Get all items", "Unlock all skills", "Maximum gil" };
         private static readonly int[] ParamIds = { 0x2b6, 0x2bd, 0x2c4 };
         private static readonly string[] ResumeLabel = { "Resume" };
+        private static readonly string[] SpeedRows = { "Speed    Normal", "Speed    ×2", "Speed    ×4" };
+        private static readonly string[] PowerRows = { "Supercharge    Off", "Supercharge    On" };
+        private static readonly string[] EncounterRows = { "Encounters    None", "Encounters    Normal", "Encounters    Frequent" };
+        private static readonly string[] AutoRows = { "Auto battle    Off", "Auto battle    On" };
         private static readonly string[] KeyboardHelp = { "[Esc] Close    [↑↓] Select    [Enter] Confirm", "[Esc] Back    [↑↓] Select    [←→] Change    [Enter] Confirm" };
         private static readonly string[] PadHelp = { "[View] Close    [D-pad] Select    [A] Confirm", "[B] Back    [D-pad] Select or change    [A] Confirm" };
+        private static readonly string[] PlayStationHelp = { "[Share] Close    [D-pad] Select    [×] Confirm", "[○] Back    [D-pad] Select or change    [×] Confirm" };
+        private const string Applying = "Applying…", Applied = "Applied.", Failed = "Could not apply the change.", NotNow = "Not available now.";
         private readonly VisualElement _dim, _box, _rail, _pause;
         private readonly Label _title, _help, _noteLabel;
         private readonly MenuList _menu, _categories;
         private readonly OptionsPanel _options;
         private readonly PcMenuBackdrop _background;
-        private readonly PcMenuMeasurements _measurements;
-        private readonly string[][] _rows = { Home, null, new string[4], new string[3], new string[2], new[] { "Keep playing", "Quit to desktop" } };
-        private readonly bool[] _homeEnabled = { true, true, true, false, true };
+        private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], new[] { "Keep playing", "Quit to desktop" } };
+        private readonly bool[] _homeEnabled = new bool[HomeLabels.Length];
         private readonly Action<int, bool> _select, _category;
+        private readonly Action _resume;
         private Page _page;
-        private int _cursor, _param;
+        private int _cursor, _param, _warmStep = -1, _cameraWait;
         private GameHost _host;
         private FfxGame _game;
         private UiText _text;
-        private bool _open, _dirty, _pad, _warnedIggy, _direct;
+        private bool _open, _dirty, _pad, _playStation, _warnedIggy, _direct, _wasLive, _warm;
         private int _openedAt;
-        private double _deadline;
         private long _pending;
         private string _note = "";
         internal bool Blocking => _open;
+        /// <summary>The warm-up has run: the first open costs no more than a later one.</summary>
+        internal bool Warm => _warm;
         internal string Screen => _open ? _page.ToString() : _pause.style.display.value == DisplayStyle.Flex ? "Pause" : "";
         internal int Cursor => _cursor;
         internal long AppliedGil { get; private set; }
         internal int SettingsCategory => _options.Category;
+        internal int OpenedAt => _openedAt;
+        internal PcMenuMeasurements Measurements { get; }
+        internal OptionsPanel Options => _options;
         internal void SelectRow(int row) => Select(row, true);
+        internal void SelectHome(HomeRow row) => Select((int)row, true);
         internal void BackForTest() => Back();
         internal void SetCategoryForTest(int index) => SetCategory(index, true);
         internal void ToggleCursorForTest() => _options.ToggleCursorForTest();
 
         internal PauseView(VisualElement root, Ui ui)
         {
-            if (GameSettings.Flag("selftest-ux") || GameSettings.Flag("pc-menu-metrics"))
-                _measurements = new PcMenuMeasurements(() => _open);
+            if (GameSettings.Flag("selftest-ux") || GameSettings.Flag("pc-menu-metrics") || GameSettings.Flag("selftest-pc-menu-bench"))
+                Measurements = new PcMenuMeasurements();
+            for (int i = 0; i < _homeEnabled.Length; i++) _homeEnabled[i] = true;
+            _homeEnabled[(int)HomeRow.Parameters] = false;
             _select = Select;
             _category = SetCategory;
+            _resume = Resume;
             var style = Resources.Load<StyleSheet>("pc-menu");
             _dim = new VisualElement { name = "pause-layer", pickingMode = PickingMode.Ignore };
             if (style != null) _dim.styleSheets.Add(style);
@@ -59,6 +82,10 @@ namespace FFXU.Runtime.UI
             {
                 if (_open && e.target == _dim && e.button == 0) { Resume(); e.StopPropagation(); }
             });
+            // The menu owns keyboard and pad input: UI Toolkit's own navigation would act twice on one press.
+            _dim.RegisterCallback<NavigationMoveEvent>(StopNavigation, TrickleDown.TrickleDown);
+            _dim.RegisterCallback<NavigationSubmitEvent>(StopNavigation, TrickleDown.TrickleDown);
+            _dim.RegisterCallback<NavigationCancelEvent>(StopNavigation, TrickleDown.TrickleDown);
             _background = new PcMenuBackdrop(_dim);
             _box = Ui.Panel(_dim, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
@@ -69,7 +96,7 @@ namespace FFXU.Runtime.UI
             var content = new VisualElement(); content.AddToClassList("pc-content"); body.Add(content);
             _title = Ui.Label(content, "pc-heading", "Paused");
             _menu = ui.Menu(content, "pc-rows");
-            _menu.Present(Home, 0, local: _select);
+            _menu.Present(HomeLabels, 0, local: _select);
             _options = new OptionsPanel(content, ui);
             _noteLabel = Ui.Label(content, "ui-copy");
             _help = Ui.Label(_box, "pc-help", KeyboardHelp[0]);
@@ -77,6 +104,87 @@ namespace FFXU.Runtime.UI
             Ui.Label(_pause, "pc-heading", "Cutscene paused");
             ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
             Ui.Show(_dim, false); Ui.Show(_pause, false);
+        }
+
+        private static void StopNavigation(EventBase e) => e.StopPropagation();
+
+        // ---- Warm-up ----
+
+        /// <summary>
+        /// Builds and lays out every page once before the menu can open: each page is shown at opacity 0 for a frame
+        /// (display:none gets no layout or text), the menu's glyphs are added to the font atlas, and one hidden capture
+        /// builds the blur's pipeline state. Spread over frames; <see cref="ReadOpenInput"/> waits for it.
+        /// Call once the gameplay panel exists (Ui builds at scene load or deferred after the setup flow).
+        /// </summary>
+        internal void WarmUp(FontAsset font)
+        {
+            if (_warm || _warmStep >= 0) return;
+            _warmStep = 0;
+            if (font != null)
+            {
+                // Printable ASCII and the menu's symbols; ▸ (the rows' cursor) is not in Lato and comes from a fallback.
+                string glyphs = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×▸…·↑↓←→○%";
+                font.TryAddCharacters(glyphs, out _);
+            }
+            _background.Prepare(UnityEngine.Screen.width, UnityEngine.Screen.height);
+            _dim.style.opacity = 0;
+            _dim.pickingMode = PickingMode.Ignore;
+            _box.pickingMode = PickingMode.Ignore; // invisible while warming: it must not take clicks
+            Ui.Show(_dim, true); Ui.Show(_box, true); Ui.Show(_pause, true);
+        }
+
+        /// <summary>One warm-up step a frame: Home, the other menu pages, then each Settings category.</summary>
+        private void WarmTick()
+        {
+            if (_warm || _warmStep < 0) return;
+            int pages = 1 + 4 + _options.PageCount;
+            int step = _warmStep++;
+            if (step == 0) { _box.EnableInClassList("pc-shell-compact", true); ShowPage(Page.Home); }
+            else if (step <= 4) ShowPage((Page)(step + 1));
+            else if (step < pages)
+            {
+                _box.EnableInClassList("pc-shell-compact", false);
+                Ui.Show(_menu.Root, false); Ui.Show(_categories.Root, true);
+                _options.ShowPageForWarmUp(step - 5);
+                Ui.Text(_title, OptionsPanel.Categories[step - 5]);
+            }
+            else if (step == pages)
+            {
+                // The blur needs the world camera; past about 10 s without one, finish without it.
+                if (Ui.Camera != null) _background.WarmUp();
+                else if (_cameraWait++ < 600) { _warmStep--; return; }
+            }
+            else if (_background.Warm || step > pages + 40)
+            {
+                _options.Hide();
+                Ui.Show(_pause, false); Ui.Show(_box, false); Ui.Show(_dim, false);
+                _dim.style.opacity = 1;
+                _box.pickingMode = PickingMode.Position;
+                _page = Page.Home; _cursor = 0; _dirty = true;
+                _warm = true;
+                Debug.Log($"ffx pc-menu: warm after {_warmStep} frames");
+            }
+        }
+
+        private void ShowPage(Page page)
+        {
+            _page = page;
+            var rows = _rows[(int)page] ?? HomeLabels;
+            if (page == Page.Features) { rows[0] = SpeedRows[0]; rows[1] = PowerRows[0]; rows[2] = EncounterRows[1]; rows[3] = AutoRows[0]; }
+            else if (page == Page.Parameters) for (int i = 0; i < Parameters.Length; i++) rows[i] = Parameters[i];
+            else if (page == Page.Confirm) { rows[0] = "Yes"; rows[1] = "No"; }
+            Ui.Show(_menu.Root, true); Ui.Show(_categories.Root, false);
+            _menu.Present(rows, 0, (int)page, page == Page.Home ? _homeEnabled : null, _select);
+            Ui.Text(_title, page.ToString());
+        }
+
+        // ---- Input ----
+
+        /// <summary>One frame's presses, as the open menu reads them.</summary>
+        internal struct MenuKeys
+        {
+            internal bool Escape, View, Settings, Back, Up, Down, Left, Right, Confirm, AnyKey;
+            internal int Pad;
         }
 
         // GameHost calls before forwarding physical input. A native freeze never gates drawing the UI.
@@ -90,18 +198,12 @@ namespace FFXU.Runtime.UI
             bool settings = k?.f10Key.wasPressedThisFrame == true;
             if (!_open)
             {
-                if (!(escape || view || settings)) return;
-                _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = view;
-                _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
-                host.CapturePcMenu(true);
-                AudioListener.pause = true;
-                PcMenuCore.Pause(game, true);
-                _background.Start();
-                _measurements?.Opened();
-                if (settings) { _page = Page.Options; _options.Show(game); }
-                else _page = Page.Home;
-                _dim.pickingMode = PickingMode.Position;
-                Ui.Show(_dim, true); Ui.Show(_box, true); Ui.Show(_pause, false);
+                if (!(escape || view || settings) || !_warm) return;
+                var route = settings ? EscapeRoute.OpenSettings : PcMenuRouting.Route(host.View.Current, host.Captured);
+                if (escape && route == EscapeRoute.GameBack) { host.TapUpdates(PcMenuRouting.CancelScan, 2); return; }
+                if (route is not (EscapeRoute.OpenMenu or EscapeRoute.OpenSettings)) return;
+                if (!settings && !escape && !PcMenuRouting.PadOpens(route)) return;
+                Open(host, game, route == EscapeRoute.OpenSettings, view && !escape && !settings, p);
                 return;
             }
             if (_openedAt == Time.frameCount) return;
@@ -116,25 +218,73 @@ namespace FFXU.Runtime.UI
                 return;
             }
             int pad = GameInput.PressedPad(p);
+            if (view || pad != 0) _playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
+            HandleOpenInput(new MenuKeys
+            {
+                Escape = escape, View = view, Settings = settings, Pad = pad,
+                Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true,
+                Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true,
+                Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true,
+                Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
+                Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
+                Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
+                AnyKey = k?.anyKey.wasPressedThisFrame == true,
+            });
+        }
+
+        /// <summary>The open menu's response to one frame's presses (no device or game access: testable).</summary>
+        internal void HandleOpenInput(in MenuKeys i)
+        {
             bool wasPad = _pad;
-            if (view || pad != 0) _pad = true;
-            else if (escape || settings || k?.anyKey.wasPressedThisFrame == true) _pad = false;
+            if (i.View || i.Pad != 0) _pad = true;
+            else if (i.Escape || i.Settings || i.AnyKey) _pad = false;
             _dirty |= _pad != wasPad;
-            if (view || settings && _page == Page.Options) { Resume(); return; }
-            if (settings) { ShowOptions(); return; }
-            if (escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true) { Back(); return; }
-            bool up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true;
-            bool down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true;
-            bool left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true;
-            bool right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true;
-            bool confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true;
-            if (_page == Page.Options) { _options.Navigate(up, down, left, right, confirm); _dirty |= up || down; return; }
-            if (up || down)
+            if (i.View || i.Settings && _page == Page.Options) { Resume(); return; }
+            if (i.Settings) { ShowOptions(); return; }
+            if (i.Back) { Back(); return; }
+            if (_page == Page.Options) { _options.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm); return; }
+            if (i.Up || i.Down)
             {
                 int n = _rows[(int)_page].Length;
-                _cursor = (_cursor + (up ? n - 1 : 1)) % n; _dirty = true;
+                for (int step = 0; step < n; step++)
+                {
+                    _cursor = (_cursor + (i.Up ? n - 1 : 1)) % n;
+                    if (_page != Page.Home || _homeEnabled[_cursor]) break;
+                }
+                _dirty = true;
             }
-            if (confirm) Select(_cursor, true);
+            if (i.Confirm) Select(_cursor, true);
+        }
+
+        /// <summary>Opens on Settings: the title's Settings choice.</summary>
+        internal void OpenSettings()
+        {
+            if (GameHost.Instance is { Started: true, Game: { } game } host) Open(host, game, true);
+        }
+
+        /// <summary>The menu open on Home with no host or game, for the allocation tests.</summary>
+        internal void OpenForTest()
+        {
+            _warm = true; _open = true; _page = Page.Home; _cursor = 0; _dirty = true;
+            Ui.Show(_dim, true); Ui.Show(_box, true);
+        }
+
+        /// <summary>Opens the menu (on Home, or on Settings for F10 and the title's Settings choice).</summary>
+        internal void Open(GameHost host, FfxGame game, bool settings, bool pad = false, Gamepad device = null)
+        {
+            if (_open || !_warm) return;
+            _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = pad;
+            _playStation = device is UnityEngine.InputSystem.DualShock.DualShockGamepad;
+            _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
+            host.CapturePcMenu(true);
+            AudioListener.pause = true;
+            PcMenuCore.Pause(host, true);
+            _background.Start();
+            if (settings) { _page = Page.Options; _options.Show(game, _resume); }
+            else _page = Page.Home;
+            _dim.pickingMode = PickingMode.Position;
+            Ui.Show(_dim, true); Ui.Show(_box, true); Ui.Show(_pause, false);
+            if (_dim.focusController?.focusedElement is Focusable focused) focused.Blur();
         }
 
         internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
@@ -149,32 +299,49 @@ namespace FFXU.Runtime.UI
             }
             else if (!s.Menus.EscMenu) _warnedIggy = false;
             _options.Tick(_open, now);
+            if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
             if (!_open)
             {
                 Ui.Show(_dim, s.World.Paused || s.Menus.EscMenu);
                 Ui.Show(_pause, s.World.Paused && !s.Menus.EscMenu);
                 return;
             }
-            _background.Tick(_page == Page.Options && _options.Preview);
-            bool available = game.IsPaused && PcMenuCore.ParametersEnabled(game);
-            if (_homeEnabled[3] != available) { _homeEnabled[3] = available; _dirty = true; }
+            if (Measurements != null)
+            {
+                int elapsed = Time.frameCount - _openedAt;
+                if (elapsed is 1 or 2) Debug.Log($"ffx pc-menu: panel phase frame +{elapsed - 1}, {Measurements.LastPanelMs:F3} ms; frame {Measurements.LastFrameMs:F3} ms");
+            }
             if (_pending != 0)
             {
+                // The native job runs at the next permitted update: wait for its answer, however long it takes.
                 long result = PcMenuCore.Result(game, _pending);
-                if (result != 0 || now >= _deadline)
+                if (result != 0)
                 {
                     _pending = 0;
                     if (_param == 2 && result > 0) AppliedGil = result - 1;
-                    _note = result > 0 ? "Applied." : "Could not apply the change."; _dirty = true;
+                    _note = result > 0 ? Applied : Failed; _dirty = true;
                 }
             }
+            TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
+        }
+
+        /// <summary>The open menu's frame: the backdrop, and the page redrawn only when something changed.</summary>
+        internal void TickOpen(Snapshot s, bool parametersAvailable)
+        {
+            bool live = _page == Page.Options && _options.Preview;
+            if (_wasLive && !live) _background.Recapture();
+            _wasLive = live;
+            _background.Tick(true, live);
+            int parameters = (int)HomeRow.Parameters;
+            if (_homeEnabled[parameters] != parametersAvailable) { _homeEnabled[parameters] = parametersAvailable; _dirty = true; }
             if (!_dirty) return;
             _dirty = false;
             bool options = _page == Page.Options;
             _box.EnableInClassList("pc-shell-compact", !options);
             Ui.Show(_menu.Root, !options);
             Ui.Show(_categories.Root, options);
-            Ui.Text(_help, (_pad ? PadHelp : KeyboardHelp)[_page == Page.Home ? 0 : 1]);
+            var help = _pad ? _playStation ? PlayStationHelp : PadHelp : KeyboardHelp;
+            Ui.Text(_help, help[_page == Page.Home ? 0 : 1]);
             Ui.Text(_noteLabel, _note); Ui.Show(_noteLabel, _note.Length != 0);
             if (options)
             {
@@ -189,10 +356,10 @@ namespace FFXU.Runtime.UI
                 case Page.Features:
                     title = "Special features";
                     var b = s.Boosters;
-                    rows[0] = b.SpeedLevel == 0 ? "Speed    Normal" : b.SpeedLevel == 1 ? "Speed    ×2" : "Speed    ×4";
-                    rows[1] = b.Powerup ? "Supercharge    On" : "Supercharge    Off";
-                    rows[2] = b.Encounters == 0 ? "Encounters    None" : b.Encounters == 2 ? "Encounters    Frequent" : "Encounters    Normal";
-                    rows[3] = b.AutoBattle ? "Auto battle    On" : "Auto battle    Off";
+                    rows[0] = SpeedRows[Mathf.Clamp(b.SpeedLevel, 0, 2)];
+                    rows[1] = PowerRows[b.Powerup ? 1 : 0];
+                    rows[2] = EncounterRows[b.Encounters == 0 ? 0 : b.Encounters == 2 ? 2 : 1];
+                    rows[3] = AutoRows[b.AutoBattle ? 1 : 0];
                     break;
                 case Page.Parameters:
                     title = "Change parameters";
@@ -208,10 +375,11 @@ namespace FFXU.Runtime.UI
         }
 
         private void SetCategory(int row, bool confirm) { if (confirm) { _options.SetCategory(row); _dirty = true; } }
-        private void ShowOptions() { _options.Show(_game); _page = Page.Options; _note = ""; _dirty = true; }
+        private void ShowOptions() { _options.Show(_game, _resume); _page = Page.Options; _note = ""; _dirty = true; }
         private void Back()
         {
-            _dirty = true; _note = "";
+            _dirty = true;
+            if (_pending == 0) _note = "";
             switch (_page)
             {
                 case Page.Home: Resume(); break;
@@ -219,7 +387,7 @@ namespace FFXU.Runtime.UI
                     if (_options.Back()) return;
                     _options.Hide();
                     if (_direct) { Resume(); break; }
-                    _page = Page.Home; _cursor = 1; break;
+                    _page = Page.Home; _cursor = (int)HomeRow.Settings; break;
                 case Page.Confirm: _page = Page.Parameters; _cursor = _param; break;
                 default: _page = Page.Home; _cursor = 0; break;
             }
@@ -232,11 +400,14 @@ namespace FFXU.Runtime.UI
             switch (_page)
             {
                 case Page.Home:
-                    if (row == 0) Resume();
-                    else if (row == 1) ShowOptions();
-                    else if (row == 2) { _page = Page.Features; _cursor = 0; }
-                    else if (row == 3 && _homeEnabled[3]) { _page = Page.Parameters; _cursor = 0; }
-                    else if (row == 4) { _page = Page.Quit; _cursor = 0; }
+                    switch ((HomeRow)row)
+                    {
+                        case HomeRow.Resume: Resume(); break;
+                        case HomeRow.Settings: ShowOptions(); break;
+                        case HomeRow.Features: _page = Page.Features; _cursor = 0; break;
+                        case HomeRow.Parameters: if (_homeEnabled[row]) { _page = Page.Parameters; _cursor = 0; } break;
+                        case HomeRow.Quit: _page = Page.Quit; _cursor = 0; break;
+                    }
                     break;
                 case Page.Features: Resume(); _host.TapUpdates(0x3b + row); break;
                 case Page.Parameters: _param = row; _page = Page.Confirm; _cursor = 1; break;
@@ -245,23 +416,23 @@ namespace FFXU.Runtime.UI
                     if (row == 0)
                     {
                         _pending = PcMenuCore.Request(_game, _param);
-                        _deadline = Time.realtimeSinceStartupAsDouble + 2;
-                        _note = _pending == 0 ? "Not available now." : "Applying…";
+                        _note = _pending == 0 ? NotNow : Applying;
                     }
                     break;
                 case Page.Quit: if (row == 1) Application.Quit(); else Back(); break;
             }
         }
-        private void Resume()
+        internal void Resume()
         {
             if (!_open) return;
-            _measurements?.Report();
             _open = false; _options.Hide(); _background.Stop(); _dim.pickingMode = PickingMode.Ignore;
+            _wasLive = false;
             Ui.Show(_box, false); Ui.Show(_dim, false);
-            _host.CapturePcMenu(false);
             AudioListener.pause = false;
-            PcMenuCore.Pause(_game, false);
+            if (_host == null) return;
+            _host.CapturePcMenu(false);
+            PcMenuCore.Pause(_host, false);
         }
-        public void Dispose() { Resume(); _background.Dispose(); _measurements?.Dispose(); }
+        public void Dispose() { if (_open) Resume(); _background.Dispose(); Measurements?.Dispose(); }
     }
 }

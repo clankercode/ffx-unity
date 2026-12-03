@@ -129,6 +129,7 @@ namespace FFXU.Runtime.UI
                     Flash.Poll(game, now);
                     _opening.Tick(host, game, Flash, now);
                 }
+                Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
                 if (host.View.Current is not { } s) return;
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
@@ -202,7 +203,7 @@ namespace FFXU.Runtime.UI
             if (label.text != text) label.text = text;
         }
 
-        internal void SetScale(float scale) => _settings.scale = scale;
+        internal void SetScale(float scale) { if (_settings != null) _settings.scale = scale; }
 
         internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
     }

@@ -18,8 +18,55 @@ can select actions, adjust sliders, and scroll. Settings are saved in
 `settings.json` in `--data-dir`; the previous `ui-settings.json` is read only
 when the new file does not exist. `--language`, `--speed`, `--frame-limit`,
 `--vsync`, `--render-scale`, `--master-volume`, `--mute`, and `--skip-opening`
-are run overrides, not saved preferences. The intro preference is exposed as
-`OptionsPanel.SkipIntro`; the startup notice is drawn by Unity.
+are run overrides, not saved preferences; their rows say "(command line)". The
+intro preference is exposed as `OptionsPanel.SkipIntro`; the startup notice is
+drawn by Unity.
+
+### The PC menu (lane B7)
+
+- **What Escape does** is decided in one place, `PcMenuRouting.Route`. During
+  play (the field, cutscenes and battle, where the game's own Esc menu opened
+  too) it opens the PC menu. On the game's screens with a back action (the save
+  and load screens, the title's Load page, the field menu and its sub-screens,
+  shops, name entry, battle results, the sphere grid) it sends the game's
+  cancel (X, Cross). On an FFXU screen that holds the input (the setup flow) it
+  does nothing, and the screen handles its own back. On the title it opens
+  Settings; the title also shows a Settings choice. F10 opens Settings
+  everywhere. Pad View/Back opens the menu only during play; elsewhere it stays
+  the game's Select (name entry uses it).
+- **Why withholding Escape is safe.** Per the lane's review search, the game reads
+  scan 0x01 in only two places: `FFEscMenu_update` and the pad map's pair 40
+  (bit 0x1000000, which harness.md notes as the pad word's Esc echo). So
+  withholding Escape loses nothing else. Minus is withheld too (B9's FPS
+  HUD); the game binds nothing to it.
+- **Quit to title** is not offered. N1 found no safe path to the title from an
+  arbitrary game state (see Interop/README.md on map jumps).
+- **Pause.** The menu holds the game through `GameHost.HoldPause`, its own
+  owner of the shared native pause, so it never resumes another holder's pause.
+- **Audio.** Master and Background volume go to `AudioListener.volume`: the
+  game's mix, the replacement tracks and the movies all play through it, so
+  nothing is scaled twice. Music, Sound effects and Voice go to the game's own
+  levels (`FfxGame.SetAudioVolume`), at start-up and on change only. Movies sets
+  `MovieView.Volume`.
+- **Graphics.** The defaults are render scale 100 %, no upscaler and no AA,
+  which is the reference picture. URP's upscalers and AA need camera
+  post-processing, which the classic camera keeps off (turning it on would also
+  apply the pipeline's default volume). So those two rows say "Coming soon". A
+  render scale below 100 % applies to a runtime copy of the pipeline asset,
+  never to the tracked one.
+- **Warm-up.** `PauseView.WarmUp` runs from the first `Ui` frame after the game
+  starts, whether Ui was built at scene load or deferred after setup. It shows
+  each page at opacity 0 for a frame, adds the menu's glyphs to the font atlas,
+  and runs one hidden backdrop capture. Escape opens the menu only once it is warm.
+- **Measuring.** `--pc-menu-metrics` logs the first two frames' panel phase
+  after each open. `--selftest-pc-menu-bench --devsave=7` (on the real GPU, at
+  1920×1080) opens the menu cold and warm, idles and navigates for 300 frames
+  each, and logs one `ffx pc-menu ...` line per phase. Each line has the open
+  frame against the pre-open mean, the panel phase, the Mono heap growth with
+  the GC disabled for the window, Boehm's allocated bytes (Linux), the UI
+  Toolkit time and the GPU time. It exits 1 if a gate fails.
+  `GC.GetAllocatedBytesForCurrentThread()` reads 0 on the players' Mono, so it
+  is not used.
 
 Script dialogue and battle help use the live window's native macro resolver
 before snapshot publication. `UiText.Message` retains TO formatting tokens
@@ -37,6 +84,7 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-menu --devsave=7`
 - `--selftest-battle --devsave=7 --battle=3,0,0`
 - `--selftest-ux --devsave=7`
+- `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
 - Add `--ux-shots=DIR` to save PNGs of the screens visited in that run; the
   same flag also captures opening, autosave, save/load, results and grid
   screens when visited manually. Use a fresh data directory per check.

@@ -10,6 +10,11 @@ using Cursor = UnityEngine.Cursor;
 
 namespace FFXU.Runtime.UI
 {
+    /// <summary>
+    /// The PC menu's Settings pages. Every row's label is cached and rebuilt only when its value changes, the controls
+    /// take no UI Toolkit focus (the menu owns keyboard and pad input), and settings.json is written when a change
+    /// settles, not on every slider frame.
+    /// </summary>
     public sealed class OptionsPanel
     {
         private static readonly int Glow = Shader.PropertyToID("_ffx_glow");
@@ -19,36 +24,46 @@ namespace FFXU.Runtime.UI
         private static readonly string[] Aa = { "Off", "FXAA", "SMAA", "TAA" };
         private static readonly double[] Speeds = { 0.25, 0.5, 1, 2, 4, 8 };
         internal static readonly string[] Categories = { "Display", "Graphics", "Audio", "Game", "Controls", "Interface" };
+        /// <summary>Pages whose settings change the picture: the live scene shows behind them, not the still.</summary>
+        private static readonly bool[] LivePreview = { true, true, false, false, false, false };
+        internal const int DisplayPage = 0, GraphicsPage = 1, AudioPage = 2, GamePage = 3, ControlsPage = 4, InterfacePage = 5;
+        private const string FromCommandLine = "  (command line)";
+        private const double SaveDelay = 0.5;
         private readonly ScrollView[] _pages = new ScrollView[Categories.Length];
         private readonly List<Row>[] _rows = new List<Row>[Categories.Length];
+        private readonly List<PcMenuAudioRow> _audio = new();
         private readonly List<DisplayInfo> _monitors = new();
         private readonly List<Vector2Int> _resolutions = new();
         private readonly UserSettings _prefs = UserSettings.Current;
         private readonly Ui _ui;
         private FfxGame _game;
         private int _page, _row;
-        private bool _inRows;
+        private bool _inRows, _dirtySave;
+        private double _saveAt, _lastPointer;
         private Row _binding;
-        private double _lastPointer;
-        private static float _renderScale, _brightness = 1;
+        private Action _closeMenu;
+        private static float _brightness = 1;
         private static int _aa;
-        private static int _upscaler;
         private static Camera _camera;
-        private static bool _applied;
-        internal bool Preview => _page < 2;
+        private static bool _applied, _pipelineCopied;
+        internal bool Preview => _page < LivePreview.Length && LivePreview[_page];
         internal int Category => _page;
         internal bool Editing => _binding != null;
         internal static bool SkipIntro => UserSettings.Effective().SkipIntro;
         internal static float Brightness => _brightness;
+        /// <summary>Whether B8's "change the game folder" flow can run now (the game has started).</summary>
+        internal static bool FolderChangeAvailable => GameHost.Instance is { Started: true };
+
         private sealed class Row
         {
             internal Button Button;
             internal VisualElement Element;
             internal Func<string> Read;
             internal Action<int> Change;
-            internal string Name;
+            internal PcMenuAudioRow Audio;
+            internal string Name, Value, Text, Override;
             internal int Source;
-            internal bool Pad;
+            internal bool Pad, Enabled = true;
         }
 
         internal OptionsPanel(VisualElement parent, Ui ui)
@@ -65,6 +80,8 @@ namespace FFXU.Runtime.UI
             {
                 var scroll = new ScrollView();
                 scroll.AddToClassList("pc-settings-scroll");
+                scroll.focusable = false;
+                scroll.contentContainer.focusable = false;
                 _pages[i] = scroll; _rows[i] = new List<Row>();
                 parent.Add(scroll); Ui.Show(scroll, false);
             }
@@ -74,56 +91,110 @@ namespace FFXU.Runtime.UI
                 var size = _resolutions[Cycle(index, d, _resolutions.Count)]; _prefs.Width = size.x; _prefs.Height = size.y;
                 ApplyWindow(_prefs);
             });
-            Choice(0, "Window mode", () => _prefs.WindowMode < 0 ? Screen.fullScreenMode.ToString() : ModeNames[_prefs.WindowMode], d =>
+            Choice(0, "Window mode", () => _prefs.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[_prefs.WindowMode], d =>
             { _prefs.WindowMode = Cycle(_prefs.WindowMode, d, Modes.Length); ApplyWindow(_prefs); });
             Choice(0, "Monitor", () => _prefs.Monitor >= 0 && _prefs.Monitor < _monitors.Count ? _monitors[_prefs.Monitor].name : "Current", d =>
             { if (_monitors.Count == 0) return; _prefs.Monitor = Cycle(_prefs.Monitor, d, _monitors.Count); MoveWindow(_prefs.Monitor); });
-            Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(UserSettings.Effective()); });
+            Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(Run()); }, "vsync");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
-            { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(UserSettings.Effective()); });
-            Slider(1, "Render scale", 0.5f, 1, () => _prefs.RenderScale, v => { _prefs.RenderScale = v; ApplyGraphics(UserSettings.Effective()); });
-            Choice(1, "Upscaling", () => Filters[_prefs.Upscaler], d => { _prefs.Upscaler = Cycle(_prefs.Upscaler, d, Filters.Length); ApplyGraphics(UserSettings.Effective()); });
-            Choice(1, "Anti-aliasing", () => Aa[_prefs.AntiAliasing], d => { _prefs.AntiAliasing = Cycle(_prefs.AntiAliasing, d, Aa.Length); ApplyGraphics(UserSettings.Effective()); });
-            Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => _prefs.Glow = !_prefs.Glow);
-            Slider(1, "Brightness", 0.5f, 1.5f, () => _prefs.Brightness, v => { _prefs.Brightness = v; _brightness = v; });
-            Slider(2, "Master", 0, 1, () => _prefs.Master, v => { _prefs.Master = v; ApplyAudio(UserSettings.Effective()); });
-            Ui.Label(_pages[2], "ui-copy", "Separate music, effects and voice levels need the per-channel audio mixer.");
-            Choice(3, "Game speed", () => $"×{_prefs.Speed:0.##}", d => { _prefs.Speed = Speeds[Cycle(Array.IndexOf(Speeds, _prefs.Speed), d, Speeds.Length)]; _game?.SetSpeed(UserSettings.Effective().Speed); });
-            Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro);
+            { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
+            Choice(1, "Render scale", () => Mathf.RoundToInt(_prefs.RenderScale * 100) + "%", d =>
+            { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
+            // URP's upscalers and AA need camera post-processing, which the classic camera keeps off (it would also
+            // apply the pipeline's default volume: bloom, vignette, tonemapping). Off until that path is proven.
+            Choice(1, "Upscaling", () => Filters[_prefs.Upscaler], d => { _prefs.Upscaler = Cycle(_prefs.Upscaler, d, Filters.Length); ApplyGraphics(Run()); });
+            Choice(1, "Anti-aliasing", () => Aa[_prefs.AntiAliasing], d => { _prefs.AntiAliasing = Cycle(_prefs.AntiAliasing, d, Aa.Length); ApplyGraphics(Run()); });
+            SetRowAvailable(1, 1, false, "Coming soon");
+            SetRowAvailable(1, 2, false, "Coming soon");
+            Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
+            Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
+            { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
+            Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
+            Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
+            Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
+            Audio("Voice", () => _prefs.Voice, () => _prefs.MuteVoice, (v, m) => { _prefs.Voice = v; _prefs.MuteVoice = m; });
+            Audio("Movies", () => _prefs.Movies, () => _prefs.MuteMovies, (v, m) => { _prefs.Movies = v; _prefs.MuteMovies = m; });
+            Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; });
+            Choice(3, "Game speed", () => $"×{_prefs.Speed:0.##}", d => { _prefs.Speed = Speeds[Cycle(Array.IndexOf(Speeds, _prefs.Speed), d, Speeds.Length)]; _game?.SetSpeed(Run().Speed); }, "speed");
+            Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
             Choice(3, "Text language · restart", () => _prefs.TextLanguage.Length == 0 ? "Game default" : _prefs.TextLanguage.ToUpperInvariant(), d =>
             {
                 var codes = GameSettings.GameLanguages;
                 int next = Cycle(Array.IndexOf(codes, _prefs.TextLanguage) + 1, d, codes.Length + 1);
                 _prefs.TextLanguage = next == 0 ? "" : codes[next - 1];
-            });
+            }, "language");
+            Choice(3, "Game folder", () => FolderChangeAvailable ? "Change…" : "After the game starts", _ => ChangeFolder());
             Ui.Label(_pages[3], "ui-copy", "Voice follows the game language. Story dialogue keeps its in-game settings.");
-            var keys = new[] { (0xc8, "Up"), (0xd0, "Down"), (0xcb, "Left"), (0xcd, "Right"), (0x2e, "Confirm"), (0x2d, "Cancel"), (0x2f, "Field menu"), (0x30, "Start"), (0xc9, "L2"), (0xd1, "R2") };
+            // The game's default bindings (harness.md, "Input facts"); the pad bits are the PS2 pad word's.
+            var keys = new[] { (0xc8, "Up"), (0xd0, "Down"), (0xcb, "Left"), (0xcd, "Right"), (0x2e, "Confirm"), (0x2d, "Cancel"),
+                (0x2c, "Square"), (0x2f, "Field menu"), (0x30, "Start"), (0x31, "Select"), (0x1f, "L1"), (0x20, "R1"), (0xc9, "L2"), (0xd1, "R2") };
             foreach (var (scan, name) in keys) Binding(scan, false, "Keyboard: " + name);
-            var pad = new[] { (1, "Up"), (2, "Down"), (4, "Left"), (8, "Right"), (0x10, "Start"), (0x100, "L1"), (0x200, "R1"), (0x1000, "South"), (0x2000, "East"), (0x4000, "West"), (0x8000, "North") };
+            var pad = new[] { (1, "Up"), (2, "Down"), (4, "Left"), (8, "Right"), (0x10, "Start"), (0x20, "Select"), (0x100, "L1"), (0x200, "R1"),
+                (0x1000, "South"), (0x2000, "East"), (0x4000, "West"), (0x8000, "North") };
             foreach (var (bit, name) in pad) Binding(bit, true, "Pad: " + name);
-            Choice(4, "Reset bindings", () => "Restore defaults", _ => { _prefs.Keys = Array.Empty<int>(); _prefs.PadButtons = Array.Empty<int>(); });
-            Slider(5, "Interface scale", 0.8f, 1.3f, () => _prefs.UiScale, v => { _prefs.UiScale = v; _ui.SetScale(v); });
+            Choice(4, "Reset bindings", () => "Restore defaults", _ => GameInput.ResetBindings());
+            Choice(5, "Interface scale", () => Mathf.RoundToInt(_prefs.UiScale * 100) + "%", d =>
+            { _prefs.UiScale = Mathf.Clamp(Mathf.Round((_prefs.UiScale + d * 0.05f) * 20) / 20, 0.8f, 1.3f); _ui.SetScale(_prefs.UiScale); });
             Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => { _prefs.AutoHideCursor = !_prefs.AutoHideCursor; Cursor.visible = true; });
+            Choice(5, "Show FPS", () => OnOff(FpsHud.Visible), _ => { FpsHud.Visible = !FpsHud.Visible; _prefs.ShowFps = FpsHud.Visible; });
             _ui.SetScale(_prefs.UiScale);
-            Refresh();
+            for (int i = 0; i < _pages.Length; i++) Refresh(i, true);
         }
 
-        private void Choice(int page, string name, Func<string> read, Action<int> change)
+        /// <summary>The run's settings: the saved ones with this run's command-line overrides, cached until a change.</summary>
+        private UserSettings _run;
+        private UserSettings Run() => _run = UserSettings.Effective();
+
+        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null)
         {
             var row = new Row { Name = name, Read = read, Change = change };
-            var button = new Button(() => { FocusRow(page, row); Change(row, 1); });
+            if (overrideArg != null && GameSettings.Arg(overrideArg) != null) row.Override = FromCommandLine;
+            var button = new Button { focusable = false };
             row.Element = row.Button = button;
             button.AddToClassList("pc-setting");
+            // A click on the left third steps back; anywhere else steps forward (‹ and › at the row's ends).
+            button.RegisterCallback<ClickEvent>(e =>
+            {
+                if (!row.Enabled) return;
+                FocusRow(page, row);
+                Change(row, e.localPosition.x < button.layout.width / 3 ? -1 : 1);
+                e.StopPropagation();
+            });
             _rows[page].Add(row); _pages[page].Add(button);
         }
 
-        private void Slider(int page, string name, float low, float high, Func<float> read, Action<float> update)
+        private void Audio(string name, Func<float> read, Func<bool> muted, Action<float, bool> write, string overrideArg = null)
         {
-            var slider = new Slider(name, low, high) { showInputField = true };
-            slider.SetValueWithoutNotify(read()); slider.AddToClassList("pc-setting");
-            var row = new Row { Element = slider, Name = name, Change = d => slider.value = Mathf.Clamp(slider.value + d * 0.05f, low, high) };
-            slider.RegisterValueChangedCallback(e => { FocusRow(page, row); update(e.newValue); Persist(); });
-            _rows[page].Add(row); _pages[page].Add(slider);
+            var row = new Row { Name = name };
+            if (overrideArg != null && (GameSettings.Arg(overrideArg) != null || GameSettings.Flag("mute"))) row.Override = FromCommandLine;
+            row.Audio = new PcMenuAudioRow(_pages[AudioPage], name, read, muted, (v, m) =>
+            {
+                write(v, m);
+                FocusRow(AudioPage, row);
+                ApplyAudio(Run());
+                Persist(false);
+            });
+            row.Element = row.Audio.Root;
+            row.Change = d => { if (d == 0) row.Audio.ToggleMute(); else row.Audio.Step(d); };
+            foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
+            _audio.Add(row.Audio);
+            _rows[AudioPage].Add(row);
+        }
+
+        /// <summary>Makes an audio row live or disabled ("Coming soon"); keyboard and pad skip disabled rows.</summary>
+        internal void SetAudioAvailable(string name, bool available, string reason = "Coming soon")
+        {
+            foreach (var row in _rows[AudioPage])
+                if (row.Name == name) { row.Enabled = available; row.Audio.SetAvailable(available, reason); }
+        }
+
+        private void SetRowAvailable(int page, int index, bool available, string reason)
+        {
+            var row = _rows[page][index];
+            row.Enabled = available;
+            row.Element.SetEnabled(available);
+            row.Element.EnableInClassList("ui-row-disabled", !available);
+            if (!available) row.Read = () => reason;
         }
 
         private void Binding(int source, bool pad, string title)
@@ -131,9 +202,10 @@ namespace FFXU.Runtime.UI
             var row = new Row { Name = title, Source = source, Pad = pad };
             row.Read = () => _binding == row ? "Press a control…" : GameInput.BindingName(source, pad);
             row.Change = _ => _binding = row;
-            row.Element = row.Button = new Button(() => { FocusRow(4, row); Change(row, 1); });
+            row.Element = row.Button = new Button { focusable = false };
+            row.Button.RegisterCallback<ClickEvent>(e => { FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
             row.Element.AddToClassList("pc-setting");
-            _rows[4].Add(row); _pages[4].Add(row.Element);
+            _rows[ControlsPage].Add(row); _pages[ControlsPage].Add(row.Element);
         }
 
         internal bool CaptureBinding(bool cancel, int scan, int pad)
@@ -143,62 +215,189 @@ namespace FFXU.Runtime.UI
             else if ((_binding.Pad ? pad : scan) is int control && control > 0)
             {
                 GameInput.Bind(_binding.Source, control, _binding.Pad);
-                _binding = null; Persist();
+                _binding = null; Persist(true);
             }
             else return true;
-            Refresh(); return true;
+            Refresh(ControlsPage, true); return true;
         }
 
-        private void FocusRow(int page, Row row) { _page = page; _row = _rows[page].IndexOf(row); _inRows = true; }
-        private void Change(Row row, int step) { row.Change(step); if (_binding == null) Persist(); Refresh(); }
-        internal void Show(FfxGame game) { _game = game; SetCategory(0); }
-        internal void Hide() { Ui.Show(_pages[_page], false); _binding = null; }
+        /// <summary>Asks B8's setup flow to pick a new game folder, then closes the menu so its screen shows.</summary>
+        private void ChangeFolder()
+        {
+            if (!FolderChangeAvailable) return;
+            try { Setup.SetupFlow.RequestChangeFolder(); }
+            catch (Exception e) { Debug.LogException(e); return; }
+            _closeMenu?.Invoke();
+        }
+
+        private void FocusRow(int page, Row row)
+        {
+            int index = _rows[page].IndexOf(row);
+            if (index < 0) return;
+            _page = page; _row = index; _inRows = true;
+            Highlight();
+        }
+        private void Change(Row row, int step)
+        {
+            if (!row.Enabled) return;
+            row.Change(step);
+            if (_binding == null) Persist(row.Audio == null);
+            // Only the changed page is re-read; bindings swap, so a binding change re-reads its whole page.
+            Refresh(_page, false);
+        }
+        internal void Show(FfxGame game, Action closeMenu)
+        {
+            _game = game; _closeMenu = closeMenu;
+            _run = UserSettings.Effective();
+            // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
+            for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
+            for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
+            SetCategory(0);
+        }
+        internal void Hide() { Ui.Show(_pages[_page], false); _binding = null; FlushSave(); }
         internal void SetCategory(int page)
         {
-            Ui.Show(_pages[_page], false); _page = page; _row = 0; _inRows = false; Ui.Show(_pages[_page], true); Refresh();
+            Ui.Show(_pages[_page], false); _page = page; _row = FirstEnabled(page); _inRows = false; Ui.Show(_pages[_page], true);
+            Highlight(); // labels are current: they are rebuilt when a value changes, not on every visit
         }
+        /// <summary>Shows every page once, for the warm-up (the caller keeps the panel invisible).</summary>
+        internal void ShowPageForWarmUp(int page)
+        {
+            for (int i = 0; i < _pages.Length; i++) Ui.Show(_pages[i], i == page);
+            _page = page; Refresh(page, true);
+        }
+        internal int PageCount => _pages.Length;
+
         internal void Navigate(bool up, bool down, bool left, bool right, bool confirm)
         {
             if (!_inRows)
             {
                 if (up || down) SetCategory(Cycle(_page, up ? -1 : 1, Categories.Length));
-                if (right || confirm) _inRows = true;
+                if (right || confirm) { _inRows = true; _row = FirstEnabled(_page); Highlight(); }
+                return;
             }
-            else
+            var rows = _rows[_page];
+            if (up || down)
             {
-                if (up || down) _row = Cycle(_row, up ? -1 : 1, _rows[_page].Count);
-                if (left || right || confirm) Change(_rows[_page][_row], left ? -1 : 1);
-                if (up || down) _pages[_page].ScrollTo(_rows[_page][_row].Element);
+                int n = rows.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    _row = Cycle(_row, up ? -1 : 1, n);
+                    if (rows[_row].Enabled) break;
+                }
+                // ScrollTo needs a panel (it is always attached in the player; not in a standalone test tree).
+                if (_pages[_page].panel != null) _pages[_page].ScrollTo(rows[_row].Element);
+                Highlight();
             }
-            if (up || down || left || right || confirm) Refresh();
+            var row = rows[_row];
+            if (left || right) Change(row, left ? -1 : 1);
+            else if (confirm) Change(row, row.Audio != null ? 0 : 1);
         }
         internal bool Back()
         {
             if (!_inRows) return false;
-            _inRows = false; Refresh(); return true;
+            _inRows = false; Highlight(); return true;
         }
-        internal void ToggleCursorForTest() => Change(_rows[5][1], 1);
-        private void Refresh()
+        internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
+
+        private int FirstEnabled(int page)
         {
-            foreach (var row in _rows[_page])
+            var rows = _rows[page];
+            for (int i = 0; i < rows.Count; i++) if (rows[i].Enabled) return i;
+            return 0;
+        }
+
+        /// <summary>Rebuilds the labels whose value changed (all of the page's when <paramref name="all"/>).</summary>
+        private void Refresh(int page, bool all)
+        {
+            var rows = _rows[page];
+            for (int i = 0; i < rows.Count; i++)
             {
-                if (row.Button != null) row.Button.text = $"{row.Name}    ‹  {row.Read()}  ›";
-                row.Element.EnableInClassList("ui-row-selected", _inRows && _rows[_page][_row] == row);
+                var row = rows[i];
+                if (row.Button == null) continue;
+                string value = row.Read();
+                if (!all && row.Text != null && value == row.Value) continue;
+                if (row.Text == null || value != row.Value || all)
+                {
+                    row.Value = value;
+                    row.Text = row.Enabled ? $"{row.Name}{row.Override}    ‹  {value}  ›" : $"{row.Name}    {value}";
+                }
+                if (!ReferenceEquals(row.Button.text, row.Text)) row.Button.text = row.Text;
+            }
+            if (page == _page) Highlight();
+        }
+
+        private void Highlight()
+        {
+            var rows = _rows[_page];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                bool selected = _inRows && i == _row;
+                if (rows[i].Audio != null) rows[i].Audio.Select(selected);
+                else rows[i].Element.EnableInClassList("ui-row-selected", selected);
             }
         }
-        private void Persist()
+
+        private void Persist(bool now)
         {
+            _dirtySave = true;
+            _saveAt = Time.realtimeSinceStartupAsDouble + (now ? 0 : SaveDelay);
+            if (now) FlushSave();
+        }
+        private void FlushSave()
+        {
+            if (!_dirtySave) return;
+            _dirtySave = false;
             try { _prefs.Save(Paths.Data); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             { Debug.LogWarning($"ffx: could not save settings ({e.GetType().Name})"); }
         }
         private static string OnOff(bool on) => on ? "On" : "Off";
+        private static string ModeName(FullScreenMode mode) => mode switch
+        {
+            FullScreenMode.FullScreenWindow => "Borderless",
+            FullScreenMode.Windowed or FullScreenMode.MaximizedWindow => "Windowed",
+            _ => "Fullscreen",
+        };
         private static int Cycle(int i, int d, int n) => i < 0 ? d > 0 ? 0 : n - 1 : (i + d + n) % n;
 
+        // ---- Applying settings ----
+
+        /// <summary>The window, frame pacing, volume and UI scale, before the first scene (no game needed).</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ApplyBeforeFirstFrame()
+        {
+            if (Application.isBatchMode) return;
+            var s = UserSettings.Effective();
+            ApplyFrameLimit(s); ApplyWindow(s); ApplyGraphics(s); ApplyAudio(s);
+            FpsHud.Visible = FpsHud.Visible || s.ShowFps;
+            if (s.Monitor >= 0 && s.Monitor != CurrentMonitor()) MoveWindow(s.Monitor);
+            GameHost.FocusChanged -= OnFocus;
+            GameHost.FocusChanged += OnFocus;
+        }
+
+        /// <summary>The game-dependent settings, once the game has started (speed is applied by the host).</summary>
         internal static void ApplyBeforeGame(UserSettings settings)
         {
-            ApplyFrameLimit(settings); ApplyWindow(settings); ApplyGraphics(settings); ApplyAudio(settings);
-            if (settings.Monitor >= 0) MoveWindow(settings.Monitor);
+            ApplyFrameLimit(settings); ApplyGraphics(settings); ApplyAudio(settings);
+        }
+
+        /// <summary>The native per-channel levels; call once the game runs, and on change only.</summary>
+        internal static void ApplyGameVolumes(FfxGame game, UserSettings s)
+        {
+            if (game == null || !game.IsRunning) return;
+            game.SetAudioVolume(AudioVolume.Music, Level(s.Music, s.MuteMusic));
+            game.SetAudioVolume(AudioVolume.Sfx, Level(s.Effects, s.MuteEffects));
+            game.SetAudioVolume(AudioVolume.Voice, Level(s.Voice, s.MuteVoice));
+        }
+        private static int Level(float value, bool muted) => muted ? 0 : Mathf.Clamp(Mathf.RoundToInt(value * 100), 0, 100);
+
+        private static int CurrentMonitor()
+        {
+            var displays = new List<DisplayInfo>(); Screen.GetDisplayLayout(displays);
+            var current = Screen.mainWindowDisplayInfo;
+            for (int i = 0; i < displays.Count; i++) if (displays[i].Equals(current)) return i;
+            return -1;
         }
         private static void ApplyFrameLimit(UserSettings s) { QualitySettings.vSyncCount = s.VSync ? 1 : 0; Application.targetFrameRate = s.FrameLimit; }
         private static void ApplyWindow(UserSettings s)
@@ -214,20 +413,60 @@ namespace FFXU.Runtime.UI
         }
         private static void ApplyGraphics(UserSettings s)
         {
-            _renderScale = s.RenderScale; _upscaler = s.Upscaler; _aa = s.AntiAliasing; _brightness = s.Brightness;
-            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+            _brightness = s.Brightness;
+            _aa = 0; // AA and the upscalers stay off until the classic camera's post path is proven (see the rows).
+            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied) { _applied = false; return; }
+            // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
+            if (!_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
             {
-                urp.renderScale = _upscaler == 2 ? 1 : _renderScale;
-                urp.upscalingFilter = _upscaler == 0 ? UpscalingFilterSelection.FSR : _upscaler == 1 ? UpscalingFilterSelection.STP : UpscalingFilterSelection.Auto;
+                var copy = UnityEngine.Object.Instantiate(shipped);
+                copy.name = shipped.name + " (runtime)";
+                GraphicsSettings.defaultRenderPipeline = copy;
+                QualitySettings.renderPipeline = copy;
+                _pipelineCopied = true;
+            }
+            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp && _pipelineCopied)
+            {
+                urp.renderScale = s.RenderScale;
+                urp.upscalingFilter = UpscalingFilterSelection.Auto;
             }
             _applied = false;
         }
-        private static void ApplyAudio(UserSettings s) => AudioListener.volume = s.Master;
+        private static bool _focused = true;
+        private static void OnFocus(bool focused) { _focused = focused; ApplyAudio(UserSettings.Effective()); }
+        /// <summary>
+        /// Master and Background go to the AudioListener (one place: the game's mix, the replacement tracks and the
+        /// movies all play through it, so nothing is scaled twice); the game's master stays at its own level.
+        /// Movies scale a replacement movie's soundtrack (MovieView.Volume).
+        /// </summary>
+        private static void ApplyAudio(UserSettings s)
+        {
+            float master = s.MuteMaster ? 0 : s.Master;
+            float background = s.MuteBackground ? 0 : s.Background;
+            AudioListener.volume = master * (_focused ? 1 : background);
+            if (Media.MovieView.Instance is { } movies) movies.Volume = s.MuteMovies ? 0 : s.Movies;
+            if (GameHost.Instance is { Started: true, Game: { } game } && _gameVolumes != Key(s))
+            {
+                _gameVolumes = Key(s);
+                ApplyGameVolumes(game, s);
+            }
+        }
+        private static long _gameVolumes = -1;
+        private static long Key(UserSettings s) => Level(s.Music, s.MuteMusic) | (long)Level(s.Effects, s.MuteEffects) << 8 | (long)Level(s.Voice, s.MuteVoice) << 16;
+
+        private void RestoreGlow()
+        {
+            _applied = false;
+            if (_prefs.Glow && GameHost.Instance?.View.Current is { } s) ClassicMaterials.SetLook(s.Look);
+        }
+
+        /// <summary>Per frame: cursor auto-hide, a settled save, and applying AA and glow to the world camera.</summary>
         internal void Tick(bool open, double now)
         {
             if (open || !_prefs.AutoHideCursor || UnityEngine.InputSystem.Mouse.current?.delta.ReadValue().sqrMagnitude > 0)
-            { _lastPointer = now; Cursor.visible = true; }
-            else if (now - _lastPointer >= 2) Cursor.visible = false;
+            { _lastPointer = now; if (!Cursor.visible) Cursor.visible = true; }
+            else if (now - _lastPointer >= 2 && Cursor.visible) Cursor.visible = false;
+            if (_dirtySave && now >= _saveAt) FlushSave();
             var camera = Ui.Camera;
             if (camera != null && (!_applied || _camera != camera))
             {
@@ -235,6 +474,13 @@ namespace FFXU.Runtime.UI
                 _camera.GetUniversalAdditionalCameraData().antialiasing = (AntialiasingMode)_aa;
             }
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
+        }
+
+        /// <summary>Applies the levels at game start, once (later changes apply from the menu).</summary>
+        internal static void ApplyStartedGame(FfxGame game)
+        {
+            _gameVolumes = -1;
+            ApplyAudio(UserSettings.Effective());
         }
     }
 }

@@ -17,7 +17,8 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _root;
         private readonly Ui _ui;
         private readonly VisualElement _title;
-        private readonly MenuList _titleRows;
+        private readonly MenuList _titleRows, _titleSettings;
+        private static readonly string[] TitleSettings = { "Settings" };
         internal MenuList Choices { get; private set; }
         internal MenuList TitleChoices => _titleRows;
         internal string Body { get; private set; } = "";
@@ -33,6 +34,9 @@ namespace FFXU.Runtime.UI
             _title.style.minHeight = 120;
             _title.style.backgroundColor = (Color)new Color32(12, 26, 48, 255);
             _titleRows = ui.Menu(_title, "title-choices");
+            // FFXU's Settings on the title (lane B7): the PC menu opened on Settings; Esc and pad View do the same.
+            _titleSettings = ui.Menu(_title, "title-settings");
+            _titleSettings.Present(TitleSettings, -1, local: (_, click) => { if (click) Ui.Instance?.Pause.OpenSettings(); });
             Ui.Show(_title, false);
         }
 
