@@ -75,8 +75,9 @@ URP RenderGraph target; the glow and decode run before the final presentation.
 The projected-layer shader is available for Phase C rebuilt content. The live
 2D layer path uses the game's screen quad/depth projection. The snapshot has
 no near plane field: the near plane is 0.5, matching gd-ffx. F3 shows rolling
-mean and p99 wall-frame time when playing. For a log of the warmed Besaid
-sample instead of a shot, request `--world-frame-times --devsave=7` and use a
+mean, p50, p99 and maximum frame time via the shared `FFXU.Runtime.FrameStats`
+collector. For a log of the warmed Besaid sample instead of a shot, request
+`--bench-log=.scratch/b2/bench-summary.log --bench-seconds=15 --devsave=7` and use a
 1920×1080 window on a private Xvfb at least that large. It quits after logging
 the sample; llvmpipe results are CPU-rendered, not a GPU performance target.
 

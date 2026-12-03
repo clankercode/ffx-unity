@@ -1,4 +1,4 @@
-using System;
+using System.IO;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -7,42 +7,52 @@ namespace FFXU.Runtime
     /// <summary>Display-frame wall times once the classic world and visible models are resident.</summary>
     internal sealed class ClassicFrameTimes : MonoBehaviour
     {
-        private readonly float[] _ring = new float[240], _sorted = new float[240];
-        private int _next, _count;
-        private double _last, _ready = -1, _report = -1;
+        private readonly FrameStats _stats = new();
+        private double _ready = -1, _report = -1;
+        private string _log;
+        private int _seconds;
         private string _text = "Waiting for the world…";
         private bool _visible, _timed;
 
-        private void Awake() => _timed = _visible = GameSettings.Flag("world-frame-times");
+        private void Awake()
+        {
+            _log = GameSettings.Arg("bench-log");
+            _seconds = Mathf.Max(1, GameSettings.Int("bench-seconds", 15));
+            _timed = _visible = GameSettings.Flag("world-frame-times") || _log != null;
+        }
 
         private void LateUpdate()
         {
             if (Keyboard.current?.f3Key.wasPressedThisFrame == true) _visible = !_visible;
             double now = Time.realtimeSinceStartupAsDouble;
-            float ms = (float)((now - _last) * 1000);
-            _last = now;
             var world = StateView3D.Instance;
             if (world == null || world.MapLevel.Length == 0 || world.Posed.Models == 0 || world.ModelsPending != 0)
             {
                 _ready = -1;
-                _next = _count = 0;
+                _stats.Clear();
                 return;
             }
             if (_ready < 0) _ready = now;
-            if (now < _ready + 3) return;
-            _ring[_next] = ms;
-            _next = (_next + 1) % _ring.Length;
-            if (_count < _ring.Length) _count++;
+            const float settle = 4;
+            if (now < _ready + settle) return;
+            _stats.Add(Time.unscaledDeltaTime);
             if ((!_visible && !_timed) || now < _report) return;
             _report = now + .25;
-            Array.Copy(_ring, _sorted, _count);
-            Array.Sort(_sorted, 0, _count);
-            double sum = 0;
-            for (int i = 0; i < _count; i++) sum += _sorted[i];
-            _text = $"Classic {Screen.width}x{Screen.height}: {sum / _count:F2} mean / {_sorted[Mathf.CeilToInt(.99f * _count) - 1]:F2} p99 ms ({_count} frames)";
-            if (_timed && now >= _ready + 18)
+            _text = $"Classic {Screen.width}x{Screen.height}: {_stats.Mean:F2} mean / {_stats.P50:F2} p50 / {_stats.P99:F2} p99 / {_stats.Max:F2} max ms ({_stats.Count} frames, {_stats.Fps:F1} FPS)";
+            if (_timed && now >= _ready + settle + _seconds)
             {
-                Debug.Log($"ffx: {_text} [{SystemInfo.graphicsDeviceName}]");
+                var result = $"ffx: {_text} [{SystemInfo.graphicsDeviceName}]";
+                Debug.Log(result);
+                if (_log != null)
+                {
+                    try
+                    {
+                        var path = Path.GetFullPath(_log);
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        File.WriteAllText(path, result + System.Environment.NewLine);
+                    }
+                    catch (System.Exception e) { Debug.LogError(e.Message); Application.Quit(1); return; }
+                }
                 Application.Quit();
             }
         }
