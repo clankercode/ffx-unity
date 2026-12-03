@@ -313,6 +313,16 @@ public sealed class ScriptImage {
     /// </summary>
     /// <exception cref="ScriptFormatException">The block has a shape the image cannot hold.</exception>
     public static ScriptImage FromBlock(ScriptBlock block) {
+        try {
+            return FromBlockUnchecked(block);
+        }
+        catch (Exception e) when (e is OverflowException or IndexOutOfRangeException or ArgumentOutOfRangeException or ArgumentException) {
+            // A garbled region offset indexes past the block; report it as the format error it is.
+            throw new ScriptFormatException($"malformed script block layout ({e.Message})");
+        }
+    }
+
+    private static ScriptImage FromBlockUnchecked(ScriptBlock block) {
         ReadOnlySpan<byte> raw = block.Bytes;
         int blockLength = (int)block.U32(0x10);
         if (blockLength > raw.Length) throw new ScriptFormatException("block length past the section");
