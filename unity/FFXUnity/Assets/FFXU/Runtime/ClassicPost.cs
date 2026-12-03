@@ -1,0 +1,113 @@
+// Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/ClassicPost.cs.
+// Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: URP RenderGraph UNorm target and post blits.
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.RenderGraphModule.Util;
+using UnityEngine.Rendering.Universal;
+
+namespace FFXU.Runtime
+{
+    public sealed class ClassicPost : ScriptableRendererFeature
+    {
+        private Material _material;
+        private BeginPass _begin;
+        private DecodePass _decode;
+        public override void Create()
+        {
+            CoreUtils.Destroy(_material);
+            var shader = Resources.Load<Shader>("ClassicPost");
+            _material = shader != null ? CoreUtils.CreateEngineMaterial(shader) : null;
+            _begin = new BeginPass();
+            _decode = new DecodePass(_material);
+        }
+        public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)
+        {
+            if (_material == null || data.cameraData.camera != StateView3D.ClassicCamera) return;
+            renderer.EnqueuePass(_begin);
+            renderer.EnqueuePass(_decode);
+        }
+        protected override void Dispose(bool disposing) => CoreUtils.Destroy(_material);
+
+        private sealed class BeginPass : ScriptableRenderPass
+        {
+            public BeginPass()
+            {
+                renderPassEvent = RenderPassEvent.BeforeRenderingPrePasses;
+                requiresIntermediateTexture = true;
+            }
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
+            {
+                var resources = data.Get<UniversalResourceData>();
+                var camera = data.Get<UniversalCameraData>();
+                var desc = graph.GetTextureDesc(resources.cameraColor);
+                desc.name = "Classic gamma (UNorm)";
+                desc.colorFormat = GraphicsFormat.R8G8B8A8_UNorm;
+                desc.clearBuffer = true;
+                desc.clearColor = camera.backgroundColor;
+                resources.cameraColor = graph.CreateTexture(desc);
+            }
+        }
+        private sealed class DecodePass : ScriptableRenderPass
+        {
+            private readonly Material _material;
+            public DecodePass(Material material)
+            {
+                _material = material;
+                renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing;
+                requiresIntermediateTexture = true;
+            }
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
+            {
+                var resources = data.Get<UniversalResourceData>();
+                var source = resources.cameraColor;
+                var desc = graph.GetTextureDesc(source);
+                desc.clearBuffer = false;
+                desc.name = "Classic decoded";
+                var destination = graph.CreateTexture(desc);
+                var glow = Shader.GetGlobalVector("_ffx_glow");
+                TextureHandle filtered = TextureHandle.nullHandle;
+                if (glow.z > 0)
+                {
+                    desc.width = Mathf.Max(1, desc.width / 2);
+                    desc.height = Mathf.Max(1, desc.height / 2);
+                    desc.name = "Classic glow result";
+                    var extract = graph.CreateTexture(desc);
+                    desc.name = "Classic glow horizontal";
+                    var horizontal = graph.CreateTexture(desc);
+                    desc.name = "Classic glow vertical";
+                    filtered = graph.CreateTexture(desc);
+                    graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source, extract, _material, 0), passName: "Classic glow extract");
+                    graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(extract, horizontal, _material, 1), passName: "Classic glow horizontal");
+                    using (var builder = graph.AddRasterRenderPass<Combine>("Classic glow vertical", out var pass))
+                    {
+                        pass.Source = horizontal; pass.Material = _material; pass.Index = 2;
+                        builder.UseTexture(horizontal);
+                        builder.SetRenderAttachment(filtered, 0, AccessFlags.WriteAll);
+                        builder.SetGlobalTextureAfterPass(filtered, Shader.PropertyToID("_ffx_glow_texture"));
+                        builder.SetRenderFunc(static (Combine p, RasterGraphContext ctx) =>
+                            Blitter.BlitTexture(ctx.cmd, p.Source, new Vector4(1,1,0,0),p.Material,p.Index));
+                    }
+                }
+                using (var builder = graph.AddRasterRenderPass<Combine>("Classic decode", out var pass))
+                {
+                    pass.Source = source; pass.Material = _material; pass.Index = glow.z > 0 ? 3 : 4;
+                    builder.UseTexture(source);
+                    if (filtered.IsValid()) builder.UseTexture(filtered);
+                    builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll);
+                    builder.SetRenderFunc(static (Combine p, RasterGraphContext ctx) =>
+                        Blitter.BlitTexture(ctx.cmd, p.Source, new Vector4(1,1,0,0),p.Material,p.Index));
+                }
+                resources.cameraColor = destination;
+            }
+            private sealed class Combine
+            {
+                public TextureHandle Source;
+                public Material Material;
+                public int Index;
+            }
+        }
+    }
+}

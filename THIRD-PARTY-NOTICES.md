@@ -17,4 +17,11 @@ The Unity `FfxGame`, `GameHost`, `GameStateView` and boot settings ports
 are derived from gd-ffx at the same revision and under the same licenses.
 The DirectInput key table follows ffx-rust at `0bdfabe4` (MIT OR Apache-2.0).
 
+The Unity classic world (including materials, shaders, content loading, posing,
+and Besaid checks) is likewise derived from gd-ffx at `dc64581`, MIT OR
+Apache-2.0. Runtime glTF loading uses [Unity glTFast](https://docs.unity3d.com/Packages/com.unity.cloud.gltfast@6.21/manual/index.html)
+6.21.0, copyright Unity Technologies and the glTFast authors, Apache-2.0.
+Dynamic glTF extras use [Json.NET](https://www.newtonsoft.com/json) (MIT),
+from Unity’s `com.unity.nuget.newtonsoft-json` package.
+
 Neither the original game nor its assets are distributed with this project.

@@ -3,6 +3,7 @@
     "rootNamespace": "FFXU",
     "references": [
         "FFXU.Api",
+        "glTFast",
         "FFXU.Gd",
         "FFXU.Interop",
         "Unity.RenderPipelines.Core.Runtime",
