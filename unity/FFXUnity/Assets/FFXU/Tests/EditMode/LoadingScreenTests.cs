@@ -68,6 +68,29 @@ namespace FFXU.Tests
             Assert.That(log.Rows[1].KindLabel, Is.EqualTo("texture"));
         }
 
+        [TestCase(16f / 9, "SetupSeaStill")]
+        [TestCase(4f / 3, "SetupSeaStill")]
+        [TestCase(16f / 10, "SetupSeaStill")]
+        [TestCase(2560f / 1080, "SetupSeaStillWide")]
+        [TestCase(3440f / 1440, "SetupSeaStillWide")]
+        [TestCase(32f / 9, "SetupSeaStillWide")]
+        public void TheWelcomePicksTheStillNearestTheWindowsAspect(float aspect, string still) =>
+            Assert.That(SetupSea.StillFor(aspect), Is.EqualTo(still));
+
+        [Test]
+        public void TheStillIsCroppedToTheWindowNeverStretched()
+        {
+            var narrower = SetupSea.Crop(16f / 9, 4f / 3); // a 4:3 window: the middle of the width, full height
+            Assert.That(narrower.height, Is.EqualTo(1).Within(1e-6));
+            Assert.That(narrower.width, Is.EqualTo(0.75f).Within(1e-6));
+            Assert.That(narrower.x, Is.EqualTo(0.125f).Within(1e-6));
+            var wider = SetupSea.Crop(840f / 360, 32f / 9); // wider than the still: the middle band, full width
+            Assert.That(wider.width, Is.EqualTo(1).Within(1e-6));
+            Assert.That(wider.height * (32f / 9), Is.EqualTo(840f / 360).Within(1e-4));
+            Assert.That(wider.y + wider.height / 2, Is.EqualTo(0.5f).Within(1e-6));
+            Assert.That(SetupSea.Crop(16f / 9, 16f / 9), Is.EqualTo(new UnityEngine.Rect(0, 0, 1, 1)));
+        }
+
         [TestCase("map", "/map/bsil/bsil02/", "map", "map/bsil/bsil02")]
         [TestCase("map2d", "/map/kami/kami01/", "map layers", "map/kami/kami01")]
         [TestCase("chr", "w041", "weapon", "chr/w041")]
