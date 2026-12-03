@@ -285,3 +285,5 @@ marks, using B12's existing marker placement. Nothing changes now.
     `d68a8289`).
   - **Native hooks:** H1–H3 guide-pass hooks, in ff33's `notes/mp-common/hook-inventory.md`, are for a port that
     draws on the game's own minimap. FFXU draws its own (B12), so it wouldn't need them.
+- **The browser's MapMark v1 is merged** (ffx-wasm, `merge-perf1` at `5cc847d`, opt-in), on the same wire and
+  fairness rules. Its review notes are a reference for a future FFXU implementation (ffx-wasm's `mapmark-review`).
