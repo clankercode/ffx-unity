@@ -37,6 +37,8 @@ Shader "Hidden/FFXU/Classic/Post"
         }
         float4 Horizontal(Varyings i):SV_Target { return float4(saturate(Blur(TEXTURE2D_X_ARGS(_BlitTexture,sampler_PointClamp),i.texcoord,float2(_BlitTexture_TexelSize.x,0))*(_ffx_glow.w+1)),1); }
         float4 Vertical(Varyings i):SV_Target { return float4(saturate(Blur(TEXTURE2D_X_ARGS(_BlitTexture,sampler_PointClamp),i.texcoord,float2(0,_BlitTexture_TexelSize.y))*(_ffx_glow.w+1)),1); }
+        // the up pass's horizontal blur (gd-ffx's pass 2 at scale 1)
+        float4 UpHorizontal(Varyings i):SV_Target { return float4(saturate(Blur(TEXTURE2D_X_ARGS(_BlitTexture,sampler_PointClamp),i.texcoord,float2(_BlitTexture_TexelSize.x,0))),1); }
         float4 WithGlow(Varyings i):SV_Target
         {
             float4 c=SAMPLE_TEXTURE2D_X(_BlitTexture,sampler_PointClamp,i.texcoord);
@@ -87,6 +89,14 @@ Shader "Hidden/FFXU/Classic/Post"
             #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Decode
+            ENDHLSL
+        }
+        Pass
+        {
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment UpHorizontal
             ENDHLSL
         }
     }
