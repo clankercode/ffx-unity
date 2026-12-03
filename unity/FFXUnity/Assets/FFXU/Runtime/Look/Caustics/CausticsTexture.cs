@@ -24,7 +24,7 @@ namespace FFXU.Runtime.Looks
                 {
                     _materialLooked = true;
                     var shader = Resources.Load<Shader>("CausticsField");
-                    if (shader != null) _material = CoreUtils.CreateEngineMaterial(shader);
+                    if (shader != null && shader.isSupported) _material = CoreUtils.CreateEngineMaterial(shader);
                 }
                 return _material;
             }
@@ -95,12 +95,22 @@ namespace FFXU.Runtime.Looks
             Field.Tick();
             if (_texture == null || Material == null) return false;
             double now = Time.unscaledTimeAsDouble;
-            if (!force && UpdateRate > 0 && now - _drawnAt < 1.0 / UpdateRate) return false;
-            if (!force && MinStep > 0 && _drawnVersion == Field.Version
-                && Field.MovedSince(_drawnClock) * _texture.rt.height < MinStep) return false;
+            if (!RedrawDue(force, _drawnVersion != Field.Version, UpdateRate, now - _drawnAt, MinStep,
+                    Field.MovedSince(_drawnClock) * _texture.rt.height)) return false;
             _drawnAt = now;
             Draw();
             return true;
+        }
+
+        /// <summary>
+        /// Whether to draw now. A forced draw and changed settings always draw; otherwise not sooner than the update
+        /// rate allows (0: no limit), and not before the pattern has moved <paramref name="minStep"/> pixels (0: no limit).
+        /// </summary>
+        internal static bool RedrawDue(bool force, bool changed, float updateRate, double sinceDrawn, float minStep, float movedPixels)
+        {
+            if (force || changed) return true;
+            if (updateRate > 0 && sinceDrawn < 1.0 / updateRate) return false;
+            return minStep <= 0 || movedPixels >= minStep;
         }
 
         /// <summary>Draws the field at its current clock, whatever the update rate.</summary>

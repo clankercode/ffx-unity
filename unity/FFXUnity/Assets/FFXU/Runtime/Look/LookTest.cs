@@ -98,6 +98,11 @@ namespace FFXU.Runtime.Looks
             _shot = GameSettings.Arg("look-shot");
             float.TryParse(GameSettings.Arg("look-bench"), NumberStyles.Float, CultureInfo.InvariantCulture, out _benchSeconds);
             _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("look-timeout", 180);
+            if (_shot == null && GameSettings.Flag("look-shot")) { Fail("--look-shot takes a file: --look-shot=FILE.png"); return; }
+            if (_benchSeconds <= 0 && (GameSettings.Flag("look-bench") || GameSettings.Arg("look-bench") != null))
+            { Fail("--look-bench takes the seconds per phase: --look-bench=4"); return; }
+            if (_shot != null && _benchSeconds > 0) { Fail("--look-shot and --look-bench are two runs: give one of them"); return; }
+            if (_benchSeconds > 0 && _fixedClock) { Fail("--look-bench measures the moving look: leave --look-clock out"); return; }
             _glass.Look = _look;
             RenderPipelineManager.beginCameraRendering += OnCamera;
             Debug.Log($"ffx look-test: {name}, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), supported {CausticGlass.Supported}");
@@ -130,11 +135,21 @@ namespace FFXU.Runtime.Looks
                 if (now >= _deadline) { Fail("the world did not become ready"); return; }
                 if (!WorldReady(now)) return;
                 _ready = true;
+                // a picture or a benchmark of a look the device could not draw would be of the plain world
+                if (_view != View.Off && !CausticGlass.Supported) { Fail("this device cannot draw the look (a shader is missing or not supported)"); return; }
                 if (_card) UseCard();
-                if (GameSettings.Flag("look-parity")) Parity();
-                if (_shot != null) { _busy = true; StartCoroutine(Shots(_shot)); }
-                else if (_benchSeconds > 0) { _busy = true; StartCoroutine(Bench()); }
+                if (GameSettings.Flag("look-parity") && !Parity()) return;
+                // The work from here has its own deadline: a coroutine that stops (an error the pictures did not
+                // expect) would otherwise leave the player running.
+                if (_shot != null)
+                {
+                    float.TryParse(GameSettings.Arg("look-shot-interval"), NumberStyles.Float, CultureInfo.InvariantCulture, out float interval);
+                    _busy = true; _deadline = now + 60 + Mathf.Max(1, GameSettings.Int("look-shots", 1)) * (2.0 + Mathf.Max(0, interval));
+                    StartCoroutine(Shots(_shot));
+                }
+                else if (_benchSeconds > 0) { _busy = true; _deadline = now + 60 + 3 * 8 * (_benchSeconds + 2.0); StartCoroutine(Bench()); }
             }
+            else if (_busy && now >= _deadline) { Fail("the pictures or the benchmark did not finish"); return; }
             Show(_view != View.Off);
             if (_benchCmd != null) Graphics.ExecuteCommandBuffer(_benchCmd);
         }
@@ -151,10 +166,17 @@ namespace FFXU.Runtime.Looks
                 _benchCmd.DrawProcedural(Matrix4x4.identity, CausticsTexture.Material, 0, MeshTopology.Triangles, 3, 1, _benchBlock);
         }
 
-        /// <summary>The shader's field against the C# one, at the centres of a 64x64 texture's pixels.</summary>
-        private void Parity()
+        /// <summary>The two may differ by the texture's own steps and the two sines' rounding (measured: 0.002 in R16).</summary>
+        private const float ParityLimit = .01f;
+
+        /// <summary>
+        /// The shader's field against the C# one, at the centres of a 64x64 texture's pixels. Fails the run when
+        /// they differ by more than <see cref="ParityLimit"/>. (A device may hand the rows back either way up: the
+        /// better of the two orders is the one compared.)
+        /// </summary>
+        private bool Parity()
         {
-            if (CausticsTexture.Material == null) { Debug.LogError("ffx look-test: parity: no caustics shader"); return; }
+            if (CausticsTexture.Material == null) { Fail("parity: no caustics shader"); return false; }
             const int n = 64;
             var field = new CausticsField(_look.Caustics);
             field.SetClock(12.5);
@@ -178,6 +200,9 @@ namespace FFXU.Runtime.Looks
                 }
             Debug.Log($"ffx look-test: parity: shader against Evaluate, largest difference {F(Mathf.Min(upright, flipped))} "
                 + $"({(upright <= flipped ? "rows as read" : "rows flipped")}; the other way {F(Mathf.Max(upright, flipped))}; format {texture.Texture.rt.graphicsFormat})");
+            if (Mathf.Min(upright, flipped) <= ParityLimit) return true;
+            Fail($"parity: the shader and Evaluate differ by {F(Mathf.Min(upright, flipped))} (limit {F(ParityLimit)})");
+            return false;
         }
 
         private void Show(bool on)

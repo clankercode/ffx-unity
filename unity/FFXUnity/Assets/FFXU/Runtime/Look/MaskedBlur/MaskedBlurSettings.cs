@@ -31,7 +31,10 @@ namespace FFXU.Runtime.Looks
         public Vector2 MaskScale, MaskOffset;
         /// <summary>Weights of the mask's channels: (1,0,0,0) reads red, (0,0,0,1) alpha.</summary>
         public Vector4 MaskChannel;
-        /// <summary>The result is multiplied by tint x brightness, after the saturation (1 leaves it alone).</summary>
+        /// <summary>
+        /// The result is multiplied by tint x brightness, after the saturation (1 leaves it alone). Tint and Light
+        /// are linear-light values: for a colour picked on screen, give its <c>.linear</c>.
+        /// </summary>
         public Color Tint;
         public float Brightness, Saturation;
         /// <summary>Light added where the mask is bright (rgb, usually dim): the mask shows as light on the glass.</summary>

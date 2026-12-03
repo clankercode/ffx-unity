@@ -145,7 +145,78 @@ namespace FFXU.Tests
             Assert.That(CausticsField.WidthOf(.5f), NUnit.Framework.Is.LessThan(CausticsField.WidthOf(0f)));
             var soft = CausticsSettings.Default; soft.Sharpness = .1f;
             var sharp = CausticsSettings.Default; sharp.Sharpness = .9f;
-            Assert.That(Mean(Sample(new CausticsField(sharp), 2f, 48)), NUnit.Framework.Is.LessThan(Mean(Sample(new CausticsField(soft), 2f, 48))));
+            float[] thin = Sample(new CausticsField(sharp), 2f, 48), wide = Sample(new CausticsField(soft), 2f, 48);
+            Assert.That(Mean(thin), NUnit.Framework.Is.LessThan(Mean(wide)), "the setting reaches the field");
+            // the filaments themselves: the share of the field at more than half brightness is the filaments' area
+            Assert.That(Share(thin, .5f), NUnit.Framework.Is.LessThan(.5f * Share(wide, .5f)), "much less of the field is bright");
+            Assert.That(Share(thin, .5f), NUnit.Framework.Is.GreaterThan(0f), "and the filaments are still there");
+        }
+
+        private static float Share(float[] values, float above)
+        {
+            int n = 0;
+            foreach (float v in values) if (v > above) n++;
+            return (float)n / values.Length;
+        }
+
+        [Test]
+        public void TheShaderGetsSmallPhasesHoweverLateTheClock()
+        {
+            var field = new CausticsField(CausticsSettings.Default);
+            var block = new MaterialPropertyBlock();
+            foreach (double clock in new[] { 0.0, 3.25, 700.0, 1023.99 })
+            {
+                field.SetClock(clock);
+                field.Apply(block);
+                Vector4[] waves = block.GetVectorArray("_CausticsWaves");
+                Assert.That(block.GetVector("_CausticsTone").w, NUnit.Framework.Is.EqualTo(0f), "the clock is in the phases");
+                for (int i = 0; i < CausticsField.WaveCount; i++)
+                {
+                    Vector4 wave = field.Wave(i);
+                    Assert.That(waves[i].z, NUnit.Framework.Is.InRange(0f, 6.2832f), $"wave {i} at clock {clock}");
+                    double whole = wave.z + wave.w * clock;
+                    Assert.That(System.Math.Cos(waves[i].z), NUnit.Framework.Is.EqualTo(System.Math.Cos(whole)).Within(1e-4), "the same angle");
+                    Assert.That(System.Math.Sin(waves[i].z), NUnit.Framework.Is.EqualTo(System.Math.Sin(whole)).Within(1e-4));
+                    Assert.That(waves[i].x, NUnit.Framework.Is.EqualTo(wave.x));
+                    Assert.That(waves[i].w, NUnit.Framework.Is.EqualTo(wave.w));
+                }
+            }
+        }
+
+        [Test]
+        public void TheCausticsTextureRedrawsWhenItIsDue()
+        {
+            // forced, or the settings changed: always, whatever the limits say
+            Assert.That(CausticsTexture.RedrawDue(true, false, 1f, 0, 5f, 0f), NUnit.Framework.Is.True);
+            Assert.That(CausticsTexture.RedrawDue(false, true, 1f, 0, 5f, 0f), NUnit.Framework.Is.True, "a change of settings does not wait for the update rate");
+            // no limits: every update
+            Assert.That(CausticsTexture.RedrawDue(false, false, 0f, 0, 0f, 0f), NUnit.Framework.Is.True);
+            // the update rate: 10 a second
+            Assert.That(CausticsTexture.RedrawDue(false, false, 10f, .05, 0f, 99f), NUnit.Framework.Is.False);
+            Assert.That(CausticsTexture.RedrawDue(false, false, 10f, .1, 0f, 0f), NUnit.Framework.Is.True);
+            // the step: only once the pattern has moved a pixel
+            Assert.That(CausticsTexture.RedrawDue(false, false, 0f, 1.0, 1f, .99f), NUnit.Framework.Is.False);
+            Assert.That(CausticsTexture.RedrawDue(false, false, 0f, 0, 1f, 1f), NUnit.Framework.Is.True);
+            // both: each can hold a redraw back
+            Assert.That(CausticsTexture.RedrawDue(false, false, 10f, .05, 1f, 3f), NUnit.Framework.Is.False);
+            Assert.That(CausticsTexture.RedrawDue(false, false, 10f, .2, 1f, .5f), NUnit.Framework.Is.False);
+            Assert.That(CausticsTexture.RedrawDue(false, false, 10f, .2, 1f, 3f), NUnit.Framework.Is.True);
+            // a field that stands still (speed 0) is never redrawn for its motion
+            var settings = CausticsSettings.Default; settings.Speed = 0f;
+            var still = new CausticsField(settings);
+            still.Advance(100);
+            Assert.That(CausticsTexture.RedrawDue(false, false, 0f, 100, 1f, still.MovedSince(0) * 432f), NUnit.Framework.Is.False);
+        }
+
+        [Test]
+        public void ASourceTheDeviceCannotDrawIntoIsBlurredInAPlainFormatOfItsKind()
+        {
+            Assert.That(MaskedBlur.FallbackFormat(GraphicsFormat.RGBA_DXT1_SRGB), NUnit.Framework.Is.EqualTo(GraphicsFormat.R8G8B8A8_SRGB));
+            Assert.That(MaskedBlur.FallbackFormat(GraphicsFormat.R8G8B8_SRGB), NUnit.Framework.Is.EqualTo(GraphicsFormat.R8G8B8A8_SRGB));
+            Assert.That(MaskedBlur.FallbackFormat(GraphicsFormat.RGBA_BC7_UNorm), NUnit.Framework.Is.EqualTo(GraphicsFormat.R8G8B8A8_UNorm));
+            Assert.That(MaskedBlur.FallbackFormat(GraphicsFormat.R8G8B8_UNorm), NUnit.Framework.Is.EqualTo(GraphicsFormat.R8G8B8A8_UNorm));
+            Assert.That(MaskedBlur.FallbackFormat(GraphicsFormat.R32G32B32_SFloat), NUnit.Framework.Is.EqualTo(GraphicsFormat.R16G16B16A16_SFloat));
+            Assert.That(MaskedBlur.FallbackFormat(GraphicsFormat.None), NUnit.Framework.Is.EqualTo(GraphicsFormat.R8G8B8A8_UNorm));
         }
 
         private static float Mean(float[] values)
@@ -180,7 +251,15 @@ namespace FFXU.Tests
             var settings = CausticsSettings.Default;
             var field = new CausticsField(settings);
             int version = field.Version;
-            Assert.That(field.Pace, NUnit.Framework.Is.InRange(.05f, 2f), "field heights a second of its clock");
+            Assert.That(field.Pace, NUnit.Framework.Is.InRange(.05f, 4f), "field heights a second of its clock");
+            // the pattern is at least as fast as its fastest single wave: the beats between waves only add to that
+            float single = 0;
+            for (int i = 0; i < CausticsField.WaveCount; i++)
+            {
+                var wave = field.Wave(i);
+                single = Mathf.Max(single, Mathf.Abs(wave.w) / new Vector2(wave.x, wave.y).magnitude);
+            }
+            Assert.That(field.Pace, NUnit.Framework.Is.GreaterThan(single));
             field.SetClock(10);
             Assert.That(field.MovedSince(10), NUnit.Framework.Is.EqualTo(0f));
             Assert.That(field.MovedSince(9), NUnit.Framework.Is.EqualTo(field.Pace).Within(1e-5f));
@@ -352,7 +431,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void TheBlurShaderIsInTheBuild()
+        public void TheLooksShadersAreInResources()
         {
             Assert.That(Resources.Load<Shader>("MaskedBlur"), NUnit.Framework.Is.Not.Null);
             Assert.That(Resources.Load<Shader>("CausticsField"), NUnit.Framework.Is.Not.Null);

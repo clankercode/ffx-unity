@@ -73,6 +73,26 @@ namespace FFXU.Runtime.Looks
         /// <summary>Whether this device can run the blur (callers fall back to their plain look when not).</summary>
         public static bool Supported => Material != null;
 
+        private static GraphicsFormat _askedFormat = GraphicsFormat.None, _workingFormat = GraphicsFormat.None;
+        /// <summary>
+        /// The format of the blur's own textures (the pyramid, a result it makes) for a source of this format: the
+        /// source's, when the device can draw into it and filter it; otherwise a plain one of the same kind (a
+        /// compressed or three-channel texture as the source, a captured still for instance).
+        /// </summary>
+        public static GraphicsFormat WorkingFormat(GraphicsFormat source)
+        {
+            if (source == _askedFormat) return _workingFormat;
+            const GraphicsFormatUsage use = GraphicsFormatUsage.Render | GraphicsFormatUsage.Sample | GraphicsFormatUsage.Linear;
+            _askedFormat = source;
+            return _workingFormat = source != GraphicsFormat.None && SystemInfo.IsFormatSupported(source, use) ? source : FallbackFormat(source);
+        }
+
+        /// <summary>The plain format that stands in for one the device cannot draw into: sRGB, HDR or neither, as it is.</summary>
+        internal static GraphicsFormat FallbackFormat(GraphicsFormat source) =>
+            GraphicsFormatUtility.IsSRGBFormat(source) ? GraphicsFormat.R8G8B8A8_SRGB
+            : GraphicsFormatUtility.IsHalfFormat(source) || GraphicsFormatUtility.IsFloatFormat(source) ? GraphicsFormat.R16G16B16A16_SFloat
+            : GraphicsFormat.R8G8B8A8_UNorm;
+
         /// <summary>The values the composite pass needs, worked out from the settings and the textures' sizes.</summary>
         public struct Uniforms
         {
@@ -171,6 +191,7 @@ namespace FFXU.Runtime.Looks
             // it, halved. The levels are small (a third of the source's pixels in all), keep the source's format
             // (an sRGB source is blurred in linear light), and live only for this frame.
             var level = source;
+            var format = WorkingFormat(sourceInfo.format);
             int w = width, h = height;
             ScratchSize[0] = new Vector4(width, height, 1f / width, 1f / height);
             for (int i = 0; i < levels; i++)
@@ -180,7 +201,7 @@ namespace FFXU.Runtime.Looks
                 w = Mathf.Max(1, w / 2); h = Mathf.Max(1, h / 2);
                 level = graph.CreateTexture(new TextureDesc(w, h)
                 {
-                    colorFormat = sourceInfo.format, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp,
+                    colorFormat = format, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp,
                     name = LevelNames[i],
                 });
                 using (var down = graph.AddRasterRenderPass<DownData>(LevelNames[i], out var d))
@@ -246,7 +267,7 @@ namespace FFXU.Runtime.Looks
             if (info.width <= 0 || info.height <= 0) return source;
             var destination = graph.CreateTexture(new TextureDesc(info.width, info.height)
             {
-                colorFormat = info.format, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp,
+                colorFormat = WorkingFormat(info.format), filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp,
                 name = "Masked blur result",
             });
             Record(graph, source, mask, settings, destination);

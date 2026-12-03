@@ -28,7 +28,8 @@ Three ways to use one field:
   the fastest wave's speed) or the settings have changed; the caustic glass sets it to one pixel of the picture.
 - **Inline in a shader:** `#include "Assets/FFXU/Runtime/Look/Caustics/Caustics.hlsl"`, call
   `Caustics(uv, _CausticsTone.w)`, and set the uniforms with `field.Apply(material)`, `Apply(block)` or
-  `ApplyGlobal()`.
+  `ApplyGlobal()`. `Apply` puts the clock into each wave's phase (wrapped to one turn, so the GPU's sines get
+  small arguments), and `_CausticsTone.w` is 0: the time argument is seconds on from the applied clock.
 - **On the CPU:** `field.Evaluate(uv, time)`, the same arithmetic as the shader.
 
 `CausticsSettings`:
@@ -62,7 +63,8 @@ var blurred = MaskedBlur.Record(graph, source, mask, settings);      // into a n
 The source is halved into a pyramid once (dual Kawase, up to seven small textures, about a third of the source's
 pixels in all). The last pass reads, per pixel, the two levels around the radius its mask value asks for, each
 through a bicubic filter, and mixes them by variance. The radius changes continuously across the picture.
-`mask` may be `TextureHandle.nullHandle` for a plain blur at the maximum radius. Recording uses only raster
+`mask` may be `TextureHandle.nullHandle` for a plain blur at the maximum radius. The source may be any texture:
+where the device cannot draw into its format (a compressed still), the pyramid takes a plain one of the same kind. Recording uses only raster
 passes and pooled pass data. The pyramid is only as deep as the largest radius needs (`MaskedBlur.LevelsFor`):
 four levels for a radius of 12 at 1080 lines.
 
@@ -79,8 +81,8 @@ a mask texture set in the inspector.
 | `Polarity` | `BrightIsSharp` | Or `BrightIsBlurred` |
 | `MaskScale`, `MaskOffset` | 1, 0 | The mask's UV from the picture's |
 | `MaskChannel` | red | Weights of the mask's channels |
-| `Tint`, `Brightness`, `Saturation` | white, 1, 1 | Colour of the result |
-| `Light` | black | Light added where the mask is bright |
+| `Tint`, `Brightness`, `Saturation` | white, 1, 1 | Colour of the result (`Tint` in linear light: `.linear` of a colour as seen) |
+| `Light` | black | Light added where the mask is bright (linear light) |
 | `Refraction` | 0 (off) | How far the mask's slope bends the view; the slope is read over 3 pixels either way, whatever the mask's size |
 | `Chromatic` | 0 (off) | How much further red bends, and blue less |
 | `ShowAmount` | off | Shows the blur amount as grey, for tuning a mask |
@@ -93,7 +95,7 @@ a mask texture set in the inspector.
 A full-screen water-glass transition, eased in over 200 ms:
 
 ```csharp
-var glass = new CausticGlass();
+var glass = new CausticGlass { Strength = 0 };   // (a new glass is at full strength)
 LookPasses.Add(glass.Pass);                       // the world camera enqueues it
 // each frame:
 glass.Strength = Mathf.Clamp01(glass.Strength + Time.unscaledDeltaTime / 0.2f);
@@ -111,7 +113,8 @@ float light = Caustics(positionWS.xz * 0.25, _CausticsTone.w);
 color.rgb += light * _CausticsColor.rgb * saturate(normalWS.y);
 ```
 
-with `field.Tick(); field.Apply(material);` once a frame from C#.
+with `field.Tick(); field.ApplyGlobal();` once a frame from C# (the include's uniforms are not per-material
+values, so setting them for every shader is the form that works with the SRP batcher; one field a frame).
 
 ## Test view
 
@@ -171,7 +174,8 @@ times 1.09 (by pixel count).
 - A variant that made the blurred picture at half size, then showed it at full size, took less GPU time (0.31 ms)
   and more frame time (+0.83 to +1.04 ms) on the same box, so it was dropped: frame time is what is seen.
 - With a redraw only once the pattern has moved a pixel, the glass's caustics were drawn on 37% of frames at 178
-  frames a second.
+  frames a second. That was with the pace taken from the single waves; it now counts the faster beats between
+  them too, so the texture is redrawn more often than that (not measured again: the saving was 0.003 to 0.005 ms).
 - Allocation: the blur and the caustics add none that can be measured. Bytes allocated per frame, with the look
   off, on, and repeated 9 and 17 times, follow one line in frame time (other threads allocate by the clock) to
   within 5 bytes.

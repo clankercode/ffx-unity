@@ -13,7 +13,8 @@
 
 #define FFXU_CAUSTICS_WAVES 6
 
-// xy: wave vector (radians per field unit), z: phase at time 0, w: angular speed (radians per second)
+// xy: wave vector (radians per field unit), z: phase now (CausticsField.Apply puts its clock into it, wrapped to
+// one turn, so the sines below get small arguments), w: angular speed (radians per second)
 float4 _CausticsWaves[FFXU_CAUSTICS_WAVES];
 // xy: the wave's unit direction, z: its curvature weight (amplitude x focus)
 float4 _CausticsDirs[FFXU_CAUSTICS_WAVES];
@@ -21,7 +22,7 @@ float4 _CausticsDirs[FFXU_CAUSTICS_WAVES];
 float4 _CausticsWarp[4];
 // x: warp amount (field units), y: filament width, z: aspect (field width over height)
 float4 _CausticsShape;
-// x: brightness, y: contrast, w: the field's own clock (seconds, wrapped; CausticsClock)
+// x: brightness, y: contrast, w: the time to give Caustics() for the field as it is now: 0 (the clock is in the phases)
 float4 _CausticsTone;
 
 float CausticsPhase(float4 wave, float2 p, float time)

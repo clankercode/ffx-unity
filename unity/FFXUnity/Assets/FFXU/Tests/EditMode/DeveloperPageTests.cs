@@ -334,7 +334,7 @@ namespace FFXU.Tests
             for (int i = 0; i < 13; i++) Row("Tint hue").Change(1);
             Assert.That(Row("Tint hue").Read(), Is.EqualTo("195°"));
             Assert.That(CausticGlassDeveloperRows.TintStrength(settings.Glass.Blur.Tint), Is.EqualTo(.1f).Within(1e-3f));
-            var tint = settings.Glass.Blur.Tint;
+            var tint = settings.Glass.Blur.Tint.gamma; // as seen (the blur's tint is in linear light)
             Assert.That(tint.b, Is.EqualTo(1f).Within(1e-4f));
             Assert.That(tint.r, Is.EqualTo(.9f).Within(1e-3f), "a pale blue");
 

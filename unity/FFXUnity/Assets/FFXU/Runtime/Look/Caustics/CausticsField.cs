@@ -31,6 +31,8 @@ namespace FFXU.Runtime.Looks
         private static readonly int ToneId = Shader.PropertyToID("_CausticsTone");
 
         private readonly Vector4[] _waves = new Vector4[WaveCount], _dirs = new Vector4[WaveCount], _warp = new Vector4[WarpCount];
+        // the waves as the shader gets them: the clock already in each phase
+        private readonly Vector4[] _wavesNow = new Vector4[WaveCount], _warpNow = new Vector4[WarpCount];
         private Vector4 _shape, _tone;
         private CausticsSettings _settings;
         private bool _built;
@@ -43,8 +45,9 @@ namespace FFXU.Runtime.Looks
 
         /// <summary>
         /// How fast the pattern moves: field units (the field's height is 1) per second of the field's clock. It is
-        /// the fastest wave's own speed across the field plus the warp's, a fair measure of the filaments' pace
-        /// and not a hard limit on it.
+        /// the fastest of the waves and of the beats between pairs of them (the brightness multiplies waves in pairs,
+        /// and a beat can run several times faster than either wave), plus the warp's sliding: an estimate of the
+        /// filaments' top pace.
         /// </summary>
         public float Pace => _pace;
 
@@ -102,13 +105,29 @@ namespace FFXU.Runtime.Looks
             return t < 0 ? t + ClockPeriod : t;
         }
 
+        // The shader is given each wave's phase at the current clock, worked out here in double and wrapped to one
+        // turn, and a time of 0: a GPU's sine is only promised to be accurate for small arguments, and the clock
+        // times a wave's speed reaches thousands of radians.
+        private void AtClock()
+        {
+            for (int i = 0; i < WaveCount; i++) _wavesNow[i] = AtClock(_waves[i]);
+            for (int i = 0; i < WarpCount; i++) _warpNow[i] = AtClock(_warp[i]);
+            _tone.w = 0;
+        }
+
+        private Vector4 AtClock(Vector4 wave)
+        {
+            double phase = (wave.z + wave.w * _clock) % (2 * Math.PI);
+            return new Vector4(wave.x, wave.y, (float)(phase < 0 ? phase + 2 * Math.PI : phase), wave.w);
+        }
+
         /// <summary>Sets the field's uniforms on a property block, at the current clock.</summary>
         public void Apply(MaterialPropertyBlock block)
         {
-            _tone.w = (float)_clock;
-            block.SetVectorArray(WavesId, _waves);
+            AtClock();
+            block.SetVectorArray(WavesId, _wavesNow);
             block.SetVectorArray(DirsId, _dirs);
-            block.SetVectorArray(WarpId, _warp);
+            block.SetVectorArray(WarpId, _warpNow);
             block.SetVector(ShapeId, _shape);
             block.SetVector(ToneId, _tone);
         }
@@ -116,10 +135,10 @@ namespace FFXU.Runtime.Looks
         /// <summary>Sets the field's uniforms on a material, at the current clock.</summary>
         public void Apply(Material material)
         {
-            _tone.w = (float)_clock;
-            material.SetVectorArray(WavesId, _waves);
+            AtClock();
+            material.SetVectorArray(WavesId, _wavesNow);
             material.SetVectorArray(DirsId, _dirs);
-            material.SetVectorArray(WarpId, _warp);
+            material.SetVectorArray(WarpId, _warpNow);
             material.SetVector(ShapeId, _shape);
             material.SetVector(ToneId, _tone);
         }
@@ -127,10 +146,10 @@ namespace FFXU.Runtime.Looks
         /// <summary>Sets the field's uniforms for every shader that includes <c>Caustics.hlsl</c> (one field a frame).</summary>
         public void ApplyGlobal()
         {
-            _tone.w = (float)_clock;
-            Shader.SetGlobalVectorArray(WavesId, _waves);
+            AtClock();
+            Shader.SetGlobalVectorArray(WavesId, _wavesNow);
             Shader.SetGlobalVectorArray(DirsId, _dirs);
-            Shader.SetGlobalVectorArray(WarpId, _warp);
+            Shader.SetGlobalVectorArray(WarpId, _warpNow);
             Shader.SetGlobalVector(ShapeId, _shape);
             Shader.SetGlobalVector(ToneId, _tone);
         }
@@ -230,6 +249,19 @@ namespace FFXU.Runtime.Looks
                 pace = Mathf.Max(pace, Mathf.Abs(omega) / length);
                 _dirs[n] = new Vector4(k.x / length, k.y / length, layerWeight * weight * s.Focus, 0);
             }
+            // The beats: the product of waves i and j carries the wave vectors k_i -+ k_j at the speeds w_i -+ w_j.
+            // A beat longer than the longest wave is a slow change of brightness more than a movement: it counts
+            // at that wave's length.
+            float shortest = float.MaxValue;
+            for (int i = 0; i < WaveCount; i++)
+                shortest = Mathf.Min(shortest, Mathf.Sqrt(_waves[i].x * _waves[i].x + _waves[i].y * _waves[i].y));
+            for (int i = 0; i < WaveCount; i++)
+                for (int j = i + 1; j < WaveCount; j++)
+                    for (int sign = -1; sign <= 1; sign += 2)
+                    {
+                        float kx = _waves[i].x + sign * _waves[j].x, ky = _waves[i].y + sign * _waves[j].y;
+                        pace = Mathf.Max(pace, Mathf.Abs(_waves[i].w + sign * _waves[j].w) / Mathf.Max(Mathf.Sqrt(kx * kx + ky * ky), shortest));
+                    }
             // The slow warp that bends the net: two waves on each axis, at about a third of the net's scale.
             float warp = .65f * scale;
             _warp[0] = Warp(WaveVector(warp, Mathf.PI / 2, aspect), rng.Next() * Tau, .31f);
