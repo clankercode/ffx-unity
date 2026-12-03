@@ -31,7 +31,8 @@ int32_t ffxu_kernel_name(ffxu_game *g, int64_t id, const char *language, char *b
 int32_t ffxu_classic_texture(ffxu_game *g, const char *path, int64_t face, ffxu_buf *out);
 int32_t ffxu_runtime_texture(ffxu_game *g, const char *name, ffxu_buf *out);
 /* Queues decoding on two worker threads and returns at once; 0 (no finished
- * result follows) when the archive is not open. */
+ * result follows) when the archive is not open, kind is not "face" or
+ * "runtime", a string is invalid, or no worker could start. */
 int32_t ffxu_texture_request(ffxu_game *g, int64_t id, const char *kind, const char *name, int64_t face);
 /* [{id,found,width,height,faces,rgba_slot}]; when absent, only id and
  * found. For each found item, fetch its slot once before the next batch.
