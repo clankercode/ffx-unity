@@ -54,13 +54,13 @@ case ${1:-} in
             file="$project/FFXU.$assembly.csproj"
             [[ -f $file ]] || { printf 'Missing %s; run tools/unity.sh csproj.\n' "$file" >&2; exit 1; }
             "$root/tools/capped.sh" nice -n 10 dotnet build "$file" --nologo --verbosity quiet \
-                --disable-build-servers -maxcpucount:1
+                --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0
         done ;;
     settings) [[ $# == 1 ]] || usage; run_method PrintSettings 'settings:' ;;
     configure-splash) [[ $# == 1 ]] || usage; run_method ConfigureSplash 'settings:' ;;
     open)
         [[ $# == 1 ]] || usage
         # --wait keeps the lock until the Editor process actually exits.
-        editor open "$project" --batchmode --until-ready --wait --args=-nographics ;;
+        editor open "$project" --batchmode --wait --args=-nographics ;;
     *) usage ;;
 esac

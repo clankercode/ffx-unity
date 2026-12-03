@@ -60,12 +60,18 @@ namespace FFXU.Editor
         {
             // Use the SDK-style generator of the template's Visual Studio Editor
             // package on every OS, independent of the user's selected script editor.
-            var generatorType = Type.GetType(
-                "Microsoft.Unity.VisualStudio.Editor.SdkStyleProjectGeneration, Unity.VisualStudio.Editor", true);
-            var generator = Activator.CreateInstance(generatorType);
-            generatorType.GetMethod("Sync").Invoke(generator, null);
-            if (!File.Exists(Path.Combine(ProjectRoot, "FFXU.Runtime.csproj")))
-                throw new InvalidOperationException("Unity did not generate the Runtime project.");
+            const string generatorNamespace = "Microsoft.Unity.VisualStudio.Editor.";
+            const string generatorAssembly = ", Unity.VisualStudio.Editor";
+            // The classic generator writes .sln; SDK style then replaces the
+            // shared .csproj files and also writes its own .slnx.
+            foreach (string name in new[] { "LegacyStyleProjectGeneration", "SdkStyleProjectGeneration" })
+            {
+                var type = Type.GetType(generatorNamespace + name + generatorAssembly, true);
+                type.GetMethod("Sync").Invoke(Activator.CreateInstance(type), null);
+            }
+            if (!File.Exists(Path.Combine(ProjectRoot, "FFXUnity.sln")) ||
+                !File.Exists(Path.Combine(ProjectRoot, "FFXU.Runtime.csproj")))
+                throw new InvalidOperationException("Unity did not generate the solution and Runtime project.");
             Debug.Log("FFXU generated project files");
         });
 
