@@ -131,9 +131,11 @@ EOF
         rsync -a --delete "$refs_local/" "$host:$base/ffxu-refs/gd-ffx/"
         rsync -a "$root/tools/sweep.py" "$root/tools/compare-refs.py" "$host:$remote/tools/"
         status=0
-        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$(printf '%q ' "$@")" "$slots" "$base" <<'EOF' || status=$?
+        # ssh joins its arguments into one remote command line, so the sweep's own arguments are quoted twice: once
+        # for that line, once for the eval below.
+        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$slots" "$base" "$(printf '%q' "$(printf '%q ' "$@")")" <<'EOF' || status=$?
 set -euo pipefail
-remote=$1 game=$2 args=$3 slots=$4 base=$5
+remote=$1 game=$2 slots=$3 base=$4 args=$5
 cd "$remote"
 [[ -x player/FFXUnity.x86_64 ]] || { echo 'No player on the box: run tools/xleft.sh sync first.' >&2; exit 2; }
 mkdir -p .build/player && ln -sfn "$PWD/player" .build/player/linux64
