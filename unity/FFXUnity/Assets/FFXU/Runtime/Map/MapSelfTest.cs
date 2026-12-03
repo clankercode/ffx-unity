@@ -18,7 +18,8 @@ namespace FFXU.Runtime.RoomMap
     /// <c>--map-jump=MAP,ENTRANCE</c> moves to another room first (decimal or 0x numbers).
     /// <c>--map-walk=MAP</c> walks the player through the room's exit to that map first (the arrow keys, steered
     /// over the walk mesh), for rooms no developer save starts in. <c>--map-layers=off</c> draws the room without
-    /// its blended layers, for a before-and-after pair.
+    /// its blended layers, for a before-and-after pair. <c>--map-name=TEXT</c> shows that name as the place's
+    /// (a long one, to see that the caption and the title hold it).
     /// </summary>
     internal sealed class MapSelfTest : MonoBehaviour
     {
@@ -62,6 +63,7 @@ namespace FFXU.Runtime.RoomMap
                 yield return Walk(map, host, target, Late);
                 if (_walkError != null) { Finish(false, _walkError); yield break; }
             }
+            map.NameForChecks = GameSettings.Arg("map-name");
             while (!Late() && !map.Showing) yield return null;
             if (Late())
             {

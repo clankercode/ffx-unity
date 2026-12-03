@@ -8,7 +8,7 @@
     flex-direction: row; align-items: center; padding: 2px 10px 3px 6px; border-radius: 11px;
     background-color: rgba(7, 24, 31, 0.78); border-width: 1px; border-color: rgba(132, 200, 186, 0.35);
 }
-.map-caption-text { color: #dcefe8; font-size: 13px; margin: 0; padding: 0; -unity-text-align: middle-left; }
+.map-caption-text { color: #dcefe8; font-size: 13px; margin: 0; padding: 0; -unity-text-align: middle-left; white-space: nowrap; }
 .map-key {
     color: #f3c787; font-size: 11px; -unity-font-style: bold; margin: 0 7px 0 0; padding: 0 5px 1px 5px;
     border-radius: 4px; border-width: 1px; border-color: rgba(243, 199, 135, 0.6); background-color: rgba(243, 199, 135, 0.1);
