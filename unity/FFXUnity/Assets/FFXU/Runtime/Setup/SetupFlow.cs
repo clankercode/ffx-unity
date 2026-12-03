@@ -33,6 +33,9 @@ namespace FFXU.Runtime.Setup
         private SetupDiscovery.Candidate? _candidate;
         private IReadOnlyList<SetupDiscovery.Candidate> _candidates = Array.Empty<SetupDiscovery.Candidate>();
         private bool _selfTest, _badTest, _missingRuntimeTest, _bootErrorTest, _changing, _loading, _preferredInvalid, _mapVisible;
+        // --selftest-firstrun=shots --shot-dir=DIR: walk the welcome's screens without choosing, saving a picture of each.
+        private bool _shotsTest;
+        private string? _shotDir;
         private bool _firstFrame, _active, _finished;
         private int _welcomeFrames;
         private bool _uiWarmed;
@@ -68,6 +71,9 @@ namespace FFXU.Runtime.Setup
             _bootErrorTest = GameSettings.Arg("selftest-firstrun") == "boot-error";
             _selfTest = GameSettings.Flag("selftest-firstrun") || _missingRuntimeTest || _bootErrorTest || GameSettings.Arg("selftest-firstrun") == "bad";
             _badTest = GameSettings.Arg("selftest-firstrun") == "bad";
+            _shotsTest = GameSettings.Arg("selftest-firstrun") == "shots";
+            _shotDir = GameSettings.Arg("shot-dir");
+            _selfTest |= _shotsTest;
             _testDeadline = Time.realtimeSinceStartupAsDouble + 100;
             if (_selfTest && !IsolatedTestData(_data))
             {
@@ -111,6 +117,8 @@ namespace FFXU.Runtime.Setup
             _body = new ScrollView(ScrollViewMode.Vertical); _body.AddToClassList("setup-body"); _card.Add(_body);
             _status = Label(_card, "setup-status");
             _progress = new ProgressBar(); _card.Add(_progress);
+            // Esc, or the pad's East button, goes back a screen (UI Toolkit sends both as a navigation cancel).
+            _root.RegisterCallback<NavigationCancelEvent>(e => { if (_back is { } back && !_loading) { back(); e.StopPropagation(); } });
             Ui.Show(_card, false);
         }
 
@@ -177,6 +185,7 @@ namespace FFXU.Runtime.Setup
         private void Screen(string title, string copy, string status = "")
         {
             _title.text = title; _copy.text = copy; _status.text = status;
+            _back = null;
             _body.Clear(); _body.scrollOffset = Vector2.zero;
             Ui.Show(_progress, false);
         }
@@ -202,112 +211,234 @@ namespace FFXU.Runtime.Setup
                     return (choice, SetupDiscovery.Search(arg, env, choice?.gameDirectory));
                 });
                 if (this == null) return;
-                (_saved, _candidates) = result;
+                _saved = result.choice;
+                _candidates = result.Item2.Candidates;
+                _libraries = result.Item2.Libraries;
                 Ui.Show(_card, true);
                 _card.style.opacity = 0;
                 _card.schedule.Execute(() => _card.style.opacity = 1).StartingIn(1);
                 _candidate = _candidates.FirstOrDefault();
                 _preferredInvalid = _candidate?.Missing != null;
                 if (_candidate == null) { Picker("Steam did not report an installation of the game."); return; }
-                if (_candidate.Missing is { } missing) { Picker($"{missing} is missing from the {_candidate.Source.ToLowerInvariant()} folder.", _candidate.Path); return; }
-                bool returning = !_selfTest && _saved?.gameDirectory == _candidate.Path;
-                if (returning) { Validate(_candidate.Path, true); return; }
-                int copies = _candidates.Count(copy => copy.Missing == null);
-                Screen("Game found.", copies == 1 ? (_candidate.Source == "Steam" ? "Found your copy in Steam." : "Found your copy of the game.")
-                    : "Pick the copy you want to use.");
-                Debug.Log("FFXU setup: found");
-                foreach (var candidate in _candidates)
-                {
-                    if (candidate.Missing != null) continue;
-                    var choice = Button("", () => Validate(candidate.Path), candidate == _candidate);
-                    choice.AddToClassList("setup-candidate");
-                    choice.tooltip = candidate.Path;
-                    Label(choice, "setup-candidate-title", "FINAL FANTASY X/X-2 HD Remaster · " + candidate.Source);
-                    var path = Label(choice, "setup-candidate-path", candidate.Path.Length <= 42 ? candidate.Path : candidate.Path.Substring(0, 9) + "…" + candidate.Path.Substring(candidate.Path.Length - 32));
-                    choice.RegisterCallback<FocusInEvent>(_ => path.tooltip = candidate.Path);
-                    if (copies == 1) Label(choice, "setup-candidate-action", "Continue");
-                    if (candidate == _candidate) choice.schedule.Execute(choice.Focus);
-                }
-                Button("Choose another folder", () => Picker("Choose the folder that contains FFX.exe.", _candidate.Path));
-                if (_selfTest) Validate(_candidate.Path);
+                if (_candidate.Missing is { } missing) { Picker($"{missing} is missing from the {SourceName(_candidate.Source).ToLowerInvariant()} folder.", _candidate.Path); return; }
+                // A returning start (setup.json names this folder) skips the welcome. Self-tests take it too, so a
+                // second run on the same data folder exercises it.
+                bool returning = _saved?.gameDirectory == _candidate.Path && !_badTest && !_missingRuntimeTest && !_shotsTest;
+                if (returning) { Debug.Log("FFXU setup: returning player; loading the saved folder"); Validate(_candidate.Path, true); return; }
+                Found();
+                if (_shotsTest) StartCoroutine(Shots(_candidate.Path));
+                else if (_selfTest) Validate(_candidate.Path);
             }
             catch (Exception e) { if (this != null) Failed(e.Message); }
         }
 
+        /// <summary>"Game found": every copy that checks out, the first focused, and a way to choose another.</summary>
+        private void Found()
+        {
+            var first = _candidates.FirstOrDefault(c => c.Missing == null);
+            if (first == null) { Picker("Steam did not report an installation of the game."); return; }
+            int copies = _candidates.Count(copy => copy.Missing == null);
+            Screen("Game found.", copies == 1 ? (first.Source == "Steam" ? "Found your copy in Steam." : "Found your copy of the game.")
+                : "Pick the copy you want to use.");
+            Debug.Log("FFXU setup: found");
+            foreach (var candidate in _candidates)
+            {
+                if (candidate.Missing != null) continue;
+                var choice = FolderRow(_body, candidate.Path, SourceName(candidate.Source), copies == 1 ? "Continue" : "Use this copy",
+                    () => Validate(candidate.Path), candidate == first);
+                if (candidate == first) choice.schedule.Execute(choice.Focus);
+            }
+            Button("Choose another folder", () => Picker("Choose the folder that contains FFX.exe.", first.Path));
+            _back = null;
+        }
+
+        /// <summary>Where Esc (or the pad's B / East) goes from the screen shown, if anywhere.</summary>
+        private Action? _back;
+
+        private static string SourceName(string source) => source switch
+        {
+            "Saved choice" => "Chosen last time",
+            _ => source,
+        };
+
+        /// <summary>
+        /// A focusable row for one game folder: a source line, the full path wrapped at folder boundaries (never
+        /// clipped), and an action. The whole row is the button.
+        /// </summary>
+        private Button FolderRow(VisualElement parent, string path, string source, string action, Action onUse, bool primary = false)
+        {
+            var row = new Button(onUse) { text = "", enableRichText = false };
+            row.AddToClassList("setup-button");
+            row.AddToClassList("setup-folder-row");
+            if (primary) row.AddToClassList("setup-primary");
+            var head = new VisualElement { pickingMode = PickingMode.Ignore }; head.AddToClassList("setup-folder-head"); row.Add(head);
+            Label(head, "setup-folder-source", source);
+            Label(head, "setup-folder-action", action);
+            Label(row, "setup-folder-path", SetupBrowser.Wrappable(path));
+            parent.Add(row);
+            return row;
+        }
+
         private int _folderVersion;
+        private IReadOnlyList<string> _libraries = Array.Empty<string>();
+
+        /// <summary>
+        /// "Find your game": what was found first (each copy, each Steam library), then the folder browser with its
+        /// breadcrumbs, quick places, typed path with completion, subfolder list and live check of the folder in view.
+        /// </summary>
         private async void Picker(string reason, string? path = null)
         {
             ++_folderVersion;
             _loading = false;
-            Screen("Find your game.", "In Steam, open Properties → Installed Files → Browse. You can paste that folder below.", reason);
+            Screen("Find your game.", "Choose the folder with FFX.exe. In Steam: Properties → Installed Files → Browse.", reason);
             Debug.Log("FFXU setup: picker " + reason);
             // Automated runs browse only their own data folder, never the machine owner's home.
             string home = SetupDiscovery.AutomatedRun(Environment.GetCommandLineArgs()) ? _data
                 : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var entry = new TextField("Game folder") { value = path ?? home };
+            string current = SetupBrowser.Full(path ?? "") ?? (home.Length > 0 ? home : _data);
+            var links = new VisualElement(); _body.Add(links);
+            Label(_body, "setup-section", "Browse");
+            var crumbs = new VisualElement(); crumbs.AddToClassList("setup-crumbs"); _body.Add(crumbs);
+            var entry = new TextField("Folder") { value = current, isDelayed = false };
             entry.AddToClassList("setup-path"); _body.Add(entry);
-            var use = Button("Use this folder", () => Validate(entry.value), true);
-            use.SetEnabled(false);
-            var up = Button("Parent folder", () => {
-                try { entry.value = Directory.GetParent(Path.GetFullPath(entry.value))?.FullName ?? entry.value; }
-                catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException) { }
-            });
+            var completions = new VisualElement(); completions.AddToClassList("setup-completions"); _body.Add(completions);
+            var verdict = new VisualElement(); verdict.AddToClassList("setup-verdict"); _body.Add(verdict);
+            var badge = new VisualElement { pickingMode = PickingMode.Ignore }; badge.AddToClassList("setup-badge"); verdict.Add(badge);
+            var verdictText = Label(verdict, "setup-verdict-text");
+            var use = new Button(() => { if (_inView is { } folder) Validate(folder); }) { enableRichText = false };
+            use.AddToClassList("setup-button"); use.AddToClassList("setup-primary"); use.AddToClassList("setup-use");
+            var useName = Label(use, "setup-use-name");
+            var usePath = Label(use, "setup-use-path");
+            _body.Add(use);
+            var places = new VisualElement(); places.AddToClassList("setup-places"); _body.Add(places);
+            var folders = new VisualElement(); folders.AddToClassList("setup-folders"); _body.Add(folders);
             if (SetupFolderDialog.Available) Button("Open system folder picker", async () => {
-                try { if (await SetupFolderDialog.Pick() is { } selected && entry.panel != null) entry.value = selected; }
+                try { if (await SetupFolderDialog.Pick() is { } selected && entry.panel != null) Open(selected); }
                 catch (Exception) { if (entry.panel != null) _status.text = "The system picker was unavailable. Browse here or paste the folder."; }
             });
-            if (home.Length != 0) Button("Home folder", () => entry.value = home);
-            foreach (var candidate in _candidates)
-                if (candidate.Missing == null && candidate.Path != entry.value)
-                    Button($"Use {candidate.Source.ToLowerInvariant()} copy", () => Validate(candidate.Path));
-            if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); });
-            var folders = new VisualElement(); _body.Add(folders);
-            entry.RegisterValueChangedCallback(_ => ListFolders());
-            entry.RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == KeyCode.Return && use.enabledSelf) Validate(entry.value); });
-            ListFolders();
+            // What was found comes first: each copy that checks out, then every Steam library (even one without a copy).
+            Button? firstLink = null;
+            var found = _candidates.Where(c => c.Missing == null).ToArray();
+            if (found.Length > 0 || _libraries.Count > 0)
+            {
+                Label(links, "setup-section", "Found on this computer");
+                foreach (var candidate in found)
+                    firstLink ??= FolderRow(links, candidate.Path, SourceName(candidate.Source), "Use this copy", () => Validate(candidate.Path));
+                foreach (var library in _libraries)
+                    firstLink ??= FolderRow(links, library, "Steam library", "Browse", () => Open(library));
+            }
+            if (_changing && _host.Error.Length == 0)
+            {
+                var cancel = new Button(() => { _changing = false; Hide(); }) { text = "Cancel", enableRichText = false };
+                cancel.AddToClassList("setup-button"); links.Add(cancel);
+            }
+            _back = _changing ? () => { _changing = false; Hide(); }
+                : found.Length > 0 ? Found : (Action?)null;
+            _inView = null;
+            ShowUse(null, null);
+            foreach (var (label, place) in SetupBrowser.Places(home).Concat(_libraries.Select(l => ("Steam library", l))))
+            {
+                var button = new Button(() => Open(place)) { text = label == place ? place : label, enableRichText = false };
+                button.AddToClassList("setup-place"); places.Add(button);
+            }
+            entry.RegisterValueChangedCallback(e => { if (!_opening) List(e.newValue, true); });
+            entry.RegisterCallback<KeyDownEvent>(e => {
+                if (e.keyCode is KeyCode.Return or KeyCode.KeypadEnter)
+                {
+                    if (_inView != null && SetupBrowser.Full(entry.value) == _inView && use.enabledSelf) Validate(_inView);
+                    else Open(entry.value);
+                    e.StopPropagation();
+                }
+                else if (e.keyCode == KeyCode.Tab && completions.childCount > 0 && completions[0] is Button first && !e.shiftKey)
+                { first.Focus(); e.StopPropagation(); }
+            }, TrickleDown.TrickleDown);
+            Open(current);
+            (firstLink ?? (VisualElement)entry).schedule.Execute(() => (firstLink ?? (VisualElement)entry).Focus());
             if (_badTest || _missingRuntimeTest)
             {
                 await Task.Yield();
                 FinishTest((_missingRuntimeTest ? reason.Contains("msvcr110.dll") && reason.Contains("Verify integrity") : _preferredInvalid && reason.Contains("FFX")) && !use.enabledSelf && !_host.Started);
             }
 
-            async void ListFolders()
+            void Open(string folder) { _opening = true; entry.value = SetupBrowser.Full(folder) ?? folder; _opening = false; List(entry.value, false); }
+
+            void ShowUse(string? folder, string? missing)
+            {
+                bool ok = folder != null && missing == null;
+                use.SetEnabled(ok);
+                useName.text = folder == null ? "Use this folder" : $"Use ‘{SetupBrowser.Name(folder)}’";
+                usePath.text = folder == null ? "" : SetupBrowser.Wrappable(folder);
+                Ui.Show(usePath, folder != null);
+                verdict.EnableInClassList("setup-verdict-ok", ok);
+                verdictText.text = folder == null ? "Checking…" : ok ? "This folder has FFX.exe and data/FFX_Data.vbf."
+                    : $"{missing} is missing here.";
+            }
+
+            async void List(string typed, bool typing)
             {
                 int version = ++_folderVersion;
-                string typed = entry.value;
-                use.SetEnabled(false); folders.Clear();
+                _inView = null;
+                use.SetEnabled(false);
+                verdictText.text = "Checking…";
+                verdict.RemoveFromClassList("setup-verdict-ok");
                 try
                 {
                     var result = await Task.Run(() => {
-                        string dir = Path.GetFullPath(typed.Trim());
-                        var missing = SetupDiscovery.MissingFile(dir) ?? (File.Exists(Path.Combine(dir, "msvcr110.dll")) ? null : "msvcr110.dll");
-                        var entries = Directory.Exists(dir)
-                            ? Directory.EnumerateDirectories(dir).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Take(400).ToArray()
-                            : Array.Empty<string>();
-                        var drives = DriveInfo.GetDrives().Select(d => d.Name).ToArray();
-                        return (missing, entries, drives);
+                        var full = SetupBrowser.Full(typed);
+                        var view = full == null ? null : SetupBrowser.Inspect(full);
+                        var complete = typing ? SetupBrowser.Complete(typed) : Array.Empty<string>();
+                        return (view, complete);
                     });
                     if (this == null || version != _folderVersion || entry.panel == null) return;
-                    if (result.missing is { } missing) _status.text = reason + "\n" + missing + " is missing here.";
-                    else _status.text = "This folder contains both required files.";
-                    use.SetEnabled(result.missing == null);
-                    up.SetEnabled(Directory.GetParent(Path.GetFullPath(typed.Trim())) != null);
-                    foreach (var drive in result.drives)
-                        Folder(drive, drive);
-                    foreach (var folder in result.entries)
-                        Folder(Path.GetFileName(folder), folder);
+                    completions.Clear();
+                    foreach (var suggestion in result.complete)
+                    {
+                        var button = new Button(() => Open(suggestion)) { text = SetupBrowser.Name(suggestion), enableRichText = false };
+                        button.AddToClassList("setup-completion"); completions.Add(button);
+                    }
+                    if (result.view is not { Exists: true } view)
+                    {
+                        verdictText.text = typed.Trim().Length == 0 ? "Type or paste a folder." : "This folder does not exist.";
+                        useName.text = "Use this folder"; Ui.Show(usePath, false);
+                        if (!typing) { crumbs.Clear(); folders.Clear(); }
+                        return;
+                    }
+                    _inView = view.Path;
+                    ShowUse(view.Path, view.Missing);
+                    _status.text = view.Missing == null ? "" : reason;
+                    crumbs.Clear();
+                    var parts = SetupBrowser.Crumbs(view.Path);
+                    for (int i = 0; i < parts.Count; i++)
+                    {
+                        var (label, target) = parts[i];
+                        if (i > 0) Label(crumbs, "setup-crumb-gap", "›");
+                        var crumb = new Button(() => Open(target)) { text = label, enableRichText = false };
+                        crumb.AddToClassList("setup-crumb");
+                        if (i == parts.Count - 1) crumb.AddToClassList("setup-crumb-current");
+                        crumbs.Add(crumb);
+                    }
+                    folders.Clear();
+                    if (Directory.GetParent(view.Path) is { } parent)
+                    {
+                        var up = new Button(() => Open(parent.FullName)) { text = "↑  Up to " + SetupBrowser.Name(parent.FullName), enableRichText = false };
+                        up.AddToClassList("setup-folder"); folders.Add(up);
+                    }
+                    foreach (var name in view.Subfolders)
+                    {
+                        var child = Path.Combine(view.Path, name);
+                        var button = new Button(() => Open(child)) { text = name, enableRichText = false };
+                        button.AddToClassList("setup-folder"); folders.Add(button);
+                    }
+                    if (view.Truncated) Label(folders, "setup-detail", $"Showing the first {SetupBrowser.MaxFolders} folders. Type a name to narrow it.");
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                 {
-                    if (this != null && version == _folderVersion && entry.panel != null) _status.text = reason + "\nThis folder cannot be opened.";
+                    if (this != null && version == _folderVersion && entry.panel != null) verdictText.text = "This folder cannot be opened.";
                 }
             }
-            void Folder(string label, string next)
-            {
-                var button = new Button(() => entry.value = next) { text = label, enableRichText = false };
-                button.AddToClassList("setup-folder"); folders.Add(button);
-            }
         }
+        private string? _inView;
+        private bool _opening;
 
         private async void Validate(string path, bool returning = false)
         {
@@ -323,54 +454,88 @@ namespace FFXU.Runtime.Setup
                 string error = FirstError(check);
                 if (error.Length > 0) { Picker(error, game); return; }
                 Debug.Log("FFXU setup: check passed");
-                if (returning) { Launch(game, _saved!.language, false, null, check.cacheFormat); return; }
+                // A returning start keeps the language the game's settings now hold (the player may have changed it
+                // in the game's own options since): it writes no language.
+                if (returning) { Launch(game, null, _saved!.language, false, null, check.cacheFormat); return; }
                 string? saves = _changing ? null : await Task.Run(SetupSaves.Find);
                 if (this != null) Options(game, saves, check);
             }
             catch (Exception e) { if (this != null) Failed("The game check could not finish. " + e.Message); }
         }
 
+        private const double GiB = 1024d * 1024 * 1024;
+        private static string Size(double bytes) => bytes >= GiB ? $"{bytes / GiB:N1} GiB" : $"{bytes / (1024d * 1024):N0} MiB";
+
         private static string FirstError(FfxGame.SetupCheck check)
         {
             foreach (string message in new[] { check.archiveError, check.executableError, check.startupError, check.cacheError })
                 if (!string.IsNullOrEmpty(message)) return message;
-            return check.onDemand ? "" : $"Not enough space for the cache. FFX Unity needs 128 MiB; {check.availableBytes / 1048576:N0} MiB is free on {check.cacheVolume}.";
+            return check.onDemand ? ""
+                : $"Not enough free space for the cache: {Size(check.onDemandBytes)} needed, {Size(check.availableBytes)} free on {check.cacheVolume}.";
         }
+
+        private string SourceOf(string game) =>
+            _candidates.FirstOrDefault(c => string.Equals(c.Path, game, StringComparison.Ordinal)) is { } found ? SourceName(found.Source) : "Chosen by you";
 
         private void Options(string game, string? saves, FfxGame.SetupCheck check)
         {
             if (_changing)
             {
-                Screen("Use this copy next time?", "Your current game keeps running. Restart FFX Unity to switch copies.");
+                Screen("Use this copy next time?", "Your current game keeps running. The new folder is used the next time FFX Unity starts.");
+                FolderRow(_body, game, SourceOf(game), "Change", () => Picker("Choose a different copy of the game.", game));
                 Button("Save folder choice", async () => {
                     try {
                         var previous = await Task.Run(() => SetupChoice.Load(_data));
                         await Task.Run(() => new SetupChoice { gameDirectory = game, language = previous?.language ?? "en", cacheFormat = check.cacheFormat }.Save(_data));
                         if (this == null) return;
-                        Screen("Game folder saved.", "Takes effect the next time you start FFX Unity.");
+                        Screen("Game folder saved.", "It is used the next time you start FFX Unity.");
                         Button("OK", () => { _changing = false; if (_host.Error.Length == 0 && _host.Started) Hide(); else Screen("Welcome back.", "Close and reopen FFX Unity to start with your new folder."); }, true).Focus();
                     }
                     catch (Exception e) { Failed(e.Message); }
-                }, true);
+                }, true).Focus();
                 Button("Cancel", () => { _changing = false; Hide(); });
+                _back = () => { _changing = false; Hide(); };
                 return;
             }
-            Screen("Make it yours.", "Choose your language and how you want to prepare the game.");
+            Screen("Prepare the game.", "FFX Unity builds its own copies of the game's models, textures and sounds from your install. It never changes the install.");
+            Label(_body, "setup-section", "Game folder");
+            var folderRow = FolderRow(_body, game, SourceOf(game), "Change", () => Picker("Choose a different copy of the game.", game));
+
+            Label(_body, "setup-section", "Prepare");
+            string fullNeed = Size(check.fullBytes), free = Size(check.availableBytes);
+            var mode = new RadioButtonGroup(null, new List<string> {
+                $"As needed — fast start, about {Size(check.onDemandBytes)} now; the rest as you play",
+                check.full ? $"Everything now — up to {fullNeed}, about 5 minutes"
+                    : $"Everything now — needs {fullNeed}; only {free} free",
+            }) { value = 0 };
+            mode.AddToClassList("setup-modes");
+            _body.Add(mode);
+            if (!check.full)
+                mode.schedule.Execute(() => { if (mode.Query<RadioButton>().ToList() is { Count: 2 } radios) radios[1].SetEnabled(false); });
+            Label(_body, "setup-detail", $"{free} free on {check.cacheVolume}.");
+
+            Label(_body, "setup-section", "Language");
             int lang = Array.IndexOf(GameSettings.GameLanguages, GameSettings.Arg("language") ?? _saved?.language ?? "en");
             if (lang < 0) lang = 1;
-            var language = new DropdownField("Game language", Languages.ToList(), lang); _body.Add(language);
-            var everything = new Toggle("Import everything now") { tooltip = "On-demand import is used when this is off." };
-            everything.SetEnabled(check.full); _body.Add(everything);
-            Label(_body, "setup-detail", $"On demand: 128 MiB to start. Everything: up to 9.7 GiB, about 4½ minutes on the test machine. {check.availableBytes / 1073741824d:N1} GiB free.");
+            var language = new DropdownField("Text and voices", Languages.ToList(), lang); _body.Add(language);
+            language.AddToClassList("setup-field");
             Toggle? import = null;
-            if (saves != null) { import = new Toggle("Copy my Steam saves"); _body.Add(import); }
-            Button("Start game", Start, true).Focus();
-            Button("Change folder", () => Picker("Choose a different copy of the game.", game));
-            if (_selfTest) Start();
-            void Start() => Launch(game, GameSettings.GameLanguages[language.index], everything.value, import?.value == true ? saves : null, check.cacheFormat);
+            if (saves != null)
+            {
+                import = new Toggle("Copy my Steam saves into FFX Unity (your Steam saves are not changed)");
+                import.AddToClassList("setup-field"); _body.Add(import);
+            }
+            _back = () => Picker("Choose a different copy of the game.", game);
+            var start = Button("Start game", Start, true);
+            start.AddToClassList("setup-start");
+            start.Focus();
+            if (_selfTest && !_shotsTest) Start();
+            void Start() => Launch(game, GameSettings.GameLanguages[language.index], GameSettings.GameLanguages[language.index],
+                check.full && mode.value == 1, import?.value == true ? saves : null, check.cacheFormat);
         }
 
-        private async void Launch(string game, string language, bool full, string? saves, int format)
+        /// <param name="writeLanguage">The language to write into the game's settings (the player's choice), or null to keep them.</param>
+        private async void Launch(string game, string? writeLanguage, string language, bool full, string? saves, int format)
         {
             if (_loading) return;
             _loading = true;
@@ -380,14 +545,14 @@ namespace FFXU.Runtime.Setup
             try
             {
                 await Task.Yield(); // Render the named step before work starts.
+                Shot(writeLanguage == null ? "8-returning-loading" : "7-loading");
                 Ui.BuildDeferred(language);
                 var setupWork = new SetupWorkProgress();
                 var load = Task.Run(() => {
                     var openError = FfxGame.OpenClassicForSetup(game, _cache);
                     if (openError.Length > 0) throw new IOException(openError);
                     if (full) FfxGame.ImportClassicForSetup(game, _cache, setupWork.Report);
-                    var error = GameSettings.SetGameLanguage(_documents, language);
-                    if (error != null) throw new IOException(error);
+                    if (writeLanguage != null && GameSettings.SetGameLanguage(_documents, writeLanguage) is { } error) throw new IOException(error);
                     if (saves != null) SetupSaves.Copy(saves, _documents);
                     new SetupChoice { gameDirectory = game, language = language, cacheFormat = format }.Save(_data);
                 });
@@ -494,6 +659,54 @@ namespace FFXU.Runtime.Setup
                 var (requested, finished, _) = FfxGame.ClassicProgress();
                 _map.text = requested > finished ? $"Preparing the next area… {finished:N0}/{requested:N0} files" : "Preparing the next area…";
             }
+        }
+
+        private System.Collections.IEnumerator Shots(string game)
+        {
+            // Each step waits for the worker results and a few frames, then saves the screen.
+            yield return Settle();
+            Shot("1-found");
+            Picker("Choose the folder that contains FFX.exe.", game);
+            yield return Settle();
+            Shot("2-find-your-game");
+            if (GameSettings.Arg("shot-browse") is { Length: > 0 } browse)
+            {
+                Picker("Choose the folder that contains FFX.exe.", browse);
+                yield return Settle();
+                Shot("3-browser-long-path");
+                var parent = Path.GetDirectoryName(browse);
+                if (parent != null)
+                {
+                    Picker("Choose the folder that contains FFX.exe.", parent);
+                    yield return Settle();
+                    Shot("4-browser-not-a-game");
+                }
+                game = browse;
+            }
+            Validate(game);
+            for (int i = 0; i < 600 && _title.text != "Prepare the game."; i++) yield return null;
+            yield return Settle();
+            Shot("5-prepare");
+            if (_body.Q<RadioButton>() is { } option) option.Focus();
+            yield return Settle();
+            Shot("6-prepare-focus");
+            FinishTest(_title.text == "Prepare the game." && _shotDir != null);
+        }
+
+        private System.Collections.IEnumerator Settle()
+        {
+            double until = Time.realtimeSinceStartupAsDouble + 1.2;
+            while (Time.realtimeSinceStartupAsDouble < until || _title.text.EndsWith("…", StringComparison.Ordinal)) yield return null;
+            yield return new WaitForEndOfFrame();
+        }
+
+        private void Shot(string name)
+        {
+            if (_shotDir == null) return;
+            Directory.CreateDirectory(_shotDir);
+            var file = Path.Combine(_shotDir, $"{name}-{UnityEngine.Screen.width}x{UnityEngine.Screen.height}.png");
+            ScreenCapture.CaptureScreenshot(file);
+            Debug.Log("FFXU setup: picture " + file);
         }
 
         private void FinishTest(bool pass)
