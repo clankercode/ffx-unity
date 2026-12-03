@@ -96,9 +96,11 @@ Unity player process (Mono, x64)
 - **Spaces.** The game's render space (field x, y negated: right-handed, y up, camera along −z)
   is gd-ffx's (Godot's) space. Unity is left-handed: we mirror X. A point `(x, y, z)` in game
   render space is `(−x, y, z)` in Unity; a transform `M` becomes `S·M·S` with `S = diag(−1,1,1)`;
-  the camera's basis columns become `[S·right, S·up, −S·back]`. Triangle winding flips with the
-  mirror (the importer reverses it). One helper (`FFXU.Gd.Space`) does all of this; nothing else
-  converts by hand.
+  the camera's rotation is `LookRotation(S·(−back), S·up)`. The classic import stays glTF
+  (right-handed, y up, as gd-ffx writes it); Unity's glTF loader (glTFast) applies exactly this
+  X mirror and fixes the winding when it loads. Everything that does not come through glTF
+  (snapshots: camera, actors, bones, objects; effect geometry; cloth; walk meshes) goes through
+  one helper, `FFXU.Gd.Space`; nothing else converts by hand.
 
 ## 4. Components
 
@@ -137,7 +139,7 @@ counterpart, so every lane ports the same way.
 | Folder | Holds | Default (Windows / Linux) |
 |---|---|---|
 | program | the player, `ffx_unity_core`, `ffxu`, notices | wherever unzipped |
-| data | settings, the classic cache, logs, plugins, mods, the game's documents (saves) | `%LOCALAPPDATA%\FFXUnity` / `$XDG_DATA_HOME/ffx-unity` |
+| data | settings, the classic cache, logs, plugins, mods, the game's documents (saves) | `--data-dir`, `FFXU_DATA_DIR`, else Unity's `Application.persistentDataPath` (`%USERPROFILE%\AppData\LocalLow\ffx-unity\FFX Unity`, `~/.config/unity3d/ffx-unity/FFX Unity`) |
 | game | the player's Steam install, read-only | detected (section 5) |
 
 Saves: FFXU's own documents folder (open question 11; default: sandboxed, with an "import my
@@ -255,8 +257,9 @@ upscaler), never shipped.
 
 ### 8.1 Native screens
 
-Every game screen is drawn by Unity UI (uGUI with TextMesh Pro, or UI Toolkit for menus with
-lists): messages and choices, the field menu and every sub-screen, the battle HUD and command
+Every game screen is drawn with UI Toolkit (runtime panels; gd-ffx builds its screens in code
+as Control trees, which map onto `VisualElement` trees; custom drawing through
+`generateVisualContent`): messages and choices, the field menu and every sub-screen, the battle HUD and command
 menus, save and load, the PC menus, the Flash screens' replacements (opening, title, autosave
 prompt), pause and options. The game's state stays authoritative: the screens draw the game's
 values and cursor and send the game's inputs (gd-ffx G4). Text is decoded from the player's
