@@ -345,6 +345,15 @@ prompt), pause and options. The game's state stays authoritative: the screens dr
 values and cursor and send the game's inputs (gd-ffx G4). Text is decoded from the player's
 archive (its languages and fonts); the UI's own fonts are original or open-licensed.
 
+**The PC menu (Esc) is FFXU's own, not the game's** (the owner, 2026-12-03: the game's Iggy menu lags; recreate
+it completely, with nothing of Iggy, and redesign it freely). Escape never reaches the game, so its
+`g_FFEscMenu`/`escmenu.swf` never opens. FFXU's menu opens on the frame of the press, and the game holds at its
+frame boundary while the menu is open. The settings are FFXU's, for this engine: display, graphics and
+upscaling, audio, game, controls and interface. They're kept in one file and applied live where the engine
+allows. Only what is truly the game's goes through the game: Change parameters (its `MsDebugFull*` functions,
+as a frame-boundary request) and the boosters. Budget: no first-open spike, zero managed allocation per frame
+while open, under 0.3 ms of UI main-thread time. Lane B7 (`docs/lanes/briefs/B7-pc-menu.md`).
+
 ### 8.2 Look
 
 A consistent modern style (one theme: panels, type scale, colours, motion), 16:9 and wider,
