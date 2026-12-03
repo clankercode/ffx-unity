@@ -1,0 +1,39 @@
+# FFXU.Interop
+
+`FfxGame` is the managed face of the ABI. Refer to `native/include/ffx_unity.h`
+and its area headers for argument and wire-format definitions. `GameHost`
+owns the instance; other Unity code calls `GameHost.Instance?.Game` from the
+main thread. The constructor checks ABI v1 and reads the library version. The
+platform can boot only once per process. A successful `Stop` consumes the
+handle; on timeout, retry on the same instance.
+
+Only `AudioPull` may be called on the audio thread. `GameAudio` detaches the
+source before the host disposes the game, and the wrapper excludes an in-flight
+pull from native stop without blocking a callback. Unity's DSP is configured
+for 48 kHz stereo; the game mix is not resampled.
+
+`NativeMethods` imports `ffx_unity_core` with C calling conventions and
+explicit UTF-8 inputs. Unity loads `libffx_unity_core.so` on Linux and
+`ffx_unity_core.dll` on Windows. Text output is copied from a rented buffer;
+positive sizes exclude the NUL, so a size at least as large as the capacity
+triggers a pooled retry. Negative returns produce managed errors. Held binary
+results are copied before the next ABI call and no pointer crosses the public
+boundary. Pass reusable arrays to `SnapshotsHeld`, `EffectDrawsInto`, and
+`ClothInto`; consume only the returned lengths. Convenience methods for
+infrequent asset fetches return exact-sized copies.
+
+Unity 6000.3's .NET Standard 2.1 Mono player does not ship `System.Text.Json`
+(the editor tools' copies are not player references). Fixed-schema ABI JSON
+uses `JsonUtility` with serializable DTOs, wrapping top-level arrays in an
+object. The catalogue/map/Flash draw methods keep their wire JSON for their
+views: these include arbitrary language/path keys or variant-typed data that
+`JsonUtility` cannot represent directly. Flash render output is a painter
+command stream, not an image. Snapshot contents are the binary `FFXU.Api`
+wire format; only timing metadata is JSON.
+
+`GameStateView.Current` and `Previous` are recycled, as is the `Actors()`
+list; do not keep them indefinitely or use reference identity for long-lived
+caches. Check `Decoded` for changes, and respect `Cut` when interpolating.
+`Camera()`, `FieldTransform()`, and `FieldPoint()` already return Unity
+space; for raw render-space geometry use `FFXU.Gd.Space`. glTFast imports
+already mirrored and must not be converted again.

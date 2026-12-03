@@ -1,0 +1,284 @@
+// Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/FfxGame.cs.
+// Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: C ABI, managed buffer ownership and typed payloads.
+#nullable enable
+using System;
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using UnityEngine;
+using static FFXU.Interop.NativeMethods;
+
+namespace FFXU.Interop
+{
+    /// <summary>Main-thread face of the native game. Only AudioPull may run on the audio thread.</summary>
+    public sealed partial class FfxGame : IDisposable
+    {
+        public const uint ExpectedAbi = 1;
+        private IntPtr _game;
+        private readonly object _audioGate = new();
+        private string _startError = "";
+        private bool _disposed;
+        private readonly SnapshotTiming _timing = new();
+        private readonly TextResult _snapshotResult;
+        private NativeMethods.Buffer _prev, _curr;
+
+        public FfxGame()
+        {
+            uint abi;
+            try { abi = ffxu_abi_version(); }
+            catch (DllNotFoundException e)
+            {
+                throw new InvalidOperationException("Could not load ffx_unity_core. Install the matching x64 Unity native plugin and its dependencies.", e);
+            }
+            catch (EntryPointNotFoundException e)
+            {
+                throw new InvalidOperationException("The loaded ffx_unity_core does not export its ABI version.", e);
+            }
+            if (abi != ExpectedAbi)
+                throw new InvalidOperationException($"ffx_unity_core ABI mismatch: expected {ExpectedAbi}, library reports {abi}.");
+            Version = Parse<LibraryVersion>(ReadText(ffxu_version));
+            _snapshotResult = ReadSnapshots;
+        }
+
+        public LibraryVersion Version { get; }
+
+        /// <summary>Launches the process's only game, with a private documents directory.</summary>
+        public bool Start(string gameDir, string documentsDir)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(FfxGame));
+            if (_game != IntPtr.Zero) return false;
+            var error = ArrayPool<byte>.Shared.Rent(4096);
+            try
+            {
+                error[0] = 0;
+                lock (_audioGate)
+                    _game = ffxu_start(gameDir, documentsDir, error, (uint)error.Length);
+                _startError = _game == IntPtr.Zero ? ErrorText(error, "native start failed") : "";
+                return _game != IntPtr.Zero;
+            }
+            finally { ArrayPool<byte>.Shared.Return(error); }
+        }
+
+        /// <summary>Stops the game; false means the still-owned handle must be stopped again.</summary>
+        public bool Stop(double timeout = 6.0)
+        {
+            lock (_audioGate)
+            {
+                if (_game == IntPtr.Zero) return true;
+                if (ffxu_stop(_game, timeout) == 0) return false;
+                _game = IntPtr.Zero;
+                return true;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            if (!Stop()) throw new TimeoutException("ffx_unity_core did not stop; retry Stop on the same game.");
+            _disposed = true;
+        }
+
+        public bool IsRunning => _game != IntPtr.Zero && ffxu_is_running(_game) != 0;
+        public string LastError => _game == IntPtr.Zero ? _startError : ReadText((b, n) => ffxu_last_error(_game, b, n));
+        public GameState State => Parse<GameState>(ReadText((b, n) => ffxu_state(_game, b, n)));
+        public long SnapshotUpdate => _game == IntPtr.Zero ? -1 : ffxu_snapshot_update(_game);
+
+        private int ReadSnapshots(byte[] b, uint n) => ffxu_snapshots_held(_game, out _prev, out _curr, b, n);
+
+        /// <summary>Copies the newest pair; omit copying its previous packet when already decoded.</summary>
+        public SnapshotPair SnapshotsHeld(ref byte[] previous, ref byte[] current, long alreadyDecoded = -1)
+        {
+            JsonUtility.FromJsonOverwrite(ReadText(_snapshotResult), _timing);
+            int currentLength = CopyInto(_curr, ref current);
+            int previousLength = _timing.previous_update == alreadyDecoded ? 0 : CopyInto(_prev, ref previous);
+            return new SnapshotPair(_timing, previousLength, currentLength);
+        }
+
+        public SnapshotPair Snapshots(ref byte[] previous, ref byte[] current) => SnapshotsHeld(ref previous, ref current);
+        public byte[] EffectDraws(uint update) => Bytes(ffxu_effect_draws(_game, update, out var b), b);
+        public int EffectDrawsInto(uint update, ref byte[] buffer) => CopyInto(ffxu_effect_draws_held(_game, update, out var b), b, ref buffer);
+        public int ClothInto(uint update, ref byte[] buffer) => CopyInto(ffxu_cloth_held(_game, update, out var b), b, ref buffer);
+        public int[] EffectDrawOwners(uint update) => Words(Bytes(ffxu_effect_draw_owners(_game, update, out var b), b));
+
+        public bool RequestBattle(int field, int group, int formation) => ffxu_request_battle(_game, field, group, formation) != 0;
+        public bool SetBattleParty(byte[] party) => ffxu_set_battle_party(_game, party, (uint)party.Length) != 0;
+        public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
+        public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
+        public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
+        public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
+        public double Speed => ffxu_speed(_game);
+        public void ScanInput(int scan, bool down) => ffxu_scan_input(_game, scan, Bit(down));
+        public bool KeyInput(int scan, bool down)
+        {
+            if (_game == IntPtr.Zero || scan <= 0 || scan > 255) return false;
+            ScanInput(scan, down);
+            return true;
+        }
+        public void MouseInput(in MouseEvent e) => ffxu_mouse_input(_game, e);
+        public void MouseExited() => ffxu_mouse_exited(_game);
+        public void SetWindow(Vector2Int size, Vector2Int screen, Vector2Int origin) =>
+            ffxu_set_window(_game, new Vec2i(size.x, size.y), new Vec2i(screen.x, screen.y), new Vec2i(origin.x, origin.y));
+        public void SetFocus(bool focused) => ffxu_set_focus(_game, Bit(focused));
+        public void SetPollPads(bool on) => ffxu_set_poll_pads(_game, Bit(on));
+        public void PadState(int index, in PadState state) => ffxu_pad_state(_game, index, state);
+        public void PadRemoved(int index) => ffxu_pad_removed(_game, index);
+
+        /// <summary>Pulls interleaved 48 kHz stereo; returns frames copied, zero-filling the tail.</summary>
+        public int AudioPull(float[] stereo, int frames)
+        {
+            if (frames < 0 || frames > stereo.Length / 2) throw new ArgumentOutOfRangeException(nameof(frames));
+            if (Monitor.TryEnter(_audioGate))
+            {
+                try { if (_game != IntPtr.Zero) return ffxu_audio_pull(_game, stereo, frames); }
+                finally { Monitor.Exit(_audioGate); }
+            }
+            Array.Clear(stereo, 0, frames * 2);
+            return 0;
+        }
+
+        private delegate int TextResult(byte[] buffer, uint capacity);
+        private delegate int BinaryTextResult(out NativeMethods.Buffer bytes, byte[] buffer, uint capacity);
+        private static int Bit(bool value) => value ? 1 : 0;
+
+        private static string ErrorText(byte[] b, string fallback)
+        {
+            int length = Array.IndexOf(b, (byte)0);
+            return length > 0 ? Encoding.UTF8.GetString(b, 0, length) : fallback;
+        }
+
+        private static string ReadText(TextResult call)
+        {
+            var pool = ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(1024);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = call(buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
+                    if (length < buffer.Length) return Encoding.UTF8.GetString(buffer, 0, length);
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
+
+        private static (T Metadata, byte[] Bytes) ReadBinaryText<T>(BinaryTextResult call)
+        {
+            NativeMethods.Buffer buffer = default;
+            var text = ReadText((b, n) => call(out buffer, b, n));
+            var bytes = Bytes(1, buffer);
+            return (Parse<T>(text), bytes);
+        }
+
+        private static int CopyInto(int status, NativeMethods.Buffer held, ref byte[] buffer)
+        {
+            if (status < 0) throw new InvalidOperationException("native buffer call failed");
+            return status == 0 ? 0 : CopyInto(held, ref buffer);
+        }
+
+        private static int CopyInto(NativeMethods.Buffer held, ref byte[] buffer)
+        {
+            int length = checked((int)held.Length);
+            if (length == 0) return 0;
+            if (held.Ptr == IntPtr.Zero) throw new FormatException("native buffer has length but no address");
+            if (buffer.Length < length) buffer = new byte[Math.Max(length, buffer.Length * 2)];
+            Marshal.Copy(held.Ptr, buffer, 0, length);
+            return length;
+        }
+
+        private static byte[] Bytes(int status, NativeMethods.Buffer held)
+        {
+            var bytes = Array.Empty<byte>();
+            CopyInto(status, held, ref bytes);
+            return bytes;
+        }
+
+        private static int[] Words(byte[] bytes)
+        {
+            if (bytes.Length % 4 != 0) throw new FormatException("unaligned native word stream");
+            if (bytes.Length == 0) return Array.Empty<int>();
+            var words = new int[bytes.Length / 4];
+            for (int i = 0; i < words.Length; i++) words[i] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i * 4));
+            return words;
+        }
+
+        private static T Parse<T>(string json) => JsonUtility.FromJson<T>(json);
+        private static T[] ParseArray<T>(string json) => string.IsNullOrEmpty(json)
+            ? Array.Empty<T>() : Parse<ArrayPayload<T>>("{\"items\":" + json + "}").items ?? Array.Empty<T>();
+        [Serializable] private sealed class ArrayPayload<T> { public T[]? items = null; }
+    }
+
+    [Serializable]
+    public sealed class LibraryVersion
+    {
+        public string ffx_rust_commit = "", library_version = "";
+        public uint state_api_version;
+    }
+
+#pragma warning disable CS0649 // Serialized fields populated by JsonUtility.
+    [Serializable]
+    internal sealed class SnapshotTiming
+    {
+        public long update, previous_update, timestamp_usec;
+        public double age, interval;
+    }
+
+    public readonly struct SnapshotPair
+    {
+        public readonly long Update, PreviousUpdate, TimestampUsec;
+        public readonly double Age, Interval;
+        public readonly int PreviousLength, CurrentLength;
+        internal SnapshotPair(SnapshotTiming t, int previousLength, int currentLength)
+        {
+            Update = t.update; PreviousUpdate = t.previous_update; TimestampUsec = t.timestamp_usec;
+            Age = t.age; Interval = t.interval; PreviousLength = previousLength; CurrentLength = currentLength;
+        }
+    }
+
+    [Serializable]
+    public sealed class GameState
+    {
+        [SerializeField] private bool running, booted, focused, audio_running;
+        [SerializeField] private string outcome = "", stopped = "", error = "";
+        [SerializeField] private double seconds, game_time, audio_queued_ms, audio_mean_queued_ms, audio_output_latency_ms, audio_latency_ms;
+        [SerializeField] private long updates, flips, event_frame, audio_queued, audio_mean_queued, audio_underruns, audio_pulled, audio_dropped;
+        [SerializeField] private int map, previous_map, entrance, story;
+        [SerializeField] private int[] keys = Array.Empty<int>();
+        [SerializeField] private string[] message_boxes = Array.Empty<string>();
+        public bool Running => running;
+        public bool Booted => booted;
+        public string Outcome => outcome;
+        public string Error => error;
+        public string Stopped => stopped;
+        public double Seconds => seconds;
+        public long Updates => updates;
+        public long Flips => flips;
+        public double GameTime => game_time;
+        public int Map => map;
+        public int PreviousMap => previous_map;
+        public int Entrance => entrance;
+        public int Story => story;
+        public long EventFrame => event_frame;
+        public bool Focused => focused;
+        public int[] Keys => keys;
+        public string[] MessageBoxes => message_boxes;
+        public bool AudioRunning => audio_running;
+        public long AudioQueued => audio_queued;
+        public long AudioMeanQueued => audio_mean_queued;
+        public long AudioUnderruns => audio_underruns;
+        public double AudioQueuedMs => audio_queued_ms;
+        public double AudioMeanQueuedMs => audio_mean_queued_ms;
+        public double AudioOutputLatencyMs => audio_output_latency_ms;
+        public double AudioLatencyMs => audio_latency_ms;
+        public long AudioPulled => audio_pulled;
+        public long AudioDropped => audio_dropped;
+    }
+#pragma warning restore CS0649
+}

@@ -1,0 +1,135 @@
+using System;
+using FFXU.Interop;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+
+namespace FFXU.Runtime
+{
+    internal sealed class GameInput
+    {
+        private readonly bool[] _sentKeys = new bool[256];
+        private readonly double[] _taps = new double[256];
+        private readonly bool[] _mouseButtons = new bool[5];
+        private readonly Gamepad[] _pads = new Gamepad[4];
+        private readonly PadState[] _sentPads = new PadState[4];
+        private bool _mouseInside;
+        private Vector2Int _mousePosition;
+
+        public void Tap(int scan, double until)
+        {
+            if ((uint)scan > 255 || scan == 0) return;
+            _taps[scan] = Math.Max(until, _taps[scan]);
+        }
+
+        public void Poll(FfxGame game, bool focused, bool captured)
+        {
+            var keyboard = focused && !captured ? Keyboard.current : null;
+            bool canSend = focused && !captured;
+            double now = Time.realtimeSinceStartupAsDouble;
+            // Track the union of real and synthetic downs, and release on device removal.
+            Span<bool> down = stackalloc bool[256];
+            down.Clear();
+            if (keyboard != null)
+                foreach (var key in keyboard.allKeys)
+                    if (key.isPressed && key.keyCode != Key.F10 && ScanCode.Of(key.keyCode) is int scan) down[scan] = true;
+            for (int i = 1; i < down.Length; i++)
+            {
+                bool next = canSend && (down[i] || _taps[i] > now);
+                if (next != _sentKeys[i]) game.ScanInput(i, _sentKeys[i] = next);
+            }
+            MousePoll(game, canSend ? Mouse.current : null);
+            PadPoll(game, canSend);
+        }
+
+        public void ReleaseHeld(FfxGame game)
+        {
+            Array.Clear(_taps, 0, _taps.Length);
+            Poll(game, false, false);
+        }
+
+        private void MousePoll(FfxGame game, Mouse mouse)
+        {
+            var p = mouse != null ? mouse.position.ReadValue() : new Vector2(-1, -1);
+            bool inside = p.x >= 0 && p.y >= 0 && p.x < Screen.width && p.y < Screen.height;
+            if (inside)
+            {
+                var pos = new Vector2Int((int)p.x, Screen.height - 1 - (int)p.y);
+                var delta = mouse.delta.ReadValue();
+                if (!_mouseInside || pos != _mousePosition || delta.sqrMagnitude > 0)
+                    game.MouseInput(new MouseEvent { Kind = MouseEvent.Motion, X = pos.x, Y = pos.y,
+                        Dx = Mathf.RoundToInt(delta.x), Dy = -Mathf.RoundToInt(delta.y) });
+                _mousePosition = pos;
+                // Input System's default is normalized notches; raw Windows input is already in DI units.
+                bool rawWindows = Application.platform is RuntimePlatform.WindowsPlayer or RuntimePlatform.WindowsEditor
+                    && InputSystem.settings.scrollDeltaBehavior == InputSettings.ScrollDeltaBehavior.KeepPlatformSpecificInputRange;
+                int wheel = Mathf.RoundToInt(mouse.scroll.ReadValue().y * (rawWindows ? 1f : 120f));
+                if (wheel != 0) game.MouseInput(new MouseEvent { Kind = MouseEvent.Wheel, Dy = wheel });
+            }
+            else if (_mouseInside) game.MouseExited();
+            _mouseInside = inside;
+            Button(game, 0, inside ? mouse.leftButton : null);
+            Button(game, 1, inside ? mouse.rightButton : null);
+            Button(game, 2, inside ? mouse.middleButton : null);
+            Button(game, 3, inside ? mouse.backButton : null);
+            Button(game, 4, inside ? mouse.forwardButton : null);
+        }
+
+        private void Button(FfxGame game, int index, ButtonControl button)
+        {
+            bool down = button != null && button.isPressed;
+            if (_mouseButtons[index] == down) return;
+            _mouseButtons[index] = down;
+            game.MouseInput(new MouseEvent { Kind = MouseEvent.Button, ButtonId = index + 1, Pressed = down ? 1 : 0 });
+        }
+
+        private void PadPoll(FfxGame game, bool active)
+        {
+            for (int i = 0; i < _pads.Length; i++)
+                if (_pads[i] != null && !_pads[i].added)
+                {
+                    game.PadRemoved(i);
+                    _pads[i] = null;
+                    _sentPads[i] = default;
+                }
+            foreach (var pad in Gamepad.all)
+            {
+                if (Array.IndexOf(_pads, pad) >= 0) continue;
+                int i = Array.IndexOf(_pads, null);
+                if (i < 0) break;
+                _pads[i] = pad;
+                _sentPads[i] = new PadState { PacketNumber = 1 };
+                game.PadState(i, _sentPads[i]);
+            }
+            for (int i = 0; i < _pads.Length; i++)
+            {
+                if (_pads[i] == null) continue;
+                var next = active ? ReadPad(_pads[i]) : default;
+                var old = _sentPads[i];
+                if (next.Buttons == old.Buttons && next.LeftTrigger == old.LeftTrigger && next.RightTrigger == old.RightTrigger
+                    && next.ThumbLX == old.ThumbLX && next.ThumbLY == old.ThumbLY && next.ThumbRX == old.ThumbRX && next.ThumbRY == old.ThumbRY) continue;
+                next.PacketNumber = unchecked(old.PacketNumber + 1);
+                game.PadState(i, next);
+                _sentPads[i] = next;
+            }
+        }
+
+        private static PadState ReadPad(Gamepad p)
+        {
+            static int Mask(ButtonControl b, int bit) => b.isPressed ? bit : 0;
+            static byte Trigger(ButtonControl b) => (byte)Mathf.RoundToInt(Mathf.Clamp01(b.ReadValue()) * 255);
+            static short Axis(float x) => (short)Mathf.RoundToInt(Mathf.Clamp(x, -1, 1) * (x < 0 ? 32768 : 32767));
+            var l = p.leftStick.ReadUnprocessedValue();
+            var r = p.rightStick.ReadUnprocessedValue();
+            return new PadState
+            {
+                Buttons = (ushort)(Mask(p.dpad.up, 1) | Mask(p.dpad.down, 2) | Mask(p.dpad.left, 4) | Mask(p.dpad.right, 8)
+                    | Mask(p.startButton, 0x10) | Mask(p.selectButton, 0x20) | Mask(p.leftStickButton, 0x40) | Mask(p.rightStickButton, 0x80)
+                    | Mask(p.leftShoulder, 0x100) | Mask(p.rightShoulder, 0x200)
+                    | Mask(p.buttonSouth, 0x1000) | Mask(p.buttonEast, 0x2000) | Mask(p.buttonWest, 0x4000) | Mask(p.buttonNorth, 0x8000)),
+                LeftTrigger = Trigger(p.leftTrigger), RightTrigger = Trigger(p.rightTrigger),
+                ThumbLX = Axis(l.x), ThumbLY = Axis(l.y), ThumbRX = Axis(r.x), ThumbRY = Axis(r.y)
+            };
+        }
+    }
+}

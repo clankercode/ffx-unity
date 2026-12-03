@@ -1,0 +1,179 @@
+// Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/FfxGame.cs.
+// Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: C ABI payloads and owned results.
+#nullable enable
+using System;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using FFXU.Api;
+using UnityEngine;
+using static FFXU.Interop.NativeMethods;
+
+namespace FFXU.Interop
+{
+    public sealed partial class FfxGame
+    {
+        public bool ClassicOpen(string gameDir, string cacheDir) => ffxu_classic_open(_game, gameDir, cacheDir) != 0;
+        public bool ClassicRequest(string kind, string name) => ffxu_classic_request(_game, kind, name) != 0;
+        public ClassicResult[] ClassicFinished() => ParseArray<ClassicResult>(ReadText((b, n) => ffxu_classic_finished(_game, b, n)));
+        public string DecodeText(byte[] text, string language) => ReadText((b, n) => ffxu_decode_text(_game, text, (uint)text.Length, language, b, n));
+        public string KernelName(int id, string language) => ReadText((b, n) => ffxu_kernel_name(_game, id, language, b, n));
+        public static long GearRecord(GearSpoil g) => g.Used ? g.NameId | (long)g.Character << 16 | (g.Kana ? 1L : 0L) << 24 : -1;
+        public string WeaponName(long record, string language) => ReadText((b, n) => ffxu_weapon_name(_game, record, language, b, n));
+        public string LocText(int index, string language) => ReadText((b, n) => ffxu_loc_text(_game, index, language, b, n));
+        public string LocTextUtf8(int index, string language) => ReadText((b, n) => ffxu_loc_text_utf8(_game, index, language, b, n));
+        private static string Clean(string text) => Regex.Replace(text, @"\{[^}]*\}", "").Trim('\n', ' ');
+        public string FlashText(int index, string language) => Clean(LocTextUtf8(index, language).Replace("@el@", " ").Replace('\n', ' '));
+        public string FlashLines(int index, string language) => string.Join("\n", LocTextUtf8(index, language).Replace("\n", "@el@").Split("@el@").Select(Clean));
+        public string GridNodeName(int kind, string language) => ReadText((b, n) => ffxu_grid_node_name(_game, kind, language, b, n));
+        public string PlaceName(int index, string language) => ReadText((b, n) => ffxu_place_name(_game, index, language, b, n));
+        public byte[] ClassicTexture(string path, int face) => Bytes(ffxu_classic_texture(_game, path, face, out var b), b);
+        public byte[] RuntimeTexture(string name) => Bytes(ffxu_runtime_texture(_game, name, out var b), b);
+        public bool TextureRequest(long id, string kind, string name, int face) => ffxu_texture_request(_game, id, kind, name, face) != 0;
+        public TextureResult[] TexturesFinished()
+        {
+            var results = ParseArray<TextureResult>(ReadText((b, n) => ffxu_textures_finished(_game, b, n)));
+            foreach (var r in results)
+                if (r.found) r.Pixels = Bytes(ffxu_texture_finished_pixels(_game, r.rgba_slot, out var b), b);
+            return results;
+        }
+        public TextureResult TextureNow(string kind, string name, int face)
+        {
+            var (result, bytes) = ReadBinaryText<TextureResult>((out NativeMethods.Buffer p, byte[] b, uint n) =>
+                ffxu_texture_now(_game, kind, name, face, out p, b, n));
+            result.Pixels = bytes;
+            return result;
+        }
+        public (string Level, int[] Maps, string[] Levels)? MapExits(int map)
+        {
+            var r = Parse<MapExitResult>(ReadText((b, n) => ffxu_map_exits(_game, map, b, n)));
+            return r.ready ? (r.level, r.maps, r.levels) : null;
+        }
+        public (int Map, (int Map, int Rate, string Level)[] Groups)? EncounterMaps()
+        {
+            var r = Parse<EncounterResult>(ReadText((b, n) => ffxu_encounter_maps(_game, b, n)));
+            return r.ready ? (r.map, Array.ConvertAll(r.groups, g => (g.map, g.rate, g.level))) : null;
+        }
+        // The catalogue APIs intentionally keep gd-ffx's JSON output for their view-specific consumers.
+        public string ClassicMapCatalogue(params string[] languages) => WithUtf8List(languages, p => ReadText((b, n) => ffxu_classic_map_catalogue(_game, p, (uint)p.Length, b, n)));
+        public string ClassicCharacters(params string[] languages) => WithUtf8List(languages, p => ReadText((b, n) => ffxu_classic_characters(_game, p, (uint)p.Length, b, n)));
+        public string ClassicCharacterSkeleton(string name) => ReadText((b, n) => ffxu_classic_character_skeleton(_game, name, b, n));
+        public string ClassicTextureUses(string level) => ReadText((b, n) => ffxu_classic_texture_uses(_game, level, b, n));
+        public string ClassicMapGameData(string level) => ReadText((b, n) => ffxu_classic_map_game_data(_game, level, b, n));
+        public string[] ClassicEffectSwitches(string effect, string[] names) => WithUtf8List(names, p => ParseArray<string>(ReadText((b, n) => ffxu_classic_effect_switches(_game, effect, p, (uint)p.Length, b, n))));
+        public bool ClassicTextureIsCube(string path) => ffxu_classic_texture_is_cube(_game, path) != 0;
+        public string[] ClassicList(string needle) => ParseArray<string>(ReadText((b, n) => ffxu_classic_list(_game, needle, b, n)));
+        public (int Save, int Map, int Entrance, int Scenario)[] ClassicDevSaves()
+        {
+            var words = Words(Bytes(ffxu_classic_dev_saves(_game, out var b), b));
+            if (words.Length % 4 != 0) throw new FormatException("invalid developer save table");
+            var results = new (int, int, int, int)[words.Length / 4];
+            for (int i = 0; i < results.Length; i++) results[i] = (words[4 * i], words[4 * i + 1], words[4 * i + 2], words[4 * i + 3]);
+            return results;
+        }
+        public ClassicSoundResult[] ClassicSounds(string kind, string language) => ParseArray<ClassicSoundResult>(ReadText((b, n) => ffxu_classic_sounds(_game, kind, language, b, n)));
+        public (SoundInfo Metadata, byte[] Pcm) ClassicSound(string bank, int sample) =>
+            ReadBinaryText<SoundInfo>((out NativeMethods.Buffer p, byte[] b, uint n) => ffxu_classic_sound_pcm(_game, bank, sample, out p, b, n));
+        public int[] AudioEvents() => Words(Bytes(ffxu_audio_events(_game, out var b), b));
+        public void SetAudioReplaced(int kind, int[] ids) => ffxu_set_audio_replaced(_game, kind, ids, (uint)ids.Length);
+        public int[] AudioSeen(int kind) => Words(Bytes(ffxu_audio_seen(_game, kind, out var b), b));
+        public MovieEvent[] MovieEvents() => ParseArray<MovieEvent>(ReadText((b, n) => ffxu_movie_events(_game, b, n)));
+        public MoviePlayback MovieState() => Parse<MoviePlayback>(ReadText((b, n) => ffxu_movie_state(_game, b, n)));
+        public double AudioMixLevel() => ffxu_audio_mix_level(_game);
+        public AudioHoldState AudioHolds() => Parse<AudioHoldState>(ReadText((b, n) => ffxu_audio_holds(_game, b, n)));
+        public void SetMovieMuted(bool on) => ffxu_set_movie_muted(_game, Bit(on));
+        public bool EscButton(int page, int index) => ffxu_esc_button(_game, page, index) != 0;
+        public bool EscPopUpAnswer(bool yes) => ffxu_esc_popup_answer(_game, Bit(yes)) != 0;
+        public EscMenuState EscState() => Parse<EscMenuState>(ReadText((b, n) => ffxu_esc_state(_game, b, n)));
+        public void SetNativeOpening(bool on) => ffxu_set_native_opening(_game, Bit(on));
+        public (bool Waiting, bool FinishSent, bool Ended, bool TimedOut) OpeningState()
+        {
+            var r = Parse<OpeningStatus>(ReadText((b, n) => ffxu_opening_state(_game, b, n)));
+            return (r.waiting, r.finish_sent, r.ended, r.timed_out);
+        }
+        public void OpeningFinish() => ffxu_opening_finish(_game);
+        public (string Name, int Seq, long Draws)[] FlashMovies() => Array.ConvertAll(
+            ParseArray<FlashMovie>(ReadText((b, n) => ffxu_flash_movies(_game, b, n))), r => (r.name, r.seq, r.draws));
+        public int FlashCallsPending() => (int)ffxu_flash_calls_pending(_game);
+        public FlashCall[] FlashCalls() => Parse<FlashCallBatch>(ReadText((b, n) => ffxu_flash_calls(_game, b, n))).calls;
+        public (float Width, float Height, float Fps, int Frames)? FlashInfo(string movie)
+        {
+            var r = Parse<FlashMovieInfo>(ReadText((b, n) => ffxu_flash_info(_game, movie, b, n)));
+            return r.width > 0 ? (r.width, r.height, r.fps, r.frames) : null;
+        }
+        /// <summary>Painter-ordered JSON draw commands, not raster pixels (see the ABI header).</summary>
+        public string FlashRender(string movie, int id, int frame, Vector2 origin, int width, int height, float scale) =>
+            Encoding.UTF8.GetString(Bytes(ffxu_flash_render(_game, movie, id, frame, origin.x, origin.y, width, height, scale, out var b), b));
+        public FlashSymbol[] FlashSymbols(string movie) => ParseArray<FlashSymbol>(ReadText((b, n) => ffxu_flash_symbols(_game, movie, b, n)));
+        public Rect FlashBounds(string movie, int id, int frame) => ffxu_flash_bounds(_game, movie, id, frame, out var r) != 0
+            ? new Rect((float)r.X, (float)r.Y, (float)r.Width, (float)r.Height) : default;
+        public int FlashClass(string movie, string name) => (int)ffxu_flash_class(_game, movie, name);
+        public int FlashLabel(string movie, int id, string label) => (int)ffxu_flash_label(_game, movie, id, label);
+        public float[] FlashAlphas(string movie, int depth) => Array.ConvertAll(Words(Bytes(ffxu_flash_alphas(_game, movie, depth, out var b), b)), BitConverter.Int32BitsToSingle);
+        public (BitmapInfo Metadata, byte[] Pixels) FlashBitmap(string movie, int id) =>
+            ReadBinaryText<BitmapInfo>((out NativeMethods.Buffer p, byte[] b, uint n) => ffxu_flash_bitmap(_game, movie, id, out p, b, n));
+
+        private static T WithUtf8List<T>(string[] words, Func<IntPtr[], T> action)
+        {
+            var pointers = new IntPtr[words.Length];
+            try
+            {
+                for (int i = 0; i < words.Length; i++) pointers[i] = Marshal.StringToCoTaskMemUTF8(words[i]);
+                return action(pointers);
+            }
+            finally { foreach (var p in pointers) Marshal.FreeCoTaskMem(p); }
+        }
+    }
+
+#pragma warning disable CS0649 // Serialized fields populated by JsonUtility.
+    [Serializable] public sealed class ClassicResult { public string kind = "", name = "", path = "", error = ""; }
+    [Serializable] public sealed class TextureResult
+    {
+        public long id;
+        public bool found;
+        public int width, height, faces;
+        public uint rgba_slot;
+        public byte[] Pixels { get; internal set; } = Array.Empty<byte>();
+    }
+    [Serializable] internal sealed class MapExitResult { public bool ready; public string level = ""; public int[] maps = Array.Empty<int>(); public string[] levels = Array.Empty<string>(); }
+    [Serializable] internal sealed class EncounterResult { public bool ready; public int map; public EncounterGroup[] groups = Array.Empty<EncounterGroup>(); }
+    [Serializable] internal sealed class EncounterGroup { public int map, rate; public string level = ""; }
+    [Serializable] public sealed class ClassicSoundResult { public int id, sample; public string name = "", bank = ""; }
+    [Serializable] public sealed class SoundInfo { public bool found; public int rate, channels, loop_begin, loop_end; }
+    [Serializable] public sealed class MovieEvent { public bool opened, looping; public string name = "", path = ""; public uint player; }
+    [Serializable] public sealed class MoviePlayback { public bool playing, paused, ended; public long frame; public uint player; }
+    [Serializable] public sealed class AudioHoldState { public double master, music, voice, sfx; public bool music_held, voice_held; }
+    [Serializable] public sealed class EscMenuState
+    {
+        [SerializeField] private bool seen, open, parameters, popup, failed;
+        [SerializeField] private long done, row;
+        public bool Seen => seen;
+        public bool Open => open;
+        public bool Parameters => parameters;
+        public bool PopUp => popup;
+        public bool Failed => failed;
+        public long Done => done;
+        public long Row => row;
+    }
+    [Serializable] internal sealed class OpeningStatus { public bool waiting, finish_sent, ended, timed_out; }
+    [Serializable] internal sealed class FlashMovie { public string name = ""; public int seq; public long draws; }
+    [Serializable] internal sealed class FlashCallBatch { public FlashCall[] calls = Array.Empty<FlashCall>(); }
+    [Serializable] internal sealed class FlashMovieInfo { public float width, height, fps; public int frames; }
+    [Serializable] public sealed class FlashCall
+    {
+        [SerializeField] private string movie = "", function = "";
+        [SerializeField] private int seq;
+        [SerializeField] private string[] args = Array.Empty<string>();
+        public string Movie => movie;
+        public string Function => function;
+        public int Seq => seq;
+        public string[] Args => args;
+        public string Arg(int index) => index >= 0 && index < Args.Length ? Args[index] : "";
+    }
+    [Serializable] public sealed class FlashSymbol { public int id, frames; public string kind = "", @class = ""; public FlashLabelInfo[] labels = Array.Empty<FlashLabelInfo>(); }
+    [Serializable] public sealed class FlashLabelInfo { public string name = ""; public int frame; }
+    [Serializable] public sealed class BitmapInfo { public int width, height; }
+#pragma warning restore CS0649
+}
