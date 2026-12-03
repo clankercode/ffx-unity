@@ -290,3 +290,15 @@ marks, using B12's existing marker placement. Nothing changes now.
     draws on the game's own minimap. FFXU draws its own (B12), so it wouldn't need them.
 - **The browser's MapMark v1 is merged** (ffx-wasm, `merge-perf1` at `5cc847d`, opt-in), on the same wire and
   fairness rules. Its review notes are a reference for a future FFXU implementation (ffx-wasm's `mapmark-review`).
+
+## 2026-12-04: world indicators (merged)
+
+ffx-multiplayer merged its world indicators on its main branch (`dcfc436`, after five review rounds). The spec is its
+`docs/indicators-spec.md`, and kind 6 is in its `docs/design.md` near line 414.
+- **Kind 6, the AI fiend's chase target,** comes from the host: on chase start, on a target change, on a roster or
+  link change, about every 300 ms, and when a guest enters the host's room. A receiver holds the target for 500 ms
+  after each refresh. AI fiends never target the Hunt hunter. Kind 1 is unchanged.
+- **Display rules every client matches:** the hunter is never shown to prey; with no depth there are no ground marks
+  in real-time 3D rooms; a friend who leaves the room gets an exit lantern at their last in-room pose.
+- **For a future FFXU client:** the kind-6 refresh and hold, and the hunter exclusions. The look is FFXU's own.
+  Nothing changes now.
