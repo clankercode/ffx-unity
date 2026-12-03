@@ -40,7 +40,9 @@ namespace FFXU.Runtime.UI.Battle
             public bool Ready, Framed;
             public int Taken;
             public string Why;
-            public double Drawn, Used;
+            public double Drawn;
+            /// <summary>The bar's pass that last asked for this still.</summary>
+            public int Used;
             // where the portrait camera looks (a live avatar's turns and zooms are eased)
             public Vector3 Centre, Direction;
             public float Radius;
@@ -83,8 +85,16 @@ namespace FFXU.Runtime.UI.Battle
         private CommandBuffer? _commands;
         private int _nextStill, _nextMissing, _unit;
         private double _stillAt, _now;
-        /// <summary>A still is in use while a row asked for it this recently (seconds).</summary>
-        private const double InUse = 0.5;
+        /// <summary>
+        /// A still is in use while a row asked for it in the bar's newest pass or the one before (<see cref="Pass"/>).
+        /// Passes are counted, not timed: however long a frame takes, a still that every pass asks for never lapses.
+        /// </summary>
+        private const int InUsePasses = 2;
+        private int _pass;
+
+        /// <summary>The bar starts laying out its rows: the stills it asks for until the next pass are the ones in use.</summary>
+        internal void Pass() => _pass++;
+        private bool InUse(in Cell c) => c.Key >= 0 && _pass - c.Used < InUsePasses;
 
         internal RenderTexture? Texture { get; private set; }
         internal int Width => 8 * _unit;
@@ -174,7 +184,7 @@ namespace FFXU.Runtime.UI.Battle
             {
                 int n = 0;
                 for (int i = 0; i < Cells; i++)
-                    if (!_cells[i].Ready && (i < Lives ? _cells[i].Battler >= 0 : _cells[i].Key >= 0 && _now - _cells[i].Used < InUse)) n++;
+                    if (!_cells[i].Ready && (i < Lives ? _cells[i].Battler >= 0 : InUse(_cells[i]))) n++;
                 return n;
             }
         }
@@ -185,7 +195,7 @@ namespace FFXU.Runtime.UI.Battle
             {
                 int n = 0;
                 for (int i = Lives; i < Cells; i++)
-                    if (_cells[i].Key >= 0 && _now - _cells[i].Used < InUse && _cells[i].Taken < Retakes) n++;
+                    if (InUse(_cells[i]) && _cells[i].Taken < Retakes) n++;
                 return n;
             }
         }
@@ -221,7 +231,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < Cells; i++)
             {
                 var c = _cells[i];
-                if (i < Lives ? c.Battler < 0 : c.Key < 0 || _now - c.Used >= InUse) continue;
+                if (i < Lives ? c.Battler < 0 : !InUse(c)) continue;
                 line.Append(line.Length > 0 ? "; " : "").Append(i < Lives ? "live " : "still ").Append(i).Append(" battler ").Append(c.Battler)
                     .Append(c.Ready ? " ready" : " no picture").Append(c.Ready || c.Why == null ? "" : " (" + c.Why + ")");
                 if (c.Framed) line.Append(" at ").Append(c.Centre.ToString("F1")).Append(" radius ").Append(c.Radius.ToString("F1"));
@@ -332,7 +342,7 @@ namespace FFXU.Runtime.UI.Battle
                 ref var c = ref _cells[i];
                 if (c.Key == key)
                 {
-                    c.Used = _now;
+                    c.Used = _pass;
                     // drawn from one that is still standing
                     if (c.Battler != b.Index && !(v.Find(c.Battler) is { Shown: true, Dead: false })) c.Battler = b.Index;
                     return i;
@@ -343,7 +353,7 @@ namespace FFXU.Runtime.UI.Battle
             int cell = free >= 0 ? free : oldest;
             ref var taken = ref _cells[cell];
             if (taken.Ready) Version++;
-            taken.Key = key; taken.Battler = b.Index; taken.Ready = taken.Framed = false; taken.Used = _now; taken.Taken = 0;
+            taken.Key = key; taken.Battler = b.Index; taken.Ready = taken.Framed = false; taken.Used = _pass; taken.Taken = 0;
             return cell;
         }
 
@@ -384,7 +394,7 @@ namespace FFXU.Runtime.UI.Battle
             {
                 int i = Lives + (_nextMissing + k) % Stills;
                 ref var c = ref _cells[i];
-                if (c.Key < 0 || now - c.Used >= InUse) continue;
+                if (!InUse(c)) continue;
                 // the battle's opening moves everyone into place: a still's first pictures are retaken soon
                 if (!c.Ready || c.Taken < Retakes && now - c.Drawn >= RetakeEvery) { third = i; _nextMissing = i - Lives + 1; }
             }
@@ -395,7 +405,7 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     int i = Lives + (_nextStill + k) % Stills;
                     // not while it acts: an attack's pose is no portrait
-                    if (_cells[i].Key >= 0 && now - _cells[i].Used < InUse && _cells[i].Battler != v.ActingActor) { third = i; _nextStill = i - Lives + 1; }
+                    if (InUse(_cells[i]) && _cells[i].Battler != v.ActingActor) { third = i; _nextStill = i - Lives + 1; }
                 }
             }
             if (first < 0 && second < 0 && third < 0) return;
