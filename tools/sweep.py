@@ -80,6 +80,15 @@ def wait_for_memory():
 def player_command(player, args, deadline, width, height):
     # Run timeout on the player itself, not xvfb-run (which needs to reap Xvfb).
     # The scope deadline also catches processes that escape the command's group.
+    # On the test box (tools/test-box.sh (not published) sweep sets FFXU_SWEEP_REMOTE=1) each player gets its own scope with a memory and
+    # CPU limit; players never run on the agents' machine (tools/capped.sh refuses them).
+    if os.environ.get("FFXU_SWEEP_REMOTE") == "1":
+        return ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0",
+                "-p", "CPUQuota=400%", "-p", f"RuntimeMaxSec={deadline + 15}s", "nice", "-n", "15",
+                "env", "-u", "FFX_NO_VFX", "-u", "FFX_NO_CLOTH", "-u", "DISPLAY", "-u", "WAYLAND_DISPLAY",
+                "FFX_NO_STEAM=1", "LIBGL_ALWAYS_SOFTWARE=1", "LP_NUM_THREADS=2", "SDL_AUDIODRIVER=dummy",
+                "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24", "timeout", "--foreground", "-k", "10",
+                str(deadline), str(player), *args]
     return ["tools/capped.sh", f"--runtime-max={deadline + 15}", "nice", "-n", "10",
             "tools/headless-env.sh", "env", "-u", "FFX_NO_VFX", "-u", "FFX_NO_CLOTH",
             "FFX_NO_STEAM=1", "LIBGL_ALWAYS_SOFTWARE=1", "xvfb-run", "-a", "-s",
@@ -100,7 +109,7 @@ def run_save(save, ref, entry, player, output, deadline):
         return dict(row, error="missing reference picture or held update")
     width, height = entry["width"], entry["height"]
     data = Path(".scratch/b5/sweep-data").resolve()
-    data.mkdir(exist_ok=True)
+    data.mkdir(parents=True, exist_ok=True)
     cmd = player_command(player, [
         "-force-glcore", "-screen-fullscreen", "0",
         "-screen-width", str(width), "-screen-height", str(height), "--mute", "--look=classic", f"--devsave={save}",

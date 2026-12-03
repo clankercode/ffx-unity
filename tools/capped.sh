@@ -28,6 +28,12 @@ fi
 if ! systemctl --user is-active -q ffxu.slice 2>/dev/null; then
     systemctl --user start ffxu.slice
 fi
+# Players never run on this machine (the owner, 2026-12-04: they took 3-6 GB of RAM each). They run on the test box
+# through tools/test-box.sh (not published) (headless with --headless, or a visible GPU run). Builds, cargo and the editor still run here.
+if [[ ${FFXU_LOCAL_PLAYER:-} != 1 ]] && printf '%s\n' "$@" | grep -q -E '(^|/)FFXUnity\.x86_64$|^xvfb-run$|/sweep\.py$'; then
+    printf 'capped: players run on test-box, not here: use tools/test-box.sh (not published) run --headless (or a GPU run). See docs/lanes/RULES.md.\n' >&2
+    exit 3
+fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 properties=()
 if [[ ${1:-} == --runtime-max=* ]]; then
