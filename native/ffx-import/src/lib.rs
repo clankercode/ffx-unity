@@ -189,7 +189,7 @@ pub fn cache_directory(path: &Path, game: &Path) -> std::io::Result<PathBuf> {
     {
         return Err(denied());
     }
-    for kind in ["map", "map2d", "chr", "chr-motions"] {
+    for kind in ["map", "map2d", "chr", "chr-motions", "movies"] {
         if resolved.join(kind).is_symlink() || game.starts_with(resolved.join(kind)) {
             return Err(denied());
         }
@@ -665,6 +665,32 @@ impl Importer {
     /// When the model is missing or does not parse.
     pub fn model_glb(&self, path: &str) -> Result<Vec<u8>> {
         self.model_glb_with(path, &[])
+    }
+
+    /// Extract a stock video by basename into the classic cache (not the game folder).
+    ///
+    /// # Errors
+    /// The movie name is invalid, the archive cannot supply it, or the cache cannot be written.
+    pub fn import_movie(&self, name: &str, cache: &Path) -> Result<PathBuf> {
+        let name = name.to_ascii_lowercase();
+        let stem = name.strip_suffix(".webm").unwrap_or(&name);
+        if stem.is_empty()
+            || stem.len() > 64
+            || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(Error::Missing(name));
+        }
+        let name = format!("{stem}.webm");
+        let out = cache.join("movies").join(&name);
+        if out.is_file() && !out.is_symlink() {
+            return Ok(out);
+        }
+        let bytes = self.read(&format!("ffx_data/gamedata/ps3data/video/{name}"))?;
+        match write_glb(&out, &bytes) {
+            Ok(()) => Ok(out),
+            Err(_) if out.is_file() && !out.is_symlink() => Ok(out),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// As [`Importer::model_glb`], with `animations` (glTF animations of the

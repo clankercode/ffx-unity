@@ -46,7 +46,7 @@ namespace FFXU.Runtime.Effects
                 var resources = data.Get<UniversalResourceData>();
                 var target = resources.activeColorTexture;
                 TextureHandle copy = default;
-                if (draw.NeedsCopy) copy = Copy(graph, target, "FFX effect framebuffer copy");
+                if (draw.NeedsCopy[_kind]) copy = Copy(graph, target, "FFX effect framebuffer copy");
                 using var builder = graph.AddRasterRenderPass<Data>("FFX effect geometry", out var pass);
                 pass.Draw = draw; pass.Pass = _kind; pass.Copy = copy;
                 builder.SetRenderAttachment(target, 0, AccessFlags.ReadWrite);

@@ -15,6 +15,10 @@ int32_t ffxu_audio_seen(ffxu_game *g, int64_t kind, ffxu_buf *out);
 int32_t ffxu_movie_events(ffxu_game *g, char *buf, uint32_t cap);
 /* {playing,frame,paused,ended,player}; 29.97 fps. */
 int32_t ffxu_movie_state(ffxu_game *g, char *buf, uint32_t cap);
+/* Queue a skip for the active player; returns 1 if accepted, not yet completed. */
+int32_t ffxu_request_movie_skip(ffxu_game *g, uint32_t player);
+/* Import a stock WebM by basename into the initialized classic cache. Returns a UTF-8 path or empty. */
+int32_t ffxu_import_movie(const char *name, char *buf, uint32_t cap);
 double ffxu_audio_mix_level(ffxu_game *g);
 /* {master,music,voice,sfx,music_held,voice_held}; volume range 0–1. */
 int32_t ffxu_audio_holds(ffxu_game *g, char *buf, uint32_t cap);
