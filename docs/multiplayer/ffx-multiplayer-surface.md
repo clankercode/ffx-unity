@@ -168,6 +168,12 @@ client implements:
   to the colour ring for a key it doesn't know. The keys are in the mod's `Presence/Avatar.Pure.cs` (`AvatarModels`).
   FFXU could draw these with `StateView3D`'s character models, which it already loads.
 
+  **ffx-multiplayer's NetLab lite** (mod `main` at `51035eb`): a client-local network lab below the transport (delay,
+  jitter, loss and bandwidth per direction; one-shot faults: Cut, Outage with a reconnect embargo, Stall,
+  Half-open), set from F9 or `FFXMP_NETLAB=<preset>[,knob=value...]`. The wire is unchanged. A lab in FFXU would
+  parse the shared vector, relay `netlab-proxy` `docs/netlab-presets.json`, the same way, so a preset such as
+  `wan100` means the same in every client.
+
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
   map's title. That's the save record's `+0x0e`, or `+0xd4` when `+0xd6` is set. The mod debounces it over 3 s and
