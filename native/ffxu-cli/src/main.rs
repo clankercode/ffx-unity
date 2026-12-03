@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use ffx_import::Importer;
-use sha2::{Digest, Sha256};
+use ffx_import::setup::check_game;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const USAGE: &str = "ffxu doctor --game-dir DIR [--cache DIR]\nffxu import --game-dir DIR --cache DIR [--map LEVEL]... [--character NAME]... [--movie NAME]... [--all] [--include-motions] [--jobs N]\nffxu import --game-dir DIR --list";
-const BUILD: &str = "0537b2a1047f3266e73495cd4e35f63f0777f4231d417699f979954686da686d";
 const SUFFIX: &str = ".dae.phyre";
 const PREFIX: &str = "ffx_data/gamedata/ps3data/";
 
@@ -144,96 +142,43 @@ fn archive_path(game: &Path) -> PathBuf {
     game.join("data/FFX_Data.vbf")
 }
 
-const FULL_CACHE_BYTES: u64 = 10_415_295_693; // ceil(9.7 GiB)
-const ON_DEMAND_START_BYTES: u64 = 128 * 1024 * 1024;
-
-#[cfg(unix)]
-fn available_bytes(path: &Path) -> io::Result<u64> {
-    let space = rustix::fs::statvfs(path)?;
-    Ok(space.f_bavail.saturating_mul(space.f_frsize))
-}
-
-#[cfg(windows)]
-fn available_bytes(path: &Path) -> io::Result<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let mut bytes = 0;
-    // SAFETY: a terminated UTF-16 path and one writable u64; both optional outputs are null.
-    let ok = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            wide.as_ptr(),
-            &mut bytes,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(bytes)
-    }
-}
-
-fn cache_space(cache: &Path) -> io::Result<u64> {
-    let absolute = std::path::absolute(cache)?;
-    for ancestor in absolute.ancestors() {
-        match std::fs::metadata(ancestor) {
-            Ok(m) if m.is_dir() => return available_bytes(&ancestor.canonicalize()?),
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotADirectory,
-                    "cache path is not a directory",
-                ));
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "cache has no existing ancestor",
-    ))
-}
-
 fn doctor(game: &Path, cache: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
-    // Report all checks even if one fails.
-    let archive = ffx_vbf::Archive::open(archive_path(game));
-    match &archive {
-        Ok(a) => println!("archive: readable, {} entries", a.entries().len()),
+    let check = check_game(game, cache, |_| {});
+    match &check.archive {
+        Ok(entries) => println!("archive: readable, {entries} entries"),
         Err(e) => println!("archive: {e}"),
     }
-    let hash = (|| -> io::Result<_> {
-        let mut hash = Sha256::new();
-        io::copy(&mut std::fs::File::open(game.join("FFX.exe"))?, &mut hash)?;
-        Ok(format!("{:x}", hash.finalize()))
-    })();
-    match &hash {
-        Ok(h) if h == BUILD => println!("FFX.exe: supported Steam build (SHA-256 {h})"),
-        Ok(h) => println!("FFX.exe: unsupported build (SHA-256 {h})"),
+    match &check.executable {
+        Ok(exe) if exe.supported => {
+            println!("FFX.exe: supported Steam build (SHA-256 {})", exe.hash)
+        }
+        Ok(exe) => println!("FFX.exe: unsupported build (SHA-256 {})", exe.hash),
         Err(e) => println!("FFX.exe: {e}"),
     }
-    let space = cache.map(cache_space).transpose();
     println!(
         "cache estimate: 128 MiB to start on demand (grows with play), 9.7 GiB full with previews"
     );
-    match &space {
-        Ok(Some(bytes)) => {
+    match &check.cache {
+        Ok(Some(space)) => {
             println!(
                 "cache: {:.2} GiB available",
-                *bytes as f64 / (1u64 << 30) as f64
+                space.available as f64 / (1u64 << 30) as f64
             );
-            if *bytes < FULL_CACHE_BYTES {
+            if !space.enough(true) {
                 println!("cache: not enough free space for the full import with previews");
             }
         }
         Ok(None) => println!("cache: pass --cache DIR to check free space"),
         Err(e) => println!("cache: {e}"),
     }
-    archive?;
-    if hash? != BUILD {
+    check.archive?;
+    if !check.executable?.supported {
         return Err("FFX.exe does not match the pinned core's supported build".into());
     }
-    if space?.is_some_and(|bytes| bytes < ON_DEMAND_START_BYTES) {
+    if let Some(error) = check.startup_error {
+        return Err(error.into());
+    }
+    if check.cache?.is_some_and(|space| !space.enough(false)) {
         return Err("cache has less than the estimated space for starting on demand".into());
     }
     Ok(())
@@ -439,11 +384,12 @@ mod tests {
     fn cache_space_checks_the_existing_parent_without_creating_cache() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let nonexistent = root.join(format!("missing-cache-{}", std::process::id()));
+        use ffx_import::setup::cache_space;
         assert!(cache_space(&nonexistent).is_ok());
         assert!(!nonexistent.exists());
         assert_eq!(
-            cache_space(&root.join("Cargo.toml")).unwrap_err().kind(),
-            io::ErrorKind::NotADirectory
+            cache_space(&root.join("Cargo.toml")).err().unwrap().kind(),
+            std::io::ErrorKind::NotADirectory
         );
     }
 
