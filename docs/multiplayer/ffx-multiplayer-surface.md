@@ -79,6 +79,9 @@ ffx-multiplayer reports the network lab and protocol 2 (resume after a drop) spe
   The exact counted/uncounted table is §3.3. The server counts a frame even when it refuses it.
 - **Timers.** A 30 s grace window. A 5 s dead-link timer for native clients (WebSocket clients keep at least 10 s).
 - **MemberLeft** gains reason 5, `link_lost`: show it as "lost connection".
+- **An "away" link state (§3.13).** ReportLink gains a flags byte, and MemberLink gains state 3, `away`. The
+  browser sets it for hidden tabs. A desktop client never sends it but must decode it, e.g. to show a member as
+  away.
 - **Token.** Issued once in Welcome, never rotated, held in memory only, compared in constant time. The player id is
   guessable and is never the credential.
 - **Golden encodings** will be in the relay repo's `docs/proto2-vectors.json` once its lane P0 lands. A client's
