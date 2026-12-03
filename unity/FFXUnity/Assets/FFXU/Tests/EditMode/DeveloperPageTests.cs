@@ -90,10 +90,32 @@ namespace FFXU.Tests
             Assert.That(PcMenuBackdrop.Ease(0), Is.EqualTo(0f));
             Assert.That(PcMenuBackdrop.Ease(1), Is.EqualTo(1f));
             Assert.That(PcMenuBackdrop.Ease(.5f), Is.EqualTo(.5f));
+            // the glass is on only behind a menu that was really opened, and steps aside on a live page
+            Assert.That(PcMenuBackdrop.FadeTarget(MenuBackground.Glass, started: true, live: false), Is.EqualTo(1f));
+            Assert.That(PcMenuBackdrop.FadeTarget(MenuBackground.Glass, started: false, live: false), Is.EqualTo(0f), "the warm-up's dry run opens nothing");
+            Assert.That(PcMenuBackdrop.FadeTarget(MenuBackground.Glass, started: true, live: true), Is.EqualTo(0f));
+            Assert.That(PcMenuBackdrop.FadeTarget(MenuBackground.Blur, started: true, live: false), Is.EqualTo(0f));
+            Assert.That(PcMenuBackdrop.FadeTarget(MenuBackground.Dim, started: true, live: false), Is.EqualTo(0f));
             Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Glass, true), Is.EqualTo(MenuBackground.Glass));
             Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Glass, false), Is.EqualTo(MenuBackground.Blur), "a device without the glass keeps the still");
             Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Dim, false), Is.EqualTo(MenuBackground.Dim));
             Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Blur, true), Is.EqualTo(MenuBackground.Blur));
+        }
+
+        [Test]
+        public void ABackdropNeverStartedLeavesTheGlassOff()
+        {
+            // as the menu's warm-up does: the open menu's tick, with no Start
+            var backdrop = new PcMenuBackdrop(new UnityEngine.UIElements.VisualElement());
+            try
+            {
+                int passes = LookPasses.Count;
+                for (int i = 0; i < 3; i++) backdrop.Tick(true, false);
+                Assert.That(backdrop.GlassTarget, Is.EqualTo(0f));
+                Assert.That(backdrop.GlassFade, Is.EqualTo(0f));
+                Assert.That(LookPasses.Count, Is.EqualTo(passes), "no pass was added to the world camera");
+            }
+            finally { backdrop.Dispose(); }
         }
 
         [Test]
