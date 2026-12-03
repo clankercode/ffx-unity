@@ -91,10 +91,10 @@ namespace FFXU.Runtime.UI
                 foreach (var row in cfg.Rows)
                 {
                     var raw = text.Raw(row.Title);
-                    var name = raw.Length > 0 ? raw : text.Loc(row.TitleId, "PC settings");
+                    var name = raw.Length > 0 ? raw : text.TkLoc(row.TitleId, row.TitleId == 0x1cd ? "Music" : "");
                     var value = row.Value < row.Options.Count ? row.Options[(int)row.Value] : null;
                     var desc = value == null ? "" : text.Raw(value.Text);
-                    if (value != null && desc.Length == 0) desc = text.Loc(value.Id, "");
+                    if (value != null && desc.Length == 0) desc = text.TkLoc(value.Id, "");
                     _values.Add($"{name}    {desc}"); _enabled.Add(row.Enabled);
                 }
             }

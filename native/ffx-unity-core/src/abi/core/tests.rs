@@ -2,6 +2,7 @@ use super::*;
 use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::slice;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -42,6 +43,97 @@ fn wait_for(g: *mut Game, mut ready: impl FnMut() -> bool) {
     }
 }
 
+/// The game's own frame pacing, sampled at each boundary after the park
+/// has released it (observers run in order), so a hold shows up the way
+/// the next updates see it.
+#[derive(Clone, Copy, Debug)]
+struct PacingSample {
+    update: u32,
+    /// `Phyre_PTimerWin32_GetTime`'s seconds.
+    clock: f64,
+    /// Game time since `g_FrameLimiterLast`: how far behind the limiter is.
+    limiter_lag: f64,
+    /// This update's step (`app +0x24`, `PApplication::frame`): the `dt`
+    /// `updateFFX` hands `Sg_FrameSync`.
+    step: f32,
+    /// `Sg_FrameSync`'s v-blank count (`0x012fb7f0`): +2 a world tick.
+    vblanks: u32,
+}
+
+/// The save's play time in seconds (`g_SaveData +0xbc`): the vsync
+/// thread's `Atel_PlayTimeUpdate_0086ca20` counts it from app time.
+const PLAY_TIME: u32 = 0x0112_ca90 + 0xbc;
+
+struct Pacing {
+    samples: Arc<std::sync::Mutex<Vec<PacingSample>>>,
+    shared: Arc<ffx_host::exec::Shared>,
+}
+
+impl Pacing {
+    fn mem(shared: &ffx_host::exec::Shared) -> ffx_host::arena::ArenaMem {
+        ffx_host::arena::ArenaMem {
+            arena: Arc::clone(shared.arena()),
+        }
+    }
+
+    fn observe(shared: &Arc<ffx_host::exec::Shared>) -> Self {
+        use ffx_bridge::Mem as _;
+        let samples = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (into, weak) = (Arc::clone(&samples), Arc::downgrade(shared));
+        shared.observers.add(Arc::new(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            let mem = Self::mem(&s);
+            let app = s.clock.app.load(std::sync::atomic::Ordering::Acquire);
+            let clock = s.clock.now();
+            let since_start = clock - mem.read::<f64>(0x00c9_0278);
+            into.lock().unwrap().push(PacingSample {
+                update: s.clock.frame(),
+                clock,
+                limiter_lag: since_start - mem.read::<f64>(0x00cc_9d00),
+                step: mem.read(app + 0x24),
+                vblanks: mem.read(0x012f_b7f0),
+            });
+        }));
+        Self {
+            samples,
+            shared: Arc::clone(shared),
+        }
+    }
+
+    fn play_time(&self) -> u32 {
+        use ffx_bridge::Mem as _;
+        Self::mem(&self.shared).read(PLAY_TIME)
+    }
+
+    /// The updates right after each release (`released`) did not catch up
+    /// with the time held before them. A hold counted as game time gives
+    /// that update a step of the whole hold (at least the second the test
+    /// waits; `Sg_FrameSync` caps it at 0.3 s: 9 world ticks) and leaves
+    /// the limiter that far behind. Updates elsewhere are not checked: a
+    /// busy host's slow frames get the original's own catch-up.
+    fn check_no_catch_up(&self, released: &[u32]) {
+        let samples = self.samples.lock().unwrap().clone();
+        for &update in released {
+            let at = samples.iter().position(|s| s.update == update);
+            let (a, b) = at
+                .and_then(|i| Some((samples[i], *samples.get(i + 1)?)))
+                .unwrap_or_else(|| panic!("no samples of update {update}: {samples:?}"));
+            let ticks = b.vblanks.wrapping_sub(a.vblanks) / 2;
+            eprintln!(
+                "update {}: step {:.3} s, {ticks} tick(s), limiter lag {:.3} s, clock +{:.3} s",
+                a.update,
+                a.step,
+                a.limiter_lag,
+                b.clock - a.clock
+            );
+            assert_eq!(b.update, a.update + 1, "{a:?} {b:?}");
+            assert!(a.step < 0.5, "update {} stepped {} s", a.update, a.step);
+            assert!(ticks < 9, "update {} ran {ticks} world ticks", a.update);
+            assert!(a.limiter_lag < 0.5, "{a:?}");
+        }
+    }
+}
+
 // The host platform is process-lifetime, so these checks use one boot.
 #[test]
 fn headless_real_clock_and_besaid_devsave() {
@@ -64,7 +156,8 @@ fn headless_real_clock_and_besaid_devsave() {
         .unwrap()
         .parent()
         .unwrap();
-    let docs = root.join(".scratch/native").join(docs.file_name().unwrap());
+    let data = root.join(".scratch/native").join(docs.file_name().unwrap());
+    let docs = data.join("documents");
     let dir = CString::new(dir).unwrap();
     let path = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
@@ -101,11 +194,29 @@ fn headless_real_clock_and_besaid_devsave() {
         json["update"],
         u32::from_le_bytes(packet[8..12].try_into().unwrap())
     );
+    use crate::abi::saves::{ffxu_request_save_pack, ffxu_take_save_pack};
+    let mut packed = [0_u8; 0x6900];
+    let mut metadata = [0; 1024];
+    let mut take_pack = || unsafe {
+        ffxu_take_save_pack(
+            g,
+            packed.as_mut_ptr(),
+            packed.len() as u32,
+            metadata.as_mut_ptr(),
+            metadata.len() as u32,
+        )
+    };
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    wait_for(g, || match take_pack() {
+        0 => false,
+        -1 => true,
+        other => panic!("title unexpectedly packed a field save: {other}"),
+    });
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
     let mut reply = String::new();
     wait_for(g, || {
         reply = text(g, ffxu_request_results);
-        reply != "[]"
+        reply.contains("developer save 7") || reply.contains("err ")
     });
     eprintln!("DevSave(7): {reply}");
     assert!(!reply.contains("err "));
@@ -113,6 +224,53 @@ fn headless_real_clock_and_besaid_devsave() {
         let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
         s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
     });
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    wait_for(g, || match take_pack() {
+        0 => false,
+        1 => true,
+        other => panic!("Besaid did not pack a save: {other}"),
+    });
+    assert_eq!(u16::from_le_bytes([packed[0xfa], packed[0xfb]]), 0x46);
+    assert_eq!(
+        u16::from_le_bytes([packed[0xf8], packed[0xf9]]),
+        u16::from(packed[0x4c])
+    );
+    assert_eq!(&packed[0x1a..0x1c], &packed[0x64f4..0x64f6]);
+    let summary: serde_json::Value =
+        serde_json::from_slice(unsafe { CStr::from_ptr(metadata.as_ptr()) }.to_bytes()).unwrap();
+    assert_eq!(summary["map"], 0x46);
+    // Exercise the same reserve/handler path as a scripted save prompt, not
+    // a frontend-made request. The native window remains open for the script
+    // but the Flash save machine must never start.
+    use crate::abi::saves::{ffxu_close_save_screen, ffxu_save_screen, ffxu_set_owned_save_screen};
+    assert_eq!(unsafe { ffxu_set_owned_save_screen(g, 1) }, 1);
+    assert!(unsafe { &mut *g }.enqueue_boundary_job(|exec| {
+        exec.call_cdecl(0x0082_1750, &[0x4020_0000])
+            .map_err(|e| e.to_string())?;
+        Ok("stock save screen reserved".into())
+    }));
+    wait_for(g, || unsafe { ffxu_save_screen(g) } == 2);
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    let mut sphere_pack = [0; 0x6900];
+    let mut sphere_metadata = [0; 1024];
+    wait_for(g, || {
+        match unsafe {
+            ffxu_take_save_pack(
+                g,
+                sphere_pack.as_mut_ptr(),
+                sphere_pack.len() as u32,
+                sphere_metadata.as_mut_ptr(),
+                sphere_metadata.len() as u32,
+            )
+        } {
+            0 => false,
+            1 => true,
+            other => panic!("game-authorized save prompt did not pack: {other}"),
+        }
+    });
+    assert_eq!(&sphere_pack[0xfa..0xfc], &packed[0xfa..0xfc]);
+    assert_eq!(unsafe { ffxu_close_save_screen(g) }, 1);
+    wait_for(g, || unsafe { ffxu_save_screen(g) } == 0);
     // Lane R1: the effect hooks are in, and a walk on the beach gives footsteps.
     assert_eq!(crate::abi::fx_hooks(), 15);
     unsafe {
@@ -176,13 +334,20 @@ fn headless_real_clock_and_besaid_devsave() {
     assert!(b > a, "fast mode stalled snapshot publishing");
     assert_eq!(unsafe { ffxu_set_fast(g, 0) }, 1);
     assert!((24.0..=36.0).contains(&rate));
+    let shared = unsafe { g.as_ref().unwrap() }.shared().unwrap();
+    let pacing = Pacing::observe(&shared);
     let parked = || unsafe { ffxu_is_paused(g) } == 1;
     let update = || unsafe { ffxu_snapshot_update(g) };
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, parked);
     let held = update();
+    let played = pacing.play_time();
     sleep(Duration::from_secs(5));
     assert_eq!(update(), held);
+    // The park counts as play time, as the original's Esc menu does.
+    let parked_play = pacing.play_time() - played;
+    eprintln!("parked 5 s: play time +{parked_play} s");
+    assert!((3..=7).contains(&parked_play), "{parked_play}");
     assert!(unsafe { g.as_mut().unwrap() }.enqueue_boundary_job(|exec| {
         assert!(exec.is_main());
         Ok("boundary job completed".into())
@@ -193,15 +358,148 @@ fn headless_real_clock_and_besaid_devsave() {
         r#"["boundary job completed"]"#
     );
     assert_eq!(text(g, ffxu_request_results), "[]");
+    // A panicking job is contained on the game thread and reported.
+    assert!(unsafe { g.as_mut().unwrap() }.enqueue_boundary_job(|_| panic!("boundary job probe")));
+    wait_for(g, || parked() && update() == held + 2);
+    assert_eq!(
+        text(g, ffxu_request_results),
+        r#"["err boundary job panicked"]"#
+    );
     assert_eq!(unsafe { ffxu_step(g, 5) }, 1);
-    wait_for(g, || parked() && update() == held + 6);
+    wait_for(g, || parked() && update() == held + 7);
     sleep(Duration::from_millis(100));
-    assert_eq!(update(), held + 6);
+    assert_eq!(update(), held + 7);
+    // Single steps far apart: each update still gets one frame's time.
+    for n in [8, 9] {
+        sleep(Duration::from_secs(1));
+        assert_eq!(unsafe { ffxu_step(g, 1) }, 1);
+        wait_for(g, || parked() && update() == held + n);
+    }
     assert_eq!(unsafe { ffxu_set_paused(g, 0) }, 1);
     sleep(Duration::from_secs(1));
-    let resumed = update() - held - 6;
+    let resumed = update() - held - 9;
     eprintln!("resumed after hold/step: {resumed} updates in one second");
     assert!((10..=36).contains(&resumed));
+    // An update's step is taken before its boundary parks, so a park shows in
+    // the next update: after the 5 s park, and after each step(1)'s second.
+    let first = u32::try_from(held).unwrap();
+    pacing.check_no_catch_up(&[first + 1, first + 8, first + 9]);
+    // Play time goes on after the park (no freeze while app time catches up).
+    let played = pacing.play_time();
+    sleep(Duration::from_millis(3200));
+    let after_play = pacing.play_time() - played;
+    eprintln!("after the park: play time +{after_play} s in 3.2 s");
+    assert!((2..=4).contains(&after_play), "{after_play}");
+
+    use crate::abi::saves::{ffxu_request_load_pack, ffxu_save_book, ffxu_take_save_load};
+    let anywhere = data.join("anywhere");
+    assert_eq!(unsafe { ffxu_save_book(g) }, 0);
+    assert_eq!(
+        unsafe { ffxu_request_load_pack(g, packed.as_ptr(), 12, 1) },
+        0
+    );
+    let fingerprint = || {
+        fn walk(path: &Path, files: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+            for child in std::fs::read_dir(path).unwrap() {
+                let path = child.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, files);
+                } else {
+                    files.push((path.clone(), std::fs::read(path).unwrap()));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&docs, &mut files);
+        files.sort();
+        files
+    };
+    let classic_before = fingerprint();
+    let mut broken = packed;
+    broken[0x200] ^= 1;
+    assert_eq!(
+        unsafe { ffxu_request_load_pack(g, broken.as_ptr(), broken.len() as u32, 1) },
+        1
+    );
+    let mut load_code = 0;
+    let mut reply = [0; 1024];
+    let mut take_load = || {
+        load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+        load_code != 0
+    };
+    wait_for(g, &mut take_load);
+    assert_eq!(load_code, -1);
+    assert_eq!(unsafe { ffxu_save_book(g) }, 0);
+    let result = unsafe { CStr::from_ptr(reply.as_ptr()) }.to_string_lossy();
+    assert!(result.contains("CRC"), "{result}");
+    assert_eq!(
+        unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, 1) },
+        1
+    );
+    wait_for(g, || {
+        load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+        load_code != 0
+    });
+    let result = unsafe { CStr::from_ptr(reply.as_ptr()) }.to_string_lossy();
+    assert_eq!(load_code, 1, "{result}");
+    assert_eq!(unsafe { ffxu_save_book(g) }, 1);
+    wait_for(g, || anywhere.join("ffx_000").is_file());
+    assert_eq!(fingerprint(), classic_before);
+    let anywhere_auto_path = anywhere.join("ffx_000");
+    let anywhere_auto = std::fs::read(&anywhere_auto_path).unwrap();
+    assert_eq!(anywhere_auto.len(), 0x6900);
+    let fresh_pack = crate::abi::saves::BESAID_PACK_AT_AUTOSAVE
+        .lock()
+        .unwrap()
+        .take()
+        .expect("pack at the stock autosave boundary")
+        .unwrap();
+    let differing: Vec<_> = (4..0x6900)
+        .filter(|&i| fresh_pack[i] != anywhere_auto[i])
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "fresh map pack differs from stock autosave at {differing:x?}"
+    );
+    assert_eq!(std::fs::read(&anywhere_auto_path).unwrap(), anywhere_auto);
+    assert_eq!(
+        u16::from_le_bytes([anywhere_auto[0xfa], anywhere_auto[0xfb]]),
+        70
+    );
+    assert_eq!(
+        u16::from_le_bytes([anywhere_auto[0xf8], anywhere_auto[0xf9]]),
+        2
+    );
+    assert_eq!(&anywhere_auto[0x14..0x18], &packed[0x14..0x18], "gil");
+    assert_eq!(&anywhere_auto[5..12], &packed[5..12], "party");
+    assert_eq!(
+        &anywhere_auto[0x58..0x60],
+        &packed[0x58..0x60],
+        "event flags"
+    );
+    eprintln!(
+        "B14 book switch: anywhere/ffx_000 exists at map 70 entrance 2, all classic files byte-identical"
+    );
+    let classic_auto =
+        docs.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster/FINAL FANTASY X/ffx_000");
+    assert_eq!(
+        unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, 0) },
+        1
+    );
+    wait_for(g, || {
+        load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+        load_code != 0
+    });
+    let result = unsafe { CStr::from_ptr(reply.as_ptr()) }.to_string_lossy();
+    assert_eq!(load_code, 1, "{result}");
+    assert_eq!(unsafe { ffxu_save_book(g) }, 0);
+    wait_for(g, || {
+        std::fs::metadata(&classic_auto).is_ok_and(|m| m.len() == 0x6900)
+    });
+    assert_eq!(
+        std::fs::read(anywhere.join("ffx_000")).unwrap(),
+        anywhere_auto
+    );
     // Lane R1: a fiend killed in a battle gives a death event (FFXU_TEST_BATTLE=1:
     // the fight takes about half a minute of taps on Enter).
     if std::env::var_os("FFXU_TEST_BATTLE").is_some() {

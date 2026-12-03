@@ -10,6 +10,9 @@ pub(crate) use fx::{
 mod flash;
 mod fx;
 mod media;
+pub(crate) mod message_text;
+pub(crate) mod saves;
+mod setup;
 
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicBool, Ordering};

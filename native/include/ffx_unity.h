@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 /* ABI v2. The library owns only one live game per process. All calls except
- * audio_pull are Unity main-thread-only. No native thread calls back into Unity.
+ * audio_pull and the pre-game setup API are Unity main-thread-only.
  * Stop the audio callback before calling stop. Calling stop consumes a non-NULL g, even if it times out.
  * Struct arguments/results are passed by pointer; input strings are UTF-8 and
  * NUL-terminated. Boolean inputs and outputs use int32_t (0 or 1).
@@ -25,6 +25,18 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_media.h"
 #include "ffx_unity_flash.h"
 #include "ffx_unity_fx.h"
+
+/* Pre-game setup: safe on a worker. Optional callback runs synchronously on the
+ * calling thread (1 archive, 2 SHA-256 bytes, 3 disk space, 4 files imported; total=0 unknown).
+ * Calls return 1 with a UTF-8 JSON result held on the caller thread, or 0 on an
+ * ABI failure. Copy the result before the next buffer call on that thread. */
+typedef void (*ffxu_setup_progress)(uint32_t stage, uint64_t done, uint64_t total);
+int32_t ffxu_game_check(const char *game, const char *cache, ffxu_setup_progress progress, ffxu_buf *out);
+int32_t ffxu_setup_import_all(const char *game, const char *cache, ffxu_setup_progress progress, ffxu_buf *out);
+int32_t ffxu_setup_classic_open(const char *game, const char *cache, ffxu_buf *out);
+
+/* Monotonic per classic archive; output_bytes includes existing cache hits. */
+int32_t ffxu_classic_progress(uint64_t *requested, uint64_t *finished, uint64_t *output_bytes);
 
 #ifdef __cplusplus
 }

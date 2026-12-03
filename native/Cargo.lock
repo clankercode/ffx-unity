@@ -800,8 +800,11 @@ dependencies = [
  "ffx-vbf",
  "flate2",
  "jpeg-decoder",
+ "rustix 1.1.6",
  "serde_json",
+ "sha2",
  "swf",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1039,11 +1042,15 @@ name = "ffx-unity-core"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "ffx-battle",
  "ffx-bridge",
  "ffx-host",
  "ffx-import",
+ "ffx-kernel",
  "ffx-state",
+ "ffx-system",
  "ffx-text",
+ "flate2",
  "serde_json",
 ]
 
@@ -1072,9 +1079,6 @@ version = "0.1.0"
 dependencies = [
  "ffx-import",
  "ffx-vbf",
- "rustix 1.1.6",
- "sha2",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

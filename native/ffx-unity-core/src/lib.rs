@@ -9,6 +9,7 @@ mod fxowner;
 mod game;
 mod keys;
 mod media;
+mod message_text;
 mod platform;
 mod snapshots;
 mod state;

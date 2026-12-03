@@ -1,7 +1,8 @@
 // Reference: gd-ffx godot/src/MessageView.cs (dc64581), MIT OR Apache-2.0.
 using System;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
+using System.Globalization;
+using System.Text;
 using FFXU.Api;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -10,7 +11,6 @@ namespace FFXU.Runtime.UI
 {
     public sealed class MessageView
     {
-        private static readonly Regex ControlCode = new(@"\{[^}]*\}");
         private static readonly string[] TitleEnglish = { "New Game", "Load" };
         private static readonly string[] TitleJapanese = { "ニューゲーム", "ロード" };
         private readonly Dictionary<int, Window> _windows = new();
@@ -38,17 +38,157 @@ namespace FFXU.Runtime.UI
 
         public static string LanguageCode(byte language) => language switch
         { 0 => "jp", 2 => "fr", 3 => "sp", 4 => "de", 5 => "it", 9 => "kr", 10 => "ch", _ => "us" };
-        public static string Clean(string text) => ControlCode.Replace(text, "").Trim('\n', ' ');
+        public static string Clean(string text) => new Markup(false).Format(text);
 
         public static (string Body, string[] Options, int Cursor) Layout(string text, int options, int choice)
         {
-            text = Clean(text);
-            var lines = text.Split('\n');
-            if (choice < 0 || options <= 0 || options > lines.Length) return (text, Array.Empty<string>(), -1);
-            int first = lines.Length - options;
+            var format = new Markup(true);
+            if (choice < 0 || options <= 0) return (format.Format(text), Array.Empty<string>(), -1);
+            var starts = new int[options];
+            var ends = new int[options];
+            int found = 0;
+            for (int i = 0; found < options && i < text.Length; i++)
+            {
+                if (text[i] != '{') continue;
+                if (i + 1 < text.Length && text[i + 1] == '{') { i++; continue; }
+                if (i + 6 >= text.Length || text[i + 6] != '}' ||
+                    !text.AsSpan(i + 1, 3).SequenceEqual("10:".AsSpan()) ||
+                    !HexByte(text.AsSpan(i + 4, 2), out byte mark) || mark != 0x30 + found) continue;
+                starts[found] = i;
+                ends[found++] = i + 7;
+            }
             var rows = new string[options];
-            for (int i = 0; i < options; i++) rows[i] = lines[first + i].Trim();
-            return (string.Join("\n", lines, 0, first).TrimEnd('\n', ' '), rows, choice < options ? choice : -1);
+            string body;
+            if (found == options)
+            {
+                body = format.Format(text.Substring(0, starts[0]));
+                for (int i = 0; i < options; i++)
+                {
+                    int end = i + 1 < options ? starts[i + 1] : text.Length;
+                    rows[i] = format.Format(text.Substring(ends[i], end - ends[i]));
+                }
+            }
+            else
+            {
+                // Some windows do not mark their rows; those put the options on the last lines.
+                var lines = text.Trim('\r', '\n', ' ').Split('\n');
+                if (options > lines.Length) return (format.Format(text), Array.Empty<string>(), -1);
+                int first = lines.Length - options;
+                body = format.Format(string.Join("\n", lines, 0, first));
+                for (int i = 0; i < options; i++) rows[i] = format.Format(lines[first + i]);
+            }
+            return (body, rows, choice < options ? choice : -1);
+        }
+
+        private static bool HexByte(ReadOnlySpan<char> s, out byte value) =>
+            byte.TryParse(s, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+
+        // Low nibble of the TO pen (1 is default); use the corresponding FFXU theme colors.
+        private static readonly string[] Palette = {
+            null, "#8bb8ff", "#ff7777", "#85e7a6", "#ffe085", "#bd9aff", "#85e2ef", "#b6bdc9",
+            "#95a5ff", "#ffc081", "#fba4d9", "#d9e8ff", "#ff9e83", "#c2eba4", "#ffffff"
+        };
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private static readonly HashSet<string> UnknownCodes = new();
+#endif
+        private static void Unknown(string token)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            // Deduplicate by opcode, not the variable argument.
+            int colon = token.IndexOf(':');
+            if (UnknownCodes.Add(colon < 0 ? token : token.Substring(0, colon)))
+                Debug.LogWarning($"FFXU: unhandled game text code {{{token}}}");
+#endif
+        }
+
+        private sealed class Markup
+        {
+            private readonly bool _rich;
+            private int _color;
+            internal Markup(bool rich) => _rich = rich;
+
+            internal string Format(string text)
+            {
+                var output = new StringBuilder();
+                string color = null;
+                bool align = false;
+                text = text.Trim('\r', '\n', ' ');
+                void Span()
+                {
+                    if (!_rich || color == Palette[_color]) return;
+                    if (color != null) output.Append("</color>");
+                    color = Palette[_color];
+                    if (color != null) output.Append("<color=").Append(color).Append('>');
+                }
+                void EndLine()
+                {
+                    if (color != null) { output.Append("</color>"); color = null; }
+                    if (align) { output.Append("</align>"); align = false; }
+                }
+                void Glyph(char c)
+                {
+                    if (c == '\r') return;
+                    if (c == '\n') { EndLine(); output.Append(c); return; }
+                    Span();
+                    if (_rich && c == '<') output.Append("<noparse><</noparse>");
+                    else output.Append(c);
+                }
+                for (int i = 0; i < text.Length; i++)
+                {
+                    char c = text[i];
+                    if ((c == '{' || c == '}') && i + 1 < text.Length && text[i + 1] == c)
+                    { Glyph(c); i++; continue; }
+                    if (c != '{') { Glyph(c); continue; }
+                    int end = text.IndexOf('}', i + 1);
+                    if (end < 0) { Glyph(c); continue; }
+                    var token = text.AsSpan(i + 1, end - i - 1);
+                    i = end;
+                    if ((token.Length != 2 && token.Length != 5) || !HexByte(token.Slice(0, 2), out byte code))
+                    {
+                        // Legacy display names (the native codec emits hex, not these aliases).
+                        if (!token.SequenceEqual("COLOR".AsSpan()) && !token.SequenceEqual("END".AsSpan())) Unknown(token.ToString());
+                        continue;
+                    }
+                    byte arg = 0;
+                    if (token.Length == 5 && (token[2] != ':' || !HexByte(token.Slice(3), out arg)))
+                    { Unknown(token.ToString()); continue; }
+                    switch (code)
+                    {
+                        case 0x07:
+                            if (arg == 0x31 || arg == 0x38)
+                            {
+                                // Restarting a printed line resets its pen, not the entire message.
+                                if (output.Length != 0 && output[output.Length - 1] != '\n') Glyph('\n');
+                            }
+                            else if (arg == 0x32 && _rich && !align)
+                            { EndLine(); output.Append("<align=right>"); align = true; }
+                            else if (arg >= 0x40 && arg < 0xc0)
+                            {
+                                if (_rich) output.Append("<pos=").Append((arg - 0x40) * 4).Append("px>");
+                                else output.Append('\t');
+                            }
+                            else if (arg > 0xe0 && arg < 0xf0)
+                            {
+                                if (_rich) output.Append("<space=").Append(arg - 0xe0).Append("px>");
+                                else output.Append(' ');
+                            }
+                            break;
+                        case 0x0a:
+                            if ((arg & 0xf) != 0) _color = (arg & 0xf) - 1;
+                            break;
+                        // Breaks/timers and choice markers are handled by the window; icon packets
+                        // are not text. 08/0d are no-ops and the other group-4 bytes do not draw.
+                        case 0x01: case 0x02: case 0x05: case 0x06: case 0x08: case 0x09:
+                        case 0x0b: case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x10: case 0x11:
+                        case 0x14: case 0x15: case 0x18:
+                        case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b:
+                            break;
+                        default: Unknown(token.ToString()); break;
+                    }
+                }
+                EndLine();
+                return output.ToString().Trim('\r', '\n', ' ');
+            }
         }
 
         public static Vector2 Anchor(Vector2 view, Vector2 size, int x, int y) => new(
@@ -74,7 +214,7 @@ namespace FFXU.Runtime.UI
                 if (m.Text.Length == 0) continue;
                 if (!_windows.TryGetValue(m.Window, out var w)) _windows[m.Window] = w = new Window(_root, _ui, m.Window);
                 w.Seen = true;
-                var layout = Layout(text.Raw(m.Text), m.Flags >> 8, m.Choice);
+                var layout = Layout(text.Message(snap, m), m.Flags >> 8, m.Choice);
                 Ui.Text(w.Body, layout.Body);
                 Ui.Show(w.Body, layout.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
@@ -104,7 +244,9 @@ namespace FFXU.Runtime.UI
                 Panel.style.minWidth = 280;
                 Panel.style.maxWidth = Length.Percent(68);
                 Body = Ui.Label(Panel);
+                Body.enableRichText = true;
                 Rows = ui.Menu(Panel, "choices");
+                Rows.RichText = true;
                 Panel.RegisterCallback<GeometryChangedEvent>(_ => Place());
                 Root.RegisterCallback<GeometryChangedEvent>(_ => Place());
             }

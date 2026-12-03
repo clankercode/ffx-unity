@@ -218,6 +218,17 @@ counterpart, so every lane ports the same way.
 Saves: FFXU's own documents folder (open question 11; default: sandboxed, with an "import my
 saves" action that copies the player's Steam saves in, never writing back).
 
+**Two save books (the owner, 2026-12-03, lane B14).** "Save anywhere" saves are a convenience the
+game never had, so they never mix with the game's own saves:
+- **Classic book.** `documents/`: the game's `ffx_000` (autosave) to `ffx_199`, written only by
+  the game's own rules (save spheres, map-entry autosave).
+- **Anywhere book.** `anywhere/`: the same 0x6900-byte game files, plus an FFXU sidecar for each
+  (the exact position, a thumbnail, a label).
+
+A session started from an anywhere save stays in the anywhere book. The game's own save folder points there,
+so its autosave and its sphere saves land there too. Loading a classic save returns to the classic book. The
+classic book only ever holds saves made without a convenience load in their history.
+
 ## 5. First run and extraction (R3, R9)
 
 1. **Find the game.** In order: `--game-dir`, `FFX_GAME_DIR`, the saved choice, then Steam:
@@ -284,6 +295,18 @@ game computes and blends in gamma: the classic path renders into a gamma-space i
 target (non-sRGB) and a final pass converts to the output, so blending matches the game; this is
 gd-ffx's `ClassicPost` done the URP way. Checked against the reference oracle's pictures
 (`docs/reference-oracle.md`).
+
+**Classic stays the yardstick (the owner, 2026-12-03).** Match the reference now, before the
+remaster's lighting, shadows and new effects make the picture drift on purpose:
+- Classic is a permanent look, never removed. Every remaster feature sits behind the Look and
+  Effects settings: lighting, shadows, post, effect replacements such as R1's pyreflies, and
+  upscaled textures.
+- The developer-save sweep always runs with everything set to Classic, and fails if any remaster
+  feature is on, so drift in the remastered look can never hide a classic bug.
+- **Gate:** a lane may land only if the sweep's pass count does not drop.
+- **Target before remaster lighting (R2) starts:** at least 100 of 110 saves within 12/255. Each
+  remaining one is explained as the reference's problem: a different moment, the reference's own
+  approximation, or UI in the shot.
 
 ### 7.2 Remastered (default; R2)
 
