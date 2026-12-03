@@ -4,10 +4,13 @@
 /* Included by ffx_unity.h. Archive functions accept NULL g before start.
  * Copy held bytes before any next call. Buffer-only functions return 1 for
  * a nonempty buffer, otherwise 0. */
-int32_t ffxu_esc_button(ffxu_game *g, int64_t page, int64_t index);
-int32_t ffxu_esc_popup_answer(ffxu_game *g, int32_t yes);
-/* {seen,open,parameters,popup,failed,done,row}. */
-int32_t ffxu_esc_state(ffxu_game *g, char *buf, uint32_t cap);
+/* PC menu: latest boundary eligibility, then a confirmed request on the held
+ * game thread (0 items, 1 abilities, 2 gil). Request returns a positive ticket
+ * or 0 when rejected. Result: 0 pending, -1 denied/stale, 1 applied (gil: gil+1). */
+int32_t ffxu_parameters_enabled(ffxu_game *g);
+int64_t ffxu_parameters_request(ffxu_game *g, int32_t action);
+int64_t ffxu_parameters_result(ffxu_game *g, int64_t ticket);
+void ffxu_pc_menu_close(ffxu_game *g);
 void ffxu_set_native_opening(ffxu_game *g, int32_t on);
 /* {waiting,finish_sent,ended,timed_out}. */
 int32_t ffxu_opening_state(ffxu_game *g, char *buf, uint32_t cap);
