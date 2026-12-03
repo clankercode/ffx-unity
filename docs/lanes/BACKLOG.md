@@ -19,6 +19,33 @@ entry, move it into that lane's brief and delete it here.
   times: `Boot.SelfEndingFlags`, `FpsHud.AutomationPrefixes` and `GameHost.IsToolRun`. Have `FpsHud` and `GameHost`
   call `Boot.IsSelfEnding`. Small; it goes to the next lane that touches `Boot` or `FpsHud`.
 
+- **Opening quotes point the wrong way** (owner, 2026-12-04, Zanarkand, Auron's "We called it "Sin.""). Both
+  double quotes come out as the closing curly quote (U+201D), so the opening one faces the wrong way. Find where
+  the game's quote code becomes a character (the native message text or `MessageView`), then either open and
+  close by context (after a space, a line start or an opening bracket: U+201C, otherwise U+201D; the same for
+  single quotes) or draw a straight `"`. Add a test on that line. Small; it goes to the next lane that touches
+  `MessageView` or `message_text`.
+- **"Skip the intro" is On by default in dev builds** (owner, 2026-12-04: "it autoskipped the video"). Every
+  progress build is a dev build, so the Zanarkand opening movie is skipped unless F10's option is turned off; the
+  owner's own `ui-settings.json` has it on. Default it to Off in every build, and keep the skip for automated
+  runs through their flags only. Show the option in B7's Gameplay page. Small; next lane that touches
+  `OptionsPanel` or B7's review.
+
+## World and movies
+
+- **Zanarkand bridge sky is black** (owner, 2026-12-04, build 010, on the way to the blitz arena: "sky black, some
+  bg buildings and water arches visible"). The owner's log shows `znkd13` and `znkd12` drawn as "2D layers only",
+  then `znkd08`. Compare those maps with the reference pictures (are they in the sweep?), find what's missing (the
+  sky layer or its draw order), and fix it in Classic. Goes to lane B15 (classic-fidelity).
+- **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
+  AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
+  have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
+  robust path is a first-run local transcode from the player's own movies (plain WebM under
+  `FFX_Data/GameData/PS3Data/Video/`) into a codec Unity's VideoPlayer decodes everywhere (H.264 or VP9), keeping
+  the sound, with progress shown in B8's first-run screen. Nothing is shipped; the cache lives in the player's
+  data folder. Check first whether Unity's own VP8 path already shows every movie on Linux and Windows (the
+  owner's "skipped" opening was the intro option, not a decode failure). Goes to B6's follow-up or B8 part 2.
+
 ## Assigned elsewhere (kept here until landed)
 
 - **Voice stall after a movie's natural end, under load** (B6's review, 2026-12-03): lane N2 (voice-stall),
@@ -31,6 +58,11 @@ entry, move it into that lane's brief and delete it here.
 - **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
   (review-audio-movies), wired into B7's Audio page.
 - **Close the sweep to at least 100/110** (owner, 2026-12-03): lane B15 (classic-fidelity), 2026-12-04.
+- **Game speed ×1.5 and speed hotkeys** (owner, 2026-12-04): ×1.5 in the System settings' game speed; Ctrl+Shift+Up
+  and Down, and `[` (slower) and `]` (faster), step through the same list, apply at once, are saved like the menu
+  choice, and show a short notice. Given to the B7 reviewer (review-pc-menu), 2026-12-04.
+- **"Skip intro" Off by default in every build** (owner, 2026-12-04); automated runs keep skipping through their
+  flags. Given to the B7 reviewer (review-pc-menu), 2026-12-04.
 
 ## Remaster look
 
@@ -71,3 +103,13 @@ entry, move it into that lane's brief and delete it here.
   the Esc menu, the field menu, messages and subtitles, the battle UI, saves, the map and the overlays: type,
   colour, motion, sound and controller focus. Starts after the functional lanes (B7, B8, B10, B12, B13, B14) land,
   as its own lane with a written design and mock-ups for the owner first. Lane B11's safe area is its frame.
+  - **Its look starts from the owner's boss and fiend bars** (owner, 2026-12-04: "maybe we could have an entire UI
+    designed with this kind of aesthetic"). The ff33 mod's bars: a name between gold flourish lines, a segmented bar
+    with phase ticks, the numbers below, per-boss themes and titles. Effects worth rebuilding with real shaders: the
+    ember damage chip trailing the bar, the form-change transition and the crimson "final form" ride with its
+    watermark, HP colour tiers (theme, orange under 50%, red-orange at 25%), the Overdrive full pulse and kill
+    floats. References (ff33-chief, all original work, no game art): code in the ff33 repository under
+    `mod/control/` (`HpBars*`, `HpHerald.Pure.cs`, `FiendBars*`, `McpOsd.HpBars.cs`, `McpOsd.FiendBars.cs`), the
+    "Hpbars" section of its `docs/control/control-mod.md`, and the owner's galleries with their picks
+    (`ff33/epic-bossbar/`, `multiboss/`, `bosshelpers/`, `bossodbar/`, `fiendbars/`, `killfloat/` on the served
+    pages), including Yunalesca's three forms and the form transition clips. Port ideas and look, not ImGui code.
