@@ -388,9 +388,13 @@ free orbit (where the map allows) on right-drag or two-finger drag.
 
 Shown with F12 (and a three-finger tap), off in release builds unless enabled in settings.
 
+Function keys (gd-ffx's): F1-F4 are the game's own boosters (Turbo, Supercharge, encounters,
+the fourth) and always reach the game; F9 the FPS and frame-time view; F10 the options; F12 the
+developer overlay. FFXU never binds F1-F4 to its own tools.
+
 ### 10.1 Overlay and inspectors
 
-FPS and frame-time graph (F3), the game's state (map, entrance, story progress, battle,
+FPS and frame-time graph (F9), the game's state (map, entrance, story progress, battle,
 control), actors (models, positions, motions), the snapshot inspector (every field of the
 game-state API, live), effects and their owners, audio events, a free camera, time controls
 (pause, step one update, speed), the render path and debug views (albedo, normals, lighting,
