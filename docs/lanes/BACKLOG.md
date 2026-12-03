@@ -21,6 +21,8 @@ entry, move it into that lane's brief and delete it here.
 
 ## Assigned elsewhere (kept here until landed)
 
+- **Voice stall after a movie's natural end, under load** (B6's review, 2026-12-03): lane N2 (voice-stall),
+  2026-12-04. Brief: `docs/lanes/briefs/N2-voice-stall.md`.
 - **Background volume as one line** (owner, 2026-12-03): on lane B7's Audio page, "Background volume" is a single
   row with the label, a mute speaker toggle, a 0-100% slider and its value, the mute and the slider kept in sync.
   Every volume row uses the same one-line layout. Given to the B7 reviewer (review-pc-menu).
@@ -41,17 +43,6 @@ entry, move it into that lane's brief and delete it here.
   first as the Esc menu's moving water-glass backdrop, with a dev-only Developer page (polarity and the look's
   values). Brief: `briefs/R3-caustic-glass.md`. Next lane when fewer than 8 agents are running; the menu wiring
   waits for B7 to land.
-
-## Native
-
-- **Voice stall after a movie's natural end, under load** (found by the B6 review, 2026-12-03). After Luca's movie
-  plays to its end (not skipped), the script's first voice line (`iVoiceRead`, FMOD command 0x10) is pushed, but
-  the FMOD manager never reads the voice bank, so the script waits forever while the game keeps updating. It
-  reproduces with two players running at once (2 of 2), and appeared at random under heavy load before. Skips
-  never stall. Write-up: `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it lands with B6's fixes).
-  Suspects: ffx-host's FMOD turn on the real clock, our `Fmod_PushCommand` wrapper, the movie stream mixed past its
-  PCM. Needs a native lane with tracing in the FMOD manager thread. A fault in upstream is written up in
-  `docs/upstream/` for the owner to decide on. Next native lane, once fewer than 8 agents are running.
 
 ## Design
 
