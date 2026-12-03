@@ -26,7 +26,7 @@ namespace FFXU.Runtime
         private Keyboard _keys;
         private bool _pass = true;
         // Made once: KeyboardState(params Key[]) allocates its array on every call.
-        private KeyboardState _none, _escape, _down, _up, _right, _left, _enter, _f12;
+        private KeyboardState _none, _escape, _down, _up, _right, _left, _enter, _warmKey;
         private PcMenuMeasurements.Window _w;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -48,7 +48,7 @@ namespace FFXU.Runtime
             _right = new KeyboardState(Key.RightArrow);
             _left = new KeyboardState(Key.LeftArrow);
             _enter = new KeyboardState(Key.Enter);
-            _f12 = new KeyboardState(Key.F12);
+            _warmKey = new KeyboardState(Key.F6);
             Debug.Log($"ffx pc-menu bench: {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), {Screen.width}x{Screen.height}");
         }
 
@@ -81,9 +81,9 @@ namespace FFXU.Runtime
                     }
                     break;
                 case Step.Reference:
-                    // One press of a key the game does not bind (F12) warms the new device's event path, as a keyboard
+                    // One press of a key neither FFXU nor the game binds (F6, DIK 0x40) warms the new device's event path, as a keyboard
                     // in use already is; the first Escape then measures the menu, not the device's first event.
-                    if (_frames == 2) InputSystem.QueueStateEvent(_keys, _f12);
+                    if (_frames == 2) InputSystem.QueueStateEvent(_keys, _warmKey);
                     if (_frames == 4) InputSystem.QueueStateEvent(_keys, _none);
                     if (_frames == 60) { m.BeginWindow(); break; }
                     if (_frames < 60 + Window) break;
