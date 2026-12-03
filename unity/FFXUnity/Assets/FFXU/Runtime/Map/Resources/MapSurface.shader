@@ -51,7 +51,8 @@ Shader "Hidden/FFXU/Map/Surface"
             float3 Curve(float3 x) { return min(x, .4) * 2.1 + clamp(x, .4, .58) * 1.08 - .47; }
             Targets Frag(Varyings i)
             {
-                float4 c = SAMPLE_TEXTURE2D(_Tex, sampler_Tex, i.uv) * i.colour * _Tint;
+                // a mip lower than the screen asks for: the map wants the surface's tone, not its grain
+                float4 c = SAMPLE_TEXTURE2D_BIAS(_Tex, sampler_Tex, i.uv, 1.5) * i.colour * _Tint;
                 float2 field = MapField(i.world);
                 float away = field.x, height = i.world.y - field.y;
                 bool gone = away > _MapFade.x || height > _MapFade.z || (_TwoSided > .5 && height > _MapFade.w) || (_Cut > 0 && c.a < _Cut);

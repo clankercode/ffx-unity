@@ -22,6 +22,8 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>The open (walkable) triangles' bounds; all of them when none is open.</summary>
         public Bounds Bounds;
+        /// <summary>The open floor's outline seen from above (its convex hull, each point at its own height): what the room map frames.</summary>
+        public Vector3[] Hull = Array.Empty<Vector3>();
         public int OpenTriangles, BorderEdges;
 
         /// <summary>
@@ -117,6 +119,7 @@ namespace FFXU.Runtime.RoomMap
                 }
             }
             g.Bounds = anyOpen ? open : all;
+            g.Hull = ConvexHull(g.FloorVertices, g.FloorColours, anyOpen);
             if (exits != null)
                 foreach (var exit in exits)
                 {
@@ -126,6 +129,31 @@ namespace FFXU.Runtime.RoomMap
                 }
             g.BakeField(mesh, points, fieldSize);
             return g;
+        }
+
+        /// <summary>The convex hull on the ground (Andrew's monotone chain) of the open floor's corners.</summary>
+        private static Vector3[] ConvexHull(Vector3[] vertices, Color32[] colours, bool openOnly)
+        {
+            var points = new List<Vector3>(vertices.Length);
+            for (int i = 0; i < vertices.Length; i++)
+                if (!openOnly || colours[i].r == 0) points.Add(vertices[i]);
+            points.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.z.CompareTo(b.z));
+            if (points.Count < 3) return points.ToArray();
+            static float Turn(Vector3 o, Vector3 a, Vector3 b) => (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+            var hull = new Vector3[points.Count * 2];
+            int k = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                while (k >= 2 && Turn(hull[k - 2], hull[k - 1], points[i]) <= 0) k--;
+                hull[k++] = points[i];
+            }
+            for (int i = points.Count - 2, lower = k + 1; i >= 0; i--)
+            {
+                while (k >= lower && Turn(hull[k - 2], hull[k - 1], points[i]) <= 0) k--;
+                hull[k++] = points[i];
+            }
+            Array.Resize(ref hull, k - 1);
+            return hull;
         }
 
         /// <summary>

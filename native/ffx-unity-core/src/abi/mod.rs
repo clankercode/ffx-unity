@@ -9,6 +9,7 @@ pub(crate) use fx::{
 };
 mod flash;
 mod fx;
+mod map; // lane B12 (map)
 mod media;
 pub(crate) mod message_text;
 pub(crate) mod saves;

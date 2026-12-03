@@ -35,6 +35,7 @@ namespace FFXU.Runtime.RoomMap
 
         private const float Margin = 22, MiniPitch = 56, RoomPitch = 52, Fov = 30, RoomCorner = 18;
         private const int MaxLabels = 24;
+        private const float NearLift = 17, FarLift = 46, StemStart = 10;
         private static readonly MarkerKind[] LegendKinds = { MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.Exit };
         private static readonly string[] LegendNames = { "You", "Party", "People", "Save sphere", "Treasure", "Exit" };
 
@@ -70,6 +71,19 @@ namespace FFXU.Runtime.RoomMap
         private readonly GameMarkers _own = new();
         private string?[] _exitNames = Array.Empty<string?>();
         private readonly string?[] _labelText = new string?[MaxLabels];
+        // each marker on the screen this frame (pixels from the picture's centre, y up), after they gave way to each other
+        private readonly Vector2[] _at = new Vector2[MarkerMesh.Capacity];
+        private readonly float[] _radius = new float[MarkerMesh.Capacity], _alpha = new float[MarkerMesh.Capacity];
+        private readonly byte[] _how = new byte[MarkerMesh.Capacity];
+        private int _playerMarker = -1;
+        private readonly Rect[] _taken = new Rect[MarkerMesh.Capacity + MaxLabels + 1];
+        private readonly sbyte[] _variant = new sbyte[MaxLabels];
+        private readonly VisualElement[] _stems = new VisualElement[MaxLabels];
+
+        // the place's name: the one the game's save screen gives this spot (it can change inside a room)
+        private int _place = int.MinValue;
+        private string _placeLanguage = "", _fallbackName = "", _placeName = "";
+        private readonly Dictionary<int, string> _placeNames = new();
 
         // the UI
         private VisualElement? _root, _dim, _corner, _chrome, _pins, _caption;
@@ -93,7 +107,7 @@ namespace FFXU.Runtime.RoomMap
         internal bool AlwaysRedraw { get; set; }
         internal bool HoldsPause => _claim.Mine;
         internal string Summary => _renderer == null ? "" :
-            $"{_level} (map 0x{_map:x}): {_renderer.RoomParts} room part(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
+            $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
             + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s)";
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
@@ -146,6 +160,7 @@ namespace FFXU.Runtime.RoomMap
             bool menu = ui != null && ui.Pause.Blocking || s.Menus.EscMenu;
 
             LoadRoom(game, s);
+            Place(game, s);
             bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
                 && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading && !menu
                 && s.Menus.MainMask == 0 && s.Menus.SaveState == 0 && !s.SphereGrid.Open && !ForceOff;
@@ -187,7 +202,7 @@ namespace FFXU.Runtime.RoomMap
 
             // the two cameras, and the one in between
             var miniPose = MiniPose(dt);
-            var roomPose = RoomPose((float)Even(room.width * scale) / Even(room.height * scale));
+            var roomPose = RoomPose(room.width, room.height);
             var pose = e <= 0 ? miniPose : e >= 1 ? roomPose : MapPose.Lerp(miniPose, roomPose, e);
 
             // the room's picture: wider than the frame and redrawn a few times a second at rest, every frame in motion
@@ -216,7 +231,7 @@ namespace FFXU.Runtime.RoomMap
             _renderer.DrawPicture(frame);
             _picture!.Set(_renderer.Picture, _renderer.PictureUv(pw, ph), rect);
             _pictureRect = rect;
-            Chrome(room, e, scale, pose);
+            Chrome(rect, e, scale); // the title and legend ride the growing frame, never outside it
             Show(_shown, e, settings);
         }
 
@@ -306,6 +321,7 @@ namespace FFXU.Runtime.RoomMap
 
         private void Forget()
         {
+            _place = int.MinValue; _fallbackName = "";
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
             _renderer?.SetRoom(null);
             _renderer?.SetWalk(null);
@@ -316,9 +332,10 @@ namespace FFXU.Runtime.RoomMap
         private void Name()
         {
             if (_title == null) return;
+            // the catalogue's name for the room: used only where the game itself has no place for the spot
             _places.TryGetValue(_map, out var here);
-            _title.text = here ?? "";
-            _captionText!.text = here ?? "";
+            _fallbackName = here ?? "";
+            _place = int.MinValue;
             _labelCount = 0;
             _exitNames = new string?[_data?.Exits.Length ?? 0];
             for (int i = 0; i < _exitNames.Length; i++)
@@ -333,6 +350,26 @@ namespace FFXU.Runtime.RoomMap
                 _exitNames[i] = text;
                 _labelCount++;
             }
+        }
+
+        /// <summary>
+        /// The title and the minimap's caption: the place the game's own save screen names this spot
+        /// (<c>ffxu_save_place</c>, then the same dictionary the save screens read), so the two never disagree.
+        /// </summary>
+        private void Place(FfxGame game, Snapshot s)
+        {
+            if (_title == null || !_roomReady) return;
+            int place = game.SavePlace;
+            string language = UI.MessageView.LanguageCode(s.World.Language);
+            if (place == _place && language == _placeLanguage) return;
+            if (language != _placeLanguage) { _placeNames.Clear(); _placeLanguage = language; }
+            _place = place;
+            string? name = null;
+            if (place > 0 && !_placeNames.TryGetValue(place, out name))
+                _placeNames[place] = name = UI.MessageView.Clean(game.PlaceName(place, language)).Trim();
+            _placeName = string.IsNullOrEmpty(name) ? _fallbackName : name!;
+            _title.text = _placeName;
+            _captionText!.text = _placeName;
         }
 
         // ---- the cameras ----------------------------------------------------------------------------------------------
@@ -360,13 +397,23 @@ namespace FFXU.Runtime.RoomMap
             return new MapPose(_player, _yaw, MiniPitch, MapPose.DistanceForRadius(radius, Fov), Fov);
         }
 
-        private MapPose RoomPose(float aspect)
+        /// <summary>The room framed in the part of the panel that the title (above) and the legend (below) leave free.</summary>
+        private MapPose RoomPose(float width, float height)
         {
-            float yaw = _openYaw + _userYaw;
-            var b = _bounds;
-            b.Expand(new Vector3(16, 10, 16));
-            float fit = MapPose.DistanceToFrame(b, yaw, _userPitch, Fov, aspect, .8f);
-            return new MapPose(_bounds.center + _pan, yaw, _userPitch, fit * _zoom, Fov);
+            float yaw = _openYaw + _userYaw, aspect = width / height;
+            float side = 2 * 44 / width, top = 2 * 92 / height, bottom = 2 * 62 / height;
+            MapPose fit;
+            if (_walk is { Hull: { Length: >= 3 } hull })
+                fit = MapPose.Frame(hull, _bounds.center, yaw, _userPitch, Fov, aspect, new Rect(-1 + side, -1 + bottom, 2 - 2 * side, 2 - top - bottom));
+            else
+            {
+                var b = _bounds;
+                b.Expand(new Vector3(10, 0, 10));
+                fit = new MapPose(_bounds.center, yaw, _userPitch, MapPose.DistanceToFrame(b, yaw, _userPitch, Fov, aspect, .86f), Fov);
+            }
+            fit.Target += _pan;
+            fit.Distance *= _zoom;
+            return fit;
         }
 
         // ---- input and the pause --------------------------------------------------------------------------------------
@@ -520,32 +567,49 @@ namespace FFXU.Runtime.RoomMap
             var projector = new MapProjector(frame.Pose, new Vector2(frame.Width, frame.Height), frame.Extent);
             float size = scale * Mathf.Lerp(1, 1.5f, e), radius = frame.Width * .5f;
             bool round = e <= 0;
+            // where each one goes on the screen
+            _playerMarker = -1;
+            for (int i = 0; i < _list.Count; i++)
+            {
+                ref readonly var m = ref _list[i];
+                _how[i] = 0;
+                if (!projector.Project(m.Position, out var at)) continue;
+                float r = MapMarkers.Radius(m.Icon) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
+                byte how = MapMarkers.Drawn;
+                if (round)
+                {
+                    if (!MapMarkers.PlaceInCircle(at, radius, r + size * 5, m.Pinned, out var placed, out float fade, out bool pinned)) continue;
+                    alpha *= fade;
+                    at = placed;
+                    if (pinned) how |= MapMarkers.OnRim;
+                }
+                if (m.Layer != 1) how |= MapMarkers.Thing;
+                if (m.Icon == MarkerKind.Player && _playerMarker < 0) _playerMarker = i;
+                if ((int)m.Icon < _counts.Length) _counts[(int)m.Icon]++;
+                _at[i] = at; _radius[i] = r; _alpha[i] = alpha; _how[i] = how;
+            }
+            // nothing hides under the player's arrow, and an exit, a save sphere and a chest on one spot sit side by side
+            MapMarkers.Spread(_at, _radius, _how, _list.Count, _playerMarker, size * 1.5f);
             for (int layer = 0; layer <= 4; layer++)
                 for (int i = 0; i < _list.Count; i++)
                 {
                     ref readonly var m = ref _list[i];
-                    if (Mathf.Min(m.Layer, (byte)4) != layer || !projector.Project(m.Position, out var at)) continue;
-                    if ((int)m.Icon < _counts.Length) _counts[(int)m.Icon]++;
-                    float r = MapMarkers.Radius(m.Icon) * size * (m.Size > 0 ? m.Size : 1), alpha = m.Colour.a / 255f;
+                    if (_how[i] == 0 || Mathf.Min(m.Layer, (byte)4) != layer) continue;
+                    var at = _at[i];
+                    float r = _radius[i];
                     var colour = m.Colour;
-                    if (round)
+                    colour.a = (byte)(255 * _alpha[i]);
+                    if ((_how[i] & MapMarkers.OnRim) != 0)
                     {
-                        if (!MapMarkers.PlaceInCircle(at, radius, r + size * 5, m.Pinned, out var placed, out float fade, out bool pinned)) continue;
-                        alpha *= fade;
-                        colour.a = (byte)(255 * alpha);
-                        if (pinned)
-                        {
-                            // on the rim: a small pointer towards it, then the marker
-                            var outward = at.normalized;
-                            mesh.Add(placed + outward * (r + size * 1.5f), outward, MapMarkers.PointerShape, size * 2.2f, colour);
-                            r *= .82f;
-                        }
-                        at = placed;
+                        // on the rim: a small pointer towards it, then the marker
+                        var outward = at.normalized;
+                        mesh.Add(at + outward * (r + size * 1.5f), outward, MapMarkers.PointerShape, size * 2.2f, colour);
+                        r *= .82f;
                     }
-                    colour.a = (byte)(255 * alpha);
                     var up = Vector2.up;
-                    if (!float.IsNaN(m.Facing) && projector.Project(m.Position + MapMarkers.Facing(m.Facing) * 12, out var ahead) && (ahead - at).sqrMagnitude > 1e-4f)
-                        up = (ahead - at).normalized;
+                    if (!float.IsNaN(m.Facing) && projector.Project(m.Position, out var from) && projector.Project(m.Position + MapMarkers.Facing(m.Facing) * 12, out var ahead)
+                        && (ahead - from).sqrMagnitude > 1e-4f)
+                        up = (ahead - from).normalized;
                     if (m.Icon == MarkerKind.Ping || m.Icon == MarkerKind.Player && e > 0)
                     {
                         // a ring that spreads from it: a ping always, the player in the room map ("you are here")
@@ -594,7 +658,10 @@ namespace FFXU.Runtime.RoomMap
             for (int i = 0; i < MaxLabels; i++)
             {
                 _pinOf[i] = Element(_pins, "map-pin");
+                _stems[i] = Element(_pinOf[i], "map-stem");
                 _labels[i] = Text(_pinOf[i], "map-exit", "");
+                _variant[i] = -1;
+                Lift(i, 0);
                 _pinOf[i].style.display = DisplayStyle.None;
             }
             var you = Element(_pins, "map-pin");
@@ -640,7 +707,7 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>The room map's frame, title, legend and the exits' names, placed over the picture.</summary>
-        private void Chrome(Rect room, float e, float scale, in MapPose pose)
+        private void Chrome(Rect room, float e, float scale)
         {
             if (e <= 0 || _chrome == null) return;
             if (room != _chromeRect)
@@ -650,29 +717,67 @@ namespace FFXU.Runtime.RoomMap
                 style.left = room.x; style.top = room.y; style.width = room.width; style.height = room.height;
             }
             if (e < .9f) return;
-            var projector = new MapProjector(pose, new Vector2(_pictureRect.width * scale, _pictureRect.height * scale), Mathf.Max(_bounds.size.x, _bounds.size.z));
+            // what a label must not cover: the player's arrow with its tag, the markers, and the labels placed before it
+            int taken = 0;
+            bool player = _playerMarker >= 0 && _how[_playerMarker] != 0;
+            var me = player ? new Vector2(_at[_playerMarker].x, -_at[_playerMarker].y) / scale : default;
+            if (player) _taken[taken++] = new Rect(me.x - 28, me.y - 18, 56, 56);
+            for (int i = 0; i < _list.Count && taken < _taken.Length - MaxLabels; i++)
+            {
+                if (i == _playerMarker || (_how[i] & MapMarkers.Thing) == 0 || (_how[i] & MapMarkers.Drawn) == 0) continue;
+                float r = _radius[i] / scale + 3;
+                _taken[taken++] = new Rect(_at[i].x / scale - r, -_at[i].y / scale - r, r * 2, r * 2);
+            }
             int used = 0;
             for (int i = 0; i < _list.Count && used < MaxLabels; i++)
             {
                 ref readonly var m = ref _list[i];
                 if (m.Label == null) continue;
                 if (!ReferenceEquals(_labelText[used], m.Label)) _labels[used].text = _labelText[used] = m.Label;
-                Pin(_pinOf[used++], projector.Project(m.Position, out var at), at, scale, room);
+                var at = new Vector2(_at[i].x, -_at[i].y) / scale;
+                float width = _labels[used].resolvedStyle.width, height = _labels[used].resolvedStyle.height;
+                if (float.IsNaN(width) || width <= 0) { width = m.Label.Length * 8.2f + 20; height = 25; }
+                // above it, below it, then further out each way: the first place that covers nothing
+                int variant = 0;
+                var place = default(Rect);
+                for (int v = 0; v < 4; v++)
+                {
+                    float lift = v < 2 ? NearLift : FarLift;
+                    place = new Rect(at.x - width * .5f - 2, (v & 1) == 0 ? at.y - lift - height : at.y + lift, width + 4, height);
+                    bool free = place.yMin > -room.height * .5f + 84 && place.yMax < room.height * .5f - 50;
+                    for (int t = 0; free && t < taken; t++) free = !place.Overlaps(_taken[t]);
+                    if (free) { variant = v; break; }
+                    if (v == 3) place = new Rect(at.x - width * .5f - 2, at.y - NearLift - height, width + 4, height);
+                }
+                if (taken < _taken.Length) _taken[taken++] = place;
+                Lift(used, variant);
+                Pin(_pinOf[used++], (_how[i] & MapMarkers.Drawn) != 0, at, room);
             }
             for (int i = used; i < MaxLabels && _pinOf[i].style.display.value != DisplayStyle.None; i++) _pinOf[i].style.display = DisplayStyle.None;
-            bool player = projector.Project(_player, out var me);
-            Pin(_you!.parent, _hasPlayer && player, me, scale, room);
+            Pin(_you!.parent, player, me, room);
         }
 
-        private static void Pin(VisualElement pin, bool seen, Vector2 at, float scale, Rect room)
+        /// <summary>A label's side of its marker and its distance from it, with the line that joins the two.</summary>
+        private void Lift(int index, int variant)
         {
-            float x = at.x / scale, y = -at.y / scale;
-            seen &= Mathf.Abs(x) < room.width * .5f - 30 && y > -room.height * .5f + 80 && y < room.height * .5f - 70;
+            if (_variant[index] == variant) return;
+            _variant[index] = (sbyte)variant;
+            float lift = variant < 2 ? NearLift : FarLift;
+            var label = _labels[index].style;
+            var stem = _stems[index].style;
+            if ((variant & 1) != 0) { label.top = lift; label.bottom = StyleKeyword.Auto; stem.top = StemStart; stem.bottom = StyleKeyword.Auto; }
+            else { label.bottom = lift; label.top = StyleKeyword.Auto; stem.bottom = StemStart; stem.top = StyleKeyword.Auto; }
+            stem.height = lift - StemStart;
+        }
+
+        private static void Pin(VisualElement pin, bool seen, Vector2 at, Rect room)
+        {
+            seen &= Mathf.Abs(at.x) < room.width * .5f - 30 && at.y > -room.height * .5f + 80 && at.y < room.height * .5f - 70;
             var display = seen ? DisplayStyle.Flex : DisplayStyle.None;
             if (pin.style.display.value != display) pin.style.display = display;
             if (!seen) return;
             var old = pin.style.translate.value;
-            if (Mathf.Abs(old.x.value - x) > .05f || Mathf.Abs(old.y.value - y) > .05f) pin.style.translate = new Translate(x, y);
+            if (Mathf.Abs(old.x.value - at.x) > .05f || Mathf.Abs(old.y.value - at.y) > .05f) pin.style.translate = new Translate(at.x, at.y);
         }
 
         private void Show(float shown, float e, MapSettings settings)
@@ -680,7 +785,7 @@ namespace FFXU.Runtime.RoomMap
             if (_root == null) return;
             Fade(_picture!, ref _pictureShown, shown * Mathf.Lerp(settings.Opacity, 1, e));
             Fade(_dim!, ref _dimShown, shown * e * .7f);
-            Fade(_chrome!, ref _chromeShown, shown * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.55f, 1, e)));
+            Fade(_chrome!, ref _chromeShown, shown * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.78f, 1, e)));
             Fade(_pins!, ref _pinsShown, Mathf.InverseLerp(.9f, 1, e));
             Fade(_caption!, ref _captionShown, shown * (1 - Mathf.Clamp01(e * 4)) * (_captionText!.text.Length > 0 ? 1 : 0));
             if (shown <= 0 || e > 0) return;

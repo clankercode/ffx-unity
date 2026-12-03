@@ -26,8 +26,9 @@ Shader "Hidden/FFXU/Map/Markers"
         float Cross2(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
         float Wedge(float2 p, float2 a, float2 b, float2 c)
         {
+            // either winding: inside when the point is on the triangle's own side of all three edges
             float side = Cross2(b - a, c - a) < 0 ? -1.0 : 1.0;
-            float inside = min(min(Cross2(b - a, p - a), Cross2(c - b, p - b)), Cross2(a - c, p - c)) * side;
+            float inside = min(min(Cross2(b - a, p - a) * side, Cross2(c - b, p - b) * side), Cross2(a - c, p - c) * side);
             float edge = min(min(Segment(p, a, b), Segment(p, b, c)), Segment(p, c, a));
             return inside > 0 ? -edge : edge;
         }
