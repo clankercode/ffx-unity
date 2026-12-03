@@ -1,0 +1,15 @@
+.setup-horizon { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #091d33; }
+.setup-root { justify-content: center; align-items: flex-end; padding-right: 8%; color: #f5f1da; }
+.setup-frame { width: 510px; max-width: 90%; max-height: 90%; padding: 29px 34px 25px 34px; background-color: rgba(9, 33, 45, 0.96); border-top-width: 2px; border-top-color: #94c4b1; }
+.setup-brand { color: #acd3bf; font-size: 18px; margin-bottom: 19px; -unity-font-style: bold; }
+.setup-title { font-size: 39px; margin-bottom: 10px; -unity-font-style: bold; white-space: normal; }
+.setup-copy { font-size: 19px; white-space: normal; color: #d5e0d9; margin-bottom: 15px; }
+.setup-status, .setup-detail { white-space: normal; font-size: 16px; color: #acd3bf; margin-top: 8px; margin-bottom: 7px; }
+.setup-body { flex-shrink: 1; max-height: 335px; }
+.setup-button, .setup-folder { min-height: 39px; margin: 3px 1px 3px 1px; padding: 5px 11px; color: #f5f1da; background-color: #184852; border-width: 1px; border-color: #34636a; white-space: normal; -unity-text-align: middle-left; }
+.setup-folder { min-height: 34px; }
+.setup-primary { background-color: #a8d0ba; color: #112f36; -unity-font-style: bold; }
+.setup-button:hover, .setup-folder:hover { background-color: #284f5e; color: #fff6d2; }
+.setup-button:focus, .setup-folder:focus { border-color: #ffdda0; }
+.setup-path { margin-bottom: 7px; }
+.setup-map { position: absolute; right: 25px; top: 25px; background-color: #143943; color: #e7efdc; font-size: 16px; padding: 8px 13px; }

@@ -6,14 +6,12 @@ namespace FFXU.Runtime
     {
         [SerializeField] private Material litMaterial = null;
 
-#if !UNITY_EDITOR
         // A player ignores the Editor's -quit and would run on. For the headless boot check
         // (-batchmode -quit) it quits after a couple of frames, unless the native game started
         // or a self-check runs: those (self-tests, benchmarks, shots) end with their own exit code.
         private static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
-        private int framesBeforeQuit = 2;
 
-        private static bool QuitAfterBoot()
+        internal static bool QuitAfterBoot()
         {
             if (!Application.isBatchMode) return false;
             string[] args = System.Environment.GetCommandLineArgs();
@@ -24,6 +22,8 @@ namespace FFXU.Runtime
             return true;
         }
 
+#if !UNITY_EDITOR
+        private int framesBeforeQuit = 2;
         private void Update()
         {
             if (!QuitAfterBoot())
@@ -43,7 +43,7 @@ namespace FFXU.Runtime
 
         private void Awake()
         {
-            if (Paths.Game == null || GameSettings.Flag("no-game"))
+            if (QuitAfterBoot() && (Paths.ExplicitGame == null || GameSettings.Flag("no-game")))
             {
                 if (Camera.main is Camera camera)
                     camera.transform.LookAt(new Vector3(0, 0.65f, 0));
