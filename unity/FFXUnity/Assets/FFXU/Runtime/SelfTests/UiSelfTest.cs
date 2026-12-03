@@ -201,7 +201,7 @@ namespace FFXU.Runtime.UI
             if (_readySince < 0) _readySince = now;
             return now - _readySince > 1.4;
         }
-        private static void Tap(GameHost host, int scan) => host.Tap(scan, 0.25);
+        private static void Tap(GameHost host, int scan) => host.TapUpdates(scan, 3);
         private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
         private void Next(double now) { _phase++; _entered = now; }

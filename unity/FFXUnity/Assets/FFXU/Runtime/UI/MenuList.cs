@@ -27,7 +27,9 @@ namespace FFXU.Runtime.UI
         private readonly CursorIntent _intent = new();
         private readonly bool _horizontal;
         private int _cursor = -1, _scope, _attempts;
-        private double _next, _lastRequest;
+        private double _lastRequest;
+        private uint _sentAt;
+        private bool _waiting;
         private Action<int, bool> _local;
         internal VisualElement Root { get; }
         internal int Cursor => _cursor;
@@ -103,12 +105,17 @@ namespace FFXU.Runtime.UI
             { _intent.Clear(); return; }
             for (var ancestor = Root; ancestor != null; ancestor = ancestor.parent)
                 if (ancestor.style.display.value == DisplayStyle.None) { _intent.Clear(); return; }
-            if (now < _next) return;
+            if (host.View.Current is not { } state) return;
+            // Wait for the press and its release to be sampled before calculating another
+            // step from the authoritative cursor. Do not enqueue duplicate moves on a slow frame.
+            if (_waiting && unchecked(state.Update - _sentAt) < 5) return;
+            _waiting = false;
             int scan = _intent.Next(_cursor, _horizontal);
             if (scan == 0) return;
             _attempts++;
-            host.Tap(scan, 0.12);
-            _next = now + 0.24;
+            host.TapUpdates(scan);
+            _sentAt = state.Update;
+            _waiting = true;
         }
 
         private sealed class Row
