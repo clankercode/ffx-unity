@@ -610,6 +610,7 @@ fn run_game(
     }
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
+    crate::fxglow::register(&mut table);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
