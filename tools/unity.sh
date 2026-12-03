@@ -81,7 +81,7 @@ if ! flock --exclusive --nonblock 9; then
     printf 'Waiting for another Unity job (.scratch/unity.lock)...\n' >&2
     flock --exclusive 9
 fi
-export FFXU_PLAYER_DIR="$root/.build/player"
+export FFXU_PLAYER_DIR="${FFXU_PLAYER_DIR:-$root/.build/player}"
 # the .NET SDK for quickbuild: PATH, else ~/tools/dotnet-sdk-*
 if ! command -v dotnet >/dev/null; then
     for sdk in "$HOME"/tools/dotnet-sdk-1[0-9]; do
