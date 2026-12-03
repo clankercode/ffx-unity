@@ -199,7 +199,7 @@ namespace FFXU.Runtime.UI
                     Debug.Log("ffx selftest: ok   a setting changed, the menu closed and reopened, the setting kept");
                     // Put it back (an isolated data folder holds it anyway).
                     ui.Pause.SelectHome(PauseView.HomeRow.Settings); ui.Pause.SetCategoryForTest(OptionsPanel.InterfacePage);
-                    ui.Pause.ToggleCursorForTest(); ui.Pause.BackForTest(); ui.Pause.BackForTest();
+                    ui.Pause.ToggleCursorForTest(); ui.Pause.BackForTest(); // Settings -> Home (a second Back would resume)
                     _eventFrame = s.Update;
                     ui.Pause.SelectHome(PauseView.HomeRow.Features); Next(now); break;
                 case 10 when ui.Pause.Screen == "Features" && now - _entered > 0.2:
