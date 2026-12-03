@@ -224,12 +224,14 @@ namespace FFXU.Runtime.UI.Battle
                     _segments[on]++;
                     if (on == 1) { _own += (double)_ownTicks / Stopwatch.Frequency * 1000 / _n; _ownBytes += (double)_ownAlloc / _n; }
                     Debug.Log($"ffx battle-ui: cost segment {_segment} (bar {(on == 1 ? "on" : "off")}): {_n} frames, GPU {_gpuSum / _n:F3} ms, main thread {_mainSum / _n:F3} ms"
-                        + (on == 1 ? $", the bar's own code {(double)_ownTicks / Stopwatch.Frequency * 1000 / _n:F4} ms and {(double)_ownAlloc / _n:F1} B a frame" : ""));
+                        + (on == 1 ? $", the bar's own code {(double)_ownTicks / Stopwatch.Frequency * 1000 / _n:F4} ms and {(double)_ownAlloc / _n:F1} B a frame"
+                            + $" (rows {Ms(BattleHudView.RenderTicks, _n)}, motion {Ms(BattleHudView.TickTicks, _n)}, avatars {Ms(BattleHudView.PortraitTicks, _n)} of which the draw hand-over {Ms(BattlePortraits.ExecuteTicks, _n)};"
+                            + $" {hud.Portraits.Drawn - _drawnAt} cell(s) drawn)" : ""));
                 }
                 _segment++;
                 if (_segment == Segments)
                 {
-                    hud.BarEnabled = true; BattleHudView.Measure = false;
+                    hud.BarEnabled = true; BattleHudView.Measure = BattlePortraits.Measure = false;
                     int a = Math.Max(1, _segments[1]), b = Math.Max(1, _segments[0]);
                     Debug.Log($"ffx battle-ui: COST per frame at 60 fps, {Screen.width}x{Screen.height}: GPU {_gpu[1] / a - _gpu[0] / b:F3} ms (frame {_gpu[1] / a:F3} with, {_gpu[0] / b:F3} without); "
                         + $"main thread {_main[1] / a - _main[0] / b:F3} ms (frame {_main[1] / a:F3} with, {_main[0] / b:F3} without); "
@@ -239,15 +241,15 @@ namespace FFXU.Runtime.UI.Battle
                     return;
                 }
                 hud.BarEnabled = _segment % 2 == 0;
-                BattleHudView.Measure = hud.BarEnabled;
-                BattleHudView.MeasuredTicks = 0; BattleHudView.MeasuredBytes = 0;
+                BattleHudView.Measure = BattlePortraits.Measure = hud.BarEnabled;
+                Zero(hud);
                 _segmentAt = now; _n = -30; _gpuSum = _mainSum = _frameSum = 0; _allocSum = 0;
                 return;
             }
             // the first half second of a segment settles
             if (++_n <= 0)
             {
-                if (_n == 0) { _n = 0; BattleHudView.MeasuredTicks = 0; BattleHudView.MeasuredBytes = 0; _gpuSum = _mainSum = _frameSum = 0; _allocSum = 0; }
+                if (_n == 0) { Zero(hud); _gpuSum = _mainSum = _frameSum = 0; _allocSum = 0; }
                 return;
             }
             double gpu = _gpuRecorder.Valid && _gpuRecorder.LastValue > 0 ? _gpuRecorder.LastValue * 1e-6 : 0;
@@ -262,6 +264,15 @@ namespace FFXU.Runtime.UI.Battle
             _frameSum += Time.unscaledDeltaTime * 1000;
             _ownTicks = BattleHudView.MeasuredTicks; _ownAlloc = BattleHudView.MeasuredBytes;
         }
+
+        private long _drawnAt;
+        private void Zero(BattleHudView hud)
+        {
+            BattleHudView.MeasuredTicks = BattleHudView.MeasuredBytes = 0;
+            BattleHudView.RenderTicks = BattleHudView.TickTicks = BattleHudView.PortraitTicks = BattlePortraits.ExecuteTicks = 0;
+            _drawnAt = hud.Portraits.Drawn;
+        }
+        private static string Ms(long ticks, int frames) => ((double)ticks / Stopwatch.Frequency * 1000 / frames).ToString("F4");
 
         // ---- helpers ----
 
