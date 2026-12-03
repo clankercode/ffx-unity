@@ -18,11 +18,11 @@ Tests write NUnit XML reports to `.scratch/`. Editor runs are serialized by `.sc
 The headless boot check needs no game files:
 
 ```sh
-tools/capped.sh nice -n 10 .build/player/linux64/FFXUnity.x86_64 -batchmode -nographics -quit \
-  -logFile "$PWD/.scratch/boot.log" --no-game   # logs "FFXU boot ok", exits 0
+timeout 60 tools/capped.sh nice -n 10 .build/player/linux64/FFXUnity.x86_64 -batchmode -nographics -quit \
+  -logFile "$PWD/.scratch/boot.log" --no-game   # logs "FFXU boot ok", exits 0 in a few seconds
 ```
 
-A player ignores Unity's own `-quit`; `Boot` honours it in batch mode and quits after two frames, unless the native game started (game runs end through their self-tests or benchmarks). `--no-game` keeps a set `FFX_GAME_DIR` from starting the game. Give `-logFile` an absolute path: a player resolves a relative one against its own folder.
+A player ignores Unity's own `-quit`; `Boot` honours it in batch mode and quits after two frames (exit 1 if the game failed to start), unless the native game started or a self-check flag (`--selftest*`, `--bench`, `--shot`, `--ux-shots`, `--world-frame-times`) is given: those end with their own exit code. Players still run under `timeout`. `--no-game` keeps a set `FFX_GAME_DIR` from starting the game. Give `-logFile` an absolute path: a player resolves a relative one against its own folder.
 
 ## Fast iteration
 
