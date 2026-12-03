@@ -1,6 +1,7 @@
 // Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Copied from gd-ffx at dc64581; ffx-unity uses pinned local dependencies.
+// Copied from gd-ffx at dc64581; ffx-unity normalizes motion cache names
+// and uses shared atomic GLB writes.
 
 //! The game's characters for the remaster's character tools (gd-ffx's R6,
 //! docs/remaster-editor.md "Characters"): every character model in the
@@ -357,18 +358,15 @@ impl Importer {
     ) -> Result<std::path::PathBuf> {
         let path =
             crate::character_model_path(name).ok_or_else(|| Error::Missing(name.to_string()))?;
-        let out = cache.join("chr-motions").join(format!("{name}.glb"));
+        let out = cache
+            .join("chr-motions")
+            .join(format!("{}.glb", crate::file_stem(&path)));
         if out.is_file() && crate::glb_format(&out) == Some(crate::FORMAT) {
             return Ok(out);
         }
         let animations = self.character_animations(name)?;
         let glb = self.model_glb_with(&path, &animations)?;
-        if let Some(dir) = out.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = out.with_extension("glb.part");
-        std::fs::write(&tmp, glb)?;
-        std::fs::rename(&tmp, &out)?;
+        crate::write_glb(&out, &glb)?;
         Ok(out)
     }
 

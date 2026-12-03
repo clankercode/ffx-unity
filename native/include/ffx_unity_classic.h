@@ -1,32 +1,55 @@
 #ifndef FFX_UNITY_CLASSIC_H
 #define FFX_UNITY_CLASSIC_H
 
-/* Included by ffx_unity.h. Implemented by native-import. */
+/* Included by ffx_unity.h. Archive operations accept NULL g (before start);
+ * encounter_maps uses g. Copy archive buffers before the next classic, media
+ * or Flash call. Binary scalar arrays are little-endian. Buffer-only results
+ * return 1 for nonempty data, otherwise 0 with a null/empty buffer.
+ * JSON drains (classic_finished and textures_finished) retain the same batch
+ * across size probes and insufficient buffers, advancing only after a copy.
+ * Use a cache outside the game folder and Steam library. */
 int32_t ffxu_classic_open(ffxu_game *g, const char *game_dir, const char *cache);
 int32_t ffxu_classic_request(ffxu_game *g, const char *kind, const char *name);
+/* [{kind,name,path,error}], path or error is empty. */
 int32_t ffxu_classic_finished(ffxu_game *g, char *buf, uint32_t cap);
+/* {ready,level,maps,levels}; when !ready, only ready is present. */
 int32_t ffxu_map_exits(ffxu_game *g, int64_t map, char *buf, uint32_t cap);
-int32_t ffxu_esc_button(ffxu_game *g, int64_t page, int64_t index);
-int32_t ffxu_esc_popup_answer(ffxu_game *g, int32_t yes);
-int32_t ffxu_esc_state(ffxu_game *g, char *buf, uint32_t cap);
+/* {ready,map,groups:[{map,rate,file,level}]}; when !ready, only ready. */
 int32_t ffxu_encounter_maps(ffxu_game *g, char *buf, uint32_t cap);
 int32_t ffxu_decode_text(ffxu_game *g, const uint8_t *text, uint32_t len, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_kernel_name(ffxu_game *g, int64_t id, const char *language, char *buf, uint32_t cap);
+/* PNG bytes: face 0 for 2D, 0–5 for cube; runtime by game name. */
 int32_t ffxu_classic_texture(ffxu_game *g, const char *path, int64_t face, ffxu_buf *out);
 int32_t ffxu_runtime_texture(ffxu_game *g, const char *name, ffxu_buf *out);
 int32_t ffxu_texture_request(ffxu_game *g, int64_t id, const char *kind, const char *name, int64_t face);
+/* [{id,found,width,height,faces,rgba_slot}]; when absent, only id and
+ * found. For each found item, fetch its slot once before the next batch.
+ * Pixels are top-row-first RGBA8. faces is the source face count.
+ * texture_now writes the pixels and the same JSON metadata without a slot. */
 int32_t ffxu_textures_finished(ffxu_game *g, char *buf, uint32_t cap);
+int32_t ffxu_texture_finished_pixels(ffxu_game *g, uint32_t slot, ffxu_buf *out);
 int32_t ffxu_texture_now(ffxu_game *g, const char *kind, const char *name, int64_t face, ffxu_buf *pixels, char *buf, uint32_t cap);
+/* JSON catalogue (see gd-ffx docs/importer.md, The map catalogue). */
 int32_t ffxu_classic_map_catalogue(ffxu_game *g, const char *const *languages, uint32_t count, char *buf, uint32_t cap);
+/* [{name,kind,motions,names:{language:name},points:[{id,kind,element,offset}]}]. */
 int32_t ffxu_classic_characters(ffxu_game *g, const char *const *languages, uint32_t count, char *buf, uint32_t cap);
+/* [{parent,t,r,s}], parent -1 for a root. */
 int32_t ffxu_classic_character_skeleton(ffxu_game *g, const char *name, char *buf, uint32_t cap);
+/* Four LE32 words per developer save: number, map, entrance, scenario. */
 int32_t ffxu_classic_dev_saves(ffxu_game *g, ffxu_buf *out);
+/* [{id,name,bank,sample}]. */
 int32_t ffxu_classic_sounds(ffxu_game *g, const char *kind, const char *language, char *buf, uint32_t cap);
+/* [path,...] sorted. */
 int32_t ffxu_classic_list(ffxu_game *g, const char *needle, char *buf, uint32_t cap);
+/* {found,rate,channels,loop_begin,loop_end}; frame indices, -1 if no loop.
+ * If absent only found; PCM is interleaved signed LE16. */
 int32_t ffxu_classic_sound_pcm(ffxu_game *g, const char *bank, int64_t sample, ffxu_buf *pcm, char *buf, uint32_t cap);
+/* {model,textures:[{id,samplers,parts}]}; parts relative to model. */
 int32_t ffxu_classic_texture_uses(ffxu_game *g, const char *level, char *buf, uint32_t cap);
+/* JSON per-event scripts/MAP1; see gd-ffx docs/remaster-editor.md. */
 int32_t ffxu_classic_map_game_data(ffxu_game *g, const char *level, char *buf, uint32_t cap);
 int32_t ffxu_classic_texture_is_cube(ffxu_game *g, const char *path);
+/* [name,...], selected switches. */
 int32_t ffxu_classic_effect_switches(ffxu_game *g, const char *effect, const char *const *names, uint32_t count, char *buf, uint32_t cap);
 int32_t ffxu_grid_node_name(ffxu_game *g, int64_t kind, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_place_name(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
