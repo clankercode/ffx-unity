@@ -36,7 +36,15 @@ int32_t ffxu_fx_events(ffxu_game *g, ffxu_buf *out);
  * kind << 24 | (serial & 0xffff) << 8 | n, with kind 3 a footstep's walk
  * effect (n the character's slot) and kind 4 a death effect (n the battle
  * actor); serial is the event's. Empty when the update is no longer kept
- * (the last six are). */
+ * (the last 32 are: about a second). */
 int32_t ffxu_fx_draw_owners(ffxu_game *g, int64_t update, ffxu_buf *out);
+
+/* The newest update whose draw owners are stored, or -1. An update's owners
+ * are stored at its boundary, before its snapshot can be read: a capture
+ * asked for by a snapshot's update always has them. ffxu_effect_draws hands
+ * out the newest capture instead when the update asked for is no longer
+ * kept, and that one is drawn after the last boundary: it has no owners yet.
+ * A reader that needs them then asks for this update's capture. */
+int64_t ffxu_fx_owned_update(void);
 
 #endif

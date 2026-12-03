@@ -50,6 +50,8 @@ namespace FFXU.Runtime.Effects.Remaster
         internal void Saw(in FxEvent e, Snapshot s)
         {
             if (!Mine(e)) return;
+            // under the Classic look nothing is shown by a replacement: the pictures count from the game's first event
+            if (_expectClassic && _first < 0) _first = _runtime.Now;
             if (_events++ < 3)
                 Debug.Log($"ffx selftest {Name}: event kind {e.Kind} update {e.Update} slot {e.Slot} a {e.A:x} b {e.B:x} c {e.C:x} d {e.D:x} serial {e.Serial} key {EffectReplacements.KeyOf(e, s.World.Level)}");
         }
@@ -91,7 +93,14 @@ namespace FFXU.Runtime.Effects.Remaster
                     return;
                 }
                 if (!wanted || _busy) return;
-                if (_expectClassic) { Finish(_runtime.Taken == 0 && EffectReplacements.SkippedDraws == 0, "the game's own effect: " + Summary()); return; }
+                if (_expectClassic)
+                {
+                    var steps = EffectReplacements.Find(EffectReplacements.FootstepKey(FootSurfaces.Sand));
+                    bool classic = _runtime.Taken == 0 && EffectReplacements.SkippedDraws == 0 && !EffectsRuntime.Instance.HasActiveReplacement
+                        && (steps == null || steps.Started == 0 && steps.Showing == 0);
+                    Finish(classic, $"the game's own effect, effects={EffectReplacements.Describe()}: " + Summary());
+                    return;
+                }
                 // then the game's pause: the effects' clock must stop with it
                 if (!host.Game.SetPaused(true)) { Finish(false, "the game did not pause: " + Summary()); return; }
                 _phase = 2; _pauseAt = now;
@@ -106,8 +115,10 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (now < _pauseAt + 1.4) return;
                 host.Game.SetPaused(false);
                 var handler = EffectReplacements.Find(_pyreflies ? EffectReplacements.DeathKey : EffectReplacements.FootstepKey(FootSurfaces.Sand));
+                // a capture shown without its owners may have shown the game's own effect for a frame
                 bool ok = _runtime.Taken >= _wanted && EffectReplacements.SkippedDraws > 0 && handler != null && handler.Started >= _wanted
-                    && _pausedFrames > 3 && _pauseDrift == 0;
+                    && _pausedFrames > 3 && _pauseDrift == 0 && EffectsRuntime.Instance.Draw.FxOwnerMisses == 0
+                    && EffectsRuntime.Instance.Draw.FxEarlyDraws == 0;
                 Finish(ok, Summary());
             }
         }
@@ -126,10 +137,49 @@ namespace FFXU.Runtime.Effects.Remaster
         private string Summary()
         {
             var handler = EffectReplacements.Find(_pyreflies ? EffectReplacements.DeathKey : EffectReplacements.FootstepKey(FootSurfaces.Sand));
+            var camera = StateView3D.ClassicCamera;
             return $"{_events} event(s) from the game, {_runtime.Taken} taken, {_fired} shown, {EffectReplacements.SkippedDraws} classic draw(s) skipped, "
+                + (camera == null ? "" : $"camera at {camera.transform.position} depth mode {camera.depthTextureMode}, ")
                 + $"replacement {(handler == null ? "none" : $"started {handler.Started}, showing {handler.Showing} [{handler.Describe()}]")}, "
                 + $"{_captured} picture(s), {_frames} frame(s) with dt {(_maxDt > 0 ? _minDt * 1000 : 0):F2}..{_maxDt * 1000:F2} ms, "
-                + $"paused {_pausedFrames} frame(s) with clock drift {_pauseDrift:G3}";
+                + $"paused {_pausedFrames} frame(s) with clock drift {_pauseDrift:G3}, "
+                + $"{EffectsRuntime.Instance.Draw.FxOwnerRetakes} capture(s) exchanged for one with draw owners, {EffectsRuntime.Instance.Draw.FxOwnerMisses} shown without, {EffectsRuntime.Instance.Draw.FxEarlyDraws} draw(s) shown of an event not yet offered";
+        }
+
+        // --fx-list-quads: where the capture's quads are in the picture (pixels from the top left), each draw's
+        // quads on their own, so a quad seen in a picture can be named
+        private readonly bool _listQuads = GameSettings.Flag("fx-list-quads");
+        private void ListQuads(int width, int height)
+        {
+            var draw = EffectsRuntime.Instance.Draw;
+            var camera = StateView3D.ClassicCamera;
+            if (camera == null) return;
+            var text = new System.Text.StringBuilder($"ffx selftest {Name}: quads of capture {draw.Capture.Update}:");
+            int lines = 0;
+            for (int i = 0; i < draw.Capture.Draws.Count && lines < 120; i++)
+            {
+                var d = draw.Capture.Draws[i];
+                if (d.Vertices < 4 || d.Vertices > 512 || d.Vertices % 4 != 0) continue;
+                string texture = d.Texture ?? "";
+                texture = texture.Substring(texture.LastIndexOf('/') + 1);
+                for (int q = 0; q < d.Vertices / 4 && lines < 120; q++)
+                {
+                    float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, depth = float.MaxValue;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        var p = camera.WorldToScreenPoint(draw.Capture.Positions[d.First + 4 * q + k]);
+                        float x = p.x * width / camera.pixelWidth, y = height - p.y * height / camera.pixelHeight;
+                        x0 = Mathf.Min(x0, x); x1 = Mathf.Max(x1, x); y0 = Mathf.Min(y0, y); y1 = Mathf.Max(y1, y); depth = Mathf.Min(depth, p.z);
+                    }
+                    // only what could be a small square in the picture
+                    if (!(depth > 0) || x1 < 0 || y1 < 0 || x0 > width || y0 > height || x1 - x0 > 400 || y1 - y0 > 400 || x1 - x0 < 4) continue;
+                    var c = draw.Capture.Colours[d.First + 4 * q];
+                    text.Append($"\n  draw {i} quad {q} of {d.Vertices / 4} key {d.Key:x} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} flags {d.Flags:x} pass {d.Pass} "
+                        + $"x {x0:F0}..{x1:F0} y {y0:F0}..{y1:F0} depth {depth:F0} colour ({c.r:F2}, {c.g:F2}, {c.b:F2}, {c.a:F2}) texture {texture}");
+                    lines++;
+                }
+            }
+            Debug.Log(text.ToString());
         }
 
         private IEnumerator Capture(uint update)
@@ -147,6 +197,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 rgb.SetPixels32(rgba.GetPixels32()); rgb.Apply();
                 File.WriteAllBytes(path, rgb.EncodeToPNG());
                 Debug.Log($"ffx selftest {Name}: picture {path} at update {update}, effect time {_runtime.Now - _first:F3} s");
+                if (_listQuads) ListQuads(rgba.width, rgba.height);
             }
             finally
             {

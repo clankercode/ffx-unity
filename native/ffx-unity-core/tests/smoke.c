@@ -11,6 +11,7 @@ int ffxu_c_smoke(void) {
     /* lane R1: no hooks, events or owners without a game */
     ffxu_buf held = { (const uint8_t *)buf, 1 };
     if (ffxu_fx_hooks() != 0 || ffxu_fx_events(NULL, &held) != 0) return 5;
+    if (ffxu_fx_owned_update() != -1) return 7;
     if (ffxu_fx_draw_owners(NULL, 1, &held) != 0 || ffxu_fx_events(NULL, NULL) != 0) return 6;
     return 0;
 }

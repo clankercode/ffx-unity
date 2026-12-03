@@ -13,6 +13,10 @@ namespace FFXU.Interop
         [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_fx_draw_owners(IntPtr g, long update, out NativeMethods.Buffer result);
 
+        [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern long ffxu_fx_owned_update();
+        /// <summary>The newest update whose draw owners are stored, or -1.</summary>
+        public long FxOwnedUpdate => ffxu_fx_owned_update();
         /// <summary>The effect hooks installed, as bits (15: all four, once the game has started).</summary>
         public uint FxHooks => ffxu_fx_hooks();
         /// <summary>The game's footstep and death events since the last call (48 bytes each); the length copied.</summary>
