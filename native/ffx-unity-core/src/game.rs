@@ -226,15 +226,8 @@ impl Game {
     }
 
     pub(crate) fn last_error(&self) -> String {
-        if !self.error.is_empty() {
-            return self.error.clone();
-        }
-        self.outcome
-            .lock()
-            .ok()
-            .and_then(|s| s.clone())
-            .filter(|s| s.starts_with("boot:") || s.starts_with("error:"))
-            .unwrap_or_default()
+        let outcome = self.outcome.lock().ok().and_then(|s| s.clone());
+        last_error_of(&self.error, outcome.as_deref())
     }
 
     pub(crate) fn fail(&mut self, message: &str) -> bool {
@@ -338,6 +331,16 @@ impl Game {
     }
 }
 
+/// Why the game failed to boot or ended with an error, else the last rejected
+/// call. A game that ended with an error wins over an older rejected request,
+/// so the frontend reports the real cause once the game stops.
+fn last_error_of(rejected: &str, outcome: Option<&str>) -> String {
+    outcome
+        .filter(|s| s.starts_with("boot:") || s.starts_with("error:"))
+        .unwrap_or(rejected)
+        .to_owned()
+}
+
 // The host invokes observers on the game main thread immediately before its
 // request queue. Dispatch both party and battle here so a request cannot slip
 // past its preceding party update between the observer and request processing.
@@ -428,6 +431,16 @@ fn run_game(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_error_outranks_an_older_rejected_request() {
+        let rejected = "developer save must be 1..110";
+        assert_eq!(last_error_of("", None), "");
+        assert_eq!(last_error_of(rejected, None), rejected);
+        assert_eq!(last_error_of(rejected, Some("exit(0x0)")), rejected);
+        assert_eq!(last_error_of(rejected, Some("error: boom")), "error: boom");
+        assert_eq!(last_error_of("", Some("boot: no image")), "boot: no image");
+    }
 
     #[test]
     fn protects_existing_non_sandbox_documents_and_reuses_marked_sandbox() {
