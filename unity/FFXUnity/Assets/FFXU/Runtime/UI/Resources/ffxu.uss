@@ -22,3 +22,16 @@
 .ui-pop { position: absolute; color: #f8e2ac; font-size: 30px; -unity-font-style: bold; -unity-text-outline-width: 1.5px; -unity-text-outline-color: #14272a; }
 .ui-gauge { height: 4px; margin-top: 2px; margin-bottom: 7px; background-color: #345960; }
 .ui-gauge-fill { height: 4px; background-color: #84c8ba; }
+
+.save-body { flex-direction: row; flex-shrink: 1; min-height: 0; height: 400px; margin-top: 8px; margin-bottom: 10px; }
+.save-list { flex-grow: 1; flex-basis: 52%; min-width: 0; min-height: 0; }
+.save-list .unity-collection-view__item { background-color: rgba(0,0,0,0); }
+.save-list .unity-collection-view__item--selected > .ui-row { border-left-color: #f3c787; background-color: #21464d; }
+.save-details { flex-basis: 48%; flex-grow: 1; min-width: 0; min-height: 0; padding-left: 14px; border-left-width: 1px; border-left-color: #426a70; font-size: 18px; }
+.save-body-narrow { flex-direction: column; }
+.save-body-narrow .save-details { padding-left: 0; border-left-width: 0; padding-top: 6px; border-top-width: 1px; border-top-color: #426a70; }
+.save-picture { height: 150px; flex-shrink: 0; background-color: #091f29; }
+.save-button { color: #f4f5ec; background-color: #142e38; border-width: 1px; border-color: #426a70; margin-right: 6px; margin-bottom: 3px; font-size: 17px; white-space: normal; }
+.save-button:hover, .save-button:focus { background-color: #27535b; border-color: #84c8ba; }
+.save-tab { border-bottom-width: 3px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
+.save-tab-selected, .save-tab-selected:disabled { color: #ffe1aa; background-color: #21464d; border-bottom-color: #f3c787; opacity: 1; }

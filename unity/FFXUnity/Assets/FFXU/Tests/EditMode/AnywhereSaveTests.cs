@@ -58,6 +58,31 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void SelectedSaveReadsPartyStatsFromItsOwnGameRecord()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-details-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var library = new SaveLibrary(root);
+                var bytes = new byte[SaveLibrary.SaveSize];
+                for (int i = 5; i < 12; ++i) bytes[i] = 0xff;
+                bytes[5] = 2;
+                const int member = 0x40 + 0x55cc + 2 * 0x94;
+                bytes[member + 0x1c] = 0x34; bytes[member + 0x1d] = 0x12;
+                bytes[member + 0x24] = 0x45; bytes[member + 0x25] = 0x23;
+                bytes[member + 0x3b] = 12;
+                var entry = library.Save(bytes, "{}", null, "Party", true);
+                var party = library.ReadParty(entry);
+                Assert.That(party, Has.Count.EqualTo(1));
+                Assert.That(party[0].Id, Is.EqualTo(2));
+                Assert.That(party[0].Hp, Is.EqualTo(0x1234));
+                Assert.That(party[0].MaxHp, Is.EqualTo(0x2345));
+                Assert.That(party[0].SphereLevels, Is.EqualTo(12));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [Test]
         public void QuickRotationLeavesTenAndDoesNotRemoveKeptSaves()
         {
             var root = Path.Combine(Path.GetTempPath(), "ffxu-saves-" + Guid.NewGuid().ToString("N"));
