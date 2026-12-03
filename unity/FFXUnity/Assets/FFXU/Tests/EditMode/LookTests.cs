@@ -245,12 +245,23 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// The render-graph tests need a graphics device: a graph cannot make its textures without one. The
+        /// project's test run has none (-nographics), so there they are skipped, and the blur's allocation is
+        /// measured in the player on the real GPU instead (--look-test with --look-bench, "gc_bytes_per_frame").
+        /// </summary>
+        private static void RequireGraphicsDevice()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                Assert.Ignore("The masked blur's render-graph test requires a graphics device.");
+        }
+
+        /// <summary>
         /// Records and runs the blur in a render graph of its own, as a renderer does each frame. The graph's
-        /// commands go to a buffer that is never sent to a device (the tests run without one).
+        /// commands go to a buffer that is never sent to the device.
         /// </summary>
         private sealed class GraphRun : System.IDisposable
         {
-            private readonly RenderGraph _graph = new RenderGraph("LookTests");
+            private readonly RenderGraph _graph;
             private readonly CommandBuffer _cmd = new CommandBuffer { name = "LookTests" };
             private readonly RTHandle _source, _mask, _destination;
             private readonly Material _material;
@@ -259,6 +270,7 @@ namespace FFXU.Tests
 
             public GraphRun()
             {
+                _graph = new RenderGraph("LookTests");
                 _source = RTHandles.Alloc(256, 144, colorFormat: GraphicsFormat.R8G8B8A8_SRGB, name: "LookTests source");
                 _destination = RTHandles.Alloc(256, 144, colorFormat: GraphicsFormat.R8G8B8A8_SRGB, name: "LookTests destination");
                 _mask = RTHandles.Alloc(64, 36, colorFormat: GraphicsFormat.R8_UNorm, name: "LookTests mask");
@@ -304,6 +316,7 @@ namespace FFXU.Tests
         [Test]
         public void RecordingTheBlurDoesNotAllocate()
         {
+            RequireGraphicsDevice();
             using var run = new GraphRun();
             run.Settings.MaxRadius = 40f; run.Settings.Refraction = 4f; run.Settings.Chromatic = 1f;
             for (int i = 0; i < 4; i++) run.Frame(); // the graph's pools and the pass data fill
@@ -315,6 +328,7 @@ namespace FFXU.Tests
         [Test]
         public void AWholeFrameOfTheBlurDoesNotAllocate()
         {
+            RequireGraphicsDevice();
             using var run = new GraphRun();
             run.Settings.MaxRadius = 40f;
             for (int i = 0; i < 4; i++) run.Frame();
@@ -324,6 +338,7 @@ namespace FFXU.Tests
         [Test]
         public void ChangingTheBlurEachFrameDoesNotAllocate()
         {
+            RequireGraphicsDevice();
             using var run = new GraphRun();
             // as a fade does: other radii, so another number of pyramid levels, from one frame to the next
             var look = MaskedBlurSettings.Default;
