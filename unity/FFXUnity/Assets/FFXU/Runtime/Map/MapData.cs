@@ -176,4 +176,76 @@ namespace FFXU.Runtime.RoomMap
             return places;
         }
     }
+
+    /// <summary>A way over the walk mesh's open triangles, for the check that walks the player to an exit.</summary>
+    public static class MapRoute
+    {
+        /// <summary>
+        /// Points to walk through from <paramref name="from"/> to <paramref name="to"/> (Unity space): the middle of
+        /// each edge crossed, then <paramref name="to"/>. Empty when the two are not joined by open floor.
+        /// </summary>
+        public static List<Vector3> Find(WalkMesh mesh, Vector3 from, Vector3 to)
+        {
+            var way = new List<Vector3>();
+            int n = mesh.TriangleCount;
+            int start = Nearest(mesh, from), goal = Nearest(mesh, to);
+            if (start < 0 || goal < 0) return way;
+            // breadth first from the goal: each triangle's next step towards it
+            var next = new int[n];
+            for (int i = 0; i < n; i++) next[i] = -2;
+            var queue = new Queue<int>();
+            next[goal] = -1;
+            queue.Enqueue(goal);
+            while (queue.Count > 0 && next[start] == -2)
+            {
+                int t = queue.Dequeue();
+                for (int k = 0; k < 3; k++)
+                {
+                    int o = mesh.Triangles[t * 7 + 3 + k];
+                    if (o < 0 || o >= n || mesh.Blocked(o) || next[o] != -2) continue;
+                    next[o] = t;
+                    queue.Enqueue(o);
+                }
+            }
+            if (next[start] == -2) return way;
+            for (int t = start; t != goal; t = next[t]) way.Add(Between(mesh, t, next[t]));
+            way.Add(to);
+            return way;
+        }
+
+        private static Vector3 Corner(WalkMesh mesh, int triangle, int k)
+        {
+            int v = mesh.Triangles[triangle * 7 + k] * 3;
+            return MapData.World(mesh.Vertices[v], mesh.Vertices[v + 1], mesh.Vertices[v + 2]);
+        }
+
+        /// <summary>The middle of the edge two neighbours share (edge k joins corners k and k + 1).</summary>
+        private static Vector3 Between(WalkMesh mesh, int a, int b)
+        {
+            for (int pass = 0; pass < 2; pass++, (a, b) = (b, a))
+                for (int k = 0; k < 3; k++)
+                    if (mesh.Triangles[a * 7 + 3 + k] == b) return (Corner(mesh, a, k) + Corner(mesh, a, (k + 1) % 3)) * .5f;
+            return (Corner(mesh, b, 0) + Corner(mesh, b, 1) + Corner(mesh, b, 2)) / 3;
+        }
+
+        /// <summary>The open triangle under a point (the nearest in height), else the one whose middle is nearest.</summary>
+        private static int Nearest(WalkMesh mesh, Vector3 p)
+        {
+            int best = -1, under = -1;
+            float bestDistance = float.MaxValue, underHeight = float.MaxValue;
+            for (int t = 0; t < mesh.TriangleCount; t++)
+            {
+                if (mesh.Blocked(t)) continue;
+                Vector3 a = Corner(mesh, t, 0), b = Corner(mesh, t, 1), c = Corner(mesh, t, 2), m = (a + b + c) / 3;
+                float d = (m.x - p.x) * (m.x - p.x) + (m.z - p.z) * (m.z - p.z);
+                if (d < bestDistance) { bestDistance = d; best = t; }
+                float s0 = Side(a, b, p), s1 = Side(b, c, p), s2 = Side(c, a, p);
+                bool inside = s0 >= 0 && s1 >= 0 && s2 >= 0 || s0 <= 0 && s1 <= 0 && s2 <= 0;
+                if (inside && Mathf.Abs(m.y - p.y) < underHeight) { underHeight = Mathf.Abs(m.y - p.y); under = t; }
+            }
+            return under >= 0 ? under : best;
+        }
+
+        private static float Side(Vector3 a, Vector3 b, Vector3 p) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+    }
 }
