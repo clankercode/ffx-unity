@@ -46,7 +46,7 @@ pub struct Snapshots {
 
 impl Snapshots {
     /// A new snapshot came (the game's main thread: only stores it).
-    pub fn push(&self, s: &Arc<Snapshot>, battle_help: Vec<u8>) {
+    pub fn push(&self, s: &Arc<Snapshot>, battle_help: Arc<[u8]>) {
         let now = Instant::now();
         let Ok(mut p) = self.pair.lock() else { return };
         if let Some(at) = p.at {
@@ -60,7 +60,7 @@ impl Snapshots {
         p.previous = p.current.take();
         p.current = Some(Arc::new(Frame {
             snapshot: Arc::clone(s),
-            battle_help: battle_help.into(),
+            battle_help,
             bytes: OnceLock::new(),
         }));
         p.at = Some(now);
@@ -131,29 +131,53 @@ pub fn global() -> &'static Arc<Snapshots> {
     S.get_or_init(Arc::default)
 }
 
+pub(crate) fn empty_help() -> Arc<[u8]> {
+    static EMPTY: OnceLock<Arc<[u8]>> = OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(Arc::default))
+}
+
 /// Registers the observer that feeds [`global`] on the game `shared` (the
 /// boot's, before its entry runs).
 pub fn observe(shared: &ffx_host::exec::Shared) {
     let s = Arc::clone(global());
     let weak = Arc::downgrade(shared.arena());
+    let cache = Mutex::new(crate::message_text::TextCache::default());
+    let profile = std::env::var_os("FFXU_TEXT_PROFILE").is_some();
+    let totals = Mutex::new([(0u32, 0u128); 2]);
     shared.observers.add(Arc::new(move |snap| {
-        if snap.messages.is_empty() && !snap.world.battle {
-            s.push(snap, Vec::new());
-            return;
+        let start = profile.then(Instant::now);
+        let has_windows = !snap.messages.is_empty();
+        if !has_windows && !snap.world.battle {
+            s.push(snap, empty_help());
+        } else if let Some(arena) = weak.upgrade() {
+            let read = |at, out: &mut [u8]| {
+                if !arena.is_mapped(at, out.len()) {
+                    return false;
+                }
+                arena.read_bytes(at, out);
+                true
+            };
+            let mut snapshot = Arc::clone(snap);
+            let mut cache = cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let help = crate::message_text::capture(&read, &mut snapshot, &mut cache);
+            s.push(&snapshot, help);
         }
-        let Some(arena) = weak.upgrade() else {
-            return;
-        };
-        let read = |at, out: &mut [u8]| {
-            if !arena.is_mapped(at, out.len()) {
-                return false;
+        if let Some(start) = start {
+            let nanos = start.elapsed().as_nanos();
+            if let Ok(mut values) = totals.lock() {
+                let (count, total) = &mut values[usize::from(has_windows)];
+                *count += 1;
+                *total += nanos;
+                if *count % 30 == 0 {
+                    eprintln!(
+                        "FFXU text observer: windows={has_windows} updates={count} mean_ns={}",
+                        *total / u128::from(*count)
+                    );
+                }
             }
-            arena.read_bytes(at, out);
-            true
-        };
-        let mut snapshot = Arc::clone(snap);
-        let help = crate::message_text::capture(&read, &mut snapshot);
-        s.push(&snapshot, help);
+        }
     }));
 }
 
@@ -171,7 +195,7 @@ mod tests {
                     update: u,
                     ..Snapshot::default()
                 }),
-                Vec::new(),
+                Arc::default(),
             );
         }
         assert_eq!(s.update(), 3);
@@ -187,7 +211,7 @@ mod tests {
                 update: 4,
                 ..Snapshot::default()
             }),
-            Vec::new(),
+            Arc::default(),
         );
         assert!(Arc::ptr_eq(&cur, &s.encoded().previous.unwrap()));
     }
