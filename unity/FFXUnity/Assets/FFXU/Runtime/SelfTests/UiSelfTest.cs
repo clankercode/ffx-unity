@@ -161,8 +161,11 @@ namespace FFXU.Runtime.UI
                     Shot("booster"); Tap(host, 0x30); Next(now); break;
                 case 18 when s.World.Paused && now - _entered > 0.5:
                     Shot("pause"); Tap(host, 0x30); Next(now); break;
-                case 19 when !s.World.Paused && now - _entered > 0.35:
+                case 19 when !s.World.Paused:
                     Finish(true, "mouse hover and touch pick through the game's cursor, ESC menu and options, parameter confirmations, booster and pause"); break;
+                case 19 when now - _entered >= 0.6:
+                    // Pause_Update only accepts a fresh Start edge after its fade-in.
+                    Tap(host, 0x30); _entered = now; break;
             }
         }
 
