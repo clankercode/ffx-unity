@@ -75,13 +75,21 @@ tools/native.sh build linux && tools/native.sh install-unity linux
 tools/unity.sh build linux64
 export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
 mkdir -p .scratch/b1
-FFX_NO_STEAM=1 xvfb-run -a tools/capped.sh nice -n 10 \
+FFX_NO_STEAM=1 tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a \
   .build/player/linux64/FFXUnity.x86_64 -batchmode -logFile "$PWD/.scratch/b1/selftest.log" \
-  --data-dir="$PWD/.scratch/b1/selftest-data" --selftest
-FFX_NO_STEAM=1 xvfb-run -a tools/capped.sh nice -n 10 \
+  --data-dir="$PWD/.scratch/b1/selftest-data" --mute --selftest
+FFX_NO_STEAM=1 tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a \
   .build/player/linux64/FFXUnity.x86_64 -batchmode -logFile "$PWD/.scratch/b1/devsave.log" \
-  --data-dir="$PWD/.scratch/b1/devsave-data" --selftest-devsave --devsave=7
+  --data-dir="$PWD/.scratch/b1/devsave-data" --mute --selftest-devsave --devsave=7
 ```
+
+**Every automated player run goes through `tools/headless-env.sh`.** Unity's own engine audio (FMOD)
+starts before any of FFXU's code runs, so FFXU's mute flag can't stop it opening a device. With no
+PulseAudio it falls back to ALSA, which probes every sound card and, through the desktop's runtime
+folder, can reach the machine owner's live PipeWire session. It has also hung a player at start-up. The
+script gives the run a private, empty runtime folder and points PulseAudio, PipeWire, Wayland and D-Bus at
+nothing. It also makes ALSA's default device a null sink (`tools/null-alsa.conf`). A traced boot with it
+touches nothing under `/run/user` and opens `/dev/snd` 8 times, not about 8,000.
 
 `--devsave=N` requests a developer save once an event starts. F12 shows the
 developer overlay, F9 the frame times, F10 the options; F1-F4 always reach
