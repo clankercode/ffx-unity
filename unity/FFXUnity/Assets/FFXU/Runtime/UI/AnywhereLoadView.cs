@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading.Tasks;
 using FFXU.Runtime.Saves;
 using UnityEngine;
@@ -12,9 +13,15 @@ namespace FFXU.Runtime.UI
     // Shared save-screen presentation. The host owns the game's open/close handshake.
     internal sealed class AnywhereLoadView : VisualElement
     {
-        private const int PageSize = 24;
-        private readonly Label _title = new() { style = { fontSize = 26 } };
-        private readonly ListView _list = new() { fixedItemHeight = 62, virtualizationMethod = CollectionVirtualizationMethod.FixedHeight };
+        private const int PageSize = 24, RowHeight = 68;
+        private readonly Label _title;
+        private readonly VisualElement _panel, _body;
+        private readonly Image _picture = new() { scaleMode = ScaleMode.ScaleToFit };
+        private readonly Label _details, _party;
+        private Func<int, string>? _placeName;
+        private Func<SavedPartyMember, string>? _decode;
+        private SaveEntry? _shown;
+        private readonly ListView _list = new() { fixedItemHeight = RowHeight, virtualizationMethod = CollectionVirtualizationMethod.FixedHeight };
         private readonly Label _status = new();
         private readonly Button _classic, _anywhere, _primary, _copy, _keep, _delete;
         private readonly VisualElement _confirmation = new();
@@ -26,7 +33,7 @@ namespace FFXU.Runtime.UI
         private readonly List<SaveEntry> _quick = new();
         private SaveLibrary? _library;
         private Func<SaveEntry, Texture2D?>? _thumbnail;
-        private bool _book, _saving, _busy, _active;
+        private bool _book, _saving, _busy, _active, _externalBusy, _japanese;
         private int _generation;
         private Action? _confirm;
         internal event Action<SaveEntry>? Load;
@@ -36,37 +43,57 @@ namespace FFXU.Runtime.UI
 
         internal AnywhereLoadView()
         {
-            Add(_title);
-            var books = Bar(); Add(books);
+            AddToClassList("ui-dimmer");
+            style.justifyContent = Justify.Center;
+            style.alignItems = Align.Center;
+            _panel = Ui.Panel(this, "save-screen", 990);
+            _panel.style.position = Position.Relative;
+            _panel.style.maxHeight = Length.Percent(95);
+            _title = Ui.Label(_panel, "ui-title");
+            _title.style.fontSize = 26;
+            var books = Bar(); _panel.Add(books);
             _anywhere = ActionButton(books, "Anywhere", () => SwitchBook(false));
             _classic = ActionButton(books, "Classic", () => SwitchBook(true));
-            Add(_list);
-            _list.style.height = 360;
+            _classic.AddToClassList("save-tab"); _anywhere.AddToClassList("save-tab");
+            _body = new VisualElement(); _body.AddToClassList("save-body"); _panel.Add(_body);
+            _body.Add(_list); _list.AddToClassList("save-list");
+            var details = new ScrollView(); details.AddToClassList("save-details"); _body.Add(details);
+            _picture.AddToClassList("save-picture"); details.Add(_picture);
+            _picture.style.display = DisplayStyle.None;
+            _details = Ui.Label(details, "ui-copy");
+            _party = Ui.Label(details, "ui-copy");
+            _panel.RegisterCallback<GeometryChangedEvent>(e =>
+                _body.EnableInClassList("save-body-narrow", e.newRect.width < 600));
             _list.style.flexShrink = 1;
+            _list.focusable = true;
             _list.style.minHeight = 0;
             _list.makeItem = MakeRow;
             _list.bindItem = BindRow;
-            _list.unbindItem = (element, _) => ((Row)element).ClearPicture();
+            _list.unbindItem = (element, _) => ((Row)element).Unbind();
             _list.destroyItem = element => ((Row)element).ClearPicture();
-            _list.selectionChanged += _ => UpdateActions();
+            _list.selectionChanged += _ =>
+            {
+                _list.Query<Row>().ForEach(row => row.SetSelected(_list.selectedIndex));
+                UpdateActions();
+            };
             _list.itemsChosen += _ => Submit();
-            var actions = Bar(); Add(actions);
+            var actions = Bar(); _panel.Add(actions);
             _primary = ActionButton(actions, "Load", Submit);
             _copy = ActionButton(actions, "Copy autosave to a new slot", Copy);
-            _keep = ActionButton(actions, "Keep", () => ChangeManaged(false));
+            _keep = ActionButton(actions, "Protect from rotation", () => ChangeManaged(false));
             _delete = ActionButton(actions, "Delete", () => ChangeManaged(true));
             ActionButton(actions, "Back", GoBack);
-            Add(_status);
+            _panel.Add(_status);
             _status.style.whiteSpace = WhiteSpace.Normal;
-            Add(_confirmation);
+            _panel.Add(_confirmation);
             _prompt.style.whiteSpace = WhiteSpace.Normal;
             _confirmation.Add(_prompt);
             var confirmActions = Bar(); _confirmation.Add(confirmActions);
             _cancel = ActionButton(confirmActions, "Cancel", Cancel);
             _accept = ActionButton(confirmActions, "Confirm", Accept);
             _confirmation.style.display = DisplayStyle.None;
-            RegisterCallback<NavigationCancelEvent>(e => { GoBack(); e.StopPropagation(); });
-            RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == KeyCode.Escape) { GoBack(); e.StopPropagation(); } });
+            // The owner consumes Back independently of UI Toolkit focus.
+            RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation());
             style.display = DisplayStyle.None;
         }
 
@@ -74,14 +101,17 @@ namespace FFXU.Runtime.UI
         private static Button ActionButton(VisualElement parent, string text, Action action)
         {
             var button = new Button(action) { text = text, style = { minHeight = 44 } };
+            button.AddToClassList("ui-row");
+            button.AddToClassList("save-button");
             parent.Add(button);
             return button;
         }
 
-        internal void Open(SaveLibrary library, bool classic, bool saving)
+        internal void Open(SaveLibrary library, bool classic, bool saving, Func<int, string>? placeName = null,
+            Func<SavedPartyMember, string>? decode = null, bool japanese = false)
         {
             _library = library;
-            _thumbnail = null;
+            _thumbnail = null; _placeName = placeName; _decode = decode; _japanese = japanese;
             _saving = saving;
             Reveal();
             SwitchBook(classic);
@@ -96,7 +126,7 @@ namespace FFXU.Runtime.UI
             _book = false;
             ResetRows();
             Reveal();
-            _classic.SetEnabled(false); _anywhere.SetEnabled(false);
+            UpdateTabs();
             _quick.AddRange(rows);
             RefreshIndex();
         }
@@ -113,11 +143,10 @@ namespace FFXU.Runtime.UI
 
         private async void SwitchBook(bool classic, int? select = null)
         {
-            if (!_active || _busy || Confirming || _library is not { } library) return;
+            if (!_active || _externalBusy || _busy || Confirming || _library is not { } library) return;
             ResetRows();
             _book = classic;
-            _classic.SetEnabled(!_saving && !classic);
-            _anywhere.SetEnabled(!_saving && classic);
+            UpdateTabs();
             _status.text = "Finding saves…";
             int generation = _generation;
             try
@@ -160,21 +189,59 @@ namespace FFXU.Runtime.UI
         private void BindRow(VisualElement element, int index)
         {
             var row = (Row)element;
-            row.ClearPicture();
+            row.Unbind();
+            row.Index = index;
+            row.SetSelected(_list.selectedIndex);
             var entry = Entry(index);
-            if (_saving && index == 0) { row.Label.text = "New save"; return; }
+            if (_saving && index == 0) { row.Heading.text = "New save"; return; }
             if (entry == null)
             {
                 int slotIndex = index - Prefix;
-                row.Label.text = _loadedPages.Contains(slotIndex / PageSize)
+                row.Heading.text = _loadedPages.Contains(slotIndex / PageSize)
                     ? "Save unavailable" : $"Save {_slots[slotIndex]}";
                 FetchPage(slotIndex / PageSize);
                 return;
             }
-            string book = entry.Classic ? "Classic" : "Anywhere";
-            string time = entry.Header is { } h ? $"   {h.PlaySeconds / 3600:D2}:{h.PlaySeconds / 60 % 60:D2}:{h.PlaySeconds % 60:D2}" : "";
-            row.Label.text = $"{entry.Label}\n{book}{time}";
+            row.Heading.text = $"{entry.Label}  ·  {Location(entry)}";
+            row.Subtitle.text = $"{PlayTime(entry)}  ·  {SavedAt(entry)}";
             if (_thumbnail?.Invoke(entry) is { } image) row.Picture.image = image;
+            else if (_library != null) FillRowPicture(row, entry);
+
+        }
+
+        private async void FillRowPicture(Row row, SaveEntry entry)
+        {
+            int binding = row.Binding;
+            var bytes = await PictureBytes(entry);
+            if (row.Binding == binding) row.Picture.image = DecodePicture(bytes);
+        }
+
+        private async Task<byte[]> PictureBytes(SaveEntry entry)
+        {
+            if (_library is not { } library) return Array.Empty<byte>();
+            bool japanese = _japanese;
+            try { return await Task.Run(() => library.ReadPicture(entry, japanese)); }
+            catch (Exception) { return Array.Empty<byte>(); }
+        }
+
+        private static Texture2D? DecodePicture(byte[] bytes)
+        {
+            if (bytes.Length == 0) return null;
+            var texture = new Texture2D(2, 2);
+            if (ImageConversion.LoadImage(texture, bytes, true)) return texture;
+            UnityEngine.Object.Destroy(texture);
+            return null;
+        }
+
+        private async void FillSelectedPicture(SaveEntry entry)
+        {
+            int generation = _generation;
+            var bytes = await PictureBytes(entry);
+            if (generation != _generation || !ReferenceEquals(entry, _shown)) return;
+            if (DecodePicture(bytes) is not { } image) return;
+            if (_picture.image != null) UnityEngine.Object.Destroy(_picture.image);
+            _picture.image = image;
+            _picture.style.display = DisplayStyle.Flex;
         }
 
         private async void FetchPage(int page)
@@ -198,7 +265,7 @@ namespace FFXU.Runtime.UI
 
         internal void Submit()
         {
-            if (_busy || !_active) return;
+            if (_externalBusy || _busy || !_active) return;
             if (Confirming) { if (_accept.focusController?.focusedElement == _accept) Accept(); else Cancel(); return; }
             var entry = Entry(_list.selectedIndex);
             if (_saving)
@@ -211,7 +278,7 @@ namespace FFXU.Runtime.UI
 
         private async void Copy()
         {
-            if (_busy || _library is not { } library) return;
+            if (_externalBusy || _busy || _library is not { } library) return;
             _busy = true; UpdateActions();
             int generation = _generation;
             try
@@ -226,7 +293,7 @@ namespace FFXU.Runtime.UI
 
         private void ChangeManaged(bool delete)
         {
-            if (_busy || Confirming || Entry(_list.selectedIndex) is not { Stock: false } entry || _library == null) return;
+            if (_externalBusy || _busy || Confirming || Entry(_list.selectedIndex) is not { Stock: false } entry || _library == null) return;
             if (delete) Ask("Delete this save?", "Delete save", () => WriteManaged(entry, true));
             else WriteManaged(entry, false);
         }
@@ -252,11 +319,72 @@ namespace FFXU.Runtime.UI
         private void UpdateActions()
         {
             var entry = Entry(_list.selectedIndex);
-            bool managed = !_saving && !_busy && !Confirming && _library != null && entry is { Stock: false };
+            ShowDetails(entry);
+            bool managed = !_saving && !_externalBusy && !_busy && !Confirming && _library != null && entry is { Stock: false };
             _keep.SetEnabled(managed && entry is { Kept: false });
             _delete.SetEnabled(managed);
-            _primary.SetEnabled(!_busy && !Confirming && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry != null));
-            _copy.SetEnabled(!_busy && !Confirming && _entries.TryGetValue(0, out var first) && first.Id == "0");
+            _primary.SetEnabled(!_externalBusy && !_busy && !Confirming && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry != null));
+            _copy.SetEnabled(!_externalBusy && !_busy && !Confirming && _entries.TryGetValue(0, out var first) && first.Id == "0");
+        }
+
+        private void UpdateTabs()
+        {
+            _classic.EnableInClassList("save-tab-selected", _book);
+            _anywhere.EnableInClassList("save-tab-selected", !_book);
+            _classic.SetEnabled(!_saving && _library != null);
+            _anywhere.SetEnabled(!_saving && _library != null);
+        }
+
+        private string Location(SaveEntry entry)
+        {
+            int? place = entry.Header?.Place;
+            if (!place.HasValue) return "Unknown location";
+            var name = _placeName?.Invoke(place.Value);
+            return string.IsNullOrWhiteSpace(name) ? $"Location {place}" : name;
+        }
+
+        private static string SavedAt(SaveEntry entry) => DateTimeOffset.TryParse(entry.saved, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out var date) ? date.LocalDateTime.ToString("g") : "Unknown date";
+
+        private static string PlayTime(SaveEntry entry) => entry.Header is { } h
+            ? $"{h.PlaySeconds / 3600:D2}:{h.PlaySeconds / 60 % 60:D2}:{h.PlaySeconds % 60:D2}" : "—";
+
+        private async void ShowDetails(SaveEntry? entry)
+        {
+            if (ReferenceEquals(entry, _shown)) return;
+            _shown = entry;
+            if (_picture.image != null) UnityEngine.Object.Destroy(_picture.image);
+            _picture.image = null;
+            _picture.style.display = DisplayStyle.None;
+            _party.text = "";
+            if (entry == null) { _details.text = ""; return; }
+            if (_thumbnail?.Invoke(entry) is { } image)
+            {
+                _picture.image = image;
+                _picture.style.display = DisplayStyle.Flex;
+            }
+            _details.text = $"{Location(entry)}\n{(entry.Classic ? "Classic" : "Anywhere")} · {SavedAt(entry)}\nPlay time: {PlayTime(entry)}    Gil: {entry.Header?.Gil.ToString("N0") ?? "—"}";
+            if (!entry.Classic) _details.text += "\nLoads at the room’s entrance.";
+            if (_library is not { } library) return;
+            FillSelectedPicture(entry);
+            int generation = _generation;
+            try
+            {
+                var party = await Task.Run(() => library.ReadParty(entry));
+                if (generation != _generation || !ReferenceEquals(entry, _shown)) return;
+                var lines = new List<string>(party.Count);
+                foreach (var member in party)
+                {
+                    var name = _decode?.Invoke(member);
+                    if (string.IsNullOrEmpty(name)) name = $"Party member {member.Id + 1}";
+                    lines.Add($"{name}   S.Lv {member.SphereLevels}   HP {member.Hp:N0}/{member.MaxHp:N0}");
+                }
+                _party.text = string.Join("\n", lines);
+            }
+            catch (Exception e)
+            {
+                if (generation == _generation && ReferenceEquals(entry, _shown)) _party.text = $"Party details unavailable: {e.Message}";
+            }
         }
 
         private void Ask(string text, string verb, Action action)
@@ -266,7 +394,7 @@ namespace FFXU.Runtime.UI
             _list.SetEnabled(false); UpdateActions();
             _cancel.Focus();
         }
-        private void Accept() { var action = _confirm; Cancel(); action?.Invoke(); }
+        internal void Accept() { var action = _confirm; Cancel(); action?.Invoke(); }
         internal void Cancel()
         {
             bool wasConfirming = Confirming;
@@ -276,32 +404,54 @@ namespace FFXU.Runtime.UI
             UpdateActions();
             if (wasConfirming) _list.Focus();
         }
-        private void GoBack()
+        internal void Operation(bool busy, string? status = null)
+        {
+            _externalBusy = busy;
+            if (status != null) _status.text = status;
+            UpdateActions();
+        }
+
+        internal void GoBack()
         {
             if (Confirming) Cancel();
-            else if (!_busy) { Hide(); Closed?.Invoke(); }
+            else if (!_externalBusy && !_busy) { if (Closed == null) Hide(); else Closed(); }
         }
         internal void Hide()
         {
-            _active = false; _busy = false; ResetRows();
+            _active = false; _busy = false; _externalBusy = false; ResetRows();
             style.display = DisplayStyle.None;
         }
 
         private sealed class Row : VisualElement
         {
             internal readonly Image Picture = new() { scaleMode = ScaleMode.ScaleToFit };
-            internal readonly Label Label = new();
+            internal readonly Label Heading, Subtitle;
+            internal int Index = -1;
+            internal int Binding;
             internal Row()
             {
-                style.flexDirection = FlexDirection.Row;
-                style.alignItems = Align.Center;
-                style.height = 60;
+                AddToClassList("ui-row");
+                AddToClassList("save-row");
+                style.height = RowHeight - 2;
                 Picture.style.width = 96; Picture.style.height = 54; Picture.style.flexShrink = 0;
-                Label.style.flexGrow = 1; Label.style.minWidth = 0; Label.style.overflow = Overflow.Hidden;
-                Add(Picture); Add(Label);
+                Add(Picture);
+                var text = new VisualElement { pickingMode = PickingMode.Ignore };
+                text.AddToClassList("save-row-text");
+                Add(text);
+                Heading = Ui.Label(text, "save-row-heading");
+                Subtitle = Ui.Label(text, "save-row-subtitle");
+            }
+            internal void SetSelected(int selected) => EnableInClassList("save-row-selected", Index >= 0 && Index == selected);
+            internal void Unbind()
+            {
+                Index = -1;
+                SetSelected(-1);
+                ClearPicture();
+                Heading.text = Subtitle.text = "";
             }
             internal void ClearPicture()
             {
+                ++Binding;
                 if (Picture.image is Texture2D image) UnityEngine.Object.Destroy(image);
                 Picture.image = null;
             }

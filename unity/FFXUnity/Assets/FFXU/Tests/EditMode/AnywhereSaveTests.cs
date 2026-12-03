@@ -58,6 +58,82 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void NewNumberedSavePublishesIntoAnEmptyBook()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-new-slot-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var library = new SaveLibrary(root);
+                var data = new byte[SaveLibrary.SaveSize];
+                library.WriteNumbered(true, null, data, "new");
+                var entry = library.ReadSlotPage(true, new[] { 1 }, 0, 1)[0];
+                Assert.That(entry.metadata, Is.EqualTo("new"));
+                Assert.That(library.Load(entry), Is.EqualTo(data));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void OverwriteReplacesSidecarsOrRemovesAbsentOnes(bool withMetadata, bool withPicture)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-overwrite-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(root, "anywhere")).FullName;
+                var slot = Path.Combine(directory, "ffx_001");
+                File.WriteAllBytes(slot, new byte[SaveLibrary.SaveSize]);
+                File.WriteAllText(slot + ".json", "{\"version\":1,\"metadata\":\"old\"}");
+                File.WriteAllBytes(slot + ".png", new byte[] { 1, 2, 3 });
+                var library = new SaveLibrary(root);
+                var entry = library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0];
+                var replacement = new byte[SaveLibrary.SaveSize];
+                replacement[0x14] = 42;
+                var picture = new byte[] { 4, 5, 6 };
+                library.WriteNumbered(false, entry, replacement, withMetadata ? "new" : null,
+                    withPicture ? picture : null);
+
+                Assert.That(File.ReadAllBytes(slot), Is.EqualTo(replacement));
+                Assert.That(File.Exists(slot + ".json"), Is.EqualTo(withMetadata));
+                Assert.That(File.Exists(slot + ".png"), Is.EqualTo(withPicture));
+                var updated = library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0];
+                Assert.That(updated.metadata, Is.EqualTo(withMetadata ? "new" : ""));
+                if (withPicture) Assert.That(File.ReadAllBytes(updated.Thumbnail), Is.EqualTo(picture));
+                else Assert.That(updated.Thumbnail, Is.Empty);
+                Assert.That(Directory.GetFileSystemEntries(directory),
+                    Has.Length.EqualTo(1 + (withMetadata ? 1 : 0) + (withPicture ? 1 : 0)));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [Test]
+        public void SelectedSaveReadsPartyStatsFromItsOwnGameRecord()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-details-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var library = new SaveLibrary(root);
+                var bytes = new byte[SaveLibrary.SaveSize];
+                for (int i = 5; i < 12; ++i) bytes[i] = 0xff;
+                bytes[5] = 2;
+                const int member = 0x40 + 0x55cc + 2 * 0x94;
+                bytes[member + 0x1c] = 0x34; bytes[member + 0x1d] = 0x12;
+                bytes[member + 0x24] = 0x45; bytes[member + 0x25] = 0x23;
+                bytes[member + 0x3b] = 12;
+                var entry = library.Save(bytes, "{}", null, "Party", true);
+                var party = library.ReadParty(entry);
+                Assert.That(party, Has.Count.EqualTo(1));
+                Assert.That(party[0].Id, Is.EqualTo(2));
+                Assert.That(party[0].Hp, Is.EqualTo(0x1234));
+                Assert.That(party[0].MaxHp, Is.EqualTo(0x2345));
+                Assert.That(party[0].SphereLevels, Is.EqualTo(12));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [Test]
         public void QuickRotationLeavesTenAndDoesNotRemoveKeptSaves()
         {
             var root = Path.Combine(Path.GetTempPath(), "ffxu-saves-" + Guid.NewGuid().ToString("N"));
