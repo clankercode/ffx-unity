@@ -170,12 +170,13 @@ namespace FFXU.Runtime.UI
         {
             var element = list.Root.Q("row-" + row);
             if (element == null) return;
-            var systemEvent = new Event { type = click ? EventType.MouseUp : EventType.MouseMove, button = 0 };
+            var at = element.worldBound.center;
+            var systemEvent = new Event { type = click ? EventType.MouseUp : EventType.MouseMove, button = 0, mousePosition = at };
             if (click)
             {
                 if (pointerType == UnityEngine.UIElements.PointerType.touch)
                 {
-                    var touch = new Touch { fingerId = 0, phase = TouchPhase.Began, tapCount = 1 };
+                    var touch = new Touch { fingerId = 0, phase = TouchPhase.Began, tapCount = 1, position = at, rawPosition = at };
                     using var down = PointerDownEvent.GetPooled(touch, default(EventModifiers));
                     down.target = element; element.SendEvent(down);
                     touch.phase = TouchPhase.Ended;
