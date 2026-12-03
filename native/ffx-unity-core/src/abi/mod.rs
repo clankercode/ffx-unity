@@ -8,6 +8,7 @@ pub(crate) use core::ffxu_stop;
 #[cfg(test)]
 pub(crate) use fx::{
     ffxu_fx_draw_owners as fx_draw_owners, ffxu_fx_events as fx_events, ffxu_fx_hooks as fx_hooks,
+    ffxu_fx_owned_update as fx_owned_update,
 };
 mod flash;
 mod fx;
