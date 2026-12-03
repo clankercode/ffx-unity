@@ -84,10 +84,12 @@
 
 
 /* "Preparing the next area": FFXU's own dark loading screen (LoadingView). */
-.loading-screen { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #05090c; flex-direction: row; align-items: center; }
-.loading-art { position: absolute; left: 8%; top: 12%; bottom: 12%; width: 50%; -unity-background-scale-mode: scale-to-fit; }
-.loading-name { position: absolute; left: 8%; width: 50%; bottom: 7%; -unity-text-align: middle-center; color: #e9dfc4; font-size: 22px; -unity-font-style: bold; letter-spacing: 1px; }
-.loading-list { position: absolute; right: 4%; top: 14%; bottom: 10%; width: 37%; overflow: hidden; }
+.loading-screen { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #05090c; }
+/* The model a little left of centre (the brief: off-centre, room for the text), the list beside it from a fixed top
+   (its title never moves as rows come and go). Widths are of the screen; the art is square (scale-to-fit). */
+.loading-art { position: absolute; left: 12%; width: 46%; top: 16%; bottom: 16%; -unity-background-scale-mode: scale-to-fit; }
+.loading-name { position: absolute; left: 12%; width: 46%; bottom: 8%; -unity-text-align: middle-center; color: #e9dfc4; font-size: 22px; -unity-font-style: bold; letter-spacing: 1px; }
+.loading-list { position: absolute; left: 58%; right: 4%; top: 24%; bottom: 6%; overflow: hidden; }
 .loading-title { color: #f2ead2; font-size: 24px; -unity-font-style: bold; margin-bottom: 14px; }
 .loading-row { color: #e3e6dc; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
 .loading-done-group { margin-top: 14px; }

@@ -43,7 +43,7 @@ Every self-test needs `--data-dir=` under a `.scratch` folder (it refuses the de
 folder) and runs with `FFX_NO_STEAM=1`. Automated runs never search the real Steam roots or save
 folders: give them `FFXU_STEAM_ROOT` (a fake Steam root whose library links to the game's files
 with symlinks; never write into the game folder) and `FFXU_STEAM_SAVES_DIR` (a synthetic save
-folder). Run players through `tools/headless-env.sh` under `tools/capped.sh`.
+folder). Run players on the test box (`tools/xleft.sh run`), not on the machine the agents work on.
 
 - `--selftest-firstrun`: welcome, found, check, choices, loading, the game's notice. Run it a
   second time on the same data folder for the returning path (it logs
@@ -56,3 +56,34 @@ folder). Run players through `tools/headless-env.sh` under `tools/capped.sh`.
   screens without choosing and saves a picture of each (found, find your game, the browser in
   FOLDER and in its parent, prepare, prepare with focus). With `--firstrun-shot-dir` the other
   modes also save the loading screen.
+
+## Preparing the next area (the loading screen)
+
+`LoadingScreen` hosts `LoadingView` on its own panel (sort order 70: above the game's UI, below the
+welcome). It comes up when the game's area is not drawn yet (the next map imports) and the wait has
+passed half a second, so a quick room change never shows it; it fades in and out over a quarter
+second. It is FFXU's own screen: the Classic look does not change it, it never covers a movie or the
+welcome, and automated runs (self-tests, the sweep's and bench's pictures) never show it.
+
+- **The files.** In progress first, then the queue in the order it will be read, at the normal size;
+  below, smaller and grey, the ones done this wait, newest first; each group ends with "and N more".
+  The rows come from the native importer's ring (`FfxGame.ClassicRecentJson`, models and maps) and the
+  library's own `LoadLog` (Unity's read of a model and each texture it decodes, most of a first visit).
+- **The showcase.** A model the library already holds turns once every 24 s, left of centre: a
+  weapon (named in the game's text when a party member holds it), else an object, from the weapons
+  and objects seen in the latest rooms (`ShowcaseMemory`). It never starts an import. It is drawn as
+  the battle portraits are (its own materials, a studio light, no room fog) into a texture, at most
+  30 times a second, with no allocation per frame. Nothing held yet: the list alone.
+
+`--no-loading-screen` turns it off; `--no-showcase` keeps the list alone.
+
+`--loading-check=DIR --devsave=7 --loading-next=10` (a cold `--data-dir` under `.scratch`, the game
+folder explicit) is its check: from developer save 7 it loads save 10 (a room not visited: the
+screen, its list and a showcase), then 7 again (the parked room: a quick change, no screen). It saves
+pictures in DIR, logs each wait, and ends with `ffx loading: PASS` or `FAIL`. With
+`--no-showcase` or `--no-loading-screen` it times the same waits for comparison.
+
+On x-left's Radeon (2026-12-04): the first visit to `bsil06` takes 3.75 s with the showcase, 3.79 s
+with the list alone and 3.66 s with no screen (three runs each; the game's own reads take 2.2 s of
+it); the change back takes 0.1 s with no screen. The welcome's first frame is at 0.48 s cold and
+0.44 s warm, and it runs at about 102 fps.
