@@ -52,7 +52,8 @@ namespace FFXU.Runtime
         /// gd-ffx's own keys, never the game's: F7 (RemasterKey), F8 (Replacements.Key), F9 (FpsKey),
         /// F10 (OptionsKey), F11 (FullscreenKey), F12 (DebugKey). F1 to F4 are the game's boosters.
         /// </summary>
-        public static bool OwnKey(Key key) => key is Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12;
+        public static bool OwnKey(Key key) => key is Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12
+            || key == RoomMap.MapView.OpenKey; // lane B12 (map): M opens the room map; the game binds nothing to it
 
         public void Poll(FfxGame game, bool focused, bool captured, long update)
         {

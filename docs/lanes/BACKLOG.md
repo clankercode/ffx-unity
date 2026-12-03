@@ -58,6 +58,11 @@ entry, move it into that lane's brief and delete it here.
 - **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
   (review-audio-movies), wired into B7's Audio page.
 - **Close the sweep to at least 100/110** (owner, 2026-12-03): lane B15 (classic-fidelity), 2026-12-04.
+- **Game speed ×1.5 and speed hotkeys** (owner, 2026-12-04): ×1.5 in the System settings' game speed; Ctrl+Shift+Up
+  and Down, and `[` (slower) and `]` (faster), step through the same list, apply at once, are saved like the menu
+  choice, and show a short notice. Given to the B7 reviewer (review-pc-menu), 2026-12-04.
+- **"Skip intro" Off by default in every build** (owner, 2026-12-04); automated runs keep skipping through their
+  flags. Given to the B7 reviewer (review-pc-menu), 2026-12-04.
 
 ## Remaster look
 
