@@ -9,9 +9,11 @@ namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
     /// The battlers' avatars: each is the battler's own model, drawn at run time into a cell of one render texture
-    /// (nothing of the game is stored). Two large cells are live (who acts and who is aimed at, redrawn up to
-    /// <see cref="LiveRate"/> times a second); the small ones are stills, one per party member or kind of fiend,
-    /// drawn once the model is there and refreshed one at a time now and then.
+    /// (nothing of the game is stored). Two large cells are live (who acts and who is aimed at); the small ones are
+    /// stills, one per party member or kind of fiend, drawn once the model is there and refreshed one at a time
+    /// now and then. Drawing a cell costs about 0.2 ms of the main thread, so the live cells share
+    /// <see cref="LiveBudget"/> redraws a second: one alone is redrawn <see cref="LiveRate"/> times a second,
+    /// two 20 times each, whatever the frame rate.
     ///
     /// A cell is drawn with a command buffer: the battler's renderers with their own materials, under a portrait
     /// camera's matrices (no camera object, no culling pass, no layer). The framing comes from the snapshot's bones.
@@ -20,8 +22,10 @@ namespace FFXU.Runtime.UI.Battle
     internal sealed class BattlePortraits
     {
         internal const int Lives = 2, Stills = 24, Cells = Lives + Stills;
-        /// <summary>Redraws of a live cell per second (the game itself poses its models 30 times a second).</summary>
-        internal const double LiveRate = 40, StillEvery = 0.35;
+        /// <summary>The most redraws of one live cell per second (the game poses its models 30 times a second).</summary>
+        internal const double LiveRate = 30, StillEvery = 0.35;
+        /// <summary>Redraws per second for the live cells together.</summary>
+        internal const double LiveBudget = 40;
         private const float Fov = 22f;
         private const int Retakes = 5;
         private const double RetakeEvery = 0.4;
@@ -74,7 +78,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<SkinnedMeshRenderer> _offscreen = new();
         private CommandBuffer? _commands;
         private int _nextStill, _nextLive, _nextMissing, _unit;
-        private double _stillAt, _now;
+        private double _stillAt, _now, _liveCredit;
         /// <summary>A still is in use while a row asked for it this recently (seconds).</summary>
         private const double InUse = 0.5;
 
@@ -303,6 +307,7 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Draws what is due this frame.</summary>
         internal void Render(Snapshot s, BattleView v, double now)
         {
+            double before = _now;
             _now = now;
             // the world shows the battle once its map is up: until then the models stand where they last were
             if (!v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
@@ -316,14 +321,16 @@ namespace FFXU.Runtime.UI.Battle
                 Version++;
             }
             int first = -1, second = -1, third = -1;
-            // the live cells take turns unless one has no picture yet
+            // the live cells take turns within their budget, unless one has no picture yet
+            _liveCredit = System.Math.Min(1.5, _liveCredit + (now - before) * LiveBudget);
             for (int k = 0; k < Lives; k++)
             {
                 int i = (_nextLive + k) % Lives;
                 ref var c = ref _cells[i];
                 if (c.Battler < 0) continue;
                 if (!c.Ready) { if (first < 0) first = i; else second = i; }
-                else if (first < 0 && now - c.Drawn >= 1 / LiveRate) { first = i; _nextLive = i + 1; }
+                // (a little under the rate's own interval: a frame that comes a hair early still counts)
+                else if (first < 0 && _liveCredit >= 1 && now - c.Drawn >= .94 / LiveRate) { first = i; _nextLive = i + 1; _liveCredit -= 1; }
             }
             // one that cannot be drawn yet (its model still loads) must not hold up the others: they take turns
             for (int k = 0; k < Stills && third < 0; k++)
