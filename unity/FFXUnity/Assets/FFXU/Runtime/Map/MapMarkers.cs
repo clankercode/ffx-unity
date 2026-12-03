@@ -150,6 +150,8 @@ namespace FFXU.Runtime.RoomMap
         /// thing on the ground that one can stand on (an exit's line), which alone can be left there.
         /// </summary>
         public const byte Drawn = 1, OnRim = 2, Thing = 4, Held = 8, Ground = 16;
+        /// <summary>How far past its radius a shape reaches with its outline (the arrow's point, a save sphere's ring).</summary>
+        private const float Reach = 1.3f;
 
         /// <summary>
         /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another.
@@ -174,7 +176,7 @@ namespace FFXU.Runtime.RoomMap
                 float near = (how[i] & Ground) == 0 ? 1
                     : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(radius[keep] * .5f, radius[keep], Vector2.Distance(at[i], at[keep])));
                 if (near <= 0) how[i] |= Held;
-                else clear[i] = (radius[i] + radius[keep] + gap) * near;
+                else clear[i] = ((radius[i] + radius[keep]) * Reach + gap) * near;
             }
             for (int round = 0; round < 6; round++)
             {
@@ -219,7 +221,7 @@ namespace FFXU.Runtime.RoomMap
             pinned = true;
             placed = at / distance * limit;
             alpha = Mathf.Clamp01(1 - (distance - limit) / (radius * 2.5f));
-            alpha = .35f + .65f * alpha;
+            alpha = .55f + .45f * alpha;
             return true;
         }
     }
