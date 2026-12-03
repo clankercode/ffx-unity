@@ -57,8 +57,8 @@ not pixels) pass.
 ### B5 dev overlay, launcher, checks (after B1)
 
 `DebugView`, `FpsView` (replaces the scaffold's `FpsOverlay`), `BenchTest` (`--bench`),
-`SaveTest`, `UxTest`, the sweep script (`tools/sweep.sh`) and the picture comparison against
-the oracle (`tools/compare-refs.py`). Gate: the sweep runs over all developer saves and writes
+`SaveTest`, `UxTest`, the sweep script (`tools/sweep.sh`, which uses B2's `tools/compare-refs.py`;
+B2 owns that tool). Gate: the sweep runs over all developer saves and writes
 a report; the bench prints the design's numbers.
 
 ### B6 audio and movies (after B1)
