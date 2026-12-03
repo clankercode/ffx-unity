@@ -1,0 +1,17 @@
+{
+    "name": "FFXU.Tests.EditMode",
+    "rootNamespace": "FFXU",
+    "references": [
+        "FFXU.Api",
+        "FFXU.Gd",
+        "FFXU.Interop",
+        "FFXU.Runtime"
+    ],
+    "autoReferenced": false,
+    "includePlatforms": [
+        "Editor"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

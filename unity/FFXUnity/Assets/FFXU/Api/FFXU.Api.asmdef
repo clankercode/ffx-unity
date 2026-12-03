@@ -1,0 +1,6 @@
+{
+    "name": "FFXU.Api",
+    "rootNamespace": "FFXU",
+    "references": [],
+    "autoReferenced": false
+}

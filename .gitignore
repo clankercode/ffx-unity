@@ -61,3 +61,7 @@ Thumbs.db
 
 # Local research notes name other projects and paths of this machine: kept out of git
 docs/research/
+
+# Local native Unity plugins (their import settings may be tracked)
+/unity/FFXUnity/Assets/FFXU/Plugins/Windows/x86_64/ffx_unity_core.dll
+/unity/FFXUnity/Assets/FFXU/Plugins/Linux/x86_64/libffx_unity_core.so
