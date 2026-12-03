@@ -1,0 +1,277 @@
+using System;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    /// <summary>The options' Developer page (its rows and who sees it) and the menu background's settings.</summary>
+    public sealed class DeveloperPageTests
+    {
+        private const string Section = "DeveloperPageTests";
+
+        [TearDown]
+        public void RemoveRows()
+        {
+            DeveloperPage.Remove(Section);
+            DeveloperPage.Remove(Section + " 2");
+            DeveloperPage.Remove(CausticGlassDeveloperRows.Section);
+        }
+
+        [Test]
+        public void TheDeveloperPageIsOnlyInDevBuilds()
+        {
+            string[] pages = { "Display", "Graphics", "Interface" };
+            Assert.That(DeveloperPage.Pages(pages, dev: false), Is.SameAs(pages), "a release build's pages are untouched");
+            Assert.That(DeveloperPage.Pages(pages, dev: true), Is.EqualTo(new[] { "Display", "Graphics", "Interface", "Developer" }));
+            Assert.That(pages.Length, Is.EqualTo(3), "the list given is not changed");
+            Assert.That(DeveloperPage.Available, Is.EqualTo(BuildFlavor.IsDev));
+            Assert.That(DeveloperPage.Available, Is.EqualTo(!BuildFlavor.IsRelease));
+        }
+
+        [Test]
+        public void AFeatureAddsARowWithOneCall()
+        {
+            bool on = false; float size = 2f; int mode = 0, ran = 0;
+            int version = DeveloperPage.Version, before = DeveloperPage.Rows.Count;
+            var toggle = DeveloperPage.Toggle(Section, "Switch", () => on, v => on = v);
+            var number = DeveloperPage.Number(Section, "Size", () => size, v => size = v, 1f, 3f, .5f, "0.0", " px");
+            var choice = DeveloperPage.Choice(Section, "Mode", new[] { "A", "B", "C" }, () => mode, v => mode = v);
+            var button = DeveloperPage.Button(Section, "Do it", "Run", () => ran++);
+            Assert.That(DeveloperPage.Rows.Count, Is.EqualTo(before + 4));
+            Assert.That(DeveloperPage.Version, Is.EqualTo(version + 4), "a built menu sees that rows were added");
+
+            Assert.That(toggle.Read(), Is.EqualTo("Off"));
+            toggle.Change(1);
+            Assert.That(on, Is.True);
+            Assert.That(toggle.Read(), Is.EqualTo("On"));
+            toggle.Change(-1);
+            Assert.That(on, Is.False, "either direction flips a switch");
+
+            Assert.That(number.Read(), Is.EqualTo("2.0 px"));
+            number.Change(1); number.Change(1); number.Change(1);
+            Assert.That(size, Is.EqualTo(3f), "it stops at the top");
+            number.Change(-1);
+            Assert.That(size, Is.EqualTo(2.5f));
+
+            choice.Change(-1);
+            Assert.That(mode, Is.EqualTo(2), "a list comes round");
+            Assert.That(choice.Read(), Is.EqualTo("C"));
+            choice.Change(1);
+            Assert.That(mode, Is.EqualTo(0));
+
+            Assert.That(button.Read(), Is.EqualTo("Run"));
+            button.Change(1); button.Change(-1);
+            Assert.That(ran, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ASectionsRowsStayTogether()
+        {
+            DeveloperPage.Toggle(Section, "One", () => false, _ => { });
+            DeveloperPage.Toggle(Section + " 2", "Other", () => false, _ => { });
+            var late = DeveloperPage.Toggle(Section, "Two", () => false, _ => { });
+            int first = -1, other = -1, second = -1;
+            for (int i = 0; i < DeveloperPage.Rows.Count; i++)
+            {
+                var row = DeveloperPage.Rows[i];
+                if (row.Section == Section && row.Name == "One") first = i;
+                if (row.Section == Section + " 2") other = i;
+                if (ReferenceEquals(row, late)) second = i;
+            }
+            Assert.That(second, Is.EqualTo(first + 1), "added later, shown with its section");
+            Assert.That(other, Is.EqualTo(second + 1));
+            int version = DeveloperPage.Version;
+            DeveloperPage.Remove(Section);
+            Assert.That(DeveloperPage.Version, Is.EqualTo(version + 1));
+            DeveloperPage.Remove(Section);
+            Assert.That(DeveloperPage.Version, Is.EqualTo(version + 1), "nothing to remove is no change");
+        }
+
+        [Test]
+        public void SteppingStaysOnTheGrid()
+        {
+            Assert.That(DeveloperPage.Stepped(.35f, 1, 0f, 2f, .05f), Is.EqualTo(.4f).Within(1e-6f));
+            Assert.That(DeveloperPage.Stepped(.37f, 1, 0f, 2f, .05f), Is.EqualTo(.4f).Within(1e-6f), "an off-grid value joins the grid");
+            Assert.That(DeveloperPage.Stepped(0f, -1, 0f, 2f, .05f), Is.EqualTo(0f));
+            Assert.That(DeveloperPage.Stepped(2f, 1, 0f, 2f, .05f), Is.EqualTo(2f));
+            float v = 4f;
+            for (int i = 0; i < 7; i++) v = DeveloperPage.Stepped(v, 1, 0f, 24f, .5f);
+            for (int i = 0; i < 7; i++) v = DeveloperPage.Stepped(v, -1, 0f, 24f, .5f);
+            Assert.That(v, Is.EqualTo(4f), "up and back returns exactly");
+        }
+
+        [Serializable]
+        private sealed class SettingsFile
+        {
+            public int Other = 3;
+            public MenuBackgroundSettings MenuBackground = new MenuBackgroundSettings();
+        }
+
+        [Test]
+        public void TheMenuBackgroundDefaultsToTheOwnersFirstAsk()
+        {
+            var settings = new MenuBackgroundSettings();
+            Assert.That(settings.Mode, Is.EqualTo(MenuBackground.Glass));
+            Assert.That(settings.Custom, Is.False);
+            Assert.That(settings.Glass.Blur.Polarity, Is.EqualTo(MaskPolarity.BrightIsSharp));
+            Assert.That(settings.Glass, Is.EqualTo(CausticGlassLook.Default));
+            Assert.That(CausticGlassLook.Default.Clamped(), Is.EqualTo(CausticGlassLook.Default), "the default is within every limit");
+            Assert.That(MenuBackgroundSettings.ModeNames, Is.EqualTo(new[] { "Glass", "Blur", "Dim" }));
+        }
+
+        [Test]
+        public void TheMenuBackgroundRoundTripsThroughTheSettingsFile()
+        {
+            var file = new SettingsFile();
+            file.MenuBackground.Mode = MenuBackground.Dim;
+            var look = CausticGlassLook.Default;
+            look.Blur.Polarity = MaskPolarity.BrightIsBlurred;
+            look.Blur.MaxRadius = 20f; look.Caustics.Scale = 2.25f; look.Blur.Tint = new Color(.8f, .9f, 1f, 1f);
+            file.MenuBackground.Glass = look;
+            Assert.That(file.MenuBackground.Custom, Is.True);
+
+            var back = new SettingsFile();
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(file), back);
+            back.MenuBackground.Clamp();
+            Assert.That(back.MenuBackground.Mode, Is.EqualTo(MenuBackground.Dim));
+            Assert.That(back.MenuBackground.Custom, Is.True);
+            Assert.That(back.MenuBackground.Glass, Is.EqualTo(look));
+            Assert.That(back.Other, Is.EqualTo(3));
+
+            // a settings file written before this key existed keeps the defaults
+            var old = new SettingsFile();
+            JsonUtility.FromJsonOverwrite("{\"Other\":5}", old);
+            old.MenuBackground.Clamp();
+            Assert.That(old.Other, Is.EqualTo(5));
+            Assert.That(old.MenuBackground.Mode, Is.EqualTo(MenuBackground.Glass));
+            Assert.That(old.MenuBackground.Glass, Is.EqualTo(CausticGlassLook.Default));
+        }
+
+        [Test]
+        public void AnUntunedLookFollowsTheBuiltInDefault()
+        {
+            var settings = new MenuBackgroundSettings();
+            var look = settings.Glass;
+            look.Blur.MaxRadius += 4f;
+            settings.Glass = look;
+            Assert.That(settings.Custom, Is.True);
+            look.Blur.MaxRadius -= 4f;
+            settings.Glass = look;
+            Assert.That(settings.Custom, Is.False, "set back to the default by hand: not a custom look");
+            look.Caustics.Speed = 1f;
+            settings.Glass = look;
+            settings.ResetGlass();
+            Assert.That(settings.Custom, Is.False);
+            Assert.That(settings.Glass, Is.EqualTo(CausticGlassLook.Default));
+        }
+
+        [Test]
+        public void ADamagedFileIsBroughtBackWithinLimits()
+        {
+            var settings = new MenuBackgroundSettings { Mode = (MenuBackground)9, Custom = true };
+            settings.CustomGlass.Blur.MaxRadius = 1e6f;
+            settings.CustomGlass.Blur.MinRadius = float.NaN;
+            settings.CustomGlass.Caustics.Scale = -3f;
+            settings.CustomGlass.Blur.Polarity = (MaskPolarity)7;
+            settings.CustomGlass.Blur.ShowAmount = true;
+            settings.CustomGlass.MaskHeight = 0;
+            settings.Clamp();
+            Assert.That(settings.Mode, Is.EqualTo(MenuBackground.Glass));
+            Assert.That(settings.Glass.Blur.MaxRadius, Is.EqualTo(MaskedBlur.MaxRadius));
+            Assert.That(settings.Glass.Blur.MinRadius, Is.EqualTo(CausticGlassLook.Default.Blur.MinRadius));
+            Assert.That(settings.Glass.Caustics.Scale, Is.EqualTo(.1f));
+            Assert.That(settings.Glass.Blur.Polarity, Is.EqualTo(MaskPolarity.BrightIsSharp));
+            Assert.That(settings.Glass.Blur.ShowAmount, Is.False, "the tuning view is never a saved look");
+            Assert.That(settings.Glass.MaskHeight, Is.EqualTo(16));
+        }
+
+        [Test]
+        public void TheCommandLineOverridesForOneRun()
+        {
+            var saved = new MenuBackgroundSettings();
+            Func<string, string> none = _ => null;
+            Assert.That(saved.WithOverrides(none).Mode, Is.EqualTo(MenuBackground.Glass));
+            Assert.That(saved.WithOverrides(n => n == "menu-background" ? "blur" : null).Mode, Is.EqualTo(MenuBackground.Blur));
+            Assert.That(saved.WithOverrides(n => n == "menu-background" ? "dim" : null).Mode, Is.EqualTo(MenuBackground.Dim));
+            Assert.That(saved.WithOverrides(n => n == "menu-background" ? "nonsense" : null).Mode, Is.EqualTo(MenuBackground.Glass));
+            var run = saved.WithOverrides(n => n == "menu-glass-polarity" ? "blurred" : null);
+            Assert.That(run.Glass.Blur.Polarity, Is.EqualTo(MaskPolarity.BrightIsBlurred));
+            Assert.That(run.Glass.Blur.MaxRadius, Is.EqualTo(CausticGlassLook.Default.Blur.MaxRadius));
+            run = saved.WithOverrides(n => n == "menu-glass" ? "{\"Blur\":{\"MaxRadius\":30}}" : null);
+            Assert.That(run.Glass.Blur.MaxRadius, Is.EqualTo(30f));
+            Assert.That(run.Glass.Caustics.Scale, Is.EqualTo(CausticGlassLook.Default.Caustics.Scale), "what the text leaves out keeps its value");
+            Assert.That(saved.Custom, Is.False, "the saved settings are not changed by a run's overrides");
+            Assert.That(saved.Glass, Is.EqualTo(CausticGlassLook.Default));
+        }
+
+        private static DeveloperPage.Row Row(string name)
+        {
+            foreach (var row in DeveloperPage.Rows)
+                if (row.Section == CausticGlassDeveloperRows.Section && row.Name == name) return row;
+            Assert.Fail($"no \"{name}\" row in the menu glass section");
+            return null;
+        }
+
+        [Test]
+        public void TheGlassRowsChangeTheLookLive()
+        {
+            var settings = new MenuBackgroundSettings();
+            int changes = 0;
+            CausticGlassDeveloperRows.Register(() => settings, () => changes++);
+            foreach (string name in new[] { "Polarity", "Minimum blur", "Maximum blur", "Caustics scale", "Caustics speed",
+                "Caustics sharpness", "Caustics contrast", "Refraction", "Chromatic offset", "Tint hue", "Tint strength",
+                "Reset to defaults", "Copy as JSON" })
+                Row(name);
+
+            Assert.That(Row("Polarity").Read(), Is.EqualTo("Bright = sharp"));
+            Row("Polarity").Change(1);
+            Assert.That(settings.Glass.Blur.Polarity, Is.EqualTo(MaskPolarity.BrightIsBlurred), "whatever shows the glass reads this next frame");
+            Assert.That(Row("Polarity").Read(), Is.EqualTo("Bright = blurred"));
+            Assert.That(changes, Is.EqualTo(1));
+
+            Assert.That(Row("Maximum blur").Read(), Is.EqualTo("12 px"));
+            Row("Maximum blur").Change(1);
+            Assert.That(settings.Glass.Blur.MaxRadius, Is.EqualTo(13f));
+            Row("Minimum blur").Change(-1);
+            Assert.That(settings.Glass.Blur.MinRadius, Is.EqualTo(3.5f));
+            Row("Caustics speed").Change(1);
+            Assert.That(settings.Glass.Caustics.Speed, Is.EqualTo(.4f).Within(1e-6f));
+            Row("Refraction").Change(1);
+            Assert.That(settings.Glass.Blur.Refraction, Is.EqualTo(1f));
+
+            // the tint: a hue and a strength that give the colour back
+            Row("Tint strength").Change(1); Row("Tint strength").Change(1);
+            for (int i = 0; i < 13; i++) Row("Tint hue").Change(1);
+            Assert.That(Row("Tint hue").Read(), Is.EqualTo("195°"));
+            Assert.That(CausticGlassDeveloperRows.TintStrength(settings.Glass.Blur.Tint), Is.EqualTo(.1f).Within(1e-3f));
+            var tint = settings.Glass.Blur.Tint;
+            Assert.That(tint.b, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(tint.r, Is.EqualTo(.9f).Within(1e-3f), "a pale blue");
+
+            Assert.That(settings.Custom, Is.True);
+            Row("Reset to defaults").Change(1);
+            Assert.That(settings.Custom, Is.False);
+            Assert.That(settings.Glass, Is.EqualTo(CausticGlassLook.Default));
+
+            // registering again replaces the rows
+            int rows = DeveloperPage.Rows.Count;
+            CausticGlassDeveloperRows.Register(() => settings);
+            Assert.That(DeveloperPage.Rows.Count, Is.EqualTo(rows));
+        }
+
+        [Test]
+        public void CopyAsJsonWritesALookThatReadsBack()
+        {
+            var look = CausticGlassLook.Default;
+            look.Blur.MaxRadius = 18f; look.Caustics.Sharpness = .6f; look.Blur.ShowAmount = true;
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Log, new System.Text.RegularExpressions.Regex("^ffx menu glass: \\{.*\"MaxRadius\":18"));
+            string json = CausticGlassDeveloperRows.Copy(look);
+            Assert.That(json, Does.Not.Contain("\n"), "one line, to paste after --menu-glass=");
+            var back = CausticGlassLook.FromJson(json, CausticGlassLook.Default);
+            look.Blur.ShowAmount = false;
+            Assert.That(back, Is.EqualTo(look), "the tuning view is left out");
+        }
+    }
+}

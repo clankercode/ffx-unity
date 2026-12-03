@@ -126,6 +126,29 @@ it. `CausticGlassLook.Default` is frosted water glass with bright = sharp: scale
 blur 4 to 12, and a trace of light on the filaments. `look.ToJson()` and `CausticGlassLook.FromJson(json, fallback)`
 carry a look as text.
 
+## Menu background and the Developer page
+
+`MenuBackgroundSettings` holds what shows behind the Esc menu: `Mode` (`Glass`, the default; `Blur`; `Dim`) and
+the glass's look. The look is the built-in default until it is changed (`Custom`), so a better default later
+reaches everyone who never tuned it. For one run: `--menu-background=glass|blur|dim`,
+`--menu-glass-polarity=sharp|blurred`, `--menu-glass=JSON`.
+
+`DeveloperPage` (`Runtime/DeveloperPage.cs`) is the list of rows of the options' Developer page, shown only in
+dev builds (`DeveloperPage.Available`). Any feature adds a row with one call:
+
+```csharp
+DeveloperPage.Toggle("Physics", "Show colliders", () => show, v => show = v);
+DeveloperPage.Number("Physics", "Gravity", () => g, v => g = v, min: 0, max: 20, step: .5f, unit: " m/s²");
+DeveloperPage.Choice("Physics", "Solver", names, () => solver, v => solver = v);
+DeveloperPage.Button("Physics", "Reset the scene", "Reset", ResetScene);
+```
+
+`CausticGlassDeveloperRows.Register(() => settings.MenuBackground, save)` adds the glass's rows: polarity, minimum
+and maximum blur, the caustics' scale, speed, sharpness and contrast, refraction, chromatic offset, tint, light,
+"Reset to defaults" and "Copy as JSON" (the look on one line in the log and on the clipboard).
+
+The Esc menu does not show either yet: its page and its backdrop are wired when the menu's lane has landed.
+
 ## Costs
 
 Measured on the test box (Radeon RX 5700 XT, Vulkan, a window of 1861 x 1024, which is 92% of 1080p's pixels) at
@@ -138,6 +161,9 @@ times 1.09 (by pixel count).
 | The caustics, 512 x 512, one draw | about 0.006 ms | too small to measure |
 | The glass's own caustics (745 x 410), redrawn or held | 0.003 to 0.005 ms apart | 0.02 to 0.04 ms apart |
 
+- The lane's goal of 0.35 ms of GPU time for the blur is not met: the full-size blur costs 0.43 ms of GPU time
+  and 0.58 to 0.60 ms of frame time. The half-size variant below met it on the GPU and lost on the frame; why
+  its extra pass costs the frame so much is not known.
 - Frame rate with the glass on: 178 to 181 frames a second, against 199 to 203 with it off.
 - The frame time a pass adds is more than its GPU time: each of the blur's five passes also costs both CPU
   threads (0.07 ms each for the five together).
