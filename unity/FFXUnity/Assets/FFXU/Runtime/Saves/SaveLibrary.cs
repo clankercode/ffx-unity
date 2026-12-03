@@ -390,17 +390,19 @@ namespace FFXU.Runtime.Saves
                     if (sidecar?.version == 1)
                     {
                         entry.metadata = sidecar.metadata;
-                        if (IsPlain(file + ".png", false)) entry.Thumbnail = file + ".png";
+
                     }
                 }
                 catch (ArgumentException) { }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
+            if (IsPlain(file + ".png", false)) entry.Thumbnail = file + ".png";
             return entry;
         }
 
-        internal void WriteNumbered(bool classic, SaveEntry? overwrite, byte[] bytes)
+        public void WriteNumbered(bool classic, SaveEntry? overwrite, byte[] bytes,
+            string? metadata = null, byte[]? thumbnail = null)
         {
             if (bytes.Length != SaveSize) throw new InvalidDataException("Not an FFX PC save.");
             lock (_gate)
@@ -423,18 +425,75 @@ namespace FFXU.Runtime.Saves
                 else
                 {
                     var occupied = new HashSet<int>(SlotNumbers(directory));
-                    while (occupied.Contains(slot) || System.IO.File.Exists(SlotPath(directory, slot) + ".json")
-                        || System.IO.File.Exists(SlotPath(directory, slot) + ".png")) slot = checked(slot + 1);
+                    while (occupied.Contains(slot) || SidecarExists(SlotPath(directory, slot) + ".json")
+                        || SidecarExists(SlotPath(directory, slot) + ".png")) slot = checked(slot + 1);
                 }
-                string target = SlotPath(directory, slot), staged = Path.Combine(directory, ".write-" + Guid.NewGuid().ToString("N"));
+                string target = SlotPath(directory, slot);
+                string staged = Path.Combine(directory, ".write-" + Guid.NewGuid().ToString("N"));
+                var sidecars = new[]
+                {
+                    (Suffix: ".json", Bytes: metadata == null ? null : System.Text.Encoding.UTF8.GetBytes(
+                        JsonUtility.ToJson(new SaveEntry { metadata = metadata }))),
+                    (Suffix: ".png", Bytes: thumbnail),
+                };
+                // Publish sidecars first, then commit the game file. Readers of this
+                // library take the same lock. Keep backups until the commit succeeds.
+                int published = 0;
+                bool committed = false;
                 try
                 {
                     System.IO.File.WriteAllBytes(staged, bytes);
+                    foreach (var (suffix, payload) in sidecars)
+                    {
+                        if (overwrite != null && SidecarExists(target + suffix) && !IsPlain(target + suffix, false))
+                            throw new IOException("Save sidecar must be a regular file.");
+                        if (payload != null) System.IO.File.WriteAllBytes(staged + suffix, payload);
+                    }
+                    foreach (var (suffix, payload) in sidecars)
+                    {
+                        string path = target + suffix, temp = staged + suffix, backup = temp + ".old";
+                        if (overwrite != null && IsPlain(path, false))
+                        {
+                            if (payload != null) System.IO.File.Replace(temp, path, backup);
+                            else System.IO.File.Move(path, backup);
+                        }
+                        else if (payload != null) System.IO.File.Move(temp, path);
+                        ++published;
+                    }
                     if (overwrite == null) System.IO.File.Move(staged, target);
                     else System.IO.File.Replace(staged, target, null);
+                    committed = true;
                 }
-                finally { if (System.IO.File.Exists(staged)) System.IO.File.Delete(staged); }
+                finally
+                {
+                    if (!committed)
+                    {
+                        for (int i = published - 1; i >= 0; --i)
+                        {
+                            var (suffix, payload) = sidecars[i];
+                            string path = target + suffix, backup = staged + suffix + ".old";
+                            if (System.IO.File.Exists(backup))
+                            {
+                                if (payload != null) System.IO.File.Replace(backup, path, null);
+                                else System.IO.File.Move(backup, path);
+                            }
+                            else if (payload != null) System.IO.File.Delete(path);
+                        }
+                    }
+                    System.IO.File.Delete(staged);
+                    foreach (var (suffix, _) in sidecars)
+                    {
+                        System.IO.File.Delete(staged + suffix);
+                        if (committed) System.IO.File.Delete(staged + suffix + ".old");
+                    }
+                }
             }
+        }
+
+        private static bool SidecarExists(string path)
+        {
+            try { System.IO.File.GetAttributes(path); return true; }
+            catch (FileNotFoundException) { return false; }
         }
 
         public SaveEntry CopyAutosave(bool classic)
