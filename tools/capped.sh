@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Runs a heavy command (cargo, the Unity editor, the game, Godot) inside this
 # project's shared cap: the systemd user slice `ffxu.slice` (MemoryMax 18G, no
-# swap, at most 12 of the machine's cores in total, CPUWeight 50;
+# swap, at most 8 of the machine's cores in total, CPUWeight 50;
 # ~/.config/systemd/user/ffxu.slice). Each command also gets its own scope,
-# limited to FFXU_CPU_QUOTA (default 400%, four cores), so one job can't take
+# limited to FFXU_CPU_QUOTA (default 300%, three cores), so one job can't take
 # the whole machine and several at once stay inside the slice's ceiling.
 #
 #   tools/capped.sh cargo build --release ...
 #   tools/capped.sh unity run ...
-#   FFXU_CPU_QUOTA=1200% tools/capped.sh ...   # a real-GPU benchmark that needs more
+#   FFXU_CPU_QUOTA=800% tools/capped.sh ...    # a real-GPU benchmark that needs more
 #
 # The slice unit is installed on first use from tools/ffxu.slice, and updated
 # when the tracked copy changes.
@@ -28,5 +28,19 @@ fi
 if ! systemctl --user is-active -q ffxu.slice 2>/dev/null; then
     systemctl --user start ffxu.slice
 fi
+# Players never run on this machine (the owner, 2026-12-04: they took 3-6 GB of RAM each). They run on the test box
+# through tools/test-box.sh (not published) (headless with --headless, or a visible GPU run). Builds, cargo and the editor still run here.
+if [[ ${FFXU_LOCAL_PLAYER:-} != 1 ]] && printf '%s\n' "$@" | grep -q -E '(^|/)FFXUnity\.x86_64$|^xvfb-run$|/sweep\.py$'; then
+    printf 'capped: players run on test-box, not here: use tools/test-box.sh (not published) run --headless (or a GPU run). See docs/lanes/RULES.md.\n' >&2
+    exit 3
+fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
-exec systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-400%}" "$@"
+properties=()
+if [[ ${1:-} == --runtime-max=* ]]; then
+    seconds=${1#*=}
+    [[ $seconds =~ ^[1-9][0-9]*$ ]] || { printf 'capped: expected a positive runtime in seconds\n' >&2; exit 2; }
+    # Backstop an inner timeout: stop the whole cgroup, including reparented children.
+    properties=(--property="RuntimeMaxSec=${seconds}s" --property=TimeoutStopSec=5s)
+    shift
+fi
+exec systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-300%}" "${properties[@]}" "$@"

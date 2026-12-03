@@ -43,6 +43,97 @@ fn wait_for(g: *mut Game, mut ready: impl FnMut() -> bool) {
     }
 }
 
+// On a real Besaid scene, exercise the capture callback with both predicate results.
+// Restore the scene counters before resuming the normal game update.
+fn check_besaid_glow_order(g: *mut Game) {
+    use crate::abi::classic::ffxu_effect_draws_held;
+    use ffx_host::table::{Args, Conv};
+    use ffx_host::vfx::{DRAW_MOST_VFX, MAGIC_ID};
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
+    wait_for(g, || unsafe { ffxu_is_paused(g) } == 1);
+    let mut previous = None;
+    for (counter, other_counter, magic, expected) in [
+        (0_i32, 0_i32, u32::MAX, 0),
+        (1, 0, u32::MAX, 1),
+        (-1, 1, u32::MAX, 1),
+        (1, 1, 0x2b9, 0),
+    ] {
+        let tx = tx.clone();
+        let (checked, resume) = std::sync::mpsc::channel();
+        assert!(unsafe { &mut *g }.enqueue_boundary_job(move |exec| {
+            let arena = Arc::clone(exec.arena());
+            let word = |at| {
+                let mut bytes = [0; 4];
+                assert!(arena.is_mapped(at, 4));
+                arena.read_bytes(at, &mut bytes);
+                bytes
+            };
+            let scene = u32::from_le_bytes(word(0x00cc_b9d8));
+            let args = Args {
+                ecx: scene,
+                ..Args::default()
+            };
+            let at = scene + 0xfb60;
+            let other = scene + 0xfb74;
+            let saved = (word(at), word(other), word(MAGIC_ID));
+            arena.write_bytes(at, &counter.to_le_bytes());
+            arena.write_bytes(other, &other_counter.to_le_bytes());
+            arena.write_bytes(MAGIC_ID, &magic.to_le_bytes());
+            let result = exec.call(DRAW_MOST_VFX, Conv::Thiscall, &args);
+            arena.write_bytes(at, &saved.0);
+            arena.write_bytes(other, &saved.1);
+            arena.write_bytes(MAGIC_ID, &saved.2);
+            result.map_err(|e| e.to_string())?;
+            let shared = exec.shared();
+            let frame = shared.vfx.latest().ok_or("no Besaid FXDR frame")?;
+            // A different capture at the same ordinal must not inherit the bit.
+            let unrelated = Arc::new(frame.as_ref().clone());
+            assert!(crate::fxglow::encode(&unrelated).is_none());
+            tx.send(frame.update).map_err(|e| e.to_string())?;
+            resume
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(|e| e.to_string())?;
+            Ok("Besaid captured a test glow-order frame".into())
+        }));
+        let update = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("Besaid FXDR callback");
+        let read_glow = |requested: i64| {
+            let mut buf = Buf::default();
+            assert_eq!(unsafe { ffxu_effect_draws_held(g, requested, &mut buf) }, 1);
+            let bytes = unsafe { slice::from_raw_parts(buf.ptr, buf.len as usize) };
+            assert_eq!(&bytes[..4], b"FXDR");
+            (
+                u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
+                u16::from_le_bytes(bytes[6..8].try_into().unwrap()) & 1,
+            )
+        };
+        assert_eq!(
+            read_glow(i64::from(update)),
+            (update, expected),
+            "FXDR glow order for scene counter {counter}"
+        );
+        if let Some((prev_update, prev_order)) = previous {
+            assert_ne!(prev_update, update, "expected different updates");
+            assert_eq!(
+                read_glow(i64::from(prev_update)),
+                (prev_update, prev_order),
+                "older retained FXDR must keep its own flag"
+            );
+        }
+        assert_eq!(
+            read_glow(i64::from(u32::MAX)),
+            (update, expected),
+            "a fallback FXDR must carry the returned frame's flag"
+        );
+        previous = Some((update, expected));
+        checked.send(()).unwrap();
+        wait_for(g, || unsafe { ffxu_is_paused(g) } == 1);
+    }
+    assert_eq!(unsafe { ffxu_set_paused(g, 0) }, 1);
+}
+
 /// The game's own frame pacing, sampled at each boundary after the park
 /// has released it (observers run in order), so a hold shows up the way
 /// the next updates see it.
@@ -239,6 +330,7 @@ fn headless_real_clock_and_besaid_devsave() {
     let summary: serde_json::Value =
         serde_json::from_slice(unsafe { CStr::from_ptr(metadata.as_ptr()) }.to_bytes()).unwrap();
     assert_eq!(summary["map"], 0x46);
+    check_besaid_glow_order(g);
     // Exercise the same reserve/handler path as a scripted save prompt, not
     // a frontend-made request. The native window remains open for the script
     // but the Flash save machine must never start.
@@ -278,14 +370,27 @@ fn headless_real_clock_and_besaid_devsave() {
         ffxu_scan_input(g, 0xc8, 1);
     }
     let mut steps = Vec::new();
+    // An update's draw owners are stored before its snapshot can be read: a
+    // frontend that reads snapshot U always finds owners(U) (asked the other
+    // way round here, so a boundary between the two reads cannot fail it).
+    let (mut checked, mut late) = (0u32, 0u32);
     wait_for(g, || {
         let mut held = Buf::default();
         if unsafe { crate::abi::fx_events(g, &mut held) } == 1 {
             steps.extend_from_slice(unsafe { slice::from_raw_parts(held.ptr, held.len as usize) });
         }
+        let shown = unsafe { ffxu_snapshot_update(g) };
+        let owned = crate::abi::fx_owned_update();
+        if shown > 0 && owned >= 0 {
+            checked += 1;
+            late += u32::from(owned < shown);
+        }
         steps.len() >= 2 * 48
     });
     unsafe { ffxu_scan_input(g, 0xc8, 0) };
+    eprintln!("owners before snapshots: {checked} reads, {late} with the snapshot ahead");
+    assert!(checked > 10, "{checked}");
+    assert_eq!(late, 0, "a snapshot was readable before its draw owners");
     let word = |i: usize| u32::from_le_bytes(steps[4 * i..4 * i + 4].try_into().unwrap());
     eprintln!(
         "footstep: slot {} id {:#x} sound kind {} id {:#x} ground {:#x} table {:#x} at {:?}",
@@ -500,6 +605,57 @@ fn headless_real_clock_and_besaid_devsave() {
         std::fs::read(anywhere.join("ffx_000")).unwrap(),
         anywhere_auto
     );
+    // Lane R1: a fiend killed in a battle gives a death event (FFXU_TEST_BATTLE=1:
+    // the fight takes about half a minute of taps on Enter).
+    if std::env::var_os("FFXU_TEST_BATTLE").is_some() {
+        assert_eq!(unsafe { ffxu_request_battle(g, 3, 0, 0) }, 1);
+        let mut death = Vec::new();
+        let (start, mut tap, mut taps) = (Instant::now(), Instant::now(), 0u32);
+        while death.is_empty() && start.elapsed() < Duration::from_secs(100) {
+            assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{}", text(g, ffxu_state));
+            if start.elapsed() > Duration::from_secs(6)
+                && tap.elapsed() > Duration::from_millis(550)
+            {
+                // the game's own boosters: F2 the power-up, F4 the auto-battle, once each;
+                // then Enter for whatever still waits
+                tap = Instant::now();
+                taps += 1;
+                let key = match taps {
+                    1 => 0x3c,
+                    2 => 0x3e,
+                    _ => 0x1c,
+                };
+                unsafe { ffxu_scan_input(g, key, 1) };
+                sleep(Duration::from_millis(100));
+                unsafe { ffxu_scan_input(g, key, 0) };
+            }
+            let mut held = Buf::default();
+            if unsafe { crate::abi::fx_events(g, &mut held) } == 1 {
+                let bytes = unsafe { slice::from_raw_parts(held.ptr, held.len as usize) };
+                for e in bytes.as_chunks::<48>().0 {
+                    if u32::from_le_bytes(e[..4].try_into().unwrap()) == 2 {
+                        death = e.to_vec();
+                    }
+                }
+            }
+            sleep(Duration::from_millis(15));
+        }
+        assert!(!death.is_empty(), "no death event: {}", text(g, ffxu_state));
+        let word = |i: usize| u32::from_le_bytes(death[4 * i..4 * i + 4].try_into().unwrap());
+        eprintln!(
+            "death: slot {} id {:#x} actor {:#x} kind {} effect {:#x} serial {} after {:.0?}",
+            word(2) as i32,
+            word(3),
+            word(4),
+            word(5),
+            word(6),
+            word(11),
+            start.elapsed()
+        );
+        assert!((0x14..=0x1b).contains(&word(4)) && (word(2) as i32) >= 0);
+        assert_eq!(word(6) & 0xff, word(4));
+        sleep(Duration::from_secs(4));
+    }
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, parked);
     let stopping = Instant::now();

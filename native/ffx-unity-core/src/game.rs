@@ -293,6 +293,10 @@ impl Game {
                     }
                 }
                 bridge_thread.audio.stop();
+                // the player's log keeps stderr: say why the game ended, with
+                // the host's last notes (a main thread's failure and its
+                // return addresses are only noted, not printed)
+                eprintln!("{}", ended_report(&result, &ffx_host::log::notes()));
                 if let Ok(mut o) = outcome_thread.lock() {
                     *o = Some(result);
                 }
@@ -538,10 +542,31 @@ impl Game {
 /// so the frontend reports the real cause once the game stops.
 fn last_error_of(rejected: &str, outcome: Option<&str>) -> String {
     outcome
-        .filter(|s| s.starts_with("boot:") || s.starts_with("error:"))
+        .filter(|s| !ended_normally(s))
         .unwrap_or(rejected)
         .to_owned()
 }
+
+/// An outcome that is not a failure: the game returned, or a milestone (the
+/// frontend's stop, the game's own `exit`) ended it. Everything else (a failed
+/// thread with its address, a hang, a used-up budget, an error, a boot
+/// failure, a panic) is the reason the game stopped.
+fn ended_normally(outcome: &str) -> bool {
+    outcome == "returned" || outcome.starts_with("milestone: ")
+}
+
+/// The line the game thread prints when it ends: the outcome and the host's
+/// last few notes (at most [`ENDED_NOTES`]).
+fn ended_report(outcome: &str, notes: &[String]) -> String {
+    let mut line = format!("ffx: the game thread ended: {outcome}");
+    let skip = notes.len().saturating_sub(ENDED_NOTES);
+    for note in &notes[skip..] {
+        line.push_str("\nffx:   host note: ");
+        line.push_str(note);
+    }
+    line
+}
+const ENDED_NOTES: usize = 6;
 
 // The host invokes observers on the game main thread immediately before its
 // request queue. Dispatch both party and battle here so a request cannot slip
@@ -610,17 +635,20 @@ fn run_game(
     }
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
+    crate::fxglow::register(&mut table);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
     };
     let s = exec.shared();
+    // Lane R1: before the snapshots' observer, so an update's draw owners are
+    // stored before its snapshot can be read (a frontend asks for both)
+    crate::fxevents::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
-        crate::fxevents::observe(s);
     }
     if std::env::var_os("FFX_NO_CLOTH").is_none() {
         s.cloth.set_enabled(true);
@@ -698,9 +726,45 @@ mod tests {
         let rejected = "developer save must be 1..110";
         assert_eq!(last_error_of("", None), "");
         assert_eq!(last_error_of(rejected, None), rejected);
-        assert_eq!(last_error_of(rejected, Some("exit(0x0)")), rejected);
+        assert_eq!(last_error_of(rejected, Some("returned")), rejected);
+        assert_eq!(last_error_of(rejected, Some("milestone: exit(0x0)")), rejected);
+        assert_eq!(
+            last_error_of(rejected, Some("milestone: stopped by the Unity frontend")),
+            rejected
+        );
         assert_eq!(last_error_of(rejected, Some("error: boom")), "error: boom");
         assert_eq!(last_error_of("", Some("boot: no image")), "boot: no image");
+        assert_eq!(
+            last_error_of("", Some("error: the game thread panicked")),
+            "error: the game thread panicked"
+        );
+    }
+
+    /// The owner's silent stops (build 010/011, Besaid): a failed main thread
+    /// or a hang is `run_entry`'s `Ok(stop)`, without an `error:` prefix, and
+    /// was dropped. It is the reason now.
+    #[test]
+    fn a_failed_thread_or_a_hang_is_the_reason() {
+        let fault = Stop::Failed("unmapped read at 0x10 on thread 0x1".into(), 0x0082_a5e0);
+        let hang = Stop::Failed("hang: the main thread entered no frame boundary".into(), 0);
+        for stop in [fault, hang, Stop::Budget(0x0040_1000), Stop::ThreadExit(1)] {
+            let text = stop.to_string();
+            assert_eq!(last_error_of("older", Some(&text)), text);
+        }
+        let normal = [Stop::Returned, Stop::Milestone("exit(0x0)".into())];
+        for stop in normal {
+            assert_eq!(last_error_of("older", Some(&stop.to_string())), "older");
+        }
+    }
+
+    #[test]
+    fn the_end_report_keeps_the_last_notes() {
+        let notes: Vec<String> = (0..10).map(|i| format!("note {i}")).collect();
+        let report = ended_report("time budget used up at 0x00401000", &notes);
+        assert!(report.starts_with("ffx: the game thread ended: time budget used up"));
+        assert!(!report.contains("note 3\n") && !report.ends_with("note 3"));
+        assert!(report.contains("host note: note 4") && report.ends_with("host note: note 9"));
+        assert_eq!(ended_report("returned", &[]), "ffx: the game thread ended: returned");
     }
 
     #[test]

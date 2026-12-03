@@ -54,7 +54,37 @@ All output goes to `.scratch/refs/gd-ffx/`, ignored by git. Keep both the images
 Run `tools/sweep.sh all` (or pass one or more save numbers) to force Classic with
 `--look=classic`, which overrides both the look and effects for the process. A
 capture without confirmation of the active Classic look and effects fails the
-self-check. The sweep reports its count within 12/255 in `.scratch/sweep/`.
+self-check. The sweep reports its raw count within 12/255 in `.scratch/sweep/`.
+Saves 51, 53, 67, and 96 are marked noisy: exact-update launches can still
+show different effect draws. Keep their raw scores, but use same-session
+comparisons of a frozen frame to judge renderer changes on those saves. In
+three independent Unity launches, saves 51 and 53 differed by up to 29.227
+and 31.011/255 respectively, comparing only exact held updates. Supplying a
+fixed seed did not establish repeatability for save 51; seed activation was
+not confirmed.
+
+The glow-order sweep passed all 110 Classic self-checks, matched 99 exact
+map/update checkpoints, and scored 85/110 within 12/255 (median 7.382, worst
+70.240), up from 82/110 (83/110 after retrying save 87). The raw result retains
+save 29's loss: one sweep run landed on a different camera shot; 0 of 6 repeats
+did. At the exact checkpoint, the frozen glow-before capture matched the
+control at 9.730/255; forcing glow after Main increased the error to 11.435/255.
+
+Two known oracle defects are kept in the raw scores rather than matched by
+Unity:
+
+- Save 4 (update 373): texture `13184` samples zero in the Compatibility
+  repeat-sampler path. Hiding its six wall draws leaves the Godot pixels
+  unchanged, but a fixed opaque texel and manual UV wrapping through the
+  clamp sampler both make them visible. The decoded texture bytes match;
+  substituting the oracle UVs alone does not remove Unity's lettering.
+- Save 53 (update 321): the gray sheets come from grouping rain-line indices
+  in threes. Both frontends currently do this, although the original game's
+  `updateVFXRenderDataLine` emits two vertices and indices per line. In frozen
+  captures with byte-identical repeats, hiding this colour form changes
+  Unity by 54.443/255 and Godot by 32.722/255. With all effect geometry hidden
+  in both, the images differ by 4.943/255. The original rain should be compared
+  as lines, not tuned to the published triangles.
 
 Build the Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`),
 export `FFX_GAME_DIR` with `tools/find-game.sh`, and use a private display and
