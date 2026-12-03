@@ -296,6 +296,18 @@ target (non-sRGB) and a final pass converts to the output, so blending matches t
 gd-ffx's `ClassicPost` done the URP way. Checked against the reference oracle's pictures
 (`docs/reference-oracle.md`).
 
+**Classic stays the yardstick (the owner, 2026-12-03).** Match the reference now, before the
+remaster's lighting, shadows and new effects make the picture drift on purpose:
+- Classic is a permanent look, never removed. Every remaster feature sits behind the Look and
+  Effects settings: lighting, shadows, post, effect replacements such as R1's pyreflies, and
+  upscaled textures.
+- The developer-save sweep always runs with everything set to Classic, and fails if any remaster
+  feature is on, so drift in the remastered look can never hide a classic bug.
+- **Gate:** a lane may land only if the sweep's pass count does not drop.
+- **Target before remaster lighting (R2) starts:** at least 100 of 110 saves within 12/255. Each
+  remaining one is explained as the reference's problem: a different moment, the reference's own
+  approximation, or UI in the shot.
+
 ### 7.2 Remastered (default; R2)
 
 URP Forward+ with physically based materials made from the classic ones (gd-ffx's remaster
