@@ -1,0 +1,112 @@
+// The map's markers: one quad each, placed and turned on the CPU (pixels from the picture's centre), drawn
+// as signed-distance shapes with a dark outline so they read over anything. uv runs -1..1 across the quad,
+// which is the shape's radius times PAD; the second coordinate set is the shape, its radius in pixels, a
+// variant and a pulse. Pass 0 blends onto the map; pass 1 writes sprites with alpha (the UI's icons).
+Shader "Hidden/FFXU/Map/Markers"
+{
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" }
+        HLSLINCLUDE
+        #pragma target 3.5
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "../MapCommon.hlsl"
+        #define PAD 2.2
+        struct Attributes { float3 p : POSITION; float4 colour : COLOR; float4 uv : TEXCOORD0; float4 data : TEXCOORD1; };
+        struct Varyings { float4 clip : SV_POSITION; float2 uv : TEXCOORD0; float4 data : TEXCOORD1; float4 colour : COLOR; };
+        Varyings Vert(Attributes i)
+        {
+            Varyings o;
+            o.clip = TransformWorldToHClip(i.p);
+            o.uv = i.uv.xy; o.data = i.data; o.colour = i.colour;
+            return o;
+        }
+        float Box(float2 p, float2 half, float r) { float2 q = abs(p) - half + r; return length(max(q, 0)) + min(max(q.x, q.y), 0) - r; }
+        float Segment(float2 p, float2 a, float2 b) { float2 pa = p - a, ba = b - a; return length(pa - ba * saturate(dot(pa, ba) / dot(ba, ba))); }
+        float Cross2(float2 a, float2 b) { return a.x * b.y - a.y * b.x; }
+        float Wedge(float2 p, float2 a, float2 b, float2 c)
+        {
+            float side = Cross2(b - a, c - a) < 0 ? -1.0 : 1.0;
+            float inside = min(min(Cross2(b - a, p - a), Cross2(c - b, p - b)), Cross2(a - c, p - c)) * side;
+            float edge = min(min(Segment(p, a, b), Segment(p, b, c)), Segment(p, c, a));
+            return inside > 0 ? -edge : edge;
+        }
+        // the player's arrow: a dart, its point along +y (two wedges that share the notch)
+        float Dart(float2 p)
+        {
+            return min(Wedge(p, float2(0, 1.2), float2(.86, -.92), float2(0, -.4)), Wedge(p, float2(0, 1.2), float2(0, -.4), float2(-.86, -.92)));
+        }
+        // rgb and coverage, straight alpha
+        float4 Marker(Varyings i)
+        {
+            float radius = max(i.data.y, 1);
+            float2 p = i.uv * PAD;  // in radii
+            float px = 1 / radius;  // one pixel, in radii
+            int shape = (int)(i.data.x + .5);
+            float variant = i.data.z, pulse = i.data.w;
+            float3 fill = i.colour.rgb;
+            float aa = px * .75;
+            if (shape == 6)
+            {
+                // a ring that spreads and fades
+                float ring = abs(length(p) - lerp(.7, 2.05, pulse)) - .07;
+                return float4(fill, saturate(.5 - ring / (2 * aa)) * (1 - pulse) * (1 - pulse) * i.colour.a);
+            }
+            float sd, detail = 0;
+            if (shape == 1) sd = Dart(p);
+            else if (shape == 2)
+            {
+                // a save sphere: an orb in its ring
+                sd = min(length(p) - .66, abs(length(p) - 1.2) - .11);
+                detail = saturate(1 - length(p - float2(-.2, .24)) / .46) * .75;
+            }
+            else if (shape == 3)
+            {
+                // a chest: a box, its lid's line and clasp; opened, only its outline
+                sd = Box(p, float2(1.02, .8), .2);
+                if (variant > .5) sd = abs(sd + .2) - .13;
+                else detail = -saturate(max(1 - abs(p.y - .14) / .09, 1 - Box(p - float2(0, .06), float2(.17, .22), .04) / .07)) * step(sd, -.12);
+            }
+            else if (shape == 4)
+            {
+                // an exit: a diamond with a bright core
+                float d = abs(p.x) + abs(p.y);
+                sd = (d - 1.1) * .7071;
+                detail = saturate(1 - d / .5) * .55;
+            }
+            else if (shape == 5) sd = Wedge(p, float2(0, 1.05), float2(.9, -.65), float2(-.9, -.65)); // a pointer on the rim
+            else sd = length(p) - 1;
+            float outline = .26 + px;
+            float body = saturate(.5 - sd / (2 * aa));
+            float edge = saturate(.5 - (sd - outline) / (2 * aa));
+            float shadow = saturate(1 - (sd - outline) / .7);
+            float3 lit = saturate(fill * (1 + .22 * saturate(p.y)) + (detail > 0 ? detail : detail * .6));
+            float3 dark = float3(.015, .06, .08);
+            float3 col = lerp(dark, lit, body);
+            float alpha = max(edge, shadow * shadow * .4);
+            return float4(col, alpha * i.colour.a);
+        }
+        ENDHLSL
+        Pass
+        {
+            Cull Off ZTest Always ZWrite Off
+            Blend SrcAlpha OneMinusSrcAlpha
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            float4 Frag(Varyings i) : SV_Target { float4 c = Marker(i); return float4(MapLinear(c.rgb), c.a); }
+            ENDHLSL
+        }
+        Pass
+        {
+            Cull Off ZTest Always ZWrite Off
+            Blend One Zero
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            float4 Frag(Varyings i) : SV_Target { float4 c = Marker(i); return float4(MapLinear(c.rgb), c.a); }
+            ENDHLSL
+        }
+    }
+}

@@ -1,0 +1,736 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using FFXU.Api;
+using FFXU.Interop;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.RoomMap
+{
+    /// <summary>
+    /// The minimap and the room map (lane B12). The minimap is a live 3D picture of the room around the player,
+    /// in a corner; <see cref="OpenKey"/> (or the pad's right stick button) grows it into the room map, a large
+    /// view of the whole room that can be orbited, zoomed and panned while the game is held.
+    /// </summary>
+    [DefaultExecutionOrder(150)] // after StateView3D and the game UI
+    public sealed class MapView : MonoBehaviour
+    {
+        /// <summary>Opens and closes the room map. The game's default bindings leave M free (ffx-rust, platform.md).</summary>
+        public const Key OpenKey = Key.M;
+        /// <summary>The key's name, its DirectInput scan code, and whether the game is kept from seeing it.</summary>
+        public static string OpenKeyName => OpenKey.ToString();
+        public static int? OpenKeyScan => ScanCode.Of(OpenKey);
+        public static bool OpenKeyIsOurs => GameInput.OwnKey(OpenKey);
+        public static MapView? Instance { get; private set; }
+        /// <summary>
+        /// The room map is up (or still holding the keys that closed it): it owns Escape and Back, so other
+        /// screens must not act on them this frame.
+        /// </summary>
+        public static bool Active => Instance != null && (Instance._state.Active || Instance._holding);
+        /// <summary>The minimap's container: 22 units from the top-right corner until a safe area takes it in.</summary>
+        public static VisualElement? Corner => Instance?._corner;
+
+        private const float Margin = 22, MiniPitch = 56, RoomPitch = 52, Fov = 30, RoomCorner = 18;
+        private const int MaxLabels = 24;
+        private static readonly MarkerKind[] LegendKinds = { MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.Exit };
+        private static readonly string[] LegendNames = { "You", "Party", "People", "Save sphere", "Treasure", "Exit" };
+
+        private readonly MapOpenState _state = new();
+        private MapPauseClaim _claim;
+        private MapRenderer? _renderer;
+        private MapSettings? _run;
+        private bool _automated, _holding, _captured, _pauseRefused, _wasActive;
+
+        // the room
+        private string _level = "", _loadingLevel = "", _placesLanguage = "";
+        private int _map = -1, _loadingMap = -1;
+        private Task<(MapData? Data, WalkGeometry? Walk)>? _loading;
+        private Task<Dictionary<int, string>>? _loadingPlaces;
+        private Dictionary<int, string> _places = new();
+        private MapData? _data;
+        private WalkGeometry? _walk;
+        private Bounds _bounds;
+        private bool _roomReady;
+        private readonly List<Renderer> _found = new();
+
+        // the cameras
+        private float _yaw, _yawVelocity, _shown, _userYaw, _userPitch = RoomPitch, _zoom = 1, _zoomTarget = 1, _openYaw;
+        private Vector3 _pan, _player;
+        private bool _hasPlayer, _snap = true;
+        private MapPose _basePose;
+        private int _baseW, _baseH;
+        private double _nextBase;
+        private float _pinch;
+
+        // the UI
+        private VisualElement? _root, _dim, _corner, _chrome, _pins, _caption;
+        private Picture? _picture;
+        private Label? _captionText, _title, _you;
+        private readonly Label[] _labels = new Label[MaxLabels];
+        private readonly VisualElement[] _pinOf = new VisualElement[MaxLabels];
+        private readonly int[] _labelExit = new int[MaxLabels];
+        private int _labelCount;
+        private RenderTexture? _icons;
+        private Rect _pictureRect, _chromeRect, _captionRect;
+        private float _dimShown = -1, _chromeShown = -1, _pinsShown = -1, _captionShown = -1, _pictureShown = -1, _cornerSize = -1;
+        private readonly int[] _counts = new int[8];
+
+        internal MapOpenState State => _state;
+        internal bool Showing => _shown > .99f && _roomReady && _renderer is { HasBase: true };
+        internal bool RoomReady => _roomReady;
+        internal bool ForceOff { get; set; }
+        /// <summary>For the checks: the opening held at a point (null: the player's own input drives it).</summary>
+        internal float? ForcedProgress { get; set; }
+        /// <summary>For the GPU measurement: redraw the room's picture every frame, as if always in motion.</summary>
+        internal bool AlwaysRedraw { get; set; }
+        internal bool HoldsPause => _claim.Mine;
+        internal string Summary => _renderer == null ? "" :
+            $"{_level} (map 0x{_map:x}): {_renderer.RoomParts} room part(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
+            + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
+            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s)";
+        internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            var host = GameHost.Instance;
+            if (host != null && !GameSettings.Flag("no-game")) host.gameObject.AddComponent<MapView>();
+        }
+
+        private void Awake()
+        {
+            Instance = this;
+            var args = Environment.GetCommandLineArgs();
+            bool own = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null;
+            // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
+            _automated = FpsHud.IsAutomated(args) && !own && GameSettings.Arg("minimap") != "on";
+            foreach (var arg in args)
+                if (arg.StartsWith("--minimap", StringComparison.Ordinal)) { _run = UserSettings.Current.Minimap.WithOverrides(GameSettings.Arg); break; }
+            if (own) gameObject.AddComponent<MapSelfTest>();
+        }
+
+        private MapSettings Settings => _run ?? UserSettings.Current.Minimap;
+
+        // ---- the frame ------------------------------------------------------------------------------------------------
+
+        /// <summary>For the measurements: the map's own main-thread time and managed allocation, per frame.</summary>
+        internal (int Frames, long Bytes, long Ticks) Cost;
+        internal bool Measure { get; set; }
+
+        private void LateUpdate()
+        {
+            if (!Measure) { Tick(); return; }
+            long bytes = GC.GetAllocatedBytesForCurrentThread(), ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+            Tick();
+            Cost = (Cost.Frames + 1, Cost.Bytes + GC.GetAllocatedBytesForCurrentThread() - bytes, Cost.Ticks + System.Diagnostics.Stopwatch.GetTimestamp() - ticks);
+        }
+
+        private void Tick()
+        {
+            if (_automated || GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
+            if (host.View.Current is not { } s || !BuildUi()) return;
+            _renderer ??= new MapRenderer();
+            if (!_renderer.Ready) return;
+            float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
+            double now = Time.realtimeSinceStartupAsDouble;
+            var settings = Settings;
+            var ui = UI.Ui.Instance;
+            bool menu = ui != null && ui.Pause.Blocking || s.Menus.EscMenu;
+
+            LoadRoom(game, s);
+            bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading && !menu
+                && s.Menus.MainMask == 0 && s.Menus.SaveState == 0 && !s.SphereGrid.Open && !ForceOff;
+            // the game hides its own minimap whenever the player is not in control (events, talks, cutscenes)
+            bool available = field && (s.World.PlayerControl || _state.Active) && FindPlayer(host.View);
+
+            ReadInput(host, available, menu, dt);
+            if (ForcedProgress is float forced && available) _state.Seek(forced);
+            else _state.Advance(dt);
+            if (_state.Active && !_wasActive)
+            {
+                // the room map starts from the minimap's own heading, framed on the whole room
+                _openYaw = _yaw; _userYaw = 0; _userPitch = RoomPitch; _zoom = _zoomTarget = 1; _pan = Vector3.zero;
+            }
+            _wasActive = _state.Active;
+            Hold(game, menu);
+
+            bool wanted = available && (settings.Enabled || _state.Active);
+            _shown = Mathf.MoveTowards(_shown, wanted ? 1 : 0, dt / .18f);
+            if (!available && !_state.Active) _snap = true;
+            if (_shown <= 0 || _root == null || _renderer == null || !_roomReady) { Show(0, 0, settings); return; }
+
+            float w = _root.resolvedStyle.width, h = _root.resolvedStyle.height;
+            if (float.IsNaN(w) || w <= 0 || h <= 0) return;
+            float scale = Screen.height / h, e = _state.Eased;
+            if (_cornerSize != settings.Size) { _cornerSize = settings.Size; _corner!.style.width = _corner.style.height = settings.Size; }
+
+            // the frame: from the corner's circle to the centred panel
+            var corner = _corner!.worldBound;
+            var origin = _root.worldBound.position;
+            var mini = float.IsNaN(corner.width) || corner.width <= 0
+                ? new Rect(w - Margin - settings.Size, Margin, settings.Size, settings.Size)
+                : new Rect(corner.x - origin.x, corner.y - origin.y, corner.width, corner.height);
+            float roomH = h - 88, roomW = Mathf.Min(w - 112, roomH * 1.72f);
+            var room = new Rect((w - roomW) * .5f, (h - roomH) * .5f, roomW, roomH);
+            var rect = new Rect(Mathf.Lerp(mini.x, room.x, e), Mathf.Lerp(mini.y, room.y, e), Mathf.Lerp(mini.width, room.width, e), Mathf.Lerp(mini.height, room.height, e));
+            int pw = Even(rect.width * scale), ph = Even(rect.height * scale);
+            rect.width = pw / scale; rect.height = ph / scale;
+
+            // the two cameras, and the one in between
+            var miniPose = MiniPose(dt);
+            var roomPose = RoomPose((float)Even(room.width * scale) / Even(room.height * scale));
+            var pose = e <= 0 ? miniPose : e >= 1 ? roomPose : MapPose.Lerp(miniPose, roomPose, e);
+
+            // the room's picture: wider than the frame and redrawn a few times a second at rest, every frame in motion
+            bool moving = _state.Current is MapOpenState.Phase.Opening or MapOpenState.Phase.Closing;
+            float overscan = e <= 0 ? 1.3f : 1f, super = Mathf.Lerp(1.5f, 1.25f, e);
+            int bw = Mathf.Min(Even(pw * overscan * super), 2560), bh = Even(bw * (float)ph / pw);
+            int fullW = Even(room.width * scale), fullH = Even(room.height * scale);
+            if (_state.Active) _renderer.EnsureTargets(Mathf.Min(Even(fullW * 1.25f), 2560), Even(Mathf.Min(Even(fullW * 1.25f), 2560) * (float)fullH / fullW), fullW, fullH);
+            else _renderer.EnsureTargets(bw, bh, pw, ph);
+            float extent = Mathf.Max(_bounds.size.x, _bounds.size.z);
+            var frame = new MapFrame
+            {
+                Pose = pose, Width = pw, Height = ph, BaseWidth = bw, BaseHeight = bh, Overscan = overscan, Extent = extent,
+                Corner = Mathf.Lerp(mini.width * .5f, RoomCorner, e) * scale, Ring = Mathf.Lerp(2.2f, 1.5f, e) * scale,
+                RingStrength = 1, Vignette = Mathf.Lerp(.5f, .3f, e)
+            };
+            bool changed = !_renderer.HasBase || bw != _baseW || bh != _baseH || Differs(pose, _basePose);
+            if (!_renderer.HasBase || moving || AlwaysRedraw || bw != _baseW || bh != _baseH || now >= _nextBase && (changed || now >= _nextBase + .45))
+            {
+                _renderer.DrawRoom(frame);
+                _basePose = pose; _baseW = bw; _baseH = bh;
+                _nextBase = now + (e > 0 ? 1.0 / 60 : .05);
+            }
+
+            Mark(host.View, frame, settings, scale, e);
+            _renderer.DrawPicture(frame);
+            _picture!.Set(_renderer.Picture, _renderer.PictureUv(pw, ph), rect);
+            _pictureRect = rect;
+            Chrome(room, e, scale, pose);
+            Show(_shown, e, settings);
+        }
+
+        private static int Even(float v) => Mathf.Max(2, Mathf.RoundToInt(v * .5f) * 2);
+        private static bool Differs(in MapPose a, in MapPose b) =>
+            (a.Target - b.Target).sqrMagnitude > .0025f || Mathf.Abs(Mathf.DeltaAngle(a.Yaw, b.Yaw)) > .02f
+            || Mathf.Abs(a.Pitch - b.Pitch) > .01f || Mathf.Abs(a.Distance - b.Distance) > .01f;
+
+        // ---- the room's data ------------------------------------------------------------------------------------------
+
+        private void LoadRoom(FfxGame game, Snapshot s)
+        {
+            string level = s.World.Level;
+            int map = s.World.Map;
+            var world = StateView3D.Instance;
+            if (world == null || world.MapLevel != level || !level.StartsWith("/map/", StringComparison.Ordinal))
+            {
+                if (_level != "" && (level != _level || map != _map)) Forget();
+                return;
+            }
+            if (level != _level || map != _map)
+            {
+                Forget();
+                _level = level; _map = map;
+            }
+            string language = UI.MessageView.LanguageCode(s.World.Language);
+            if (language != _placesLanguage && _loadingPlaces == null)
+            {
+                _placesLanguage = language;
+                // the names come from the player's own files; parsing the catalogue is too slow for a frame
+                _loadingPlaces = Task.Run(() => MapData.ParsePlaces(game.ClassicMapCatalogue(language)));
+            }
+            if (_loadingPlaces is { IsCompleted: true })
+            {
+                if (_loadingPlaces.IsCompletedSuccessfully) { _places = _loadingPlaces.Result; if (_roomReady) Name(); }
+                else Debug.LogWarning($"ffx: map: the place names could not be read ({_loadingPlaces.Exception?.GetBaseException().Message})");
+                _loadingPlaces = null;
+            }
+            if (_roomReady) return;
+            if (_loading == null)
+            {
+                _loadingLevel = level; _loadingMap = map;
+                _loading = Task.Run(() =>
+                {
+                    var data = MapData.Parse(game.ClassicMapGameData(level), map);
+                    return (data, data?.Walk != null ? WalkGeometry.Build(data.Walk, data.Exits) : null);
+                });
+                return;
+            }
+            if (!_loading.IsCompleted) return;
+            var done = _loading;
+            _loading = null;
+            if (_loadingLevel != level || _loadingMap != map) return; // an answer for the room before: ask again
+            if (!done.IsCompletedSuccessfully)
+                Debug.LogWarning($"ffx: map: {level}: the room's data could not be read ({done.Exception?.GetBaseException().Message})");
+            (_data, _walk) = done.IsCompletedSuccessfully ? done.Result : (null, null);
+            _renderer ??= new MapRenderer();
+            _found.Clear();
+            string name = "map " + level;
+            var parent = world.transform;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                var child = parent.GetChild(i);
+                if (!child.gameObject.activeSelf || child.name != name) continue;
+                child.GetComponentsInChildren(true, _found);
+                break;
+            }
+            _renderer.SetRoom(_found.ToArray());
+            _renderer.SetWalk(_walk);
+            _bounds = _walk?.Bounds ?? RoomBounds();
+            _roomReady = _walk != null || _renderer.RoomParts > 0;
+            _snap = true;
+            Name();
+            Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
+        }
+
+        private Bounds RoomBounds()
+        {
+            var b = new Bounds(_player, Vector3.one * 200);
+            bool any = false;
+            foreach (var r in _found)
+            {
+                if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+            }
+            return b;
+        }
+
+        private void Forget()
+        {
+            _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0;
+            _renderer?.SetRoom(null);
+            _renderer?.SetWalk(null);
+            if (_state.Active) _state.Reset();
+        }
+
+        /// <summary>The room's name and its exits' labels: the destinations' names, where the game has them.</summary>
+        private void Name()
+        {
+            if (_title == null) return;
+            _places.TryGetValue(_map, out var here);
+            _title.text = here ?? "";
+            _captionText!.text = here ?? "";
+            _labelCount = 0;
+            if (_data == null) return;
+            for (int i = 0; i < _data.Exits.Length && _labelCount < MaxLabels; i++)
+            {
+                string text = "";
+                foreach (int map in _data.Exits[i].Maps)
+                {
+                    if (!_places.TryGetValue(map, out var place) || text == place || text.Contains(" / ")) continue;
+                    text = text.Length == 0 ? place : text + " / " + place;
+                }
+                if (text.Length == 0) continue; // the game has no name for it: the marker alone
+                _labels[_labelCount].text = text;
+                _labelExit[_labelCount++] = i;
+            }
+            for (int i = 0; i < MaxLabels; i++) _pinOf[i].style.display = i < _labelCount ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        // ---- the cameras ----------------------------------------------------------------------------------------------
+
+        private bool FindPlayer(GameStateView view)
+        {
+            var actors = view.Actors();
+            for (int i = 0; i < actors.Count; i++)
+                if (actors[i].Actor.Player) { _player = actors[i].Root.Origin; return _hasPlayer = true; }
+            return _hasPlayer = false;
+        }
+
+        private MapPose MiniPose(float dt)
+        {
+            float heading = 0;
+            if (Settings.HeadingUp)
+            {
+                var camera = StateView3D.ClassicCamera;
+                heading = camera != null ? MapPose.Heading(camera.transform.forward, _yaw) : _yaw;
+            }
+            _yaw = _snap ? heading : Mathf.SmoothDampAngle(_yaw, heading, ref _yawVelocity, .14f, 2000, dt);
+            if (_snap) _yawVelocity = 0;
+            _snap = false;
+            float radius = Mathf.Clamp(Mathf.Max(_bounds.size.x, _bounds.size.z) * .5f, 48, 165);
+            return new MapPose(_player, _yaw, MiniPitch, MapPose.DistanceForRadius(radius, Fov), Fov);
+        }
+
+        private MapPose RoomPose(float aspect)
+        {
+            float yaw = _openYaw + _userYaw;
+            var b = _bounds;
+            b.Expand(new Vector3(16, 10, 16));
+            float fit = MapPose.DistanceToFrame(b, yaw, _userPitch, Fov, aspect, .8f);
+            return new MapPose(_bounds.center + _pan, yaw, _userPitch, fit * _zoom, Fov);
+        }
+
+        // ---- input and the pause --------------------------------------------------------------------------------------
+
+        private void ReadInput(GameHost host, bool available, bool menu, float dt)
+        {
+            var k = Keyboard.current;
+            var pad = Gamepad.current;
+            bool focused = Application.isFocused || GameSettings.Flag("assume-focus");
+            bool toggle = focused && (k != null && k[OpenKey].wasPressedThisFrame || pad != null && pad.rightStickButton.wasPressedThisFrame);
+            bool back = focused && (k != null && (k.escapeKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame || k.xKey.wasPressedThisFrame)
+                || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame));
+            if (menu || !available) { if (_state.Active) _state.Reset(); }
+            else if (_state.HoldsGame && (toggle || back)) _state.Close();
+            else if (!_state.HoldsGame && toggle) _state.Open();
+            // the player's keys, mouse and pad go to the room map, not to the game, until the closing keys are let go
+            bool held = k != null && (k[OpenKey].isPressed || k.escapeKey.isPressed || k.backspaceKey.isPressed || k.xKey.isPressed)
+                || pad != null && (pad.buttonEast.isPressed || pad.startButton.isPressed || pad.rightStickButton.isPressed);
+            _holding = !_state.Active && _captured && held;
+            bool capture = _state.Active || _holding;
+            if (capture != _captured) { _captured = capture; host.Capture(this, capture); }
+            if (_state.Current != MapOpenState.Phase.Open || !focused) return;
+
+            var mouse = Mouse.current;
+            float turn = 0, tilt = 0, zoom = 0;
+            Vector2 slide = default;
+            if (mouse != null)
+            {
+                var d = mouse.delta.ReadValue();
+                if (mouse.leftButton.isPressed) { turn += d.x * .28f; tilt -= d.y * .22f; }
+                else if (mouse.rightButton.isPressed || mouse.middleButton.isPressed) slide -= d;
+                float wheel = mouse.scroll.ReadValue().y;
+                if (wheel != 0) zoom -= Mathf.Sign(wheel);
+            }
+            if (pad != null)
+            {
+                var r = pad.rightStick.ReadValue();
+                var l = pad.leftStick.ReadValue();
+                turn += r.x * 150 * dt; tilt -= r.y * 90 * dt;
+                slide += l * (900 * dt);
+                zoom += (pad.leftTrigger.ReadValue() - pad.rightTrigger.ReadValue()) * 4 * dt;
+            }
+            if (k != null)
+            {
+                turn += ((k.rightArrowKey.isPressed ? 1 : 0) - (k.leftArrowKey.isPressed ? 1 : 0)) * 120 * dt;
+                tilt += ((k.upArrowKey.isPressed ? 1 : 0) - (k.downArrowKey.isPressed ? 1 : 0)) * 70 * dt;
+            }
+            var touch = Touchscreen.current;
+            if (touch != null)
+            {
+                var a = touch.touches[0];
+                var b = touch.touches[1];
+                if (a.press.isPressed && b.press.isPressed)
+                {
+                    float spread = (a.position.ReadValue() - b.position.ReadValue()).magnitude;
+                    if (_pinch > 1 && spread > 1) _zoomTarget *= _pinch / spread;
+                    _pinch = spread;
+                    slide -= (a.delta.ReadValue() + b.delta.ReadValue()) * .5f;
+                }
+                else
+                {
+                    _pinch = 0;
+                    if (a.press.isPressed) { var d = a.delta.ReadValue(); turn += d.x * .28f; tilt -= d.y * .22f; }
+                }
+            }
+            _userYaw += turn;
+            _userPitch = Mathf.Clamp(_userPitch + tilt, 24, 88);
+            if (zoom != 0) _zoomTarget *= Mathf.Pow(1.16f, zoom);
+            _zoomTarget = Mathf.Clamp(_zoomTarget, .16f, 1.35f);
+            _zoom = Mathf.Lerp(_zoomTarget, _zoom, Mathf.Exp(-dt * 14));
+            if (slide != default)
+            {
+                float perPixel = 2 * _basePose.Distance * Mathf.Tan(Fov * .5f * Mathf.Deg2Rad) / Mathf.Max(Screen.height * .8f, 1);
+                var flat = Quaternion.Euler(0, _openYaw + _userYaw, 0);
+                _pan += (flat * new Vector3(slide.x, 0, slide.y / Mathf.Sin(_userPitch * Mathf.Deg2Rad))) * perPixel;
+                var limit = _bounds.extents;
+                _pan = new Vector3(Mathf.Clamp(_pan.x, -limit.x, limit.x), 0, Mathf.Clamp(_pan.z, -limit.z, limit.z));
+            }
+        }
+
+        /// <summary>The game is held while the room map is up; the Esc menu's pause comes first (one owner at a time).</summary>
+        private void Hold(FfxGame game, bool menu)
+        {
+            bool want = _state.HoldsGame;
+            if (!want && !_claim.Mine && !menu) { _claim.Update(false, false, false); return; }
+            switch (_claim.Update(want, menu, want && game.IsPaused))
+            {
+                case MapPauseClaim.Action.Pause:
+                    if (!game.SetPaused(true) && !_pauseRefused)
+                    {
+                        _pauseRefused = true;
+                        Debug.LogWarning($"ffx: map: the game did not take the pause ({game.LastError})");
+                    }
+                    break;
+                case MapPauseClaim.Action.Resume: game.SetPaused(false); break;
+            }
+        }
+
+        // ---- the markers ----------------------------------------------------------------------------------------------
+
+        private void Mark(GameStateView view, in MapFrame frame, MapSettings settings, float scale, float e)
+        {
+            var markers = _renderer!.Markers;
+            markers.Clear();
+            Array.Clear(_counts, 0, _counts.Length);
+            var projector = new MapProjector(frame.Pose, new Vector2(frame.Width, frame.Height), frame.Extent);
+            float size = scale * Mathf.Lerp(1, 1.5f, e), radius = frame.Width * .5f;
+            bool round = e <= 0;
+            float pinned = 1 - Mathf.Clamp01(e * 6);
+            if (settings.Markers)
+            {
+                if (_data != null)
+                    foreach (var exit in _data.Exits)
+                        Place(markers, projector, exit.Middle + Vector3.up * 2, MarkerKind.Exit, size, radius, round, true, pinned);
+                var actors = view.Actors();
+                // people first, then the things worth walking to, so those are never covered
+                for (int pass = 0; pass < 2; pass++)
+                    for (int i = 0; i < actors.Count; i++)
+                    {
+                        var a = actors[i].Actor;
+                        var kind = MapMarkers.Classify(a.Kind, a.Model, a.Player);
+                        if (kind is MarkerKind.None or MarkerKind.Player || !MapMarkers.Present(a)) continue;
+                        bool thing = kind is MarkerKind.SaveSphere or MarkerKind.Chest;
+                        if (thing != (pass == 1)) continue;
+                        _counts[(int)kind]++;
+                        Place(markers, projector, actors[i].Root.Origin, kind, size, radius, round, thing, pinned);
+                    }
+            }
+            if (!_hasPlayer || !projector.Project(_player, out var at)) return;
+            var player = FacingOnScreen(view, projector, at);
+            if (e > 0)
+            {
+                float pulse = Mathf.Repeat(Time.unscaledTime * .7f, 1);
+                var ring = MapMarkers.Colour(MarkerKind.Player);
+                ring.a = (byte)(255 * Mathf.Clamp01(e * 2 - 1));
+                markers.Add(at, Vector2.up, MapMarkers.PulseShape, MapMarkers.Radius(MarkerKind.Player) * size * 1.7f, ring, 0, pulse);
+            }
+            markers.Add(at, player, MapMarkers.Shape(MarkerKind.Player), MapMarkers.Radius(MarkerKind.Player) * size, MapMarkers.Colour(MarkerKind.Player));
+        }
+
+        private static void Place(MarkerMesh markers, in MapProjector projector, Vector3 world, MarkerKind kind, float size, float radius, bool round, bool pin, float pinnedAlpha)
+        {
+            if (!projector.Project(world, out var at)) return;
+            float r = MapMarkers.Radius(kind) * size, alpha = 1;
+            var colour = MapMarkers.Colour(kind);
+            if (round)
+            {
+                if (!MapMarkers.PlaceInCircle(at, radius, r + size * 5, pin, out var placed, out alpha, out bool pinned)) return;
+                if (pinned)
+                {
+                    // on the rim: a small pointer towards it, then the marker
+                    var outward = at.normalized;
+                    var tip = colour;
+                    tip.a = (byte)(255 * alpha);
+                    markers.Add(placed + outward * (r + size * 1.5f), outward, MapMarkers.PointerShape, size * 2.2f, tip);
+                    r *= .82f;
+                }
+                at = placed;
+            }
+            else if (pinnedAlpha > 0 && at.magnitude > radius) alpha = 0; // let go of the rim as the frame opens
+            if (alpha <= 0) return;
+            colour.a = (byte)(255 * alpha);
+            markers.Add(at, Vector2.up, MapMarkers.Shape(kind), r, colour);
+        }
+
+        private Vector2 FacingOnScreen(GameStateView view, in MapProjector projector, Vector2 at)
+        {
+            var actors = view.Actors();
+            for (int i = 0; i < actors.Count; i++)
+            {
+                if (!actors[i].Actor.Player) continue;
+                float yaw = actors[i].Actor.Yaw;
+                if (actors[i].Previous is { } before) yaw = Mathf.LerpAngle(before.Yaw * Mathf.Rad2Deg, yaw * Mathf.Rad2Deg, actors[i].Alpha) * Mathf.Deg2Rad;
+                if (projector.Project(_player + MapMarkers.Facing(yaw) * 12, out var ahead) && (ahead - at).sqrMagnitude > 1e-4f) return (ahead - at).normalized;
+            }
+            return Vector2.up;
+        }
+
+        // ---- the UI ---------------------------------------------------------------------------------------------------
+
+        private bool BuildUi()
+        {
+            if (_root != null) return _root.panel != null;
+            var ui = UI.Ui.Instance;
+            if (ui == null || !ui.TryGetComponent<UIDocument>(out var document) || document.rootVisualElement == null) return false;
+            var parent = document.rootVisualElement;
+            _root = new VisualElement { name = "map", pickingMode = PickingMode.Ignore };
+            _root.AddToClassList("map-root");
+            var sheet = Resources.Load<StyleSheet>("ffxu-map");
+            if (sheet != null) _root.styleSheets.Add(sheet);
+            parent.Insert(0, _root); // behind every game screen: messages, menus and the pause dimmer cover the map
+
+            _dim = Element(_root, "map-dim");
+            _corner = Element(_root, "map-corner");
+            _corner.style.position = Position.Absolute;
+            _corner.style.right = Margin; _corner.style.top = Margin;
+            _picture = new Picture();
+            _picture.AddToClassList("map-picture");
+            _root.Add(_picture);
+            _caption = Element(_root, "map-caption");
+            var pill = Element(_caption, "map-caption-pill");
+            Text(pill, "map-key", "M");
+            _captionText = Text(pill, "map-caption-text", "");
+
+            _chrome = Element(_root, "map-chrome");
+            var head = Element(_chrome, "map-head");
+            Text(head, "map-kicker", "ROOM MAP");
+            _title = Text(head, "map-title", "");
+            Text(_chrome, "map-badge", "GAME HELD");
+            _pins = Element(_chrome, "map-pins");
+            _pins.style.position = Position.Absolute;
+            _pins.style.left = _pins.style.top = _pins.style.right = _pins.style.bottom = 0;
+            for (int i = 0; i < MaxLabels; i++)
+            {
+                _pinOf[i] = Element(_pins, "map-pin");
+                _labels[i] = Text(_pinOf[i], "map-exit", "");
+                _pinOf[i].style.display = DisplayStyle.None;
+            }
+            var you = Element(_pins, "map-pin");
+            _you = Text(you, "map-you", "YOU");
+            var foot = Element(_chrome, "map-foot");
+            var legend = Element(foot, "map-row");
+            _renderer ??= new MapRenderer();
+            _icons = _renderer.DrawIcons(LegendKinds, 48);
+            for (int i = 0; i < LegendKinds.Length; i++)
+            {
+                var item = Element(legend, "map-legend-item");
+                var icon = new Image { image = _icons, uv = new Rect((float)i / LegendKinds.Length, 0, 1f / LegendKinds.Length, 1), pickingMode = PickingMode.Ignore };
+                icon.AddToClassList("map-icon");
+                item.Add(icon);
+                Text(item, "map-legend-text", LegendNames[i]);
+            }
+            var hints = Element(foot, "map-row");
+            Hint(hints, "Drag", "Orbit"); Hint(hints, "Wheel", "Zoom"); Hint(hints, "Right-drag", "Pan"); Hint(hints, "M", "Close");
+            Show(0, 0, Settings);
+            return true;
+        }
+
+        private static VisualElement Element(VisualElement parent, string style)
+        {
+            var e = new VisualElement { pickingMode = PickingMode.Ignore };
+            e.AddToClassList(style);
+            parent.Add(e);
+            return e;
+        }
+
+        private static Label Text(VisualElement parent, string style, string text)
+        {
+            var label = new Label(text) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            label.AddToClassList(style);
+            parent.Add(label);
+            return label;
+        }
+
+        private static void Hint(VisualElement parent, string key, string what)
+        {
+            Text(parent, "map-key", key);
+            Text(parent, "map-hint", what);
+        }
+
+        /// <summary>The room map's frame, title, legend and the exits' names, placed over the picture.</summary>
+        private void Chrome(Rect room, float e, float scale, in MapPose pose)
+        {
+            if (e <= 0 || _chrome == null) return;
+            if (room != _chromeRect)
+            {
+                _chromeRect = room;
+                var style = _chrome.style;
+                style.left = room.x; style.top = room.y; style.width = room.width; style.height = room.height;
+            }
+            if (e < .9f) return;
+            var projector = new MapProjector(pose, new Vector2(_pictureRect.width * scale, _pictureRect.height * scale), Mathf.Max(_bounds.size.x, _bounds.size.z));
+            for (int i = 0; i < _labelCount; i++)
+            {
+                bool seen = projector.Project(_data!.Exits[_labelExit[i]].Middle + Vector3.up * 2, out var at);
+                Pin(_pinOf[i], seen, at, scale, room);
+            }
+            bool player = projector.Project(_player, out var me);
+            Pin(_you!.parent, _hasPlayer && player, me, scale, room);
+        }
+
+        private static void Pin(VisualElement pin, bool seen, Vector2 at, float scale, Rect room)
+        {
+            float x = at.x / scale, y = -at.y / scale;
+            seen &= Mathf.Abs(x) < room.width * .5f - 30 && y > -room.height * .5f + 80 && y < room.height * .5f - 70;
+            var display = seen ? DisplayStyle.Flex : DisplayStyle.None;
+            if (pin.style.display.value != display) pin.style.display = display;
+            if (!seen) return;
+            var old = pin.style.translate.value;
+            if (Mathf.Abs(old.x.value - x) > .05f || Mathf.Abs(old.y.value - y) > .05f) pin.style.translate = new Translate(x, y);
+        }
+
+        private void Show(float shown, float e, MapSettings settings)
+        {
+            if (_root == null) return;
+            Fade(_picture!, ref _pictureShown, shown * Mathf.Lerp(settings.Opacity, 1, e));
+            Fade(_dim!, ref _dimShown, shown * e * .7f);
+            Fade(_chrome!, ref _chromeShown, shown * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.55f, 1, e)));
+            Fade(_pins!, ref _pinsShown, Mathf.InverseLerp(.9f, 1, e));
+            Fade(_caption!, ref _captionShown, shown * (1 - Mathf.Clamp01(e * 4)) * (_captionText!.text.Length > 0 ? 1 : 0));
+            if (shown <= 0 || e > 0) return;
+            // the room's name sits on the circle's lower edge
+            var place = new Rect(_pictureRect.x - 60, _pictureRect.yMax - 13, _pictureRect.width + 120, 0);
+            if (place == _captionRect) return;
+            _captionRect = place;
+            var c = _caption!.style;
+            c.left = place.x; c.width = place.width; c.top = place.y;
+        }
+
+        private static void Fade(VisualElement element, ref float current, float value)
+        {
+            value = Mathf.Clamp01(value);
+            if (current >= 0 && Mathf.Abs(current - value) < .002f && (value > 0 || current == 0)) return;
+            if (current < 0 || current <= 0 != value <= 0) element.style.display = value <= 0 ? DisplayStyle.None : DisplayStyle.Flex;
+            current = value;
+            element.style.opacity = value;
+        }
+
+        /// <summary>The map's picture: a part of its render texture, drawn as one quad.</summary>
+        private sealed class Picture : VisualElement
+        {
+            private Texture? _texture;
+            private Rect _uv = new(0, 0, 1, 1), _rect;
+
+            public Picture()
+            {
+                pickingMode = PickingMode.Ignore;
+                generateVisualContent += Draw;
+            }
+
+            public void Set(Texture? texture, Rect uv, Rect rect)
+            {
+                if (rect != _rect)
+                {
+                    _rect = rect;
+                    style.left = rect.x; style.top = rect.y; style.width = rect.width; style.height = rect.height;
+                }
+                if (ReferenceEquals(texture, _texture) && uv == _uv) return;
+                _texture = texture; _uv = uv;
+                MarkDirtyRepaint();
+            }
+
+            private void Draw(MeshGenerationContext context)
+            {
+                var r = contentRect;
+                if (_texture == null || r.width <= 0 || r.height <= 0) return;
+                var mesh = context.Allocate(4, 6, _texture);
+                var region = mesh.uvRegion;
+                float u0 = region.x + _uv.xMin * region.width, u1 = region.x + _uv.xMax * region.width;
+                float v0 = region.y + _uv.yMin * region.height, v1 = region.y + _uv.yMax * region.height;
+                mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMax, Vertex.nearZ), tint = Color.white, uv = new Vector2(u0, v0) });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMin, Vertex.nearZ), tint = Color.white, uv = new Vector2(u0, v1) });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMax, r.yMin, Vertex.nearZ), tint = Color.white, uv = new Vector2(u1, v1) });
+                mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMax, r.yMax, Vertex.nearZ), tint = Color.white, uv = new Vector2(u1, v0) });
+                mesh.SetNextIndex(0); mesh.SetNextIndex(1); mesh.SetNextIndex(2);
+                mesh.SetNextIndex(2); mesh.SetNextIndex(3); mesh.SetNextIndex(0);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            var game = GameHost.Instance?.Game;
+            if (_claim.Mine && game != null) game.SetPaused(false);
+            if (_captured) GameHost.Instance?.Capture(this, false);
+            _root?.RemoveFromHierarchy();
+            if (_icons != null) { _icons.Release(); Destroy(_icons); }
+            _renderer?.Dispose();
+            if (Instance == this) Instance = null;
+        }
+    }
+}
