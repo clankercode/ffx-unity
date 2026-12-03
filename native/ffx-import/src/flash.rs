@@ -1,6 +1,6 @@
 // Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Copied from gd-ffx at dc64581; ffx-unity uses pinned local dependencies.
+// Copied from gd-ffx at dc64581; ffx-unity adds a flat draw list and editable text.
 
 //! The remaster's Flash movies (`ffx_data/gamedata/ps3data/flash/*.swf`),
 //! drawn without a Flash player: their bitmaps, and the vector art of a
@@ -560,6 +560,18 @@ enum Character {
     Morph(MorphDef),
     Sprite(SpriteDef),
     Bitmap(Image),
+    Text(TextDef),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct TextDef {
+    bounds: [f64; 4],
+    text: String,
+    variable: String,
+    font_id: Option<u16>,
+    font_class: Option<String>,
+    height: Option<f64>,
+    rgba: [f64; 4],
 }
 
 /// An instance on a display list.
@@ -596,6 +608,7 @@ pub enum SymbolKind {
     Morph,
     Sprite,
     Bitmap,
+    Text,
 }
 
 impl SymbolKind {
@@ -607,6 +620,7 @@ impl SymbolKind {
             Self::Morph => "morph",
             Self::Sprite => "sprite",
             Self::Bitmap => "bitmap",
+            Self::Text => "text",
         }
     }
 }
@@ -759,11 +773,34 @@ fn unpremultiply(p: [u8; 4]) -> [u8; 4] {
     [u(p[0]), u(p[1]), u(p[2]), a]
 }
 
+fn edit_text(t: &swf::EditText<'_>) -> TextDef {
+    let b = t.bounds();
+    let twips = |v: swf::Twips| f64::from(v.get());
+    TextDef {
+        bounds: [
+            twips(b.x_min),
+            twips(b.y_min),
+            twips(b.x_max),
+            twips(b.y_max),
+        ],
+        text: t
+            .initial_text()
+            .map(|s| s.to_string_lossy(swf::UTF_8))
+            .unwrap_or_default(),
+        variable: t.variable_name().to_string_lossy(swf::UTF_8),
+        font_id: t.font_id(),
+        font_class: t.font_class().map(|s| s.to_string_lossy(swf::UTF_8)),
+        height: t.height().map(twips),
+        rgba: t.color().map_or([0.0, 0.0, 0.0, 1.0], colour),
+    }
+}
+
 impl Movie {
     /// Parses a `.swf` file (compressed or not).
     ///
     /// # Errors
     /// When it is not a movie the reader takes.
+    #[allow(clippy::too_many_lines)] // Dispatches the supported SWF tag kinds.
     pub fn parse(data: &[u8]) -> Result<Self, Error> {
         let buf = swf::decompress_swf(data).map_err(|e| Error(format!("swf: {e}")))?;
         let parsed = swf::parse_swf(&buf).map_err(|e| Error(format!("swf: {e}")))?;
@@ -837,6 +874,9 @@ impl Movie {
                             },
                         }),
                     );
+                }
+                swf::Tag::DefineEditText(t) => {
+                    chars.insert(t.id(), Character::Text(edit_text(t)));
                 }
                 swf::Tag::DefineSprite(s) => {
                     chars.insert(s.id, Character::Sprite(sprite_of(&s.tags, s.num_frames)));
@@ -938,6 +978,13 @@ impl Movie {
                 Some((x0, y0, x1, y1)) => (x0.min(q.0), y0.min(q.1), x1.max(q.0), y1.max(q.1)),
             });
         };
+        if let Some(Character::Text(t)) = self.chars.get(&id) {
+            let [x0, y0, x1, y1] = t.bounds;
+            for point in [(x0, y0), (x0, y1), (x1, y0), (x1, y1)] {
+                add(point);
+            }
+            return;
+        }
         let shape = match self.chars.get(&id) {
             Some(Character::Shape(s)) => Some(s.clone()),
             Some(Character::Morph(mo)) => Some(mo.at(f64::from(ratio) / 65535.0)),
@@ -978,6 +1025,7 @@ impl Movie {
                     Character::Shape(_) => (SymbolKind::Shape, Vec::new()),
                     Character::Morph(_) => (SymbolKind::Morph, Vec::new()),
                     Character::Bitmap(_) => (SymbolKind::Bitmap, Vec::new()),
+                    Character::Text(_) => (SymbolKind::Text, Vec::new()),
                     Character::Sprite(s) => {
                         let mut l: Vec<(String, u32)> =
                             s.labels.iter().map(|(k, &f)| (k.clone(), f)).collect();
@@ -1079,6 +1127,98 @@ impl Movie {
         list.into_values().collect()
     }
 
+    /// Flattens a timeline into painter-ordered draw items for an external
+    /// renderer. Local vector coordinates and fill translations are twips.
+    #[must_use]
+    pub fn draw_items(&self, id: u16, frame: u32, to_pixels: &Matrix) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        self.describe(
+            id,
+            frame,
+            0,
+            &to_pixels.then(&Matrix::scale(1.0 / 20.0)),
+            &ColourTransform::IDENTITY,
+            0,
+            &mut out,
+        );
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn describe(
+        &self,
+        id: u16,
+        frame: u32,
+        ratio: u16,
+        m: &Matrix,
+        cx: &ColourTransform,
+        depth: u8,
+        out: &mut Vec<serde_json::Value>,
+    ) {
+        use serde_json::json;
+        if depth > 16 || out.len() >= 8192 {
+            return;
+        }
+        if id == 0 || matches!(self.chars.get(&id), Some(Character::Sprite(_))) {
+            let n = self.frames(id).max(1);
+            let own = (frame.max(1) - 1) % n + 1;
+            for i in self.display_list(id, own) {
+                self.describe(
+                    i.id,
+                    own.saturating_sub(i.placed) + 1,
+                    i.ratio,
+                    &m.then(&i.matrix),
+                    &cx.then(&i.cx),
+                    depth + 1,
+                    out,
+                );
+            }
+            return;
+        }
+        let mut item =
+            json!({"id": id, "transform": matrix_values(m), "mul": cx.mul, "add": cx.add});
+        let morph;
+        let shape = match self.chars.get(&id) {
+            Some(Character::Shape(s)) => s,
+            Some(Character::Morph(s)) => {
+                morph = s.at(f64::from(ratio) / f64::from(u16::MAX));
+                &morph
+            }
+            Some(Character::Text(t)) => {
+                item["kind"] = json!("text");
+                item["text"] = json!(t.text);
+                item["variable"] = json!(t.variable);
+                item["bounds"] = json!(t.bounds);
+                item["font_id"] = json!(t.font_id);
+                item["font_class"] = json!(t.font_class);
+                item["height"] = json!(t.height);
+                item["rgba"] = json!(t.rgba);
+                out.push(item);
+                return;
+            }
+            Some(Character::Bitmap(_)) => {
+                item["kind"] = json!("bitmap");
+                item["bitmap_id"] = json!(id);
+                // Bitmap-local coordinates are pixels, unlike shape edges.
+                item["transform"] = json!(matrix_values(&m.then(&Matrix::scale(20.0))));
+                out.push(item);
+                return;
+            }
+            _ => return,
+        };
+        item["kind"] = json!("shape");
+        item["fills"] = json!(shape.fills.iter().map(fill_json).collect::<Vec<_>>());
+        item["lines"] = json!(
+            shape
+                .lines
+                .iter()
+                .map(|(w, f)| json!({"width": w, "fill": fill_json(f)}))
+                .collect::<Vec<_>>()
+        );
+        item["edges"] = json!(shape.edges.iter().map(|e| json!({"from": e.from, "control": e.control, "to": e.to, "fill0": e.fill0, "fill1": e.fill1, "line": e.line})).collect::<Vec<_>>());
+        out.push(item);
+    }
+
     /// Character `id` at `frame` (sprites; 1-based, looping) drawn into a
     /// `width` x `height` image through `to_pixels` (its space in pixels,
     /// not twips: the twips are divided by 20 first), with colour transform
@@ -1123,7 +1263,7 @@ impl Movie {
                 canvas.shape(&mo.at(f64::from(ratio) / 65535.0), m, cx, self);
             }
             Some(Character::Sprite(s)) => self.draw_sprite(canvas, s, frame, m, cx, nesting),
-            Some(Character::Bitmap(_)) | None => {}
+            Some(Character::Bitmap(_) | Character::Text(_)) | None => {}
         }
     }
 
@@ -1145,6 +1285,28 @@ impl Movie {
             let mm = m.then(&i.matrix);
             let cc = cx.then(&i.cx);
             self.draw(canvas, i.id, child_frame, i.ratio, &mm, &cc, nesting + 1);
+        }
+    }
+}
+
+fn matrix_values(m: &Matrix) -> [f64; 6] {
+    [m.a, m.b, m.c, m.d, m.tx, m.ty]
+}
+
+fn fill_json(fill: &Fill) -> serde_json::Value {
+    use serde_json::json;
+    match fill {
+        Fill::Solid(rgba) => json!({"kind": "solid", "rgba": rgba}),
+        Fill::Gradient {
+            matrix,
+            spread,
+            stops,
+            radial,
+        } => {
+            json!({"kind": "gradient", "matrix": matrix_values(matrix), "spread": spread, "stops": stops, "radial": radial})
+        }
+        Fill::Bitmap { id, matrix, repeat } => {
+            json!({"kind": "bitmap", "bitmap_id": id, "matrix": matrix_values(matrix), "repeat": repeat})
         }
     }
 }
@@ -1530,6 +1692,43 @@ pub fn png(img: &Image) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_draw_items_use_pixel_transform_and_keep_editable_text() {
+        let movie = Movie {
+            width: 10.0,
+            height: 10.0,
+            fps: 30.0,
+            chars: HashMap::from([(
+                1,
+                Character::Text(TextDef {
+                    bounds: [0.0, 0.0, 100.0, 80.0],
+                    text: "hello".into(),
+                    variable: "label".into(),
+                    font_id: None,
+                    font_class: None,
+                    height: Some(50.0),
+                    rgba: [1.0; 4],
+                }),
+            )]),
+            root: SpriteDef {
+                frames: vec![Vec::new()],
+                labels: HashMap::new(),
+            },
+            classes: HashMap::new(),
+        };
+        let items = movie.draw_items(1, 1, &Matrix::scale(2.0));
+        assert_eq!(items[0]["kind"], "text");
+        assert_eq!(items[0]["text"], "hello");
+        assert_eq!(
+            items[0]["transform"],
+            serde_json::json!([0.1, 0.0, 0.0, 0.1, 0.0, 0.0])
+        );
+        assert_eq!(
+            movie.bounds(1, 1, &Matrix::IDENTITY),
+            Some((0.0, 0.0, 5.0, 4.0))
+        );
+    }
 
     #[test]
     fn symbols_list_kinds_classes_and_labels() {
