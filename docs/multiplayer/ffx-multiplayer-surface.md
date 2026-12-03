@@ -128,7 +128,9 @@ client implements:
 
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
-  map's title.
+  map's title. That's the save record's `+0x0e`, or `+0xd4` when `+0xd6` is set. The mod debounces it over 3 s and
+  freezes it during battle, so a beach/pier flip within one room settles before a ChatSub goes out. A client
+  should do the same.
 - **Bubbles:** they reuse FFXU's world-anchored UI.
 
 Nothing changes now. No multiplayer lane is planned yet.
