@@ -51,6 +51,9 @@ namespace FFXU.Interop
         internal static extern int ffxu_stop(IntPtr g, double timeout);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_enable_atel_stall_check();
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_is_running(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
