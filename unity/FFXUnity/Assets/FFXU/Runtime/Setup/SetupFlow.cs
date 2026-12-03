@@ -681,6 +681,7 @@ namespace FFXU.Runtime.Setup
                 BuildPanel();
                 Show();
                 if (_seaStill != null) _horizonStill.style.backgroundImage = Background.FromTexture2D(_seaStill);
+                if (_selfTest && GameSettings.Flag("firstrun-sea-check")) StartCoroutine(SeaCheck());
                 Ui.Show(_card, false);
                 Discover();
                 Ui.BuildDeferred();
@@ -705,6 +706,60 @@ namespace FFXU.Runtime.Setup
                     if (_selfTest) FinishTest(opening.Waiting);
                 }
             }
+        }
+
+        /// <summary>
+        /// <c>--firstrun-sea-check</c> (with a first-run self-test): the screen's left third (sea and sky, no card) from
+        /// the still through the fade to the live sea, frame after frame; logs the largest change between two frames
+        /// (a pop is one large step) and the change across the whole fade.
+        /// </summary>
+        private System.Collections.IEnumerator SeaCheck()
+        {
+            Color32[]? first = null, previous = null;
+            int worst = 0, frames = 0, resized = 0, w = 0, h = 0;
+            double start = Time.realtimeSinceStartupAsDouble;
+            Texture2D? grab = null;
+            // the largest change of one pixel's channel (single motes move: large), and the mean (a pop moves them all)
+            int Most(Color32[] a, Color32[] b)
+            {
+                int most = 0;
+                for (int i = 0; i < a.Length; i++)
+                    most = Math.Max(most, Math.Max(Math.Abs(a[i].r - b[i].r), Math.Max(Math.Abs(a[i].g - b[i].g), Math.Abs(a[i].b - b[i].b))));
+                return most;
+            }
+            double Mean(Color32[] a, Color32[] b)
+            {
+                long sum = 0;
+                for (int i = 0; i < a.Length; i++) sum += Math.Abs(a[i].r - b[i].r) + Math.Abs(a[i].g - b[i].g) + Math.Abs(a[i].b - b[i].b);
+                return sum / (3.0 * a.Length);
+            }
+            double worstMean = 0;
+            while (Time.realtimeSinceStartupAsDouble - start < SeaFade + 0.4)
+            {
+                yield return new WaitForEndOfFrame();
+                // a window the desktop resized is a new picture, not a step of the sea: start the comparison again
+                if (grab == null || w != UnityEngine.Screen.width / 3 || h != UnityEngine.Screen.height)
+                {
+                    if (grab != null) { Destroy(grab); resized++; }
+                    w = UnityEngine.Screen.width / 3; h = UnityEngine.Screen.height;
+                    grab = new Texture2D(w, h, TextureFormat.RGB24, false);
+                    previous = first = null;
+                }
+                grab.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+                var pixels = grab.GetPixels32();
+                int step = previous == null ? 0 : Most(previous, pixels);
+                double mean = previous == null ? 0 : Mean(previous, pixels);
+                worst = Math.Max(worst, step); worstMean = Math.Max(worstMean, mean);
+                Debug.Log($"FFXU setup: sea check frame {frames} at {Time.realtimeSinceStartupAsDouble - start:F3}s ({UnityEngine.Screen.width}x{UnityEngine.Screen.height}): "
+                    + $"still {_stillOpacity:F2}, sea drawn {_seaShown >= 0}, change {step}/255 at most, {mean:F2}/255 on average");
+                if (_shotDir != null) { Directory.CreateDirectory(_shotDir); File.WriteAllBytes(Path.Combine(_shotDir, $"sea-{frames}-{UnityEngine.Screen.width}x{UnityEngine.Screen.height}.png"), grab.EncodeToPNG()); }
+                first ??= pixels;
+                previous = pixels; frames++;
+            }
+            Debug.Log($"FFXU setup: sea check over {frames} frames ({SeaFade:F1}s fade, still {_seaStill?.name}, {UnityEngine.Screen.width}x{UnityEngine.Screen.height}, "
+                + $"{resized} resize(s) skipped): largest change between frames {worst}/255 at most and {worstMean:F2}/255 on average; "
+                + $"still to live sea {(first != null && previous != null ? Most(first, previous) : 0)}/255 at most, {(first != null && previous != null ? Mean(first, previous) : 0):F2}/255 on average");
+            if (grab != null) Destroy(grab);
         }
 
         private System.Collections.IEnumerator Shots(string game)
