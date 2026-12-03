@@ -88,8 +88,12 @@ starts before any of FFXU's code runs, so FFXU's mute flag can't stop it opening
 PulseAudio it falls back to ALSA, which probes every sound card and, through the desktop's runtime
 folder, can reach the machine owner's live PipeWire session. It has also hung a player at start-up. The
 script gives the run a private, empty runtime folder and points PulseAudio, PipeWire, Wayland and D-Bus at
-nothing. It also makes ALSA's default device a null sink (`tools/null-alsa.conf`). A traced boot with it
-touches nothing under `/run/user` and opens `/dev/snd` 8 times, not about 8,000.
+nothing. It also gives ALSA a configuration with no PCM devices (`tools/null-alsa.conf`, empty on
+purpose), so the engine falls back to its own paced, silent output. Audio timing stays real-time:
+`--selftest-audio` pulls about 240,000 frames in 5 s with no underruns, as on a desktop. A traced boot
+touches nothing under `/run/user` and opens only the sound card's control device, about 16 times, never a
+PCM. Don't use an ALSA `type null` device instead: it takes samples at once and runs the mixer about 20
+times too fast, which breaks every timing-dependent check.
 
 `--devsave=N` requests a developer save once an event starts. F12 shows the
 developer overlay, F9 the frame times, F10 the options; F1-F4 always reach
