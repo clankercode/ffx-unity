@@ -31,6 +31,8 @@ namespace FFXU.Runtime.UI
         private void Awake()
         {
             _shotDir = GameSettings.Arg("ux-shots") ?? GameSettings.Arg("shot-dir");
+            // ScreenCapture resolves a relative path under the player's data folder, not the working directory
+            if (_shotDir != null) _shotDir = Path.GetFullPath(_shotDir);
             _check = GameSettings.Flag("selftest-menu") ? Check.Menu : GameSettings.Flag("selftest-battle") ? Check.Battle
                 : GameSettings.Flag("selftest-ux") ? Check.Ux : GameSettings.Flag("selftest-title") ? Check.Title : Check.None;
             _started = Time.realtimeSinceStartupAsDouble;

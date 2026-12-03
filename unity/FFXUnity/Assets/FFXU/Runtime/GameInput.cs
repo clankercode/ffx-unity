@@ -59,7 +59,8 @@ namespace FFXU.Runtime
         /// [ and ] step the game speed (the game's default table binds neither, DIK 0x1a and 0x1b).
         /// </summary>
         public static bool OwnKey(Key key) => key is Key.Escape or Key.Minus or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12
-            or Key.LeftBracket or Key.RightBracket;
+            or Key.LeftBracket or Key.RightBracket
+            || key == RoomMap.MapView.OpenKey; // lane B12 (map): M opens the room map; the game binds nothing to it
 
         /// <summary>Ctrl+Shift with Up or Down steps the game speed: while both modifiers are down, the arrows are FFXU's.</summary>
         internal static bool SpeedChord(Keyboard k) => k != null && k.ctrlKey.isPressed && k.shiftKey.isPressed;
