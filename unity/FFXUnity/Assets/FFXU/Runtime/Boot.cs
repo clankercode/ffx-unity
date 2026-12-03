@@ -43,13 +43,20 @@ namespace FFXU.Runtime
 
         private void Awake()
         {
-            if (Camera.main is Camera camera)
-                camera.transform.LookAt(new Vector3(0, 0.65f, 0));
-
-            Spawn(PrimitiveType.Plane, Vector3.zero);
-            Spawn(PrimitiveType.Cube, new Vector3(-0.9f, 0.5f, 0)).Rotate(0, 25, 0);
-            Spawn(PrimitiveType.Sphere, new Vector3(0.9f, 0.5f, 0.3f));
-            gameObject.AddComponent<FpsOverlay>();
+            if (Paths.Game == null || GameSettings.Flag("no-game"))
+            {
+                if (Camera.main is Camera camera)
+                    camera.transform.LookAt(new Vector3(0, 0.65f, 0));
+                Spawn(PrimitiveType.Plane, Vector3.zero);
+                Spawn(PrimitiveType.Cube, new Vector3(-0.9f, 0.5f, 0)).Rotate(0, 25, 0);
+                Spawn(PrimitiveType.Sphere, new Vector3(0.9f, 0.5f, 0.3f));
+                gameObject.AddComponent<FpsOverlay>();
+            }
+            else if (Camera.main is Camera camera)
+            {
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = Color.black;
+            }
             Debug.Log("FFXU boot ok");
         }
 
