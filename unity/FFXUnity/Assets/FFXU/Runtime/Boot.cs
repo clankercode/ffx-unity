@@ -28,7 +28,7 @@ namespace FFXU.Runtime
         {
             if (!QuitAfterBoot())
             {
-                enabled = false;
+                if (!GameSettings.Flag("boot-first-frame")) enabled = false;
                 return;
             }
             if (GameHost.Instance is { Started: true } || --framesBeforeQuit > 0)
@@ -40,6 +40,14 @@ namespace FFXU.Runtime
             enabled = false;
         }
 #endif
+
+        private bool _loggedFirstFrame;
+        private void LateUpdate()
+        {
+            if (_loggedFirstFrame || !GameSettings.Flag("boot-first-frame") || !GameSettings.Flag("no-game")) return;
+            _loggedFirstFrame = true;
+            Debug.Log($"FFXU boot: no-game first frame at {Time.realtimeSinceStartupAsDouble:F3}s");
+        }
 
         private void Awake()
         {
