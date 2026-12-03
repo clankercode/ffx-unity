@@ -1,3 +1,4 @@
+using System;
 using FFXU.Api;
 
 namespace FFXU.Runtime.UI
@@ -21,7 +22,7 @@ namespace FFXU.Runtime.UI
     /// The one place that decides what Escape means (the owner, 2026-12-03: "Esc is back on menu screens").
     /// Escape opens the PC menu only during play; wherever a screen has a back action it means back. The game's
     /// own Esc menu was allowed in battle and in cutscenes (it watches the key from its constructor on), so ours is
-    /// too. F10 (Settings) is not routed: it opens Settings everywhere.
+    /// too. F10 (Settings) is not routed: it opens Settings everywhere except over a screen that claimed Escape.
     /// </summary>
     internal static class PcMenuRouting
     {
@@ -32,11 +33,18 @@ namespace FFXU.Runtime.UI
         /// <summary><c>g_SaveMachineState</c>'s idle value after a save or load finished.</summary>
         private const uint SaveIdle = 0xa;
 
+        /// <summary>
+        /// Set by an FFXU screen that closes on Escape itself while it shows (B12's room map, from MapView.Active).
+        /// While it returns true, Escape, pad View and F10 belong to that screen and the PC menu stays shut.
+        /// </summary>
+        internal static Func<bool> EscapeClaimed;
+        internal static bool Claimed => EscapeClaimed?.Invoke() == true;
+
         /// <param name="s">The newest snapshot; null before the first one.</param>
         /// <param name="screenCaptured">An FFXU view other than the PC menu holds the input (setup flow, a dialog).</param>
         internal static EscapeRoute Route(Snapshot s, bool screenCaptured)
         {
-            if (screenCaptured) return EscapeRoute.Screen;
+            if (screenCaptured || Claimed) return EscapeRoute.Screen;
             if (s == null) return EscapeRoute.None;
             var m = s.Menus;
             // The save and load screens (1..6 saving, 0xb..0x11 loading): the title's Load page is one of these.
