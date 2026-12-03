@@ -28,6 +28,15 @@ namespace FFXU.Runtime.UI
         private const string FromCommandLine = "  (command line)";
         private const double SaveDelay = 0.5;
         private readonly ScrollView[] _pages = new ScrollView[Categories.Length];
+        private readonly VisualElement _stack;
+        private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
+        private void ShowPage(int page, bool show) => Move(_pages[page], show);
+        /// <summary>On or off screen by translate (PauseView's layers do the same): never display:none.</summary>
+        internal static void Move(VisualElement e, bool show)
+        {
+            var at = show ? OnScreen : OffScreen;
+            if (e.style.translate.value.x.value != at.x.value) e.style.translate = at;
+        }
         private readonly List<Row>[] _rows = new List<Row>[Categories.Length];
         private readonly List<PcMenuAudioRow> _audio = new();
         private readonly List<DisplayInfo> _monitors = new();
@@ -72,14 +81,22 @@ namespace FFXU.Runtime.UI
                 if (!_resolutions.Contains(size)) _resolutions.Add(size);
             }
             if (_resolutions.Count == 0) _resolutions.Add(new Vector2Int(Screen.width, Screen.height));
+            // The pages share one area, stacked; the shown one is on screen and the rest are moved off it. Switching a
+            // category then changes two transforms: display:none would throw a page's render data away each time and
+            // rebuild (and allocate) it on the next visit.
+            _stack = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
+            _stack.AddToClassList("pc-page-fill");
+            parent.Add(_stack); Move(_stack, false);
             for (int i = 0; i < _pages.Length; i++)
             {
                 var scroll = new ScrollView();
                 scroll.AddToClassList("pc-settings-scroll");
+                scroll.AddToClassList("pc-page-fill");
                 scroll.focusable = false;
                 scroll.contentContainer.focusable = false;
+                scroll.usageHints = UsageHints.DynamicTransform;
                 _pages[i] = scroll; _rows[i] = new List<Row>();
-                parent.Add(scroll); Ui.Show(scroll, false);
+                _stack.Add(scroll); ShowPage(i, false);
             }
             Choice(0, "Resolution", () => _prefs.Width == 0 ? "Current" : $"{_prefs.Width} × {_prefs.Height}", d =>
             {
@@ -140,7 +157,7 @@ namespace FFXU.Runtime.UI
         {
             var row = new Row { Name = name, Read = read, Change = change };
             if (overrideArg != null && GameSettings.Arg(overrideArg) != null) row.Override = FromCommandLine;
-            var button = new Button { focusable = false };
+            var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Element = row.Button = button;
             button.AddToClassList("pc-setting");
             // A click on the left third steps back; anywhere else steps forward (‹ and › at the row's ends).
@@ -166,6 +183,7 @@ namespace FFXU.Runtime.UI
                 Persist(false);
             });
             row.Element = row.Audio.Root;
+            row.Element.usageHints |= UsageHints.DynamicColor; // the selection recolours it: no re-tessellation
             row.Change = d => { if (d == 0) row.Audio.ToggleMute(); else row.Audio.Step(d); };
             foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
             _audio.Add(row.Audio);
@@ -184,7 +202,7 @@ namespace FFXU.Runtime.UI
             var row = new Row { Name = title, Source = source, Pad = pad };
             row.Read = () => _binding == row ? "Press a control…" : GameInput.BindingName(source, pad);
             row.Change = _ => _binding = row;
-            row.Element = row.Button = new Button { focusable = false };
+            row.Element = row.Button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Button.RegisterCallback<ClickEvent>(e => { FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
             row.Element.AddToClassList("pc-setting");
             _rows[ControlsPage].Add(row); _pages[ControlsPage].Add(row.Element);
@@ -236,16 +254,18 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
             SetCategory(0);
         }
-        internal void Hide() { Ui.Show(_pages[_page], false); _binding = null; FlushSave(); }
+        internal void Hide() { Move(_stack, false); _binding = null; FlushSave(); }
         internal void SetCategory(int page)
         {
-            Ui.Show(_pages[_page], false); _page = page; _row = FirstEnabled(page); _inRows = false; Ui.Show(_pages[_page], true);
+            Move(_stack, true);
+            ShowPage(_page, false); _page = page; _row = FirstEnabled(page); _inRows = false; ShowPage(_page, true);
             Highlight(); // labels are current: they are rebuilt when a value changes, not on every visit
         }
         /// <summary>Shows every page once, for the warm-up (the caller keeps the panel invisible).</summary>
         internal void ShowPageForWarmUp(int page)
         {
-            for (int i = 0; i < _pages.Length; i++) Ui.Show(_pages[i], i == page);
+            Move(_stack, true);
+            for (int i = 0; i < _pages.Length; i++) ShowPage(i, i == page);
             _page = page; Refresh(page, true);
         }
         internal int PageCount => _pages.Length;

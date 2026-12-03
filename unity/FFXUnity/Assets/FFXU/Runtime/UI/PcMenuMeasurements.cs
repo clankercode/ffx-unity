@@ -176,9 +176,11 @@ namespace FFXU.Runtime.UI
             if (_window && growth > 0) _traceGrowth[slot] += growth;
         };
         /// <summary>With the trace on: the loop systems that took over 0.5 ms in the latest run of each (report time only).</summary>
-        internal void LogSlowSystems(string name)
+        internal void LogSlowSystems(string name) { if (SlowSystems(name) is { } line) Debug.Log(line); }
+        /// <summary>The same line, not logged: taken inside a measured frame and logged after it.</summary>
+        internal string SlowSystems(string name)
         {
-            if (!_trace) return;
+            if (!_trace) return null;
             var line = new System.Text.StringBuilder("ffx pc-menu slow: ").Append(name);
             double tick = 1000d / Stopwatch.Frequency;
             for (int i = 0; i < _traceLastFrame.Length; i++)
@@ -188,7 +190,7 @@ namespace FFXU.Runtime.UI
                 if (_phaseLastFrame[i] * tick > 0.5)
                     line.Append(" [").Append(PhaseNames[i].Replace(' ', '_')).Append("]=").Append((_phaseLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
             if (_renderLastFrame * tick > 0.5) line.Append(" (srp_render)=").Append((_renderLastFrame * tick).ToString("F2", CultureInfo.InvariantCulture));
-            Debug.Log(line.ToString());
+            return line.ToString();
         }
         // The previous whole frame's per-system and per-phase times, copied at each frame start.
         private long[] _traceLastFrame = Array.Empty<long>();

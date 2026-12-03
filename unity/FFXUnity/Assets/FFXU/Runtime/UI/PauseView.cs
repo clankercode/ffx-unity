@@ -96,15 +96,28 @@ namespace FFXU.Runtime.UI
             _categories.Present(OptionsPanel.Categories, 0, local: _category);
             var content = new VisualElement(); content.AddToClassList("pc-content"); body.Add(content);
             _title = Ui.Label(content, "pc-heading", "Paused");
-            _menu = ui.Menu(content, "pc-rows");
+            // Home's rows and the settings pages share one area and swap by translate (see OptionsPanel.Move).
+            var pages = new VisualElement { pickingMode = PickingMode.Ignore }; pages.AddToClassList("pc-page-host"); content.Add(pages);
+            _menu = ui.Menu(pages, "pc-rows");
+            _menu.Root.AddToClassList("pc-page-fill"); _menu.Root.usageHints = UsageHints.DynamicTransform;
+            _categories.Root.usageHints = UsageHints.DynamicTransform;
             _menu.Present(HomeLabels, 0, local: _select);
-            _options = new OptionsPanel(content, ui);
+            _options = new OptionsPanel(pages, ui);
+            // The selection recolours rows (background, border, label): with DynamicColor that is a colour update, not a
+            // new mesh, so moving the cursor does not allocate in the repaint.
+            foreach (var list in new[] { _menu.Root, _categories.Root })
+                list.Query(className: "ui-row").ForEach(row =>
+                {
+                    row.usageHints |= UsageHints.DynamicColor;
+                    foreach (var child in row.Children()) child.usageHints |= UsageHints.DynamicColor;
+                });
             _noteLabel = Ui.Label(content, "ui-copy");
             _help = Ui.Label(_box, "pc-help", KeyboardHelp[0]);
             _pause = Ui.Panel(_dim, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
             Ui.Label(_pause, "pc-heading", "Cutscene paused");
             ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
-            _dim.usageHints = _box.usageHints = _pause.usageHints = UsageHints.DynamicTransform;
+            // DynamicColor too: the warm-up's opacity 0.01 -> 1 is then a colour-table update, not a render-chain rebuild.
+            _dim.usageHints = _box.usageHints = _pause.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor;
             Shown(_dim, false); Shown(_box, false); Shown(_pause, false);
         }
 
@@ -162,7 +175,7 @@ namespace FFXU.Runtime.UI
             else if (step < pages)
             {
                 _box.EnableInClassList("pc-shell-compact", false);
-                Ui.Show(_menu.Root, false); Ui.Show(_categories.Root, true);
+                OptionsPanel.Move(_menu.Root, false); OptionsPanel.Move(_categories.Root, true);
                 _options.ShowPageForWarmUp(step - 5);
                 Ui.Text(_title, OptionsPanel.Categories[step - 5]);
             }
@@ -180,6 +193,7 @@ namespace FFXU.Runtime.UI
                 Shown(_pause, false);
                 PresentClosedHome();
                 _background.WarmResting(true);
+                DryRun();
                 _restStep = 1;
             }
             else
@@ -191,6 +205,35 @@ namespace FFXU.Runtime.UI
                 _warm = true;
                 Debug.Log($"ffx pc-menu: warm after {_warmStep} frames");
             }
+        }
+
+        /// <summary>
+        /// The open, navigate and close code run once at boot, invisibly (the layers are at opacity 0.01 here): Mono
+        /// compiles a method on its first call, and the first Escape should not be that call. Touches no game state.
+        /// </summary>
+        private void DryRun()
+        {
+            if (GameHost.Instance is not { } host) return;
+            float opacity = _dim.style.opacity.value;
+            // The Escape route and the open branch's reads (keys, pads, the parameters query): no side effects.
+            var route = PcMenuRouting.Route(host.View.Current, host.Captured);
+            _ = PcMenuRouting.PadOpens(route) && PcMenuRouting.Claimed;
+            _ = OpenKeys(Keyboard.current, GameInput.PressedPad(Gamepad.current), false, false, false);
+            if (host.Game is { } game) _ = game.IsPaused && PcMenuCore.ParametersEnabled(game);
+            PcMenuJit.Prepare();
+            Open(host, host.Game, false, false, null, true);
+            HandleOpenInput(new MenuKeys { Down = true });
+            HandleOpenInput(new MenuKeys { Up = true });
+            TickOpen(host.View.Current, false);
+            // UI Toolkit turns Escape and the arrows into navigation events for the panel; the menu stops them at _dim.
+            // Their first dispatch would otherwise be the first Escape's.
+            using (var cancel = NavigationCancelEvent.GetPooled()) { cancel.target = _dim; _dim.SendEvent(cancel); }
+            using (var move = NavigationMoveEvent.GetPooled(NavigationMoveEvent.Direction.Down)) { move.target = _dim; _dim.SendEvent(move); }
+            using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = _dim; _dim.SendEvent(submit); }
+            Resume(true);
+            _presentHome = false;
+            _dim.style.opacity = opacity;
+            Shown(_dim, true); Shown(_box, true); // the resting frame stays on screen (still invisible) until the next step
         }
 
         /// <summary>Leaves the hidden tree presenting Home as an Escape open shows it (keyboard help, cursor on Resume).</summary>
@@ -207,7 +250,7 @@ namespace FFXU.Runtime.UI
             if (page == Page.Features) { rows[0] = SpeedRows[0]; rows[1] = PowerRows[0]; rows[2] = EncounterRows[1]; rows[3] = AutoRows[0]; }
             else if (page == Page.Parameters) for (int i = 0; i < Parameters.Length; i++) rows[i] = Parameters[i];
             else if (page == Page.Confirm) { rows[0] = "Yes"; rows[1] = "No"; }
-            Ui.Show(_menu.Root, true); Ui.Show(_categories.Root, false);
+            OptionsPanel.Move(_menu.Root, true); OptionsPanel.Move(_categories.Root, false);
             _menu.Present(rows, 0, (int)page, page == Page.Home ? _homeEnabled : null, _select);
             Ui.Text(_title, page.ToString());
         }
@@ -254,18 +297,20 @@ namespace FFXU.Runtime.UI
             }
             int pad = GameInput.PressedPad(p);
             if (view || pad != 0) _playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
-            HandleOpenInput(new MenuKeys
-            {
-                Escape = escape, View = view, Settings = settings, Pad = pad,
-                Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true,
-                Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true,
-                Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true,
-                Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
-                Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
-                Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
-                AnyKey = k?.anyKey.wasPressedThisFrame == true,
-            });
+            HandleOpenInput(OpenKeys(k, pad, escape, view, settings));
         }
+
+        private static MenuKeys OpenKeys(Keyboard k, int pad, bool escape, bool view, bool settings) => new MenuKeys
+        {
+            Escape = escape, View = view, Settings = settings, Pad = pad,
+            Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true,
+            Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true,
+            Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true,
+            Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
+            Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
+            Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
+            AnyKey = k?.anyKey.wasPressedThisFrame == true,
+        };
 
         /// <summary>The open menu's response to one frame's presses (no device or game access: testable).</summary>
         internal void HandleOpenInput(in MenuKeys i)
@@ -305,17 +350,25 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Opens the menu (on Home, or on Settings for F10 and the title's Settings choice).</summary>
-        internal void Open(GameHost host, FfxGame game, bool settings, bool pad = false, Gamepad device = null)
+        internal void Open(GameHost host, FfxGame game, bool settings, bool pad = false, Gamepad device = null) =>
+            Open(host, game, settings, pad, device, false);
+
+        // dry: the warm-up's run of the real open and close code (so its first call is not the player's first Escape):
+        // no pause, no input capture, no audio, no backdrop.
+        private void Open(GameHost host, FfxGame game, bool settings, bool pad, Gamepad device, bool dry)
         {
-            if (_open || !_warm) return;
+            if (_open || !_warm && !dry) return;
             long began = Measurements != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = pad;
             _playStation = device is UnityEngine.InputSystem.DualShock.DualShockGamepad;
             _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
-            host.CapturePcMenu(true);
-            AudioListener.pause = true;
-            PcMenuCore.Pause(host, true);
-            _background.Start();
+            if (!dry)
+            {
+                host.CapturePcMenu(true);
+                AudioListener.pause = true;
+                PcMenuCore.Pause(host, true);
+                _background.Start();
+            }
             if (settings) { _page = Page.Options; _options.Show(game, _resume); }
             else _page = Page.Home;
             _dim.pickingMode = PickingMode.Position;
@@ -323,7 +376,10 @@ namespace FFXU.Runtime.UI
             if (_dim.focusController?.focusedElement is Focusable focused) focused.Blur();
             if (Measurements != null) _openTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
         }
-        private long _openTicks;
+        private long _openTicks, _firstTickTicks;
+        /// <summary>The last open's own call and its first open tick, in ms (the bench logs them after the open frames).</summary>
+        internal double OpenCallMs => _openTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
+        internal double FirstTickMs => _firstTickTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
 
         internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
         {
@@ -345,11 +401,6 @@ namespace FFXU.Runtime.UI
                 Shown(_pause, s.World.Paused && !s.Menus.EscMenu);
                 return;
             }
-            if (Measurements != null)
-            {
-                int elapsed = Time.frameCount - _openedAt;
-                if (elapsed is 1 or 2) Debug.Log($"ffx pc-menu: panel phase frame +{elapsed - 1}, {Measurements.LastPanelMs:F3} ms; frame {Measurements.LastFrameMs:F3} ms");
-            }
             long tickBegan = Measurements != null && Time.frameCount == _openedAt ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (_pending != 0)
             {
@@ -363,8 +414,7 @@ namespace FFXU.Runtime.UI
                 }
             }
             TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
-            if (tickBegan != 0)
-                Debug.Log($"ffx pc-menu: open call {_openTicks * 1000d / System.Diagnostics.Stopwatch.Frequency:F3} ms, first tick {(System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan) * 1000d / System.Diagnostics.Stopwatch.Frequency:F3} ms");
+            if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
         }
 
         /// <summary>The open menu's frame: the backdrop, and the page redrawn only when something changed.</summary>
@@ -390,8 +440,8 @@ namespace FFXU.Runtime.UI
             _dirty = false;
             bool options = _page == Page.Options;
             _box.EnableInClassList("pc-shell-compact", !options);
-            Ui.Show(_menu.Root, !options);
-            Ui.Show(_categories.Root, options);
+            OptionsPanel.Move(_menu.Root, !options);
+            OptionsPanel.Move(_categories.Root, options);
             var help = _pad ? _playStation ? PlayStationHelp : PadHelp : KeyboardHelp;
             Ui.Text(_help, help[_page == Page.Home ? 0 : 1]);
             Ui.Text(_noteLabel, _note); Ui.Show(_noteLabel, _note.Length != 0);
@@ -474,13 +524,16 @@ namespace FFXU.Runtime.UI
                 case Page.Quit: if (row == 1) Application.Quit(); else Back(); break;
             }
         }
-        internal void Resume()
+        internal void Resume() => Resume(false);
+        private void Resume(bool dry)
         {
             if (!_open) return;
-            _open = false; _options.Hide(); _background.Stop(); _dim.pickingMode = PickingMode.Ignore;
+            _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
+            if (!dry) _background.Stop();
             _wasLive = false;
             _presentHome = true; _closedAt = Time.frameCount;
             Shown(_box, false); Shown(_dim, false);
+            if (dry) return;
             AudioListener.pause = false;
             if (_host == null) return;
             _host.CapturePcMenu(false);
