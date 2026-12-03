@@ -70,3 +70,11 @@ docs/research/
 .*.swp
 .*.swo
 *~
+
+# Standalone .NET game build output
+/game/**/bin/
+/game/**/obj/
+
+# Python bytecode
+__pycache__/
+*.pyc
