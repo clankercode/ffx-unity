@@ -6,9 +6,10 @@ namespace FFXU.Runtime
 {
     /// <summary>
     /// Watches what the host has used of the game's memory (<c>ffxu_host_memory</c>). The host's heap is fixed in size
-    /// and a long session fills it: past that point the game's allocations fail without a word (2026-12-04, Besaid:
-    /// cloth pieces without vertices, a spell's library that never loaded). So it is said once in the log when the
-    /// heap passes <see cref="WarnAt"/> and again when it is full, and the F12 panel shows the line all the time.
+    /// and a long session fills it: past that point the game's allocations fail without a word, rooms come up with
+    /// models missing and a few loads later the game thread ends (measured 2026-12-04,
+    /// docs/upstream/ffx-host-resource-leak.md). So it is said once in the log when the heap passes
+    /// <see cref="WarnAt"/> and again when it is full, and the F12 panel shows the line all the time.
     /// </summary>
     public sealed class HostMemoryWatch : MonoBehaviour
     {
@@ -50,8 +51,8 @@ namespace FFXU.Runtime
             if (level <= _said) return;
             _said = level;
             Debug.LogWarning(level == 2
-                ? $"ffx: host memory is full ({Line}). The game's allocations fail from here: cloth, effects and loads go wrong. Save and restart."
-                : $"ffx: host memory is filling up ({Line}). A long session ends with cloth, effects and loads going wrong: save and restart soon.");
+                ? $"ffx: host memory is full ({Line}). The game's allocations fail from here: rooms load incomplete and the game stops a few loads later. Save and restart."
+                : $"ffx: host memory is filling up ({Line}). A long session ends with loads failing and the game stopping: save and restart soon.");
         }
 
         public static Reading? Parse(string json)

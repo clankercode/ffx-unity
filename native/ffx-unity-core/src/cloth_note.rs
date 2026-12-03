@@ -5,12 +5,15 @@
 //! The game sets a character's cloth up once, when its render instance has
 //! loaded (`Ch_OnCharacterInstanceLoaded` ->
 //! `graphicCharacterInstanceGetClothVertexBuffers`): each cloth piece's
-//! vertex count is its position stream's mapped size over its stride. When
-//! the vertex buffer cannot be made or mapped, the count is 0 for good: the
-//! piece is never simulated, and `ffx_host::cloth` captures an empty segment
-//! for it. That happened late in a long session (2026-12-04, Besaid), with
-//! nothing in the log to say why. This hook says it: every such record, with
-//! what the buffer's create and map answered and how full the host's heap is.
+//! vertex count is its position stream's mapped size over its stride. The
+//! map's outputs are cleared once for the whole set-up, so a piece whose
+//! buffer cannot be made gets a count of 0 when it is the set-up's first
+//! and the count of the piece before it otherwise. A piece with 0 is never
+//! simulated, and `ffx_host::cloth` captures an empty segment for it. Such
+//! pieces appeared late in a long session (2026-12-04, Besaid), with nothing
+//! in the log to say why. This hook notes every set-up with such a piece, or
+//! with a create or map that failed, with what the buffer's create and map
+//! answered and how full the host's heap is.
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -27,7 +30,8 @@ const VB_CREATE: u32 = 0x0056_1a20;
 const MAP_FOR_READ: u32 = 0x0056_2e00;
 /// The header: its mesh count, and each mesh's element list (`+0x30`); a
 /// list: its element count, then each element's record (0 without cloth);
-/// a record: its vertex count.
+/// a record: its vertex count (written with its position stream: a record
+/// with only a colour stream holds whatever its block held before).
 const HEADER_MESHES: u32 = 0x14;
 const HEADER_LISTS: u32 = 0x30;
 const RECORD_COUNT: u32 = 0x44;
@@ -90,17 +94,19 @@ fn records(e: &Exec, header: u32) -> (u32, u32) {
     let mem = e.mem();
     let word = |at: u32| arena.is_mapped(at, 4).then(|| mem.read::<u32>(at));
     let (mut all, mut empty) = (0, 0);
-    let meshes = word(header + HEADER_MESHES).unwrap_or(0).min(MOST);
+    let meshes = word(header.wrapping_add(HEADER_MESHES))
+        .unwrap_or(0)
+        .min(MOST);
     for i in 0..meshes {
-        let Some(list) = word(header + HEADER_LISTS + 4 * i).filter(|&l| l != 0) else {
+        let Some(list) = word(header.wrapping_add(HEADER_LISTS + 4 * i)).filter(|&l| l != 0) else {
             continue;
         };
         for j in 0..word(list).unwrap_or(0).min(MOST) {
-            let Some(record) = word(list + 4 + 4 * j).filter(|&r| r != 0) else {
+            let Some(record) = word(list.wrapping_add(4 + 4 * j)).filter(|&r| r != 0) else {
                 continue;
             };
             all += 1;
-            empty += u32::from(word(record + RECORD_COUNT) == Some(0));
+            empty += u32::from(word(record.wrapping_add(RECORD_COUNT)) == Some(0));
         }
     }
     (all, empty)
@@ -110,6 +116,11 @@ fn get(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let was = INSIDE.replace(true);
     CREATE.set((0, 0));
     MAP.set((0, 0));
+    // read before the call: the game stores the new CPU-side lists there
+    let reused = args
+        .stack
+        .get(1)
+        .is_some_and(|&out| e.arena().is_mapped(out, 4) && e.mem().read::<u32>(out) != 0);
     let ret = next.call(e, args);
     INSIDE.set(was);
     let header = ret.eax;
@@ -126,10 +137,6 @@ fn get(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let n = NOTED.fetch_add(1, Relaxed);
     if n < NOTES {
         let instance = args.stack.first().copied().unwrap_or(0);
-        let reused = args
-            .stack
-            .get(1)
-            .is_some_and(|&out| e.arena().is_mapped(out, 4) && e.mem().read::<u32>(out) != 0);
         eprintln!(
             "ffxu cloth: the game built a cloth set-up with {empty} of {all} piece(s) without vertices \
              (instance {instance:#x}, CPU side {}): vertex buffer create failed {} time(s) (last answer {}), \
@@ -139,7 +146,7 @@ fn get(e: &mut Exec, args: &Args, next: Next) -> Ret {
             create.1,
             map.0,
             map.1,
-            crate::abi::diagnostics::host_memory(e.arena()),
+            crate::abi::diagnostics::host_memory(e.shared()),
         );
         if n + 1 == NOTES {
             eprintln!("ffxu cloth: {NOTES} such notes; no more are logged");

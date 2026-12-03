@@ -297,6 +297,18 @@ namespace FFXU.Runtime
                 }
                 Debug.Log(_line.ToString());
             }
+            // the people and objects left out above, with the game's own flags: a model that is missing has its reason
+            _line.Clear();
+            int unseen = 0;
+            foreach (var a in s.Actors)
+            {
+                if (GameStateView.Drawn(a) || a.Kind == 0 || a.Kind == 3 || a.Kind == 4) continue;
+                unseen++;
+                _line.Append($" {a.Model}#{a.Slot} kind {a.Kind} (drawn {a.Drawn} hide 0x{a.Hidden:x} alpha {a.Alpha:F2}"
+                    + $"{(GameStateView.ZeroSize(a.World) ? " zero matrix" : "")}, {(world.ActorModel(a.Slot) != null ? "model loaded" : "no model")}"
+                    + $", at {GameStateView.FieldPoint(new Vector3(a.Position[0], a.Position[1], a.Position[2])):F1})");
+            }
+            Debug.Log($"ffx pose: {tag} report {_reports}: {unseen} not shown by the game:{_line}");
             if (_shotDir == null) return;
             Directory.CreateDirectory(_shotDir);
             string file = Path.Combine(Path.GetFullPath(_shotDir), $"{tag}-{++_shots:00}.png");
