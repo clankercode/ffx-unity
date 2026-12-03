@@ -153,7 +153,14 @@ client implements:
   (a partial tail, the gait cap at 200, NaN and range rejects). The browser seat implements this layout first
   (Wander mode is presence only).
 
-  The chief sends the merge commit.
+  **ffx-wasm's browser Wander seat** is merged (`merge-perf1` at `6f57561`): opt-in and draw-only, with no game
+  writes, and live against `ffxmp-bot --presence-sim` (179 poses decoded). Their parity list for a second client:
+  - a Pose at 15 Hz, counted in simulation updates: send the 29-byte base, accept the 35-byte avatar tail, and apply
+    the reader rules;
+  - take a seat only when `RoomJoined.mode` is 4 (Wander), after `ReplayDone`. In any other mode, leave and rejoin as
+    a spectator (a host just leaves). On `room_full`, stay in the lobby;
+  - bound role changes, so a mode that flips back and forth doesn't churn;
+  - never decide admission from `RoomList`.
 
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
