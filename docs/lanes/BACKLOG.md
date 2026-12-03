@@ -62,8 +62,9 @@ entry, move it into that lane's brief and delete it here.
 
 ## Assigned elsewhere (kept here until landed)
 
-- **Voice stall after a movie's natural end, under load** (B6's review, 2026-12-03): lane N2 (voice-stall),
-  2026-12-04. Brief: `docs/lanes/briefs/N2-voice-stall.md`.
+- **The opening Zanarkand movie's natural end** (N2's review, 2026-12-04): `OPL_us` (movie 88, event `znkd0801`)
+  takes the same voice read as Luca's, so the N2 fix covers it, but no developer save reaches the prologue: save 22
+  stands in. Check it on the first real run through the prologue (a New Game test, or a save made there).
 - **Background volume as one line** (owner, 2026-12-03): on lane B7's Audio page, "Background volume" is a single
   row with the label, a mute speaker toggle, a 0-100% slider and its value, the mute and the slider kept in sync.
   Every volume row uses the same one-line layout. Given to the B7 reviewer (review-pc-menu).
