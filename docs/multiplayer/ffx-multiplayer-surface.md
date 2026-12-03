@@ -140,6 +140,14 @@ client implements:
   the one above). One look-alike key changed: ϲ (U+03F2) now folds to ς (U+03C2), because NFKD runs first. There's
   a new `every_lookalike_letter` skeleton vector. Nothing else changed.
 
+  **ffx-wasm's browser chat** is merged (`merge-perf1` at `3a6ab2b`) and byte-exact against these vectors; its live
+  relay smoke waits for the WebSocket relay with resume. Their parity list for a second client:
+  - frames 0x12–0x16 and 0x95–0x9A;
+  - the section 6.6 text policy, with the NFKD look-alike skeleton;
+  - regions by place id only, with names from the client's own text;
+  - ListRooms and Who are counted, Admin is not, and Admin is never resent after a resume;
+  - `grace_ms` 0 means a fresh Hello.
+
   The chief sends the merge commit.
 
 **What this means for FFXU:**
