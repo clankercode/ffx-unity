@@ -42,13 +42,14 @@ namespace FFXU.Runtime
                 FormattableString.Invariant($"{rate:F2} updates/s, {pulled} audio frames pulled, update={snapshot.Update}"));
         }
 
+        /// <summary>gd-ffx's verdict line (<c>ffx selftest: PASS (note)</c> or <c>FAIL</c>), which the oracle's and sweep's scripts grep.</summary>
         public void Finish(bool ok, string why)
         {
             if (_done) return;
             _done = true;
-            string name = _devsave ? "selftest-devsave" : "selftest";
-            if (ok) Debug.Log($"ffx: {name} ok ({why})");
-            else Debug.LogError($"ffx: {name} failed: {why}");
+            string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} ({(_devsave ? "selftest-devsave" : "selftest")}: {why})";
+            if (ok) Debug.Log(line);
+            else Debug.LogError(line);
             Application.Quit(ok ? 0 : 1);
         }
     }
