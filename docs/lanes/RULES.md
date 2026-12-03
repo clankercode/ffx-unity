@@ -96,7 +96,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   has its own private session.
 - **CPU limits** (the owner, 2026-12-04: three test players drove the load past 150 on 32 cores).
   - **Per run:** every command run through `tools/capped.sh` gets four cores at most, and all of FFXU together
-    gets 12 (`tools/ffxu.slice`).
+    gets 12 (`tools/ffxu.slice`). For unattended runs, `tools/capped.sh --runtime-max=N` sets a
+    scope-wide deadline in seconds to clean up descendants that escape the inner player timeout.
   - **Under Xvfb:** `tools/headless-env.sh` limits the software renderer to two threads (`LP_NUM_THREADS`).
   - **Players at once:** run at most two players at the same time.
   - **Never** set `FFXU_CPU_QUOTA` or `FFXU_LP_THREADS` higher. Only `tools/bench.sh`'s real-GPU runs do,
