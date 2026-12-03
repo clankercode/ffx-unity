@@ -90,7 +90,7 @@ pub unsafe extern "C" fn ffxu_movie_state(g: *mut Game, buf: *mut c_char, cap: u
         write_json(
             buf,
             cap,
-            &json!({"playing": s.playing, "frame": s.frame, "paused": s.paused, "ended": s.ended, "player": s.player}),
+            &json!({"playing": s.playing, "frame": s.frame, "paused": s.paused, "ended": s.ended, "player": s.player, "id": s.id}),
         )
     })
 }
@@ -121,4 +121,24 @@ pub unsafe extern "C" fn ffxu_audio_holds(g: *mut Game, buf: *mut c_char, cap: u
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_set_movie_muted(_: *mut Game, on: i32) {
     media::set_movie_muted(on != 0);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_movie_skip(g: *mut Game, player: u32) -> i32 {
+    boundary(0, || unsafe {
+        with_game(g, |g| {
+            i32::from(g.shared().is_some_and(|s| media::request_skip(&s, player)))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_import_movie(name: *const c_char, buf: *mut c_char, cap: u32) -> i32 {
+    boundary(-1, || unsafe {
+        let name = super::string(name).unwrap_or_default();
+        let path = crate::classic::classic()
+            .import_movie(name)
+            .unwrap_or_default();
+        super::write_text(buf, cap, &path.to_string_lossy())
+    })
 }

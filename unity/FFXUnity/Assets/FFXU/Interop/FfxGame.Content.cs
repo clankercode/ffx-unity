@@ -80,6 +80,12 @@ namespace FFXU.Interop
         public void SetAudioReplaced(int kind, int[] ids) => ffxu_set_audio_replaced(_game, kind, ids, (uint)ids.Length);
         public int[] AudioSeen(int kind) => Words(Bytes(ffxu_audio_seen(_game, kind, out var b), b));
         public MovieEvent[] MovieEvents() => ParseArray<MovieEvent>(ReadText((b, n) => ffxu_movie_events(_game, b, n)));
+        public bool RequestMovieSkip(uint player) => ffxu_request_movie_skip(_game, player) != 0;
+        public System.Threading.Tasks.Task<string?> ImportMovie(string name) => System.Threading.Tasks.Task.Run(() =>
+        {
+            string path = ReadText((b, n) => ffxu_import_movie(name, b, n));
+            return path.Length == 0 ? null : path;
+        });
         public MoviePlayback MovieState() => Parse<MoviePlayback>(ReadText((b, n) => ffxu_movie_state(_game, b, n)));
         public double AudioMixLevel() => ffxu_audio_mix_level(_game);
         public AudioHoldState AudioHolds() => Parse<AudioHoldState>(ReadText((b, n) => ffxu_audio_holds(_game, b, n)));
@@ -143,7 +149,7 @@ namespace FFXU.Interop
     [Serializable] public sealed class ClassicSoundResult { public int id, sample; public string name = "", bank = ""; }
     [Serializable] public sealed class SoundInfo { public bool found; public int rate, channels, loop_begin, loop_end; }
     [Serializable] public sealed class MovieEvent { public bool opened, looping; public string name = "", path = ""; public uint player; }
-    [Serializable] public sealed class MoviePlayback { public bool playing, paused, ended; public long frame; public uint player; }
+    [Serializable] public sealed class MoviePlayback { public bool playing, paused, ended; public long frame; public uint player; public uint id; }
     [Serializable] public sealed class AudioHoldState { public double master, music, voice, sfx; public bool music_held, voice_held; }
     [Serializable] public sealed class EscMenuState
     {
