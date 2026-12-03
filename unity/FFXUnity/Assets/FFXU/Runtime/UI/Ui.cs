@@ -33,7 +33,7 @@ namespace FFXU.Runtime.UI
         private readonly UiText _text = new();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        private static void RegisterOpening() => GameHost.WantNativeOpening = () => true;
+        private static void RegisterOpening() => GameHost.WantNativeOpening = () => !OptionsPanel.SkipIntro;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
