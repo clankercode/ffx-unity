@@ -171,6 +171,12 @@ namespace FFXU.Runtime
             card.Add(_snapshotField);
             var scroll = new ScrollView(); scroll.style.flexGrow = 1; card.Add(scroll);
             _body = new Label { enableRichText = false }; scroll.Add(_body);
+            // The default runtime theme draws light controls even inside this dark card.
+            card.Query<Button>().ForEach(button => button.style.color = Color.black);
+            card.Query<VisualElement>(className: "unity-base-text-field__input")
+                .ForEach(input => input.style.color = Color.black);
+            _snapshotField.Query<VisualElement>(className: "unity-base-popup-field__input")
+                .ForEach(input => input.style.color = Color.black);
         }
 
         private void NextSnapshot()
