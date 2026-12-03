@@ -1,0 +1,112 @@
+--- a/crates/ffx-host/src/clock.rs
++++ b/crates/ffx-host/src/clock.rs
+@@ -236,6 +236,7 @@
+     at: Option<Instant>,
+     base: f64,
+     speed: f64,
++    held: bool,
+ }
+ 
+ impl Default for RealTime {
+@@ -244,16 +245,30 @@
+             at: None,
+             base: 0.0,
+             speed: 1.0,
++            held: false,
+         }
+     }
+ }
+ 
+ impl RealTime {
+     fn now(&self) -> f64 {
+-        self.base
+-            + self
+-                .at
+-                .map_or(0.0, |t| t.elapsed().as_secs_f64() * self.speed)
++        self.base + self.elapsed_at(Instant::now())
++    }
++
++    fn elapsed_at(&self, now: Instant) -> f64 {
++        if self.held {
++            0.0
++        } else {
++            self.at
++                .map_or(0.0, |t| now.duration_since(t).as_secs_f64() * self.speed)
++        }
++    }
++
++    fn reanchor(&mut self, now: Instant) {
++        if self.at.is_some() {
++            self.base += self.elapsed_at(now);
++            self.at = Some(now);
++        }
+     }
+ }
+ 
+@@ -303,12 +318,22 @@
+             speed.clamp(*SPEEDS.start(), *SPEEDS.end())
+         };
+         if let Ok(mut r) = self.real_time.lock() {
+-            let now = Instant::now();
+-            if let Some(at) = r.at {
+-                r.base += now.duration_since(at).as_secs_f64() * r.speed;
+-                r.at = Some(now);
+-            }
++            r.reanchor(Instant::now());
+             r.speed = speed;
++        }
++    }
++
++    /// Holds or resumes the real clock at its current time. Every timer
++    /// reader sees the held value until resume, and no wall time spent
++    /// held is added on resume. Any thread; does not change the worker
++    /// scheduling mode or hold the main update loop. The embedder must
++    /// hold and release updates separately at a frame boundary.
++    pub fn set_held(&self, held: bool) {
++        if let Ok(mut r) = self.real_time.lock()
++            && r.held != held
++        {
++            r.reanchor(Instant::now());
++            r.held = held;
+         }
+     }
+ 
+@@ -1207,3 +1232,38 @@
+     );
+     crate::harness::register(t);
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn held_real_clock_is_constant_for_all_readers() {
++        let clock = Clock::default();
++        clock.set_real(true);
++        clock.set_held(true);
++        let held = clock.now();
++        std::thread::scope(|scope| {
++            let reader = scope.spawn(|| {
++                std::thread::sleep(Duration::from_secs(1));
++                assert_eq!(clock.now(), held);
++            });
++            clock.set_speed(2.0);
++            clock.set_held(true);
++            reader.join().unwrap();
++        });
++        assert_eq!(clock.now(), held);
++        assert!(clock.is_real());
++        assert_eq!(clock.speed(), 2.0);
++
++        // The next hold captures only the resumed slice, not the second spent
++        // held. Widen the guard on the resumed interval for loaded CI workers.
++        let resumed = Instant::now();
++        clock.set_held(false);
++        std::thread::sleep(Duration::from_millis(5));
++        clock.set_held(true);
++        let elapsed = clock.now() - held;
++        assert!(elapsed > 0.0);
++        assert!(elapsed <= 2.0 * resumed.elapsed().as_secs_f64() + 1e-6);
++    }
++}
