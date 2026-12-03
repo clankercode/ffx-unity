@@ -6,7 +6,7 @@
 #
 #   tools/wt.sh new <lane> [base]   create ../ffx-unity-wt/<lane> on lane/<lane> from base (ffxu-dev)
 #   tools/wt.sh sync <lane>         merge ffxu-dev into the lane's branch (in its worktree)
-#   tools/wt.sh land <lane>         merge lane/<lane> into ffxu-dev (from the main tree; the lead runs it)
+#   tools/wt.sh land <lane> [commit] merge lane/<lane> (or one of its commits) into ffxu-dev (the lead runs it)
 #   tools/wt.sh rm <lane>           remove the worktree (the branch stays until it has landed)
 #   tools/wt.sh list
 set -euo pipefail
@@ -50,10 +50,19 @@ case ${1:-} in
         git -C "$wt_root/$lane" merge --no-edit "$integration"
         ;;
     land)
-        [[ $# == 2 ]] || usage
+        [[ $# -ge 2 && $# -le 3 ]] || usage
         lane=$2; lane_ok "$lane"
         [[ $(git -C "$main" branch --show-current) == "$integration" ]] \
             || { printf 'The main tree must be on %s.\n' "$integration" >&2; exit 1; }
+        # a lane may ask for one green commit to land while later ones are still being checked
+        if [[ $# == 3 ]]; then
+            commit=$(git -C "$main" rev-parse --verify --quiet "$3^{commit}") \
+                || { printf 'No commit %s.\n' "$3" >&2; exit 1; }
+            git -C "$main" merge-base --is-ancestor "$commit" "lane/$lane" \
+                || { printf '%s is not on lane/%s.\n' "$3" "$lane" >&2; exit 1; }
+            git -C "$main" merge --no-edit --no-ff -m "land lane/$lane at $(git -C "$main" rev-parse --short "$commit")" "$commit"
+            exit
+        fi
         if [[ -e $wt_root/$lane ]] && [[ -n $(git -C "$wt_root/$lane" status --porcelain --untracked-files=no) ]]; then
             printf 'lane/%s has uncommitted changes in its worktree; commit first.\n' "$lane" >&2; exit 1
         fi
