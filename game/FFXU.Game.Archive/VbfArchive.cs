@@ -47,6 +47,7 @@ public sealed class VbfArchive : IDisposable {
     private const int RecordLength  = 32;
 
     private readonly FileStream                  _file;
+    private readonly long                            _length;
     private readonly ushort[]                        _blockSizes;
     private readonly Dictionary<string, VbfEntry>    _byDigest;
 
@@ -55,6 +56,7 @@ public sealed class VbfArchive : IDisposable {
 
     private VbfArchive(FileStream file, List<VbfEntry> entries, ushort[] blockSizes) {
         _file       = file;
+        _length     = file.Length;
         Entries     = entries.AsReadOnly();
         _blockSizes = blockSizes;
         _byDigest   = entries.ToDictionary(e => Hex(e.PathDigest));
@@ -85,6 +87,11 @@ public sealed class VbfArchive : IDisposable {
             }
             (List<VbfEntry> entries, ushort[] blockSizes) = ParseHeader(header);
             return new VbfArchive(file, entries, blockSizes);
+        }
+        catch (Exception e) when (e is OverflowException or ArgumentException) {
+            // Counts and offsets that overflow, or two entries with one digest.
+            file.Dispose();
+            throw new InvalidDataException($"corrupt VBF header ({e.Message})");
         }
         catch {
             file.Dispose();
@@ -150,9 +157,22 @@ public sealed class VbfArchive : IDisposable {
 
     /// <summary>Reads and decompresses a whole file.</summary>
     public byte[] Read(VbfEntry entry) {
-        byte[] output = new byte[checked((int)entry.Size)];
+        // Check the entry against the block table and the file before allocating its size, so a
+        // garbled header cannot ask for up to 2 GB.
+        if (entry.Size > int.MaxValue || entry.FirstBlock + entry.BlockCount > (ulong)_blockSizes.Length) {
+            throw new InvalidDataException($"{entry.Path}: blocks outside the block table");
+        }
+        ulong storedTotal = 0;
+        for (ulong i = 0; i < entry.BlockCount; i++) {
+            ushort s = _blockSizes[(int)(entry.FirstBlock + i)];
+            storedTotal += s == 0 ? (ulong)BlockSize : s;
+        }
+        if (entry.BlockCount > 0 && (entry.Offset > (ulong)_length || storedTotal > (ulong)_length - entry.Offset)) {
+            throw new InvalidDataException($"{entry.Path}: data past the end of the archive");
+        }
+        byte[] output = new byte[(int)entry.Size];
         byte[] buffer = new byte[BlockSize];
-        long offset = checked((long)entry.Offset);
+        long offset = (long)entry.Offset;
         int written = 0;
         for (ulong i = 0; i < entry.BlockCount; i++) {
             int index = checked((int)(entry.FirstBlock + i));

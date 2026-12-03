@@ -61,8 +61,9 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 - **Git: each lane in its own worktree** (from 2026-12-03 on). The lead creates it with
   `tools/wt.sh new <lane>`: a checkout at `../ffx-unity-wt/<lane>` on branch `lane/<lane>`, made
   from the integration branch **`ffxu-dev`**. Work, build and commit only there; nobody else
-  edits your files, and your half-done files break nobody's build. `upstream/` in a worktree is a
-  link to the main tree's pinned checkouts (still read-only), and the native plug-ins are copied
+  edits your files, and your half-done files break nobody's build. `upstream/` in a worktree holds
+  clones of the main tree's submodules at the pinned commits (still read-only; your first native
+  build compiles ffx-rust's crates once for your worktree's path), and the native plug-ins are copied
   in at creation (rebuild them with `tools/native.sh` when you change `native/`). The tools share
   what must be machine-wide through the main tree (`tools/shared.sh`): the Unity lock (one heavy
   Unity job on the machine at a time), the reference pictures (`.scratch/refs`) and the Cargo

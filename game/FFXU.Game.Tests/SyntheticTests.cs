@@ -54,6 +54,47 @@ public sealed class SyntheticTests
     }
 
     [Fact]
+    public void VbfRejectsAnEntryLargerThanTheArchive()
+    {
+        // One entry claiming 2 GB - 1 in a 64 KiB archive: rejected before its size is allocated.
+        byte[] pathBytes = Encoding.UTF8.GetBytes("x\0");
+        byte[] header = new byte[64 + 4 + pathBytes.Length + 2 * 32768];
+        U32(header, 0, VbfArchive.Magic);
+        U32(header, 4, (uint)header.Length);
+        U32(header, 8, 1);
+        U32(header, 40, int.MaxValue);
+        U32(header, 64, (uint)(4 + pathBytes.Length));
+        pathBytes.CopyTo(header, 68);
+        string path = Path.GetTempFileName();
+        try
+        {
+            using (var file = File.Create(path)) { file.Write(header); file.Write(MD5.HashData(header)); }
+            using var archive = VbfArchive.Open(path);
+            Assert.Throws<InvalidDataException>(() => archive.Read(archive.Entries[0]));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ScriptRejectsWorkersSharingAHugeTable()
+    {
+        // 65535 workers sharing one header whose tables claim 65535 targets: a 512 KiB block that
+        // would otherwise allocate tens of GB.
+        const int workers = 0xffff;
+        int header = 0x38 + 4 * workers, table = header + ScriptBlock.WorkerHeaderLength;
+        byte[] b = new byte[table + 4 * 0xffff + 16];
+        U32(b, 0x30, (uint)(b.Length - 4));
+        U32(b, 0x00, 4);
+        U16(b, 0x34, workers);
+        for (int w = 0; w < workers; w++) U32(b, 0x38 + 4 * w, (uint)header);
+        U16(b, header + 0x08, 0xffff); U32(b, header + 0x20, (uint)table);
+        U16(b, header + 0x0a, 0xffff); U32(b, header + 0x24, (uint)table);
+        Assert.Throws<ScriptFormatException>(() => ScriptBlock.Parse(b));
+        U32(b, 0x38, uint.MaxValue); // a header offset that overflows
+        Assert.Throws<ScriptFormatException>(() => ScriptBlock.Parse(b));
+    }
+
+    [Fact]
     public void AssemblesAndReadsSyntheticEvent()
     {
         var assembler = new WorkerAssembler(1, 1);

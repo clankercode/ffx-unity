@@ -134,6 +134,16 @@ public sealed class ScriptBlock {
     ///     rule every shipped script follows.
     /// </exception>
     public static ScriptBlock Parse(byte[] bytes) {
+        try {
+            return ParseUnchecked(bytes);
+        }
+        catch (Exception e) when (e is OverflowException or IndexOutOfRangeException or ArgumentOutOfRangeException) {
+            // Offsets in a garbled block overflow or index past it; report them as the format error they are.
+            throw new ScriptFormatException($"malformed script block ({e.Message})");
+        }
+    }
+
+    private static ScriptBlock ParseUnchecked(byte[] bytes) {
         uint U16At(int o) => o >= 0 && o + 2 <= bytes.Length ? BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(o)) : throw new ScriptFormatException("truncated script");
         uint U32At(int o) => o >= 0 && o + 4 <= bytes.Length ? BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(o)) : throw new ScriptFormatException("truncated script");
 
@@ -143,12 +153,17 @@ public sealed class ScriptBlock {
         int count = (int)U16At(0x34);
 
         (int header, ushort type, uint[] entries, uint[] labels)[] raw = new (int, ushort, uint[], uint[])[count];
+        // Workers may share tables, so bound the total: no more targets than the block has words.
+        long targets = 0;
         for (int w = 0; w < count; w++) {
             int header = checked((int)U32At(0x38 + 4 * w));
             if (header + WorkerHeaderLength > bytes.Length) throw new ScriptFormatException("worker header outside the block");
             uint[] Table(int countAt, int offsetAt) {
                 int n = (int)U16At(header + countAt);
                 int at = checked((int)U32At(header + offsetAt));
+                if (n > 0 && (at < 0 || at > bytes.Length - 4L * n)) throw new ScriptFormatException("entry or label table outside the block");
+                targets += n;
+                if (targets > bytes.Length / 4) throw new ScriptFormatException("more entries and labels than the block holds");
                 uint[] t = new uint[n];
                 for (int i = 0; i < n; i++) t[i] = U32At(at + 4 * i);
                 return t;
