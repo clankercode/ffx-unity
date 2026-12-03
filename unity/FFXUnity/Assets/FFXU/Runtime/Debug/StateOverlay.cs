@@ -78,7 +78,8 @@ namespace FFXU.Runtime
         private void SetMode(GameHost host, bool compact, bool full)
         {
             _compact = compact; _full = full;
-            // Release only a pause requested by this panel.
+            // Release the pause if this panel took it. The native pause is one shared flag:
+            // a second owner (the PC menu) needs its own count before both can hold it.
             if (!full) ResumeNative();
             host.Capture(this, full);
             if (_layer == null && (compact || full)) CreatePanel();

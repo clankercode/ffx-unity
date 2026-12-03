@@ -3,8 +3,15 @@ mod classic;
 mod core;
 #[cfg(test)]
 pub(crate) use core::ffxu_stop;
+#[cfg(test)]
+pub(crate) use fx::{
+    ffxu_fx_draw_owners as fx_draw_owners, ffxu_fx_events as fx_events, ffxu_fx_hooks as fx_hooks,
+};
 mod flash;
+mod fx;
 mod media;
+pub(crate) mod message_text;
+pub(crate) mod saves;
 mod setup;
 
 use std::ffi::{CStr, c_char};

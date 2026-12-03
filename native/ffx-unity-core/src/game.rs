@@ -81,17 +81,49 @@ impl Boundary {
             // A job batch gets one update of its own only if no explicit step
             // already permits this update. Jobs arriving later wait for the next boundary.
             state.steps = state.steps.saturating_sub(1);
-            state.ready = std::mem::take(&mut state.pending);
+            let mut pending = std::mem::take(&mut state.pending);
+            state.ready.append(&mut pending);
             if let Some(since) = held_at.filter(|_| shared.clock.is_real()) {
-                // Game_Main set `last` before entering animate. Remove just the
-                // parked duration from its scheduling debt, not from game time.
-                const LIMITER_LAST: u32 = 0x00cc_9d00;
-                let mut mem = ffx_host::arena::ArenaMem {
-                    arena: Arc::clone(shared.arena()),
-                };
-                let last: f64 = mem.read(LIMITER_LAST);
-                mem.write(LIMITER_LAST, last + (shared.clock.now() - since));
+                discount_hold(shared, shared.clock.now() - since);
             }
+        }
+    }
+}
+
+/// Keeps a hold of `held` seconds (real clock) out of the game's pacing, so
+/// the updates after it run as if it never happened: no catch-up.
+/// `Game_Main`'s limiter (`g_FrameLimiterLast`, from `g_AppStartTime`) would
+/// otherwise run its frames back to back, and `PApplication::frame` would
+/// give the next update the whole hold as its step (`app +0x24`, the `dt`
+/// `Sg_FrameSync` turns into up to 9 world ticks). The step is the app's
+/// time less its paused time (`app +0x28`, `f32`), which is where the game
+/// keeps its own holds; the absolute clocks (`GetTime`, `g_AppStartTime`,
+/// `graphicGetTimeInMicroseconds`) are left alone, so FMOD and the loader,
+/// which run on during the hold, never see time go back.
+///
+/// App time (`getAppTime`, `graphicGetTime`) does step back by the hold. Its
+/// one reader off the main thread is the vsync thread's play-time count
+/// (`Atel_PlayTimeUpdate_0086ca20`), which counts the hold as it happens and
+/// would then wait until app time passed its stamp again: its stamp
+/// (`g_AtelPlayTimeLast`) steps back too, so a park counts as play time and
+/// the count goes on at once, as after the original's Esc menu.
+fn discount_hold(shared: &Shared, held: f64) {
+    const LIMITER_LAST: u32 = 0x00cc_9d00;
+    const APP_PAUSED: u32 = 0x28;
+    const PLAY_TIME_LAST: u32 = 0x0132_5b84;
+    let mut mem = ffx_host::arena::ArenaMem {
+        arena: Arc::clone(shared.arena()),
+    };
+    let last: f64 = mem.read(LIMITER_LAST);
+    mem.write(LIMITER_LAST, last + held);
+    let app = shared.clock.app.load(std::sync::atomic::Ordering::Acquire);
+    if app != 0 {
+        let paused: f32 = mem.read(app + APP_PAUSED);
+        #[allow(clippy::cast_possible_truncation)] // the game's own f32s
+        {
+            mem.write(app + APP_PAUSED, (f64::from(paused) + held) as f32);
+            let stamp: f32 = mem.read(PLAY_TIME_LAST);
+            mem.write(PLAY_TIME_LAST, (f64::from(stamp) - held) as f32);
         }
     }
 }
@@ -110,6 +142,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
                 std::mem::take(&mut state.ready)
             }
         };
+        crate::abi::saves::observe(exec);
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));
@@ -128,7 +161,7 @@ pub(crate) struct Game {
     pub(crate) fx: Vec<u8>,
     pub(crate) cloth: Vec<u8>,
     pub(crate) snapshots: Option<Encoded>,
-    pub(crate) results: Arc<Mutex<Vec<String>>>,
+    pub(crate) results: Results,
     shared: Arc<Mutex<Option<Arc<Shared>>>>,
     inbox: Inbox,
     boundary: Arc<Boundary>,
@@ -513,7 +546,7 @@ fn last_error_of(rejected: &str, outcome: Option<&str>) -> String {
 // The host invokes observers on the game main thread immediately before its
 // request queue. Dispatch both party and battle here so a request cannot slip
 // past its preceding party update between the observer and request processing.
-fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Arc<Mutex<Vec<String>>>) {
+fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
     let weak = Arc::downgrade(shared);
     shared.observers.add(Arc::new(move |_| {
         let jobs = std::mem::take(
@@ -552,11 +585,11 @@ fn run_game(
     native_opening: bool,
     shared: &Mutex<Option<Arc<Shared>>>,
     boot_speed: &Mutex<f64>,
-    dispatcher: (Inbox, Arc<Mutex<Vec<String>>>),
+    dispatcher: (Inbox, Results),
     boundary: Arc<Boundary>,
 ) -> String {
     let opts = ffx_host::Options {
-        documents: Some(documents),
+        documents: Some(documents.clone()),
         gfx: ffx_host::gfx::Config {
             no_record: true,
             ..Default::default()
@@ -570,6 +603,8 @@ fn run_game(
     crate::esc::register(&mut table);
     crate::flash::register(&mut table);
     crate::media::register(&mut table);
+    crate::abi::saves::register(&mut table, &documents);
+    crate::fxevents::register(&mut table);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -579,6 +614,7 @@ fn run_game(
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
+        crate::fxevents::observe(s);
     }
     if std::env::var_os("FFX_NO_CLOTH").is_none() {
         s.cloth.set_enabled(true);

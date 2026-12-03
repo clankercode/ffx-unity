@@ -20,6 +20,10 @@ namespace FFXU.Runtime.Media
         public MoviePlayback Playback { get; private set; } = new();
         public bool PictureVisible => _visible;
         public string MovieName => _active?.name ?? "";
+        /// <summary>The volume (0..1) of a replacement movie's own soundtrack (its VideoPlayer's AudioSource), on top
+        /// of the game's master volume. The stock movie's sound is the game's mix and follows the native levels.</summary>
+        public float Volume { get => _volume; set => _volume = float.IsNaN(value) ? 1 : Mathf.Clamp01(value); }
+        private float _volume = 1;
         private FfxGame? _game;
         private MovieEvent? _active;
         private VideoPlayer _video = null!;
@@ -192,7 +196,7 @@ namespace FFXU.Runtime.Media
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)
             {
                 _master = (float)game.AudioHolds().master;
-                _sound.volume = Mathf.Clamp01(_master);
+                _sound.volume = Mathf.Clamp01(_master) * _volume;
                 Mute(true);
             }
             if (_video.texture != null && _video.frame >= 0)
