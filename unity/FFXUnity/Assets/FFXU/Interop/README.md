@@ -3,7 +3,7 @@
 `FfxGame` is the managed face of the ABI. Refer to `native/include/ffx_unity.h`
 and its area headers for argument and wire-format definitions. `GameHost`
 owns the instance; other Unity code calls `GameHost.Instance?.Game` from the
-main thread. The constructor checks ABI v2 and reads the library version. The
+main thread. The constructor checks ABI v3 and reads the library version. The
 platform can boot only once per process. `Stop` consumes the handle even on timeout. It waits at most two seconds;
 `false` means a native thread may remain until process exit. In the Unity editor,
 leaving Play mode or reloading assemblies releases input and disconnects
