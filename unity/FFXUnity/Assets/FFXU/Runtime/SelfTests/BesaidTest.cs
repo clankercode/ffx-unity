@@ -80,6 +80,20 @@ namespace FFXU.Runtime
                 rgb.Apply();
                 File.WriteAllBytes(path, rgb.EncodeToPNG());
                 Debug.Log($"ffx selftest: picture {path}");
+                if (GameSettings.ForceClassic)
+                {
+                    // World/post currently have only the Classic path. Check that the Classic
+                    // camera and effects runtime actually exist for the captured frame.
+                    string look = StateView3D.ClassicCamera != null ? "classic" : "unavailable";
+                    string effects = Effects.EffectsRuntime.Instance is not { } runtime ? "unavailable"
+                        : runtime.HasActiveReplacement ? "remastered" : "classic";
+                    Debug.Log($"ffxu classic checkpoint: look={look} effects={effects}");
+                    if (look != "classic" || effects != "classic")
+                    {
+                        Finish(false, "Classic capture requires the Classic world and Classic effects");
+                        yield break;
+                    }
+                }
                 Finish(true,note);
             }
             catch (Exception e) { Finish(false,e.Message); }
