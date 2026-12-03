@@ -10,7 +10,8 @@ Shader "Hidden/FFXU/SetupSea"
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            float _Aspect;
+            // _SeaTime: the sea's own clock (seconds), set by SetupFlow; the stills are this shader at _SeaTime 0
+            float _Aspect, _SeaTime;
             struct Attributes { float4 position : POSITION; float2 uv : TEXCOORD0; };
             struct Varyings { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
             Varyings Vert(Attributes v)
@@ -24,7 +25,7 @@ Shader "Hidden/FFXU/SetupSea"
             half4 Frag(Varyings i) : SV_Target
             {
                 const float horizon = .42;
-                float t = _Time.y;
+                float t = _SeaTime;
                 float x = i.uv.x, y = i.uv.y;
                 float2 aspect = float2(_Aspect, 1);
                 float2 d = (i.uv - float2(.35, horizon + .07)) * aspect;

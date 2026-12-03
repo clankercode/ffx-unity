@@ -41,6 +41,11 @@ int32_t ffxu_setup_classic_open(const char *game, const char *cache, ffxu_buf *o
 /* Monotonic per classic archive; output_bytes includes existing cache hits. */
 int32_t ffxu_classic_progress(uint64_t *requested, uint64_t *finished, uint64_t *output_bytes);
 
+/* The latest classic imports (at most 256, oldest first) as a UTF-8 JSON array of
+ * {"seq","kind","name","state"} rows; state is asked, running, done or failed. Safe on
+ * any thread; returns 1, or 0 when out is NULL. Copy the result before the next buffer call. */
+int32_t ffxu_classic_recent(ffxu_buf *out);
+
 #ifdef __cplusplus
 }
 #endif
