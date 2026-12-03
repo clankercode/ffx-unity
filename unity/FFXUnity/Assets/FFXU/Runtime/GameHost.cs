@@ -103,6 +103,11 @@ namespace FFXU.Runtime
                     if (!File.Exists(Path.Combine(gameDir, "FFX.exe")) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
                         return Fail("game folder must contain FFX.exe and data/FFX_Data.vbf");
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
+                    // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
+                    // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
+                    if (GameSettings.Arg("language") is { Length: > 0 } language
+                        && GameSettings.SetGameLanguage(Paths.Documents, language) is { } languageError)
+                        Debug.LogError($"ffx: --language={language}: {languageError}");
                     Game = new FfxGame();
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
                     // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first

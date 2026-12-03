@@ -72,6 +72,11 @@ developer overlay, F9 the frame times, F10 the options; F1-F4 always reach
 the game (its boosters). `--no-game` leaves just the scaffold scene. World and
 game UI rendering are not part of this boot check.
 
+`--language=CODE` (jp en fr de it es kr ch) writes the game's `Language=`
+into the sandbox's `GameSetting.ini` before the boot. A fresh documents folder
+has none, and the game then starts in Japanese. The self-checks and pictures
+pass `--language=en` unless they test another language.
+
 `--assume-focus` treats the window as focused throughout. A private Xvfb has
 no window manager to give the player focus, and without focus the player
 sends the game no input and the game's input devices stay unacquired. Every
