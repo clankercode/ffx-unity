@@ -22,6 +22,7 @@ namespace FFXU.Runtime.UI
         private byte _encounters;
         private int _settingsPage;
         private bool _cursorSetting;
+        private UnityEngine.InputSystem.Keyboard _uxKeyboard;
 
         private void Awake()
         {
@@ -151,15 +152,15 @@ namespace FFXU.Runtime.UI
                 case 4 when choice == null && s.World.PlayerControl && now - _entered > 0.5:
                     if (!_picked) { Finish(false, "the touch click did not pick option 1"); break; }
                     Debug.Log("ffx selftest: ok   the confirm picks option 1 (picked seen: True); the choice closed");
-                    var keyboard = UnityEngine.InputSystem.Keyboard.current;
-                    if (keyboard == null) { Finish(false, "ESC check requires an Input System keyboard"); break; }
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
+                    _uxKeyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+                    _uxKeyboard.MakeCurrent();
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
                     _eventFrame = (uint)Time.frameCount;
                     Next(now); break;
                 case 5:
                     if (ui.Pause.Screen != "Home" || s.Menus.EscMenu || Time.frameCount - _eventFrame > 1)
                     { Finish(false, "Escape did not open the Unity menu on the next frame without the game's menu"); break; }
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(UnityEngine.InputSystem.Keyboard.current, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
                     Debug.Log($"ffx selftest: PC menu display requested after {Time.frameCount - _eventFrame} frame(s)");
                     Shot("esc-menu"); Next(now); break;
                 case 6 when now - _entered > 0.5:
@@ -201,7 +202,7 @@ namespace FFXU.Runtime.UI
                     Debug.Log($"ffx selftest: gil changed from {_gil} to {ui.Pause.AppliedGil} in the boundary job");
                     ui.Pause.BackForTest(); Next(now); break;
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(UnityEngine.InputSystem.Keyboard.current,
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard,
                         new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.B));
                     Next(now); break;
                 case 16 when ui.Pause.Blocking && now - _entered > 0.05:
@@ -209,8 +210,9 @@ namespace FFXU.Runtime.UI
                 case 16 when !s.Menus.EscMenu && !ui.Pause.Blocking && now - _entered > 0.5:
                     if (s.Update == _eventFrame || s.World.Paused || s.Save.Gil != 999999999)
                     { Finish(false, "resume did not advance cleanly, B leaked, or gil did not persist"); break; }
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(UnityEngine.InputSystem.Keyboard.current,
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard,
                         new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                    UnityEngine.InputSystem.InputSystem.RemoveDevice(_uxKeyboard); _uxKeyboard = null;
                     _encounters = s.Boosters.Encounters; Tap(host, 0x3d); Next(now); break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
                     Shot("booster"); Tap(host, 0x30); Next(now); break;
