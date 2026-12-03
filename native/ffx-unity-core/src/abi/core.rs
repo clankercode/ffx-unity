@@ -39,7 +39,7 @@ pub struct PadState {
 // requirements in ffx_unity.h. Rust panics on the main thread are caught at the ABI.
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_abi_version() -> u32 {
-    2
+    3
 }
 
 #[unsafe(no_mangle)]

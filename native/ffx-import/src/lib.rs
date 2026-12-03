@@ -210,18 +210,31 @@ fn none_without_meshes<T>(r: Result<T>, what: impl FnOnce() -> String) -> Result
     }
 }
 
-// Create a unique temporary file without following symlinks or clobbering
-// another worker's output, then publish by rename. No readers see half a GLB.
+// A GLB published atomically; another process's identical GLB already in
+// place counts as written.
 fn write_glb(out: &Path, glb: &[u8]) -> std::io::Result<()> {
+    write_atomic(out, glb, || glb_format(out) == Some(FORMAT))
+}
+
+// Create a unique temporary file without following symlinks or clobbering
+// another worker's output, then publish by rename. No readers see half a
+// file. When the rename fails, `published` says whether another process's
+// copy already in place counts as written.
+fn write_atomic(
+    out: &Path,
+    bytes: &[u8],
+    published: impl FnOnce() -> bool,
+) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write as _};
     use std::sync::atomic::{AtomicU64, Ordering};
     static TEMP: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let ext = out.extension().and_then(|e| e.to_str()).unwrap_or("out");
     let (tmp, mut file) = loop {
         let part = format!(
-            "glb.{}.{}.part",
+            "{ext}.{}.{}.part",
             std::process::id(),
             TEMP.fetch_add(1, Ordering::Relaxed)
         );
@@ -232,14 +245,14 @@ fn write_glb(out: &Path, glb: &[u8]) -> std::io::Result<()> {
             Err(e) => return Err(e),
         }
     };
-    let result = file.write_all(glb);
+    let result = file.write_all(bytes);
     drop(file);
     let result = result.and_then(|()| std::fs::rename(&tmp, out));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
         // Another process (ffxu beside the game) published it first and a
         // reader holds it open (Windows refuses to replace an open file).
-        if glb_format(out) == Some(FORMAT) {
+        if published() {
             return Ok(());
         }
     }
@@ -680,7 +693,9 @@ impl Importer {
             || stem.len() > 64
             || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         {
-            return Err(Error::Missing(name));
+            return Err(Error::Missing(format!(
+                "invalid movie name {name:?} (letters, digits and _ only)"
+            )));
         }
         let name = format!("{stem}.webm");
         let out = cache.join("movies").join(&name);
@@ -688,11 +703,12 @@ impl Importer {
             return Ok(out);
         }
         let bytes = self.read(&format!("ffx_data/gamedata/ps3data/video/{name}"))?;
-        match write_glb(&out, &bytes) {
-            Ok(()) => Ok(out),
-            Err(_) if out.is_file() && !out.is_symlink() => Ok(out),
-            Err(e) => Err(e.into()),
-        }
+        let len = bytes.len() as u64;
+        let complete = || {
+            !out.is_symlink() && std::fs::metadata(&out).is_ok_and(|m| m.is_file() && m.len() == len)
+        };
+        write_atomic(&out, &bytes, complete)?;
+        Ok(out)
     }
 
     /// As [`Importer::model_glb`], with `animations` (glTF animations of the
@@ -1779,6 +1795,23 @@ pub struct Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_atomic_publishes_whole_files_under_their_own_part_name() {
+        let dir = std::env::temp_dir().join(format!("ffx-import-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = dir.join("movies").join("synthetic.webm");
+        write_atomic(&out, b"0123", || false).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"0123");
+        let names: Vec<String> = std::fs::read_dir(dir.join("movies"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["synthetic.webm"], "no part file left behind");
+        write_atomic(&out, b"4567", || false).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"4567");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn level_names_as_map_models() {

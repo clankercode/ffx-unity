@@ -215,10 +215,11 @@ namespace FFXU.Runtime.UI
                     _titleRows.Present(snap.World.Language == 0 ? TitleJapanese : TitleEnglish, m.Choice, m.Window);
                     continue;
                 }
-                if (m.Text.Length == 0) continue;
+                var decoded = text.Message(snap, m);
+                if (decoded.Length == 0) continue;
                 if (!_windows.TryGetValue(m.Window, out var w)) _windows[m.Window] = w = new Window(_root, _ui, m.Window);
                 w.Seen = true;
-                var layout = Layout(text.Message(snap, m), m.Flags >> 8, m.Choice);
+                var layout = Layout(decoded, m.Flags >> 8, m.Choice);
                 Ui.Text(w.Body, layout.Body);
                 Ui.Show(w.Body, layout.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);

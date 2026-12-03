@@ -327,6 +327,18 @@ namespace FFXU.Runtime.UI
             _copy.SetEnabled(!_externalBusy && !_busy && !Confirming && _entries.TryGetValue(0, out var first) && first.Id == "0");
         }
 
+        internal (int Pages, int Headers, int Rows, int Pictures) PagingCounts()
+        {
+            int rows = 0, pictures = 0;
+            _list.Query<Row>().ForEach(row =>
+            {
+                if (row.Index < 0) return;
+                ++rows;
+                if (row.Picture.image != null) ++pictures;
+            });
+            return (_loadedPages.Count, _entries.Count, rows, pictures);
+        }
+
         private void UpdateTabs()
         {
             _classic.EnableInClassList("save-tab-selected", _book);

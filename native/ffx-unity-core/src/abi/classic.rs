@@ -479,7 +479,7 @@ pub unsafe extern "C" fn ffxu_effect_draws_held(g: *mut Game, update: i64, out: 
                         .and_then(|u| s.vfx.frame(u))
                         .or_else(|| s.vfx.latest())
                 })
-                .map(|f| f.encode())
+                .and_then(|f| crate::fxglow::encode(&f))
                 .unwrap_or_default();
             result_buf(out, &g.fx)
         })

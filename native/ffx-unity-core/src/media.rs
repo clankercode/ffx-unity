@@ -576,6 +576,7 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
 /// playing is silenced (now replaced) or given the settings' volume again
 /// (no longer replaced, e.g. replacements switched off).
 fn main_loop(e: &mut Exec, args: &Args) -> Ret {
+    count_loop();
     apply_movie_skip(e);
     let mut holds: Vec<(u32, u32)> = Vec::new();
     let mut track: Option<(u32, u32)> = None;
@@ -672,6 +673,10 @@ pub struct MovieEvent {
     pub path: String,
     pub player: u32,
     pub looping: bool,
+    /// The open's number (1, 2, ...; every open counts): a skip request
+    /// names it, so it never applies to a later movie on the same player.
+    /// A terminate carries the manager movie's number (0 for others).
+    pub seq: u32,
 }
 
 fn movies() -> &'static Mutex<VecDeque<MovieEvent>> {
@@ -682,66 +687,314 @@ fn movies() -> &'static Mutex<VecDeque<MovieEvent>> {
 static MOVIE_MUTED: AtomicBool = AtomicBool::new(false);
 /// The player whose movie is the manager's (the last opened one with sound).
 static MOVIE_PLAYER: AtomicU32 = AtomicU32::new(0);
-static SKIP_PLAYER: AtomicU32 = AtomicU32::new(0);
+/// Opens so far, and the number of the manager's movie's open.
+static OPENS: AtomicU32 = AtomicU32::new(0);
+static MOVIE_SEQ: AtomicU32 = AtomicU32::new(0);
+/// A skip was asked for the manager's movie: every PCM chunk its read
+/// callback delivers from then on is silence (cleared at the next open and
+/// at its terminate).
+static SKIP_SILENCE: AtomicBool = AtomicBool::new(false);
+/// `Sg_MainLoop` calls so far (the skip trace's clock).
+static LOOPS: AtomicU32 = AtomicU32::new(0);
+/// The RMS (f32 bits, 0..1) of the last chunk the movie's read callback
+/// delivered (after our silencing).
+static READ_LEVEL: AtomicU32 = AtomicU32::new(0);
 
-fn may_skip(state: MovieState, player: u32, manager: u32) -> bool {
-    player != 0
-        && manager != 0
-        && manager.checked_add(0x38) == Some(player)
-        && state.player == player
-        && state.playing
-        && !state.ended
-        && state.frame < 0xfffe
+/// `PVideoPlaybackWin32_getEndTime(player)` (thiscall, `edx:eax`).
+const GET_END_TIME: u32 = 0x00a2_7c40;
+/// `PVideoPlaybackWin32_seek(player; time lo, hi)` (thiscall; a stub in
+/// ffx-rust that returns 1: the decoder does not move).
+const SEEK: u32 = 0x00a2_7e10;
+/// `PVideoPlaybackWin32_setVolume(player; f32)` (thiscall, `al` 1 when
+/// FMOD took it): `Channel::setVolume` on the movie's channel, which
+/// ffx-host's mixer applies to the movie stream's next mix block.
+const SET_VOLUME: u32 = 0x00a2_8330;
+/// `g_MovieVolume` (f32): the volume the game gives a resumed movie.
+const MOVIE_VOLUME: u32 = 0x00c3_4420;
+/// `g_FMVSkipped` (u8): the scripts' end check reads it.
+const FMV_SKIPPED: u32 = 0x00cd_ed31;
+/// The manager's playback (`PVideoPlaybackWin32`), its only player.
+const PLAYBACK: u32 = 0x38;
+/// How long the output stays silent at most after a skip press while the
+/// game thread has not run its next update (that update's flush releases
+/// it; a longer hitch or a parked game lets the movie's last read chunk,
+/// up to about 85 ms, be heard).
+pub const SKIP_HOLD: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// The skip asked for the manager's movie, and what became of it (the
+/// trace's update counts are `Sg_MainLoop` calls after the press).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SkipTrace {
+    /// The movie's open (`MovieEvent::seq`); 0: no request.
+    pub seq: u32,
+    /// Asked, not applied yet (waiting for the first frames).
+    pub pending: bool,
+    /// The game's skip writes are done.
+    pub applied: bool,
+    /// Refused after it was accepted (the movie changed or forbids it).
+    pub rejected: bool,
+    press_loop: u32,
+    /// Updates from the press to the movie channel's volume 0 and the
+    /// output queue's flush, to the skip writes, to the player's
+    /// terminate (-1: not yet).
+    pub silenced_after: i32,
+    pub applied_after: i32,
+    pub ended_after: i32,
+    /// Frames of mixed sound dropped from the output queue at the press
+    /// (the hold) and at the flush.
+    pub held: u32,
+    pub flushed: u32,
+    /// Chunks the movie's read callback delivered after the press, and
+    /// their largest RMS (0: silence, as it must be).
+    pub reads: u32,
+    pub read_peak: f32,
 }
 
-pub fn request_skip(shared: &ffx_host::exec::Shared, player: u32) -> bool {
-    let state = movie_state(shared);
-    if player == 0 || state.player != player || !state.playing || state.ended {
+fn skip() -> &'static Mutex<SkipTrace> {
+    static S: std::sync::OnceLock<Mutex<SkipTrace>> = std::sync::OnceLock::new();
+    S.get_or_init(|| Mutex::new(SkipTrace::default()))
+}
+
+/// What the manager's movie allows a skip to do now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    /// The game's own skip writes may run.
+    Apply,
+    /// Not yet: the decoder has not shown its first frames (the same
+    /// writes at frame 0 hung the game thread live, ff33 2026-11-29).
+    Wait,
+    /// Never for this movie (another movie, forbidden, over).
+    Refuse,
+}
+
+/// The manager's fields a skip depends on (`g_FMVPlayerManager`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Manager {
+    /// `+0x6d2`: the player is up.
+    up: bool,
+    /// `+0x6d0`: the movie plays.
+    playing: bool,
+    /// `+0x6d8`: the frame shown (0xfffe ended or skipped).
+    frame: u32,
+    /// `+0x6e4`: a frame was shown since the start.
+    shown: bool,
+    /// `+0x710`: ended (since this open: [`movie_open`] clears it).
+    ended: bool,
+    /// `+0x74e`: the game forbids skips here (map 0xb8).
+    no_skip: bool,
+}
+
+fn read_manager(read_u8: impl Fn(u32) -> u8, read_u32: impl Fn(u32) -> u32, m: u32) -> Manager {
+    Manager {
+        up: read_u8(m + 0x6d2) != 0,
+        playing: read_u8(m + 0x6d0) != 0,
+        frame: read_u32(m + 0x6d8),
+        shown: read_u8(m + 0x6e4) != 0,
+        ended: read_u8(m + 0x710) != 0,
+        no_skip: read_u8(m + 0x74e) != 0,
+    }
+}
+
+/// The skip gate for `player`'s open `seq`, with the manager at `manager`
+/// (`m` its fields) and `current` the manager movie's (player, open).
+fn skip_gate(m: Manager, manager: u32, current: (u32, u32), player: u32, seq: u32) -> Gate {
+    if player == 0
+        || manager == 0
+        || manager.checked_add(PLAYBACK) != Some(player)
+        || current != (player, seq)
+        || m.no_skip
+        || !m.up
+        || !m.playing
+        || m.ended
+        || m.frame >= 0xfffe
+    {
+        Gate::Refuse
+    } else if !m.shown || m.frame < 2 {
+        Gate::Wait
+    } else {
+        Gate::Apply
+    }
+}
+
+/// Asks for the skip of the manager's movie, open `seq` on `player`: from
+/// now on its read callback delivers silence, and the next update zeroes
+/// its channel and runs the game's own skip writes once the movie has
+/// shown its first frames. False when that movie cannot be skipped (gone,
+/// over, forbidden, or another one).
+pub fn request_skip(shared: &ffx_host::exec::Shared, player: u32, seq: u32) -> bool {
+    let (manager, m) = manager_now(shared);
+    let current = (
+        MOVIE_PLAYER.load(Ordering::Acquire),
+        MOVIE_SEQ.load(Ordering::Acquire),
+    );
+    if skip_gate(m, manager, current, player, seq) == Gate::Refuse {
         return false;
     }
-    SKIP_PLAYER.store(player, Ordering::Release);
+    let Ok(mut t) = skip().lock() else {
+        return false;
+    };
+    if t.seq == seq && (t.pending || t.applied) {
+        return true;
+    }
+    // from now on: no new movie sound read, nothing queued played
+    SKIP_SILENCE.store(true, Ordering::Release);
+    let held = crate::game::BRIDGE
+        .get()
+        .map_or(0, |b| b.audio.hold(SKIP_HOLD));
+    *t = SkipTrace {
+        seq,
+        pending: true,
+        press_loop: LOOPS.load(Ordering::Acquire),
+        silenced_after: -1,
+        applied_after: -1,
+        ended_after: -1,
+        held: u32::try_from(held).unwrap_or(u32::MAX),
+        ..SkipTrace::default()
+    };
     true
 }
 
+/// The skip trace of open `seq` (default when it has none).
+#[must_use]
+pub fn skip_trace(seq: u32) -> SkipTrace {
+    skip()
+        .lock()
+        .ok()
+        .filter(|t| t.seq == seq && seq != 0)
+        .map(|t| *t)
+        .unwrap_or_default()
+}
+
+fn since(press: u32) -> i32 {
+    i32::try_from(LOOPS.load(Ordering::Acquire).wrapping_sub(press)).unwrap_or(i32::MAX)
+}
+
+/// `PVideoPlaybackWin32_setVolume(player, volume)`; whether FMOD took it.
+fn set_movie_volume(e: &mut Exec, player: u32, volume: u32) -> bool {
+    let args = Args {
+        ecx: player,
+        edx: 0,
+        stack: vec![volume],
+        slots: 0,
+    };
+    e.call(SET_VOLUME, Conv::Thiscall, &args)
+        .is_ok_and(|r| r.eax & 0xff != 0)
+}
+
+/// At the top of each update, on the game thread: a skip asked for is
+/// silenced (the movie channel's volume 0, the output queue's mixed sound
+/// dropped) and, once the gate opens, applied with the game's own armed
+/// skip writes (`PhyFMVPlayerManager_handleInput`, `0x006d9460`). The
+/// seek is a stub in ffx-rust (the decoder does not move): the writes
+/// tell the scripts the movie ended, and the script tears the player down.
 fn apply_movie_skip(e: &mut Exec) {
-    let player = SKIP_PLAYER.swap(0, Ordering::AcqRel);
-    if player == 0 {
+    let Some(t) = skip().lock().ok().map(|t| *t) else {
+        return;
+    };
+    if t.seq == 0 || !SKIP_SILENCE.load(Ordering::Acquire) && !t.pending {
         return;
     }
     let manager: u32 = e.mem().read(FMV_MANAGER);
-    if !may_skip(movie_state(e.shared()), player, manager)
-        || e.mem().read::<u8>(manager + 0x6d2) == 0
-    {
+    let player = manager.wrapping_add(PLAYBACK);
+    let current = (
+        MOVIE_PLAYER.load(Ordering::Acquire),
+        MOVIE_SEQ.load(Ordering::Acquire),
+    );
+    let mine = manager != 0 && current == (player, t.seq);
+    if !mine {
+        // A movie opened between the request's gate and its silence (the open
+        // cleared the flag first): the silence is not the new movie's.
+        SKIP_SILENCE.store(false, Ordering::Release);
+    }
+    let silence = mine
+        && SKIP_SILENCE.load(Ordering::Acquire)
+        && e.mem().read::<u8>(manager + 0x6d2) != 0;
+    // the channel's volume 0 again each update while the player is up (a
+    // resume sets it back)
+    let zeroed = silence && set_movie_volume(e, player, 0.0f32.to_bits());
+    if t.silenced_after < 0 {
+        // the first update after the press: what was mixed before the zeroing
+        // goes, and the output (held since the press) runs again
+        let flushed = crate::game::BRIDGE
+            .get()
+            .map_or(0, |b| b.audio.flush());
+        let after = since(t.press_loop);
+        if let Ok(mut s) = skip().lock()
+            && s.seq == t.seq
+        {
+            s.silenced_after = after;
+            s.flushed = u32::try_from(flushed).unwrap_or(u32::MAX);
+        }
+        ffx_host::log::note(&format!(
+            "ffx-unity: movie skip: channel volume 0 ({}), {flushed} queued frames dropped, {after} update(s) after the press",
+            if zeroed { "taken" } else if silence { "refused" } else { "no movie" }
+        ));
+    }
+    if !t.pending {
         return;
     }
-    // Same seek and completion flags as the game's armed movie skip. The
-    // script owns the actual teardown, especially for pause-at-end movies.
+    let m = {
+        let mem = e.mem();
+        read_manager(|a| mem.read(a), |a| mem.read(a), manager)
+    };
+    match skip_gate(m, manager, current, player, t.seq) {
+        Gate::Wait => return,
+        Gate::Refuse => {
+            // over or torn down: nothing to undo; forbidden on a live movie: its sound back
+            let live = mine && m.up && m.playing && !m.ended && m.frame < 0xfffe;
+            if live {
+                SKIP_SILENCE.store(false, Ordering::Release);
+                let v: u32 = e.mem().read(MOVIE_VOLUME);
+                set_movie_volume(e, player, v);
+            }
+            if let Ok(mut s) = skip().lock()
+                && s.seq == t.seq
+            {
+                s.pending = false;
+                s.rejected = live || !mine;
+            }
+            return;
+        }
+        Gate::Apply => {}
+    }
     let mut args = Args {
         ecx: player,
         edx: 0,
         stack: Vec::new(),
         slots: 0,
     };
-    let Ok(end) = e.call(0x00a2_7c40, Conv::Thiscall, &args) else {
+    let Ok(end) = e.call(GET_END_TIME, Conv::Thiscall, &args) else {
         return;
     };
     let hi = end.edx.unwrap_or(0);
     if end.eax == 0 && hi == 0 {
-        return;
+        return; // no end time yet: the next update
     }
     args.stack.extend([end.eax, hi]);
-    if e.call(0x00a2_7e10, Conv::Thiscall, &args).is_err() {
+    if e.call(SEEK, Conv::Thiscall, &args).is_err() {
         return;
     }
     let mut mem = e.mem();
     mem.write(manager + 0x6e0, 0xfffeu32);
     mem.write(manager + 0x6d8, 0xfffeu32);
-    mem.write(0x00cd_ed31, 1u8);
+    mem.write(FMV_SKIPPED, 1u8);
     if mem.read::<u8>(manager + 0x720) == 0 {
         mem.write(manager + 0x6d0, 0u8);
     }
     mem.write(manager + 0x74c, 0u8);
     mem.write(manager + 0x710, 1u8);
+    let after = since(t.press_loop);
+    if let Ok(mut s) = skip().lock()
+        && s.seq == t.seq
+    {
+        s.pending = false;
+        s.applied = true;
+        s.applied_after = after;
+    }
+    ffx_host::log::note(&format!(
+        "ffx-unity: movie skip applied at frame {}, {after} update(s) after the press",
+        m.frame
+    ));
 }
 
 /// Silences the movie's own sound while Unity plays a replacement.
@@ -776,7 +1029,7 @@ fn c_string(e: &Exec, at: u32, max: u32) -> String {
 
 fn note_movie(ev: MovieEvent) {
     ffx_host::log::note(&format!(
-        "ffx-unity: movie {} {} (player {:#x}{})",
+        "ffx-unity: movie {} {} (player {:#x}, open {}{})",
         if ev.action == 1 {
             "opened"
         } else {
@@ -788,6 +1041,7 @@ fn note_movie(ev: MovieEvent) {
             ev.path.as_str()
         },
         ev.player,
+        ev.seq,
         if ev.looping { ", looping" } else { "" }
     ));
     if let Ok(mut m) = movies().lock() {
@@ -798,6 +1052,18 @@ fn note_movie(ev: MovieEvent) {
     }
 }
 
+/// A new movie on the manager's playback: its "ended" flag `+0x710` is
+/// cleared. The game sets it at a movie's end and at a skip and clears it
+/// only in the manager's constructor (ffx-rust: h4_i6.rs `movie_end`,
+/// h4_h6.rs `handle_input`, h4_h7.rs `fmv_manager_ctor`); nothing in the
+/// game reads it, but our [`movie_state`] reports it, and left over it
+/// ended every later movie at once.
+fn clear_ended(mem: &mut impl ffx_bridge::Mem, manager: u32, player: u32) {
+    if manager != 0 && manager.checked_add(PLAYBACK) == Some(player) {
+        mem.write(manager + 0x710, 0u8);
+    }
+}
+
 fn movie_open(e: &mut Exec, args: &Args) -> Ret {
     let path = c_string(e, args.stack.first().copied().unwrap_or(0), 512);
     let looping = args.stack.get(1).copied().unwrap_or(0) != 0;
@@ -805,9 +1071,13 @@ fn movie_open(e: &mut Exec, args: &Args) -> Ret {
         .call_original(OPEN, Conv::Thiscall, args)
         .unwrap_or(Ret::eax(u32::MAX));
     let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
+    let seq = OPENS.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     if !name.to_ascii_lowercase().contains("_480") {
-        SKIP_PLAYER.store(0, Ordering::Release);
+        let manager: u32 = e.mem().read(FMV_MANAGER);
+        clear_ended(&mut e.mem(), manager, args.ecx);
+        SKIP_SILENCE.store(false, Ordering::Release);
         MOVIE_PLAYER.store(args.ecx, Ordering::Release);
+        MOVIE_SEQ.store(seq, Ordering::Release);
     }
     note_movie(MovieEvent {
         action: 1,
@@ -815,6 +1085,7 @@ fn movie_open(e: &mut Exec, args: &Args) -> Ret {
         path,
         player: args.ecx,
         looping,
+        seq,
     });
     ret
 }
@@ -823,78 +1094,163 @@ fn movie_terminate(e: &mut Exec, args: &Args) -> Ret {
     let ret = e
         .call_original(TERMINATE, Conv::Thiscall, args)
         .unwrap_or(Ret::eax(0));
+    let mine = args.ecx == MOVIE_PLAYER.load(Ordering::Acquire);
+    let seq = if mine {
+        MOVIE_SEQ.load(Ordering::Acquire)
+    } else {
+        0
+    };
+    if mine {
+        SKIP_SILENCE.store(false, Ordering::Release);
+        if let Ok(mut t) = skip().lock()
+            && t.seq == seq
+            && t.seq != 0
+        {
+            t.pending = false;
+            if t.ended_after < 0 {
+                t.ended_after = since(t.press_loop);
+            }
+        }
+    }
     note_movie(MovieEvent {
         action: 2,
         name: String::new(),
         path: String::new(),
         player: args.ecx,
         looping: false,
+        seq,
     });
     ret
+}
+
+/// The RMS (0..1) of 16-bit PCM.
+fn pcm_rms(bytes: &[u8]) -> f32 {
+    let (samples, _) = bytes.as_chunks::<2>();
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = samples
+        .iter()
+        .map(|b| f64::from(i16::from_le_bytes(*b)) / 32768.0)
+        .map(|x| x * x)
+        .sum();
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a level
+    let rms = (sum / samples.len() as f64).sqrt() as f32;
+    rms
 }
 
 fn movie_read(e: &mut Exec, args: &Args) -> Ret {
     let ret = e
         .call_original(READ, Conv::Stdcall, args)
         .unwrap_or(Ret::eax(0));
-    if MOVIE_MUTED.load(Ordering::Acquire) {
-        let (data, len) = (
-            args.stack.get(1).copied().unwrap_or(0),
-            args.stack.get(2).copied().unwrap_or(0),
-        );
-        if data != 0 && len > 0 && len <= 1 << 20 {
-            e.mem().write_bytes(data, &vec![0u8; len as usize]);
-        }
+    let (data, len) = (
+        args.stack.get(1).copied().unwrap_or(0),
+        args.stack.get(2).copied().unwrap_or(0),
+    );
+    if data == 0 || len == 0 || len > 1 << 20 {
+        return ret;
+    }
+    let skipped = SKIP_SILENCE.load(Ordering::Acquire);
+    if MOVIE_MUTED.load(Ordering::Acquire) || skipped {
+        e.mem().write_bytes(data, &vec![0u8; len as usize]);
+    }
+    // what the stream gets now (the silence above, else the movie's sound)
+    let mut pcm = vec![0u8; len as usize];
+    e.mem().read_bytes(data, &mut pcm);
+    let rms = pcm_rms(&pcm);
+    READ_LEVEL.store(rms.to_bits(), Ordering::Release);
+    if skipped
+        && let Ok(mut t) = skip().lock()
+        && t.seq != 0
+    {
+        t.reads += 1;
+        t.read_peak = t.read_peak.max(rms);
     }
     ret
 }
 
+/// The RMS (0..1) of the last chunk the movie's read callback delivered.
+#[must_use]
+pub fn movie_read_level() -> f32 {
+    f32::from_bits(READ_LEVEL.load(Ordering::Acquire))
+}
+
+/// Counts an update (`Sg_MainLoop`), for the skip trace.
+fn count_loop() {
+    LOOPS.fetch_add(1, Ordering::AcqRel);
+}
+
 /// Where the manager's movie is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MovieState {
     pub playing: bool,
     /// The frame shown (29.97 a second; 0xfffe ended or skipped).
     pub frame: u32,
     pub paused: bool,
+    /// Ended or skipped since this movie's open.
     pub ended: bool,
     /// The player that plays it.
     pub player: u32,
+    /// The movie's number in the game's list (`+0x6dc`; 0 the opening).
     pub id: u32,
+    /// Its open (`MovieEvent::seq`).
+    pub seq: u32,
+    /// Its skip, if one was asked for.
+    pub skip: SkipTrace,
 }
 
-/// The manager's movie now (read from the game's memory).
-#[must_use]
-pub fn movie_state(shared: &ffx_host::exec::Shared) -> MovieState {
+fn manager_now(shared: &ffx_host::exec::Shared) -> (u32, Manager) {
     let arena = shared.arena();
+    let mem = ffx_host::arena::ArenaMem {
+        arena: std::sync::Arc::clone(arena),
+    };
     let read_u32 = |at: u32| -> u32 {
         if at == 0 || !arena.is_mapped(at, 4) {
             return 0;
         }
-        ffx_host::arena::ArenaMem {
-            arena: std::sync::Arc::clone(arena),
-        }
-        .read(at)
+        mem.read(at)
     };
     let read_u8 = |at: u32| -> u8 {
         if at == 0 || !arena.is_mapped(at, 1) {
             return 0;
         }
-        ffx_host::arena::ArenaMem {
-            arena: std::sync::Arc::clone(arena),
-        }
-        .read(at)
+        mem.read(at)
     };
     let m = read_u32(FMV_MANAGER);
     if m == 0 {
+        return (0, Manager::default());
+    }
+    (m, read_manager(read_u8, read_u32, m))
+}
+
+/// The manager's movie now (read from the game's memory).
+#[must_use]
+pub fn movie_state(shared: &ffx_host::exec::Shared) -> MovieState {
+    let (manager, m) = manager_now(shared);
+    if manager == 0 {
         return MovieState::default();
     }
+    let arena = shared.arena();
+    let mem = ffx_host::arena::ArenaMem {
+        arena: std::sync::Arc::clone(arena),
+    };
+    let at = |off: u32| manager + off;
+    let id = if arena.is_mapped(at(0x6dc), 4) {
+        mem.read(at(0x6dc))
+    } else {
+        0
+    };
+    let paused = arena.is_mapped(at(0x6fc), 1) && mem.read::<u8>(at(0x6fc)) != 0;
+    let seq = MOVIE_SEQ.load(Ordering::Acquire);
     MovieState {
-        playing: read_u8(m + 0x6d0) != 0,
-        frame: read_u32(m + 0x6d8),
-        id: read_u32(m + 0x6dc),
-        paused: read_u8(m + 0x6fc) != 0,
-        ended: read_u8(m + 0x710) != 0,
+        playing: m.playing,
+        frame: m.frame,
+        paused,
+        ended: m.ended,
         player: MOVIE_PLAYER.load(Ordering::Acquire),
+        id,
+        seq,
+        skip: skip_trace(seq),
     }
 }
 
@@ -902,34 +1258,66 @@ pub fn movie_state(shared: &ffx_host::exec::Shared) -> MovieState {
 mod tests {
     use super::*;
 
-    #[test]
-    fn movie_skip_rejects_stale_players_and_ended_or_unstarted_movies() {
-        let active = MovieState {
-            player: 0x1038,
+    /// A movie up and playing at `frame`, its first frame shown.
+    fn live(frame: u32) -> Manager {
+        Manager {
+            up: true,
             playing: true,
-            frame: 2,
-            ..MovieState::default()
-        };
-        assert!(may_skip(active, 0x1038, 0x1000));
-        assert!(!may_skip(active, 0, 0x1000));
-        assert!(!may_skip(active, 0x2038, 0x1000));
-        assert!(!may_skip(active, 0x1038, 0x2000));
-        assert!(!may_skip(
-            MovieState {
-                ended: true,
-                ..active
-            },
-            0x1038,
-            0x1000
-        ));
-        assert!(!may_skip(
-            MovieState {
-                playing: false,
-                ..active
-            },
-            0x1038,
-            0x1000
-        ));
+            frame,
+            shown: true,
+            ended: false,
+            no_skip: false,
+        }
+    }
+
+    #[test]
+    fn a_skip_waits_for_the_first_frames_and_refuses_what_is_not_this_movie() {
+        let (manager, player, seq) = (0x1000, 0x1038, 7);
+        let gate = |m: Manager| skip_gate(m, manager, (player, seq), player, seq);
+        // frames 0 and 1, or none shown yet: wait (the writes at frame 0 hung the game)
+        assert_eq!(gate(live(0)), Gate::Wait);
+        assert_eq!(gate(live(1)), Gate::Wait);
+        assert_eq!(gate(Manager { shown: false, ..live(5) }), Gate::Wait);
+        assert_eq!(gate(live(2)), Gate::Apply);
+        assert_eq!(gate(live(0xfffd)), Gate::Apply);
+        // ended or skipped (0xfffe and up), over, down, forbidden: refuse
+        assert_eq!(gate(live(0xfffe)), Gate::Refuse);
+        assert_eq!(gate(live(0xffff)), Gate::Refuse);
+        assert_eq!(gate(Manager { ended: true, ..live(5) }), Gate::Refuse);
+        assert_eq!(gate(Manager { playing: false, ..live(5) }), Gate::Refuse);
+        assert_eq!(gate(Manager { up: false, ..live(5) }), Gate::Refuse);
+        assert_eq!(gate(Manager { no_skip: true, ..live(5) }), Gate::Refuse);
+        // another player, another open on the same player, no manager
+        assert_eq!(skip_gate(live(5), manager, (player, seq), 0x2038, seq), Gate::Refuse);
+        assert_eq!(skip_gate(live(5), manager, (player, seq + 1), player, seq), Gate::Refuse);
+        assert_eq!(skip_gate(live(5), 0x2000, (player, seq), player, seq), Gate::Refuse);
+        assert_eq!(skip_gate(live(5), 0, (0, seq), 0, seq), Gate::Refuse);
+        assert_eq!(skip_gate(live(5), manager, (player, seq), 0, seq), Gate::Refuse);
+    }
+
+    #[test]
+    fn a_new_movie_on_the_manager_is_not_ended_by_the_last_one() {
+        let manager = 0x1000;
+        let mut mem = ffx_bridge::VecMem::new(manager, 0x800);
+        mem.write(manager + 0x710, 1u8); // the last movie ended
+        // a movie on another player leaves it alone
+        clear_ended(&mut mem, manager, 0x5038);
+        assert_eq!(mem.read::<u8>(manager + 0x710), 1);
+        // the manager's own playback opens a movie: not ended
+        clear_ended(&mut mem, manager, manager + PLAYBACK);
+        assert_eq!(mem.read::<u8>(manager + 0x710), 0);
+        let m = read_manager(|a| mem.read(a), |a| mem.read(a), manager);
+        assert!(!m.ended);
+        // and no manager: nothing written
+        clear_ended(&mut mem, 0, PLAYBACK);
+    }
+
+    #[test]
+    fn the_movie_read_level_is_the_pcm_rms() {
+        assert!(pcm_rms(&[0; 64]).abs() < f32::EPSILON);
+        assert!(pcm_rms(&[]).abs() < f32::EPSILON);
+        let full: Vec<u8> = [i16::MIN, i16::MIN].iter().flat_map(|s| s.to_le_bytes()).collect();
+        assert!((pcm_rms(&full) - 1.0).abs() < 1e-6);
     }
 
     #[test]

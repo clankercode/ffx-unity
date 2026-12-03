@@ -71,7 +71,7 @@ pub unsafe extern "C" fn ffxu_movie_events(_: *mut Game, buf: *mut c_char, cap: 
     boundary(-1, || unsafe {
         pending_json("movie_events", buf, cap, || {
             Value::Array(media::take_movies().into_iter().map(|m| json!({
-            "opened": m.action == 1, "name": m.name, "path": m.path, "player": m.player, "looping": m.looping,
+            "opened": m.action == 1, "name": m.name, "path": m.path, "player": m.player, "looping": m.looping, "seq": m.seq,
         })).collect()).to_string()
         })
     })
@@ -86,12 +86,20 @@ pub unsafe extern "C" fn ffxu_movie_state(g: *mut Game, buf: *mut c_char, cap: u
                 .unwrap_or_default()
         })
     };
-    boundary(-1, || unsafe {
-        write_json(
-            buf,
-            cap,
-            &json!({"playing": s.playing, "frame": s.frame, "paused": s.paused, "ended": s.ended, "player": s.player, "id": s.id}),
-        )
+    boundary(-1, || unsafe { write_json(buf, cap, &movie_json(&s)) })
+}
+
+fn movie_json(s: &media::MovieState) -> Value {
+    let k = s.skip;
+    json!({
+        "playing": s.playing, "frame": s.frame, "paused": s.paused, "ended": s.ended,
+        "player": s.player, "id": s.id, "seq": s.seq,
+        "skip_pending": k.pending, "skip_applied": k.applied, "skip_rejected": k.rejected,
+        "skip_silenced_after": k.silenced_after, "skip_applied_after": k.applied_after,
+        "skip_ended_after": k.ended_after, "skip_held": k.held, "skip_flushed": k.flushed,
+        "skip_reads": k.reads, "skip_read_peak": k.read_peak,
+        "read_level": media::movie_read_level(),
+        "output_level": crate::game::BRIDGE.get().map_or(0.0, |b| b.audio.output_level()),
     })
 }
 
@@ -131,10 +139,13 @@ pub extern "C" fn ffxu_set_movie_muted(_: *mut Game, on: i32) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ffxu_request_movie_skip(g: *mut Game, player: u32) -> i32 {
+pub unsafe extern "C" fn ffxu_request_movie_skip(g: *mut Game, player: u32, seq: u32) -> i32 {
     boundary(0, || unsafe {
         with_game(g, |g| {
-            i32::from(g.shared().is_some_and(|s| media::request_skip(&s, player)))
+            i32::from(
+                g.shared()
+                    .is_some_and(|s| media::request_skip(&s, player, seq)),
+            )
         })
     })
 }
@@ -142,11 +153,14 @@ pub unsafe extern "C" fn ffxu_request_movie_skip(g: *mut Game, player: u32) -> i
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_import_movie(name: *const c_char, buf: *mut c_char, cap: u32) -> i32 {
     boundary(-1, || unsafe {
-        let name = super::string(name).unwrap_or_default();
-        let path = crate::classic::classic()
-            .import_movie(name)
-            .unwrap_or_default();
-        super::write_text(buf, cap, &path.to_string_lossy())
+        let name = match super::string(name) {
+            Ok(name) => name,
+            Err(e) => return super::write_error(buf, cap, e),
+        };
+        match crate::classic::classic().import_movie(name) {
+            Ok(path) => super::write_text(buf, cap, &path.to_string_lossy()),
+            Err(e) => super::write_error(buf, cap, &e),
+        }
     })
 }
 
@@ -154,6 +168,22 @@ pub unsafe extern "C" fn ffxu_import_movie(name: *const c_char, buf: *mut c_char
 mod tests {
     use super::*;
     use std::ptr::null_mut;
+
+    #[test]
+    fn a_movie_import_says_why_it_failed() {
+        let mut buf = [0 as c_char; 256];
+        let n = unsafe { ffxu_import_movie(c"lci_us".as_ptr(), buf.as_mut_ptr(), 256) };
+        assert_eq!(n, -1);
+        let why = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
+        assert_eq!(why.to_str().unwrap(), "the classic library is not open");
+        let n = unsafe { ffxu_import_movie(std::ptr::null(), buf.as_mut_ptr(), 256) };
+        assert_eq!(n, -1);
+    }
+
+    #[test]
+    fn a_skip_needs_a_game() {
+        assert_eq!(unsafe { ffxu_request_movie_skip(null_mut(), 0x1038, 1) }, 0);
+    }
 
     #[test]
     fn audio_levels_are_set_and_read_back_through_the_holds() {

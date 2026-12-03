@@ -362,12 +362,11 @@ namespace FFXU.Runtime.UI
 
         internal string Message(Snapshot snapshot, Message message)
         {
-            var result = Game.MessageText(snapshot.Update, message.Window, Language);
-            return result.Length > 0 ? result : Decoded(message.Text);
+            return Game.MessageText(snapshot.Update, message.Window, Language) ?? Decoded(message.Text);
         }
 
         internal string BattleHelp(Snapshot snapshot) =>
-            MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue, Language));
+            MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue, Language) ?? "");
 
         // All current non-Tk kit calls belong to the old Flash Esc pages. Keep
         // their encoding explicit and do not interpret literal UTF-8 as TO markup.

@@ -92,6 +92,17 @@ headers are the reference for each function and its JSON fields.
   the destination, entrance and current event/battle state before scheduling
   the normal transition.
 
+- `ffxu_battle_view` returns the battle UI's data beside the snapshot, as held
+  "FXBV" bytes ([`include/ffx_unity_battle.h`](include/ffx_unity_battle.h)): the
+  turn order as the game's own CTB window lists it (`MsGetCTBlist`), the same
+  list with the command being chosen applied, who acts on whom, each battler's
+  name bytes, icon number, haste and slow, the overkills so far, and each
+  character's AP toward the next sphere level. It is read on the game thread at
+  each update boundary. The list function writes into the game's memory, so it
+  runs on a copy-on-write overlay: the game itself is not touched.
+  `ffxu_battler_name` copies one battler's name, still in the game's encoding;
+  decode it with `ffxu_decode_text`.
+
 Except for audio pull, call from Unity's main thread. Keep every held result
 read-only and copy it **before the next ABI call**. Strings are UTF-8; output
 lengths exclude the terminator. Use a null buffer to query the required size,
