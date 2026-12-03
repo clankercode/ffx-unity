@@ -66,6 +66,7 @@ namespace FFXU.Runtime.Looks
             l.Blur.Saturation = In(l.Blur.Saturation, 0f, 4f, d.Blur.Saturation);
             l.Blur.Refraction = In(l.Blur.Refraction, -64f, 64f, d.Blur.Refraction);
             l.Blur.Chromatic = In(l.Blur.Chromatic, -16f, 16f, d.Blur.Chromatic);
+            l.Blur.PyramidRadius = In(l.Blur.PyramidRadius, 0f, MaskedBlur.MaxRadius, d.Blur.PyramidRadius);
             l.Blur.Tint = In(l.Blur.Tint, 4f, d.Blur.Tint);
             l.Blur.Light = In(l.Blur.Light, 1f, d.Blur.Light);
             l.MaskHeight = Mathf.Clamp(l.MaskHeight, 16, 2160);
