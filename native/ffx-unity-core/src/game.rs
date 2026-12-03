@@ -570,6 +570,7 @@ fn run_game(
     crate::esc::register(&mut table);
     crate::flash::register(&mut table);
     crate::media::register(&mut table);
+    crate::fxevents::register(&mut table);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -579,6 +580,7 @@ fn run_game(
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
+        crate::fxevents::observe(s);
     }
     if std::env::var_os("FFX_NO_CLOTH").is_none() {
         s.cloth.set_enabled(true);
