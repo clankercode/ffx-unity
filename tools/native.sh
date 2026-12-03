@@ -3,7 +3,9 @@
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 export FFX_RUST_DIR="$repo/upstream/ffx-rust"
-export CARGO_TARGET_DIR="$repo/.build/cargo-target"
+# one Cargo target for every worktree (tools/wt.sh): 14 GB not rebuilt per lane; Cargo locks it
+shared=$(cd -- "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$shared/.build/cargo-target}"
 export FFX_NO_STEAM=1
 cd "$repo/native"
 cap=("$repo/tools/capped.sh" nice -n 10)

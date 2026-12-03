@@ -107,7 +107,11 @@ def main():
     player = (Path(os.environ.get("FFXU_PLAYER_DIR", ".build/player")) / "linux64/FFXUnity.x86_64").resolve()
     if not os.access(player, os.X_OK):
         parser.error("build the Linux player with tools/unity.sh build linux64 first")
-    refs = Path(".scratch/refs/gd-ffx").resolve()
+    # the reference pictures live in the main tree, shared by every worktree (tools/wt.sh)
+    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            capture_output=True, text=True, check=False).stdout.strip()
+    shared = Path(common).parent if common else Path(".")
+    refs = Path(os.environ.get("FFXU_REFS", shared / ".scratch/refs/gd-ffx")).resolve()
     if not (refs / "manifest.json").is_file():
         parser.error("missing reference manifest; see docs/reference-oracle.md")
     manifest = json.loads((refs / "manifest.json").read_text())["images"]
