@@ -6,7 +6,6 @@ using System;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using FFXU.Api;
 using UnityEngine;
 using static FFXU.Interop.NativeMethods;
@@ -24,9 +23,12 @@ namespace FFXU.Interop
         public string WeaponName(long record, string language) => ReadText((b, n) => ffxu_weapon_name(_game, record, language, b, n));
         public string LocText(int index, string language) => ReadText((b, n) => ffxu_loc_text(_game, index, language, b, n));
         public string LocTextUtf8(int index, string language) => ReadText((b, n) => ffxu_loc_text_utf8(_game, index, language, b, n));
-        private static string Clean(string text) => Regex.Replace(text, @"\{[^}]*\}", "").Trim('\n', ' ');
-        public string FlashText(int index, string language) => Clean(LocTextUtf8(index, language).Replace("@el@", " ").Replace('\n', ' '));
-        public string FlashLines(int index, string language) => string.Join("\n", LocTextUtf8(index, language).Replace("\n", "@el@").Split("@el@").Select(Clean));
+        public string LocalizedText(uint index, string language, bool flash) =>
+            ReadText((b, n) => ffxu_localized_text(_game, index, language, flash ? 1u : 0u, b, n));
+        public string MessageText(uint update, uint window, string language) =>
+            ReadText((b, n) => Math.Max(0, ffxu_message_text(_game, update, window, language, b, n)));
+        public string FlashText(int index, string language) => FlashLines(index, language).Replace('\n', ' ');
+        public string FlashLines(int index, string language) => string.Join("\n", LocalizedText((uint)index, language, true).Replace("\n", "@el@").Split("@el@").Select(s => s.Trim()));
         public string GridNodeName(int kind, string language) => ReadText((b, n) => ffxu_grid_node_name(_game, kind, language, b, n));
         public string PlaceName(int index, string language) => ReadText((b, n) => ffxu_place_name(_game, index, language, b, n));
         public byte[] ClassicTexture(string path, int face) => Bytes(ffxu_classic_texture(_game, path, face, out var b), b);

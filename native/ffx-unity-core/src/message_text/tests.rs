@@ -1,0 +1,101 @@
+use std::collections::BTreeMap;
+
+#[test]
+fn live_window_expands_nested_dictionary_and_uses_the_renamed_save_member() {
+    let mut bytes = BTreeMap::new();
+    let mut put = |addr, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            bytes.insert(addr + i as u32, *b);
+        }
+    };
+    let win = 0x0132_6d70;
+    put(win + 0x14, &[2, 0]);
+    put(win + 8, &0x7000u32.to_le_bytes());
+    put(0x7000, &[0x19, 0x31, 0x3a, 0x12, 0x30, 0]);
+    put(0x0186_76f0, &0x7100u32.to_le_bytes());
+    put(0x7120, &1i16.to_le_bytes());
+    put(0x0186_9eb0, &0x7200u32.to_le_bytes());
+    put(0x7218, &0x7300u32.to_le_bytes());
+    put(0x7306, &32u16.to_le_bytes());
+    put(0x7320, &[0x13, 0x30, 0]);
+    put(0x0113_2ddc, b"abcdef\0");
+    put(0x0186_9ab0, &0x7400u32.to_le_bytes());
+    put(0x7400, &[0x2c, 0x2c, 0, 0, 42, 0, 0, 0]);
+    let reader = |addr, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(addr + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut snap = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
+    super::capture(&reader, &mut snap);
+    assert_eq!(snap.messages[0].text, b"abcdef\x3a42");
+}
+
+#[test]
+fn besaid_dialogue_and_kernel_names_expand_from_the_installed_archive() {
+    use ffx_text::{Language::English, messages::MessageTable};
+    use std::path::Path;
+    let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+        return;
+    };
+    let archive = ffx_import::Importer::open(Path::new(&game)).unwrap();
+    let messages = MessageTable::parse(
+        &archive
+            .read(&English.event_messages_path("bsil0000"))
+            .unwrap(),
+    )
+    .unwrap();
+    let line = messages.messages[22].text.as_deref().unwrap();
+    assert!(line.windows(2).any(|w| w == [0x19, 0x72]));
+    let dic = archive
+        .read("ffx_ps2/ffx/master/new_uspc/menu/macrodic.dcp")
+        .unwrap();
+    let item = archive
+        .read(&format!("{}item.bin", English.kernel_dir()))
+        .unwrap();
+    let important = archive
+        .read(&format!("{}important.bin", English.kernel_dir()))
+        .unwrap();
+    let charset = archive.charset("us").unwrap();
+    let mut bytes = BTreeMap::new();
+    let mut put = |addr, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            bytes.insert(addr + i as u32, *b);
+        }
+    };
+    let win = 0x0132_6d70;
+    put(win + 0x14, &[2, 0]);
+    put(win + 8, &0x7000u32.to_le_bytes());
+    put(0x7000, &[line, &[3, 0x16, 0x30, 3, 0x23, 0x30, 0]].concat());
+    put(0x0113_2ddc + 4 * 0x14, &charset.encode("TestName").unwrap());
+    put(0x0186_76f0, &0x7100u32.to_le_bytes());
+    let base = 0x2000_0000u32;
+    put(0x0186_9eb0, &base.to_le_bytes());
+    put(base, &dic);
+    for i in (0..64).step_by(4) {
+        let rel = u32::from_le_bytes(dic[i..i + 4].try_into().unwrap());
+        if rel != 0 {
+            put(base + i as u32, &(base + rel).to_le_bytes());
+        }
+    }
+    put(0x0112_a940, &0x2100_0000u32.to_le_bytes());
+    put(0x2100_0000, &item);
+    put(0x0113_34c0, &0x2200_0000u32.to_le_bytes());
+    put(0x2200_0000, &important);
+    let reader = |addr, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(addr + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut s = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
+    super::capture(&reader, &mut s);
+    let text = charset.decode(&s.messages[0].text);
+    assert!(text.contains("TestName, coach"), "{text}");
+    assert!(text.contains("Besaid Aurochs"), "{text}");
+    assert!(text.contains("\nPotion\n"), "{text}");
+    let key = ffx_kernel::Table::parse(&important).unwrap();
+    let key = charset.decode(key.string(0, 0).unwrap());
+    assert!(!key.is_empty() && text.ends_with(&key), "{text}");
+}
