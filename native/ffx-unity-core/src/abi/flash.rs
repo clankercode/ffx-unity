@@ -4,8 +4,13 @@ use super::{Buf, set_native_opening, string, with_game, write_error, write_json}
 use crate::{classic::classic, esc, flash, game::Game};
 use ffx_import::flash::Matrix;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::ffi::c_char;
 use std::sync::Arc;
+
+thread_local! {
+    static SERIALIZED_CALLS: Cell<usize> = const { Cell::new(0) };
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_esc_button(g: *mut Game, page: i64, index: i64) -> i32 {
@@ -92,17 +97,25 @@ pub unsafe extern "C" fn ffxu_flash_movies(_: *mut Game, buf: *mut c_char, cap: 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_flash_calls_pending(_: *mut Game) -> i64 {
-    boundary(0, || i64::try_from(flash::pending()).unwrap_or(i64::MAX))
+    boundary(0, || {
+        let total = flash::pending().saturating_add(SERIALIZED_CALLS.get());
+        i64::try_from(total).unwrap_or(i64::MAX)
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_flash_calls(_: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
     boundary(-1, || unsafe {
-        pending_json("flash_calls", buf, cap, || {
+        let n = pending_json("flash_calls", buf, cap, || {
             let (calls, dropped) = flash::take_calls();
+            SERIALIZED_CALLS.set(calls.len());
             let calls: Vec<_> = calls.into_iter().map(|c| json!({"movie": c.movie, "seq": c.seq, "function": c.function, "args": c.args})).collect();
             json!({"calls": calls, "dropped": dropped}).to_string()
-        })
+        });
+        if n >= 0 && !buf.is_null() && cap > n.unsigned_abs() {
+            SERIALIZED_CALLS.set(0);
+        }
+        n
     })
 }
 

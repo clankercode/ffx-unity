@@ -911,7 +911,12 @@ impl Importer {
             return Err(Error::None(format!("{level} has 2D layers only")));
         }
         let name = file_stem(&path);
-        self.import(&path, &cache.join("map").join(format!("{name}.glb")))
+        match self.import(&path, &cache.join("map").join(format!("{name}.glb"))) {
+            Err(Error::Model(e)) if e.contains("no PMeshSegment") => Err(Error::None(format!(
+                "{level}'s 3D model has no drawable meshes"
+            ))),
+            r => r,
+        }
     }
 
     /// Map number `map`'s event name (`bsil0200` for map `0x14`): entry
@@ -2071,6 +2076,10 @@ mod tests {
         assert_eq!(loc(0x1d0), "Arranged");
         assert_eq!(loc(0x1ce), "Original");
         let map = imp.import_map("/map/znkd/znkd06/", &cache).unwrap();
+        assert!(matches!(
+            imp.import_map("/btlmap/bika/bika04_a/", &cache),
+            Err(Error::None(_))
+        ));
         // a map of 2D layers only, a 2D model without meshes
         assert!(matches!(
             imp.import_map("/map/kami/kami01/", &cache),

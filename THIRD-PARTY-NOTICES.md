@@ -8,7 +8,8 @@ also available under either the [MIT](upstream/ffx-rust/LICENSE-MIT) or
 [Apache-2.0](upstream/ffx-rust/LICENSE-APACHE) license.
 
 The classic importer (`native/ffx-import`), game-state C# generator
-(`native/ffx-state-cs`), and `StateReader.cs` are derived from gd-ffx,
+(`native/ffx-state-cs`), `StateReader.cs`, and the native classic, encounter,
+effect-owner, Esc, Flash and media modules are derived from gd-ffx,
 commit `dc64581`. Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.).
 They are dual-licensed MIT OR Apache-2.0; full texts are in both crates.
 

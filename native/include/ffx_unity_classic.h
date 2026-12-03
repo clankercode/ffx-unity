@@ -29,7 +29,11 @@ int32_t ffxu_texture_request(ffxu_game *g, int64_t id, const char *kind, const c
 int32_t ffxu_textures_finished(ffxu_game *g, char *buf, uint32_t cap);
 int32_t ffxu_texture_finished_pixels(ffxu_game *g, uint32_t slot, ffxu_buf *out);
 int32_t ffxu_texture_now(ffxu_game *g, const char *kind, const char *name, int64_t face, ffxu_buf *pixels, char *buf, uint32_t cap);
-/* JSON catalogue (see gd-ffx docs/importer.md, The map catalogue). */
+/* {languages,events,areas:[{code,codes,title}],levels,skipped:[{map,name,reason}]}.
+ * events is the total count. Each level has kind,key,id,level,code,area,
+ * model_3d,model_2d,model_id,place,events. Each event has
+ * name,id,map,map_index,entrances,place_index,place,script. title and place
+ * are maps of language code to text; optional values may be null. */
 int32_t ffxu_classic_map_catalogue(ffxu_game *g, const char *const *languages, uint32_t count, char *buf, uint32_t cap);
 /* [{name,kind,motions,names:{language:name},points:[{id,kind,element,offset}]}]. */
 int32_t ffxu_classic_characters(ffxu_game *g, const char *const *languages, uint32_t count, char *buf, uint32_t cap);
@@ -46,7 +50,11 @@ int32_t ffxu_classic_list(ffxu_game *g, const char *needle, char *buf, uint32_t 
 int32_t ffxu_classic_sound_pcm(ffxu_game *g, const char *bank, int64_t sample, ffxu_buf *pcm, char *buf, uint32_t cap);
 /* {model,textures:[{id,samplers,parts}]}; parts relative to model. */
 int32_t ffxu_classic_texture_uses(ffxu_game *g, const char *level, char *buf, uint32_t cap);
-/* JSON per-event scripts/MAP1; see gd-ffx docs/remaster-editor.md. */
+/* {level,key,events:[{name,map,mapIndex,mapFile,script}],mapFiles}.
+ * script: {cameraWorker,entrances,workers}; mapFiles maps archive paths to
+ * {sections,walkMeshes,cameras}. A walk mesh has page,version,scale,
+ * vertices (flat xyz in field space), triangles (seven words per triangle:
+ * three vertex indices, three neighbour indices, flags). */
 int32_t ffxu_classic_map_game_data(ffxu_game *g, const char *level, char *buf, uint32_t cap);
 int32_t ffxu_classic_texture_is_cube(ffxu_game *g, const char *path);
 /* [name,...], selected switches. */
