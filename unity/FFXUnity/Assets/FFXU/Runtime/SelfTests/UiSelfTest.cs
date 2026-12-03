@@ -23,6 +23,8 @@ namespace FFXU.Runtime.UI
         private int _settingsPage;
         private bool _cursorSetting;
         private UnityEngine.InputSystem.Keyboard _uxKeyboard;
+        private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
+        private int _parameterStep;
 
         private void Awake()
         {
@@ -149,25 +151,29 @@ namespace FFXU.Runtime.UI
                     Shot("choice-1"); Pointer(choice, 0, false, UnityEngine.UIElements.PointerType.mouse); Next(now); break;
                 case 3 when choice?.Cursor == 0 && now - _entered > 0.22:
                     Pointer(choice, 1, true, UnityEngine.UIElements.PointerType.touch); Next(now); break;
-                case 4 when choice == null && s.World.PlayerControl && now - _entered > 0.5:
+                // ---- The PC menu (lane B7's steps 4-16) ----
+                case 4 when choice == null && s.World.PlayerControl && ui.Pause.Warm && now - _entered > 0.5:
                     if (!_picked) { Finish(false, "the touch click did not pick option 1"); break; }
                     Debug.Log("ffx selftest: ok   the confirm picks option 1 (picked seen: True); the choice closed");
                     _uxKeyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
                     _uxKeyboard.MakeCurrent();
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
+                    _keysNone = new UnityEngine.InputSystem.LowLevel.KeyboardState();
+                    _keysEscape = new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape);
+                    _keysB = new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.B);
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysEscape);
                     _eventFrame = (uint)Time.frameCount;
                     Next(now); break;
                 case 5:
                     if (ui.Pause.Screen != "Home" || s.Menus.EscMenu || Time.frameCount - _eventFrame > 1)
                     { Finish(false, "Escape did not open the Unity menu on the next frame without the game's menu"); break; }
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     Debug.Log($"ffx selftest: PC menu display requested after {Time.frameCount - _eventFrame} frame(s)");
                     Shot("esc-menu"); Next(now); break;
                 case 6 when now - _entered > 0.5:
                     if (s.Menus.EscMenu) { Finish(false, "the game's menu opened under Unity's menu"); break; }
                     _eventFrame = s.Update;
                     Debug.Log($"ffx selftest: PC menu held at update {_eventFrame}");
-                    ui.Pause.SelectRow(1); Next(now); break;
+                    ui.Pause.SelectHome(PauseView.HomeRow.Settings); Next(now); break;
                 case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.12:
                     if (s.Update != _eventFrame) { Finish(false, $"game advanced from {_eventFrame} to {s.Update} while held"); break; }
                     Shot("settings-" + OptionsPanel.Categories[_settingsPage].ToLowerInvariant());
@@ -177,41 +183,63 @@ namespace FFXU.Runtime.UI
                     }
                     ui.Pause.BackForTest(); Next(now); break;
                 case 8 when ui.Pause.Screen == "Home":
+                    // Change a setting, close the menu, reopen it with Escape, and see the change kept.
                     _cursorSetting = UserSettings.Current.AutoHideCursor;
-                    ui.Pause.SelectRow(1); ui.Pause.SetCategoryForTest(5); ui.Pause.ToggleCursorForTest();
-                    ui.Pause.BackForTest();
-                    ui.Pause.SelectRow(1); ui.Pause.SetCategoryForTest(5);
+                    ui.Pause.SelectHome(PauseView.HomeRow.Settings); ui.Pause.SetCategoryForTest(OptionsPanel.InterfacePage);
+                    ui.Pause.ToggleCursorForTest();
+                    ui.Pause.BackForTest(); ui.Pause.BackForTest(); ui.Pause.Resume();
+                    if (ui.Pause.Blocking) { Finish(false, "the PC menu did not close"); break; }
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysEscape);
+                    Next(now); break;
+                case 9 when ui.Pause.Screen == "Home":
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     if (UserSettings.Current.AutoHideCursor == _cursorSetting ||
                         UserSettings.Load(Paths.Data, UnityEngine.Debug.isDebugBuild).AutoHideCursor == _cursorSetting)
-                    { Finish(false, "PC menu setting was not persisted"); break; }
-                    ui.Pause.BackForTest(); Next(now); break;
-                case 9 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
-                    _gil = s.Save.Gil; ui.Pause.SelectRow(3); Next(now); break;
-                case 10 when ui.Pause.Screen == "Parameters" && now - _entered > 0.3:
-                    Shot("parameters"); ui.Pause.SelectRow(2); Next(now); break;
-                case 11 when ui.Pause.Screen == "Confirm" && now - _entered > 0.45:
-                    Shot("parameters-confirm"); ui.Pause.SelectRow(1); Next(now); break;
-                case 12 when ui.Pause.Screen == "Parameters" && now - _entered > 0.35:
-                    if (s.Save.Gil != _gil) { Finish(false, "No changed gil"); break; }
-                    ui.Pause.SelectRow(2); Next(now); break;
-                case 13 when ui.Pause.Screen == "Confirm" && now - _entered > 0.3:
-                    ui.Pause.SelectRow(0); Next(now); break;
+                    { Finish(false, "PC menu setting was not persisted across closing and reopening"); break; }
+                    Debug.Log("ffx selftest: ok   a setting changed, the menu closed and reopened, the setting kept");
+                    // Put it back (an isolated data folder holds it anyway).
+                    ui.Pause.SelectHome(PauseView.HomeRow.Settings); ui.Pause.SetCategoryForTest(OptionsPanel.InterfacePage);
+                    ui.Pause.ToggleCursorForTest(); ui.Pause.BackForTest(); ui.Pause.BackForTest();
+                    _eventFrame = s.Update;
+                    ui.Pause.SelectHome(PauseView.HomeRow.Features); Next(now); break;
+                case 10 when ui.Pause.Screen == "Features" && now - _entered > 0.2:
+                    Shot("features"); ui.Pause.BackForTest(); ui.Pause.SelectHome(PauseView.HomeRow.Quit); Next(now); break;
+                case 11 when ui.Pause.Screen == "Quit" && now - _entered > 0.2:
+                    Shot("quit"); ui.Pause.SelectRow(0); Next(now); break; // "Keep playing"
+                case 12 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
+                    _gil = s.Save.Gil; ui.Pause.SelectHome(PauseView.HomeRow.Parameters); _entered = now; _phase = 13; break;
+                case 12 when now - _entered > 3:
+                    Finish(false, "Quit's Keep playing did not return Home"); break;
+                case 13 when ui.Pause.Screen == "Parameters" && now - _entered > 0.3:
+                    if (_parameterStep == 0) { Shot("parameters"); ui.Pause.SelectRow(2); _parameterStep = 1; _entered = now; break; }
+                    if (_parameterStep == 2)
+                    {
+                        if (s.Save.Gil != _gil) { Finish(false, "No changed gil"); break; }
+                        ui.Pause.SelectRow(2); _parameterStep = 3; _entered = now; break;
+                    }
+                    break;
+                case 13 when ui.Pause.Screen == "Confirm" && now - _entered > 0.35:
+                    if (_parameterStep == 1) { Shot("parameters-confirm"); ui.Pause.SelectRow(1); _parameterStep = 2; _entered = now; break; }
+                    if (_parameterStep == 3) { ui.Pause.SelectRow(0); Next(now); }
+                    break;
+                case 13 when now - _entered > 5:
+                    Finish(false, $"Change parameters stalled at step {_parameterStep} on {ui.Pause.Screen}"); break;
                 case 14 when ui.Pause.Screen == "Parameters" && ui.Pause.AppliedGil == 999999999:
                     if (_gil == ui.Pause.AppliedGil || unchecked(s.Update - _eventFrame) > 1)
                     { Finish(false, "gil did not change in one boundary job"); break; }
                     Debug.Log($"ffx selftest: gil changed from {_gil} to {ui.Pause.AppliedGil} in the boundary job");
                     ui.Pause.BackForTest(); Next(now); break;
+                case 14 when now - _entered > 5:
+                    Finish(false, $"the gil request did not resolve within 5 s (applied {ui.Pause.AppliedGil})"); break;
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard,
-                        new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.B));
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysB);
                     Next(now); break;
                 case 16 when ui.Pause.Blocking && now - _entered > 0.05:
-                    ui.Pause.SelectRow(0); break;
+                    ui.Pause.SelectHome(PauseView.HomeRow.Resume); break;
                 case 16 when !s.Menus.EscMenu && !ui.Pause.Blocking && now - _entered > 0.5:
                     if (s.Update == _eventFrame || s.World.Paused || s.Save.Gil != 999999999)
                     { Finish(false, "resume did not advance cleanly, B leaked, or gil did not persist"); break; }
-                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard,
-                        new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     UnityEngine.InputSystem.InputSystem.RemoveDevice(_uxKeyboard); _uxKeyboard = null;
                     _encounters = s.Boosters.Encounters; Tap(host, 0x3d); Next(now); break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
