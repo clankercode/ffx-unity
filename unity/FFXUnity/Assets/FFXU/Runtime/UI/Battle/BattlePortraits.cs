@@ -124,7 +124,7 @@ namespace FFXU.Runtime.UI.Battle
             _request = s; _requestView = v; _requestAt = now;
         }
 
-        private void BeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
+        private void BeforeRendering(ScriptableRenderContext context, List<UnityEngine.Camera> cameras)
         {
             if (_request is not { } s || _requestView is not { } v) return;
             // another view's own render (a map, a preview) may come first: wait for the frame's
