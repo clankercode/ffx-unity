@@ -75,6 +75,15 @@ public sealed class ScriptFile {
     /// <summary>Opens a monster or event file.</summary>
     /// <exception cref="ScriptFormatException">Neither kind of file, or a malformed script.</exception>
     public static ScriptFile Parse(byte[] bytes) {
+        try {
+            return ParseUnchecked(bytes);
+        }
+        catch (OverflowException e) {
+            throw new ScriptFormatException($"malformed section table ({e.Message})");
+        }
+    }
+
+    private static ScriptFile ParseUnchecked(byte[] bytes) {
         ScriptFileKind kind;
         int[] words;
         if (bytes.AsSpan().StartsWith(EventMagic)) {
