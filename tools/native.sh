@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Build and test the native Unity plugin under the shared resource cap.
+set -euo pipefail
+repo="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+export FFX_RUST_DIR="$repo/upstream/ffx-rust"
+export CARGO_TARGET_DIR="$repo/.build/cargo-target"
+export FFX_NO_STEAM=1
+cd "$repo/native"
+cap=("$repo/tools/capped.sh" nice -n 10)
+command="${1:-}"
+platform="${2:-linux}"
+target=x86_64-pc-windows-msvc
+case "$platform" in
+    linux) plugin=libffx_unity_core.so; artifact="$CARGO_TARGET_DIR/release/$plugin" ;;
+    windows) plugin=ffx_unity_core.dll; artifact="$CARGO_TARGET_DIR/$target/release/$plugin" ;;
+    *) printf 'Unknown platform: %s\n' "$platform" >&2; exit 2 ;;
+esac
+case "$command" in
+    build)
+        if [[ "$platform" == linux ]]; then
+            "${cap[@]}" cargo build -j 6 --release -p ffx-unity-core
+        else
+            export PATH="$FFX_RUST_DIR/tools/shims:$PATH"
+            eval "$("$FFX_RUST_DIR/tools/xwin-env.sh" "$target")"
+            "${cap[@]}" cargo xwin build -j 6 --release -p ffx-unity-core --target "$target"
+        fi
+        printf 'Built %s\n' "$artifact"
+        ;;
+    test) "${cap[@]}" cargo test -j 6 -p ffx-unity-core ;;
+    clippy) "${cap[@]}" cargo clippy -j 6 -p ffx-unity-core --all-targets -- -D warnings ;;
+    install-unity)
+        dest="$repo/unity/FFXUnity/Assets/FFXU/Plugins/$platform"
+        install -Dm755 -- "$artifact" "$dest/$plugin"
+        ;;
+    *) printf 'Usage: tools/native.sh {build [linux|windows]|test|clippy|install-unity [linux|windows]}\n' >&2; exit 2 ;;
+esac
