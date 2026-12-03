@@ -34,6 +34,7 @@ namespace FFXU.Runtime
         private BootSelfTest? _selfTest;
         private bool _focused, _assumeFocus, _requestOpen;
         private int _devsave;
+        internal bool Focused => _focused;
         private Vector2Int _sizeSent, _screenSent, _originSent;
 
         private void Awake() => BindSceneHost();
@@ -105,10 +106,13 @@ namespace FFXU.Runtime
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
-                    if (GameSettings.Arg("language") is { Length: > 0 } language
+                    var preferences = UserSettings.Effective();
+                    UI.OptionsPanel.ApplyBeforeGame(preferences);
+                    if (preferences.TextLanguage is { Length: > 0 } language
                         && GameSettings.SetGameLanguage(Paths.Documents, language) is { } languageError)
                         Debug.LogError($"ffx: --language={language}: {languageError}");
                     Game = new FfxGame();
+                    Game.SetSpeed(preferences.Speed);
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
                     // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first
                     // frame. The core reads it in Start.
@@ -124,7 +128,6 @@ namespace FFXU.Runtime
                 var game = Game!;
                 Started = true;
                 _devsave = reattached ? 0 : devsave > 0 ? devsave : GameSettings.Int("devsave", 0);
-                if (!reattached && UserSettings.Current.Speed != 1) game.SetSpeed(UserSettings.Current.Speed);
                 game.SetFocus(_focused);
                 SendWindow(game);
                 if (!GameSettings.Flag("mute"))
@@ -163,6 +166,7 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx: request: {result}");
                         _requestOpen = false;
                     }
+                UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                 _input.Poll(game, _focused, _captors.Count != 0, View.Current?.Update ?? -1L);
                 _selfTest?.Tick(this);
             }
@@ -207,6 +211,11 @@ namespace FFXU.Runtime
             }
             else _captors.Remove(who);
         }
+        internal void CapturePcMenu(bool on)
+        {
+            if (Started && Game != null) _input.SetPcCapture(Game, on);
+        }
+
         public void Tap(int scan, double hold = 0.1) => _input.Tap(scan, Time.realtimeSinceStartupAsDouble + hold);
         /// <summary>
         /// One press of a DirectInput scan code held for <paramref name="updates"/> of the game's updates and released

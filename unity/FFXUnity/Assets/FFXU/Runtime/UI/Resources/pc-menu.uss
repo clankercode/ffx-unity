@@ -1,0 +1,17 @@
+.pc-shell {
+    left: 8%; right: 8%; top: 12%; bottom: 12%; max-width: none;
+    padding: 0; background-color: #102c38; border-color: #4c777a;
+    border-top-width: 3px; border-top-color: #87cec0;
+}
+.pc-body { flex-grow: 1; flex-direction: row; min-height: 0; }
+.pc-rail { width: 29%; min-width: 175px; background-color: #143944; padding: 24px 16px; border-right-width: 1px; border-right-color: #4c777a; }
+.pc-wordmark { color: #ace0d4; font-size: 29px; -unity-font-style: bold; margin-bottom: 27px; white-space: normal; }
+.pc-content { flex-grow: 1; flex-basis: 0; padding: 22px 28px; min-height: 0; }
+.pc-heading { font-size: 32px; color: #f1e9cd; margin-bottom: 16px; white-space: normal; -unity-font-style: bold; }
+.pc-help { padding: 11px 24px; margin: 0; border-top-width: 1px; border-top-color: #4c777a; font-size: 16px; color: #ace0d4; background-color: #143944; }
+.pc-settings-scroll { flex-grow: 1; min-height: 0; }
+.pc-setting { margin: 3px 12px 3px 0; min-height: 42px; flex-shrink: 0; color: #f4f5ec; }
+Button.pc-setting { background-color: #1c414b; border-color: #4c777a; padding-left: 13px; -unity-text-align: middle-left; }
+Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
+.pc-setting .unity-base-field__label { color: #f4f5ec; min-width: 145px; }
+.pc-setting .unity-base-text-field__input { color: #f4f5ec; }

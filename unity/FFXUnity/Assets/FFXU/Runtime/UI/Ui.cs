@@ -28,7 +28,7 @@ namespace FFXU.Runtime.UI
         private OpeningView _opening;
         private BoosterView _boosters;
         private long _decoded = -1;
-        private bool _reportedFailure, _startup;
+        private bool _reportedFailure;
         private readonly List<MenuList> _menus = new();
         private readonly UiText _text = new();
 
@@ -106,10 +106,12 @@ namespace FFXU.Runtime.UI
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
             try
             {
-                if (!_startup) { _startup = true; OptionsPanel.ApplyStartup(game); }
                 double now = Time.realtimeSinceStartupAsDouble;
-                Flash.Poll(game, now);
-                _opening.Tick(game, Flash, now);
+                if (!Pause.Blocking)
+                {
+                    Flash.Poll(game, now);
+                    _opening.Tick(game, Flash, now);
+                }
                 if (host.View.Current is not { } s) return;
                 _text.Bind(game, s.World.Language);
                 if (_decoded != host.View.Decoded)
@@ -120,12 +122,14 @@ namespace FFXU.Runtime.UI
                     Battle.Render(s, _text);
                     Messages.Render(s, _text);
                 }
-                OptionsPanel.ApplyGlow();
-                _hud.Place();
-                Battle.Place();
-                _saves.Render(s, Flash);
-                _boosters.Render(s, Flash, now);
-                Pause.Tick(host, game, s, _text, Flash, now);
+                if (!Pause.Blocking)
+                {
+                    _hud.Place();
+                    Battle.Place();
+                    _saves.Render(s, Flash);
+                    _boosters.Render(s, Flash, now);
+                }
+                Pause.Tick(host, game, s, _text);
                 for (int i = 0; i < _menus.Count; i++)
                     _menus[i].Pump(host, now, Pause.Blocking);
             }
@@ -140,7 +144,7 @@ namespace FFXU.Runtime.UI
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
-            GameHost.Instance?.Capture(Pause, false);
+            Pause?.Dispose();
             if (_settings != null) Destroy(_settings);
             foreach (var font in _fontFallbacks) Destroy(font);
             if (_textFont != null) Destroy(_textFont);
@@ -179,6 +183,8 @@ namespace FFXU.Runtime.UI
         {
             if (label.text != text) label.text = text;
         }
+
+        internal void SetScale(float scale) => _settings.scale = scale;
 
         internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
     }
