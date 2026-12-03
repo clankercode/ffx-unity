@@ -1,6 +1,5 @@
 using System.IO;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace FFXU.Runtime
 {
@@ -23,7 +22,7 @@ namespace FFXU.Runtime
 
         private void LateUpdate()
         {
-            if (Keyboard.current?.f3Key.wasPressedThisFrame == true) _visible = !_visible;
+            // No key toggle: F1-F4 are the game's boosters (design section 10); the live view is B5's F9.
             double now = Time.realtimeSinceStartupAsDouble;
             var world = StateView3D.Instance;
             if (world == null || world.MapLevel.Length == 0 || world.Posed.Models == 0 || world.ModelsPending != 0)
