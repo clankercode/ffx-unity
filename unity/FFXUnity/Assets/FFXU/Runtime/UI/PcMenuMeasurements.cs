@@ -1,83 +1,260 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.LowLevel;
 using UnityEngine.PlayerLoop;
+using UnityEngine.Profiling;
+using UnityEngine.Scripting;
 using Debug = UnityEngine.Debug;
 
 namespace FFXU.Runtime.UI
 {
-    // Opt-in instrumentation only. Bracket the actual UI Toolkit panel update phase,
-    // rather than timing just the menu's script (which excludes layout and repaint).
+    /// <summary>
+    /// Opt-in instrumentation for the PC menu (<c>--pc-menu-metrics</c>, the UX check and the PC-menu bench).
+    /// It brackets player-loop phases with a timestamp and the Mono heap's used size, so it times the UI Toolkit
+    /// panel phase itself (layout, text and repaint, not only the menu's scripts) and attributes heap growth to a
+    /// phase. Nothing here allocates per frame: the arrays are made once, and strings are built only at report time.
+    /// </summary>
+    /// <remarks>
+    /// <c>GC.GetAllocatedBytesForCurrentThread()</c> reads 0 on the players' Mono, so allocation is measured as the
+    /// heap's growth (<see cref="Profiler.GetMonoUsedSizeLong"/>) over a window with the collector disabled: with no
+    /// collection the heap only grows, and Boehm hands out whole blocks, so even a few bytes a frame over 300 frames
+    /// show up as growth.
+    /// </remarks>
     internal sealed class PcMenuMeasurements : IDisposable
     {
-        private readonly Func<bool> _open;
-        private PlayerLoopSystem _original;
-        private ProfilerRecorder _gc, _gpu;
-        private long _begin, _ticks, _alloc, _maxAlloc, _gpuNs, _highestTicks;
-        private int _openedAt = -1, _samples, _gpuSamples, _gcSamples;
-        private bool _installed;
-        internal PcMenuMeasurements(Func<bool> open)
+        /// <summary>The phases bracketed, in the order they run in a frame.</summary>
+        internal static readonly string[] PhaseNames =
+            { "Update scripts", "LateUpdate scripts", "UI Toolkit panels", "Render", "Present" };
+        private static readonly Type[] PhaseTypes =
         {
-            _open = open;
+            typeof(Update.ScriptRunBehaviourUpdate), typeof(PreLateUpdate.ScriptRunBehaviourLateUpdate),
+            typeof(PreLateUpdate.UIElementsUpdatePanels), typeof(PostLateUpdate.FinishFrameRendering),
+            typeof(PostLateUpdate.PresentAfterDraw),
+        };
+        internal const int UiPhase = 2;
+
+        private readonly long[] _phaseStart = new long[PhaseNames.Length];
+        private readonly long[] _phaseHeapStart = new long[PhaseNames.Length];
+        private readonly long[] _phaseTicks = new long[PhaseNames.Length];
+        private readonly long[] _phaseGrowth = new long[PhaseNames.Length];
+        private PlayerLoopSystem _original;
+        private ProfilerRecorder _gpu;
+        private bool _installed;
+
+        // The frame: its start (the first PlayerLoop step) and the previous frame's CPU span.
+        private long _frameStart, _lastFrameTicks, _frameHeapStart, _betweenGrowth;
+        private int _frame = -1;
+
+        // A window: a run of frames measured together (idle, navigating, ...).
+        private bool _window, _gcWasDisabled;
+        private GarbageCollector.Mode _gcMode;
+        private int _windowFrames, _gcAtStart, _gpuSamples;
+        private long _heapAtStart, _uiTicks, _uiMax, _gpuNs, _frameTicks, _frameMax;
+
+        // Boehm's running total of bytes allocated (never decreases): an exact second read where the player's Mono
+        // exports it (the Linux player's libmonobdwgc does). 0 when it is not there.
+        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
+        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
+        private static extern UIntPtr BoehmTotalBytes();
+        private static long Allocated()
+        {
+            if (!_boehm) return 0;
+            try { return (long)BoehmTotalBytes(); }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return 0; }
+        }
+        private long _allocatedAtStart;
+
+        internal static PcMenuMeasurements Current { get; private set; }
+        internal bool Installed => _installed;
+        /// <summary>The last whole frame's CPU time (PlayerLoop start to start), in ms.</summary>
+        internal double LastFrameMs => _lastFrameTicks * 1000d / Stopwatch.Frequency;
+        /// <summary>The last UI Toolkit panel phase, in ms.</summary>
+        internal double LastPanelMs => _phaseTicks[UiPhase] * 1000d / Stopwatch.Frequency;
+        internal bool GpuAvailable => _gpu.Valid;
+
+        internal PcMenuMeasurements()
+        {
             _original = PlayerLoop.GetCurrentPlayerLoop();
             var loop = _original;
-            if (!Wrap(ref loop, typeof(PreLateUpdate.UIElementsUpdatePanels))) return;
-            _gc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
+            if (!Instrument(ref loop)) return;
             _gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
-            PlayerLoop.SetPlayerLoop(loop); _installed = true;
+            PlayerLoop.SetPlayerLoop(loop);
+            _installed = true;
+            Current = this;
         }
-        internal void Opened() { _openedAt = Time.frameCount; }
-        private bool Wrap(ref PlayerLoopSystem loop, Type type)
+
+        private bool Instrument(ref PlayerLoopSystem root)
         {
-            var nodes = loop.subSystemList;
-            if (nodes == null) return false;
-            for (int i = 0; i < nodes.Length; ++i)
+            var systems = root.subSystemList;
+            if (systems == null) return false;
+            int found = 0;
+            for (int i = 0; i < systems.Length; i++)
+                for (int p = 0; p < PhaseTypes.Length; p++)
+                    if (Contains(systems[i], PhaseTypes[p])) found++;
+            if (found == 0) return false;
+            var top = new PlayerLoopSystem[systems.Length];
+            for (int i = 0; i < systems.Length; i++)
             {
-                if (nodes[i].type == type)
-                {
-                    var result = new PlayerLoopSystem[nodes.Length + 2];
-                    Array.Copy(nodes, 0, result, 0, i);
-                    result[i] = new PlayerLoopSystem { type = GetType(), updateDelegate = Before };
-                    result[i + 1] = nodes[i];
-                    result[i + 2] = new PlayerLoopSystem { type = GetType(), updateDelegate = After };
-                    Array.Copy(nodes, i + 1, result, i + 3, nodes.Length - i - 1);
-                    loop.subSystemList = result;
-                    return true;
-                }
-                var child = nodes[i];
-                if (!Wrap(ref child, type)) continue;
-                var copy = (PlayerLoopSystem[])nodes.Clone(); copy[i] = child; loop.subSystemList = copy;
-                return true;
+                var system = systems[i];
+                Wrap(ref system);
+                top[i] = system;
             }
+            // The frame starts at the first top-level step (Initialization).
+            var first = new PlayerLoopSystem[top.Length + 1];
+            first[0] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = FrameStart };
+            Array.Copy(top, 0, first, 1, top.Length);
+            root.subSystemList = first;
+            return true;
+        }
+
+        private static bool Contains(PlayerLoopSystem system, Type type)
+        {
+            if (system.type == type) return true;
+            if (system.subSystemList == null) return false;
+            foreach (var child in system.subSystemList) if (Contains(child, type)) return true;
             return false;
         }
-        private void Before() => _begin = Stopwatch.GetTimestamp();
-        private void After()
+
+        private void Wrap(ref PlayerLoopSystem system)
         {
-            var ticks = Stopwatch.GetTimestamp() - _begin;
-            if (!_open()) return;
-            int elapsed = Time.frameCount - _openedAt;
-            if (elapsed <= 1) Debug.Log($"ffx pc-menu: panel phase frame +{elapsed}, {ticks * 1000d / Stopwatch.Frequency:F3} ms");
-            if (elapsed < 12) return;
-            ++_samples; _ticks += ticks; _highestTicks = Math.Max(_highestTicks, ticks);
-            if (_gc.Valid && _gc.Count > 0) { ++_gcSamples; _alloc += _gc.LastValue; _maxAlloc = Math.Max(_maxAlloc, _gc.LastValue); }
-            if (_gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0) { ++_gpuSamples; _gpuNs += _gpu.LastValue; }
+            var children = system.subSystemList;
+            if (children == null) return;
+            int extra = 0;
+            foreach (var child in children) if (Array.IndexOf(PhaseTypes, child.type) >= 0) extra += 2;
+            var result = new PlayerLoopSystem[children.Length + extra];
+            int at = 0;
+            foreach (var raw in children)
+            {
+                var child = raw;
+                Wrap(ref child);
+                int phase = Array.IndexOf(PhaseTypes, child.type);
+                if (phase < 0) { result[at++] = child; continue; }
+                result[at++] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = Begin(phase) };
+                result[at++] = child;
+                result[at++] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = End(phase) };
+            }
+            system.subSystemList = result;
         }
-        internal void Report()
+
+        // One delegate per phase, made once at install.
+        private PlayerLoopSystem.UpdateFunction Begin(int phase) => () =>
         {
-            if (_samples == 0) return;
-            string gc = _gcSamples == 0 ? "unavailable" : $"{_alloc / (double)_gcSamples:F1} B mean / {_maxAlloc} B max";
-            string gpu = _gpuSamples == 0 ? "unavailable" : $"{_gpuNs / (1e6 * _gpuSamples):F3} ms mean";
-            Debug.Log($"ffx pc-menu: {Screen.width}x{Screen.height}, {_samples} frames, UI Toolkit {_ticks * 1000d / (Stopwatch.Frequency * _samples):F3} ms mean / {_highestTicks * 1000d / Stopwatch.Frequency:F3} ms max, GC {gc}, GPU {gpu}");
-            _samples = _gcSamples = _gpuSamples = 0; _ticks = _alloc = _maxAlloc = _gpuNs = _highestTicks = 0;
+            _phaseHeapStart[phase] = Profiler.GetMonoUsedSizeLong();
+            _phaseStart[phase] = Stopwatch.GetTimestamp();
+        };
+        private PlayerLoopSystem.UpdateFunction End(int phase) => () =>
+        {
+            long ticks = Stopwatch.GetTimestamp() - _phaseStart[phase];
+            _phaseTicks[phase] = ticks;
+            long growth = Profiler.GetMonoUsedSizeLong() - _phaseHeapStart[phase];
+            if (!_window) return;
+            if (growth > 0) _phaseGrowth[phase] += growth;
+            if (phase == UiPhase) { _uiTicks += ticks; if (ticks > _uiMax) _uiMax = ticks; }
+        };
+
+        private void FrameStart()
+        {
+            long now = Stopwatch.GetTimestamp();
+            long heap = Profiler.GetMonoUsedSizeLong();
+            if (_frame >= 0) _lastFrameTicks = now - _frameStart;
+            if (_window && _frame >= 0)
+            {
+                // Heap growth outside the bracketed phases (input, the native frame, other loop steps).
+                long phases = 0;
+                for (int i = 0; i < _phaseGrowth.Length; i++) phases += _phaseGrowth[i];
+                _betweenGrowth = Math.Max(0, heap - _heapAtStart - phases);
+                ++_windowFrames;
+                _frameTicks += _lastFrameTicks;
+                if (_lastFrameTicks > _frameMax) _frameMax = _lastFrameTicks;
+                if (_gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0) { ++_gpuSamples; _gpuNs += _gpu.LastValue; }
+            }
+            _frameStart = now;
+            _frameHeapStart = heap;
+            ++_frame;
         }
+
+        /// <summary>Starts a window: the collector off (when the platform allows it), the heap and GC count noted.</summary>
+        internal void BeginWindow()
+        {
+            if (_window) return;
+            _gcMode = GarbageCollector.GCMode;
+            _gcWasDisabled = _gcMode == GarbageCollector.Mode.Disabled;
+            // Collect first so the window starts with headroom; then nothing may collect inside it.
+            GC.Collect();
+            try { GarbageCollector.GCMode = GarbageCollector.Mode.Disabled; }
+            catch (NotSupportedException) { }
+            _window = true;
+            _windowFrames = _gpuSamples = 0;
+            _uiTicks = _uiMax = _gpuNs = _frameTicks = _frameMax = _betweenGrowth = 0;
+            Array.Clear(_phaseGrowth, 0, _phaseGrowth.Length);
+            _gcAtStart = GC.CollectionCount(0);
+            _allocatedAtStart = Allocated();
+            _heapAtStart = Profiler.GetMonoUsedSizeLong();
+        }
+
+        /// <summary>The window's numbers. Restores the collector's mode.</summary>
+        internal Window EndWindow()
+        {
+            var w = new Window();
+            if (!_window) return w;
+            w.Frames = _windowFrames;
+            w.HeapGrowth = Profiler.GetMonoUsedSizeLong() - _heapAtStart;
+            w.Allocated = _boehm ? Allocated() - _allocatedAtStart : -1;
+            w.Collections = GC.CollectionCount(0) - _gcAtStart;
+            w.GcDisabled = GarbageCollector.GCMode == GarbageCollector.Mode.Disabled;
+            double tick = 1000d / Stopwatch.Frequency;
+            w.UiMeanMs = _windowFrames == 0 ? 0 : _uiTicks * tick / _windowFrames;
+            w.UiMaxMs = _uiMax * tick;
+            w.FrameMeanMs = _windowFrames == 0 ? 0 : _frameTicks * tick / _windowFrames;
+            w.FrameMaxMs = _frameMax * tick;
+            w.GpuMs = _gpuSamples == 0 ? -1 : _gpuNs / (1e6 * _gpuSamples);
+            w.PhaseGrowth = (long[])_phaseGrowth.Clone();
+            w.OtherGrowth = _betweenGrowth;
+            _window = false;
+            if (!_gcWasDisabled)
+                try { GarbageCollector.GCMode = _gcMode; }
+                catch (NotSupportedException) { }
+            return w;
+        }
+
+        internal struct Window
+        {
+            internal int Frames, Collections;
+            internal long HeapGrowth, OtherGrowth, Allocated;
+            internal long[] PhaseGrowth;
+            internal bool GcDisabled;
+            internal double UiMeanMs, UiMaxMs, FrameMeanMs, FrameMaxMs, GpuMs;
+
+            internal string Format(string name)
+            {
+                var c = CultureInfo.InvariantCulture;
+                var phases = "";
+                if (PhaseGrowth != null)
+                    for (int i = 0; i < PhaseGrowth.Length; i++)
+                        if (PhaseGrowth[i] != 0) phases += string.Format(c, " {0}={1}", PhaseNames[i].Replace(' ', '_'), PhaseGrowth[i]);
+                if (OtherGrowth != 0) phases += string.Format(c, " other={0}", OtherGrowth);
+                return string.Format(c,
+                    "ffx pc-menu window: {0} frames={1} heap_growth_B={2} heap_B_per_frame={3:F2} gc_collections={4} gc_disabled={5} " +
+                    "boehm_allocated_B={12} ui_ms_mean={6:F3} ui_ms_max={7:F3} frame_ms_mean={8:F3} frame_ms_max={9:F3} gpu_ms={10}{11}",
+                    name, Frames, HeapGrowth, Frames == 0 ? 0 : HeapGrowth / (double)Frames, Collections, GcDisabled ? 1 : 0,
+                    UiMeanMs, UiMaxMs, FrameMeanMs, FrameMaxMs,
+                    GpuMs < 0 ? "unavailable" : GpuMs.ToString("F3", c), phases.Length == 0 ? "" : " growth_by_phase:" + phases,
+                    Allocated < 0 ? "unavailable" : Allocated.ToString(c));
+            }
+        }
+
         public void Dispose()
         {
             if (!_installed) return;
+            if (_window) EndWindow();
             PlayerLoop.SetPlayerLoop(_original);
-            _gc.Dispose(); _gpu.Dispose(); _installed = false;
+            _gpu.Dispose();
+            _installed = false;
+            if (Current == this) Current = null;
         }
     }
 }
