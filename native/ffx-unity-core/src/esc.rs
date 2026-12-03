@@ -82,6 +82,14 @@ pub fn result(ticket: i64) -> i64 {
     QUEUE.lock().map_or(-1, |mailbox| mailbox.result(ticket))
 }
 
+pub fn reject(ticket: i64) {
+    if let Ok(mut mailbox) = QUEUE.lock()
+        && mailbox.ticket == ticket
+    {
+        mailbox.complete(-1);
+    }
+}
+
 // Chain the existing clock port, rather than replacing its guest trampoline.
 // N1 can use this same drain from its held boundary once that seam lands.
 pub fn register(table: &mut Table) {

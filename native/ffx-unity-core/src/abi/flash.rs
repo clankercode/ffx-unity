@@ -24,7 +24,28 @@ pub unsafe extern "C" fn ffxu_parameters_enabled(g: *mut Game) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_parameters_request(g: *mut Game, action: i32) -> i64 {
-    unsafe { with_game(g, |_| esc::request(action)) }
+    unsafe {
+        with_game(g, |g| {
+            if !g.is_paused() {
+                return 0;
+            }
+            let ticket = esc::request(action);
+            if ticket == 0 {
+                return 0;
+            }
+            if !g.enqueue_boundary_job(|exec| {
+                if esc::drain_requests(exec, true) {
+                    Ok("PC menu parameter applied".into())
+                } else {
+                    Err("PC menu parameter unavailable".into())
+                }
+            }) {
+                esc::reject(ticket);
+                return 0;
+            }
+            ticket
+        })
+    }
 }
 
 #[unsafe(no_mangle)]

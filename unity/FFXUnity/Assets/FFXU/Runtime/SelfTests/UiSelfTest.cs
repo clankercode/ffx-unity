@@ -177,7 +177,9 @@ namespace FFXU.Runtime.UI
                 case 13 when ui.Pause.Screen == "Confirm" && now - _entered > 0.3:
                     ui.Pause.SelectRow(0); Next(now); break;
                 case 14 when ui.Pause.Screen == "Parameters" && ui.Pause.AppliedGil == 999999999:
-                    if (_gil == ui.Pause.AppliedGil || s.Update != _eventFrame) { Finish(false, "gil did not change at the held boundary"); break; }
+                    if (_gil == ui.Pause.AppliedGil || unchecked(s.Update - _eventFrame) > 1)
+                    { Finish(false, "gil did not change in one boundary job"); break; }
+                    Debug.Log($"ffx selftest: gil changed from {_gil} to {ui.Pause.AppliedGil} in the boundary job");
                     ui.Pause.BackForTest(); Next(now); break;
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(UnityEngine.InputSystem.Keyboard.current,

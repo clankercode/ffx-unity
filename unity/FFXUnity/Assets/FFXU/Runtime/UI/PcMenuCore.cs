@@ -10,7 +10,7 @@ namespace FFXU.Runtime.UI
         internal static void Pause(FfxGame game, bool on)
         {
             if (_hasPause)
-                try { game.SetPcMenuPaused(on); return; }
+                try { game.SetPaused(on); return; }
                 catch (System.EntryPointNotFoundException) { _hasPause = false; }
             Debug.Log(on ? "ffx: PC menu pause requested (native seam unavailable)" : "ffx: PC menu resume requested (native seam unavailable)");
         }
