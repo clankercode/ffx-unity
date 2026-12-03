@@ -1,6 +1,109 @@
 use std::collections::BTreeMap;
 
 #[test]
+fn panicking_reader_does_not_unwind_or_replace_original_snapshot() {
+    use std::sync::Arc;
+    let original = Arc::new(ffx_state::Snapshot {
+        messages: vec![ffx_state::Message {
+            text: b"base".to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut current = Arc::clone(&original);
+    let reader = |_, _: &mut [u8]| panic!("test read failure");
+    let result = super::capture(&reader, &mut current, &mut super::TextCache::default());
+    assert!(result.is_empty());
+    assert!(Arc::ptr_eq(&original, &current));
+}
+
+#[test]
+fn unmapped_replacement_is_not_a_valid_empty_string() {
+    let reader = |at: u32, out: &mut [u8]| {
+        let data: &[u8] = match (at, out.len()) {
+            (0x7000, 1) => &[0x12],
+            (0x7001, 1) => &[0x30],
+            (0x7002, 1) | (0x7101, 1) => &[0],
+            (super::MSG_VARS, 4) => &0x7100u32.to_le_bytes(),
+            (0x7104, 4) => &0x7200u32.to_le_bytes(),
+            _ => return false,
+        };
+        out.copy_from_slice(data);
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 32), &[0x12, 0x30]);
+}
+
+#[test]
+fn dictionary_wrapped_argument_uses_the_full_byte_range() {
+    let reader = |at: u32, out: &mut [u8]| {
+        out.fill(0);
+        match (at, out.len()) {
+            (0x7000, 1) => out[0] = 0x19,
+            (0x7001, 1) => out[0] = 0x2f,
+            (0x0186_76f0, 4) => out.copy_from_slice(&0x7100u32.to_le_bytes()),
+            (0x7120, 2) => out.copy_from_slice(&2i16.to_le_bytes()),
+            (0x0186_9eb0, 4) => out.copy_from_slice(&0x7200u32.to_le_bytes()),
+            (0x7218, 4) => out.copy_from_slice(&0x7300u32.to_le_bytes()),
+            (0x7700, 2) => out.copy_from_slice(&0x410u16.to_le_bytes()),
+            (0x7710, 1) => out[0] = b'Z',
+            _ => (),
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 32), b"Z");
+}
+
+#[test]
+fn host_writes_to_dispatcher_scratch_do_not_invalidate_cached_text() {
+    use std::{cell::Cell, sync::Arc};
+    let scratch = Cell::new(b'3');
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = match at + i as u32 {
+                0x7000 => 0x12,
+                0x7001 => 0x30,
+                0x0186_9ab1 => 0x71,
+                0x7101 => 1,
+                0x7104 => 5,
+                0x0186_9ee4 => scratch.get(),
+                _ => 0,
+            };
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    let first = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    scratch.set(b'9');
+    let next = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    assert_eq!(&*next, b"5");
+    assert!(Arc::ptr_eq(&first, &next));
+}
+
+#[test]
 fn live_window_expands_nested_dictionary_and_uses_the_renamed_save_member() {
     let mut bytes = BTreeMap::new();
     let mut put = |addr, data: &[u8]| {

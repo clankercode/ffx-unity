@@ -29,26 +29,38 @@ struct Overlay<'a> {
     reader: &'a dyn Reader,
     writes: BTreeMap<u32, u8>,
     language: u8,
-    reads: RefCell<BTreeMap<(u32, usize), Vec<u8>>>,
+    reads: RefCell<BTreeMap<(u32, usize), Option<Vec<u8>>>>,
     tracking: bool,
 }
 
-impl Mem for Overlay<'_> {
-    fn read_bytes(&self, addr: u32, out: &mut [u8]) {
-        if addr >= SCRATCH || !self.reader.read_bytes(addr, out) {
+impl Overlay<'_> {
+    fn read_overlay(&self, addr: u32, out: &mut [u8]) -> bool {
+        let len = out.len() as u32;
+        let addresses = || (0..len).map(|i| addr.wrapping_add(i));
+        // Fully shadowed bytes (notably the TO digit buffer) are not live inputs.
+        let shadowed = !self.writes.is_empty() && addresses().all(|a| self.writes.contains_key(&a));
+        let mapped = !shadowed && addr < SCRATCH && self.reader.read_bytes(addr, out);
+        if !mapped {
             out.fill(0);
         }
-        if self.tracking && addr < SCRATCH {
+        if self.tracking && !shadowed && addr < SCRATCH {
             self.reads
                 .borrow_mut()
                 .entry((addr, out.len()))
-                .or_insert_with(|| out.to_vec());
+                .or_insert_with(|| mapped.then(|| out.to_vec()));
         }
         for (i, b) in out.iter_mut().enumerate() {
             if let Some(value) = self.writes.get(&addr.wrapping_add(i as u32)) {
                 *b = *value;
             }
         }
+        mapped || shadowed
+    }
+}
+
+impl Mem for Overlay<'_> {
+    fn read_bytes(&self, addr: u32, out: &mut [u8]) {
+        self.read_overlay(addr, out);
     }
 
     fn write_bytes(&mut self, addr: u32, data: &[u8]) {
@@ -69,7 +81,13 @@ impl Mem for Overlay<'_> {
 fn call(mem: &mut Overlay<'_>, address: u32, args: &[u32]) -> u32 {
     match (address, args) {
         (0x008b_6660, &[window, code]) => {
-            to::to_get_change_macro_address(mem, window, code, SCRATCH, call)
+            // The dispatcher only calls back for a folded variable. Do not
+            // permit it to re-enter the variable dispatcher from that fold.
+            if mem.read::<u8>(code) == 0x12 {
+                code
+            } else {
+                to::to_get_change_macro_address(mem, window, code, SCRATCH, call)
+            }
         }
         (0x008b_6210, &[entry]) => to::func_macro_cmd_value(mem, entry),
         (0x008b_8290, &[value, out, digits, mode]) => {
@@ -98,19 +116,35 @@ fn call(mem: &mut Overlay<'_>, address: u32, args: &[u32]) -> u32 {
 
 // First copy a source, because nested calls can overwrite the port's scratch
 // buffers. The terminator applies at a code boundary, not to argument bytes.
-fn read_game_text(mem: &Overlay<'_>, at: u32, limit: u32) -> Vec<u8> {
+fn read_game_text(mem: &Overlay<'_>, at: u32, limit: u32) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut offset = 0;
     while offset < limit {
-        let byte = |i| mem.read::<u8>(at.wrapping_add(offset + i));
-        let len = msg::skip_code(|i| if offset + i < limit { byte(i) } else { 0 });
-        if len == 0 || len > limit - offset {
+        let byte = |i| {
+            let mut value = [0];
+            mem.read_overlay(at.checked_add(offset + i)?, &mut value)
+                .then_some(value[0])
+        };
+        let len = msg::skip_code(|i| {
+            if offset + i < limit {
+                byte(i).unwrap_or(0)
+            } else {
+                0
+            }
+        });
+        if len == 0 {
+            byte(0)?;
             break;
         }
-        out.extend((0..len).map(byte));
+        if len > limit - offset {
+            break;
+        }
+        for i in 0..len {
+            out.push(byte(i)?);
+        }
         offset += len;
     }
-    out
+    Some(out)
 }
 
 fn expand(
@@ -132,7 +166,7 @@ fn expand(
         if let &[c, arg] = code
             && (msg::group(u32::from(c)) == 3 || c == 0x10 && (0x50..=0x57).contains(&arg))
             && !matches!(c, 0x14 | 0x15 | 0x18)
-            && (arg >= 0x30)
+            && (arg >= 0x30 || (0x19..=0x22).contains(&c))
             && depth < MAX_DEPTH
             && *budget > 0
         {
@@ -147,12 +181,13 @@ fn expand(
             } else {
                 to::to_get_change_macro_address(mem, window, input, SCRATCH, call)
             };
-            if at != 0 && at != input {
-                let replacement = read_game_text(mem, at, MAX_SOURCE);
-                if replacement != code {
-                    expand(mem, window, &replacement, depth + 1, budget, out);
-                    continue;
-                }
+            if at != 0
+                && at != input
+                && let Some(replacement) = read_game_text(mem, at, MAX_SOURCE)
+                && replacement != code
+            {
+                expand(mem, window, &replacement, depth + 1, budget, out);
+                continue;
             }
         }
         out.extend_from_slice(code);
@@ -168,8 +203,14 @@ pub(crate) struct TextCache {
 struct Cached {
     language: u8,
     at: u32,
-    reads: Vec<(u32, Vec<u8>)>,
+    reads: Vec<Dependency>,
     expanded: Arc<[u8]>,
+}
+
+struct Dependency {
+    addr: u32,
+    len: usize,
+    bytes: Option<Vec<u8>>,
 }
 
 impl TextCache {
@@ -186,34 +227,39 @@ impl TextCache {
         if let Some(old) = entry.as_ref()
             && old.at == at
             && old.language == mem.language
-            && old.reads.iter().all(|(addr, expected)| {
-                let actual = &mut scratch[..expected.len()];
-                if !mem.reader.read_bytes(*addr, actual) {
-                    actual.fill(0);
+            && old.reads.iter().all(|dep| {
+                let actual = &mut scratch[..dep.len];
+                let mapped = mem.reader.read_bytes(dep.addr, actual);
+                match &dep.bytes {
+                    Some(bytes) => mapped && actual == bytes,
+                    None => !mapped,
                 }
-                actual == expected
             })
         {
             return Arc::clone(&old.expanded);
         }
         mem.writes.clear();
         mem.tracking = true;
-        let raw = read_game_text(mem, at, limit);
-        let mut out = Vec::with_capacity(raw.len());
-        let mut budget = MAX_MACROS;
-        expand(mem, window, &raw, 0, &mut budget, &mut out);
+        let mut out = Vec::new();
+        if let Some(raw) = read_game_text(mem, at, limit) {
+            out.reserve(raw.len());
+            let mut budget = MAX_MACROS;
+            expand(mem, window, &raw, 0, &mut budget, &mut out);
+        }
         mem.tracking = false;
-        // Group adjacent byte reads so that a repeated line is checked in a
-        // few arena copies rather than one mapped read per glyph.
-        let mut reads: Vec<(u32, Vec<u8>)> = Vec::new();
-        for ((addr, _), bytes) in mem.reads.take() {
-            if let Some((start, last)) = reads.last_mut()
-                && start.checked_add(last.len() as u32) == Some(addr)
-                && last.len() + bytes.len() <= scratch.len()
+        // Coalesce adjacent mapped reads, but keep failed lookups separate:
+        // an unmapped address becoming mapped must invalidate the cache.
+        let mut reads: Vec<Dependency> = Vec::new();
+        for ((addr, len), bytes) in mem.reads.take() {
+            if let Some(last) = reads.last_mut()
+                && last.addr.checked_add(last.len as u32) == Some(addr)
+                && last.len + len <= scratch.len()
+                && let (Some(dst), Some(src)) = (&mut last.bytes, &bytes)
             {
-                last.extend(bytes);
+                dst.extend(src);
+                last.len += len;
             } else {
-                reads.push((addr, bytes));
+                reads.push(Dependency { addr, len, bytes });
             }
         }
         let expanded: Arc<[u8]> = out.into();
@@ -228,6 +274,25 @@ impl TextCache {
 }
 
 pub(crate) fn capture(
+    reader: &dyn Reader,
+    snapshot: &mut Arc<Snapshot>,
+    cache: &mut TextCache,
+) -> Arc<[u8]> {
+    // Catch inside the caller's cache guard, so a port panic cannot poison it
+    // or unwind through the host's game-thread observer.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut expanded = Arc::clone(snapshot);
+        let help = capture_inner(reader, &mut expanded, cache);
+        *snapshot = expanded;
+        help
+    }))
+    .unwrap_or_else(|_| {
+        *cache = TextCache::default();
+        crate::snapshots::empty_help()
+    })
+}
+
+fn capture_inner(
     reader: &dyn Reader,
     snapshot: &mut Arc<Snapshot>,
     cache: &mut TextCache,
