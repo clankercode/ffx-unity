@@ -1,0 +1,293 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace FFXU.Interop
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MouseEvent
+    {
+        public const int Motion = 0, Button = 1, Wheel = 2;
+        public const int Left = 1, Right = 2, Middle = 3, X1 = 4, X2 = 5;
+        public int Kind, ButtonId, Dx, Dy, X, Y, Pressed;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PadState
+    {
+        public uint PacketNumber;
+        public ushort Buttons;
+        public byte LeftTrigger, RightTrigger;
+        public short ThumbLX, ThumbLY, ThumbRX, ThumbRY;
+    }
+
+    // ABI v1, native/include/ffx_unity.h and its area headers.
+    internal static class NativeMethods
+    {
+        const string Library = "ffx_unity_core";
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Buffer { public IntPtr Ptr; public uint Length; }
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Vec2i { public int X, Y; public Vec2i(int x, int y) { X = x; Y = y; } }
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct NativeRect { public double X, Y, Width, Height; }
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint ffxu_abi_version();
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_version([Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern IntPtr ffxu_start([MarshalAs(UnmanagedType.LPUTF8Str)] string game_dir, [MarshalAs(UnmanagedType.LPUTF8Str)] string documents, [Out] byte[] error, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_stop(IntPtr g, double timeout);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_is_running(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_last_error(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_state(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_snapshots(IntPtr g, out Buffer prev, out Buffer curr, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_snapshots_held(IntPtr g, out Buffer prev, out Buffer curr, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern long ffxu_snapshot_update(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_effect_draws(IntPtr g, long update, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_effect_draws_held(IntPtr g, long update, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_effect_draws_address(IntPtr g, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_effect_draw_owners(IntPtr g, long update, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_cloth_held(IntPtr g, long update, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_cloth_address(IntPtr g, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_request_battle(IntPtr g, long field, long group, long formation);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_set_battle_party(IntPtr g, [In] byte[] party, uint len);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_request_devsave(IntPtr g, long n);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_request_map_jump(IntPtr g, int map, int entrance);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_request_results(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern double ffxu_set_speed(IntPtr g, double speed);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern double ffxu_speed(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_scan_input(IntPtr g, long scan, int down);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_mouse_input(IntPtr g, in MouseEvent @event);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_mouse_exited(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_set_window(IntPtr g, in Vec2i size, in Vec2i screen, in Vec2i origin);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_set_focus(IntPtr g, int focused);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_set_poll_pads(IntPtr g, int on);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_pad_state(IntPtr g, int index, in PadState state);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_pad_removed(IntPtr g, int index);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_audio_pull(IntPtr g, [Out] float[] dst, int frames);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_open(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string game_dir, [MarshalAs(UnmanagedType.LPUTF8Str)] string cache);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_request(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string kind, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_finished(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_map_exits(IntPtr g, long map, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_encounter_maps(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_decode_text(IntPtr g, [In] byte[] text, uint len, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_kernel_name(IntPtr g, long id, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_texture(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, long face, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_runtime_texture(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_texture_request(IntPtr g, long id, [MarshalAs(UnmanagedType.LPUTF8Str)] string kind, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, long face);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_textures_finished(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_texture_finished_pixels(IntPtr g, uint slot, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_texture_now(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string kind, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, long face, out Buffer pixels, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_map_catalogue(IntPtr g, [In] IntPtr[] languages, uint count, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_characters(IntPtr g, [In] IntPtr[] languages, uint count, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_character_skeleton(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_dev_saves(IntPtr g, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_sounds(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string kind, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_list(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string needle, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_sound_pcm(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string bank, long sample, out Buffer pcm, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_texture_uses(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string level, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_map_game_data(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string level, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_texture_is_cube(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_effect_switches(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string effect, [In] IntPtr[] names, uint count, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_grid_node_name(IntPtr g, long kind, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_place_name(IntPtr g, long index, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_weapon_name(IntPtr g, long record, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_loc_text(IntPtr g, long index, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_loc_text_utf8(IntPtr g, long index, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_audio_events(IntPtr g, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_set_audio_replaced(IntPtr g, long kind, [In] int[] ids, uint count);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_audio_seen(IntPtr g, long kind, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_movie_events(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_movie_state(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern double ffxu_audio_mix_level(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_audio_holds(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_set_movie_muted(IntPtr g, int on);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_esc_button(IntPtr g, long page, long index);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_esc_popup_answer(IntPtr g, int yes);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_esc_state(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_set_native_opening(IntPtr g, int on);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_opening_state(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_opening_finish(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_flash_movies(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern long ffxu_flash_calls_pending(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_flash_calls(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_flash_info(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string movie, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_flash_symbols(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string movie, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_flash_render(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string movie, long id, long frame, double x, double y, long width, long height, double scale, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_flash_bounds(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string movie, long id, long frame, out NativeRect result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern long ffxu_flash_class(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string movie, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern long ffxu_flash_label(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string movie, long id, [MarshalAs(UnmanagedType.LPUTF8Str)] string label);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_flash_alphas(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string movie, long depth, out Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_flash_bitmap(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string movie, long id, out Buffer pixels, [Out] byte[] buf, uint cap);
+    }
+}

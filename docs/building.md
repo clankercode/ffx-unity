@@ -38,7 +38,7 @@ These live commands require the Unity Pipeline package already declared by the p
 
 ## Native plug-ins
 
-The boot smoke test does not require game files or native binaries. For running native game code, `tools/native.sh install-unity linux` and `tools/native.sh install-unity windows` install platform artifacts below `unity/FFXUnity/Assets/FFXU/Plugins/`. The binary files are ignored and must not be committed. On first import, verify each binary's **Plugin Import Settings** in Unity:
+The boot smoke test does not require game files or native binaries. For running native game code, `tools/native.sh install-unity linux` and `tools/native.sh install-unity windows` install platform artifacts below `unity/FFXUnity/Assets/FFXU/Plugins/`. The binary files are ignored and must not be committed. The tracked PluginImporter settings select the matching x64 target:
 
 | Asset path below `Plugins/` | Any Platform | Editor | Standalone |
 | --- | --- | --- | --- |
@@ -46,3 +46,27 @@ The boot smoke test does not require game files or native binaries. For running 
 | `Linux/x86_64/libffx_unity_core.so` | Off | Linux, x86_64 | Linux x86_64 only (no ARM64) |
 
 Do not enable another platform for either binary. Build exports follow the selected plugin import settings.
+
+## Running the game
+
+Use a read-only FINAL FANTASY X/X-2 HD Remaster Steam installation. `--game-dir=`
+overrides `FFX_GAME_DIR`. FFXU's saves and settings go to `documents/` under
+`--data-dir=`, `FFXU_DATA_DIR`, or Unity's `Application.persistentDataPath`, in
+that order. Use distinct data directories for automated runs and normal play.
+
+```sh
+tools/native.sh build linux && tools/native.sh install-unity linux
+tools/unity.sh build linux64
+export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
+mkdir -p .scratch/b1
+FFX_NO_STEAM=1 xvfb-run -a tools/capped.sh nice -n 10 \
+  .build/player/linux64/FFXUnity.x86_64 -batchmode -logFile "$PWD/.scratch/b1/selftest.log" \
+  --data-dir="$PWD/.scratch/b1/selftest-data" --selftest
+FFX_NO_STEAM=1 xvfb-run -a tools/capped.sh nice -n 10 \
+  .build/player/linux64/FFXUnity.x86_64 -batchmode -logFile "$PWD/.scratch/b1/devsave.log" \
+  --data-dir="$PWD/.scratch/b1/devsave-data" --selftest-devsave --devsave=7
+```
+
+`--devsave=N` requests a developer save once an event starts. F10 toggles
+runtime state. `--no-game` leaves just the scaffold scene. World and game UI
+rendering are not part of this boot check.
