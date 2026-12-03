@@ -103,22 +103,33 @@ every frame (the ring around the player moves).
 
 ## Cost
 
-Measured with `--map-bench` at Besaid's beach (developer save 7), 1920x1080, Vulkan, on a Radeon RX 5700 XT (RADV),
-six seconds a phase, each beside a baseline without the map (2026-12-04):
+Measured with `--map-bench`, 1920x1080, Vulkan, on a Radeon RX 5700 XT (RADV), six seconds a phase, each beside a
+baseline without the map (2026-12-04). Two rooms: Besaid's beach (developer save 7; 73 parts, 24 of them blended
+layers) and Besaid Village (reached on foot with `--map-walk=17` from developer save 8; 79 parts, 53 blended layers,
+seven exits), which is the heaviest room measured so far.
 
-| | GPU, over the baseline | The map on the main thread |
-| --- | --- | --- |
-| Minimap, standing | 0.01 ms | 0.19 ms |
-| Minimap, walking | 0.03 ms | 0.31 ms |
-| Minimap, the room redrawn every frame (worst case) | 0.16 ms | 0.67 ms |
-| Room map, open | 0.27 ms | 0.33 ms |
-| Room map, the room redrawn every frame (dragging) | 0.80 ms | 0.79 ms |
+| | Beach: GPU, over the baseline | Beach: main thread | Village: GPU, over the baseline | Village: main thread |
+| --- | --- | --- | --- | --- |
+| Minimap, standing | 0.01 ms | 0.18 ms | 0.02 ms | 0.33 ms |
+| Minimap, walking | 0.03 ms | 0.28 ms | 0.07 ms | 0.33 ms |
+| Minimap, the room redrawn every frame (worst case) | 0.16 ms | 0.71 ms | 0.28 ms | 1.24 ms |
+| Room map, open | 0.27 ms | 0.22 ms | 0.27 ms | 0.26 ms |
+| Room map, the room redrawn every frame (dragging) | 0.73 ms | 0.65 ms | 0.96 ms | 1.20 ms |
 
-The baselines were 1.59 ms of GPU time a frame. The map allocated nothing in any phase (0 bytes a frame).
+The baselines were 1.56 ms of GPU time a frame at the beach and 1.43 to 1.51 ms in the village; other lanes' players
+were running on the same card during the runs, so read the village's GPU column to about 0.05 ms. The map allocated
+nothing in any phase (0 bytes a frame).
 
-Known: the minimap's main-thread cost while walking (0.31 ms) is just over the 0.3 ms the lane aimed for. Of the
-0.19 ms it costs standing still, drawing accounts for 0.03 ms; the rest is the per-frame work around it (the
-state checks, the actors' places, placing the UI) and has not been split further.
+The blended layers are cheap: with `--map-layers=off` the village's worst cases were 0.23 ms (minimap) and 0.93 ms
+(room map) of GPU time, so the layers add 0.02 to 0.06 ms.
+
+Known:
+
+- The village's minimap costs 0.33 ms on the main thread, standing or walking, just over the 0.3 ms the lane aimed
+  for. At the beach, drawing accounts for 0.03 of the 0.18 ms; the rest is the per-frame work around it (the state
+  checks, the actors' places, placing the UI) and has not been split further.
+- Dragging the village's room map costs 0.96 ms of GPU time, close to the 1 ms budget. A larger room than this one
+  may go over it.
 
 **The floor field.** `WalkGeometry` bakes a small texture over the room: for each texel, the distance to the walkable
 floor and the height of the nearest floor. `MapSurface.shader` reads it to drop everything far from the floor and
