@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! The battle UI's ABI (lane B10; `native/include/ffx_unity_battle.h`).
+use super::{Buf, with_game, write_error};
+use crate::game::Game;
+use std::ffi::c_char;
+use std::ptr;
+use std::sync::Mutex;
+
+/// The bytes the last `ffxu_battle_view` handed out.
+static HELD: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32 {
+    // SAFETY: the caller supplies a writable result pointer, or null.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    *out = Buf::default();
+    unsafe {
+        with_game(g, |_| {
+            let Ok(mut held) = HELD.lock() else { return 0 };
+            *held = crate::battle::encode(&crate::battle::view());
+            *out = Buf::from_slice(&held);
+            i32::from(!out.ptr.is_null())
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battler_name(
+    g: *mut Game,
+    index: i32,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    if g.is_null() {
+        return unsafe { write_error(buf, cap, "no game handle") };
+    }
+    unsafe {
+        with_game(g, |_| {
+            let view = crate::battle::view();
+            let name = view
+                .battlers
+                .iter()
+                .find(|b| i32::from(b.index) == index)
+                .map_or(&[][..], |b| &b.name[..]);
+            // the game's text has no zero byte inside
+            if !buf.is_null() && (cap as usize) > name.len() {
+                ptr::copy_nonoverlapping(name.as_ptr(), buf.cast::<u8>(), name.len());
+                *buf.add(name.len()) = 0;
+            }
+            i32::try_from(name.len()).unwrap_or(-1)
+        })
+    }
+}
