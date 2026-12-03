@@ -152,14 +152,15 @@ namespace FFXU.Runtime.Setup
             if (asked == _asked && finished == _finished && version == _logVersion && now - _listedAt < ListAtLeast) return;
             (_asked, _finished, _logVersion, _listedAt) = (asked, finished, version, now);
             // the models (native imports) first, then the textures read in Unity: the newest of both at the top
+            // a model Unity reads after its native import is listed once, at Unity's state
             _rows.Clear();
-            foreach (var row in NativeRows()) if (row.seq >= _nativeSince) _rows.Add(row);
+            foreach (var row in NativeRows())
+                if (row.seq >= _nativeSince && (library == null || !library.Log.Has(row.kind, row.name, _logSince))) _rows.Add(row);
             if (library != null) foreach (var row in library.Log.Rows) if (row.seq >= _logSince) _rows.Add(row);
             var lists = LoadingList.Split(_rows, long.MinValue, LoadingRoom, LoadedRoom);
             Fill(_loadingRows, lists.Loading, _moreLoading, lists.MoreLoading);
             Fill(_loadedRows, lists.Loaded, _moreLoaded, lists.MoreLoaded);
             Ui.Show(_loaded, lists.Loaded.Count > 0);
-            _title.text = lists.Loading.Count > 0 ? "Preparing the next area…" : "Almost there…";
             Listed = (lists.Loading.Count, lists.MoreLoading, lists.Loaded.Count, lists.MoreLoaded);
         }
 
