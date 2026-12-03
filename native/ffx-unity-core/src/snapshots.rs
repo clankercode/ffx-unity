@@ -16,17 +16,25 @@ use ffx_state::Snapshot;
 /// The game's pace: 30 updates a second.
 pub const UPDATE: f64 = 1.0 / 30.0;
 
+struct Frame {
+    snapshot: Arc<Snapshot>,
+    bytes: OnceLock<Arc<Vec<u8>>>,
+}
+
+impl Frame {
+    fn encoded(&self) -> Arc<Vec<u8>> {
+        Arc::clone(self.bytes.get_or_init(|| Arc::new(self.snapshot.encode())))
+    }
+}
+
 #[derive(Default)]
 struct Pair {
-    previous: Option<Arc<Snapshot>>,
-    current: Option<Arc<Snapshot>>,
+    previous: Option<Arc<Frame>>,
+    current: Option<Arc<Frame>>,
     /// When `current` came.
     at: Option<Instant>,
     /// The time between the last two (smoothed), seconds.
     interval: f64,
-    /// `current` encoded, made on the first ask.
-    current_bytes: Option<Arc<Vec<u8>>>,
-    previous_bytes: Option<Arc<Vec<u8>>>,
 }
 
 /// The newest two snapshots.
@@ -49,8 +57,10 @@ impl Snapshots {
             };
         }
         p.previous = p.current.take();
-        p.previous_bytes = p.current_bytes.take();
-        p.current = Some(Arc::clone(s));
+        p.current = Some(Arc::new(Frame {
+            snapshot: Arc::clone(s),
+            bytes: OnceLock::new(),
+        }));
         p.at = Some(now);
     }
 
@@ -60,32 +70,34 @@ impl Snapshots {
         self.pair
             .lock()
             .ok()
-            .and_then(|p| p.current.as_ref().map(|s| i64::from(s.update)))
+            .and_then(|p| p.current.as_ref().map(|s| i64::from(s.snapshot.update)))
             .unwrap_or(-1)
     }
 
     /// The two encoded, with their timing.
     #[must_use]
     pub fn encoded(&self) -> Encoded {
-        let Ok(mut p) = self.pair.lock() else {
-            return Encoded {
-                previous: None,
-                current: None,
-                age: 0.0,
-                interval: UPDATE,
+        let (previous, current, age, interval) = {
+            let Ok(p) = self.pair.lock() else {
+                return Encoded {
+                    previous: None,
+                    current: None,
+                    age: 0.0,
+                    interval: UPDATE,
+                };
             };
+            (
+                p.previous.clone(),
+                p.current.clone(),
+                p.at.map_or(0.0, |t| t.elapsed().as_secs_f64()),
+                if p.interval > 0.0 { p.interval } else { UPDATE },
+            )
         };
-        if p.current_bytes.is_none() {
-            p.current_bytes = p.current.as_ref().map(|s| Arc::new(s.encode()));
-        }
-        if p.previous_bytes.is_none() {
-            p.previous_bytes = p.previous.as_ref().map(|s| Arc::new(s.encode()));
-        }
-        let age = p.at.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let interval = if p.interval > 0.0 { p.interval } else { UPDATE };
+        // The game thread can publish while Unity encodes. A frame retains
+        // its cache even when it moves from current to previous.
         Encoded {
-            previous: p.previous_bytes.clone(),
-            current: p.current_bytes.clone(),
+            previous: previous.as_deref().map(Frame::encoded),
+            current: current.as_deref().map(Frame::encoded),
             age,
             interval,
         }
@@ -139,5 +151,11 @@ mod tests {
         assert_eq!(u32::from_le_bytes(prev[8..12].try_into().unwrap()), 2);
         assert_eq!(u32::from_le_bytes(cur[8..12].try_into().unwrap()), 3);
         assert!(age >= 0.0 && interval > 0.0);
+        assert!(Arc::ptr_eq(&cur, &s.encoded().current.unwrap()));
+        s.push(&Arc::new(Snapshot {
+            update: 4,
+            ..Snapshot::default()
+        }));
+        assert!(Arc::ptr_eq(&cur, &s.encoded().previous.unwrap()));
     }
 }
