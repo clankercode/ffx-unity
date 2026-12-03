@@ -53,9 +53,58 @@ namespace FFXU.Runtime.Media
             return Movies.Add(ValidateMovieKey(id), new Movie(clip, null, replaceSound));
         }
 
-        public static IDisposable RegisterMovieFile(string id, string path, bool replaceSound = true)
+        /// <summary>The movie file types a replacement may be (what Unity's VideoPlayer decodes on the desktop).</summary>
+        public static readonly IReadOnlyList<string> MovieExtensions = new[] { ".webm", ".mp4", ".m4v", ".mov" };
+
+        /// <summary>Folders that confine <see cref="RegisterMovieFile"/>: when not empty, a movie file must lie under one
+        /// of them (a full-path prefix plus a separator, so <c>..</c> and sibling folders are refused). Packs add
+        /// their own folder; empty allows any local file.</summary>
+        public static readonly List<string> AllowedRoots = new();
+
+        /// <summary>Registers a local movie file. The path must be rooted and local (no UNC share, no device path),
+        /// name an existing <c>.webm</c>, <c>.mp4</c>, <c>.m4v</c> or <c>.mov</c> file, and lie under <paramref name="root"/>
+        /// (or one of <see cref="AllowedRoots"/>) when given. Throws <see cref="ArgumentException"/> otherwise.</summary>
+        public static IDisposable RegisterMovieFile(string id, string path, bool replaceSound = true, string? root = null)
         {
-            return Movies.Add(ValidateMovieKey(id), new Movie(null, System.IO.Path.GetFullPath(path), replaceSound));
+            var key = ValidateMovieKey(id);
+            return Movies.Add(key, new Movie(null, ValidateMovieFile(path, root), replaceSound));
+        }
+
+        internal static string ValidateMovieFile(string path, string? root = null)
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("A movie file path is required.", nameof(path));
+            if (IsRemoteOrDevice(path) || !System.IO.Path.IsPathRooted(path))
+                throw new ArgumentException($"A movie file must be a rooted local path: {path}", nameof(path));
+            string full = System.IO.Path.GetFullPath(path);
+            if (IsRemoteOrDevice(full)) throw new ArgumentException($"A movie file must be a local path: {path}", nameof(path));
+            string ext = System.IO.Path.GetExtension(full);
+            bool known = false;
+            foreach (var allowed in MovieExtensions)
+                known |= string.Equals(ext, allowed, StringComparison.OrdinalIgnoreCase);
+            if (!known) throw new ArgumentException($"A movie file must be one of {string.Join(", ", MovieExtensions)}: {path}", nameof(path));
+            var roots = root != null ? new List<string> { root } : AllowedRoots;
+            if (roots.Count > 0)
+            {
+                bool inside = false;
+                foreach (var r in roots) inside |= Under(full, r);
+                if (!inside) throw new ArgumentException($"A movie file must lie under its pack's folder: {path}", nameof(path));
+            }
+            if (!System.IO.File.Exists(full)) throw new ArgumentException($"No such movie file: {path}", nameof(path));
+            return full;
+        }
+
+        private static bool IsRemoteOrDevice(string path)
+            => path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal)
+            || path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal);
+
+        private static bool Under(string full, string root)
+        {
+            if (string.IsNullOrWhiteSpace(root) || IsRemoteOrDevice(root) || !System.IO.Path.IsPathRooted(root)) return false;
+            string r = System.IO.Path.GetFullPath(root).TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+            var cmp = Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return full.Length > r.Length + 1 && full.StartsWith(r, cmp)
+                && (full[r.Length] == System.IO.Path.DirectorySeparatorChar || full[r.Length] == System.IO.Path.AltDirectorySeparatorChar);
         }
 
         public static Sound? Find(AudioKind kind, int id) => Enabled ? Sounds.Find((kind, id)) : null;

@@ -27,7 +27,7 @@ impl Kind {
             Self::Layers => "map2d",
             Self::Character => "chr",
             Self::Motions => "chr-motions",
-            Self::Movie => "movie",
+            Self::Movie => "movies",
         }
     }
 
