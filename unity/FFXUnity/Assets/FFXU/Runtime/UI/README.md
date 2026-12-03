@@ -17,7 +17,7 @@ available to the movie lane as `OptionsPanel.SkipIntro`. The startup notice
 is drawn by Unity; no game or Unity logos play.
 
 Script dialogue and battle help use the live window's native macro resolver
-before snapshot publication. `UiText.Message` retains TO formatting tokens
+before snapshot publication, and stored alongside the held snapshot without copying its game state. `UiText.Message` retains TO formatting tokens
 for `MessageView.Layout`; `UiText.Raw` and `UiText.BattleHelp` return plain
 label text. Unity renders the text and choices, not the game's packets; it
 maps pen colors and positions to rich text and does not replay timing or
