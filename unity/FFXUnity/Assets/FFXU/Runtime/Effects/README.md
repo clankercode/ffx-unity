@@ -38,6 +38,17 @@ own effect for it carry the same serial in their owner word (`ffxu_fx_draw_owner
 the game's effect table; entry 2 is sand (seen on Besaid's beach, not checked on other maps), and a level can
 override an entry with `FootSurfaces.MapLevel`. A step on a surface without a name keeps the classic effect.
 
+An update's draw owners are stored at its frame boundary, before its snapshot can be read (`fxevents::observe` is
+registered ahead of the snapshots' observer), so a capture asked for by a snapshot's update always has them. When
+that update is no longer kept, the game hands out its newest capture, which has no owners yet; `EffectDrawView` then
+takes the capture of `ffxu_fx_owned_update` instead, and only while a replacement is on and an event was taken in the
+last 600 updates. The events are polled again once the capture is chosen, so every event whose effect is in it has
+been offered to its replacement. The foot-fall check fails if a capture is shown without owners or a draw is shown
+of an event not yet offered (`EffectDrawView.FxOwnerMisses`, `FxEarlyDraws`).
+
+Not proven yet: the death event and the death effect's draw owners have only been seen in the native real-game test,
+not in a kill watched in Unity; the walk effect's owners are proven on Besaid's beach only.
+
 **Switches.** `UserSettings.RemasteredEffects` is "Effects: Classic / Remastered"; `RemasteredPyreflies` and
 `RemasteredFootsteps` switch one effect each. They are read every frame, so a menu can flip them while playing; what
 is showing is killed at once. On the command line: `--fx-remaster=false`, `--fx-pyreflies=false`,
@@ -56,11 +67,17 @@ sealed class MyGlow : EffectReplacement
 EffectReplacements.Register("bsil00-fp15", new MyGlow(), "my-glow");
 ```
 
-**Footprints** (`Footprints`, shader `FFXU/Remaster/Footprint`) are URP `DecalProjector`s, at most 40, the oldest
-taken over. The print's shape, grain and relief are computed in the shader, with no texture. A print fades in the
-shader from the effect clock, so a live print costs nothing per frame on the CPU. They need URP's Decal renderer
-feature (screen space technique) on the renderer assets.
+**Footprints** (`Footprints`, shader `FFXU/Remaster/Footprint`) are decals drawn by FFXU's own render pass: one
+small box per print (at most 40, the one that ends first taken over), each pixel finding the ground behind it from
+the scene's depth. The pass runs after the world's geometry and before the effects and the classic decode, into the
+target the world was drawn to, so on the classic path the prints blend in gamma like everything else. The print's
+shape, grain and relief are computed in the shader, with no texture, and it fades there from the effect clock, so a
+live print costs one draw. The pass is enqueued from `Footprints` itself, only while a print is alive; under the
+Classic look the pool is never made. (URP's `DecalProjector` and its Decal renderer feature were tried first and
+dropped: that pass follows URP's own schedule and depth texture, not the classic world's passes, and the renderer
+assets are shared with the classic path.)
 
 Checks: `EffectReplacementTests` (EditMode: the registry, the skip, the switches, event decoding, the clock, no
 allocation per frame); `--selftest-fx-footsteps --devsave=7` and `--selftest-fx-pyreflies --devsave=7` on the real
-game, with `--shot-dir=`, `--fx-fps=N` and `--fx-expect-classic`.
+game, with `--shot-dir=`, `--fx-fps=N`, `--fx-expect-classic` (under `--look=classic`: nothing taken, nothing
+skipped, no footprint pool) and `--fx-list-quads` (where each small classic draw falls in the pictures).

@@ -34,7 +34,21 @@ namespace FFXU.Runtime.Effects
         // Lane R1: the recreated effects' owner word of each draw (ffxu_fx_draw_owners).
         private byte[] _fxOwners = new byte[1024];
         private int _fxOwnersLength;
-        private uint FxOwner(int draw) => _fxOwnersLength >= 8 + 4 * draw && U32(_fxOwners, 0) == Capture.Draws.Count ? U32(_fxOwners, 4 + 4 * draw) : 0;
+        private bool FxOwned => _fxOwnersLength >= 4 && U32(_fxOwners, 0) == Capture.Draws.Count;
+        /// <summary>Lane R1, for the checks: the stable effect id of a draw of the capture, or null.</summary>
+        internal string IdOf(int draw) => _owners.IdAt(draw, _level);
+        internal uint FxOwner(int draw) => _fxOwnersLength >= 8 + 4 * draw && U32(_fxOwners, 0) == Capture.Draws.Count ? U32(_fxOwners, 4 + 4 * draw) : 0;
+        /// <summary>
+        /// Lane R1: called once the capture to show is chosen, before its draws are gone through. The game's events
+        /// are taken again here: every event whose effect is in this capture has fired by now, while the poll at the
+        /// frame's start may have come before it (the game runs on beside the frame).
+        /// </summary>
+        internal Action<FfxGame, Snapshot> CaptureChosen;
+        /// <summary>Lane R1, for the checks: draws shown of a footstep or death the replacements had not been offered yet (always 0: the events are polled when the capture is chosen).</summary>
+        internal long FxEarlyDraws { get; private set; }
+        /// <summary>Lane R1, for the checks: captures exchanged for the newest one with owners, and captures shown without owners.</summary>
+        internal int FxOwnerRetakes { get; private set; }
+        internal int FxOwnerMisses { get; private set; }
         private readonly Dictionary<string, Texture2D> _textures = new();
         private readonly Dictionary<string, (Task<TextureResult> Work, int Attempts, uint Retry)> _loads = new();
         private readonly Dictionary<(string Texture, Look State, bool Linear), Material> _materials = new();
@@ -71,7 +85,24 @@ namespace FFXU.Runtime.Effects
                 // Owners must always be fetched for the update actually decoded.
                 if (!valid || Capture.Update < state.Update) _seen = -1;
                 _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
-                _fxOwnersLength = valid ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
+                _fxOwnersLength = valid && Remaster.EffectReplacements.AnyOn ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
+                // Lane R1: when the update asked for is no longer kept, the game hands out its newest capture,
+                // which is drawn after the last boundary and has no owners yet. While a replacement needs them, take
+                // the newest capture that has (one update older at most) instead. Never under the Classic look.
+                if (valid && Capture.Draws.Count != 0 && Remaster.EffectReplacements.NeedsOwners(Capture.Update) && !FxOwned)
+                {
+                    long owned = game.FxOwnedUpdate;
+                    if (owned >= 0 && owned != Capture.Update)
+                    {
+                        valid = Capture.Decode(_bytes, game.EffectDrawsInto((uint)owned, ref _bytes));
+                        if (!valid || Capture.Update < state.Update) _seen = -1;
+                        _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
+                        _fxOwnersLength = valid ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
+                        FxOwnerRetakes++;
+                    }
+                    if (valid && Capture.Draws.Count != 0 && !FxOwned) FxOwnerMisses++;
+                }
+                CaptureChosen?.Invoke(game, state);
                 Remaster.EffectReplacements.BeginCapture();
                 Revision++;
             }
@@ -90,11 +121,13 @@ namespace FFXU.Runtime.Effects
                 if (d.Pass > PassAfterPost || d.Vertices == 0 || d.IndexCount < 3) continue;
                 // Lane R1: a recreated effect stands in for this draw's effect (its id, or its game event).
                 string id = _owners.IdAt(i, _level);
-                if (Remaster.EffectReplacements.Skips(id, FxOwner(i)))
+                uint fxOwner = FxOwner(i);
+                if (Remaster.EffectReplacements.Skips(id, fxOwner))
                 {
                     Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
                     continue;
                 }
+                if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
                 int first = used;

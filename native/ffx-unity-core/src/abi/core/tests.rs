@@ -278,14 +278,27 @@ fn headless_real_clock_and_besaid_devsave() {
         ffxu_scan_input(g, 0xc8, 1);
     }
     let mut steps = Vec::new();
+    // An update's draw owners are stored before its snapshot can be read: a
+    // frontend that reads snapshot U always finds owners(U) (asked the other
+    // way round here, so a boundary between the two reads cannot fail it).
+    let (mut checked, mut late) = (0u32, 0u32);
     wait_for(g, || {
         let mut held = Buf::default();
         if unsafe { crate::abi::fx_events(g, &mut held) } == 1 {
             steps.extend_from_slice(unsafe { slice::from_raw_parts(held.ptr, held.len as usize) });
         }
+        let shown = unsafe { ffxu_snapshot_update(g) };
+        let owned = crate::abi::fx_owned_update();
+        if shown > 0 && owned >= 0 {
+            checked += 1;
+            late += u32::from(owned < shown);
+        }
         steps.len() >= 2 * 48
     });
     unsafe { ffxu_scan_input(g, 0xc8, 0) };
+    eprintln!("owners before snapshots: {checked} reads, {late} with the snapshot ahead");
+    assert!(checked > 10, "{checked}");
+    assert_eq!(late, 0, "a snapshot was readable before its draw owners");
     let word = |i: usize| u32::from_le_bytes(steps[4 * i..4 * i + 4].try_into().unwrap());
     eprintln!(
         "footstep: slot {} id {:#x} sound kind {} id {:#x} ground {:#x} table {:#x} at {:?}",

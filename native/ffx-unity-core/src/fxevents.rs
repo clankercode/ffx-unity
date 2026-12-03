@@ -388,8 +388,11 @@ struct State {
 
 /// Events kept while Unity does not ask (the oldest go first).
 const MAX_EVENTS: usize = 256;
-/// How many updates' owners are kept.
-const KEPT: usize = 6;
+/// How many updates' owners are kept: a second of them. A frontend asks for
+/// the update its frame shows, and one slow frame spans several updates; with
+/// too few kept its draws came back without owners and the game's own effect
+/// showed for that frame (seen at 4 frames a second, 2026-12-04).
+const KEPT: usize = 32;
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
@@ -714,6 +717,16 @@ pub fn owners(update: u32) -> Option<Arc<Owners>> {
         .cloned()
 }
 
+/// The newest update whose owners are stored.
+///
+/// The host publishes an update's capture when the game draws it, one step
+/// before the boundary at which its owners can be named. A reader that was
+/// handed the newest capture (no owners yet) asks for this update's instead.
+#[must_use]
+pub fn owned_update() -> Option<u32> {
+    state().owners.back().map(|o| o.update)
+}
+
 /// [`Owners`] as words: the draw count, then each draw's owner.
 #[must_use]
 pub fn encode_owners(o: &Owners) -> Vec<u8> {
@@ -776,12 +789,20 @@ pub fn observe(shared: &Arc<Shared>) {
                     let r = u32::from(m.u16(units + u * UNIT_SIZE + 0x14));
                     (r, m.u32(ET_EFF + (r % ET_EFFS) * 0x20))
                 });
+                // a record's unit (the walk effect's draws name a draw record)
+                let of_record = m.u32(hi.wrapping_add(RECORD_UNIT));
+                let via = (unit.is_none() && of_record != 0 && of_record < count).then(|| {
+                    let at = units + of_record * UNIT_SIZE;
+                    (of_record, m.u16(at + 0x1a), m.u16(at + 0x1c), m.u32(at))
+                });
                 eprintln!(
-                    "fx-trace draw u={} i={i} key={:#x} unit={unit:?} eff={effect:x?} owner={w:#x} flags={:#x} verts={} tex={}",
+                    "fx-trace draw u={} i={i} key={:#x} unit={unit:?} via={via:x?} eff={effect:x?} owner={w:#x} flags={:#x} verts={} at={:?} colour={:?} tex={}",
                     snap.update,
                     d.key,
                     d.flags,
                     d.positions.len(),
+                    d.positions.first(),
+                    d.colours.first(),
                     d.texture.rsplit('/').next().unwrap_or("")
                 );
             }

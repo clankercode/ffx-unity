@@ -245,6 +245,65 @@ public sealed class EffectReplacementTests
     }
 
     [Test]
+    public void WhatIsActiveIsReportedAndTheClassicLookForcesEverythingOff()
+    {
+        Assert.That(EffectReplacements.AnyOn, Is.False, "nothing registered");
+        Assert.That(EffectReplacements.Describe(), Is.EqualTo("classic"));
+        EffectReplacements.Register(EffectReplacements.FootstepKey(FootSurfaces.Sand), new Probe(), RemasterRuntime.FootstepsSetting);
+        EffectReplacements.Register(EffectReplacements.DeathKey, new Probe(), RemasterRuntime.PyrefliesSetting);
+        Assert.That(EffectReplacements.AnyOn, Is.True);
+        Assert.That(EffectReplacements.Describe(), Is.EqualTo("remastered (event-footstep-sand, event-death)"));
+
+        EffectReplacements.SetEnabled(RemasterRuntime.FootstepsSetting, false);
+        Assert.That(EffectReplacements.Describe(), Is.EqualTo("remastered (event-death)"));
+        EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, false);
+        Assert.That(EffectReplacements.AnyOn, Is.False, "every effect switched off is Classic");
+
+        EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, true);
+        EffectReplacements.Master = false;
+        Assert.That(EffectReplacements.AnyOn, Is.False);
+        Assert.That(EffectReplacements.Describe(), Is.EqualTo("classic"));
+
+        // --look=classic wins over each setting
+        Assert.That(RemasterRuntime.Effective(true, forceClassic: true), Is.False);
+        Assert.That(RemasterRuntime.Effective(true, forceClassic: false), Is.True);
+        Assert.That(RemasterRuntime.Effective(false, forceClassic: false), Is.False);
+    }
+
+    [Test]
+    public void DrawOwnersAreNeededOnlyWhileATakenEventsEffectMayBeDrawn()
+    {
+        Assert.That(EffectReplacements.NeedsOwners(100), Is.False, "nothing taken: the classic path is as it was");
+        EffectReplacements.Register(EffectReplacements.FootstepKey(FootSurfaces.Sand), new Probe());
+        Assert.That(EffectReplacements.NeedsOwners(100), Is.False, "registered, nothing taken yet");
+        EffectReplacements.Take(One(Footstep(1, update: 67)), Beach);
+        Assert.That(EffectReplacements.NeedsOwners(67), Is.True);
+        Assert.That(EffectReplacements.NeedsOwners(68), Is.True);
+        Assert.That(EffectReplacements.NeedsOwners(666), Is.True);
+        Assert.That(EffectReplacements.NeedsOwners(667), Is.False, "long after: the effect is over");
+        Assert.That(EffectReplacements.NeedsOwners(3), Is.False, "a loaded save restarted the update count");
+        EffectReplacements.Master = false;
+        Assert.That(EffectReplacements.NeedsOwners(68), Is.False, "Effects: Classic");
+    }
+
+    [Test]
+    public void ADrawOfAnEventNotYetOfferedIsTold()
+    {
+        uint Word(uint kind, uint serial) => kind << 24 | (serial & 0xffff) << 8 | 1;
+        Assert.That(EffectReplacements.Offered(Word(3, 1)), Is.False, "no event yet");
+        Assert.That(EffectReplacements.Offered(0), Is.False);
+        // offered and left to the classic effect (nothing registered) counts as offered
+        EffectReplacements.Take(One(Footstep(5, update: 67)), Beach);
+        Assert.That(EffectReplacements.Offered(Word(3, 5)), Is.True);
+        Assert.That(EffectReplacements.Offered(Word(3, 4)), Is.True, "an older event's draws");
+        Assert.That(EffectReplacements.Offered(Word(3, 6)), Is.False, "the game is one event ahead of the poll");
+        Assert.That(EffectReplacements.Offered(Word(4, 5)), Is.False, "deaths count on their own");
+        EffectReplacements.Take(One(Footstep(0x10002, update: 70)), Beach);
+        Assert.That(EffectReplacements.Offered(Word(3, 0xffff)), Is.True, "the serial's low 16 bits wrap");
+        Assert.That(EffectReplacements.Offered(Word(3, 3)), Is.False);
+    }
+
+    [Test]
     public void OnlyTheNewestEventsAreRemembered()
     {
         EffectReplacements.Register(EffectReplacements.DeathKey, new Probe());
@@ -339,71 +398,80 @@ public sealed class EffectReplacementTests
         }
     }
 
+    /// <summary>Runs <paramref name="body"/> once (the first call of a method may allocate), then requires it to allocate nothing.</summary>
+    private static void NoAllocation(string what, Action body)
+    {
+        body();
+        Assert.That(() => body(), Is.Not.AllocatingGCMemory(), what);
+    }
+
     [Test]
     public void TheSeamsPerFrameCallsDoNotAllocate()
     {
         // (GC.GetAllocatedBytesForCurrentThread reads 0 in the players: this is the check that counts)
         var glow = new Quiet();
-        var steps = new Quiet();
         EffectReplacements.Register("bsil00-fp15", glow);
-        EffectReplacements.Register(EffectReplacements.FootstepKey(FootSurfaces.Sand), steps);
+        EffectReplacements.Register(EffectReplacements.FootstepKey(FootSurfaces.Sand), new Quiet());
         EffectReplacements.Register(EffectReplacements.DeathKey, new Quiet());
         var positions = new[] { Vector3.zero, Vector3.one, Vector3.up, Vector3.right };
-        var bytes = new byte[FxEvent.Size * 2];
-        var decoded = new List<FxEvent>(64);
         var context = Context(1f / 60);
         var clock = new EffectClock();
         uint serial = 1;
         long update = 10;
-        void Frame()
+        // warm: more events than are remembered, so the set of taken events is full and turning over
+        for (int i = 0; i < 300; i++)
         {
-            // a frame as RemasterRuntime and EffectDrawView run it: two new events, one capture of 40 draws
-            Footstep(serial++).CopyTo(bytes, 0);
-            Death(serial++).CopyTo(bytes, FxEvent.Size);
-            decoded.Clear();
-            FxEvent.Decode(bytes, decoded);
-            for (int i = 0; i < decoded.Count; i++) EffectReplacements.Take(decoded[i], Beach);
-            EffectReplacements.BeginCapture();
-            for (uint draw = 0; draw < 40; draw++)
-            {
-                string id = draw % 4 == 0 ? "bsil00-fp15" : null;
-                if (EffectReplacements.Skips(id, draw % 4 == 1 ? OwnerWord(3, serial - 2, 0) : 0))
-                    EffectReplacements.NoteSkipped(id, positions, 0, 4);
-            }
-            clock.Advance(++update, 0.5f);
-            EffectReplacements.Tick(context, 0.5f);
+            EffectReplacements.Take(new FxEvent(FxEvent.Footstep, 1, 0, 1, 1, 0, 0, 2, Vector3.zero, serial++), Beach);
+            EffectReplacements.Take(new FxEvent(FxEvent.Death, 1, 10, 1, 0x14, 3, 0, 0x2a, Vector3.zero, serial++), Beach);
         }
-        // the event builders above allocate their arrays: only the seam's own calls are measured
-        var one = new FxEvent(FxEvent.Footstep, 1, 0, 1, 1, 0, 0, 2, Vector3.zero, 7);
-        for (int i = 0; i < 300; i++) Frame(); // warm: the remembered events' set is full and turning over
-        Assert.That(() =>
+
+        NoAllocation("taking events", () =>
         {
-            for (uint k = 0; k < 600; k++)
+            for (int k = 0; k < 600; k++)
             {
-                EffectReplacements.Take(new FxEvent(FxEvent.Footstep, 1, 0, 1, 1, 0, 0, 2, Vector3.zero, 1000 + k), Beach);
-                EffectReplacements.Take(new FxEvent(FxEvent.Death, 1, 10, 1, 0x14, 3, 0, 0x2a, Vector3.zero, 5000 + k), Beach);
+                EffectReplacements.Take(new FxEvent(FxEvent.Footstep, 1, 0, 1, 1, 0, 0, 2, Vector3.zero, serial++), Beach);
+                EffectReplacements.Take(new FxEvent(FxEvent.Death, 1, 10, 1, 0x14, 3, 0, 0x2a, Vector3.zero, serial++), Beach);
+            }
+        });
+        NoAllocation("a capture's draws", () =>
+        {
+            for (int k = 0; k < 600; k++)
+            {
                 EffectReplacements.BeginCapture();
                 for (uint draw = 0; draw < 40; draw++)
                 {
                     string id = draw % 4 == 0 ? "bsil00-fp15" : null;
-                    if (EffectReplacements.Skips(id, draw % 4 == 1 ? OwnerWord(3, 1000 + k, 0) : 0))
+                    if (EffectReplacements.Skips(id, draw % 4 == 1 ? OwnerWord(3, serial - 2, 0) : 0))
                         EffectReplacements.NoteSkipped(id, positions, 0, 4);
                 }
-                clock.Advance(++update, 0.5f);
-                EffectReplacements.Tick(context, 0.5f);
-                FootSurfaces.Of(one, Beach);
             }
-        }, Is.Not.AllocatingGCMemory());
+        });
+        NoAllocation("the clock", () =>
+        {
+            for (int k = 0; k < 600; k++) clock.Advance(++update, 0.5f);
+        });
+        NoAllocation("the frame's tick", () =>
+        {
+            for (int k = 0; k < 600; k++) EffectReplacements.Tick(context, 0.5f);
+        });
+        var step = new FxEvent(FxEvent.Footstep, 1, 0, 1, 1, 0, 0, 2, Vector3.zero, 7);
+        FootSurfaces.MapLevel("kino00", 2, "");
+        NoAllocation("naming a surface", () =>
+        {
+            for (int k = 0; k < 600; k++) { FootSurfaces.Of(step, Beach); EffectReplacements.KeyOf(step, Beach); }
+        });
         Assert.That(EffectReplacements.SkippedDraws, Is.GreaterThan(600 * 10));
         Assert.That(glow.Ticks, Is.GreaterThan(600));
 
         // decoding into a list that has grown allocates nothing either
+        var bytes = new byte[FxEvent.Size * 2];
         Footstep(1).CopyTo(bytes, 0);
         Death(2).CopyTo(bytes, FxEvent.Size);
-        Assert.That(() =>
+        var decoded = new List<FxEvent>(64);
+        NoAllocation("decoding events", () =>
         {
             for (int k = 0; k < 200; k++) { decoded.Clear(); FxEvent.Decode(bytes, decoded); }
-        }, Is.Not.AllocatingGCMemory());
+        });
         Assert.That(decoded, Has.Count.EqualTo(2));
     }
 

@@ -39,13 +39,20 @@ namespace FFXU.Runtime.Effects.Remaster
         private void ApplySettings()
         {
             var u = UserSettings.Current;
-            if (_applied && u.RemasteredEffects == _master && u.RemasteredPyreflies == _pyreflies && u.RemasteredFootsteps == _footsteps) return;
-            _applied = true; _master = u.RemasteredEffects; _pyreflies = u.RemasteredPyreflies; _footsteps = u.RemasteredFootsteps;
+            // --look=classic wins over the settings: Classic stays the yardstick (design 7.1)
+            bool master = Effective(u.RemasteredEffects, GameSettings.ForceClassic), pyreflies = Effective(u.RemasteredPyreflies, GameSettings.ForceClassic),
+                footsteps = Effective(u.RemasteredFootsteps, GameSettings.ForceClassic);
+            if (_applied && master == _master && pyreflies == _pyreflies && footsteps == _footsteps) return;
+            _applied = true; _master = master; _pyreflies = pyreflies; _footsteps = footsteps;
             if (EffectReplacements.Master && !_master) EffectReplacements.KillAll();
             EffectReplacements.Master = _master;
             EffectReplacements.SetEnabled(PyrefliesSetting, _pyreflies);
             EffectReplacements.SetEnabled(FootstepsSetting, _footsteps);
+            Debug.Log($"ffxu effects: {EffectReplacements.Describe()}");
         }
+
+        /// <summary>A switch as it takes effect: the user's setting, unless the Classic look is forced.</summary>
+        public static bool Effective(bool setting, bool forceClassic) => setting && !forceClassic;
 
         /// <summary>Before the classic draws are built: the game's new events, each offered to its replacement.</summary>
         public void Poll(FfxGame game, Snapshot s)

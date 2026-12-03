@@ -14,7 +14,8 @@ namespace FFXU.Runtime.Effects.Remaster
     {
         /// <summary>A character's height the sizes below are for, world units; a print is about a seventh of it.</summary>
         public const float CharacterHeight = 17;
-        public float PrintLength = 2.7f, PrintWidth = 1.25f;
+        /// <summary>The print's box, world units: the sole fills about 0.93 of its length and 0.6 of its width (the rest is the pushed-up rim).</summary>
+        public float PrintLength = 3.1f, PrintWidth = 1.95f;
         /// <summary>
         /// The print is projected down from this far above the ground (the character's root height under the foot)
         /// and lands on what is within Reach below that: enough for a slope, too little to reach the leg.
@@ -25,7 +26,8 @@ namespace FFXU.Runtime.Effects.Remaster
 
         private struct Walker { public int Slot; public Vector3 Root; public double At; }
         private readonly Walker[] _walkers = new Walker[24];
-        private readonly Footprints _prints;
+        private Footprints _prints;
+        private bool _triedPrints;
         private readonly Transform _parent;
         private int _started;
         private double _now;
@@ -41,20 +43,21 @@ namespace FFXU.Runtime.Effects.Remaster
         public SandFootsteps(Transform parent)
         {
             _parent = parent;
-            _prints = Footprints.Create(parent);
             for (int i = 0; i < _walkers.Length; i++) _walkers[i].Slot = -1;
         }
 
         public override int Started => _started;
         public override int Showing => _prints?.Alive ?? 0;
         public override string Describe() =>
-            $"{Showing} footprint(s) of {_prints?.Made ?? 0}, headings {ByMovement} by movement and {ByFacing} by facing (agreement {FacingAgreement:F2}), foot {(_started == 0 ? 0 : _footHeight / _started):F2} above the root";
+            $"{Showing} footprint(s) of {_prints?.Made ?? 0}, headings {ByMovement} by movement and {ByFacing} by facing (agreement {FacingAgreement:F2}), foot {(_started == 0 ? 0 : _footHeight / _started):F2} above the root; {_prints?.Describe() ?? "no footprints"}";
 
         public override bool Accepts(in FxEvent e) => e.Kind == FxEvent.Footstep;
 
         public override void OnEvent(in FxEvent e, in EffectContext c)
         {
             _started++;
+            // made at the first step taken: under Classic there is no pool and no pass at all
+            if (!_triedPrints) { _triedPrints = true; _prints = Footprints.Create(); }
             var foot = e.Position;
             var root = c.Actor != null ? c.Actor.position : foot;
             _footHeight += foot.y - root.y;
@@ -86,7 +89,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 // many walkers at once: shorter lives, so the pool's oldest has faded before it is taken over
                 life *= Mathf.Clamp(1.5f - _prints.Alive / (float)Footprints.Capacity, 0.5f, 1f);
                 var ground = new Vector3(foot.x, c.Actor != null ? root.y : foot.y, foot.z);
-                _prints.Add(ground + Vector3.up * Lift, heading, left, PrintLength, PrintWidth, Reach, life, seed, 0.75f + 0.25f * strength);
+                _prints.Add(c.Time, ground + Vector3.up * Lift, heading, left, PrintLength, PrintWidth, Reach, life, seed, 0.75f + 0.25f * strength);
             }
             Puff(foot, heading, strength, c);
         }

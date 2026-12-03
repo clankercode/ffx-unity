@@ -8,9 +8,9 @@ namespace FFXU.Runtime.Effects
     internal sealed class EffectsRuntime : MonoBehaviour
     {
         internal static EffectsRuntime Instance { get; private set; }
-        // The Classic checkpoint samples this after rendering. When effect replacements are added,
-        // report the registry's effective state here rather than the command-line request.
-        internal bool HasActiveReplacement => false;
+        // The Classic checkpoint samples this after rendering: the registry's effective state (a replacement
+        // is registered and switched on, so it may stand in for a classic effect), not the command-line request.
+        internal bool HasActiveReplacement => Remaster.EffectReplacements.AnyOn;
         internal EffectDrawView Draw { get; private set; }
         internal ClothView Cloth { get; private set; }
         internal DistortionView Distortion { get; private set; }
@@ -36,6 +36,7 @@ namespace FFXU.Runtime.Effects
             Draw = new EffectDrawView(); Cloth = new ClothView(); Distortion = new DistortionView();
             _test = EffectsTest.Create(this);
             _remaster = new Remaster.RemasterRuntime(transform);
+            Draw.CaptureChosen = _remaster.Poll;
         }
         private void LateUpdate()
         {

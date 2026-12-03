@@ -93,6 +93,14 @@ namespace FFXU.Runtime.Effects.Remaster
         private static readonly HashSet<uint> Taken = new();
         private static readonly Queue<uint> TakenOrder = new(RememberedEvents);
 
+        private static uint _lastTaken;
+        /// <summary>
+        /// The host's question: whether a capture of update <paramref name="update"/> may hold the classic draws of
+        /// an event a replacement took (one was taken in the last 20 seconds of updates). Its draws can then only be
+        /// shown with their owners.
+        /// </summary>
+        public static bool NeedsOwners(uint update) => Master && Taken.Count != 0 && update - _lastTaken < 600u;
+
         /// <summary>"Effects: Classic / Remastered": false draws every effect the classic way.</summary>
         public static bool Master { get; set; } = true;
         /// <summary>Classic draws skipped since the start (for the checks).</summary>
@@ -134,12 +142,41 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>The replacement registered under <paramref name="key"/>, or null.</summary>
         public static EffectReplacement Find(string key) => key != null && Entries.TryGetValue(key, out var entry) ? entry.Handler : null;
         private static bool On(Entry entry) => Master && IsEnabled(entry.Setting);
+        /// <summary>
+        /// Some replacement is registered and switched on: it stands in for its classic effect whenever the game
+        /// plays it. False is "Effects: Classic" in effect, whatever was asked for.
+        /// </summary>
+        public static bool AnyOn
+        {
+            get
+            {
+                if (!Master) return false;
+                foreach (var entry in Ordered) if (IsEnabled(entry.Setting)) return true;
+                return false;
+            }
+        }
+        /// <summary>The keys that are on, for the log: "classic", or "remastered (key, key)".</summary>
+        public static string Describe()
+        {
+            if (!AnyOn) return "classic";
+            var text = new System.Text.StringBuilder("remastered (");
+            bool first = true;
+            foreach (var entry in Ordered)
+            {
+                if (!IsEnabled(entry.Setting)) continue;
+                if (!first) text.Append(", ");
+                text.Append(entry.Key); first = false;
+            }
+            return text.Append(')').ToString();
+        }
 
         /// <summary>Removes everything (the game's end; the tests).</summary>
         public static void Reset()
         {
             foreach (var entry in Ordered) { entry.Handler.Kill(); entry.Handler.Dispose(); }
             Entries.Clear(); Ordered.Clear(); Settings.Clear(); Taken.Clear(); TakenOrder.Clear(); FootstepKeys.Clear();
+            _lastTaken = 0;
+            Array.Clear(NewestSerial, 0, 2); Array.Clear(AnyOffered, 0, 2);
             Master = true; SkippedDraws = 0;
         }
 
@@ -158,8 +195,11 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         public static EffectReplacement Take(in FxEvent e, string level)
         {
+            int kind = e.Kind == FxEvent.Footstep ? 0 : e.Kind == FxEvent.Death ? 1 : -1;
+            if (kind >= 0) { NewestSerial[kind] = e.Serial; AnyOffered[kind] = true; }
             if (KeyOf(e, level) is not string key || !Entries.TryGetValue(key, out var entry) || !On(entry) || !entry.Handler.Accepts(e))
                 return null;
+            _lastTaken = e.Update;
             if (Taken.Add(e.OwnerKey))
             {
                 if (TakenOrder.Count >= RememberedEvents) Taken.Remove(TakenOrder.Dequeue());
@@ -178,6 +218,21 @@ namespace FFXU.Runtime.Effects.Remaster
                 : id != null && Entries.TryGetValue(id, out var entry) && !entry.Event && On(entry);
             if (skip) SkippedDraws++;
             return skip;
+        }
+
+        // the newest serial offered to Take, per event kind (footstep, death)
+        private static readonly uint[] NewestSerial = new uint[2];
+        private static readonly bool[] AnyOffered = new bool[2];
+        /// <summary>
+        /// Whether the event a draw's owner word names was offered to <see cref="Take"/> already (taken or left to
+        /// the classic effect). False: the draw is of an event the game made after the last poll, so nothing has
+        /// decided about it yet. The checks count such draws; there must be none.
+        /// </summary>
+        public static bool Offered(uint ownerWord)
+        {
+            int kind = (int)(ownerWord >> 24) - 3;
+            if (kind < 0 || kind > 1 || !AnyOffered[kind]) return false;
+            return (ushort)((ownerWord >> 8) - NewestSerial[kind]) is 0 or >= 0x8000;
         }
 
         /// <summary>The host's call (EffectDrawView): a new capture's draws are about to be gone through.</summary>
