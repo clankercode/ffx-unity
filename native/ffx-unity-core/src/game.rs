@@ -198,7 +198,7 @@ impl Game {
         let seconds = if seconds.is_nan() {
             0.0
         } else {
-            seconds.clamp(0.0, 3600.0)
+            seconds.clamp(0.0, 2.0)
         };
         let limit = Duration::from_secs_f64(seconds);
         let start = Instant::now();
@@ -309,6 +309,16 @@ impl Game {
         } else {
             speed
         }
+    }
+
+    pub(crate) fn set_fast(&mut self, enabled: bool) -> bool {
+        let Some(shared) = self.shared().filter(|_| self.running()) else {
+            return self.fail("game is not running or has not booted");
+        };
+        self.bridge.audio.set_muted(enabled);
+        shared.clock.set_frame_interval(enabled.then_some(0.0));
+        shared.clock.set_vsync(enabled.then_some(false));
+        true
     }
 
     fn enqueue(&mut self, job: Job) -> bool {
@@ -431,6 +441,47 @@ fn run_game(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_times_out_and_consumes_a_handle_with_a_stuck_thread() {
+        let (release, stuck) = std::sync::mpsc::channel::<()>();
+        let thread = thread::spawn(move || {
+            let _ = stuck.recv();
+        });
+        let bridge = Arc::new(Bridge::default());
+        let g = Box::new(Game {
+            bridge: Arc::clone(&bridge),
+            shared: Arc::default(),
+            outcome: Arc::default(),
+            thread: Some(thread),
+            started: Instant::now(),
+            boot_speed: Arc::new(Mutex::new(1.0)),
+            error: String::new(),
+            held: Vec::new(),
+            fx: Vec::new(),
+            cloth: Vec::new(),
+            snapshots: None,
+            inbox: Arc::default(),
+            results: Arc::default(),
+        });
+        // Release even if a regression blocks stop indefinitely, so the test fails instead of hanging.
+        let watchdog = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(500));
+            drop(release);
+        });
+        let ptr = Box::into_raw(g);
+        let start = Instant::now();
+        let result = unsafe { crate::abi::ffxu_stop(ptr, 0.02) };
+        let elapsed = start.elapsed();
+        let references = Arc::strong_count(&bridge);
+        watchdog.join().unwrap();
+        assert_eq!(result, -1);
+        assert_eq!(references, 1);
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "stop took {elapsed:?}"
+        );
+    }
 
     #[test]
     fn a_game_error_outranks_an_older_rejected_request() {

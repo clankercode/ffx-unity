@@ -246,6 +246,7 @@ pub struct AudioQueue {
     ring: Mutex<AudioRing>,
     /// The game asked for the output (`audio_start`) and has not ended.
     started: AtomicBool,
+    muted: AtomicBool,
     underruns: AtomicU64,
     /// Frames dropped (the queue was full).
     dropped: AtomicU64,
@@ -287,6 +288,14 @@ impl AudioQueue {
         lock(&self.ring).clear();
     }
 
+    /// Silence fast-run output and discard its audio rather than playing it on resume.
+    pub(crate) fn set_muted(&self, muted: bool) {
+        let mut ring = lock(&self.ring);
+        if self.muted.swap(muted, Ordering::AcqRel) != muted {
+            ring.clear();
+        }
+    }
+
     /// A player is attached (true) or gone (false). Either way the queue
     /// starts empty (and its mean anew).
     #[cfg(test)]
@@ -306,7 +315,9 @@ impl AudioQueue {
     }
 
     fn running_at(&self, now: Instant) -> bool {
-        self.started.load(Ordering::Acquire) && lock(&self.ring).active(now)
+        self.started.load(Ordering::Acquire)
+            && !self.muted.load(Ordering::Acquire)
+            && lock(&self.ring).active(now)
     }
 
     /// Frames queued and not pulled yet.
@@ -330,7 +341,10 @@ impl AudioQueue {
 
     fn push_at(&self, block: &[f32], now: Instant) {
         let mut r = lock(&self.ring);
-        if !r.active(now) || !self.started.load(Ordering::Acquire) {
+        if !r.active(now)
+            || !self.started.load(Ordering::Acquire)
+            || self.muted.load(Ordering::Acquire)
+        {
             return;
         }
         r.tick(now);
@@ -370,7 +384,7 @@ impl AudioQueue {
             r.since = None;
         }
         r.last_pull = Some(now);
-        if !self.started.load(Ordering::Acquire) {
+        if !self.started.load(Ordering::Acquire) || self.muted.load(Ordering::Acquire) {
             out.fill(0.0);
             return 0;
         }
@@ -592,6 +606,13 @@ impl Bridge {
                 slot.vibration = [0; 2];
             }
         }
+    }
+
+    /// The low- and high-frequency XInput motor speeds, or no connected pad.
+    pub(crate) fn pad_vibration(&self, index: usize) -> Option<[u16; 2]> {
+        let pads = lock(&self.pads);
+        let slot = pads.get(index)?;
+        slot.pad.map(|_| slot.vibration)
     }
 
     /// The program's message boxes so far.
@@ -1271,6 +1292,21 @@ mod tests {
         let s = p.xinput_state(0).unwrap();
         assert_eq!(u16::from_le_bytes([s[4], s[5]]), 0x1000);
         assert!(p.xinput_state(1).is_err());
+    }
+
+    #[test]
+    fn rumble_preserves_motor_order_and_clears_on_disconnect() {
+        let bridge = Arc::new(Bridge::default());
+        let p = UnityPlatform::new(Arc::clone(&bridge));
+        bridge.put_pad(1, 42, Some(Pad::default()));
+        assert_eq!(p.xinput_set_state(1, [0x34, 0x12, 0x78, 0x56]), 0);
+        assert_eq!(bridge.pad_vibration(1), Some([0x1234, 0x5678]));
+        assert_eq!(bridge.pad_vibration(0), None);
+        assert_eq!(bridge.pad_vibration(PADS), None);
+        bridge.put_pad(1, 43, None);
+        assert_eq!(bridge.pad_vibration(1), None);
+        bridge.put_pad(1, 44, Some(Pad::default()));
+        assert_eq!(bridge.pad_vibration(1), Some([0, 0]));
     }
 
     /// One of the mixer's blocks (1,600 frames), left `v`, right -`v`.
