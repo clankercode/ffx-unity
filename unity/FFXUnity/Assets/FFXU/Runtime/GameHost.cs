@@ -32,7 +32,7 @@ namespace FFXU.Runtime
         private readonly HashSet<object> _captors = new();
         private GameAudio? _audio;
         private BootSelfTest? _selfTest;
-        private bool _focused, _requestOpen;
+        private bool _focused, _assumeFocus, _requestOpen;
         private int _devsave;
         private Vector2Int _sizeSent, _screenSent, _originSent;
 
@@ -45,7 +45,8 @@ namespace FFXU.Runtime
             Instance = this;
             DontDestroyOnLoad(gameObject);
             GameStateView.Frozen = false;
-            _focused = Application.isFocused;
+            _assumeFocus = GameSettings.Flag("assume-focus");
+            _focused = _assumeFocus || Application.isFocused;
         }
 
 #if UNITY_EDITOR
@@ -175,6 +176,9 @@ namespace FFXU.Runtime
 
         private void OnApplicationFocus(bool focused)
         {
+            // --assume-focus (the self-checks under a private Xvfb, which has no window manager focus to give): the
+            // window is treated as focused throughout, as gd-ffx's headless runs never lose it.
+            if (_assumeFocus) focused = true;
             _focused = focused;
             if (!Started || Game == null) return;
             if (!focused) _input.ReleaseHeld(Game);

@@ -67,6 +67,13 @@ FFX_NO_STEAM=1 xvfb-run -a tools/capped.sh nice -n 10 \
   --data-dir="$PWD/.scratch/b1/devsave-data" --selftest-devsave --devsave=7
 ```
 
-`--devsave=N` requests a developer save once an event starts. F10 toggles
-runtime state. `--no-game` leaves just the scaffold scene. World and game UI
-rendering are not part of this boot check.
+`--devsave=N` requests a developer save once an event starts. F12 shows the
+developer overlay, F9 the frame times, F10 the options; F1-F4 always reach
+the game (its boosters). `--no-game` leaves just the scaffold scene. World and
+game UI rendering are not part of this boot check.
+
+`--assume-focus` treats the window as focused throughout. A private Xvfb has
+no window manager to give the player focus, and without focus the player
+sends the game no input and the game's input devices stay unacquired. Every
+self-check that presses keys (menus, battle, UX, saves) passes it under Xvfb.
+Never use it for normal play.
