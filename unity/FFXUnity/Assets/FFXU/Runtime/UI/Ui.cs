@@ -180,7 +180,7 @@ namespace FFXU.Runtime.UI
             if (label.text != text) label.text = text;
         }
 
-        internal static UnityEngine.Camera Camera => UnityEngine.Camera.main;
+        internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
     }
 
     internal sealed class UiText

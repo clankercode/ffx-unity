@@ -26,7 +26,7 @@ namespace FFXU.Runtime.UI
             _panel = Ui.Panel(root, "battle-command", 310);
             _panel.style.left = Length.Percent(6); _panel.style.bottom = Length.Percent(6);
             _title = Ui.Label(_panel, "ui-title"); _commands = ui.Menu(_panel, "commands");
-            _target = Ui.Label(_panel); _targets = ui.Menu(_panel, "targets", true);
+            _target = Ui.Label(_panel); _targets = ui.Menu(_panel, "targets");
             _end = new BattleEndView(root, ui);
             Ui.Show(_panel, false);
         }
