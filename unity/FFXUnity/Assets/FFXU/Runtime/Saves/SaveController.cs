@@ -29,10 +29,10 @@ namespace FFXU.Runtime.Saves
         internal Task Delete(SaveEntry entry) => Task.Run(() => _library.Delete(entry));
         internal Task Keep(SaveEntry entry) => Task.Run(() => _library.Keep(entry, entry.Label));
 
-        internal void SaveNumbered(FfxGame game, SaveEntry? overwrite)
+        internal void SaveNumbered(FfxGame game, SaveEntry? overwrite, byte[]? thumbnail = null)
         {
             if (Busy) return;
-            Save(game, null);
+            Save(game, thumbnail);
             if (_packed == null) return;
             _numbered = true;
             _classic = !game.AnywhereActive;
@@ -74,7 +74,7 @@ namespace FFXU.Runtime.Saves
                         _write = Task.Run(() =>
                         {
                             if (!numbered) return _library.Save(packed, metadata, thumbnail, "Quick save", false);
-                            _library.WriteNumbered(classic, overwrite, packed);
+                            _library.WriteNumbered(classic, overwrite, packed, metadata, thumbnail);
                             return overwrite ?? new SaveEntry();
                         });
                     }

@@ -57,6 +57,41 @@ namespace FFXU.Tests.EditMode
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void OverwriteReplacesSidecarsOrRemovesAbsentOnes(bool withMetadata, bool withPicture)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-overwrite-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(root, "anywhere")).FullName;
+                var slot = Path.Combine(directory, "ffx_001");
+                File.WriteAllBytes(slot, new byte[SaveLibrary.SaveSize]);
+                File.WriteAllText(slot + ".json", "{\"version\":1,\"metadata\":\"old\"}");
+                File.WriteAllBytes(slot + ".png", new byte[] { 1, 2, 3 });
+                var library = new SaveLibrary(root);
+                var entry = library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0];
+                var replacement = new byte[SaveLibrary.SaveSize];
+                replacement[0x14] = 42;
+                var picture = new byte[] { 4, 5, 6 };
+                library.WriteNumbered(false, entry, replacement, withMetadata ? "new" : null,
+                    withPicture ? picture : null);
+
+                Assert.That(File.ReadAllBytes(slot), Is.EqualTo(replacement));
+                Assert.That(File.Exists(slot + ".json"), Is.EqualTo(withMetadata));
+                Assert.That(File.Exists(slot + ".png"), Is.EqualTo(withPicture));
+                var updated = library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0];
+                Assert.That(updated.metadata, Is.EqualTo(withMetadata ? "new" : ""));
+                if (withPicture) Assert.That(File.ReadAllBytes(updated.Thumbnail), Is.EqualTo(picture));
+                else Assert.That(updated.Thumbnail, Is.Empty);
+                Assert.That(Directory.GetFileSystemEntries(directory),
+                    Has.Length.EqualTo(1 + (withMetadata ? 1 : 0) + (withPicture ? 1 : 0)));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
         [Test]
         public void SelectedSaveReadsPartyStatsFromItsOwnGameRecord()
         {
