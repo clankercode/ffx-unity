@@ -136,6 +136,10 @@ client implements:
   - `names`: 27 `[macrodic section, index]` pairs. Each client reads the names from its own install, so no game
     text is in the file.
 
+  **Update (2026-12-04):** branch `chat` at `44be225`, sha1 `0eaf5b6db85608e9c016fc05b20b898d83e9732d` (replaces
+  the one above). One look-alike key changed: ϲ (U+03F2) now folds to ς (U+03C2), because NFKD runs first. There's
+  a new `every_lookalike_letter` skeleton vector. Nothing else changed.
+
   The chief sends the merge commit.
 
 **What this means for FFXU:**

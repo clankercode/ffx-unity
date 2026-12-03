@@ -212,6 +212,11 @@ progress build 010). Their session:
 
 The log shows title → `znkd06` → title three times.
 
+**What they picked** (the owner, later the same day): an autosave, and slot 1 too, both refused. Another autosave
+loaded fine later, and so does a developer save (`--devsave`). So cover both books in the reproduction: the
+Anywhere autosave and a Classic slot, each picked from a title reached by returning from play, not only from the
+first title after start-up.
+
 **Likely cause:** `native/ffx-unity-core/src/abi/saves/load.rs` `load()` treats the title as settled only while
 `g_SaveData+2` still holds the opening map (`0x15c`). After a game has been loaded or played, `g_SaveData` holds
 that game's map. So a later title is never "settled", and the field check (`eligibility`) refuses it.
