@@ -110,12 +110,19 @@ pub unsafe extern "C" fn ffxu_audio_holds(g: *mut Game, buf: *mut c_char, cap: u
         })
     };
     boundary(-1, || unsafe {
+        // the player's levels (ffxu_set_audio_volume), -1 where the game's settings rule
+        let levels = media::levels().map(|l| l.map_or(-1, i64::from));
         write_json(
             buf,
             cap,
-            &json!({"master": master, "music": music, "voice": voice, "sfx": sfx, "music_held": music_held, "voice_held": voice_held}),
+            &json!({"master": master, "music": music, "voice": voice, "sfx": sfx, "music_held": music_held, "voice_held": voice_held, "levels": levels}),
         )
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_set_audio_volume(_: *mut Game, kind: i32, level: i32) -> i32 {
+    boundary(0, || i32::from(media::set_volume(kind, level)))
 }
 
 #[unsafe(no_mangle)]
@@ -141,4 +148,31 @@ pub unsafe extern "C" fn ffxu_import_movie(name: *const c_char, buf: *mut c_char
             .unwrap_or_default();
         super::write_text(buf, cap, &path.to_string_lossy())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::null_mut;
+
+    #[test]
+    fn audio_levels_are_set_and_read_back_through_the_holds() {
+        let holds = || {
+            let mut buf = [0 as c_char; 512];
+            let n = unsafe { ffxu_audio_holds(null_mut(), buf.as_mut_ptr(), 512) };
+            assert!(n > 0);
+            let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
+            serde_json::from_slice::<Value>(text.to_bytes()).unwrap()
+        };
+        assert_eq!(ffxu_set_audio_volume(null_mut(), 1, 35), 1);
+        assert_eq!(ffxu_set_audio_volume(null_mut(), 3, 100), 1);
+        assert_eq!(ffxu_set_audio_volume(null_mut(), 0, 0), 1);
+        // rejected: no change
+        assert_eq!(ffxu_set_audio_volume(null_mut(), 2, 101), 0);
+        assert_eq!(ffxu_set_audio_volume(null_mut(), 4, 10), 0);
+        assert_eq!(ffxu_set_audio_volume(null_mut(), -1, 10), 0);
+        assert_eq!(holds()["levels"], json!([0, 35, -1, 100]));
+        assert_eq!(ffxu_set_audio_volume(null_mut(), 2, 60), 1);
+        assert_eq!(holds()["levels"], json!([0, 35, 60, 100]));
+    }
 }
