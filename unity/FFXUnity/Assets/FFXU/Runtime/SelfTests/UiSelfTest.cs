@@ -25,6 +25,7 @@ namespace FFXU.Runtime.UI
         private UnityEngine.InputSystem.Keyboard _uxKeyboard;
         private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
         private int _parameterStep;
+        private bool _pageShot;
 
         private void Awake()
         {
@@ -176,7 +177,8 @@ namespace FFXU.Runtime.UI
                     ui.Pause.SelectHome(PauseView.HomeRow.Settings); Next(now); break;
                 case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.12:
                     if (s.Update != _eventFrame) { Finish(false, $"game advanced from {_eventFrame} to {s.Update} while held"); break; }
-                    Shot("settings-" + OptionsPanel.Categories[_settingsPage].ToLowerInvariant());
+                    // CaptureScreenshot writes this frame's end: shoot, and change the category on a later frame.
+                    if (PageShot("settings-" + OptionsPanel.Categories[_settingsPage].ToLowerInvariant())) break;
                     if (++_settingsPage < OptionsPanel.Categories.Length)
                     {
                         ui.Pause.SetCategoryForTest(_settingsPage); _entered = now; break;
@@ -203,15 +205,17 @@ namespace FFXU.Runtime.UI
                     _eventFrame = s.Update;
                     ui.Pause.SelectHome(PauseView.HomeRow.Features); Next(now); break;
                 case 10 when ui.Pause.Screen == "Features" && now - _entered > 0.2:
-                    Shot("features"); ui.Pause.BackForTest(); ui.Pause.SelectHome(PauseView.HomeRow.Quit); Next(now); break;
+                    if (PageShot("features")) break;
+                    ui.Pause.BackForTest(); ui.Pause.SelectHome(PauseView.HomeRow.Quit); Next(now); break;
                 case 11 when ui.Pause.Screen == "Quit" && now - _entered > 0.2:
-                    Shot("quit"); ui.Pause.SelectRow(0); Next(now); break; // "Keep playing"
+                    if (PageShot("quit")) break;
+                    ui.Pause.SelectRow(0); Next(now); break; // "Keep playing"
                 case 12 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
                     _gil = s.Save.Gil; ui.Pause.SelectHome(PauseView.HomeRow.Parameters); _entered = now; _phase = 13; break;
                 case 12 when now - _entered > 3:
                     Finish(false, "Quit's Keep playing did not return Home"); break;
                 case 13 when ui.Pause.Screen == "Parameters" && now - _entered > 0.3:
-                    if (_parameterStep == 0) { Shot("parameters"); ui.Pause.SelectRow(2); _parameterStep = 1; _entered = now; break; }
+                    if (_parameterStep == 0) { if (PageShot("parameters")) break; ui.Pause.SelectRow(2); _parameterStep = 1; _entered = now; break; }
                     if (_parameterStep == 2)
                     {
                         if (s.Save.Gil != _gil) { Finish(false, "No changed gil"); break; }
@@ -219,7 +223,7 @@ namespace FFXU.Runtime.UI
                     }
                     break;
                 case 13 when ui.Pause.Screen == "Confirm" && now - _entered > 0.35:
-                    if (_parameterStep == 1) { Shot("parameters-confirm"); ui.Pause.SelectRow(1); _parameterStep = 2; _entered = now; break; }
+                    if (_parameterStep == 1) { if (PageShot("parameters-confirm")) break; ui.Pause.SelectRow(1); _parameterStep = 2; _entered = now; break; }
                     if (_parameterStep == 3) { ui.Pause.SelectRow(0); Next(now); }
                     break;
                 case 13 when now - _entered > 5:
@@ -294,6 +298,17 @@ namespace FFXU.Runtime.UI
         private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
         private void Next(double now) { _phase++; _entered = now; }
+        /// <summary>
+        /// A PC menu page's picture. CaptureScreenshot writes the end of this frame, so the step that shoots must not
+        /// change the page in the same frame: true on the frame it shoots (the caller returns), false on the next.
+        /// Without --ux-shots it never holds a step.
+        /// </summary>
+        private bool PageShot(string name)
+        {
+            if (_shotDir == null || _pageShot) { _pageShot = false; return false; }
+            Shot(name); _pageShot = true; return true;
+        }
+
         private void Shot(string name)
         {
             if (_shotDir == null || !_shots.Add(name)) return;
