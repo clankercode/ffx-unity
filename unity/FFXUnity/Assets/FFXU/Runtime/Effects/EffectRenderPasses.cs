@@ -78,41 +78,49 @@ namespace FFXU.Runtime.Effects
             private sealed class Data
             {
                 public Material Mat;
-                public ScreenFadeView Fade;
-                public ScreenFilterView Filters;
+                public Color Colour;
+                public int Blend;
                 public Mesh Grid;
                 public TextureHandle Copy;
             }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
             {
                 var f = EffectsRuntime.Instance;
-                var target = data.Get<UniversalResourceData>().activeColorTexture;
-                if (f.Fade.Visible) Record(graph, target, "FFX screen fade", f.Fade, null, null, default);
+                var resources = data.Get<UniversalResourceData>();
+                var target = resources.activeColorTexture;
+                if (f.Fade.Visible) target = Overlay(graph, target, "FFX screen fade", f.Fade.Colour, f.Fade.Blend);
                 if (f.Distortion.Visible)
                 {
                     var copy = Copy(graph, target, "FFX distortion input");
-                    Record(graph, target, "FFX distortion", null, null, f.Distortion.Grid, copy);
+                    Record(graph, copy, target, "FFX distortion", default, 3, f.Distortion.Grid);
                 }
-                if (f.Filter.Visible) Record(graph, target, "FFX screen filters", null, f.Filter, null, default);
+                if (f.Filter.Visible)
+                    foreach (var (colour, subtract) in f.Filter.Shown)
+                        if (colour.a > 0) target = Overlay(graph, target, "FFX screen filter", colour, subtract ? 2 : 0);
+                resources.cameraColor = target;
             }
-            private void Record(RenderGraph graph, TextureHandle target, string label, ScreenFadeView fade, ScreenFilterView filters, Mesh grid, TextureHandle copy)
+            private TextureHandle Overlay(RenderGraph graph, TextureHandle source, string label, Color colour, int blend)
+            {
+                // Post-glow colour is linear. Sample it to reproduce classic gamma blending
+                // without reading the attachment we are writing or moving the overlay before glow.
+                var desc = graph.GetTextureDesc(source);
+                desc.name = label; desc.clearBuffer = false;
+                var target = graph.CreateTexture(desc);
+                Record(graph, source, target, label, colour, blend, null);
+                return target;
+            }
+            private void Record(RenderGraph graph, TextureHandle source, TextureHandle target, string label, Color colour, int blend, Mesh grid)
             {
                 using var builder = graph.AddRasterRenderPass<Data>(label, out var pass);
-                pass.Mat = _mat; pass.Fade = fade; pass.Filters = filters; pass.Grid = grid; pass.Copy = copy;
-                builder.SetRenderAttachment(target, 0, AccessFlags.ReadWrite);
+                pass.Mat = _mat; pass.Colour = colour; pass.Blend = blend; pass.Grid = grid; pass.Copy = source;
+                builder.SetRenderAttachment(target, 0, grid == null ? AccessFlags.WriteAll : AccessFlags.ReadWrite);
                 builder.AllowGlobalStateModification(true);
-                if (copy.IsValid()) builder.UseTexture(copy);
+                builder.UseTexture(source);
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
-                    if (p.Fade != null) Quad(ctx.cmd, p.Mat, p.Fade.Colour, p.Fade.Blend);
-                    if (p.Copy.IsValid())
-                    {
-                        ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
-                        ctx.cmd.DrawMesh(p.Grid, Matrix4x4.identity, p.Mat, 0, 3);
-                    }
-                    if (p.Filters != null)
-                        foreach (var (colour, subtract) in p.Filters.Shown)
-                            if (colour.a > 0) Quad(ctx.cmd, p.Mat, colour, subtract ? 2 : 0);
+                    ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
+                    if (p.Grid != null) ctx.cmd.DrawMesh(p.Grid, Matrix4x4.identity, p.Mat, 0, p.Blend);
+                    else Quad(ctx.cmd, p.Mat, p.Colour, p.Blend);
                 });
             }
             private static void Quad(RasterCommandBuffer cmd, Material mat, Color color, int pass)
