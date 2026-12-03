@@ -109,6 +109,8 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-menu --devsave=7`
 - `--selftest-battle --devsave=7 --battle=3,0,0`
 - `--selftest-ux --devsave=7`
+- `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
+  named, back one, the notice hidden); the UX check runs the same step after the menu's.
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
 - Add `--ux-shots=DIR` to save PNGs of the screens visited in that run; the
   same flag also captures opening, autosave, save/load, results and grid

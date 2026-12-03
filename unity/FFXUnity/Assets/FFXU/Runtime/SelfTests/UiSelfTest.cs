@@ -11,7 +11,7 @@ namespace FFXU.Runtime.UI
     [DefaultExecutionOrder(200)]
     internal sealed class UiSelfTest : MonoBehaviour
     {
-        private enum Check { None, Menu, Battle, Ux, Title }
+        private enum Check { None, Menu, Battle, Ux, Title, Speed }
         private Check _check;
         private int _phase, _frame;
         private double _entered, _started, _readySince = -1, _nextBattleInput;
@@ -34,7 +34,8 @@ namespace FFXU.Runtime.UI
             // ScreenCapture resolves a relative path under the player's data folder, not the working directory
             if (_shotDir != null) _shotDir = Path.GetFullPath(_shotDir);
             _check = GameSettings.Flag("selftest-menu") ? Check.Menu : GameSettings.Flag("selftest-battle") ? Check.Battle
-                : GameSettings.Flag("selftest-ux") ? Check.Ux : GameSettings.Flag("selftest-title") ? Check.Title : Check.None;
+                : GameSettings.Flag("selftest-ux") ? Check.Ux : GameSettings.Flag("selftest-title") ? Check.Title
+                : GameSettings.Flag("selftest-speed") ? Check.Speed : Check.None;
             _started = Time.realtimeSinceStartupAsDouble;
             enabled = _check != Check.None || _shotDir != null;
         }
@@ -62,6 +63,7 @@ namespace FFXU.Runtime.UI
                 case Check.Battle: Battle(ui, host, snap, now); break;
                 case Check.Ux: Ux(ui, host, snap, now); break;
                 case Check.Title: Title(ui, snap, now); break;
+                case Check.Speed: Speed(ui, host, snap, now); break;
             }
             Passive(ui, snap, now);
         }
@@ -248,27 +250,10 @@ namespace FFXU.Runtime.UI
                     { Finish(false, "resume did not advance cleanly, B leaked, or gil did not persist"); break; }
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     UnityEngine.InputSystem.InputSystem.RemoveDevice(_uxKeyboard); _uxKeyboard = null;
-                    // The speed hotkeys' step (] here; the keys are off in self-ending runs): x1 -> x1.5, applied, saved, shown.
-                    _speed = host.Game.Speed;
-                    ui.Pause.StepSpeedForTest(host.Game, 1); _phase = 20; _entered = now; break;
-                case 20 when now - _entered > 0.2:
-                    if (PageShot("speed-notice")) break;
-                    int next = UserSettings.StepSpeed(_speed, 1);
-                    if (Math.Abs(host.Game.Speed - UserSettings.Speeds[next]) > 1e-9 || UserSettings.Current.Speed != UserSettings.Speeds[next]
-                        || !ui.Pause.SpeedNoticeShown || ui.Pause.SpeedNotice != UserSettings.SpeedNotices[next])
-                    { Finish(false, $"the speed step from x{_speed} gave x{host.Game.Speed} (stored x{UserSettings.Current.Speed}, notice '{ui.Pause.SpeedNotice}')"); break; }
-                    _phase = 21; _entered = now; break;
-                case 21 when now - _entered > 1.0:
-                    // Saved like the Game page's row (written 0.5 s after the change).
-                    if (UserSettings.Load(Paths.Data).Speed != UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)])
-                    { Finish(false, "the speed step was not saved"); break; }
-                    ui.Pause.StepSpeedForTest(host.Game, -1);
-                    _phase = 22; _entered = now; break;
-                case 22 when now - _entered > 1.7:
-                    if (ui.Pause.SpeedNoticeShown || Math.Abs(host.Game.Speed - _speed) > 1e-9)
-                    { Finish(false, "the speed notice did not hide after 1.5 s, or the step back did not restore the speed"); break; }
-                    Debug.Log($"ffx selftest: ok   the speed step: x{UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)]} applied, saved and shown, back to x{_speed}, the notice hid");
-                    _encounters = s.Boosters.Encounters; Tap(host, 0x3d); _phase = 17; _entered = now; break;
+                    _speed = -1; _phase = 20; _entered = now; break;
+                case >= 20 and < 23:
+                    if (SpeedStep(ui, host, now)) { _encounters = s.Boosters.Encounters; Tap(host, 0x3d); _phase = 17; _entered = now; }
+                    break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
                     Shot("booster"); Tap(host, 0x30); Next(now); break;
                 case 18 when s.World.Paused && now - _entered > 0.5:
@@ -321,6 +306,51 @@ namespace FFXU.Runtime.UI
         private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
         private void Next(double now) { _phase++; _entered = now; }
+        /// <summary>
+        /// The speed hotkeys' step (the keys are off in self-ending runs, so it calls the hotkeys' own step): one step
+        /// up from the live speed, applied, saved and shown (the speed-notice picture), then one back, and the notice
+        /// gone after 1.5 s. Phases 20-22; true when done.
+        /// </summary>
+        private bool SpeedStep(Ui ui, GameHost host, double now)
+        {
+            switch (_phase)
+            {
+                case 20 when _speed < 0:
+                    _speed = host.Game.Speed;
+                    ui.Pause.StepSpeedForTest(host.Game, 1); _entered = now; break;
+                case 20 when now - _entered > 0.2:
+                    if (PageShot("speed-notice")) break;
+                    int next = UserSettings.StepSpeed(_speed, 1);
+                    if (Math.Abs(host.Game.Speed - UserSettings.Speeds[next]) > 1e-9 || UserSettings.Current.Speed != UserSettings.Speeds[next]
+                        || !ui.Pause.SpeedNoticeShown || ui.Pause.SpeedNotice != UserSettings.SpeedNotices[next])
+                    { Finish(false, $"the speed step from x{_speed} gave x{host.Game.Speed} (stored x{UserSettings.Current.Speed}, notice '{ui.Pause.SpeedNotice}')"); break; }
+                    _phase = 21; _entered = now; break;
+                case 21 when now - _entered > 1.0:
+                    // Saved like the Game page's row (written 0.5 s after the change).
+                    if (UserSettings.Load(Paths.Data).Speed != UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)])
+                    { Finish(false, "the speed step was not saved"); break; }
+                    ui.Pause.StepSpeedForTest(host.Game, -1);
+                    _phase = 22; _entered = now; break;
+                case 22 when now - _entered > 1.7:
+                    if (ui.Pause.SpeedNoticeShown || Math.Abs(host.Game.Speed - _speed) > 1e-9)
+                    { Finish(false, "the speed notice did not hide after 1.5 s, or the step back did not restore the speed"); break; }
+                    Debug.Log($"ffx selftest: ok   the speed step: x{UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)]} applied, saved and shown, back to x{_speed}, the notice hid");
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary><c>--selftest-speed --devsave=7</c>: the speed step alone, in the field once the PC menu is warm.</summary>
+        private void Speed(Ui ui, GameHost host, Snapshot s, double now)
+        {
+            if (_phase < 20)
+            {
+                if (!FieldReady(s, now) || !ui.Pause.Warm) return;
+                _speed = -1; _phase = 20; _entered = now;
+            }
+            if (SpeedStep(ui, host, now)) Finish(true, "the speed step applied, saved, named and hid its notice");
+        }
+
         /// <summary>
         /// A PC menu page's picture. CaptureScreenshot writes the end of this frame, so the step that shoots must not
         /// change the page in the same frame: true on the frame it shoots (the caller returns), false on the next.
