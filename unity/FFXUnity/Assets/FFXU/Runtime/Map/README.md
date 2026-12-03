@@ -51,7 +51,7 @@ one run:
 | `MapRenderer.cs` | The command buffers that draw the picture. |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
 | `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). |
-| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`). |
+| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`), and the walk to another room (`MapRoute` in `MapData.cs`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
 
@@ -63,6 +63,29 @@ The picture is made in two steps, so the costly one need not run every frame:
 2. **The frame's picture** (`MapRenderer.DrawPicture`), every frame. The room's picture is carried into the current
    view by a homography of the ground plane, which is exact for points at the player's height. The markers and the
    frame (vignette, ring, shape in alpha) are drawn over it.
+
+### Which of the room's materials are drawn
+
+Measured over all 163 imported maps: every blended pass in the game's map files is the same blend, source alpha
+over the picture. No map file has an added pass. Of 2065 blended materials, 1835 write depth and reach full alpha:
+real surfaces (ground mixes, a plaza's emblem, planks, grass, ice) that blend only to soften their edges. The light
+shafts, glows and shadow layers use the very same blend, so the blend cannot tell them apart. `MapSurfaces` goes by
+what a material does:
+
+| Material | Drawn |
+| --- | --- |
+| No blend | Whole (pass 0), cut by its texture's alpha where the game cuts it. |
+| Water | Whole, as a flat tone. |
+| Source alpha over the picture, depth written | As a layer (pass 1), after the solid parts, in the game's render-queue order, with the game's depth test and depth write. Each pixel covers what is below it by its alpha: nothing under 0.5, everything from 0.9. |
+| The same, no depth written | Left out: a film over the scene. |
+| Any other blend or blend operation | Left out. |
+| A layer whose texture is one flat colour that is dark, or shaped only by its alpha | Left out: a shadow or a blob of light (`MapSurfaces.Film`; 7 materials in the whole game). |
+| The 2D rooms' painted layers | Left out. |
+
+The alpha cut is what keeps the shafts out: the lodge's light shaft reaches alpha 0.31 and its window light on the
+floor 0.47, while a surface reaches 1. Leaving every blended material out, as the first version did, left holes in
+the ground and the huts of Besaid Village. A film's texture is not readable, so its tone is read once per texture
+when the room is set (one 64 x 64 mip drawn and read back), never per frame.
 
 While the player walks, the room's picture is redrawn at 20 Hz, a little wider than the circle; the markers and the
 glide between redraws run at the full frame rate. When neither the camera nor any marker moved, both pictures are
@@ -84,6 +107,10 @@ six seconds a phase, each beside a baseline without the map (2026-12-04):
 | Room map, the room redrawn every frame (dragging) | 0.80 ms | 0.79 ms |
 
 The baselines were 1.59 ms of GPU time a frame. The map allocated nothing in any phase (0 bytes a frame).
+
+Known: the minimap's main-thread cost while walking (0.31 ms) is just over the 0.3 ms the lane aimed for. Of the
+0.19 ms it costs standing still, drawing accounts for 0.03 ms; the rest is the per-frame work around it (the
+state checks, the actors' places, placing the UI) and has not been split further.
 
 **The floor field.** `WalkGeometry` bakes a small texture over the room: for each texel, the distance to the walkable
 floor and the height of the nearest floor. `MapSurface.shader` reads it to drop everything far from the floor and
@@ -147,6 +174,8 @@ Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a priv
 # pictures: the minimap, eight frames of the opening, the room map and two orbited views
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-shots=<dir>
 # another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
+# or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP
+# the room without its blended layers, for a before-and-after pair: --map-layers=off
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
 # walking, the room map, each beside a baseline without the map
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>

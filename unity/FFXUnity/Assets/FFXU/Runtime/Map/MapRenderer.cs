@@ -22,6 +22,64 @@ namespace FFXU.Runtime.RoomMap
         public float Corner, Ring, RingStrength, Vignette;
     }
 
+    /// <summary>How the map draws one of the room's materials.</summary>
+    public enum SurfaceKind
+    {
+        /// <summary>Left out: glows, light shafts, anything that does not cover what is behind it.</summary>
+        None,
+        /// <summary>Drawn whole (a part cut by its texture's alpha still counts).</summary>
+        Solid,
+        /// <summary>A surface the game blends over the ones below it (ground mixes, planks, decals): drawn after the solid parts, in the game's order.</summary>
+        Layer
+    }
+
+    /// <summary>
+    /// Which of the room's materials the map draws. The game blends many real surfaces (source alpha over the
+    /// picture, depth written) only to soften their edges; its glows, shafts and shadows use the very same blend,
+    /// so the blend alone cannot tell them apart. What can: a surface writes depth and reaches full alpha, an
+    /// overlay stays faint. The map keeps every depth-writing alpha-blended material and cuts it per pixel where
+    /// its alpha is under <see cref="LayerCut"/> (full from <see cref="LayerFull"/> up). One more kind of overlay
+    /// can reach full alpha, a film of a single flat colour (the lodge's shadows on its floor, a glow's blob shaped
+    /// by its alpha): <see cref="Film"/> finds those from the texture's tone.
+    /// </summary>
+    public static class MapSurfaces
+    {
+        public const float LayerCut = .5f, LayerFull = .9f;
+        /// <summary>A texture is flat when no channel of its colour varies by more than this; a flat one is a shadow under this brightness.</summary>
+        public const float FlatRange = .05f, ShadowLight = .25f, ShapedAlpha = .25f;
+
+        public static SurfaceKind Of(BlendMode source, BlendMode destination, BlendOp op, bool writesDepth)
+        {
+            if (destination == BlendMode.Zero) return SurfaceKind.Solid;
+            bool over = destination == BlendMode.OneMinusSrcAlpha && (source == BlendMode.SrcAlpha || source == BlendMode.One) && op == BlendOp.Add;
+            return over && writesDepth ? SurfaceKind.Layer : SurfaceKind.None;
+        }
+
+        /// <summary>One of the world's materials: the water is drawn whole, the map's own family by its blend, nothing else.</summary>
+        public static SurfaceKind Of(Material material)
+        {
+            string family = material.shader != null ? material.shader.name : "";
+            if (family == "FFXU/Classic/Water") return SurfaceKind.Solid;
+            if (family != "FFXU/Classic/Map" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
+            return Of((BlendMode)(int)material.GetFloat("_SrcBlend"), (BlendMode)(int)material.GetFloat("_DstBlend"),
+                (BlendOp)(int)material.GetFloat("_BlendOp"), material.GetFloat("_ZWrite") > .5f);
+        }
+
+        /// <summary>
+        /// Whether a blended material's texture is a film and no surface: one flat colour that is either dark (a
+        /// shadow laid over the floor) or shaped only by its alpha (a blob of light or shade). A flat light texture
+        /// with a flat alpha is a surface painted by its vertex colours, and stays.
+        /// </summary>
+        /// <param name="light">The texture's mean brightness, 0..1 as stored.</param>
+        /// <param name="range">The widest spread of any colour channel over the texture.</param>
+        /// <param name="alphaRange">The spread of its alpha.</param>
+        public static bool Film(float light, float range, float alphaRange) =>
+            range <= FlatRange && (light < ShadowLight || alphaRange > ShapedAlpha);
+
+        /// <summary>How much of what is below a layer's pixel it covers, from its alpha (the shader's rule).</summary>
+        public static float Cover(float alpha) => Mathf.Clamp01((alpha - LayerCut) / (LayerFull - LayerCut));
+    }
+
     /// <summary>
     /// Draws the map: the room's real geometry restyled into a picture of its own (never the game's camera or
     /// targets), the walkable floor over it, then each frame the picture carried into the current view, the
@@ -33,7 +91,7 @@ namespace FFXU.Runtime.RoomMap
             Fade = Shader.PropertyToID("_MapFade"), Params = Shader.PropertyToID("_MapParams"), Viewport = Shader.PropertyToID("_MapViewport"),
             Eye = Shader.PropertyToID("_MapEye"), Dark = Shader.PropertyToID("_MapDark"), Light = Shader.PropertyToID("_MapLight"),
             Back = Shader.PropertyToID("_MapBack"), Water = Shader.PropertyToID("_MapWater"), SceneTex = Shader.PropertyToID("_MapSceneTex"),
-            AuxTex = Shader.PropertyToID("_MapAuxTex"), BaseTex = Shader.PropertyToID("_MapBaseTex"), Homography = Shader.PropertyToID("_MapHomography"),
+            AuxTex = Shader.PropertyToID("_MapAuxTex"), ProbeTex = Shader.PropertyToID("_MapProbeTex"), ProbeLod = Shader.PropertyToID("_MapProbeLod"), BaseTex = Shader.PropertyToID("_MapBaseTex"), Homography = Shader.PropertyToID("_MapHomography"),
             BaseUv = Shader.PropertyToID("_MapBaseUv"), Shape = Shader.PropertyToID("_MapShape"), Ink = Shader.PropertyToID("_MapInk"),
             InkColour = Shader.PropertyToID("_MapInkColour"), RingColour = Shader.PropertyToID("_MapRingColour");
 
@@ -49,12 +107,25 @@ namespace FFXU.Runtime.RoomMap
             public RoomPart(Renderer renderer, Material?[] materials) { Renderer = renderer; Materials = materials; }
         }
 
+        /// <summary>A blended surface: one material of a renderer, at its place in the game's drawing order.</summary>
+        private readonly struct RoomLayer
+        {
+            public readonly Renderer Renderer;
+            public readonly Material Material;
+            public readonly int Sub, Queue, Index;
+            public RoomLayer(Renderer renderer, Material material, int sub, int queue, int index) { Renderer = renderer; Material = material; Sub = sub; Queue = queue; Index = index; }
+        }
+
         private readonly CommandBuffer _cmd = new() { name = "FFXU map" };
         private readonly Shader? _surfaceShader;
         private readonly Material _composite, _markers, _floor, _rim, _gate, _slabTop, _slabSide;
         private readonly Mesh _quad;
         private readonly List<RoomPart> _room = new();
-        private readonly Dictionary<Material, Material?> _surfaces = new();
+        private readonly List<RoomLayer> _layers = new();
+        private readonly Dictionary<Material, (Material? Material, bool Layer)> _surfaces = new();
+        private readonly Dictionary<Texture, bool> _films = new();
+        private Texture2D? _probe;
+        private const int ProbeSize = 64;
         private readonly RenderTargetIdentifier[] _targets = new RenderTargetIdentifier[2];
         private RenderTexture? _scene, _aux, _base, _final;
         private Mesh? _floorMesh, _rimMesh, _gateMesh, _skirtMesh;
@@ -69,7 +140,11 @@ namespace FFXU.Runtime.RoomMap
         public bool HasBase { get; private set; }
         /// <summary>Whether the frame's picture holds a drawn frame (false after its target was made anew).</summary>
         public bool HasPicture { get; private set; }
-        public int RoomParts => _room.Count;
+        /// <summary>The room's renderers the map draws, and how many blended surfaces are among their materials.</summary>
+        public int RoomParts { get; private set; }
+        public int RoomLayers => _layers.Count;
+        /// <summary>For the checks' before-and-after pictures: draw the room without its blended layers.</summary>
+        internal static bool SkipLayers { get; set; }
         /// <summary>The bounds of the room's geometry that the map draws (null without any).</summary>
         public Bounds? RoomShell { get; private set; }
         public int FloorTriangles { get; private set; }
@@ -124,39 +199,52 @@ namespace FFXU.Runtime.RoomMap
         public void SetRoom(Renderer[]? renderers)
         {
             _room.Clear();
-            foreach (var m in _surfaces.Values)
-                if (m != null) UnityEngine.Object.Destroy(m);
+            _layers.Clear();
+            foreach (var known in _surfaces.Values)
+                if (known.Material != null) UnityEngine.Object.Destroy(known.Material);
             _surfaces.Clear();
+            _films.Clear();
             HasBase = false;
             RoomShell = null;
+            RoomParts = 0;
             if (renderers == null || !Ready) return;
             foreach (var renderer in renderers)
             {
                 if (renderer == null) continue;
                 var sources = renderer.sharedMaterials;
                 var materials = new Material?[sources.Length];
-                bool any = false;
+                bool any = false, solid = false;
                 for (int i = 0; i < sources.Length; i++)
-                    if (sources[i] != null && (materials[i] = Surface(sources[i])) != null) any = true;
+                {
+                    if (sources[i] == null) continue;
+                    var (material, layer) = Surface(sources[i]);
+                    if (material == null) continue;
+                    any = true;
+                    if (layer) _layers.Add(new RoomLayer(renderer, material, i, sources[i].renderQueue, _layers.Count));
+                    else { materials[i] = material; solid = true; }
+                }
                 if (!any) continue;
-                _room.Add(new RoomPart(renderer, materials));
+                if (solid) _room.Add(new RoomPart(renderer, materials));
+                RoomParts++;
                 if (RoomShell is { } shell) { shell.Encapsulate(renderer.bounds); RoomShell = shell; } else RoomShell = renderer.bounds;
             }
+            // the game's own order: its render queue, then the order the room lists them in
+            _layers.Sort(static (a, b) => a.Queue != b.Queue ? a.Queue.CompareTo(b.Queue) : a.Index.CompareTo(b.Index));
         }
 
         /// <summary>
-        /// The map's own material for one of the game's: the solid surfaces and the water. Blended overlays (light
-        /// shafts, shadows, glows) and the painted 2D layers are left out.
+        /// The map's own material for one of the game's, and whether it is a blended layer (<see cref="MapSurfaces"/>).
+        /// The painted 2D layers and everything <see cref="SurfaceKind.None"/> are left out.
         /// </summary>
-        private Material? Surface(Material source)
+        private (Material? Material, bool Layer) Surface(Material source)
         {
             if (_surfaces.TryGetValue(source, out var known)) return known;
             Material? m = null;
-            string family = source.shader != null ? source.shader.name : "";
-            bool water = family == "FFXU/Classic/Water";
-            bool solid = family == "FFXU/Classic/Map" && source.HasProperty("_DstBlend") && source.GetFloat("_DstBlend") < .5f;
-            if (water || solid)
+            var kind = MapSurfaces.Of(source);
+            if (kind == SurfaceKind.Layer && source.HasProperty("_Tex") && IsFilm(source.GetTexture("_Tex"))) kind = SurfaceKind.None;
+            if (kind != SurfaceKind.None)
             {
+                bool water = source.shader.name == "FFXU/Classic/Water";
                 m = Make(_surfaceShader!);
                 if (source.HasProperty("_Tex")) m.SetTexture("_Tex", source.GetTexture("_Tex"));
                 m.SetVector("_Tint", !water && source.HasProperty("_MaterialColour") ? source.GetVector("_MaterialColour") : Vector4.one);
@@ -166,9 +254,50 @@ namespace FFXU.Runtime.RoomMap
                 m.SetFloat("_TwoSided", cull < .5f ? 1 : 0);
                 m.SetFloat("_Flat", water ? 1 : 0);
                 m.SetFloat("_Uv1", source.IsKeywordEnabled("FFX_UV1") ? 1 : 0);
+                m.SetFloat("_ZTest", source.HasProperty("_ZTest") && kind == SurfaceKind.Layer ? source.GetFloat("_ZTest") : (float)CompareFunction.LessEqual);
+                m.SetVector("_Layer", new Vector4(MapSurfaces.LayerCut, MapSurfaces.LayerFull, kind == SurfaceKind.Layer ? 1 : 0, 0));
             }
-            _surfaces[source] = m;
-            return m;
+            return _surfaces[source] = (m, kind == SurfaceKind.Layer);
+        }
+
+        /// <summary>
+        /// Whether a blended material's texture is a film (<see cref="MapSurfaces.Film"/>). The game's textures are
+        /// not readable, so the mip nearest <see cref="ProbeSize"/> pixels is drawn into a small target and read
+        /// back: once per texture, when the room is set.
+        /// </summary>
+        private bool IsFilm(Texture? texture)
+        {
+            if (texture == null) return false;
+            if (_films.TryGetValue(texture, out bool known)) return known;
+            var target = RenderTexture.GetTemporary(ProbeSize, ProbeSize, 0, GraphicsFormat.R8G8B8A8_UNorm);
+            var cmd = _cmd;
+            cmd.Clear();
+            cmd.SetRenderTarget(target, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+            cmd.SetGlobalTexture(ProbeTex, texture);
+            cmd.SetGlobalFloat(ProbeLod, Mathf.Max(0, Mathf.Log(Mathf.Max(texture.width, texture.height) / (float)ProbeSize, 2)));
+            cmd.DrawProcedural(Matrix4x4.identity, _composite, 4, MeshTopology.Triangles, 3);
+            Graphics.ExecuteCommandBuffer(cmd);
+            cmd.Clear();
+            var active = RenderTexture.active;
+            RenderTexture.active = target;
+            _probe ??= new Texture2D(ProbeSize, ProbeSize, TextureFormat.RGBA32, false, true) { name = "Map tone probe", hideFlags = HideFlags.HideAndDontSave };
+            _probe.ReadPixels(new Rect(0, 0, ProbeSize, ProbeSize), 0, 0, false);
+            RenderTexture.active = active;
+            RenderTexture.ReleaseTemporary(target);
+            var pixels = _probe.GetPixelData<Color32>(0);
+            int r0 = 255, g0 = 255, b0 = 255, a0 = 255, r1 = 0, g1 = 0, b1 = 0, a1 = 0;
+            long light = 0;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                var c = pixels[i];
+                if (c.r < r0) r0 = c.r; if (c.r > r1) r1 = c.r;
+                if (c.g < g0) g0 = c.g; if (c.g > g1) g1 = c.g;
+                if (c.b < b0) b0 = c.b; if (c.b > b1) b1 = c.b;
+                if (c.a < a0) a0 = c.a; if (c.a > a1) a1 = c.a;
+                light += c.r * 299 + c.g * 587 + c.b * 114;
+            }
+            bool film = MapSurfaces.Film(light / (255000f * pixels.Length), Mathf.Max(r1 - r0, Mathf.Max(g1 - g0, b1 - b0)) / 255f, (a1 - a0) / 255f);
+            return _films[texture] = film;
         }
 
         /// <summary>The walkable floor's geometry (null: none).</summary>
@@ -290,7 +419,7 @@ namespace FFXU.Runtime.RoomMap
             cmd.SetRenderTarget(_targets, _scene.depthBuffer);
             cmd.SetViewport(viewport);
             cmd.SetViewProjectionMatrices(view, projection);
-            _slab = _room.Count == 0;
+            _slab = RoomParts == 0;
             if (_slab)
             {
                 if (_floorMesh != null) cmd.DrawMesh(_floorMesh, Matrix4x4.identity, _slabTop, 0, 0);
@@ -304,6 +433,13 @@ namespace FFXU.Runtime.RoomMap
                     for (int k = 0; k < part.Materials.Length; k++)
                         if (part.Materials[k] != null) cmd.DrawRenderer(part.Renderer, part.Materials[k], k, 0);
                 }
+            // the blended surfaces over the solid ones, in the game's order (the shader's second pass)
+            for (int i = 0; i < _layers.Count && !SkipLayers; i++)
+            {
+                var layer = _layers[i];
+                if (layer.Renderer == null || !layer.Renderer.enabled || !layer.Renderer.gameObject.activeInHierarchy) continue;
+                cmd.DrawRenderer(layer.Renderer, layer.Material, layer.Sub, 1);
+            }
 
             cmd.SetRenderTarget(_base, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
             cmd.SetViewport(viewport);
@@ -423,6 +559,7 @@ namespace FFXU.Runtime.RoomMap
             SetWalk(null);
             Release(ref _scene); Release(ref _aux); Release(ref _base); Release(ref _final);
             Markers.Dispose();
+            if (_probe != null) UnityEngine.Object.Destroy(_probe);
             _cmd.Release();
             foreach (var m in new[] { _composite, _markers, _floor, _rim, _gate, _slabTop, _slabSide }) UnityEngine.Object.Destroy(m);
             UnityEngine.Object.Destroy(_quad);

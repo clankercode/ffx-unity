@@ -3,6 +3,7 @@ using FFXU.Runtime;
 using FFXU.Runtime.RoomMap;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace FFXU.Tests.EditMode
 {
@@ -762,6 +763,100 @@ namespace FFXU.Tests.EditMode
             broken.Clamp();
             Assert.That(broken.Size, Is.EqualTo(MapSettings.DefaultSize));
             Assert.That(broken.Opacity, Is.EqualTo(.35f));
+        }
+
+        // ---- which of the room's materials the map draws (the owner's holes in Besaid Village) -----------------------
+
+        private static Material World(string extras, bool layers = false)
+        {
+            var parsed = GltfExtras.Parse("{\"materials\":[{\"extras\":" + extras + "}]}");
+            return ClassicMaterials.Apply(parsed.Materials[0], null, 100000000L, false, layers);
+        }
+
+        private const string Over = "\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\",\"op\":\"ADD\"}";
+
+        [Test]
+        public void ABlendedSurfaceThatWritesDepthIsDrawnAsALayer()
+        {
+            // Besaid Village's ground mix, plaza emblem and hut planks: source alpha over the picture, depth written
+            var ground = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#1\",\"ffx_passes\":[{\"pass\":\"TransparentNoMSAA\"," + Over + ",\"depth_write\":true,\"depth_test\":true,\"cull\":\"FRONT\"}]}");
+            var solid = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#2\",\"ffx_passes\":[{\"pass\":\"OpaqueNoMSAA\",\"depth_write\":true,\"depth_test\":true,\"cull\":\"FRONT\"}]}");
+            var water = World("{\"ffx_effect\":\"PhyreWaterShader.fx#3\",\"ffx_passes\":[{\"pass\":\"TransparentNoMSAA\"," + Over + ",\"depth_write\":false,\"cull\":\"NONE\"}]}");
+            try
+            {
+                Assert.That(MapSurfaces.Of(ground), Is.EqualTo(SurfaceKind.Layer), "the holes: these were left out");
+                Assert.That(MapSurfaces.Of(solid), Is.EqualTo(SurfaceKind.Solid));
+                Assert.That(MapSurfaces.Of(water), Is.EqualTo(SurfaceKind.Solid), "the water is drawn whole, whatever its blend");
+                Assert.That(ground.renderQueue, Is.GreaterThan(solid.renderQueue), "the layers keep the game's order, after the solid parts");
+            }
+            finally { Object.DestroyImmediate(ground); Object.DestroyImmediate(solid); Object.DestroyImmediate(water); }
+        }
+
+        [Test]
+        public void GlowsShaftsAndPaintedLayersStayOut()
+        {
+            // no depth written: a film over the scene (9 of the game's rooms have such layers)
+            var film = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#4\",\"ffx_passes\":[{\"pass\":\"TransparentNoMSAA\"," + Over + ",\"depth_write\":false,\"cull\":\"FRONT\"}]}");
+            var painted = World("{\"ffx_effect\":\"PS3Data/Shaders/PhyrePrerenderedShader.fx#00\"}", true);
+            try
+            {
+                Assert.That(MapSurfaces.Of(film), Is.EqualTo(SurfaceKind.None));
+                Assert.That(MapSurfaces.Of(painted), Is.EqualTo(SurfaceKind.None), "the 2D rooms' painted layers are not the map's");
+            }
+            finally { Object.DestroyImmediate(film); Object.DestroyImmediate(painted); }
+            Assert.That(MapSurfaces.Of(BlendMode.SrcAlpha, BlendMode.One, BlendOp.Add, true), Is.EqualTo(SurfaceKind.None), "added light");
+            Assert.That(MapSurfaces.Of(BlendMode.One, BlendMode.One, BlendOp.Add, true), Is.EqualTo(SurfaceKind.None), "added light");
+            Assert.That(MapSurfaces.Of(BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, BlendOp.ReverseSubtract, true), Is.EqualTo(SurfaceKind.None), "a subtracted shadow");
+            Assert.That(MapSurfaces.Of(BlendMode.DstColor, BlendMode.Zero, BlendOp.Add, true), Is.EqualTo(SurfaceKind.Solid), "no blend with what is behind");
+            Assert.That(MapSurfaces.Of(BlendMode.One, BlendMode.OneMinusSrcAlpha, BlendOp.Add, true), Is.EqualTo(SurfaceKind.Layer), "the same blend, premultiplied");
+        }
+
+        [Test]
+        public void AFaintLayerDrawsNothingAndASurfaceKeepsItsSoftEdge()
+        {
+            // measured in the game's rooms: the lodge's light shaft reaches alpha .31, its window light on the floor
+            // .47, the shadow layers .25 and .5; a real surface reaches 1
+            Assert.That(MapSurfaces.Cover(.31f), Is.EqualTo(0));
+            Assert.That(MapSurfaces.Cover(.47f), Is.EqualTo(0));
+            Assert.That(MapSurfaces.Cover(.5f), Is.EqualTo(0));
+            Assert.That(MapSurfaces.Cover(1), Is.EqualTo(1));
+            Assert.That(MapSurfaces.Cover(.9f), Is.EqualTo(1), "nearly opaque is drawn whole: no ground showing through a surface");
+            Assert.That(MapSurfaces.Cover(.7f), Is.EqualTo(.5f).Within(1e-4f), "the edge of a ground mix stays soft");
+            for (float a = 0; a < 1; a += .05f) Assert.That(MapSurfaces.Cover(a + .05f), Is.GreaterThanOrEqualTo(MapSurfaces.Cover(a)));
+        }
+
+        [Test]
+        public void AFlatDarkOrAlphaShapedTextureIsAFilmAndAPaintedOneIsNot()
+        {
+            // the lodge's shadows on its floor (bsvr02): a 32 x 32 texture of one dark colour, vertex alpha up to 1
+            Assert.That(MapSurfaces.Film(.09f, 0, 0), Is.True);
+            // a blob of light or shade: one colour, its shape in the alpha channel
+            Assert.That(MapSurfaces.Film(.92f, 0, .78f), Is.True);
+            Assert.That(MapSurfaces.Film(1, 0, .85f), Is.True);
+            // a pale flat texture with a flat alpha is a surface painted by its vertex colours (snow, sand)
+            Assert.That(MapSurfaces.Film(.85f, 0, 0), Is.False);
+            Assert.That(MapSurfaces.Film(.54f, .03f, 0), Is.False);
+            // Besaid Village's ground, emblem and planks are painted textures; so is the grass tuft cut by its alpha
+            Assert.That(MapSurfaces.Film(.31f, .6f, 0), Is.False);
+            Assert.That(MapSurfaces.Film(.22f, .5f, 1), Is.False);
+            // a dark painted texture is still a surface
+            Assert.That(MapSurfaces.Film(.1f, .4f, 0), Is.False);
+        }
+
+        [Test]
+        public void ARouteCrossesOnlyOpenFloor()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            Vector3 from = MapData.World(80, 0, 10), to = MapData.World(10, 0, 90);
+            var way = MapRoute.Find(data.Walk!, from, to);
+            Assert.That(way.Count, Is.EqualTo(2), "the two open triangles' shared edge, then the goal");
+            Near(MapData.World(50, 0, 50), way[0]);
+            Near(to, way[1]);
+            // the strip beyond x = 100 is closed to the player: nothing leads into it, and nothing out of it
+            var inside = MapRoute.Find(data.Walk!, from, MapData.World(90, 0, 60));
+            Assert.That(inside.Count, Is.EqualTo(1), "the same triangle: straight to the goal");
+            var none = new WalkMesh { Vertices = data.Walk!.Vertices, Triangles = new[] { 0, 1, 2, -1, -1, -1, 0, 0, 2, 3, -1, -1, -1, 0 } };
+            Assert.That(MapRoute.Find(none, from, to), Is.Empty, "two triangles that are not neighbours");
         }
     }
 }

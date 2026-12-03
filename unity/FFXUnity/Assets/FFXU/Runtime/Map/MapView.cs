@@ -107,6 +107,10 @@ namespace FFXU.Runtime.RoomMap
         internal MapOpenState State => _state;
         internal bool Showing => _shown > .99f && _roomReady && _renderer is { HasBase: true };
         internal bool RoomReady => _roomReady;
+        /// <summary>For the checks: the room's data, the level it belongs to and where the player stands.</summary>
+        internal MapData? RoomData => _data;
+        internal string Level => _level;
+        internal Vector3 PlayerAt => _player;
         internal bool ForceOff { get; set; }
         /// <summary>For the checks: the opening held at a point (null: the player's own input drives it).</summary>
         internal float? ForcedProgress { get; set; }
@@ -118,7 +122,7 @@ namespace FFXU.Runtime.RoomMap
         internal (long Room, long Mark, long Picture, int Rooms, int Pictures) Parts;
         internal bool HoldsPause => _claim.Mine;
         internal string Summary => _renderer == null ? "" :
-            $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
+            $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
             + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s)";
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
@@ -363,7 +367,7 @@ namespace FFXU.Runtime.RoomMap
             _roomReady = _walk != null || _renderer.RoomParts > 0;
             _snap = true;
             Name();
-            Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
+            Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
         }
 
         private Bounds RoomBounds()
