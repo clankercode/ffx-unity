@@ -10,6 +10,7 @@ namespace FFXU.Runtime.UI
         private bool _confirm;
         public void Set(int row, bool confirm) { _target = row; _confirm = confirm; }
         public void Clear() => _target = -1;
+        internal bool ConfirmPending => _target >= 0 && _confirm;
         public int Next(int current, bool horizontal = false)
         {
             if (_target < 0 || current < 0) return 0;
@@ -55,7 +56,7 @@ namespace FFXU.Runtime.UI
                 });
                 row.Element.RegisterCallback<PointerDownEvent>(e =>
                 {
-                    if (e.isPrimary && e.pointerType == PointerType.touch) row.Touch = e.pointerId;
+                    if (e.pointerType == PointerType.touch && row.Touch < 0) row.Touch = e.pointerId;
                 });
                 row.Element.RegisterCallback<PointerCancelEvent>(_ => row.Touch = -1);
                 row.Element.RegisterCallback<PointerLeaveEvent>(e => { if (row.Touch == e.pointerId) row.Touch = -1; });
@@ -90,7 +91,7 @@ namespace FFXU.Runtime.UI
         {
             if ((uint)row >= _rows.Count || !_rows[row].Active) return;
             if (_local != null) { _local(row, confirm); return; }
-            if (_cursor < 0) return;
+            if (_cursor < 0 || !confirm && _intent.ConfirmPending) return;
             _attempts = 0;
             _lastRequest = UnityEngine.Time.realtimeSinceStartupAsDouble;
             _intent.Set(row, confirm);
