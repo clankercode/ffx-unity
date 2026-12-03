@@ -97,11 +97,14 @@ pub type TextureDone = (i64, Option<Pixels>);
 
 type TextureJob = (Arc<Open>, i64, TextureAsk);
 
-fn texture_pool() -> Option<&'static std::sync::mpsc::SyncSender<TextureJob>> {
-    static POOL: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<TextureJob>>> =
+/// Two decode workers share one queue. The queue is unbounded on purpose: a
+/// map load asks for hundreds of faces at once, and a request turned away
+/// would leave its texture missing for good (the fetcher caches the answer).
+fn texture_pool() -> Option<&'static std::sync::mpsc::Sender<TextureJob>> {
+    static POOL: std::sync::OnceLock<Option<std::sync::mpsc::Sender<TextureJob>>> =
         std::sync::OnceLock::new();
     POOL.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TextureJob>(256);
+        let (tx, rx) = std::sync::mpsc::channel::<TextureJob>();
         let rx = Arc::new(Mutex::new(rx));
         let mut started = false;
         for index in 0..2 {
@@ -323,13 +326,14 @@ impl Classic {
         }
     }
 
-    /// Queues texture decoding on the shared worker pool. False when the
-    /// archive is not open or the queue is full; no completion follows then.
+    /// Queues texture decoding on the shared two-worker pool. False when
+    /// the archive is not open or no worker could start; no completion
+    /// follows then.
     pub fn texture_request(&self, id: i64, ask: TextureAsk) -> bool {
         let Some(open) = lock(&self.open).clone() else {
             return false;
         };
-        texture_pool().is_some_and(|pool| pool.try_send((open, id, ask)).is_ok())
+        texture_pool().is_some_and(|pool| pool.send((open, id, ask)).is_ok())
     }
 
     /// The textures read since the last call, by id (`None`: not in the
