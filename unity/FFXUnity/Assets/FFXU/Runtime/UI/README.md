@@ -48,12 +48,17 @@ drawn by Unity.
   nothing is scaled twice. Music, Sound effects and Voice go to the game's own
   levels (`FfxGame.SetAudioVolume`), at start-up and on change only. Movies sets
   `MovieView.Volume`.
-- **Graphics.** The defaults are render scale 100 %, no upscaler and no AA,
-  which is the reference picture. URP's upscalers and AA need camera
-  post-processing, which the classic camera keeps off (turning it on would also
-  apply the pipeline's default volume). So those two rows say "Coming soon". A
-  render scale below 100 % applies to a runtime copy of the pipeline asset,
-  never to the tracked one.
+- **Graphics.** The defaults are render scale 100 %, no upscaler and no AA:
+  the reference picture. The Upscaling and Anti-aliasing rows are not shown.
+  They return once the classic camera's post path is proven: StateView3D sets
+  `renderPostProcessing = false` on that camera, and URP's FSR, STP and AA all
+  need it (turning it on would also apply the pipeline's default volume).
+  Render scale stays: below 100 % it is a plain bilinear stretch, and its row
+  says "stretched". It applies to a runtime copy of the pipeline asset, never
+  the tracked one, and the copy's upscaling filter is left as shipped.
+  Brightness multiplies the decode by `_PcBrightness`. At 1.0 (the default,
+  also the shader property's default) that is an exact float identity, so the
+  decode is bit-identical to the classic one.
 - **Warm-up.** `PauseView.WarmUp` runs from the first `Ui` frame after the game
   starts, whether Ui was built at scene load or deferred after setup. It shows
   each page at opacity 0 for a frame, adds the menu's glyphs to the font atlas,

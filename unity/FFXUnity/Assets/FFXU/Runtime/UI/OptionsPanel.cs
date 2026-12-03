@@ -20,8 +20,6 @@ namespace FFXU.Runtime.UI
         private static readonly int Glow = Shader.PropertyToID("_ffx_glow");
         private static readonly FullScreenMode[] Modes = { FullScreenMode.FullScreenWindow, FullScreenMode.Windowed, FullScreenMode.ExclusiveFullScreen };
         private static readonly string[] ModeNames = { "Borderless", "Windowed", "Fullscreen" };
-        private static readonly string[] Filters = { "FSR 1", "STP", "Off" };
-        private static readonly string[] Aa = { "Off", "FXAA", "SMAA", "TAA" };
         private static readonly double[] Speeds = { 0.25, 0.5, 1, 2, 4, 8 };
         internal static readonly string[] Categories = { "Display", "Graphics", "Audio", "Game", "Controls", "Interface" };
         /// <summary>Pages whose settings change the picture: the live scene shows behind them, not the still.</summary>
@@ -43,9 +41,7 @@ namespace FFXU.Runtime.UI
         private Row _binding;
         private Action _closeMenu;
         private static float _brightness = 1;
-        private static int _aa;
-        private static Camera _camera;
-        private static bool _applied, _pipelineCopied;
+        private static bool _pipelineCopied;
         internal bool Preview => _page < LivePreview.Length && LivePreview[_page];
         internal int Category => _page;
         internal bool Editing => _binding != null;
@@ -98,14 +94,9 @@ namespace FFXU.Runtime.UI
             Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(Run()); }, "vsync");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
             { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
-            Choice(1, "Render scale", () => Mathf.RoundToInt(_prefs.RenderScale * 100) + "%", d =>
+            // Below 100 % this is a plain bilinear stretch (no upscaler yet): faster, softer. The label says so.
+            Choice(1, "Render scale", () => _prefs.RenderScale >= 1 ? "100%" : Mathf.RoundToInt(_prefs.RenderScale * 100) + "% · stretched", d =>
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
-            // URP's upscalers and AA need camera post-processing, which the classic camera keeps off (it would also
-            // apply the pipeline's default volume: bloom, vignette, tonemapping). Off until that path is proven.
-            Choice(1, "Upscaling", () => Filters[_prefs.Upscaler], d => { _prefs.Upscaler = Cycle(_prefs.Upscaler, d, Filters.Length); ApplyGraphics(Run()); });
-            Choice(1, "Anti-aliasing", () => Aa[_prefs.AntiAliasing], d => { _prefs.AntiAliasing = Cycle(_prefs.AntiAliasing, d, Aa.Length); ApplyGraphics(Run()); });
-            SetRowAvailable(1, 1, false, "Coming soon");
-            SetRowAvailable(1, 2, false, "Coming soon");
             Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
@@ -186,15 +177,6 @@ namespace FFXU.Runtime.UI
         {
             foreach (var row in _rows[AudioPage])
                 if (row.Name == name) { row.Enabled = available; row.Audio.SetAvailable(available, reason); }
-        }
-
-        private void SetRowAvailable(int page, int index, bool available, string reason)
-        {
-            var row = _rows[page][index];
-            row.Enabled = available;
-            row.Element.SetEnabled(available);
-            row.Element.EnableInClassList("ui-row-disabled", !available);
-            if (!available) row.Read = () => reason;
         }
 
         private void Binding(int source, bool pad, string title)
@@ -414,8 +396,8 @@ namespace FFXU.Runtime.UI
         private static void ApplyGraphics(UserSettings s)
         {
             _brightness = s.Brightness;
-            _aa = 0; // AA and the upscalers stay off until the classic camera's post path is proven (see the rows).
-            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied) { _applied = false; return; }
+            // No upscaler and no AA (they need the classic camera's post path; see the UI README). Render scale only.
+            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied) return;
             // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
             if (!_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
             {
@@ -426,11 +408,7 @@ namespace FFXU.Runtime.UI
                 _pipelineCopied = true;
             }
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp && _pipelineCopied)
-            {
                 urp.renderScale = s.RenderScale;
-                urp.upscalingFilter = UpscalingFilterSelection.Auto;
-            }
-            _applied = false;
         }
         private static bool _focused = true;
         private static void OnFocus(bool focused) { _focused = focused; ApplyAudio(UserSettings.Effective()); }
@@ -456,23 +434,16 @@ namespace FFXU.Runtime.UI
 
         private void RestoreGlow()
         {
-            _applied = false;
             if (_prefs.Glow && GameHost.Instance?.View.Current is { } s) ClassicMaterials.SetLook(s.Look);
         }
 
-        /// <summary>Per frame: cursor auto-hide, a settled save, and applying AA and glow to the world camera.</summary>
+        /// <summary>Per frame: cursor auto-hide, a settled save, and glow off when it is off.</summary>
         internal void Tick(bool open, double now)
         {
             if (open || !_prefs.AutoHideCursor || UnityEngine.InputSystem.Mouse.current?.delta.ReadValue().sqrMagnitude > 0)
             { _lastPointer = now; if (!Cursor.visible) Cursor.visible = true; }
             else if (now - _lastPointer >= 2 && Cursor.visible) Cursor.visible = false;
             if (_dirtySave && now >= _saveAt) FlushSave();
-            var camera = Ui.Camera;
-            if (camera != null && (!_applied || _camera != camera))
-            {
-                _camera = camera; _applied = true;
-                _camera.GetUniversalAdditionalCameraData().antialiasing = (AntialiasingMode)_aa;
-            }
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }
 
