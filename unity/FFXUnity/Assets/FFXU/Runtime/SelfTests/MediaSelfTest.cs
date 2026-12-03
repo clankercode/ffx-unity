@@ -19,6 +19,10 @@ namespace FFXU.Runtime
         private const string StallIssue = "docs/lanes/known-issues/movie-natural-end-voice-stall.md";
         private bool _audio, _movie, _natural, _done;
         private double _started, _warmup, _maxMix, _skipAt, _endedAt;
+        private double _pictureAt;
+        private long _videoFrame = -1, _maxPictureStep, _firstVideoFrame;
+        private bool _speedCheck, _liveSpeed;
+        private double _nextSpeed;
         private int _moviePhase, _requestFrame, _traced;
         private long _requestUpdate;
         private long _pulled, _underruns, _dropped, _firstFrame;
@@ -38,6 +42,8 @@ namespace FFXU.Runtime
             test._audio = audio;
             test._movie = movie;
             test._natural = GameSettings.Flag("movie-natural");
+            test._speedCheck = GameSettings.Flag("movie-speed-check");
+            test._liveSpeed = GameSettings.Flag("movie-speed-live");
             test._started = Time.realtimeSinceStartupAsDouble;
             if (!audio || GameSettings.Flag("media-battle")) return;
             test._tone = AudioClip.Create("Synthetic sea stand-in", 48000, 1, 48000, false);
@@ -94,6 +100,17 @@ namespace FFXU.Runtime
             // the native state itself (MovieView resets its copy when it closes)
             var native = _moviePhase >= 2 ? game.MovieState() : playback;
             if (_requestFrame > 0) TraceSkip(movie, game, native);
+            if (_speedCheck && movie.PictureVisible && _moviePhase < 3)
+            {
+                var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
+                if (_videoFrame < 0)
+                {
+                    _pictureAt = now;
+                    _firstVideoFrame = video.frame;
+                }
+                else _maxPictureStep = Math.Max(_maxPictureStep, video.frame - _videoFrame);
+                _videoFrame = video.frame;
+            }
             switch (_moviePhase)
             {
                 case 0 when movie.PictureVisible && playback.frame > 2:
@@ -102,11 +119,32 @@ namespace FFXU.Runtime
                     _moviePhase++;
                     break;
                 case 1 when movie.PictureVisible && playback.frame > _firstFrame + 12:
+                    if (GameSettings.Flag("movie-speed-check"))
+                    {
+                        var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
+                        if (Math.Abs(video.playbackSpeed - game.Speed) > .001)
+                        {
+                            Finish(false, $"movie decoder speed {video.playbackSpeed:G}×, expected game speed {game.Speed:G}×");
+                            break;
+                        }
+                        Debug.Log($"ffx: movie speed check: decoder follows game at {video.playbackSpeed:G}×");
+                        if (_liveSpeed) _nextSpeed = game.SetSpeed(game.Speed == 1 ? 2 : 1);
+                    }
                     var shot = GameSettings.Arg("movie-screenshot");
                     if (!string.IsNullOrEmpty(shot)) ScreenCapture.CaptureScreenshot(Path.GetFullPath(shot));
                     _moviePhase = 4;
                     break;
                 case 4:
+                    if (_speedCheck && _nextSpeed != 0)
+                    {
+                        var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
+                        if (Math.Abs(video.playbackSpeed - _nextSpeed) > .001)
+                        {
+                            Finish(false, $"live change: movie decoder speed {video.playbackSpeed:G}×, expected {_nextSpeed:G}×");
+                            break;
+                        }
+                        Debug.Log($"ffx: movie speed check: decoder changed live to {_nextSpeed:G}×");
+                    }
                     _moviePhase = 2;
                     _skippedSeq = playback.seq;
                     if (_natural) break;
@@ -119,6 +157,8 @@ namespace FFXU.Runtime
                     if (movie.PictureVisible) { Finish(false, "the picture was still visible in the press frame"); break; }
                     break;
                 case 2 when !movie.PictureVisible && (!playback.playing || playback.ended || movie.MovieName.Length == 0):
+                    if (_speedCheck)
+                        Debug.Log(FormattableString.Invariant($"ffx: movie speed check: picture visible for {now - _pictureAt:F3}s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest forward display step {_maxPictureStep} frames"));
                     if (!_natural)
                         Debug.Log($"ffx: movie selftest: native end observed after {game.SnapshotUpdate - _requestUpdate} game update(s), {Time.frameCount - _requestFrame} Unity frame(s)");
                     _moviePhase++;
