@@ -33,7 +33,7 @@ namespace FFXU.Runtime.Saves
                 new SaveEntry { label = "Before the temple at the end of the coastal trail", kept = true, saved = "2026-12-03T09:10:00Z", metadata = "{\"place\":26,\"playSeconds\":2040}" },
                 new SaveEntry { label = "Autosave", Classic = true, Stock = true, saved = "2026-12-03T09:00:00Z" },
                 new SaveEntry { label = "Save 1", Classic = true, Stock = true, saved = "2026-12-03T08:30:00Z" },
-            }, thumbnail: entry => entry.Stock ? null : Landscape(), placeName: _ => "Besaid");
+            }, thumbnail: entry => entry.Stock ? null : Landscape());
             if (GameSettings.Flag("save-page-confirm")) panel.Submit();
         }
 
