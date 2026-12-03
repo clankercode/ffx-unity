@@ -73,7 +73,8 @@ namespace FFXU.Runtime
             var w = s.World;
             _summary!.text = $"Map {w.Map}  {w.Level}\nEntrance {w.Entrance}   ·   Story {w.Story}   ·   Update {s.Update}\n"
                 + $"{(w.Battle ? "Battle" : "Field")}   ·   {(w.PlayerControl ? "Player control" : "Script control")}   ·   {game.Speed:G}×"
-                + (game.IsPaused ? "   ·   Native updates parked" : "") + $"\n{s.Actors.Count} actors   ·   Game time {s.GameTime:F2} s";
+                + (game.IsPaused ? "   ·   Native updates parked" : "") + $"\n{s.Actors.Count} actors   ·   Game time {s.GameTime:F2} s"
+                + (HostMemoryWatch.Last is { } memory ? $"\nHost memory: {HostMemoryWatch.Line}{(HostMemoryWatch.Level(memory) switch { 2 => "   ·   FULL: save and restart", 1 => "   ·   filling up: restart soon", _ => "" })}" : "");
             if (!_full) return;
             _text.Clear();
             if (_page == "Actors")
