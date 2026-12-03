@@ -55,8 +55,11 @@ heard after the press is what Unity's own DSP buffer already holds (up to
 1024 x 4 frames, 85 ms at 48 kHz). A request names the movie's open
 (`seq`), so it never applies to a later movie on the same player.
 
-Player checks (use the isolated launch, fresh data directory and Steam-off
-settings from `docs/building.md`):
+Player checks (use the isolated launch through `tools/headless-env.sh`, a
+fresh data directory and the Steam-off settings from `docs/building.md`).
+Self-tests are muted by default (`docs/dev-tools.md`, "Sound in automated
+runs"): the game's mix runs at its normal pace and the checks below read it,
+so they pass muted. Add `--audio` to hear them.
 
 - `--selftest-audio --devsave=7` replaces the sea with a generated tone.
   Add `--media-seconds=120` for the Besaid sample, or `--media-battle` for
@@ -72,8 +75,9 @@ settings from `docs/building.md`):
   120 s; otherwise it fails with "no map change within 120 s after the
   movie's natural end", the known stall in
   `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it shows
-  under load). That failure is known and does not block this lane. `--movie-screenshot=PATH` requests a local screenshot
-  before the end. Never commit it. Both exit on their own after the verdict
+  under load). That failure is known and does not block this lane.
+  `--movie-screenshot=PATH` requests a local screenshot before the end.
+  Never commit it. Both exit on their own after the verdict
   (a 15 s fallback exit covers a stalled quit).
 
 Latency: the audio selftest measured a native mean queue of 112.5 ms plus

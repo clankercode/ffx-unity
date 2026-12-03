@@ -21,11 +21,14 @@ namespace FFXU.Runtime
         private AudioClip? _clock;
         private AudioSource? _source;
         private long _pulled;
+        /// <summary>Set in <see cref="Attach"/> on the main thread (Unity's API may not be touched on the audio thread).</summary>
+        private volatile bool _muted;
         public long PulledFrames => Interlocked.Read(ref _pulled);
 
         internal void Attach(Interop.FfxGame game)
         {
             _source = GetComponent<AudioSource>();
+            _muted = AudioPolicy.Muted;
             Configure();
             // A looping silent stereo clip schedules the filter even when the game mix is empty.
             _clock = AudioClip.Create("FFXU mix clock", 1024, 2, SampleRate, false);
@@ -85,6 +88,8 @@ namespace FFXU.Runtime
                     ? pull(data, data.Length / 2)
                     : resampler.Fill(pull, data, channels);
                 Interlocked.Add(ref _pulled, pulled);
+                // A muted run (AudioPolicy) pulls as a normal run does and hands Unity silence.
+                if (_muted) Array.Clear(data, 0, data.Length);
             }
             catch (Exception)
             {
