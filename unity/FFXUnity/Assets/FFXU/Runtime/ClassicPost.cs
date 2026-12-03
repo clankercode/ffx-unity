@@ -33,6 +33,7 @@ namespace FFXU.Runtime
             renderer.EnqueuePass(_decode);
             _effects.Enqueue(renderer);
             UI.Ui.Instance?.SaveCapture.Enqueue(renderer);
+            Looks.LookPasses.Enqueue(renderer);
         }
         protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); _effects?.Dispose(); }
 

@@ -1,0 +1,428 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using Unity.Profiling;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace FFXU.Runtime.Looks
+{
+    /// <summary>
+    /// The looks' test view (dev builds): <c>--look-test=VIEW</c> shows a look full-screen over the world, or
+    /// over a test card with <c>--no-game</c> or <c>--look-card</c>. Views: <c>caustic-glass</c>, <c>caustics</c>
+    /// (the field as the blur reads it), <c>amount</c> (the blur amount) and <c>off</c> (the picture alone).
+    /// <list type="bullet">
+    /// <item><c>--look-json=FILE</c>: a look to show (the Developer page's "Copy as JSON").</item>
+    /// <item><c>--look-polarity=sharp|blurred</c>.</item>
+    /// <item><c>--look-clock=SECONDS</c>: a fixed field time, for pictures that repeat exactly.</item>
+    /// <item><c>--look-shot=FILE.png</c>, <c>--look-shots=N</c>, <c>--look-shot-interval=SECONDS</c>: holds the
+    /// world (at <c>--hold-update=N</c> when given), writes N pictures an interval apart, and quits.</item>
+    /// <item><c>--look-parity</c>: logs the largest difference between the shader's field and
+    /// <see cref="CausticsField.Evaluate"/> over a 64x64 texture.</item>
+    /// <item><c>--look-bench=SECONDS</c>, <c>--look-bench-json=FILE</c>: frame and GPU times with the look off,
+    /// on, and repeated, then quits.</item>
+    /// </list>
+    /// </summary>
+    [DefaultExecutionOrder(900)]
+    internal sealed class LookTest : MonoBehaviour
+    {
+        private enum View { Off, Glass, Caustics, Amount }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!BuildFlavor.IsDev || GameSettings.Arg("look-test") == null) return;
+            var host = new GameObject("Look test");
+            DontDestroyOnLoad(host);
+            host.AddComponent<LookTest>();
+        }
+
+        private readonly CausticGlass _glass = new CausticGlass();
+        private View _view;
+        private CausticGlassLook _look;
+        private bool _noGame, _card, _fixedClock, _ready, _busy, _registered;
+        private double _clock, _deadline, _heldSince = -1;
+        private long _holdAt = -1;
+        private bool _slowed;
+        private int _readyFrames;
+        private string? _shot;
+        private float _benchSeconds;
+        private Texture2D? _cardTexture;
+        private RTHandle? _cardHandle;
+        // the bench's extra work: a 512x512 caustics texture drawn several times a frame, in one command buffer
+        private CausticsTexture? _benchTexture;
+        private CommandBuffer? _benchCmd;
+        private readonly MaterialPropertyBlock _benchBlock = new MaterialPropertyBlock();
+
+        private void Awake()
+        {
+            string name = GameSettings.Arg("look-test") ?? "";
+            switch (name)
+            {
+                case "caustic-glass": _view = View.Glass; break;
+                case "caustics": _view = View.Caustics; break;
+                case "amount": _view = View.Amount; break;
+                case "off": _view = View.Off; break;
+                default: Fail($"unknown view '{name}': use caustic-glass, caustics, amount or off"); return;
+            }
+            _look = CausticGlassLook.Default;
+            if (GameSettings.Arg("look-json") is { } json)
+            {
+                try { _look = CausticGlassLook.FromJson(File.ReadAllText(Path.GetFullPath(json)), _look); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { Fail($"--look-json: {e.Message}"); return; }
+            }
+            switch (GameSettings.Arg("look-polarity"))
+            {
+                case "sharp": _look.Blur.Polarity = MaskPolarity.BrightIsSharp; break;
+                case "blurred": _look.Blur.Polarity = MaskPolarity.BrightIsBlurred; break;
+                case null: break;
+                default: Fail("--look-polarity takes sharp or blurred"); return;
+            }
+            if (_view == View.Caustics)
+            {
+                // the mask itself: no tone change, bright shown bright
+                _look.Blur.ShowAmount = true; _look.Blur.Polarity = MaskPolarity.BrightIsBlurred;
+                _look.Blur.MaskContrast = 1; _look.Blur.MaskBias = 0;
+            }
+            else if (_view == View.Amount) _look.Blur.ShowAmount = true;
+            _noGame = GameSettings.Flag("no-game");
+            _card = _noGame || GameSettings.Flag("look-card");
+            _fixedClock = double.TryParse(GameSettings.Arg("look-clock"), NumberStyles.Float, CultureInfo.InvariantCulture, out _clock);
+            _shot = GameSettings.Arg("look-shot");
+            float.TryParse(GameSettings.Arg("look-bench"), NumberStyles.Float, CultureInfo.InvariantCulture, out _benchSeconds);
+            _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("look-timeout", 180);
+            _glass.Look = _look;
+            RenderPipelineManager.beginCameraRendering += OnCamera;
+            Debug.Log($"ffx look-test: {name}, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), supported {CausticGlass.Supported}");
+        }
+
+        private void OnDestroy()
+        {
+            RenderPipelineManager.beginCameraRendering -= OnCamera;
+            _glass.Dispose();
+            _benchTexture?.Dispose();
+            _benchCmd?.Release();
+            _cardHandle?.Release();
+            if (_cardTexture != null) Destroy(_cardTexture);
+        }
+
+        // Without the game there is no classic camera (ClassicPost enqueues the looks for that one): the
+        // scaffold's camera gets the pass here.
+        private void OnCamera(ScriptableRenderContext context, Camera camera)
+        {
+            if (!_registered || StateView3D.ClassicCamera != null || camera != Camera.main) return;
+            camera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(_glass.Pass);
+        }
+
+        private void LateUpdate()
+        {
+            if (_busy && !_ready) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (!_ready)
+            {
+                if (now >= _deadline) { Fail("the world did not become ready"); return; }
+                if (!WorldReady(now)) return;
+                _ready = true;
+                if (_card) UseCard();
+                if (GameSettings.Flag("look-parity")) Parity();
+                if (_shot != null) { _busy = true; StartCoroutine(Shots(_shot)); }
+                else if (_benchSeconds > 0) { _busy = true; StartCoroutine(Bench()); }
+            }
+            Show(_view != View.Off);
+            if (_benchCmd != null) Graphics.ExecuteCommandBuffer(_benchCmd);
+        }
+
+        private void SetBenchDraws(int draws)
+        {
+            _benchCmd?.Release();
+            _benchCmd = null;
+            if (draws <= 0 || _benchTexture == null || CausticsTexture.Material == null) return;
+            _benchTexture.Field.Apply(_benchBlock);
+            _benchCmd = new CommandBuffer { name = "Look bench: caustics" };
+            _benchCmd.SetRenderTarget(_benchTexture.Texture.rt, 0);
+            for (int i = 0; i < draws; i++)
+                _benchCmd.DrawProcedural(Matrix4x4.identity, CausticsTexture.Material, 0, MeshTopology.Triangles, 3, 1, _benchBlock);
+        }
+
+        /// <summary>The shader's field against the C# one, at the centres of a 64x64 texture's pixels.</summary>
+        private void Parity()
+        {
+            if (CausticsTexture.Material == null) { Debug.LogError("ffx look-test: parity: no caustics shader"); return; }
+            const int n = 64;
+            var field = new CausticsField(_look.Caustics);
+            field.SetClock(12.5);
+            using var texture = new CausticsTexture(field, n, n, highPrecision: true, mips: false);
+            texture.Draw();
+            var saved = RenderTexture.active;
+            var read = new Texture2D(n, n, TextureFormat.RGBAFloat, false, true);
+            RenderTexture.active = texture.Texture.rt;
+            read.ReadPixels(new Rect(0, 0, n, n), 0, 0);
+            RenderTexture.active = saved;
+            var pixels = read.GetPixels();
+            Destroy(read);
+            float upright = 0, flipped = 0;
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float gpu = pixels[y * n + x].r;
+                    var uv = new Vector2((x + .5f) / n, (y + .5f) / n);
+                    upright = Mathf.Max(upright, Mathf.Abs(gpu - field.Evaluate(uv, field.Clock)));
+                    flipped = Mathf.Max(flipped, Mathf.Abs(gpu - field.Evaluate(new Vector2(uv.x, 1 - uv.y), field.Clock)));
+                }
+            Debug.Log($"ffx look-test: parity: shader against Evaluate, largest difference {F(Mathf.Min(upright, flipped))} "
+                + $"({(upright <= flipped ? "rows as read" : "rows flipped")}; the other way {F(Mathf.Max(upright, flipped))}; format {texture.Texture.rt.graphicsFormat})");
+        }
+
+        private void Show(bool on)
+        {
+            if (on && CausticGlass.Supported)
+            {
+                // --look-clock is in real seconds: the field's own time runs at the look's speed
+                if (_fixedClock) _glass.Field.SetClock(_clock * _look.Caustics.Speed);
+                _glass.Update(Screen.width, Screen.height, animate: !_fixedClock);
+                if (!_registered) { LookPasses.Add(_glass.Pass); _registered = true; }
+            }
+            else if (_registered) { LookPasses.Remove(_glass.Pass); _registered = false; }
+        }
+
+        /// <summary>The world shown and settled; with pictures or a benchmark wanted, also held still.</summary>
+        private bool WorldReady(double now)
+        {
+            if (_noGame) return ++_readyFrames > 5;
+            var host = GameHost.Instance;
+            if (host == null) return false;
+            if (host.Error.Length != 0) { Fail(host.Error); return false; }
+            var world = StateView3D.Instance;
+            if (!host.Started || world == null || host.View.Current is not { } s) return false;
+            if (!MapPrefetch.IsMapLevel(s.World.Level) || world.MapLevel != s.World.Level || world.ModelsPending != 0
+                || world.Posed.Models == 0 || !s.World.PlayerControl) return false;
+            if (_shot == null && _benchSeconds <= 0) return true;
+            if (_heldSince < 0)
+            {
+                // as --hold-shot: held at a named update, so two runs show the same moment
+                if (_holdAt < 0) _holdAt = long.TryParse(GameSettings.Arg("hold-update"), out long u) ? u : s.Update + 150;
+                if (s.Update < _holdAt)
+                {
+                    if (!_slowed && s.Update >= _holdAt - 30) { _slowed = true; host.Game?.SetSpeed(.25); }
+                    return false;
+                }
+                host.View.HoldAtCurrent();
+                if (_slowed) host.Game?.SetSpeed(1);
+                _heldSince = now;
+                Debug.Log($"ffx look-test: held at update {s.Update}");
+            }
+            return now >= _heldSince + .5;
+        }
+
+        private void UseCard()
+        {
+            _cardTexture = TestCard(1920, 1080);
+            _cardHandle = RTHandles.Alloc(_cardTexture);
+            _glass.Pass.Source = _cardHandle;
+        }
+
+        private IEnumerator Shots(string path)
+        {
+            int count = Mathf.Max(1, GameSettings.Int("look-shots", 1));
+            if (!float.TryParse(GameSettings.Arg("look-shot-interval"), NumberStyles.Float, CultureInfo.InvariantCulture, out float interval)) interval = 1f;
+            path = Path.GetFullPath(path);
+            string stem = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path));
+            double first = _clock;
+            for (int i = 0; i < count; i++)
+            {
+                if (_fixedClock) _clock = first + i * interval;
+                else if (i > 0) yield return new WaitForSecondsRealtime(interval);
+                // two frames: the field drawn at this clock, then the picture that reads it
+                yield return null;
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                string file = count == 1 ? path : $"{stem}-{i + 1}.png";
+                Texture2D? texture = null, rgb = null;
+                string? error = null;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    texture = ScreenCapture.CaptureScreenshotAsTexture();
+                    rgb = new Texture2D(texture.width, texture.height, TextureFormat.RGB24, false);
+                    rgb.SetPixels32(texture.GetPixels32());
+                    rgb.Apply();
+                    File.WriteAllBytes(file, rgb.EncodeToPNG());
+                    Debug.Log($"ffx look-test: picture {file} (field clock {_glass.Field.Clock.ToString("F3", CultureInfo.InvariantCulture)})");
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { error = e.Message; }
+                finally
+                {
+                    if (texture != null) Destroy(texture);
+                    if (rgb != null) Destroy(rgb);
+                }
+                if (error != null) { Fail(error); yield break; }
+            }
+            Pass($"{count} picture(s)");
+        }
+
+        private sealed class Phase
+        {
+            public string Name = "";
+            public bool Glass;
+            public int Repeat = 1, Draws;
+            public double FrameMs, MedianMs, GpuMs, GcBytes;
+            public int Frames, GpuFrames;
+        }
+
+        /// <summary>
+        /// Frame and GPU times with the look off, on, and with its parts repeated. One pass's cost is the slope
+        /// between two repeat counts (the frame is not always bound by the GPU, so a single difference can read 0).
+        /// </summary>
+        private IEnumerator Bench()
+        {
+            var phases = new List<Phase>
+            {
+                new Phase { Name = "off" },
+                new Phase { Name = "glass", Glass = true },
+                new Phase { Name = "glass-blur-x9", Glass = true, Repeat = 9 },
+                new Phase { Name = "glass-blur-x17", Glass = true, Repeat = 17 },
+                new Phase { Name = "caustics512-x1", Draws = 1 },
+                new Phase { Name = "caustics512-x257", Draws = 257 },
+                new Phase { Name = "caustics512-x513", Draws = 513 },
+            };
+            _benchTexture = new CausticsTexture(new CausticsField(_look.Caustics), 512, 512, mips: false);
+            ProfilerRecorder gpu = default, gc = default;
+            try { gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time"); }
+            catch (ArgumentException) { }
+            try { gc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame"); }
+            catch (ArgumentException) { }
+            var samples = new float[1 << 17];
+            const int rounds = 2;
+            for (int round = 0; round < rounds; round++)
+            {
+                foreach (var phase in phases)
+                {
+                    _view = phase.Glass ? View.Glass : View.Off;
+                    _glass.Pass.Repeat = phase.Repeat;
+                    SetBenchDraws(phase.Draws);
+                    QualitySettings.vSyncCount = 0;
+                    Application.targetFrameRate = -1;
+                    yield return new WaitForSecondsRealtime(1f);
+                    int n = 0, gpuFrames = 0;
+                    double sum = 0, gpuSum = 0, gcSum = 0, until = Time.realtimeSinceStartupAsDouble + _benchSeconds;
+                    while (Time.realtimeSinceStartupAsDouble < until && n < samples.Length)
+                    {
+                        yield return null;
+                        float ms = Time.unscaledDeltaTime * 1000f;
+                        samples[n++] = ms; sum += ms;
+                        if (gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0) { gpuSum += gpu.LastValue * 1e-6; gpuFrames++; }
+                        if (gc.Valid && gc.Count > 0) gcSum += gc.LastValue;
+                    }
+                    if (QualitySettings.vSyncCount != 0 || Application.targetFrameRate > 0) { Fail("the frame rate was capped during the benchmark"); yield break; }
+                    Array.Sort(samples, 0, n);
+                    phase.FrameMs += sum / Math.Max(1, n) / rounds;
+                    phase.MedianMs += (n > 0 ? samples[n / 2] : 0) / rounds;
+                    if (gpuFrames > 0) phase.GpuMs += gpuSum / gpuFrames / rounds;
+                    phase.GcBytes += gcSum / Math.Max(1, n) / rounds;
+                    phase.Frames += n; phase.GpuFrames += gpuFrames;
+                }
+            }
+            if (gpu.Valid) gpu.Dispose();
+            bool gcMeasured = gc.Valid;
+            if (gc.Valid) gc.Dispose();
+            SetBenchDraws(0);
+            var text = new StringBuilder();
+            text.Append("{\n");
+            text.Append($"  \"gpu\": \"{SystemInfo.graphicsDeviceName}\",\n  \"graphics_api\": \"{SystemInfo.graphicsDeviceType}\",\n");
+            text.Append($"  \"width\": {Screen.width},\n  \"height\": {Screen.height},\n  \"seconds_per_phase\": {F(_benchSeconds * rounds)},\n");
+            text.Append($"  \"mask\": \"{_glass.Texture?.Width}x{_glass.Texture?.Height}\",\n  \"phases\": [\n");
+            for (int i = 0; i < phases.Count; i++)
+            {
+                var p = phases[i];
+                text.Append($"    {{ \"name\": \"{p.Name}\", \"frame_ms\": {F(p.FrameMs)}, \"median_ms\": {F(p.MedianMs)}, \"fps\": {F(p.FrameMs > 0 ? 1000 / p.FrameMs : 0)}, "
+                    + $"\"gpu_ms\": {F(p.GpuMs)}, \"gc_bytes_per_frame\": {(gcMeasured ? F(p.GcBytes) : "null")}, \"frames\": {p.Frames}, \"gpu_frames\": {p.GpuFrames} }}{(i + 1 < phases.Count ? "," : "")}\n");
+                Debug.Log($"ffx look-test: bench {p.Name}: {F(p.FrameMs)} ms mean, {F(p.MedianMs)} ms median, gpu {F(p.GpuMs)} ms, gc {(gcMeasured ? F(p.GcBytes) : "n/a")} bytes a frame ({p.Frames} frames)");
+            }
+            text.Append("  ]\n}\n");
+            try
+            {
+                string path = Path.GetFullPath(GameSettings.Arg("look-bench-json") ?? Path.Combine(Paths.Data, "look-bench.json"));
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, text.ToString());
+                Pass($"benchmark written to {path}");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Fail(e.Message); }
+        }
+
+        private static string F(double value) => value.ToString("F4", CultureInfo.InvariantCulture);
+
+        private void Pass(string note)
+        {
+            Debug.Log($"ffx look-test: PASS ({note})");
+            Application.Quit(0);
+        }
+
+        private void Fail(string note)
+        {
+            _busy = true; _ready = false;
+            enabled = false;
+            Debug.LogError($"ffx look-test: FAIL ({note})");
+            Application.Quit(1);
+        }
+
+        /// <summary>
+        /// A test card, drawn here (nothing of the game): colour bars, a grey ramp (banding shows on it),
+        /// checkerboards from 1 to 32 pixels, hairlines, a hard black and white edge and rings.
+        /// </summary>
+        internal static Texture2D TestCard(int width, int height)
+        {
+            var pixels = new Color32[width * height];
+            Color32[] bars =
+            {
+                new Color32(235, 235, 235, 255), new Color32(235, 235, 16, 255), new Color32(16, 235, 235, 255), new Color32(16, 235, 16, 255),
+                new Color32(235, 16, 235, 255), new Color32(235, 16, 16, 255), new Color32(16, 16, 235, 255), new Color32(16, 16, 16, 255),
+            };
+            for (int y = 0; y < height; y++)
+            {
+                float v = 1f - (y + .5f) / height; // 0 at the top (texture row 0 is the bottom)
+                for (int x = 0; x < width; x++)
+                {
+                    float u = (x + .5f) / width;
+                    Color32 c;
+                    if (v < .16f) c = bars[Mathf.Min(7, (int)(u * 8))];
+                    else if (v < .26f) { byte g = (byte)Mathf.RoundToInt(u * 255); c = new Color32(g, g, g, 255); }
+                    else if (v < .46f)
+                    {
+                        int size = 1 << Mathf.Min(5, (int)(u * 6));
+                        bool on = ((x / size) + (y / size)) % 2 == 0;
+                        c = on ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 255);
+                    }
+                    else if (v < .66f)
+                    {
+                        if (u < .5f)
+                        {
+                            bool line = x % 40 == 0 || y % 40 == 0;
+                            bool dark = u < .25f;
+                            c = line == dark ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 255);
+                        }
+                        else c = u < .75f ? new Color32(0, 0, 0, 255) : new Color32(255, 255, 255, 255);
+                    }
+                    else
+                    {
+                        // rings on a sea-to-sky gradient
+                        float dx = (u - .5f) * width / height, dy = v - .83f;
+                        float r = Mathf.Sqrt(dx * dx + dy * dy);
+                        float ring = .5f + .5f * Mathf.Cos(r * r * 900f);
+                        var sea = Color.Lerp(new Color(.04f, .22f, .32f), new Color(.75f, .9f, .95f), u);
+                        c = Color.Lerp(sea, Color.white, r < .16f ? ring : 0f);
+                    }
+                    pixels[y * width + x] = c;
+                }
+            }
+            var card = new Texture2D(width, height, TextureFormat.RGBA32, false) { name = "Look test card", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            card.SetPixels32(pixels);
+            card.Apply(false, true);
+            return card;
+        }
+    }
+}
