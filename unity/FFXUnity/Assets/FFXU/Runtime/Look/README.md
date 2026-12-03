@@ -151,7 +151,13 @@ DeveloperPage.Button("Physics", "Reset the scene", "Reset", ResetScene);
 and maximum blur, the caustics' scale, speed, sharpness and contrast, refraction, chromatic offset, tint, light,
 "Reset to defaults" and "Copy as JSON" (the look on one line in the log and on the clipboard).
 
-The Esc menu does not show either yet: its page and its backdrop are wired when the menu's lane has landed.
+In the Esc menu (`UI/PcMenuBackdrop.cs`): Interface has "Menu background", and a dev build's options end with
+the Developer page. Glass opens exactly as Blur does (the captured still, the world camera resting), so the frame
+the menu opens on does the same work whatever the background; from the frame after, the camera draws the held
+frame with the glass, and the still fades away over 200 ms on unscaled time. Closing eases the glass out over
+the same time. On a page whose settings change the picture (Display, Graphics) the glass steps aside. A device
+that cannot run the glass gets Blur. The glass is darkened and cooled in its own pass as the still is by its
+tint, under a lighter dim.
 
 ## Costs
 
@@ -161,21 +167,41 @@ times 1.09 (by pixel count).
 
 | What | GPU time | Frame time |
 | --- | --- | --- |
-| The blur, default look (4 levels), once | 0.43 ms (0.47 ms at 1080p) | +0.58 to +0.60 ms |
+| The blur, default look (4 levels), once | 0.43 ms (0.47 ms at 1080p) | +0.58 to +0.81 ms (three runs) |
 | The caustics, 512 x 512, one draw | about 0.006 ms | too small to measure |
-| The glass's own caustics (745 x 410), redrawn or held | 0.003 to 0.005 ms apart | 0.02 to 0.04 ms apart |
+| The glass's own caustics (745 x 410), redrawn or held | 0.003 to 0.017 ms apart | 0.02 to 0.22 ms apart |
 
 - The lane's goal of 0.35 ms of GPU time for the blur is not met: the full-size blur costs 0.43 ms of GPU time
-  and 0.58 to 0.60 ms of frame time. The half-size variant below met it on the GPU and lost on the frame; why
+  and 0.58 to 0.81 ms of frame time. The half-size variant below met it on the GPU and lost on the frame; why
   its extra pass costs the frame so much is not known.
-- Frame rate with the glass on: 178 to 181 frames a second, against 199 to 203 with it off.
+- Frame rate with the glass on: 169 to 181 frames a second, against 196 to 203 with it off.
 - The frame time a pass adds is more than its GPU time: each of the blur's five passes also costs both CPU
   threads (0.07 ms each for the five together).
 - A variant that made the blurred picture at half size, then showed it at full size, took less GPU time (0.31 ms)
   and more frame time (+0.83 to +1.04 ms) on the same box, so it was dropped: frame time is what is seen.
 - With a redraw only once the pattern has moved a pixel, the glass's caustics were drawn on 37% of frames at 178
   frames a second. That was with the pace taken from the single waves; it now counts the faster beats between
-  them too, so the texture is redrawn more often than that (not measured again: the saving was 0.003 to 0.005 ms).
+  them too, and the texture is redrawn on 57% of frames at 169 frames a second.
 - Allocation: the blur and the caustics add none that can be measured. Bytes allocated per frame, with the look
   off, on, and repeated 9 and 17 times, follow one line in frame time (other threads allocate by the clock) to
-  within 5 bytes.
+  within 8 bytes.
+
+### Behind the Esc menu
+
+The menu's own bench (`--selftest-pc-menu-bench --devsave=7`) on the same box, the game held, 2026-12-04. Vulkan at
+1920 x 1080 (6 runs for each background), OpenGL at 1861 x 1011 (2 runs each; it reports no GPU time).
+
+| Menu open, idle | Glass | Blur | Menu closed, game held |
+| --- | --- | --- | --- |
+| Vulkan: frame time | 2.76 to 2.98 ms (335 to 362 fps) | 1.00 to 1.18 ms | 2.59 to 2.88 ms |
+| Vulkan: GPU time | 1.84 to 1.94 ms | 0.32 ms | 1.58 ms |
+| OpenGL: frame time | 4.55 to 4.73 ms (211 to 220 fps) | 1.82 to 1.94 ms | 4.40 to 4.60 ms |
+
+- Glass costs what the world's own frame costs plus the blur: 1.7 ms a frame more than Blur on Vulkan and 2.8 ms
+  on OpenGL, because Blur rests the world camera and Glass keeps it drawing. Resting the camera under the glass
+  (the blur over a still) was not built: the frame rate holds without it.
+- The bench's gate on opening (the menu's own share of the open frame, 1 ms): a warm open passed 8 of 8 for
+  Glass and 8 of 8 for Blur. A cold open passed 4 of 8 for Glass and 6 of 8 for Blur: when it fails, for either
+  background, 4 ms of the open frame are in the late-update scripts and rendering stays at 1 ms. That spike is
+  not the glass's (it does nothing on the open frame) and is in the project's backlog.
+- With the glass starting on the open frame instead of after the still, a warm open passed 6 of 10.
