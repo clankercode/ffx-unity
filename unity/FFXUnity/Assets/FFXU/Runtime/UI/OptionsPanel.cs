@@ -177,7 +177,7 @@ namespace FFXU.Runtime.UI
             if (!_inRows) return false;
             _inRows = false; Refresh(); return true;
         }
-        internal void ChangeForTest() { _row = 0; Change(_rows[_page][_row], 1); }
+        internal void ToggleCursorForTest() => Change(_rows[5][1], 1);
         private void Refresh()
         {
             foreach (var row in _rows[_page])

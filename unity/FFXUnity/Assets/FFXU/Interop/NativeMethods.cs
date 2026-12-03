@@ -252,13 +252,19 @@ namespace FFXU.Interop
         internal static extern void ffxu_set_movie_muted(IntPtr g, int on);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern int ffxu_esc_button(IntPtr g, long page, long index);
+        internal static extern int ffxu_parameters_enabled(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern int ffxu_esc_popup_answer(IntPtr g, int yes);
+        internal static extern long ffxu_parameters_request(IntPtr g, int action);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern int ffxu_esc_state(IntPtr g, [Out] byte[] buf, uint cap);
+        internal static extern long ffxu_parameters_result(IntPtr g, long ticket);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_pc_menu_close(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_set_paused(IntPtr g, int on);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void ffxu_set_native_opening(IntPtr g, int on);

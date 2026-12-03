@@ -58,3 +58,13 @@ full it returns `false` immediately and does not produce a finished result.
 map jump only after a save has armed the destination and the title script
 holds Atel control. That does not establish a safe transition from arbitrary
 field, battle, or cutscene states.
+
+### PC menu
+
+The native PC menu wrapper does not use Flash: `ParametersEnabled` reads the
+last frame-boundary eligibility, `RequestParameters` queues a confirmed action,
+and `ParametersResult` polls the ticket without allocating. A successful gil
+request returns the authoritative gil plus one without advancing the game. The
+normal snapshot sees the new value after resuming. `CloseUnexpectedPcMenu` is a
+recovery request, not a way to operate the original menu. The native library
+exports 90 `ffxu_*` symbols at this revision.
