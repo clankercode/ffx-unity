@@ -10,6 +10,11 @@ entry, move it into that lane's brief and delete it here.
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
   and unobtrusive, and play while the save is written. Goes to a UI-polish lane after B7, B8 and B10, or to the
   remaster art pass.
+- **Log unsupported game-text pen arguments once each** (B13's review, 2026-12-04). `MessageView.Clean` drops
+  `{07:xx}` codes it doesn't support without saying so. Log each unsupported argument once, as it already does for
+  other unhandled codes. The reviewer left draft tests for this, plus a warm-capture allocation check for
+  `message_text`, in `.scratch/followups/text-vars-pen-args-and-alloc-tests.patch` (not applied: the logging isn't
+  written yet). Small; it goes to the next lane that touches `MessageView`.
 
 ## Assigned elsewhere (kept here until landed)
 
