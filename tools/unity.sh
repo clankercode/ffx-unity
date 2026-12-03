@@ -14,7 +14,8 @@ editor() {
 # second editor on one project). Then, or with FFXU_UNITY_MIRROR=1, editor runs use a
 # mirror under .scratch/: the sources are copied in before each run (Library/ and the
 # other caches stay with the mirror, so later runs are quick). Players and logs still
-# land under .build/ and .scratch/. FFXU_UNITY_MIRROR=0 forces the live folder.
+# land under .build/ and .scratch/. FFXU_UNITY_MIRROR=0 forces the live folder;
+# FFXU_UNITY_SOURCE=head checks the committed HEAD instead of the working tree.
 live_project_open() {
     local pid
     for pid in $(pgrep -f -- "-projectpath $project( |\$)" 2>/dev/null || true); do
@@ -23,6 +24,7 @@ live_project_open() {
     return 1
 }
 use_mirror() {
+    [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] && return 0
     case ${FFXU_UNITY_MIRROR:-auto} in
         1) return 0 ;;
         0) return 1 ;;
@@ -30,12 +32,22 @@ use_mirror() {
     esac
 }
 sync_mirror() {
-    local mirror="$scratch/unity-mirror/FFXUnity"
+    local mirror="$scratch/unity-mirror/FFXUnity" source="$project" head=""
     mkdir -p "$mirror"
+    # FFXU_UNITY_SOURCE=head: the committed project at HEAD, without anyone's uncommitted
+    # files (lanes share one tree; another lane's half-done file can break the compile).
+    # The native plug-ins are not in git: they come from the working tree either way.
+    if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then
+        head=$(mktemp -d "$scratch/unity-head.XXXXXXXX")
+        git -C "$root" archive HEAD unity/FFXUnity | tar -x -C "$head"
+        rsync -a --ignore-existing "$project/Assets/FFXU/Plugins/" "$head/unity/FFXUnity/Assets/FFXU/Plugins/"
+        source="$head/unity/FFXUnity"
+    fi
     rsync -a --delete \
         --exclude '/Library/' --exclude '/Temp/' --exclude '/Logs/' --exclude '/UserSettings/' \
         --exclude '/obj/' --exclude '*.csproj' --exclude '*.sln' --exclude '*.slnx' \
-        "$project/" "$mirror/"
+        "$source/" "$mirror/"
+    [[ -n $head ]] && rm -rf "$head"
     printf 'Unity project is open elsewhere or a mirror was asked for: using %s\n' "$mirror" >&2
     project="$mirror"
 }
