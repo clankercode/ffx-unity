@@ -80,7 +80,8 @@ entry, move it into that lane's brief and delete it here.
   `UiSelfTest`, or a small fix lane.
 - **A 3-4 ms spike on the first frame after the game parks** (B7's review, x-left GPU). In `StateView3D` and
   `Effects`, with or without the menu; it shows as a slow menu open. Goes to the world and effects owners (R1's
-  follow-up, or a world-fixes lane).
+  follow-up, or a world-fixes lane). R3's traces (2026-12-04) put it in the late-update scripts phase of the open
+  frame, about 4.0 ms of 7.5 ms, with rendering at about 1 ms, whatever the menu's background.
 
 ## Remaster look
 
