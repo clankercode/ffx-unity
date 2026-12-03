@@ -45,6 +45,28 @@ namespace FFXU.Interop
 
         public LibraryVersion Version { get; }
 
+#if UNITY_EDITOR
+        /// <summary>The editor's session owner records this pointer while the wrapper is attached.</summary>
+        public IntPtr EditorHandle => _game;
+
+        /// <summary>Adopts the editor-session handle without booting a second game.</summary>
+        public static FfxGame AttachEditorHandle(IntPtr handle)
+        {
+            if (handle == IntPtr.Zero) throw new ArgumentException("Missing native game handle.", nameof(handle));
+            return new FfxGame { _game = handle };
+        }
+
+        /// <summary>Waits for any in-flight pull and detaches the wrapper without stopping native threads.</summary>
+        public void DetachEditorHandle()
+        {
+            lock (_audioGate)
+            {
+                _game = IntPtr.Zero;
+                _disposed = true;
+            }
+        }
+#endif
+
         /// <summary>Launches the process's only game, with a private documents directory.</summary>
         public bool Start(string gameDir, string documentsDir)
         {

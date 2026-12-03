@@ -12,15 +12,16 @@ namespace FFXU.Runtime
 {
     [DefaultExecutionOrder(-1000)]
     [DisallowMultipleComponent]
-    public sealed class GameHost : MonoBehaviour
+    public sealed partial class GameHost : MonoBehaviour
     {
         public static GameHost? Instance { get; private set; }
         public FfxGame? Game { get; private set; }
         public GameStateView View { get; } = new();
+        public string? GameDirectory { get; private set; }
         public bool Started { get; private set; }
         public string Error { get; private set; } = "";
         public long AudioFrames => _audio == null ? 0 : _audio.PulledFrames;
-        private readonly GameInput _input = new();
+        private GameInput _input = new();
         private readonly HashSet<object> _captors = new();
         private GameAudio? _audio;
         private BootSelfTest? _selfTest;
@@ -28,18 +29,31 @@ namespace FFXU.Runtime
         private int _devsave;
         private Vector2Int _sizeSent, _screenSent, _originSent;
 
-        private void Awake()
+        private void Awake() => BindSceneHost();
+
+        private void BindSceneHost()
         {
-            if (Instance != null && Instance != this) { Destroy(gameObject); return; }
+            if (Instance == this) return;
+            if (Instance != null) { Destroy(gameObject); return; }
             Instance = this;
             DontDestroyOnLoad(gameObject);
             GameStateView.Frozen = false;
             _focused = Application.isFocused;
         }
 
+#if UNITY_EDITOR
+        // An in-Play script recompile restores enabled components without rerunning Start.
+        private void OnEnable()
+        {
+            if (!Application.isPlaying) return;
+            BindSceneHost();
+            if (Instance == this && !GameSettings.Flag("no-game") && EditorGameSession.TryGet(out _, out _)) Start(null);
+        }
+#endif
+
         private void Start()
         {
-            if (Instance != this) return;
+            if (Instance != this || Started) return;
             bool devsaveCheck = GameSettings.Flag("selftest-devsave");
             if (devsaveCheck || GameSettings.Flag("selftest")) _selfTest = new(devsaveCheck);
             if (GameSettings.Flag("no-game"))
@@ -62,28 +76,47 @@ namespace FFXU.Runtime
             if (Started) return true;
             try
             {
-                gameDir ??= Paths.Game;
-                if (string.IsNullOrWhiteSpace(gameDir)) return Fail("set --game-dir= or FFX_GAME_DIR");
-                gameDir = Path.GetFullPath(gameDir);
-                if (!File.Exists(Path.Combine(gameDir, "FFX.exe")) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
-                    return Fail("game folder must contain FFX.exe and data/FFX_Data.vbf");
-                Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
-                Game = new FfxGame();
-                // The native opening renderer is a later lane; finish it on its first frame for now.
-                Game.SetNativeOpening(false);
-                if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
+                Error = "";
+                bool reattached = false;
+#if UNITY_EDITOR
+                if (EditorGameSession.TryGet(out var handle, out var runningDirectory))
+                {
+                    Game = FfxGame.AttachEditorHandle(handle);
+                    GameDirectory = runningDirectory;
+                    reattached = true;
+                    if (!Game.IsRunning) return Fail("the editor's native game has ended; restart the editor to boot again");
+                }
+#endif
+                if (!reattached)
+                {
+                    gameDir ??= Paths.Game;
+                    if (string.IsNullOrWhiteSpace(gameDir)) return Fail("set --game-dir= or FFX_GAME_DIR");
+                    gameDir = Path.GetFullPath(gameDir);
+                    if (!File.Exists(Path.Combine(gameDir, "FFX.exe")) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
+                        return Fail("game folder must contain FFX.exe and data/FFX_Data.vbf");
+                    Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
+                    Game = new FfxGame();
+                    // The native opening renderer is a later lane; finish it on its first frame for now.
+                    Game.SetNativeOpening(false);
+                    if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
+                    GameDirectory = gameDir;
+#if UNITY_EDITOR
+                    EditorGameSession.Remember(Game.EditorHandle, gameDir);
+#endif
+                }
+                var game = Game!;
                 Started = true;
-                _devsave = devsave > 0 ? devsave : GameSettings.Int("devsave", 0);
-                if (UserSettings.Current.Speed != 1) Game.SetSpeed(UserSettings.Current.Speed);
-                Game.SetFocus(_focused);
-                SendWindow(Game);
+                _devsave = reattached ? 0 : devsave > 0 ? devsave : GameSettings.Int("devsave", 0);
+                if (!reattached && UserSettings.Current.Speed != 1) game.SetSpeed(UserSettings.Current.Speed);
+                game.SetFocus(_focused);
+                SendWindow(game);
                 if (!GameSettings.Flag("mute"))
                 {
-                    _audio = gameObject.AddComponent<GameAudio>();
-                    _audio.Attach(Game);
+                    _audio = GetComponent<GameAudio>() ?? gameObject.AddComponent<GameAudio>();
+                    _audio.Attach(game);
                 }
-                gameObject.AddComponent<StateOverlay>();
-                Debug.Log($"ffx: booting the game (native {Game.Version.library_version})");
+                if (GetComponent<StateOverlay>() == null) gameObject.AddComponent<StateOverlay>();
+                Debug.Log($"ffx: {(reattached ? "reattached to" : "booting")} the game (native {game.Version.library_version})");
                 return true;
             }
             catch (Exception e) { return Fail(e.Message); }
@@ -155,13 +188,27 @@ namespace FFXU.Runtime
             else Debug.LogError($"ffx: {why}");
             return false;
         }
-        private void OnApplicationQuit() => StopGame();
+        private void OnApplicationQuit()
+        {
+#if UNITY_EDITOR
+            // Unity also sends this when leaving Play mode without quitting the editor.
+            SuspendEditorGame();
+#else
+            StopGame();
+#endif
+        }
+
         private void OnDestroy()
         {
             if (Instance != this) return;
+#if UNITY_EDITOR
+            SuspendEditorGame();
+#else
             StopGame();
+#endif
             Instance = null;
         }
+
         private void StopGame()
         {
             _audio?.Detach();

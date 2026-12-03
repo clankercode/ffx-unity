@@ -7,14 +7,20 @@ namespace FFXU.Runtime
 {
     public sealed class StateOverlay : MonoBehaviour
     {
-        private GameObject? _layer;
-        private PanelSettings? _panel;
+        [SerializeField] private GameObject? _layer;
+        [SerializeField] private PanelSettings? _panel;
         private Label? _label;
         private bool _visible;
         private double _next;
 
-        private void Awake()
+        private void OnEnable()
         {
+            if (_layer != null)
+            {
+                _layer.SetActive(false);
+                _visible = false;
+                return;
+            }
             _panel = ScriptableObject.CreateInstance<PanelSettings>();
             _panel.sortingOrder = 40;
             _panel.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
