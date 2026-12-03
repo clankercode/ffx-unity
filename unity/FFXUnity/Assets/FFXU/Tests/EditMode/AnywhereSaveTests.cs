@@ -8,6 +8,56 @@ namespace FFXU.Tests.EditMode
     public sealed class AnywhereSaveTests
     {
         [Test]
+        public void NumberedIndexPagesOneThousandSavesAndReadsHeadersOnDemand()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-index-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(root, "anywhere")).FullName;
+                var bytes = new byte[SaveLibrary.SaveSize];
+                bytes[0x18] = 26;
+                bytes[0x14] = 93;
+                for (var n = 0; n < 1000; ++n) File.WriteAllBytes(Path.Combine(directory, $"ffx_{n:D3}"), bytes);
+                var library = new SaveLibrary(root);
+                var index = library.IndexSlots(false);
+                Assert.That(index, Has.Count.EqualTo(1000));
+                bytes[0x14] = 117;
+                File.WriteAllBytes(Path.Combine(directory, "ffx_200"), bytes);
+                var page = library.ReadSlotPage(false, index, 199, 3);
+                Assert.That(page.ConvertAll(entry => entry.Id), Is.EqualTo(new[] { "199", "200", "201" }));
+                Assert.That(page[1].Header!.Gil, Is.EqualTo(117));
+                Assert.That(page[1].Header!.Place, Is.EqualTo(26));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [Test]
+        public void CopyAutosaveKeepsBytesAndSidecarInItsOwnBook()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-copy-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var anywhere = Directory.CreateDirectory(Path.Combine(root, "anywhere")).FullName;
+                var classic = Directory.CreateDirectory(Path.Combine(root, "documents", "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X")).FullName;
+                var bytes = new byte[SaveLibrary.SaveSize];
+                new Random(42).NextBytes(bytes);
+                File.WriteAllBytes(Path.Combine(anywhere, "ffx_000"), bytes);
+                File.WriteAllText(Path.Combine(anywhere, "ffx_000.json"), "{\"version\":1}");
+                for (var n = 1; n <= 199; ++n) File.WriteAllBytes(Path.Combine(anywhere, $"ffx_{n:D3}"), bytes);
+                File.WriteAllBytes(Path.Combine(classic, "ffx_000"), new byte[SaveLibrary.SaveSize]);
+                var library = new SaveLibrary(root);
+                var entry = library.CopyAutosave(false);
+                Assert.That(entry.Id, Is.EqualTo("200"));
+                Assert.That(entry.Classic, Is.False);
+                Assert.That(library.Load(entry), Is.EqualTo(bytes));
+                Assert.That(File.ReadAllText(Path.Combine(anywhere, "ffx_200.json")), Is.EqualTo("{\"version\":1}"));
+                Assert.That(Directory.GetFiles(classic), Has.Length.EqualTo(1));
+                Assert.That(File.ReadAllBytes(Path.Combine(anywhere, "ffx_000")), Is.EqualTo(bytes));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [Test]
         public void QuickRotationLeavesTenAndDoesNotRemoveKeptSaves()
         {
             var root = Path.Combine(Path.GetTempPath(), "ffxu-saves-" + Guid.NewGuid().ToString("N"));
