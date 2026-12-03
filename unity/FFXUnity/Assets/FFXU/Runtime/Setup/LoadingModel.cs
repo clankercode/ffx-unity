@@ -91,20 +91,84 @@ namespace FFXU.Runtime.Setup
             _rows.Add(new RecentImport { seq = ++_seq, kind = kind, name = name, state = state });
         }
 
-        /// <summary>Whether <paramref name="kind"/> <paramref name="name"/> is listed from <paramref name="since"/> on.</summary>
-        public bool Has(string kind, string name, long since)
-        {
-            for (int i = _rows.Count - 1; i >= 0 && _rows[i].seq >= since; i--)
-                if (_rows[i].kind == kind && _rows[i].name == name) return true;
-            return false;
-        }
-
         /// <summary>Whether <paramref name="kind"/> <paramref name="name"/> is listed and not finished.</summary>
         public bool Unfinished(string kind, string name)
         {
             for (int i = _rows.Count - 1; i >= 0; i--)
                 if (_rows[i].kind == kind && _rows[i].name == name) return !_rows[i].Finished;
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Which rows of one source belong to a wait: those not finished when it began (a prefetch still importing) and
+    /// every row added since. A row finished before the wait is not listed, though the ring keeps it after an
+    /// unfinished one (the rings move a row to its new state in place).
+    /// </summary>
+    public sealed class WaitScope
+    {
+        private readonly HashSet<long> _open = new();
+        private long _next;
+
+        public void Begin(IReadOnlyList<RecentImport> rows)
+        {
+            _open.Clear();
+            _next = 0;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (!rows[i].Finished) _open.Add(rows[i].seq);
+                _next = Math.Max(_next, rows[i].seq + 1);
+            }
+        }
+
+        public bool Includes(RecentImport row) => row.seq >= _next || _open.Contains(row.seq);
+    }
+
+    /// <summary>
+    /// One wait's files from both sources, the native imports and the library's <see cref="LoadLog"/>, oldest change
+    /// first. The two number their rows apart, so each row is stamped when the screen first sees it in its state
+    /// (read every <see cref="LoadingView"/> refresh, a fifth of a second): "newest first" then holds across both. A
+    /// model Unity reads after its native import is listed once, at Unity's state.
+    /// </summary>
+    public sealed class LoadingWait
+    {
+        private readonly WaitScope _native = new(), _unity = new();
+        private readonly Dictionary<(bool Unity, long Seq), (string State, long Stamp)> _seen = new();
+        private readonly HashSet<(string Kind, string Name)> _read = new();
+        private readonly List<(long Stamp, RecentImport Row)> _stamped = new();
+        private readonly List<RecentImport> _rows = new();
+        private long _clock;
+        private static readonly Comparison<(long Stamp, RecentImport Row)> ByStamp = (a, b) => a.Stamp.CompareTo(b.Stamp);
+
+        public void Begin(IReadOnlyList<RecentImport> native, IReadOnlyList<RecentImport> unity)
+        {
+            _native.Begin(native);
+            _unity.Begin(unity);
+            _seen.Clear();
+            _clock = 0;
+        }
+
+        /// <summary>The wait's rows now (each source oldest first), oldest change first.</summary>
+        public IReadOnlyList<RecentImport> Rows(IReadOnlyList<RecentImport> native, IReadOnlyList<RecentImport> unity)
+        {
+            _stamped.Clear();
+            _read.Clear();
+            for (int i = 0; i < unity.Count; i++) if (_unity.Includes(unity[i])) _read.Add((unity[i].kind, unity[i].name));
+            // rows first seen together: the native imports before Unity's reads (Unity reads a model once imported)
+            for (int i = 0; i < native.Count; i++)
+                if (_native.Includes(native[i]) && !_read.Contains((native[i].kind, native[i].name))) Stamp(false, native[i]);
+            for (int i = 0; i < unity.Count; i++) if (_unity.Includes(unity[i])) Stamp(true, unity[i]);
+            _stamped.Sort(ByStamp);
+            _rows.Clear();
+            for (int i = 0; i < _stamped.Count; i++) _rows.Add(_stamped[i].Row);
+            return _rows;
+        }
+
+        private void Stamp(bool unity, RecentImport row)
+        {
+            var key = (unity, row.seq);
+            if (!_seen.TryGetValue(key, out var seen) || seen.State != row.state) _seen[key] = seen = (row.state, ++_clock);
+            _stamped.Add((seen.Stamp, row));
         }
     }
 
@@ -123,19 +187,8 @@ namespace FFXU.Runtime.Setup
                 => (Loading, MoreLoading, Loaded, MoreLoaded) = (loading, moreLoading, loaded, moreLoaded);
         }
 
-        /// <summary>
-        /// Where a wait begins in <paramref name="rows"/> (oldest first): the first row not finished yet, else the
-        /// sequence number after the last.
-        /// </summary>
-        public static long Since(IReadOnlyList<RecentImport> rows)
-        {
-            for (int i = 0; i < rows.Count; i++) if (!rows[i].Finished) return rows[i].seq;
-            return rows.Count == 0 ? 0 : rows[rows.Count - 1].seq + 1;
-        }
-
-        /// <param name="rows">The wait's rows, each source oldest first.</param>
-        /// <param name="since">Rows before this sequence number belong to earlier waits.</param>
-        public static Lists Split(IReadOnlyList<RecentImport> rows, long since, int loadingRoom, int loadedRoom)
+        /// <param name="rows">The wait's rows, oldest change first (<see cref="LoadingWait.Rows"/>).</param>
+        public static Lists Split(IReadOnlyList<RecentImport> rows, int loadingRoom, int loadedRoom)
         {
             var loading = new List<RecentImport>();
             var loaded = new List<RecentImport>();
@@ -144,7 +197,6 @@ namespace FFXU.Runtime.Setup
             for (int i = rows.Count - 1; i >= 0; i--)
             {
                 var row = rows[i];
-                if (row.seq < since) continue;
                 if (row.Finished) { if (loaded.Count < loadedRoom) loaded.Add(row); else moreLoaded++; }
                 else if (row.state == "running") { if (loading.Count < loadingRoom) loading.Add(row); else moreLoading++; }
             }
@@ -152,7 +204,7 @@ namespace FFXU.Runtime.Setup
             for (int i = 0; i < rows.Count; i++)
             {
                 var row = rows[i];
-                if (row.seq < since || row.Finished || row.state == "running") continue;
+                if (row.Finished || row.state == "running") continue;
                 if (loading.Count < loadingRoom) loading.Add(row); else moreLoading++;
             }
             return new Lists(loading, moreLoading, loaded, moreLoaded);

@@ -11,17 +11,16 @@ namespace FFXU.Tests
             new RecentImport { seq = seq, kind = kind, name = name, state = state };
 
         [Test]
-        public void ListsSplitByStateNewestFirstWithinTheWait()
+        public void ListsSplitByStateNewestFirst()
         {
             var rows = new[] {
-                Row(1, "map", "/map/old/old00/", "done"),            // before this wait
                 Row(2, "map", "/map/bsil/bsil02/", "running"),
                 Row(3, "map2d", "/map/bsil/bsil02/", "done"),
                 Row(4, "chr", "w041", "done"),
                 Row(5, "chr", "c001", "asked"),
                 Row(6, "chr", "m334", "failed"),
             };
-            var lists = LoadingList.Split(rows, 2, 8, 8);
+            var lists = LoadingList.Split(rows, 8, 8);
             Assert.That(lists.Loading.Select(r => r.seq), Is.EqualTo(new long[] { 2, 5 }), "in progress first, then the queue");
             Assert.That(lists.Loaded.Select(r => r.seq), Is.EqualTo(new long[] { 6, 4, 3 }));
             Assert.That((lists.MoreLoading, lists.MoreLoaded), Is.EqualTo((0, 0)));
@@ -34,7 +33,7 @@ namespace FFXU.Tests
                 Row(1, "texture", "a", "done"), Row(2, "texture", "b", "running"),
                 Row(3, "texture", "c", "asked"), Row(4, "texture", "d", "asked"), Row(5, "texture", "e", "asked"),
             };
-            var lists = LoadingList.Split(rows, 1, 3, 8);
+            var lists = LoadingList.Split(rows, 3, 8);
             Assert.That(lists.Loading.Select(r => r.name), Is.EqualTo(new[] { "b", "c", "d" }));
             Assert.That(lists.MoreLoading, Is.EqualTo(1));
         }
@@ -43,29 +42,79 @@ namespace FFXU.Tests
         public void HundredsOfFilesKeepTheNewestAndCountTheRest()
         {
             var rows = Enumerable.Range(1, 300).Select(i => Row(i, "chr", $"m{i:000}", i % 3 == 0 ? "running" : "done")).ToArray();
-            var lists = LoadingList.Split(rows, 1, 8, 14);
-            Assert.That(lists.Loading.Count, Is.EqualTo(8));
+            var lists = LoadingList.Split(rows, LoadingView.LoadingRoom, LoadingView.LoadedRoom);
+            Assert.That(lists.Loading.Count, Is.EqualTo(LoadingView.LoadingRoom));
             Assert.That(lists.Loading[0].seq, Is.EqualTo(300));
-            Assert.That(lists.MoreLoading, Is.EqualTo(100 - 8));
-            Assert.That(lists.Loaded.Count, Is.EqualTo(14));
-            Assert.That(lists.MoreLoaded, Is.EqualTo(200 - 14));
+            Assert.That(lists.MoreLoading, Is.EqualTo(100 - LoadingView.LoadingRoom));
+            Assert.That(lists.Loaded.Count, Is.EqualTo(LoadingView.LoadedRoom));
+            Assert.That(lists.MoreLoaded, Is.EqualTo(200 - LoadingView.LoadedRoom));
         }
 
         [Test]
-        public void TheLoadLogListsAFileAskedAgainAnewAndAWaitStartsAtItsFirstUnfinishedFile()
+        public void TheLoadLogListsAFileAskedAgainAnew()
         {
             var log = new LoadLog();
             log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "asked");
             log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "done");
-            Assert.That(LoadingList.Since(log.Rows), Is.EqualTo(2), "all finished: the next wait starts after them");
+            var scope = new WaitScope();
+            scope.Begin(log.Rows);
+            Assert.That(scope.Includes(log.Rows[0]), Is.False, "finished before the wait");
             log.Note("texture", "PS3Data/map/bsil/bsil06/tex/b.dds", "asked");
             log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "asked"); // shared with the next map
             Assert.That(log.Rows.Select(r => (r.seq, r.state)), Is.EqualTo(new[] { (2L, "asked"), (3L, "asked") }));
-            Assert.That(LoadingList.Since(log.Rows), Is.EqualTo(2));
+            Assert.That(log.Rows.All(scope.Includes), Is.True, "both asked this wait");
             Assert.That(log.Unfinished("texture", "PS3Data/map/bsil/bsil00/tex/a.dds"), Is.True);
             log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "done");
             Assert.That(log.Rows[1].Path, Is.EqualTo("map/bsil/bsil00/tex/a"));
             Assert.That(log.Rows[1].KindLabel, Is.EqualTo("texture"));
+        }
+
+        [Test]
+        public void AWaitHoldsWhatWasUnfinishedWhenItBeganAndWhatCameAfterNotWhatFinishedBefore()
+        {
+            // a prefetch (seq 1) still importing, and room models (2, 3) that finished after it, before the wait
+            var ring = new[] { Row(1, "map", "/map/bsil/bsil07/", "running"), Row(2, "chr", "c001", "done"), Row(3, "chr", "w041", "done") };
+            var scope = new WaitScope();
+            scope.Begin(ring);
+            ring[0].state = "done"; // finishes during the wait, in place
+            var later = Row(4, "map", "/map/bsil/bsil06/", "asked");
+            Assert.That(ring.Concat(new[] { later }).Where(scope.Includes).Select(r => r.seq), Is.EqualTo(new long[] { 1, 4 }));
+        }
+
+        [Test]
+        public void NewestFirstHoldsAcrossTheNativeImportsAndUnitysReads()
+        {
+            var native = new System.Collections.Generic.List<RecentImport> { Row(7, "map", "/map/bsil/bsil06/", "running") };
+            var unity = new System.Collections.Generic.List<RecentImport>();
+            var wait = new LoadingWait();
+            wait.Begin(native, unity);
+            Assert.That(wait.Rows(native, unity).Select(r => r.name), Is.EqualTo(new[] { "/map/bsil/bsil06/" }));
+            // Unity reads two textures; then a weapon's native import ends, after them
+            unity.Add(Row(1, "texture", "t1", "done"));
+            unity.Add(Row(2, "texture", "t2", "done"));
+            Assert.That(wait.Rows(native, unity).Select(r => r.name), Is.EqualTo(new[] { "/map/bsil/bsil06/", "t1", "t2" }));
+            native.Add(Row(8, "chr", "w041", "done"));
+            var lists = LoadingList.Split(wait.Rows(native, unity), 8, 8);
+            Assert.That(lists.Loaded.Select(r => r.name), Is.EqualTo(new[] { "w041", "t2", "t1" }), "the newest change first, whatever its source");
+            // Unity reads the map's model: listed once, at Unity's state
+            unity.Add(Row(3, "map", "/map/bsil/bsil06/", "running"));
+            Assert.That(wait.Rows(native, unity).Count(r => r.name == "/map/bsil/bsil06/"), Is.EqualTo(1));
+            Assert.That(wait.Rows(native, unity).Last().seq, Is.EqualTo(3));
+        }
+
+        [TestCase("--map-shots=/tmp/x")]
+        [TestCase("--look-shot=/tmp/x.png")]
+        [TestCase("--battle-ui-shots=/tmp/x")]
+        [TestCase("--map-bench=/tmp/x.json")]
+        [TestCase("--selftest-firstrun")]
+        public void PictureRunsNeverShowTheScreen(string flag) =>
+            Assert.That(LoadingScreen.IsAutomated(new[] { "FFXUnity", flag }, 0), Is.True);
+
+        [Test]
+        public void PlayHasTheScreenAndDeveloperSavesDoNot()
+        {
+            Assert.That(LoadingScreen.IsAutomated(new[] { "FFXUnity", "--language=en" }, 0), Is.False);
+            Assert.That(LoadingScreen.IsAutomated(new[] { "FFXUnity", "--devsave=7" }, 7), Is.True);
         }
 
         [TestCase(16f / 9, "SetupSeaStill")]

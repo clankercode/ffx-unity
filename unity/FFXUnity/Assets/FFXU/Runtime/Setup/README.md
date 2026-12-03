@@ -78,12 +78,17 @@ on average between frames).
 welcome). It comes up when the game's area is not drawn yet (the next map imports) and the wait has
 passed half a second, so a quick room change never shows it; it fades in and out over a quarter
 second. It is FFXU's own screen: the Classic look does not change it, it never covers a movie or the
-welcome, and automated runs (self-tests, the sweep's and bench's pictures) never show it.
+welcome, and automated runs never show it (self-tests, benches, the sweep, any `--devsave` run and the
+other checks' pictures: `LoadingScreen.IsAutomated`). While it shows it holds the input, so Escape
+opens no PC menu behind it.
 
 - **The files.** In progress first, then the queue in the order it will be read, at the normal size;
   below, smaller and grey, the ones done this wait, newest first; each group ends with "and N more".
   The rows come from the native importer's ring (`FfxGame.ClassicRecentJson`, models and maps) and the
   library's own `LoadLog` (Unity's read of a model and each texture it decodes, most of a first visit).
+  A wait holds what was unfinished when it began and everything asked since (`WaitScope`), and
+  "newest" is across both sources (`LoadingWait`). The rows have fixed heights so that 8 loading and
+  12 done rows, with both "more" lines, fit the list's box at any aspect.
 - **The showcase.** A model the library already holds turns once every 24 s, left of centre: a
   weapon (named in the game's text when a party member holds it), else an object, from the weapons
   and objects seen in the latest rooms (`ShowcaseMemory`). It never starts an import. It is drawn as
@@ -94,8 +99,10 @@ welcome, and automated runs (self-tests, the sweep's and bench's pictures) never
 
 `--loading-check=DIR --devsave=7 --loading-next=10` (a cold `--data-dir` under `.scratch`, the game
 folder explicit) is its check: from developer save 7 it loads save 10 (a room not visited: the
-screen, its list and a showcase), then 7 again (the parked room: a quick change, no screen). It saves
-pictures in DIR, logs each wait, and ends with `ffx loading: PASS` or `FAIL`. With
+screen, its list and a showcase), then 7 again (the parked room: a quick change, no screen), then
+10 again (a revisit). It saves pictures in DIR (the list early and at its tallest, the showcase, the
+quick change), fails if the list runs past its box, logs each wait, and ends with
+`ffx loading: PASS` or `FAIL`. With
 `--no-showcase` or `--no-loading-screen` it times the same waits for comparison.
 
 On test-box's Radeon (2026-12-04): the first visit to `bsil06` takes 3.75 s with the showcase, 3.79 s

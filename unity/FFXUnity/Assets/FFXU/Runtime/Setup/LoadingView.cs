@@ -27,18 +27,24 @@ namespace FFXU.Runtime.Setup
         internal const double Delay = 0.5, Fade = 0.25, ListEvery = 0.2, ListAtLeast = 0.6, TurnSeconds = 24;
         /// <summary><c>--no-showcase</c>: the list alone (the load-time check's baseline).</summary>
         private static readonly bool NoShowcase = GameSettings.Flag("no-showcase");
-        private const int ShowcaseLayer = 31, LoadingRoom = 8, LoadedRoom = 14;
+        /// <summary>
+        /// The rows that fit the list's box (ffxu-setup.uss): its 504 units (70% of the panel's 720, which Expand keeps
+        /// at any aspect from 16:9 wider; narrower screens are taller) hold the title (42), 8 rows (8 x 24), the
+        /// "more" line (18), the gap (10), 12 done rows (12 x 17) and theirs (18): 484. The check fails on overflow.
+        /// </summary>
+        internal const int LoadingRoom = 8, LoadedRoom = 12;
+        private const int ShowcaseLayer = 31;
         private const float ShowcaseFps = 30, Fov = 24, Tilt = 22;
 
         private readonly VisualElement _screen, _art, _list, _loading, _loaded;
         private readonly Label _title, _name, _moreLoading, _moreLoaded;
         private readonly List<Label> _loadingRows = new(), _loadedRows = new();
         private double _since = -1, _nextList, _listedAt, _nextFrame, _shownAt, _stagedAt;
-        // where this wait begins in the native ring and in the library's own log
-        private long _nativeSince, _logSince;
+        // this wait's rows from the native ring and the library's own log
+        private readonly LoadingWait _wait = new();
+        private static readonly IReadOnlyList<RecentImport> NoRows = Array.Empty<RecentImport>();
         private ulong _asked = ulong.MaxValue, _finished = ulong.MaxValue;
         private long _logVersion = -1;
-        private readonly List<RecentImport> _rows = new();
         private float _alpha;
         private bool _waiting;
         /// <summary>The screen is (at least partly) up.</summary>
@@ -49,6 +55,22 @@ namespace FFXU.Runtime.Setup
         internal string ShowcaseShown { get; private set; } = "";
         /// <summary>The rows listed now: loading and loaded, and the "and N more" counts (for the check's log).</summary>
         internal (int Loading, int MoreLoading, int Loaded, int MoreLoaded) Listed { get; private set; }
+
+        /// <summary>Whether a shown part of the list reaches past its box (the check's layout test; reads the last layout).</summary>
+        internal bool Overflows
+        {
+            get
+            {
+                float bottom = _list.layout.height;
+                if (float.IsNaN(bottom) || bottom <= 0) return false;
+                for (int i = 0; i < _list.childCount; i++)
+                {
+                    var part = _list[i];
+                    if (part.resolvedStyle.display == DisplayStyle.Flex && part.layout.yMax > bottom + 0.5f) return true;
+                }
+                return false;
+            }
+        }
 
         // The showcase: its instance under a stage on its own layer, drawn by a command buffer into a texture.
         private GameObject? _stage;
@@ -137,8 +159,7 @@ namespace FFXU.Runtime.Setup
         {
             _since = now; _nextList = 0;
             _asked = _finished = ulong.MaxValue; _logVersion = -1;
-            _nativeSince = LoadingList.Since(NativeRows());
-            _logSince = library == null ? 0 : LoadingList.Since(library.Log.Rows);
+            _wait.Begin(NativeRows(), library?.Log.Rows ?? NoRows);
             Listed = default;
         }
 
@@ -151,13 +172,7 @@ namespace FFXU.Runtime.Setup
             long version = library?.Log.Version ?? 0;
             if (asked == _asked && finished == _finished && version == _logVersion && now - _listedAt < ListAtLeast) return;
             (_asked, _finished, _logVersion, _listedAt) = (asked, finished, version, now);
-            // the models (native imports) first, then the textures read in Unity: the newest of both at the top
-            // a model Unity reads after its native import is listed once, at Unity's state
-            _rows.Clear();
-            foreach (var row in NativeRows())
-                if (row.seq >= _nativeSince && (library == null || !library.Log.Has(row.kind, row.name, _logSince))) _rows.Add(row);
-            if (library != null) foreach (var row in library.Log.Rows) if (row.seq >= _logSince) _rows.Add(row);
-            var lists = LoadingList.Split(_rows, long.MinValue, LoadingRoom, LoadedRoom);
+            var lists = LoadingList.Split(_wait.Rows(NativeRows(), library?.Log.Rows ?? NoRows), LoadingRoom, LoadedRoom);
             Fill(_loadingRows, lists.Loading, _moreLoading, lists.MoreLoading);
             Fill(_loadedRows, lists.Loaded, _moreLoaded, lists.MoreLoaded);
             Ui.Show(_loaded, lists.Loaded.Count > 0);
@@ -256,7 +271,22 @@ namespace FFXU.Runtime.Setup
                 }
             }
             _materials.Clear();
+            HideFromWorld();
             model.Root.SetActive(true);
+        }
+
+        /// <summary>The world's camera never draws the showcase's layer (before its model first shows, and after).</summary>
+        private static void HideFromWorld()
+        {
+            if (StateView3D.ClassicCamera is { } world) world.cullingMask &= ~(1 << ShowcaseLayer);
+        }
+
+        /// <summary>The art square's side in pixels (the texture is drawn 1:1); 68% of the height until laid out.</summary>
+        private int TextureSize()
+        {
+            float panel = _screen.layout.height, side = Mathf.Min(_art.layout.width, _art.layout.height);
+            float pixels = panel > 0 && side > 0 ? side * UnityEngine.Screen.height / panel : UnityEngine.Screen.height * 0.68f;
+            return Mathf.Clamp(Mathf.RoundToInt(pixels), 256, 2048);
         }
 
         /// <summary>The model's meshes as they rest, in the stage's space.</summary>
@@ -282,7 +312,7 @@ namespace FFXU.Runtime.Setup
         private void Render(double now)
         {
             _nextFrame = now + 1 / ShowcaseFps;
-            int size = Mathf.Clamp(Mathf.RoundToInt(UnityEngine.Screen.height * 0.62f), 256, 1440);
+            int size = TextureSize();
             if (_target == null || _target.height != size)
             {
                 if (_target != null) { _target.Release(); UnityEngine.Object.Destroy(_target); }
@@ -293,7 +323,7 @@ namespace FFXU.Runtime.Setup
                 _art.style.backgroundImage = Background.FromRenderTexture(_target);
             }
             _pivot!.localRotation = Quaternion.Euler(0, (float)((now - _shownAt) * 360 / TurnSeconds), 0);
-            if (StateView3D.ClassicCamera is { } world) world.cullingMask &= ~(1 << ShowcaseLayer);
+            HideFromWorld();
             var cmd = _commands!;
             cmd.Clear();
             cmd.SetRenderTarget(_target, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.StoreAndResolve,

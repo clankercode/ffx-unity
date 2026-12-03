@@ -12,13 +12,15 @@ namespace FFXU.Runtime.Setup
     /// <summary>
     /// Hosts <see cref="LoadingView"/> on a panel of its own above the game's UI, for every run with a game: while the
     /// shown area is not the game's current one (the next map imports), the view lists the files and turns a showcase.
-    /// Automated runs (self-tests, the sweep's and bench's pictures) never show it, except its own check
-    /// (<c>--loading-check</c>); <c>--no-loading-screen</c> turns it off.
+    /// Automated runs never show it, except its own check (<c>--loading-check</c>): self-tests, benches and the sweep's
+    /// pictures, any developer-save run (<see cref="UserSettings.Automated"/>) and the other checks' pictures and
+    /// benches (<see cref="PictureFlags"/>). <c>--no-loading-screen</c> turns it off.
     ///
     /// <c>--loading-check=DIR --devsave=N --loading-next=M</c> (pictures in DIR, with an explicit <c>--data-dir</c> under
     /// .scratch): from developer save N, once its room shows, loads developer save M (a room not imported yet: the
     /// screen with its list and, after the first room's weapon, a showcase), then N again (a quick change back, with
-    /// no screen), then M again (a revisit: its import cached, its model read again). It logs the waits and ends the
+    /// no screen), then M again (a revisit: its import cached, its model read again). It pictures the list at its
+    /// tallest (both groups full) and fails if any part of it runs past its box. It logs the waits and ends the
     /// player with <c>ffx loading: PASS</c> or <c>FAIL</c>. With
     /// <c>--no-loading-screen</c> or <c>--no-showcase</c> it measures the same waits without the screen or its showcase.
     /// </summary>
@@ -32,6 +34,10 @@ namespace FFXU.Runtime.Setup
         private bool _off;
         private int _nextNote;
         private Func<int, string>? _weaponOf;
+        // the party's weapon names by gear record and language, asked of the game once each
+        private readonly System.Collections.Generic.Dictionary<(long Record, byte Language), string> _weaponNames = new();
+        /// <summary>The checks whose pictures or timings a loading screen would spoil (beside <see cref="UserSettings.Automated"/>).</summary>
+        internal static readonly string[] PictureFlags = { "--map-shots", "--map-bench", "--look-shot", "--look-bench", "--battle-ui-shots", "--firstrun-shot-dir", "--movie-screenshot" };
         /// <summary>True while the screen is up (or fading); the check and the timing read it.</summary>
         internal bool Shown { get; private set; }
 
@@ -46,8 +52,18 @@ namespace FFXU.Runtime.Setup
         {
             Instance = this;
             bool check = GameSettings.Arg("loading-check") != null;
-            _off = GameSettings.Flag("no-loading-screen") || FpsHud.IsAutomated(Environment.GetCommandLineArgs()) && !check;
+            _off = GameSettings.Flag("no-loading-screen") || IsAutomated(Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0)) && !check;
             if (check) StartCoroutine(Check(GameSettings.Arg("loading-check")!));
+        }
+
+        /// <summary>Whether a run with <paramref name="args"/> takes pictures or timings the screen must stay out of.</summary>
+        internal static bool IsAutomated(string[] args, int devsave)
+        {
+            if (FpsHud.IsAutomated(args) || UserSettings.IsAutomated(args, devsave)) return true;
+            foreach (var arg in args)
+                foreach (var flag in PictureFlags)
+                    if (arg.StartsWith(flag, StringComparison.Ordinal)) return true;
+            return false;
         }
 
         private void Build()
@@ -58,8 +74,13 @@ namespace FFXU.Runtime.Setup
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             _settings.sortingOrder = 70; // above the game's UI, below the welcome (80)
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
-            var doc = gameObject.AddComponent<UIDocument>();
+            // a child of its own: a UIDocument on GameHost's object would take in the panels made under it later
+            var layer = new GameObject("Loading screen");
+            layer.SetActive(false);
+            layer.transform.SetParent(transform, false);
+            var doc = layer.AddComponent<UIDocument>();
             doc.panelSettings = _settings;
+            layer.SetActive(true);
             var root = doc.rootVisualElement;
             root.pickingMode = PickingMode.Ignore;
             root.style.position = Position.Absolute; root.style.left = 0; root.style.top = 0; root.style.right = 0; root.style.bottom = 0;
@@ -91,13 +112,18 @@ namespace FFXU.Runtime.Setup
             Shown = _view.Visible;
         }
 
-        // The member's weapon in the game's text: asked now and then, never per frame.
-        private static string Weapon(int member)
+        // The member's weapon in the game's text: asked of the game once per weapon (the screen notes the room every
+        // half second or so, all through play).
+        private string Weapon(int member)
         {
             var host = GameHost.Instance;
             if (host?.Game is not { } game || host.View.Current is not { } s || member < 0 || member >= s.Save.Members.Count) return "";
             var gear = s.Save.Members[member].WeaponGear;
-            return gear.Used ? MessageView.Clean(game.WeaponName(Interop.FfxGame.GearRecord(gear), MessageView.LanguageCode(s.World.Language))) : "";
+            if (!gear.Used) return "";
+            var key = (Interop.FfxGame.GearRecord(gear), s.World.Language);
+            if (!_weaponNames.TryGetValue(key, out var name))
+                _weaponNames[key] = name = MessageView.Clean(game.WeaponName(key.Item1, MessageView.LanguageCode(key.Language)));
+            return name;
         }
 
         // ---- the check -------------------------------------------------------------------------------------------
@@ -128,7 +154,8 @@ namespace FFXU.Runtime.Setup
             Debug.Log($"ffx loading: the showcase may turn: {remembered}; weapons held: {Holders(host.View.Current!)}");
             // 2. a room not visited: the screen, its list, a showcase
             if (!host.Game!.RequestDevSave(next)) { Finish(false, $"developer save {next}: {host.Game.LastError}"); yield break; }
-            bool listShot = false, showcaseShot = false;
+            bool listShot = false, fullShot = false, showcaseShot = false;
+            string overflow = "";
             while (!Late() && host.View.Current?.World.Level == firstLevel) yield return null;
             var secondWait = new Wait();
             string secondLevel = host.View.Current?.World.Level ?? "";
@@ -142,12 +169,17 @@ namespace FFXU.Runtime.Setup
                     { listShot = true; yield return Shot(dir, "1-first-visit-list"); }
                     if (!showcaseShot && view.ShowcaseShown.Length > 0 && Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 1.5)
                     { showcaseShot = true; yield return Shot(dir, "2-showcase"); }
+                    // the list at its tallest: both groups full, each with its "and N more"
+                    if (!fullShot && l.Loaded == LoadingView.LoadedRoom && l.MoreLoaded > 0 && (l.Loading == LoadingView.LoadingRoom || l.MoreLoading > 0 || Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 2.5))
+                    { fullShot = true; yield return Shot(dir, "5-full-list"); }
+                    if (overflow.Length == 0 && view.Overflows) overflow = $"the list runs past its box with {l.Loading}+{l.MoreLoading} loading, {l.Loaded}+{l.MoreLoaded} loaded";
                 }
                 yield return null;
             }
             secondLevel = host.View.Current?.World.Level ?? secondLevel;
             Debug.Log($"ffx loading: room 2 {secondLevel}: the wait took {secondWait.Seconds:F2}s, the screen up {secondWait.Up:F2}s, "
-                + $"files listed {secondWait.MostListed}, showcase {(secondWait.Showcase.Length > 0 ? secondWait.Showcase : "none")}");
+                + $"files listed {secondWait.MostListed}, showcase {(secondWait.Showcase.Length > 0 ? secondWait.Showcase : "none")}, "
+                + $"the full list {(fullShot ? "pictured" : "not reached")}, {(overflow.Length > 0 ? overflow : "the list fits its box")}");
             // 3. back to the first room (kept parked: a quick change); pictures through the change prove no flash
             while (!Late() && !InControl(host, world!)) yield return null;
             for (double until = Time.realtimeSinceStartupAsDouble + 1; Time.realtimeSinceStartupAsDouble < until;) yield return null;
@@ -178,8 +210,9 @@ namespace FFXU.Runtime.Setup
             bool quick = backWait.Seconds >= LoadingView.Delay || backWait.Up == 0;
             // without the screen (--no-loading-screen, the timing's baseline) only the waits are measured
             bool screen = !GameSettings.Flag("no-loading-screen");
-            bool ok = !Late() && quick && (!screen || secondWait.Up > 0 && secondWait.MostListed >= 3 && listShot);
-            Finish(ok, $"first visit {secondWait.Seconds:F2}s with the screen up {secondWait.Up:F2}s and {secondWait.MostListed} files listed; "
+            bool ok = !Late() && quick && (!screen || secondWait.Up > 0 && secondWait.MostListed >= 3 && listShot && overflow.Length == 0);
+            Finish(ok, $"first visit {secondWait.Seconds:F2}s with the screen up {secondWait.Up:F2}s and {secondWait.MostListed} files listed"
+                + $"{(overflow.Length > 0 ? " (" + overflow + ")" : "")}; "
                 + $"showcase '{secondWait.Showcase}' (remembered: {remembered}); the change back {backWait.Seconds:F2}s, screen up {backWait.Up:F2}s; "
                 + $"the revisit {againWait.Seconds:F2}s, screen up {againWait.Up:F2}s");
         }
