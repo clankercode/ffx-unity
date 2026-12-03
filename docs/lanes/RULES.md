@@ -94,14 +94,19 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   each). `tools/capped.sh` refuses to start a player, `xvfb-run` or the sweep on this machine. Builds, cargo, the
   editor and EditMode tests still run here.
   - `tools/xleft.sh sync` copies your built player to the box (its folder is `/data/shared/ffxu-runs/<lane>`).
-  - `tools/xleft.sh run --headless --timeout S -- <player args>`: a self-check or any headless run, under the box's own
-    Xvfb (software GL, as before), muted, with 6 GB of memory and four cores. Three headless players at most on the
-    box, shared by every lane (it waits for a slot).
+  - `tools/xleft.sh run --headless --timeout S -- <player args>`: a self-check or any hidden run, muted, with 6 GB of
+    memory and four cores. On x-left it's a hidden `tmc` run on the Radeon (Vulkan, on a virtual display the owner
+    can watch in tmc's viewer); three at most on the box, shared by every lane (it waits for a slot, and while a GPU
+    benchmark runs). Three hidden runs share the GPU, so take frame times only from GPU runs (below). On x-alpha it's
+    a private Xvfb with software GL.
   - `tools/xleft.sh run --timeout S -- <player args>`: a real-GPU run in a normal window on the box's desktop
     (Radeon, Vulkan), one at a time (the box's GPU lock). Use it for frame timing, visual checks and anything
-    llvmpipe gets wrong. The owner likes to watch these runs: no warning is needed.
+    llvmpipe gets wrong. The owner likes to watch these runs: no warning is needed. `--api glcore` runs it on
+    OpenGL core instead (through the desktop's XWayland), which is what many Linux players get, the owner's
+    included; measure both when a cost matters. The box's screen is 1920×1080, so larger windows don't fit there.
   - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
-    results come back to `.scratch/sweep/`.
+    results come back to `.scratch/sweep/`. Its players always use software GL under Xvfb (the references were made
+    that way), so run it on x-alpha.
   - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
     `.scratch/xleft/`, and `tools/xleft.sh fetch STAMP/...` brings back what it wrote.
   - **x-alpha** (48 cores, no GPU or desktop, shared with other projects) takes headless runs and sweeps too, four
@@ -109,8 +114,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     `tools/xleft.sh --host x-alpha sync`, then `tools/xleft.sh --host x-alpha run --headless ...` or `... sweep`.
     Prefer it for long headless work (the full sweep, repeated runs) so x-left stays free for GPU runs. Sync your
     player to each box you use.
-  - **Hidden runs** use a private Xvfb on the box for now (the owner agreed, 2026-12-04); they move to `tmc` once
-    its native runner is merged, so the owner can watch them.
+  - **Hidden runs on x-left go through `tmc`** (merged 2026-12-04), so the owner can watch them; `tmc status --game
+    ffxu` on x-left lists them with your lane as the holder. Never start tmc yourself; the script does it.
+  - `tools/xleft.sh clean` empties your lane's run folders on a box once you've fetched what you cite (add
+    `--host x-alpha` for that box); `clean --all` removes your player there too, when the lane is finished.
   - Never copy the game to a box yourself, and never run anything there outside the script.
 - **Players always run under a timeout** (`tools/xleft.sh run --timeout S`). `-quit` is an editor flag: a player
   ignores it and runs until killed.
