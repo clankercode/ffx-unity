@@ -48,6 +48,12 @@ entry, move it into that lane's brief and delete it here.
   plays a room's `textureAnimation.ags`. Brief: `briefs/B19-room-animations.md`.
 - **Hair, tassels, sleeves and weapons at wrong angles; Valefor not shown** (owner, 2026-12-04, pictures kept in
   the main tree's `.scratch/owner-2026-12-04/9.png`, `10.png`). Brief: `briefs/B17-character-pose.md`.
+- **Dragging the room map in a large room is close to its GPU budget** (B12's bench, 2026-12-04). In Besaid
+  Village (79 parts, 53 blended layers) the room map costs 0.96 ms of GPU time while the room is redrawn every
+  frame, against a 1 ms budget; a larger room may go over. The minimap there also costs 0.33 ms on the main
+  thread against the 0.3 ms aimed for. Numbers and method: the Cost section of `Runtime/Map/README.md`. Find the
+  heaviest rooms first (bench a few large ones), then cut the redraw's cost (draw at a lower resolution while
+  dragging, or cull parts outside the view). Goes to the next map round.
 
 ## Saves
 
