@@ -40,6 +40,8 @@ namespace FFXU.Runtime
             _nextText = now + .25;
             var s = _history.Stats;
             _readout.text = $"{s.Fps:F1} fps   ·   {s.Count} frames\nMean {s.Mean:F2}   P50 {s.P50:F2}   P99 {s.P99:F2}   Worst {s.Max:F2} ms";
+            if (Effects.EffectsRuntime.Instance is { } effects)
+                _readout.text += $"\nEffects {effects.EffectCpu.Mean:F3} ms · Cloth {effects.ClothCpu.Mean:F3} ms · {effects.AllocatedBytes} B in last tick";
         }
 
         private void CreatePanel()

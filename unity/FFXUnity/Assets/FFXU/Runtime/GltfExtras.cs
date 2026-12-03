@@ -18,6 +18,7 @@ namespace FFXU.Runtime
         public int[] NodeMeshes = Array.Empty<int>();
         public string?[] NodeIds = Array.Empty<string?>();
         public string?[][] PartIds = Array.Empty<string?[]>();
+        internal Effects.ClothView.Surface[][] Cloth = Array.Empty<Effects.ClothView.Surface[]>();
         public string? Model;
         public int[] BaseTextures = Array.Empty<int>();
         public int[] TextureImages = Array.Empty<int>();
@@ -37,6 +38,7 @@ namespace FFXU.Runtime
                 NodeMeshes = nodes.Select(x => Integer(Get(x, "mesh"), -1)).ToArray(),
                 NodeIds = nodes.Select(IdOf).ToArray(),
                 PartIds = meshes.Select(x => Items(Get(x, "primitives")).Select(IdOf).ToArray()).ToArray(),
+                Cloth = meshes.Select(Effects.ClothView.ReadSurfaces).ToArray(),
                 Model = Str(Get(Get(root["asset"], "extras"), "ffx_model")),
                 BaseTextures = materials.Select(x => Integer(Get(Get(Get(x, "pbrMetallicRoughness"), "baseColorTexture"), "index"), -1)).ToArray(),
                 TextureImages = Items(root["textures"]).Select(x => Integer(Get(x, "source"), -1)).ToArray(),

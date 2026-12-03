@@ -23,6 +23,7 @@ namespace FFXU.Runtime
         private readonly Dictionary<(string, string), Task<Asset?>> _assets = new();
         private readonly CancellationTokenSource _cancel = new();
         private readonly TextureFetcher _textures;
+        internal TextureFetcher TextureRequests => _textures;
         public bool Open { get; }
         public (int Ready, int Failed, int Waiting) Counts => (_paths.Count, _errors.Count, _pending.Count);
 
@@ -142,6 +143,7 @@ namespace FFXU.Runtime
                     var mats = new Material[mesh.materialIndices.Length];
                     for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], meta.RenderOrder ?? 0);
                     r.sharedMaterials = mats;
+                    if (_kind == "chr") Effects.ClothView.Bind(result, r, meta, mats, _extras.Cloth[mesh.meshIndex], mesh.primitiveIndices);
                     r.shadowCastingMode = ShadowCastingMode.Off;
                     r.receiveShadows = false;
                     result.Parts.Add(new Part(r, mesh.mesh, meta, node, number));
@@ -152,6 +154,7 @@ namespace FFXU.Runtime
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception e) { Debug.LogError($"ffx: cannot instantiate classic {_name}: {e.Message}"); }
+                result.DisposeCloth();
                 UnityEngine.Object.Destroy(root);
                 return null;
             }
@@ -166,7 +169,9 @@ namespace FFXU.Runtime
         {
             public readonly GameObject Root;
             public readonly List<Part> Parts = new();
+            internal readonly List<Effects.ClothView.Binding> Cloth = new();
             public Instance(GameObject root) => Root = root;
+            internal void DisposeCloth() => Effects.ClothView.Unbind(Cloth);
         }
         internal readonly struct Part
         {

@@ -1,0 +1,70 @@
+using System;
+using System.Diagnostics;
+using UnityEngine;
+
+namespace FFXU.Runtime.Effects
+{
+    [DefaultExecutionOrder(150)]
+    internal sealed class EffectsRuntime : MonoBehaviour
+    {
+        internal static EffectsRuntime Instance { get; private set; }
+        internal EffectDrawView Draw { get; private set; }
+        internal ClothView Cloth { get; private set; }
+        internal DistortionView Distortion { get; private set; }
+        internal readonly ScreenFadeView Fade = new();
+        internal readonly ScreenFilterView Filter = new();
+        internal readonly EffectView Effects = new();
+        internal readonly FrameStats EffectCpu = new(), ClothCpu = new();
+        internal long AllocatedBytes { get; private set; }
+        private EffectsTest _test;
+        private long _decoded = -1;
+        private int _capture = -1, _pending = -1, _models = -1;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameHost.Instance != null && Instance == null)
+                GameHost.Instance.gameObject.AddComponent<EffectsRuntime>();
+        }
+        private void Awake()
+        {
+            Instance = this;
+            Draw = new EffectDrawView(); Cloth = new ClothView(); Distortion = new DistortionView();
+            _test = EffectsTest.Create(this);
+        }
+        private void LateUpdate()
+        {
+            var host = GameHost.Instance;
+            var world = StateView3D.Instance;
+            var view = host?.View;
+            var s = view?.Current;
+            if (host?.Game == null || world == null || s == null || world.MapLevel != s.World.Level) return;
+            long alloc = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests);
+            if (_capture != Draw.Revision)
+            {
+                _capture = Draw.Revision;
+                Fade.Tick(Draw.Capture); Distortion.Tick(Draw.Capture);
+            }
+            if (_decoded != view.Decoded)
+            {
+                _decoded = view.Decoded;
+                Filter.Tick(s); Effects.Tick(s);
+            }
+            long mid = Stopwatch.GetTimestamp();
+            Cloth.Tick(host.Game, view, world, _pending != world.ModelsPending || _models != world.Posed.Models);
+            _pending = world.ModelsPending; _models = world.Posed.Models;
+            long end = Stopwatch.GetTimestamp();
+            AllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - alloc;
+            EffectCpu.Add((float)((mid-start)/(double)Stopwatch.Frequency));
+            ClothCpu.Add((float)((end-mid)/(double)Stopwatch.Frequency));
+            _test?.Tick(host, world);
+        }
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+            Draw.Dispose(); Cloth.Dispose(); Distortion.Dispose();
+        }
+    }
+}
