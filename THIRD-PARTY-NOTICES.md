@@ -18,12 +18,6 @@ movies with Ruffle's [`swf`](https://crates.io/crates/swf) crate (MIT OR Apache-
 and JPEG art with `jpeg-decoder` (MIT OR Apache-2.0); `ffxu doctor` hashes with
 RustCrypto's `sha2` (MIT OR Apache-2.0). Other Rust dependencies are listed with
 their licences in `native/Cargo.lock` (`cargo metadata`); none is GPL-only.
-The C ABI's classic, Flash and media entry points (`native/ffx-unity-core/src/abi/`)
-port gd-ffx's GDExtension methods at the same revision. The importer reads Flash
-movies with Ruffle's [`swf`](https://crates.io/crates/swf) crate (MIT OR Apache-2.0)
-and JPEG art with `jpeg-decoder` (MIT OR Apache-2.0); `ffxu doctor` hashes with
-RustCrypto's `sha2` (MIT OR Apache-2.0). Other Rust dependencies are listed with
-their licences in `native/Cargo.lock` (`cargo metadata`); none is GPL-only.
 
 The Unity `FfxGame`, `GameHost`, `GameStateView` and boot settings ports
 are derived from gd-ffx at the same revision and under the same licenses.
