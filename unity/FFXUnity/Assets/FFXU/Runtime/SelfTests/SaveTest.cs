@@ -14,7 +14,7 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(1100)]
     internal sealed class SaveTest : MonoBehaviour
     {
-        private enum Phase { Boot, Choice, List, Question, Saved, Title, LoadList, LoadQuestion, Loaded }
+        private enum Phase { Boot, Settle, Choice, List, Question, Saved, Title, LoadList, LoadQuestion, Loaded }
         private const int Confirm = 0x1c, StartButton = 0x30;
         private const int Besaid = 70, Title = 0x17, Campfire = 0x15d;
         private bool _load, _done;
@@ -68,6 +68,7 @@ namespace FFXU.Runtime
                 if (_host == null || !_host.Start(null, _load ? 0 : 7)) { Finish(false, _host?.Error ?? "no game host"); return; }
                 _host.Capture(this, true);
                 _game = _host.Game;
+                _game?.SetFocus(true); // The test owns input even in an unfocused isolated window.
                 _started = _at = Time.realtimeSinceStartupAsDouble;
             }
             catch (Exception e) { Finish(false, e.Message); }
@@ -93,6 +94,8 @@ namespace FFXU.Runtime
                         Press(StartButton); Next(Phase.Title); break;
                     case Phase.Boot when !_load && s.World.Map == Besaid && s.World.PlayerControl
                         && StateView3D.Instance?.MapLevel == s.World.Level:
+                        Next(Phase.Settle); break;
+                    case Phase.Settle when elapsed > 2 && s.World.PlayerControl:
                         Press(Confirm); Next(Phase.Choice); break;
                     case Phase.Choice when elapsed > .8 && HasFirstChoice(s):
                         Press(Confirm); Next(Phase.List); break;
