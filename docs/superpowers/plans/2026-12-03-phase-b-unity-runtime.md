@@ -73,3 +73,13 @@ Phase C (M5-M7): the remastered path (B2's materials → PBR recipes, lights, GI
 presets, budgets), 2D rooms in 3D, the sphere grid rebuild, mouse and touch, skips, launcher,
 first run and Steam detection, packages. Phase D (M8-M11): dev tools, room graph, editors,
 plugin API, polish and showcase. Each gets its plan when Phase B's gates pass.
+
+## Release checklist (items found on the way)
+
+- The native library embeds Cargo registry paths (the builder's home folder) in panic messages:
+  release builds pass `--remap-path-prefix` for `$CARGO_HOME`, the repository and the toolchain
+  (`tools/native.sh build --release-paths`), and the package check greps the binaries for home
+  paths. Found in progress build 001 (2026-12-03).
+- Progress builds go to `/data/progress/ffxu/NNN-slug/` with a README (commit, works, not yet,
+  how to run); built from HEAD into `.build/release-NNN` (`FFXU_PLAYER_DIR`), never from a lane's
+  `.build/player`.
