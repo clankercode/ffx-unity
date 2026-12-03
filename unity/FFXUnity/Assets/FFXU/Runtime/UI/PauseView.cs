@@ -52,7 +52,7 @@ namespace FFXU.Runtime.UI
         internal bool Blocking => _open;
         /// <summary>The warm-up has run: the first open costs no more than a later one.</summary>
         internal bool Warm => _warm;
-        internal string Screen => _open ? _page.ToString() : _pause.style.display.value == DisplayStyle.Flex ? "Pause" : "";
+        internal string Screen => _open ? _page.ToString() : IsShown(_dim) && IsShown(_pause) ? "Pause" : "";
         internal int Cursor => _cursor;
         internal long AppliedGil { get; private set; }
         internal int SettingsCategory => _options.Category;
@@ -103,8 +103,23 @@ namespace FFXU.Runtime.UI
             _pause = Ui.Panel(_dim, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
             Ui.Label(_pause, "pc-heading", "Cutscene paused");
             ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
-            Ui.Show(_dim, false); Ui.Show(_pause, false);
+            _dim.usageHints = _box.usageHints = _pause.usageHints = UsageHints.DynamicTransform;
+            Shown(_dim, false); Shown(_box, false); Shown(_pause, false);
         }
+
+        /// <summary>
+        /// Shows or hides one of the menu's layers by moving it on or off screen. Neither display (a display:none
+        /// subtree loses its render data and is rebuilt, allocating, when shown) nor visibility (an inherited style:
+        /// the whole subtree is restyled) is used: a translate on a DynamicTransform element changes one transform, so
+        /// opening costs no style, layout or mesh work. Off screen, the layer is culled and takes no pointer events.
+        /// </summary>
+        private static void Shown(VisualElement e, bool show)
+        {
+            var at = show ? OnScreen : OffScreen;
+            if (e.style.translate.value.x.value != at.x.value) e.style.translate = at;
+        }
+        private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
+        private static bool IsShown(VisualElement e) => e.style.translate.value.x.value == 0;
 
         private static void StopNavigation(EventBase e) => e.StopPropagation();
 
@@ -127,10 +142,12 @@ namespace FFXU.Runtime.UI
                 font.TryAddCharacters(glyphs, out _);
             }
             _background.Prepare(UnityEngine.Screen.width, UnityEngine.Screen.height);
-            _dim.style.opacity = 0;
+            // Nearly transparent, not 0: an opacity-0 tree is skipped by the renderer, so its meshes and shaders would
+            // first be built on the first real open.
+            _dim.style.opacity = 0.01f;
             _dim.pickingMode = PickingMode.Ignore;
             _box.pickingMode = PickingMode.Ignore; // invisible while warming: it must not take clicks
-            Ui.Show(_dim, true); Ui.Show(_box, true); Ui.Show(_pause, true);
+            Shown(_dim, true); Shown(_box, true); Shown(_pause, true);
         }
 
         /// <summary>One warm-up step a frame: Home, the other menu pages, then each Settings category.</summary>
@@ -157,7 +174,7 @@ namespace FFXU.Runtime.UI
             else if (_background.Warm || step > pages + 40)
             {
                 _options.Hide();
-                Ui.Show(_pause, false); Ui.Show(_box, false); Ui.Show(_dim, false);
+                Shown(_pause, false); Shown(_box, false); Shown(_dim, false);
                 _dim.style.opacity = 1;
                 _box.pickingMode = PickingMode.Position;
                 _page = Page.Home; _cursor = 0; _dirty = true;
@@ -267,13 +284,14 @@ namespace FFXU.Runtime.UI
         internal void OpenForTest()
         {
             _warm = true; _open = true; _page = Page.Home; _cursor = 0; _dirty = true;
-            Ui.Show(_dim, true); Ui.Show(_box, true);
+            Shown(_dim, true); Shown(_box, true);
         }
 
         /// <summary>Opens the menu (on Home, or on Settings for F10 and the title's Settings choice).</summary>
         internal void Open(GameHost host, FfxGame game, bool settings, bool pad = false, Gamepad device = null)
         {
             if (_open || !_warm) return;
+            long began = Measurements != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = pad;
             _playStation = device is UnityEngine.InputSystem.DualShock.DualShockGamepad;
             _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
@@ -284,9 +302,11 @@ namespace FFXU.Runtime.UI
             if (settings) { _page = Page.Options; _options.Show(game, _resume); }
             else _page = Page.Home;
             _dim.pickingMode = PickingMode.Position;
-            Ui.Show(_dim, true); Ui.Show(_box, true); Ui.Show(_pause, false);
+            Shown(_dim, true); Shown(_box, true); Shown(_pause, false);
             if (_dim.focusController?.focusedElement is Focusable focused) focused.Blur();
+            if (Measurements != null) _openTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
         }
+        private long _openTicks;
 
         internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
         {
@@ -303,8 +323,8 @@ namespace FFXU.Runtime.UI
             if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
             if (!_open)
             {
-                Ui.Show(_dim, s.World.Paused || s.Menus.EscMenu);
-                Ui.Show(_pause, s.World.Paused && !s.Menus.EscMenu);
+                Shown(_dim, s.World.Paused || s.Menus.EscMenu);
+                Shown(_pause, s.World.Paused && !s.Menus.EscMenu);
                 return;
             }
             if (Measurements != null)
@@ -312,6 +332,7 @@ namespace FFXU.Runtime.UI
                 int elapsed = Time.frameCount - _openedAt;
                 if (elapsed is 1 or 2) Debug.Log($"ffx pc-menu: panel phase frame +{elapsed - 1}, {Measurements.LastPanelMs:F3} ms; frame {Measurements.LastFrameMs:F3} ms");
             }
+            long tickBegan = Measurements != null && Time.frameCount == _openedAt ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (_pending != 0)
             {
                 // The native job runs at the next permitted update: wait for its answer, however long it takes.
@@ -324,6 +345,8 @@ namespace FFXU.Runtime.UI
                 }
             }
             TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
+            if (tickBegan != 0)
+                Debug.Log($"ffx pc-menu: open call {_openTicks * 1000d / System.Diagnostics.Stopwatch.Frequency:F3} ms, first tick {(System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan) * 1000d / System.Diagnostics.Stopwatch.Frequency:F3} ms");
         }
 
         /// <summary>The open menu's frame: the backdrop, and the page redrawn only when something changed.</summary>
@@ -428,7 +451,7 @@ namespace FFXU.Runtime.UI
             if (!_open) return;
             _open = false; _options.Hide(); _background.Stop(); _dim.pickingMode = PickingMode.Ignore;
             _wasLive = false;
-            Ui.Show(_box, false); Ui.Show(_dim, false);
+            Shown(_box, false); Shown(_dim, false);
             AudioListener.pause = false;
             if (_host == null) return;
             _host.CapturePcMenu(false);
