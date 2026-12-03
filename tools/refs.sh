@@ -90,8 +90,13 @@ else
     env -u FFX_RUST_DIR "${cap[@]}" tools/build-extension.sh linux build --locked >"$ref/build-locked.log" 2>&1
     core_source=locked_git
 fi
-locked_rust_rev=$(grep -oE 'git\+https://github.com/yutamago/ffx-rust\?branch=main#[0-9a-f]{40}' rust/Cargo.lock | sort -u | cut -d'#' -f2)
-[[ "$core_source" != locked_git ]] || rust_rev=$locked_rust_rev
+locked_rust_rev=$( (grep -oE 'git\+https://github.com/yutamago/ffx-rust\?branch=main#[0-9a-f]{40}' rust/Cargo.lock || [[ $? == 1 ]]) | sort -u | cut -d'#' -f2)
+if [[ "$core_source" == locked_git ]]; then
+    [[ "$locked_rust_rev" =~ ^[0-9a-f]{40}$ ]] || {
+        printf 'refs: expected one ffx-rust Git revision in the fallback lockfile\n' >&2; exit 2;
+    }
+    rust_rev=$locked_rust_rev
+fi
 ln -sfn "$CARGO_TARGET_DIR/release" rust/target/release
 # The entire driver runs inside the project's cap. In the copy only, replace
 # gd-ffx's nested systemd cap with per-child peak RSS recording.
