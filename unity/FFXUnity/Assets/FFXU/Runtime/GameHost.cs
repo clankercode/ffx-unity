@@ -112,7 +112,6 @@ namespace FFXU.Runtime
                         && GameSettings.SetGameLanguage(Paths.Documents, language) is { } languageError)
                         Debug.LogError($"ffx: --language={language}: {languageError}");
                     Game = new FfxGame();
-                    Game.SetSpeed(preferences.Speed);
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
                     // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first
                     // frame. The core reads it in Start.
@@ -120,6 +119,7 @@ namespace FFXU.Runtime
                         && (WantNativeOpening?.Invoke() ?? false);
                     Game.SetNativeOpening(NativeOpening);
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
+                    Game.SetSpeed(preferences.Speed);
                     GameDirectory = gameDir;
 #if UNITY_EDITOR
                     EditorGameSession.Remember(Game.EditorHandle, gameDir);

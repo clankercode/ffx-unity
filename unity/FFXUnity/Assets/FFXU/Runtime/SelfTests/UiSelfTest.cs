@@ -20,6 +20,8 @@ namespace FFXU.Runtime.UI
         private bool _picked, _finish;
         private uint _gil, _eventFrame;
         private byte _encounters;
+        private int _settingsPage;
+        private bool _cursorSetting;
 
         private void Awake()
         {
@@ -146,10 +148,23 @@ namespace FFXU.Runtime.UI
                     _eventFrame = s.Update;
                     Debug.Log($"ffx selftest: PC menu held at update {_eventFrame}");
                     ui.Pause.SelectRow(1); Next(now); break;
-                case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.25:
-                    Shot("options"); Next(now); break;
-                case 8 when now - _entered > 0.4:
-                    Shot("options-focus"); ui.Pause.BackForTest(); Next(now); break;
+                case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.12:
+                    if (s.Update != _eventFrame) { Finish(false, $"game advanced from {_eventFrame} to {s.Update} while held"); break; }
+                    Shot("settings-" + OptionsPanel.Categories[_settingsPage].ToLowerInvariant());
+                    if (++_settingsPage < OptionsPanel.Categories.Length)
+                    {
+                        ui.Pause.SetCategoryForTest(_settingsPage); _entered = now; break;
+                    }
+                    ui.Pause.BackForTest(); Next(now); break;
+                case 8 when ui.Pause.Screen == "Home":
+                    _cursorSetting = UserSettings.Current.AutoHideCursor;
+                    ui.Pause.SelectRow(1); ui.Pause.SetCategoryForTest(5); ui.Pause.ToggleCursorForTest();
+                    ui.Pause.BackForTest(); ui.Pause.BackForTest();
+                    ui.Pause.SelectRow(1); ui.Pause.SetCategoryForTest(5);
+                    if (UserSettings.Current.AutoHideCursor == _cursorSetting ||
+                        UserSettings.Load(Paths.Data, UnityEngine.Debug.isDebugBuild).AutoHideCursor == _cursorSetting)
+                    { Finish(false, "PC menu setting was not persisted"); break; }
+                    ui.Pause.BackForTest(); Next(now); break;
                 case 9 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
                     _gil = s.Save.Gil; ui.Pause.SelectRow(3); Next(now); break;
                 case 10 when ui.Pause.Screen == "Parameters" && now - _entered > 0.3:
@@ -161,11 +176,20 @@ namespace FFXU.Runtime.UI
                     ui.Pause.SelectRow(2); Next(now); break;
                 case 13 when ui.Pause.Screen == "Confirm" && now - _entered > 0.3:
                     ui.Pause.SelectRow(0); Next(now); break;
-                case 14 when ui.Pause.Screen == "Parameters" && s.Save.Gil == 999999999:
+                case 14 when ui.Pause.Screen == "Parameters" && ui.Pause.AppliedGil == 999999999:
+                    if (_gil == ui.Pause.AppliedGil || s.Update != _eventFrame) { Finish(false, "gil did not change at the held boundary"); break; }
                     ui.Pause.BackForTest(); Next(now); break;
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
-                    ui.Pause.SelectRow(0); Next(now); break;
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(UnityEngine.InputSystem.Keyboard.current,
+                        new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.B));
+                    Next(now); break;
+                case 16 when ui.Pause.Blocking && now - _entered > 0.05:
+                    ui.Pause.SelectRow(0); break;
                 case 16 when !s.Menus.EscMenu && !ui.Pause.Blocking && now - _entered > 0.5:
+                    if (s.Update == _eventFrame || s.World.Paused || s.Save.Gil != 999999999)
+                    { Finish(false, "resume did not advance cleanly, B leaked, or gil did not persist"); break; }
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(UnityEngine.InputSystem.Keyboard.current,
+                        new UnityEngine.InputSystem.LowLevel.KeyboardState());
                     _encounters = s.Boosters.Encounters; Tap(host, 0x3d); Next(now); break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
                     Shot("booster"); Tap(host, 0x30); Next(now); break;

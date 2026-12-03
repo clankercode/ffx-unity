@@ -20,6 +20,7 @@ namespace FFXU.Runtime.UI
         private readonly Label _title, _help, _noteLabel;
         private readonly MenuList _menu, _categories;
         private readonly OptionsPanel _options;
+        private readonly PcMenuBackdrop _background;
         private readonly string[][] _rows = { Home, null, new string[4], new string[3], new string[2], new[] { "Keep playing", "Quit to desktop" } };
         private readonly bool[] _homeEnabled = { true, true, true, false, true };
         private readonly Action<int, bool> _select, _category;
@@ -37,11 +38,12 @@ namespace FFXU.Runtime.UI
         internal bool Blocking => _open;
         internal string Screen => _open ? _page.ToString() : _pause.style.display.value == DisplayStyle.Flex ? "Pause" : "";
         internal int Cursor => _cursor;
+        internal long AppliedGil { get; private set; }
         internal int SettingsCategory => _options.Category;
         internal void SelectRow(int row) => Select(row, true);
         internal void BackForTest() => Back();
-        internal void SetCategoryForTest(int index) => _options.SetCategory(index);
-        internal void ChangeSettingForTest() => _options.ChangeForTest();
+        internal void SetCategoryForTest(int index) => SetCategory(index, true);
+        internal void ToggleCursorForTest() => _options.ToggleCursorForTest();
 
         internal PauseView(VisualElement root, Ui ui)
         {
@@ -55,6 +57,7 @@ namespace FFXU.Runtime.UI
             {
                 if (_open && e.target == _dim && e.button == 0) { Resume(); e.StopPropagation(); }
             });
+            _background = new PcMenuBackdrop(_dim);
             _box = Ui.Panel(_dim, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
@@ -90,6 +93,7 @@ namespace FFXU.Runtime.UI
                 _openedAt = Time.frameCount; _cursor = 0; _note = "";
                 host.CapturePcMenu(true);
                 PcMenuCore.Pause(game, true);
+                _background.Start();
                 if (settings) { _page = Page.Options; _options.Show(game); }
                 else _page = Page.Home;
                 _dim.pickingMode = PickingMode.Position;
@@ -147,14 +151,17 @@ namespace FFXU.Runtime.UI
                 Ui.Show(_pause, s.World.Paused && !s.Menus.EscMenu);
                 return;
             }
+            _background.Tick(_page == Page.Options && _options.Preview);
             bool available = PcMenuCore.ParametersEnabled(game);
             if (_homeEnabled[3] != available) { _homeEnabled[3] = available; _dirty = true; }
             if (_pending != 0)
             {
-                int result = PcMenuCore.Result(game, _pending);
+                long result = PcMenuCore.Result(game, _pending);
                 if (result != 0 || now >= _deadline)
                 {
-                    _pending = 0; _note = result > 0 ? "Applied." : "Could not apply the change."; _dirty = true;
+                    _pending = 0;
+                    if (_param == 2 && result > 0) AppliedGil = result - 1;
+                    _note = result > 0 ? "Applied." : "Could not apply the change."; _dirty = true;
                 }
             }
             if (!_dirty) return;
@@ -243,11 +250,11 @@ namespace FFXU.Runtime.UI
         private void Resume()
         {
             if (!_open) return;
-            _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
+            _open = false; _options.Hide(); _background.Stop(); _dim.pickingMode = PickingMode.Ignore;
             Ui.Show(_box, false); Ui.Show(_dim, false);
             _host.CapturePcMenu(false);
             PcMenuCore.Pause(_game, false);
         }
-        public void Dispose() => Resume();
+        public void Dispose() { Resume(); _background.Dispose(); }
     }
 }

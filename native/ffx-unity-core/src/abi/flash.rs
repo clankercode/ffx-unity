@@ -3,7 +3,7 @@
 // Ported from gd-ffx at dc64581 (rust/ffx-gd/src/game.rs's #[func]s): Godot
 // Dictionaries and packed arrays become flat JSON and held buffers.
 
-//! Esc callbacks, opening controls, and Flash timeline inspection.
+//! Native PC menu requests, opening controls, and Flash timeline inspection.
 use super::classic::{archive_bytes, boundary, pending_json};
 use super::{Buf, set_native_opening, string, with_game, write_error, write_json};
 use crate::{classic::classic, esc, flash, game::Game};
@@ -18,49 +18,23 @@ thread_local! {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ffxu_esc_button(g: *mut Game, page: i64, index: i64) -> i32 {
-    unsafe {
-        with_game(g, |g| {
-            if g.shared().is_none() {
-                return 0;
-            }
-            let (Ok(page), Ok(index)) = (u32::try_from(page), u32::try_from(index)) else {
-                return 0;
-            };
-            esc::push(esc::Call::Button { page, index });
-            1
-        })
-    }
+pub unsafe extern "C" fn ffxu_parameters_enabled(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |_| i32::from(esc::enabled())) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ffxu_esc_popup_answer(g: *mut Game, yes: i32) -> i32 {
-    unsafe {
-        with_game(g, |g| {
-            if g.shared().is_none() {
-                return 0;
-            }
-            esc::push(esc::Call::PopUp {
-                answer: f64::from(yes != 0),
-            });
-            1
-        })
-    }
+pub unsafe extern "C" fn ffxu_parameters_request(g: *mut Game, action: i32) -> i64 {
+    unsafe { with_game(g, |_| esc::request(action)) }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ffxu_esc_state(_: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
-    boundary(-1, || {
-        let (s, done, row) = esc::state();
-        let [seen, open, parameters, popup, failed] = esc::bits(s);
-        unsafe {
-            write_json(
-                buf,
-                cap,
-                &json!({"seen": seen, "open": open, "parameters": parameters, "popup": popup, "failed": failed, "done": done, "row": row.cast_signed()}),
-            )
-        }
-    })
+pub unsafe extern "C" fn ffxu_parameters_result(g: *mut Game, ticket: i64) -> i64 {
+    unsafe { with_game(g, |_| esc::result(ticket)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_pc_menu_close(g: *mut Game) {
+    unsafe { with_game(g, |_| esc::close()) }
 }
 
 #[unsafe(no_mangle)]

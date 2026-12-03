@@ -84,9 +84,11 @@ namespace FFXU.Interop
         public double AudioMixLevel() => ffxu_audio_mix_level(_game);
         public AudioHoldState AudioHolds() => Parse<AudioHoldState>(ReadText((b, n) => ffxu_audio_holds(_game, b, n)));
         public void SetMovieMuted(bool on) => ffxu_set_movie_muted(_game, Bit(on));
-        public bool EscButton(int page, int index) => ffxu_esc_button(_game, page, index) != 0;
-        public bool EscPopUpAnswer(bool yes) => ffxu_esc_popup_answer(_game, Bit(yes)) != 0;
-        public EscMenuState EscState() => Parse<EscMenuState>(ReadText((b, n) => ffxu_esc_state(_game, b, n)));
+        public bool ParametersEnabled => ffxu_parameters_enabled(_game) != 0;
+        public long RequestParameters(int action) => ffxu_parameters_request(_game, action);
+        public long ParametersResult(long ticket) => ffxu_parameters_result(_game, ticket);
+        public void CloseUnexpectedPcMenu() => ffxu_pc_menu_close(_game);
+        public bool SetPcMenuPaused(bool paused) => ffxu_set_paused(_game, Bit(paused)) != 0;
         public void SetNativeOpening(bool on) => ffxu_set_native_opening(_game, Bit(on));
         public (bool Waiting, bool FinishSent, bool Ended, bool TimedOut) OpeningState()
         {
@@ -145,18 +147,6 @@ namespace FFXU.Interop
     [Serializable] public sealed class MovieEvent { public bool opened, looping; public string name = "", path = ""; public uint player; }
     [Serializable] public sealed class MoviePlayback { public bool playing, paused, ended; public long frame; public uint player; }
     [Serializable] public sealed class AudioHoldState { public double master, music, voice, sfx; public bool music_held, voice_held; }
-    [Serializable] public sealed class EscMenuState
-    {
-        [SerializeField] private bool seen, open, parameters, popup, failed;
-        [SerializeField] private long done, row;
-        public bool Seen => seen;
-        public bool Open => open;
-        public bool Parameters => parameters;
-        public bool PopUp => popup;
-        public bool Failed => failed;
-        public long Done => done;
-        public long Row => row;
-    }
     [Serializable] internal sealed class OpeningStatus { public bool waiting, finish_sent, ended, timed_out; }
     [Serializable] internal sealed class FlashMovie { public string name = ""; public int seq; public long draws; }
     [Serializable] internal sealed class FlashCallBatch { public FlashCall[] calls = Array.Empty<FlashCall>(); }

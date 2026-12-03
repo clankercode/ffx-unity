@@ -12,13 +12,18 @@ namespace FFXU.Runtime
 {
     public sealed class ClassicPost : ScriptableRendererFeature
     {
-        private Material _material;
+        private Material _material, _menuBlur;
+        private UI.PcMenuBackdrop.CapturePass _menuCapture;
         private BeginPass _begin;
         private DecodePass _decode;
         private Effects.EffectRenderPasses _effects;
         public override void Create()
         {
             CoreUtils.Destroy(_material);
+            CoreUtils.Destroy(_menuBlur);
+            var blurShader = Resources.Load<Shader>("PcMenuBlur");
+            _menuBlur = blurShader != null ? CoreUtils.CreateEngineMaterial(blurShader) : null;
+            _menuCapture = _menuBlur != null ? new UI.PcMenuBackdrop.CapturePass(_menuBlur) : null;
             _effects?.Dispose();
             _effects = new Effects.EffectRenderPasses();
             var shader = Resources.Load<Shader>("ClassicPost");
@@ -32,8 +37,9 @@ namespace FFXU.Runtime
             renderer.EnqueuePass(_begin);
             renderer.EnqueuePass(_decode);
             _effects.Enqueue(renderer);
+            if (_menuCapture != null && UI.PcMenuBackdrop.Current?.WantsCapture == true) renderer.EnqueuePass(_menuCapture);
         }
-        protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); _effects?.Dispose(); }
+        protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); CoreUtils.Destroy(_menuBlur); _effects?.Dispose(); }
 
         private sealed class BeginPass : ScriptableRenderPass
         {
@@ -98,6 +104,7 @@ namespace FFXU.Runtime
                 using (var builder = graph.AddRasterRenderPass<Combine>("Classic decode", out var pass))
                 {
                     pass.Source = source; pass.Material = _material; pass.Index = glow.z > 0 ? 3 : 4;
+                    pass.Material.SetFloat("_PcBrightness", UI.OptionsPanel.Brightness);
                     builder.UseTexture(source);
                     if (filtered.IsValid()) builder.UseTexture(filtered);
                     builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll);
