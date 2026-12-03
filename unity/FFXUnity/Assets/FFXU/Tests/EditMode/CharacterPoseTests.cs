@@ -58,6 +58,20 @@ namespace FFXU.Tests.EditMode
             Assert.That(Vector3.Distance(StateView3D.RootScale(world), new Vector3(1, 2, 1)), Is.LessThan(1e-4f));
         }
 
+        [Test]
+        public void ATurnedRootsAxesKeepTheirOwnSizes()
+        {
+            // rows are the axes: measuring columns instead would mix the three sizes of a turned root
+            var world = Root(Quaternion.Euler(20, 50, -35), 1, new Vector3(7, 1, -2));
+            var sizes = new Vector3(1.5f, 4, .5f);
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++)
+                    world[4 * r + c] *= sizes[r];
+            Assert.That(Vector3.Distance(StateView3D.RootScale(world), sizes), Is.LessThan(1e-3f));
+            float column = 1000 * Mathf.Sqrt(world[0] * world[0] + world[4] * world[4] + world[8] * world[8]);
+            Assert.That(Mathf.Abs(column - sizes.x), Is.GreaterThan(.1f), "the case tells rows from columns");
+        }
+
         private const string Memory = "{\"heap_blocks\":116854,\"heap_largest\":12582912,\"heap_size\":536870912,\"heap_used\":USED,"
             + "\"largest_gap\":2684354560,\"mapped\":1394536448,\"overlays\":0,\"regions\":53,\"virtual_allocs\":12}";
 
