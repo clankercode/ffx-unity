@@ -16,3 +16,17 @@ Button.pc-setting { background-color: #1c414b; border-color: #4c777a; padding-le
 Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
 .pc-setting .unity-base-field__label { color: #f4f5ec; min-width: 145px; }
 .pc-setting .unity-base-text-field__input { color: #f4f5ec; }
+.pc-audio-row { flex-direction: row; align-items: center; padding: 0 12px 0 13px; background-color: #1c414b; border-width: 1px; border-color: #4c777a; }
+.pc-audio-row.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
+.pc-audio-name { min-width: 170px; color: #f4f5ec; -unity-text-align: middle-left; }
+.pc-audio-speaker { width: 34px; height: 30px; margin: 0 10px 0 0; padding: 0; flex-direction: row; align-items: center; justify-content: center; background-color: #143944; border-color: #4c777a; }
+.pc-audio-speaker:hover { background-color: #27535b; }
+.pc-speaker-body { width: 6px; height: 8px; background-color: #ace0d4; }
+.pc-speaker-cone { width: 0; height: 0; border-top-width: 7px; border-bottom-width: 7px; border-right-width: 8px; border-top-color: rgba(0,0,0,0); border-bottom-color: rgba(0,0,0,0); border-right-color: #ace0d4; margin-left: -1px; }
+.pc-speaker-slash { position: absolute; width: 22px; height: 2px; rotate: -45deg; background-color: #f3a487; display: none; }
+.pc-audio-speaker-muted .pc-speaker-slash { display: flex; }
+.pc-audio-speaker-muted .pc-speaker-body { background-color: #7d9a9a; }
+.pc-audio-speaker-muted .pc-speaker-cone { border-right-color: #7d9a9a; }
+.pc-audio-slider { flex-grow: 1; margin: 0 12px 0 0; }
+.pc-audio-slider.pc-audio-muted { opacity: 0.45; }
+.pc-audio-value { min-width: 110px; color: #f1e9cd; -unity-text-align: middle-right; }
