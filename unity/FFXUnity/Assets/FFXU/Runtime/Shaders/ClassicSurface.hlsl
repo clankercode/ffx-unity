@@ -75,7 +75,9 @@ Varyings Vert(Attributes i) {
     o.uv.xy=lerp(o.uv.xy, lerp(i.uv,i.uv1,_UvMorphSet),_Morph);
 #endif
 #if FFX_COLOUR_MORPH
-    o.colour=lerp(o.colour,float4(i.colourRG,i.colourBA),_Morph);
+    // COLOR1 as the import writes it, TEXCOORD_2 (r, g) and TEXCOORD_3 (b, a); glTFast flips
+    // every UV set's v (1 - v), so g and a come back flipped: undone here
+    o.colour=lerp(o.colour,float4(i.colourRG.x,1-i.colourRG.y,i.colourBA.x,1-i.colourBA.y),_Morph);
 #endif
 #if FFX_UV_SCROLL
     o.uv.xy+=_UvOffset.xy;

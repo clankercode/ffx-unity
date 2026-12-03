@@ -74,6 +74,7 @@ namespace FFXU.Runtime
                 foreach (var canvas in FindObjectsByType<Canvas>(FindObjectsSortMode.None)) canvas.enabled = false;
             }
             else if (_test == null) gameObject.AddComponent<ClassicFrameTimes>();
+            ClassicMaterials.EnsureGlobals();
             _camera.clearFlags = CameraClearFlags.SolidColor;
             _camera.backgroundColor = Color.black;
             _camera.allowHDR = false;
@@ -137,7 +138,7 @@ namespace FFXU.Runtime
             {
                 var model = Result(_loadingMap);
                 if (level == _loadingLevel && model != null) ShowMap(level, model);
-                else if (model != null) Destroy(model.Root);
+                else if (model != null) { Destroy(model.Root); _library!.Unload("map", _loadingLevel); }
                 _loadingMap = null;
             }
             if (MapLevel == level) return;
@@ -160,7 +161,12 @@ namespace FFXU.Runtime
         private static T? Result<T>(Task<T?> task) where T : class => task.IsCompletedSuccessfully ? task.Result : null;
         private void ShowMap(string level, ClassicLibrary.Instance? model)
         {
-            if (_parked != null) Destroy(_parked.Root);
+            // the map kept before is dropped with its import (meshes, textures, materials)
+            if (_parked != null)
+            {
+                Destroy(_parked.Root);
+                if (_parkedLevel != level && _parkedLevel != MapLevel) _library!.Unload("map", _parkedLevel);
+            }
             _parked = _map; _parkedLevel = MapLevel;
             _parked?.Root.SetActive(false);
             _map = model; MapLevel = level;
@@ -444,6 +450,8 @@ namespace FFXU.Runtime
                     var m = new Pose(inv * RowMajor(a.Bones[i].Matrix));
                     if (blend) m = Pose.Interpolate(new Pose(inv * RowMajor(prev!.Bones[i].Matrix)),m,alpha);
                     if (m.Solid) SetLocal(t,m);
+                    // the game hides a part with a zero matrix: gd-ffx's Solid, a tiny scale at its place
+                    else { t.localPosition = m.Position; t.localScale = Vector3.one * 1e-4f; }
                     posed++;
                 }
                 return posed;

@@ -76,7 +76,12 @@ namespace FFXU.Runtime
                 var desc = graph.GetTextureDesc(source);
                 desc.clearBuffer = false;
                 desc.name = "Classic decoded";
-                var destination = graph.CreateTexture(desc);
+                // The decoded (linear) values in an sRGB target: the hardware's encode on write
+                // and decode on read keep 8 bits per gamma step, where a UNorm target held linear
+                // values and left the dark tones in a few bands (linear 1/255 is gamma 13/255).
+                var decoded = desc;
+                decoded.colorFormat = GraphicsFormat.R8G8B8A8_SRGB;
+                var destination = graph.CreateTexture(decoded);
                 var glow = Shader.GetGlobalVector("_ffx_glow");
                 TextureHandle filtered = TextureHandle.nullHandle;
                 if (glow.z > 0)
@@ -88,13 +93,19 @@ namespace FFXU.Runtime
                     desc.name = "Classic glow horizontal";
                     var horizontal = graph.CreateTexture(desc);
                     desc.name = "Classic glow vertical";
+                    var vertical = graph.CreateTexture(desc);
+                    desc.name = "Classic glow up";
                     filtered = graph.CreateTexture(desc);
+                    // gd-ffx's passes: the glow map, the down pass's horizontal and vertical blurs
+                    // (each x spread + 1), the up pass's horizontal blur (x 1); the up pass's
+                    // vertical blur is read by the decode (WithGlow)
                     graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source, extract, _material, 0), passName: "Classic glow extract");
                     graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(extract, horizontal, _material, 1), passName: "Classic glow horizontal");
-                    using (var builder = graph.AddRasterRenderPass<Combine>("Classic glow vertical", out var pass))
+                    graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(horizontal, vertical, _material, 2), passName: "Classic glow vertical");
+                    using (var builder = graph.AddRasterRenderPass<Combine>("Classic glow up", out var pass))
                     {
-                        pass.Source = horizontal; pass.Material = _material; pass.Index = 2;
-                        builder.UseTexture(horizontal);
+                        pass.Source = vertical; pass.Material = _material; pass.Index = 5;
+                        builder.UseTexture(vertical);
                         builder.SetRenderAttachment(filtered, 0, AccessFlags.WriteAll);
                         builder.SetGlobalTextureAfterPass(filtered, Shader.PropertyToID("_ffx_glow_texture"));
                         builder.SetRenderFunc(static (Combine p, RasterGraphContext ctx) =>
