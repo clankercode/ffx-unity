@@ -116,11 +116,11 @@ namespace FFXU.Runtime.Effects
             {
                 _vertCapacity = _vertices.Length; _indexCapacity = _indices.Length;
                 _submeshCapacity = Math.Max(_parts.Count, Math.Max(256, _submeshCapacity * 2));
-                // Resizing submesh storage can invalidate Unity's native buffers. Set all
-                // dimensions first, and never shrink the set when a draw disappears.
-                _mesh.subMeshCount = _submeshCapacity;
+                // Index buffer allocation resets the mesh's submesh count to one.
+                // Only increase that count after allocating, never shrink it on a frame.
                 _mesh.SetVertexBufferParams(_vertCapacity, Vertex.Layout);
                 _mesh.SetIndexBufferParams(_indexCapacity, IndexFormat.UInt32);
+                _mesh.subMeshCount = _submeshCapacity;
             }
             _mesh.SetVertexBufferData(_vertices, 0, 0, Capture.VertexCount, 0, UploadFlags);
             _mesh.SetIndexBufferData(_indices, 0, 0, used, UploadFlags);
