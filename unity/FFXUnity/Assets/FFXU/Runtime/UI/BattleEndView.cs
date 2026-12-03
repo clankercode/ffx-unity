@@ -68,6 +68,19 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: the exchange is shown, and the rows of the gear held.</summary>
         internal bool ExchangeOpen => _open && _exchange;
         internal IReadOnlyList<string> HeldNames => _heldNames;
+        /// <summary>For the checks: no row of the spoils reaches past its column (the columns clip what does not fit).</summary>
+        internal bool SpoilsFit
+        {
+            get
+            {
+                foreach (var item in _items)
+                    if (Shown(item.Root) && item.Root.worldBound.yMax > _itemsColumn.worldBound.yMax + .5f) return false;
+                if (Shown(_heldColumn) && _below.worldBound.yMax > _heldColumn.worldBound.yMax + .5f) return false;
+                return !Shown(_gearColumn) || _gear.Root.worldBound.yMax <= _gearColumn.worldBound.yMax + .5f;
+            }
+        }
+
+        private static bool Shown(VisualElement e) => e.resolvedStyle.display == DisplayStyle.Flex;
 
         internal BattleEndView(VisualElement root, Ui ui)
         {
@@ -183,9 +196,14 @@ namespace FFXU.Runtime.UI
             if (Staged != null) { _stagedResults.Update(Staged, view); r = _stagedResults; growth = true; }
 
             _count = Math.Min(r.Count, _rows.Length);
+            // The exchange needs the panel's height for its lists, and the AP is counted by then: the characters'
+            // rows fold into columns of name and AP. With many characters every row is lower.
+            bool compact = e.GearFull && e.State >= 0x1c && e.State <= 0x29;
             _apSection.EnableInClassList("br-dense", _count > 4);
+            _apSection.EnableInClassList("br-compact", compact);
+            _panel.EnableInClassList("br-tight", _count > 4);
             for (int i = 0; i < _rows.Length; i++)
-                if (i < _count) _rows[i].Render(s, text, in r.Members[i], growth);
+                if (i < _count) _rows[i].Render(s, text, in r.Members[i], growth, compact);
                 else Ui.Show(_rows[i].Root, false);
             // overkills are the battle's, not a character's: said once, in the head, with what they were worth
             Ui.Show(_bonus, r.Overkills > 0);
@@ -262,7 +280,8 @@ namespace FFXU.Runtime.UI
             _held.Present(_heldNames, _exchange && (_side == 0 || _picked) ? e.Cursor : -1, scope, _heldEnabled,
                 _heldActive ? null : _otherSide);
             int above = held ? _top : 0, below = held ? Math.Max(0, total - _top - HeldRows) : 0;
-            Ui.Show(_above, above > 0); Ui.Show(_below, below > 0);
+            // hidden, they keep their height: the rows do not jump when the list reaches its end
+            Visible(_above, above > 0); Visible(_below, below > 0);
             if (above != _aboveKey) { _aboveKey = above; _above.text = "↑  " + above.ToString(Numbers) + " more"; }
             if (below != _belowKey) { _belowKey = below; _below.text = "↓  " + below.ToString(Numbers) + " more"; }
             Pump(s, state);
@@ -418,8 +437,9 @@ namespace FFXU.Runtime.UI
             {
                 var r = contentRect;
                 if (r.width < 1 || r.height < 1) return;
-                // the padding is part of the layer
-                r = new Rect(0, 0, layout.width, layout.height);
+                // The whole screen, whatever the container the layer sits in: a safe area narrower than the
+                // screen must not leave the game's own picture showing at the sides.
+                r = panel?.visualTree is { } tree ? this.WorldToLocal(tree.worldBound) : new Rect(0, 0, layout.width, layout.height);
                 var mesh = context.Allocate(4, 6);
                 mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMin, Vertex.nearZ), tint = TopLeft });
                 mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMax, r.yMin, Vertex.nearZ), tint = TopRight });
@@ -585,7 +605,7 @@ namespace FFXU.Runtime.UI
                 Root.style.opacity = 0f;
             }
 
-            internal void Render(Snapshot s, UiText text, in ResultsModel.Member m, bool growth)
+            internal void Render(Snapshot s, UiText text, in ResultsModel.Member m, bool growth, bool compact)
             {
                 Ui.Show(Root, true);
                 int names = BattleData.Shared.NamesVersion;
@@ -596,7 +616,7 @@ namespace FFXU.Runtime.UI
                     Ui.Text(_name, BattleHudView.Name(s, text, m.Character));
                 }
                 if (m.InParty != _front) { _front = m.InParty; Root.EnableInClassList("br-front", _front); }
-                Ui.Show(_growth, growth);
+                Ui.Show(_growth, growth && !compact);
                 if (m.Levels != _levels) { _levels = m.Levels; _level.text = "S.Lv " + m.Levels.ToString(Numbers); }
                 long next = !growth ? -1 : m.NextAp <= 0 ? -2 : m.ToNext;
                 if (next != _nextValue)

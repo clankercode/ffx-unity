@@ -95,6 +95,8 @@
 /* ---- the command window ---- */
 .battle-who { color: #ffe1aa; font-size: 22px; margin-bottom: 2px; -unity-font-style: bold; }
 .battle-target { color: #f4f5ec; font-size: 20px; margin-top: 0; margin-bottom: 6px; white-space: normal; }
+/* how much more of a long command list there is above and below the rows shown */
+.battle-more { margin: 0; padding: 1px 6px; font-size: 14px; color: #9fbfb8; -unity-text-align: middle-center; }
 /* the game's help for what its cursor is on */
 .battle-help {
     margin-top: 8px; padding-top: 6px; font-size: 16px; color: #b1dccc; white-space: normal;
