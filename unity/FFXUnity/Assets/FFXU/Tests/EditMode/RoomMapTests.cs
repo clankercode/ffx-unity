@@ -539,24 +539,33 @@ namespace FFXU.Tests.EditMode
             var bounds = Rect.MinMaxRect(-600, -280, 600, 300);
             Rect Below(Vector2 me) => new(me.x - 22, me.y + 16, 44, 18);
             Rect Above(Vector2 me) => new(me.x - 22, me.y - 34, 44, 18);
-            var me = new Vector2(100, 100);
+            Rect Right(Vector2 me) => new(me.x + 18, me.y - 9, 44, 18);
+            Rect Left(Vector2 me) => new(me.x - 62, me.y - 9, 44, 18);
             var spots = new Rect[8];
+            int Side(Vector2 me, int count, int current) => MapLabels.TagSide(Below(me), Above(me), Right(me), Left(me), spots, 2, count, bounds, current);
+            var here = new Vector2(100, 100);
             // nothing near: below
-            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 2, bounds, 1), Is.EqualTo(1));
+            Assert.That(Side(here, 2, 1), Is.EqualTo(1));
             // an exit just below the arrow (the review's blocker: its diamond was hidden under the tag): above
             spots[2] = new Rect(92, 118, 16, 16);
-            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 3, bounds, 1), Is.EqualTo(-1));
-            // a save sphere above as well: no tag at all, rather than one over a marker
+            Assert.That(Side(here, 3, 1), Is.EqualTo(-1));
+            // a save sphere above as well: beside the arrow
             spots[3] = new Rect(96, 68, 20, 20);
-            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 4, bounds, 1), Is.EqualTo(0));
+            Assert.That(Side(here, 4, 1), Is.EqualTo(2));
+            // a chest on the right too: on the left
+            spots[4] = new Rect(120, 92, 16, 16);
+            Assert.That(Side(here, 5, 1), Is.EqualTo(-2));
+            // and something on the left: no tag at all, rather than one over a marker
+            spots[5] = new Rect(60, 92, 16, 16);
+            Assert.That(Side(here, 6, 1), Is.EqualTo(0));
             // near the panel's bottom the tag would run into the legend: above
-            var low = new Vector2(0, 290);
-            Assert.That(MapLabels.TagSide(Below(low), Above(low), spots, 2, 2, bounds, 1), Is.EqualTo(-1));
-            // once above it stays above while that is free: no flipping as a marker passes
-            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 2, bounds, -1), Is.EqualTo(-1));
+            Assert.That(Side(new Vector2(0, 290), 2, 1), Is.EqualTo(-1));
+            // once above or beside, it stays there while that is free: no flipping as a marker passes
+            Assert.That(Side(here, 2, -1), Is.EqualTo(-1));
+            Assert.That(Side(here, 2, 2), Is.EqualTo(2));
             // the first two places are the arrow's and the tag's own: never counted
-            spots[0] = Below(me); spots[1] = Below(me);
-            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 2, bounds, 1), Is.EqualTo(1));
+            spots[0] = Below(here); spots[1] = Below(here);
+            Assert.That(Side(here, 2, 1), Is.EqualTo(1));
         }
 
         [Test]

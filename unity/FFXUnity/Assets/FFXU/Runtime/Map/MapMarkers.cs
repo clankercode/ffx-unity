@@ -304,10 +304,11 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
-        /// Which side of the player's arrow its tag goes: 1 below, -1 above, 0 nowhere (hidden). Below unless a
-        /// marker is there or the tag would leave <paramref name="bounds"/>; the side it is on stays while it is free.
+        /// Which side of the player's arrow its tag goes: 1 below, -1 above, 2 right, -2 left, 0 nowhere (hidden).
+        /// Below unless a marker is there or the tag would leave <paramref name="bounds"/>, then above, right, left;
+        /// the side it is on stays while it is free.
         /// </summary>
-        public static int TagSide(Rect below, Rect above, Rect[] spots, int from, int count, Rect bounds, int current)
+        public static int TagSide(Rect below, Rect above, Rect right, Rect left, Rect[] spots, int from, int count, Rect bounds, int current)
         {
             bool Free(Rect tag)
             {
@@ -316,8 +317,8 @@ namespace FFXU.Runtime.RoomMap
                     if (tag.Overlaps(spots[i])) return false;
                 return true;
             }
-            if (current < 0 && Free(above) || current > 0 && Free(below)) return current;
-            return Free(below) ? 1 : Free(above) ? -1 : 0;
+            if (current == 1 && Free(below) || current == -1 && Free(above) || current == 2 && Free(right) || current == -2 && Free(left)) return current;
+            return Free(below) ? 1 : Free(above) ? -1 : Free(right) ? 2 : Free(left) ? -2 : 0;
         }
 
         private static Placed Candidate(Rect own, Vector2 size, int side, float lift, float thickness)
