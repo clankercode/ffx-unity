@@ -100,8 +100,9 @@ The owner, 2026-12-03:
    - A **"Load"** row opens a page listing both books, anywhere saves first, each labelled. Loading asks for
      confirmation when there is unsaved progress.
    - Mouse, touch and pad on everything.
-   - **Keys:** F5 saves here and F6 opens the load page, but only if the game binds neither. Check that first, as
-     B7 did for Escape. Add them to `GameInput.OwnKey` with a small named hunk.
+   - **Keys:** F5 is the game's own HUD toggle (the owner, 2026-12-04): never take it. Quick save goes on F6 if
+     the game doesn't bind it (check first, as B7 did for Escape), otherwise on Ctrl+S. The Saves page has no key
+     of its own; it opens from the Esc menu. Add the key to `GameInput.OwnKey` with a small named hunk.
 7. **The title.** If it's simple, add an entry "Continue from an anywhere save" to the title's choices (FFXU draws
    them). Otherwise leave it for later and say so.
 8. **Builds.** Available in development and release builds. A setting (B7's Gameplay or Interface page, a
@@ -240,10 +241,10 @@ Do this after the owner bug above, in the same round. Most of it reuses what thi
 `SaveLibrary` (quick saves, `Keep`, `Delete`, `CopyAutosave`), `SaveController` and the save screen.
 
 1. **A "Saves" row on the Esc menu's Home page**, after Resume (`PauseView.HomeRow`, `HomeLabels`). It opens the
-   Saves page. F6 opens it directly, if the game binds neither F5 nor F6 (see design item 6).
+   Saves page. It has no key of its own (F5 is the game's HUD toggle; see design item 6).
 2. **The Saves page is the save screen from addendum 1**, opened from the Esc menu, with an action bar above the
    list:
-   - **Quick save** (also F5): writes a rotating quick save in the Anywhere book, shows the toast with its
+   - **Quick save** (also its key from design item 6): writes a rotating quick save in the Anywhere book, shows the toast with its
      thumbnail, and never blocks a frame.
    - **Load the latest quick save.**
    - **Last saved:** a quiet line, for example "Last saved 12 min ago (quick save)". It counts game time since the
@@ -276,3 +277,7 @@ Do this after the owner bug above, in the same round. Most of it reuses what thi
      opened in a battle (`--battle=3,0,0`): Load and Quick save are disabled with the reason, and Keep still works.
    - Pictures of the Saves page in the field and in battle, then the visual-review-and-fix skill until both
      reviews pass.
+
+**Already built by the lead (2026-12-04), for this round to reuse:** the F12 developer panel's "Save now" and
+"Copy every new autosave to a new slot" (see `Runtime/Saves/AutosaveKeeper.cs`). The Saves page's "Keep as a save"
+uses the same copy.
