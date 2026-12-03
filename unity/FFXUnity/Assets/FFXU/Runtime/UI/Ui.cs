@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Saves;
+using UnityEngine.InputSystem;
 using UnityEngine;
 using UnityEngine.UIElements;
 using UnityEngine.TextCore.Text;
@@ -18,6 +20,8 @@ namespace FFXU.Runtime.UI
         internal FlashScreens Flash { get; private set; }
         internal PauseView Pause { get; private set; }
         internal FieldMenuView Field => _field;
+        internal AnywhereLoadView OwnedSaves => _saves;
+        internal int OwnedSaveKind => _saveScreen;
         internal int DamageNumbers => _hud.VisibleNumbers;
         private PanelSettings _settings;
         private FontAsset _textFont;
@@ -25,7 +29,13 @@ namespace FFXU.Runtime.UI
         private readonly List<FontAsset> _fontFallbacks = new();
         private BattleHudView _hud;
         private FieldMenuView _field;
-        private SaveLoadView _saves;
+        private SaveLoadView _legacySaves;
+        private AnywhereLoadView _saves;
+        private SaveController _saveController;
+        private bool _ownSaves, _closingSave;
+        private int _saveScreen;
+        private double _closeDeadline;
+        private readonly Dictionary<int, string> _savePlaces = new();
         private OpeningView _opening;
         private BoosterView _boosters;
         private long _decoded = -1;
@@ -80,11 +90,23 @@ namespace FFXU.Runtime.UI
             _hud = new BattleHudView(root);
             _field = new FieldMenuView(root, this);
             Battle = new BattleMenuView(root, this);
-            _saves = new SaveLoadView(root, this);
+            _legacySaves = new SaveLoadView(root, this);
             Messages = new MessageView(root, this);
             _boosters = new BoosterView(root);
             _opening = new OpeningView(root);
             Pause = new PauseView(root, this);
+            root.Add(_saves = new AnywhereLoadView());
+            _saveController = new SaveController(Paths.Data);
+            _saveController.Notice += message => _saves.Operation(false, message);
+            _saveController.LoadQueued += CloseOwnedSave;
+            _saveController.NumberedSaved += CloseOwnedSave;
+            _saves.Closed += CloseOwnedSave;
+            _saves.Load += entry => { _saves.Operation(true, "Loading save…"); _saveController.Load(entry); };
+            _saves.Save += entry => {
+                if (GameHost.Instance?.Game is not { } game) return;
+                _saves.Operation(true, "Saving game…");
+                _saveController.SaveNumbered(game, entry);
+            };
         }
 
         private void InstallFonts(VisualElement root)
@@ -123,7 +145,13 @@ namespace FFXU.Runtime.UI
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
             try
             {
-                if (!_startup) { _startup = true; OptionsPanel.ApplyStartup(game); }
+                if (!_startup)
+                {
+                    _startup = true;
+                    OptionsPanel.ApplyStartup(game);
+                    // Keep explicit legacy Flash screenshot diagnostics operable.
+                    _ownSaves = !GameSettings.Flag("selftest-legacy-save-screen") && game.OwnSaveScreen();
+                }
                 double now = Time.realtimeSinceStartupAsDouble;
                 Flash.Poll(game, now);
                 _opening.Tick(host, game, Flash, now);
@@ -141,11 +169,12 @@ namespace FFXU.Runtime.UI
                 OptionsPanel.ApplyGlow();
                 _hud.Place();
                 Battle.Place();
-                _saves.Render(s, Flash);
+                _legacySaves.Render(s, Flash);
+                bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
                 _boosters.Render(s, Flash, now);
-                Pause.Tick(host, game, s, _text, Flash, now);
+                if (!saveBlocking) Pause.Tick(host, game, s, _text, Flash, now);
                 for (int i = 0; i < _menus.Count; i++)
-                    _menus[i].Pump(host, now, Pause.Blocking);
+                    if (!saveBlocking) _menus[i].Pump(host, now, Pause.Blocking);
             }
             catch (Exception e)
             {
@@ -155,10 +184,55 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        private bool TickOwnedSave(GameHost host, FfxGame game, double now)
+        {
+            _saveController.Tick(game);
+            int kind = game.SaveScreen;
+            if (kind != 0 && _saveScreen == 0)
+            {
+                _saveScreen = kind;
+                host.Capture(_saves, true);
+                _savePlaces.Clear();
+                _saves.Open(_saveController.Library, !game.AnywhereActive, kind == 2,
+                    place => _savePlaces.TryGetValue(place, out var name) ? name :
+                        _savePlaces[place] = MessageView.Clean(game.PlaceName(place, _text.Language)),
+                    _text.Raw, _text.Language == "jp");
+                return true;
+            }
+            if (_saveScreen == 0) return false;
+            if (kind == 0)
+            {
+                // Consume the dismiss action until released, not just for one frame.
+                if (Keyboard.current?.escapeKey.isPressed == true || Keyboard.current?.xKey.isPressed == true ||
+                    Gamepad.current?.buttonEast.isPressed == true) return true;
+                _saves.Hide();
+                host.Capture(_saves, false);
+                _saveScreen = 0;
+                _closingSave = false;
+                return true;
+            }
+            if (_closingSave && now >= _closeDeadline)
+            {
+                _closingSave = false;
+                _saves.Operation(false, "The game did not close the save screen. Try Back again.");
+            }
+            return true;
+        }
+
+        private void CloseOwnedSave()
+        {
+            if (_closingSave || GameHost.Instance?.Game is not { } game || game.SaveScreen == 0) return;
+            if (!game.CloseSaveScreen()) { _saves.Operation(false, game.LastError); return; }
+            _closingSave = true;
+            _closeDeadline = Time.realtimeSinceStartupAsDouble + 5;
+            _saves.Operation(true, "Closing…");
+        }
+
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
             GameHost.Instance?.Capture(Pause, false);
+            GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
             foreach (var font in _fontFallbacks) Destroy(font);
             if (_textFont != null) Destroy(_textFont);

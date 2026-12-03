@@ -83,6 +83,8 @@ namespace FFXU.Runtime
             { Finish(false, $"{_phase}: {_host.View.Current?.World.Level} {_host.Error}"); return; }
             if (_host.View.Current is not { } s || Ui.Instance?.Flash is not { } flash) return;
             double elapsed = now - _at;
+            var ui = Ui.Instance!;
+            bool legacy = GameSettings.Flag("selftest-legacy-save-screen");
             bool list = s.Menus.SaveState is not (0 or 0xa) && flash.Items.Count > 0 && flash.Message == null;
             try
             {
@@ -99,16 +101,22 @@ namespace FFXU.Runtime
                         Press(Confirm); Next(Phase.Choice); break;
                     case Phase.Choice when elapsed > .8 && HasFirstChoice(s):
                         Press(Confirm); Next(Phase.List); break;
+                    case Phase.List when !legacy && elapsed > 1 && ui.OwnedSaveKind == 2:
+                        ui.OwnedSaves.Submit(); Next(Phase.Saved); break;
                     case Phase.List when elapsed > 1 && list:
                         Press(Confirm); Next(Phase.Question); break;
                     case Phase.Question when elapsed > .5 && flash.Question != null && flash.Button == 0:
                         Press(Confirm); Next(Phase.Saved); break;
-                    case Phase.Saved when elapsed > 1 && HasManualSave():
+                    case Phase.Saved when elapsed > 1 && HasManualSave() && ui.OwnedSaveKind == 0:
                         Finish(true, "created a manual save in the private documents folder"); break;
                     case Phase.Title when s.World.Map == Title && elapsed > 6:
                         Press(Confirm); Next(Phase.LoadList); break;
                     case Phase.Title when s.World.Map == Campfire && elapsed > 8:
                         Press(StartButton); _at = now; break;
+                    case Phase.LoadList when !legacy && elapsed > 1 && ui.OwnedSaveKind == 1:
+                        ui.OwnedSaves.Submit();
+                        if (ui.OwnedSaves.Confirming) { ui.OwnedSaves.Accept(); Next(Phase.Loaded); }
+                        break;
                     case Phase.LoadList when elapsed > 1 && list:
                         // The fresh sandbox has only this manual save, plus the possible autosave.
                         if (flash.Items.Count > 1 && flash.Focus == 0) { Press(0xd0); _at = now; break; }
