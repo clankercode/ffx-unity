@@ -53,7 +53,8 @@ float CausticsRaw(float2 p, float time)
 float Caustics(float2 uv, float time)
 {
     float v = CausticsRaw(float2(uv.x * _CausticsShape.z, uv.y), time);
-    return saturate(_CausticsTone.x * pow(v, _CausticsTone.y));
+    // (v is in 0..1 by construction; the max keeps the compiler's negative-base warning away)
+    return saturate(_CausticsTone.x * pow(max(v, 0), _CausticsTone.y));
 }
 
 #endif
