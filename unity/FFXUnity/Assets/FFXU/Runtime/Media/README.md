@@ -10,8 +10,8 @@ with `AudioReplacements.Register`, or a movie by basename (`lci`, or a specific
 language such as `lci_us`) with `RegisterMovie` / `RegisterMovieFile`. Register
 on the main thread; dispose the returned token before unloading its assets.
 Newer registrations take precedence for the same key. A movie replacement
-can keep the native soundtrack. `RegisterMovieFile` takes only a rooted local
-path (no UNC share, no `\\?\` or `\\.\` device path) to an existing `.webm`,
+can keep the native soundtrack. `RegisterMovieFile` takes only a full local
+path (no drive-relative `C:file`, no UNC share, no `\\?\` or `\\.\` device path) to an existing `.webm`,
 `.mp4`, `.m4v` or `.mov` file; a pack confines it to its own folder with the
 `root` argument or `AudioReplacements.AllowedRoots`. End requests the game's
 native movie skip; with "Skip the intro" on, the opening movie (movie id 0,
@@ -68,7 +68,11 @@ settings from `docs/building.md`):
   output levels, the movie's reads after the press (their peak RMS must be
   0), and in game updates when the channel was silenced, the skip applied
   and the player terminated. Add `--movie-natural` to let it end normally
-  (up to 300 s). `--movie-screenshot=PATH` requests a local screenshot
+  (up to 300 s). After a natural end the scene must reach a new map within
+  120 s; otherwise it fails with "no map change within 120 s after the
+  movie's natural end", the known stall in
+  `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it shows
+  under load). That failure is known and does not block this lane. `--movie-screenshot=PATH` requests a local screenshot
   before the end. Never commit it. Both exit on their own after the verdict
   (a 15 s fallback exit covers a stalled quit).
 

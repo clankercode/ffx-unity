@@ -14,8 +14,11 @@ namespace FFXU.Runtime
         internal const int Sea = 0xc355;
         /// <summary>Unity frames traced after a skip press.</summary>
         private const int TraceFrames = 10;
+        /// <summary>Seconds a natural end may take to reach the next map (healthy runs: well under a minute).</summary>
+        private const double NaturalEndWait = 120;
+        private const string StallIssue = "docs/lanes/known-issues/movie-natural-end-voice-stall.md";
         private bool _audio, _movie, _natural, _done;
-        private double _started, _warmup, _maxMix, _skipAt;
+        private double _started, _warmup, _maxMix, _skipAt, _endedAt;
         private int _moviePhase, _requestFrame, _traced;
         private long _requestUpdate;
         private long _pulled, _underruns, _dropped, _firstFrame;
@@ -124,7 +127,15 @@ namespace FFXU.Runtime
                     // A later movie (a new open on the manager) must not read as ended at its start.
                     if (native.seq != _skippedSeq && native.seq != 0 && native.playing && _secondMovie.Length == 0)
                         _secondMovie = $"id {native.id} (open {native.seq}, frame {native.frame}, ended={native.ended})";
-                    if (world.Map == _initialMap && !world.PlayerControl) break;
+                    if (_endedAt == 0) _endedAt = now;
+                    if (world.Map == _initialMap && !world.PlayerControl)
+                    {
+                        // The scene goes on to a new map after the movie; when it does not, it is the known stall (the
+                        // first voice line after the movie never served), which this check is the detector for.
+                        if (_natural && now - _endedAt > NaturalEndWait)
+                            Finish(false, $"no map change within {NaturalEndWait:F0} s after the movie's natural end: see {StallIssue}");
+                        break;
+                    }
                     string second = _secondMovie.Length == 0 ? "no later movie reached" : "later movie " + _secondMovie;
                     if (_secondMovie.Contains("ended=True")) { Finish(false, "a later movie read as ended at its start: " + _secondMovie); break; }
                     if (_natural)

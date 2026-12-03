@@ -901,6 +901,11 @@ fn apply_movie_skip(e: &mut Exec) {
         MOVIE_SEQ.load(Ordering::Acquire),
     );
     let mine = manager != 0 && current == (player, t.seq);
+    if !mine {
+        // A movie opened between the request's gate and its silence (the open
+        // cleared the flag first): the silence is not the new movie's.
+        SKIP_SILENCE.store(false, Ordering::Release);
+    }
     let silence = mine
         && SKIP_SILENCE.load(Ordering::Acquire)
         && e.mem().read::<u8>(manager + 0x6d2) != 0;
