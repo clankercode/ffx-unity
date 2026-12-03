@@ -159,7 +159,7 @@ namespace FFXU.Runtime.UI
                 case 8 when ui.Pause.Screen == "Home":
                     _cursorSetting = UserSettings.Current.AutoHideCursor;
                     ui.Pause.SelectRow(1); ui.Pause.SetCategoryForTest(5); ui.Pause.ToggleCursorForTest();
-                    ui.Pause.BackForTest(); ui.Pause.BackForTest();
+                    ui.Pause.BackForTest();
                     ui.Pause.SelectRow(1); ui.Pause.SetCategoryForTest(5);
                     if (UserSettings.Current.AutoHideCursor == _cursorSetting ||
                         UserSettings.Load(Paths.Data, UnityEngine.Debug.isDebugBuild).AutoHideCursor == _cursorSetting)
