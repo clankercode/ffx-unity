@@ -8,13 +8,25 @@ namespace FFXU.Runtime
 
 #if !UNITY_EDITOR
         // A player ignores the Editor's -quit and would run on. For the headless boot check
-        // (-batchmode -quit) it quits after a couple of frames, unless the native game started:
-        // a run with the game (self-tests, benchmarks) ends itself with its own exit code.
+        // (-batchmode -quit) it quits after a couple of frames, unless the native game started
+        // or a self-check runs: those (self-tests, benchmarks, shots) end with their own exit code.
+        private static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
         private int framesBeforeQuit = 2;
+
+        private static bool QuitAfterBoot()
+        {
+            if (!Application.isBatchMode) return false;
+            string[] args = System.Environment.GetCommandLineArgs();
+            if (System.Array.IndexOf(args, "-quit") < 0) return false;
+            foreach (string arg in args)
+                foreach (string flag in SelfEndingFlags)
+                    if (arg.StartsWith(flag, System.StringComparison.Ordinal)) return false;
+            return true;
+        }
 
         private void Update()
         {
-            if (!Application.isBatchMode || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-quit") < 0)
+            if (!QuitAfterBoot())
             {
                 enabled = false;
                 return;
