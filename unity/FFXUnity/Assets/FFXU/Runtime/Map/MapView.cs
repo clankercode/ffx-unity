@@ -95,7 +95,7 @@ namespace FFXU.Runtime.RoomMap
         private readonly Dictionary<int, string> _placeNames = new();
 
         // the UI
-        private VisualElement? _root, _dim, _corner, _chrome, _pins, _caption, _pill;
+        private VisualElement? _root, _dim, _corner, _chrome, _head, _pins, _caption, _pill;
         private Picture? _picture;
         private Label? _captionText, _title, _you;
         private readonly Label[] _labels = new Label[MaxLabels];
@@ -131,6 +131,11 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
         internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
+        /// <summary>For the checks: where the player's arrow is on the panel (pixels from its centre, y up), and the compass's middle there.</summary>
+        internal Vector2? ArrowOnPanel => _playerMarker >= 0 && _how[_playerMarker] != 0 ? _at[_playerMarker] : (Vector2?)null;
+        internal Vector2 CompassOnPanel(float scale) { var c = CompassBox(_chromeRect.size).center; return new Vector2(c.x, -c.y) * scale; }
+        /// <summary>For the checks: which side of the arrow the player's tag is on (0: not shown).</summary>
+        internal int TagSideForChecks => _tagSide;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -557,14 +562,17 @@ namespace FFXU.Runtime.RoomMap
             if (zoom != 0) _zoomTarget *= Mathf.Pow(1.16f, zoom);
             _zoomTarget = Mathf.Clamp(_zoomTarget, .16f, 1.35f);
             _zoom = Mathf.Lerp(_zoomTarget, _zoom, Mathf.Exp(-dt * 14));
-            if (slide != default)
-            {
-                float perPixel = 2 * _basePose.Distance * Mathf.Tan(Fov * .5f * Mathf.Deg2Rad) / Mathf.Max(Screen.height * .8f, 1);
-                var flat = Quaternion.Euler(0, _openYaw + _userYaw, 0);
-                _pan += (flat * new Vector3(slide.x, 0, slide.y / Mathf.Sin(_userPitch * Mathf.Deg2Rad))) * perPixel;
-                var limit = _bounds.extents;
-                _pan = new Vector3(Mathf.Clamp(_pan.x, -limit.x, limit.x), 0, Mathf.Clamp(_pan.z, -limit.z, limit.z));
-            }
+            if (slide != default) Slide(slide);
+        }
+
+        /// <summary>Slides the room under the panel by a drag of that many pixels (the opposite way: a drag pulls the picture along).</summary>
+        internal void Slide(Vector2 slide)
+        {
+            float perPixel = 2 * _basePose.Distance * Mathf.Tan(Fov * .5f * Mathf.Deg2Rad) / Mathf.Max(Screen.height * .8f, 1);
+            var flat = Quaternion.Euler(0, _openYaw + _userYaw, 0);
+            _pan += (flat * new Vector3(slide.x, 0, slide.y / Mathf.Sin(_userPitch * Mathf.Deg2Rad))) * perPixel;
+            var limit = _bounds.extents;
+            _pan = new Vector3(Mathf.Clamp(_pan.x, -limit.x, limit.x), 0, Mathf.Clamp(_pan.z, -limit.z, limit.z));
         }
 
         /// <summary>The game is held while the room map is up; the Esc menu's pause comes first (one owner at a time).</summary>
@@ -640,6 +648,8 @@ namespace FFXU.Runtime.RoomMap
             float size = scale * Mathf.Lerp(1, 1.5f, e), radius = frame.Width * .5f;
             bool round = e <= 0;
             float legend = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.78f, 1, e)); // as the room map's frame comes in
+            var panel = new Vector2(frame.Width, frame.Height) / scale;
+            var head = legend > 0 ? HeadSize() : default;
             // where each one goes on the screen
             _playerMarker = -1;
             for (int i = 0; i < _list.Count; i++)
@@ -660,8 +670,9 @@ namespace FFXU.Runtime.RoomMap
                 if (m.Icon == MarkerKind.Exit) how |= MapMarkers.Ground;
                 if (m.Icon == MarkerKind.Player && _playerMarker < 0) _playerMarker = i;
                 if ((int)m.Icon < _counts.Length) _counts[(int)m.Icon]++;
-                // under the room map's legend bar only the player is marked: a dot there reads as part of the legend
-                if (legend > 0 && m.Icon != MarkerKind.Player && at.y - r < -frame.Height * .5f + LegendBar * scale)
+                // under the room map's legend bar only the player is marked: a dot there reads as part of the legend;
+                // the same under its title and under the badge and compass, which would be drawn over the marker
+                if (legend > 0 && m.Icon != MarkerKind.Player && UnderChrome(new Rect((at.x - r) / scale, (-at.y - r) / scale, r * 2 / scale, r * 2 / scale), panel, head))
                 {
                     alpha *= 1 - legend;
                     if (alpha < .02f) continue;
@@ -729,9 +740,9 @@ namespace FFXU.Runtime.RoomMap
             _captionText = Text(_pill, "map-caption-text", "");
 
             _chrome = Element(_root, "map-chrome");
-            var head = Element(_chrome, "map-head");
-            Text(head, "map-kicker", "ROOM MAP");
-            _title = Text(head, "map-title", "");
+            _head = Element(_chrome, "map-head");
+            Text(_head, "map-kicker", "ROOM MAP");
+            _title = Text(_head, "map-title", "");
             Text(_chrome, "map-badge", "GAME HELD");
             var compass = Element(_chrome, "map-compass");
             _needle = new Needle();
@@ -819,6 +830,9 @@ namespace FFXU.Runtime.RoomMap
             taken = 2;
             for (int i = 0; i < _list.Count && taken < MarkerMesh.Capacity; i++)
                 if (i != _playerMarker && _how[i] != 0) _taken[taken++] = Spot(i, scale);
+            if (taken >= _taken.Length - MaxLabels * 2) taken = _taken.Length - MaxLabels * 2 - 1;
+            // the compass, in the panel's top right corner under the badge: the tag and the labels keep off it too
+            _taken[taken++] = CompassBox(room.size);
             int side = 0;
             if (player)
             {
@@ -830,9 +844,6 @@ namespace FFXU.Runtime.RoomMap
                 group = MapLabels.Union(arrow, tag);
             }
             _taken[0] = arrow; _taken[1] = tag;
-            if (taken >= _taken.Length - MaxLabels * 2) taken = _taken.Length - MaxLabels * 2 - 1;
-            // the compass, in the panel's top right corner under the badge
-            _taken[taken++] = new Rect(room.width * .5f - 28 - 84, -room.height * .5f + 56, 84, 62);
             // nothing moved since the labels were placed (the room map at rest): they, their lines and the tag stay
             int key = taken * 397 ^ room.GetHashCode() ^ side * 7919;
             for (int i = 0; i < taken; i++) key = key * 31 + _taken[i].GetHashCode();
@@ -867,7 +878,8 @@ namespace FFXU.Runtime.RoomMap
                 }
                 if (seen)
                 {
-                    if (taken + 2 <= _taken.Length) { _taken[taken++] = placed.Label; _taken[taken++] = placed.Leader; }
+                    // the next label keeps a gap from this one: two that touch read as one block
+                    if (taken + 2 <= _taken.Length) { _taken[taken++] = MapLabels.Grown(placed.Label, LabelGap); _taken[taken++] = placed.Leader; }
                     Move(label, ref _labelAt[used], new Rect(placed.Label.position, Vector2.zero));
                     // the line stops a little short of the marker
                     var line = placed.Leader;
@@ -887,11 +899,36 @@ namespace FFXU.Runtime.RoomMap
                 you.left = side == 2 ? TagDrop + 2 : new StyleLength(StyleKeyword.Auto);
                 you.right = side == -2 ? TagDrop + 2 : new StyleLength(StyleKeyword.Auto);
             }
-            Pin(_you!.parent, player && side != 0, me, room);
+            Pin(_you!.parent, player && side != 0, me);
         }
 
         /// <summary>The legend bar's height; the tag's distance from the arrow's middle, its height and half its width (UI units).</summary>
         private const float LegendBar = 46, TagDrop = 17, TagHeight = 16, TagHalf = 22;
+
+        /// <summary>How far one exit's name stays from the next (UI units).</summary>
+        private const float LabelGap = 6;
+
+        // The room map's fixed parts, in UI units from the panel's centre, y down (they follow ffxu-map.uss).
+
+        /// <summary>The compass and its caption, under the badge in the top right corner.</summary>
+        public static Rect CompassBox(Vector2 panel) => new Rect(panel.x * .5f - 28 - 84, -panel.y * .5f + 56, 84, 62);
+
+        /// <summary>The badge and the compass together.</summary>
+        public static Rect CornerBox(Vector2 panel) => Rect.MinMaxRect(panel.x * .5f - 28 - 110, -panel.y * .5f + 22, panel.x * .5f - 26, -panel.y * .5f + 120);
+
+        /// <summary>The kicker and the title, as large as they were laid out (<paramref name="head"/>).</summary>
+        public static Rect HeadBox(Vector2 panel, Vector2 head) => new Rect(-panel.x * .5f + 24, -panel.y * .5f + 16, head.x + 8, head.y + 8);
+
+        /// <summary>Whether a marker's square lies under the legend bar, the title, the badge or the compass.</summary>
+        public static bool UnderChrome(Rect spot, Vector2 panel, Vector2 head) =>
+            spot.yMax > panel.y * .5f - LegendBar || spot.Overlaps(HeadBox(panel, head)) || spot.Overlaps(CornerBox(panel));
+
+        /// <summary>The title block's size; an estimate from its text before its first layout.</summary>
+        private Vector2 HeadSize()
+        {
+            float w = _head!.resolvedStyle.width, h = _head.resolvedStyle.height;
+            return float.IsNaN(w) || w <= 0 || float.IsNaN(h) || h <= 0 ? new Vector2(Mathf.Max(90, _title!.text.Length * 16), 56) : new Vector2(w, h);
+        }
 
         /// <summary>The "YOU" tag's box on the panel: below (1), above (-1), right (2) or left (-2) of the arrow.</summary>
         private static Rect TagBox(Vector2 me, int side) => side switch
@@ -925,9 +962,8 @@ namespace FFXU.Runtime.RoomMap
             element.style.width = to.width; element.style.height = to.height;
         }
 
-        private static void Pin(VisualElement pin, bool seen, Vector2 at, Rect room)
+        private static void Pin(VisualElement pin, bool seen, Vector2 at)
         {
-            seen &= Mathf.Abs(at.x) < room.width * .5f - 30;
             var display = seen ? DisplayStyle.Flex : DisplayStyle.None;
             if (pin.style.display.value != display) pin.style.display = display;
             if (!seen) return;
@@ -942,8 +978,8 @@ namespace FFXU.Runtime.RoomMap
             Fade(_dim!, ref _dimShown, shown * e * .7f);
             Fade(_chrome!, ref _chromeShown, shown * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.78f, 1, e)));
             Fade(_pins!, ref _pinsShown, Mathf.InverseLerp(.9f, 1, e));
-            // gone before the growing panel reaches it
-            Fade(_caption!, ref _captionShown, shown * (1 - Mathf.Clamp01(e * 40)) * (_captionText!.text.Length > 0 ? 1 : 0));
+            // gone as the panel starts to grow: its edge reaches the caption within a frame
+            Fade(_caption!, ref _captionShown, e > 0 || _captionText!.text.Length == 0 ? 0 : shown);
             if (shown <= 0 || e > 0) return;
             // the place's name hangs just under the circle (on its edge it covered the markers pinned to the lower rim),
             // centred under it, and a long name is moved in from the screen's edge rather than cut off by it

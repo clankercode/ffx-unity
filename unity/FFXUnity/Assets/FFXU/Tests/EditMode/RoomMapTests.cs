@@ -619,6 +619,79 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ThePlayersTagKeepsOffTheCompass()
+        {
+            // the re-review's finding: after a pan that puts the player under the compass, the tag below the arrow covered its needle
+            var panel = new Vector2(1088, 632);
+            var free = Rect.MinMaxRect(-panel.x * .5f + 14, -panel.y * .5f + 84, panel.x * .5f - 14, panel.y * .5f - 52);
+            var compass = MapView.CompassBox(panel);
+            var spots = new Rect[4];
+            spots[2] = compass;
+            Rect Tag(Vector2 me, int side) => side switch
+            {
+                1 => new Rect(me.x - 22, me.y + 16, 44, 18),
+                -1 => new Rect(me.x - 22, me.y - 34, 44, 18),
+                2 => new Rect(me.x + 18, me.y - 9, 44, 18),
+                _ => new Rect(me.x - 62, me.y - 9, 44, 18)
+            };
+            // every place of the arrow over and around the compass: wherever the tag goes, it is clear of it and inside the free area
+            int shown = 0;
+            for (float x = compass.xMin - 70; x <= panel.x * .5f; x += 7)
+                for (float y = -panel.y * .5f; y <= compass.yMax + 60; y += 7)
+                {
+                    var me = new Vector2(x, y);
+                    int side = MapLabels.TagSide(Tag(me, 1), Tag(me, -1), Tag(me, 2), Tag(me, -2), spots, 2, 3, free, 1);
+                    if (side == 0) continue;
+                    shown++;
+                    Assert.That(Tag(me, side).Overlaps(compass), Is.False, $"the tag at {me}, side {side}");
+                    Assert.That(MapLabels.Within(free, Tag(me, side)), Is.True, $"the tag at {me}, side {side}");
+                }
+            Assert.That(shown, Is.GreaterThan(50));
+            // straight above the compass's caption the tag used to drop onto it: now it goes elsewhere or is hidden
+            var under = new Vector2(compass.center.x, compass.yMin + 20);
+            Assert.That(MapLabels.TagSide(Tag(under, 1), Tag(under, -1), Tag(under, 2), Tag(under, -2), spots, 2, 3, free, 1), Is.Not.EqualTo(1));
+        }
+
+        [Test]
+        public void MarkersUnderTheTitleTheBadgeTheCompassAndTheLegendAreNotDrawn()
+        {
+            var panel = new Vector2(1088, 632);
+            var head = new Vector2(260, 56);
+            Rect Dot(float x, float y) => new Rect(x - 5, y - 5, 10, 10);
+            Assert.That(MapView.UnderChrome(Dot(0, 0), panel, head), Is.False, "the middle of the panel");
+            Assert.That(MapView.UnderChrome(Dot(-panel.x * .5f + 100, -panel.y * .5f + 50), panel, head), Is.True, "under the title");
+            Assert.That(MapView.UnderChrome(Dot(-panel.x * .5f + 24 + 260 + 30, -panel.y * .5f + 50), panel, head), Is.False, "right of the title");
+            Assert.That(MapView.UnderChrome(Dot(-panel.x * .5f + 100, -panel.y * .5f + 16 + 56 + 20), panel, head), Is.False, "below the title");
+            Assert.That(MapView.UnderChrome(Dot(panel.x * .5f - 70, -panel.y * .5f + 34), panel, head), Is.True, "under the badge");
+            Assert.That(MapView.UnderChrome(Dot(panel.x * .5f - 70, -panel.y * .5f + 80), panel, head), Is.True, "under the compass");
+            Assert.That(MapView.UnderChrome(Dot(panel.x * .5f - 70, -panel.y * .5f + 140), panel, head), Is.False, "below the compass");
+            Assert.That(MapView.UnderChrome(Dot(0, panel.y * .5f - 30), panel, head), Is.True, "under the legend");
+            Assert.That(MapView.UnderChrome(Dot(0, panel.y * .5f - 60), panel, head), Is.False, "just above the legend");
+            // the compass lies inside what is cleared for the corner, so no marker shows through its ring
+            Assert.That(MapLabels.Within(MapView.CornerBox(panel), MapView.CompassBox(panel)), Is.True);
+        }
+
+        [Test]
+        public void TwoExitsNamesKeepAGapBetweenThem()
+        {
+            // two doors one above the other on the panel's left: their names stacked 5 px apart and read as one block
+            var bounds = Rect.MinMaxRect(-500, -250, 500, 250);
+            var size = new Vector2(112, 25);
+            var taken = new Rect[8];
+            var first = new Rect(-8, -8, 16, 16);
+            var second = new Rect(-8, 20, 16, 16);
+            taken[0] = first; taken[1] = second;
+            var a = MapLabels.Place(first, size, taken, 2, bounds, 8, 22);
+            Assert.That(a.Fits, Is.True);
+            taken[2] = MapLabels.Grown(a.Label, 6); taken[3] = a.Leader;
+            var b = MapLabels.Place(second, size, taken, 4, bounds, 8, 22);
+            Assert.That(b.Fits, Is.True);
+            float dx = Mathf.Max(0, Mathf.Max(a.Label.xMin - b.Label.xMax, b.Label.xMin - a.Label.xMax));
+            float dy = Mathf.Max(0, Mathf.Max(a.Label.yMin - b.Label.yMax, b.Label.yMin - a.Label.yMax));
+            Assert.That(Mathf.Max(dx, dy), Is.GreaterThanOrEqualTo(6 - 1e-3f));
+        }
+
+        [Test]
         public void TheMinimapsCaptionStaysOnTheScreen()
         {
             // centred under the circle (its middle 109 units from a 1280-unit root's right edge)

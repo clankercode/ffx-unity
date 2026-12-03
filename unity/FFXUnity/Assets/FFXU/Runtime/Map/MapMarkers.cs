@@ -335,6 +335,9 @@ namespace FFXU.Runtime.RoomMap
             };
         }
 
+        /// <summary>A rectangle with <paramref name="by"/> added on every side.</summary>
+        public static Rect Grown(Rect r, float by) => new Rect(r.x - by, r.y - by, r.width + by * 2, r.height + by * 2);
+
         public static bool Within(Rect outer, Rect inner) =>
             inner.xMin >= outer.xMin - 1e-3f && inner.xMax <= outer.xMax + 1e-3f && inner.yMin >= outer.yMin - 1e-3f && inner.yMax <= outer.yMax + 1e-3f;
 

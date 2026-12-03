@@ -225,6 +225,20 @@ namespace FFXU.Runtime.RoomMap
             map.Orbit(-50, 74, 1);
             for (int k = 0; k < 4; k++) yield return null;
             yield return Shot(dir, "room-above");
+            // the player slid under the compass, as a right-drag can: the tag keeps off it, and no marker shows through it
+            float scale = Screen.height / 720f;
+            map.Orbit(-50, 74, .16f); // as near as it goes: the slide is kept within the room, and only then reaches the panel's corner
+            for (int k = 0; k < 4; k++) yield return null;
+            for (int round = 0; round < 6; round++)
+            {
+                if (map.ArrowOnPanel is not { } arrow) break;
+                var off = map.CompassOnPanel(scale) + new Vector2(0, 14 * scale) - arrow;
+                if (off.magnitude < 2) break;
+                map.Slide(-off);
+                for (int k = 0; k < 4; k++) yield return null;
+            }
+            Debug.Log($"ffx map: the arrow slid to {map.ArrowOnPanel?.ToString("F0") ?? "nowhere"} for the compass at {map.CompassOnPanel(scale):F0}, its tag on side {map.TagSideForChecks}");
+            yield return Shot(dir, "room-compass");
             // closed: the game must run again
             map.ForcedProgress = null;
             map.State.Close();

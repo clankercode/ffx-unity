@@ -168,11 +168,17 @@ Markers come only from the game's live state and the room's own script. Nothing 
 **When markers meet.** The player's arrow is drawn last and never moves. An exit, a save sphere or a chest that
 overlaps it, or one another, is moved aside on the screen (`MapMarkers.Spread`); people stay where they stand. A
 thing the player stands on (its middle within half the arrow's radius) is not moved: it stays under the arrow.
+Known: because people are never moved, a person's dot can sit half under a chest or an exit beside it.
+
+**Under the room map's frame.** A marker under the legend bar, the title, the badge or the compass is not drawn
+(`MapView.UnderChrome`): the frame would be drawn over it. The player's arrow always is.
 
 **Labels.** In the room map `MapLabels.Place` puts each exit's label above, below, right or left of its marker, near
 or further off, on the side with the most room, and joins the two with a line from the marker's edge. Neither the
 label nor its line may touch the player's arrow, its tag, another marker, or a label or line placed before. An exit
-the player stands on is named beside the arrow and its tag as one group, never through them.
+the player stands on is named beside the arrow and its tag as one group, never through them. Two names keep 6 units
+apart. A name with no free place is not shown. The player's "YOU" tag goes below the arrow, or above, right or left
+of it when a marker, the compass or the legend is in the way (`MapLabels.TagSide`), and is hidden when none is free.
 
 Not shown, because the data is not in the state API yet: the current objective's direction (the game's guide map
 destination marker) and the game's own "minimap off" flag. Both need a small native read.
@@ -194,7 +200,8 @@ tools/unity.sh test                       # EditMode: RoomMapTests
 Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a private display:
 
 ```sh
-# pictures: the minimap, eight frames of the opening, the room map and two orbited views
+# pictures: the minimap, eight frames of the opening, the room map, two orbited views, and one with the room slid
+# until the player is under the compass
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-shots=<dir>
 # another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
 # or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP
