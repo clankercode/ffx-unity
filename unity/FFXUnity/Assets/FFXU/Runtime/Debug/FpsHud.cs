@@ -11,6 +11,7 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(10)] // After FpsOverlay records the frame and handles F9.
     public sealed class FpsHud : MonoBehaviour
     {
+        private const int Quads = FrameHistory.Capacity + 2;
         private const float FastMs = 6.25f, GoodMs = 10f, PlotMaxMs = 20f;
         private static readonly Color32 Fast = new Color32(112, 223, 161, 255);
         private static readonly Color32 Good = new Color32(255, 208, 103, 255);
@@ -33,6 +34,8 @@ namespace FFXU.Runtime
         private Label? _readout;
         private double _nextText;
         private int _lastFps = -1;
+        private Vertex[] _vertices = null!;
+        private ushort[] _indices = null!;
 #if !FFXU_RELEASE || UNITY_EDITOR
         // Opt-in player probe: samples only HUD-owned main-thread work, not world/UI rendering.
         private bool _measure;
@@ -182,6 +185,18 @@ namespace FFXU.Runtime
             row.Add(unit);
             card.Add(row);
 
+            _vertices = new Vertex[Quads * 4];
+            _indices = new ushort[Quads * 6];
+            for (int q = 0; q < Quads; q++)
+            {
+                int i = q * 6;
+                ushort v = (ushort)(q * 4);
+                _indices[i] = v;
+                _indices[i + 1] = (ushort)(v + 1);
+                _indices[i + 2] = _indices[i + 3] = (ushort)(v + 2);
+                _indices[i + 4] = (ushort)(v + 3);
+                _indices[i + 5] = v;
+            }
             _plot = new VisualElement { pickingMode = PickingMode.Ignore };
             _plot.style.height = 12;
             _plot.generateVisualContent += Draw;
@@ -201,7 +216,7 @@ namespace FFXU.Runtime
                     Record(bytes, ticks);
                 }
                 else DrawPlot(context);
-                if (++_draws == 420)
+                if (++_draws == 900)
                     Debug.Log($"FFXU FPS HUD: 300 frames, {_bytes} B total, {_maxBytes} B max per callback, " +
                         $"{1000.0 * _ticks / System.Diagnostics.Stopwatch.Frequency / 300:F4} ms/frame (refresh + mesh)");
                 return;
@@ -211,7 +226,7 @@ namespace FFXU.Runtime
         }
 
 #if !FFXU_RELEASE || UNITY_EDITOR
-        private bool Measuring => _draws >= 120 && _draws < 420;
+        private bool Measuring => _draws >= 600 && _draws < 900;
 
         private void Record(long bytes, long ticks)
         {
@@ -228,8 +243,7 @@ namespace FFXU.Runtime
             if (rect.width <= 0 || rect.height <= 0) return;
             var history = _overlay.History;
             int count = history.Stats.Count;
-            int quads = count + 2;
-            var mesh = context.Allocate(quads * 4, quads * 6);
+            var mesh = context.Allocate(_vertices.Length, _indices.Length);
             float dx = rect.width / FrameHistory.Capacity;
             float yPerMs = rect.height / PlotMaxMs;
             for (int i = 0; i < count; i++)
@@ -237,24 +251,26 @@ namespace FFXU.Runtime
                 float ms = history[i];
                 int slot = FrameHistory.Capacity - count + i;
                 float height = Mathf.Clamp(ms * yPerMs, 0.5f, rect.height);
-                Quad(mesh, i, slot * dx, rect.height - height, (slot + 1) * dx, rect.height, BarColor(ms));
+                Quad(slot, slot * dx, rect.height - height, (slot + 1) * dx, rect.height, BarColor(ms));
             }
             float y = rect.height - FastMs * yPerMs;
-            Quad(mesh, count, 0, y, rect.width, y + .5f, Guide);
+            Quad(FrameHistory.Capacity, 0, y, rect.width, y + .5f, Guide);
             y = rect.height - GoodMs * yPerMs;
-            Quad(mesh, count + 1, 0, y, rect.width, y + .5f, Guide);
+            Quad(FrameHistory.Capacity + 1, 0, y, rect.width, y + .5f, Guide);
+            // Slots before the first sample are zeroed, degenerate quads. Keeping the mesh
+            // size fixed lets UI Toolkit copy both buffers in bulk, without per-index calls.
+            mesh.SetAllVertices(_vertices);
+            mesh.SetAllIndices(_indices);
         }
 
-        private static void Quad(MeshWriteData mesh, int index, float l, float t, float r, float b, Color32 tint)
+        private void Quad(int index, float l, float t, float r, float b, Color32 tint)
         {
+            int i = index * 4;
             var v = new Vertex { tint = tint, position = new Vector3(l, t, Vertex.nearZ) };
-            mesh.SetNextVertex(v);
-            v.position.x = r; mesh.SetNextVertex(v);
-            v.position.y = b; mesh.SetNextVertex(v);
-            v.position.x = l; mesh.SetNextVertex(v);
-            ushort i = (ushort)(index * 4);
-            mesh.SetNextIndex(i); mesh.SetNextIndex((ushort)(i + 1)); mesh.SetNextIndex((ushort)(i + 2));
-            mesh.SetNextIndex(i); mesh.SetNextIndex((ushort)(i + 2)); mesh.SetNextIndex((ushort)(i + 3));
+            _vertices[i] = v;
+            v.position.x = r; _vertices[i + 1] = v;
+            v.position.y = b; _vertices[i + 2] = v;
+            v.position.x = l; _vertices[i + 3] = v;
         }
 
         private void OnDisable()
