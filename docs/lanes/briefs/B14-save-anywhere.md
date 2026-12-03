@@ -132,3 +132,61 @@ The owner, 2026-12-03:
 
 Commit in your worktree, `lane(save-anywhere): ...`. When a slice is green, ask the lead to land it. Report at most
 400 words.
+
+## Addendum: the save screens become FFXU's own (the owner, 2026-12-03)
+
+The owner, on the title's Load page and the save list:
+> "add a clickable button on the 'load save' menu that lets you copy the autosave into the next available save
+> slot. also, allow unlimited save slots, no need to limit it to 200. You may need some form of lazy loading ...
+> saves have a screenshot in them right? we should render that in our list of saves. maybe have a thing on the side
+> to show more details about the highlighted save, too."
+
+Today the title's Load page and a save sphere's save page are the game's own Flash save screen (`saveload.swf`),
+which `SaveLoadView` redraws. It lists `ffx_000`..`ffx_199` only. Replace it with FFXU's own screen, the way lane B7
+replaced the Esc menu. It uses this lane's library, so there is one list for both books.
+
+1. **One save screen, for loading and saving.** It's used for the title's Load, the Esc menu's Load and a save
+   sphere's Save.
+   - Loading goes through `ffxu_request_load_pack`.
+   - Saving at a sphere goes through this lane's pack. Intercept the game's save menu
+     (`TkMenuCtrlSaveLoad`'s open) the way B7 intercepts `escmenu`: the game's Flash save screen never opens. The
+     game's own rules still decide when saving is allowed: a sphere, or the game's own prompts.
+   - The game's sphere save writes the classic book (or the anywhere book after an anywhere load, as before).
+2. **Unlimited slots.** No 200 limit.
+   - Files beyond `ffx_199` keep the game's naming: `ffx_200`, `ffx_201`, and so on.
+   - "New save" takes the next free number.
+   - The real game only sees `ffx_000`..`ffx_199`. Say so in the README, and in a hint on the screen if a player
+     copies saves back.
+3. **Lazy list.**
+   - Read only each file's 0x40-byte header (and the sidecar) for the list, on a worker thread, in pages.
+   - Virtualise the rows (UI Toolkit `ListView` with fixed row height).
+   - Load pictures only for visible rows.
+
+   It must open in one frame with 1,000 saves and scroll smoothly.
+4. **Pictures.**
+   - The game's save files hold **no screenshot**: the 0x6900-byte file has none. The PC version shows a picture
+     of the location, chosen by map (`fix_mappic`: `m%d`, ffx-rust `docs/formats/system.md`), from the game's
+     files. Show that picture for every save, read at run time from the player's install, never shipped.
+   - For saves FFXU makes (anywhere saves, and sphere saves through FFXU's screen), also keep a real screenshot in
+     the sidecar, taken from the frame before the save screen opened, and prefer it.
+5. **A details panel beside the list** for the highlighted save:
+   - the larger picture;
+   - the location name;
+   - the party, with names, levels and HP where the state block has them reliably;
+   - play time, gil and the real date and time;
+   - the book (Classic or Anywhere);
+   - for anywhere saves, "loads at the room's entrance" until exact placement lands.
+6. **"Copy autosave to a new slot":** a clickable button (and pad action) on the Load page. It copies `ffx_000`
+   byte for byte to the next free slot in the same book, with its sidecar, and shows it highlighted in the list.
+   It's disabled when there's no autosave.
+7. **Esc and Back** close the screen, or go back one step. They never open the Esc menu (lane B7 handles the key).
+8. **Every action** (load, save, overwrite, copy, delete, pin) works with mouse, touch, keyboard and pad. Overwrite
+   and delete ask for confirmation.
+
+Checks for this addendum:
+- EditMode tests: lazy paging over 1,000 synthetic saves; numbering past 199; the autosave copy (byte-identical,
+  next free number, the same book).
+- A player run: the title's Load, then load a save, at the right map.
+- A save at a sphere through FFXU's screen, which the game's own loader then reads back.
+- Pictures of the screen with 3 saves and with 1,000.
+- The visual-review-and-fix skill until both reviews pass.
