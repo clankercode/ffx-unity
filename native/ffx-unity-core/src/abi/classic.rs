@@ -1,1 +1,611 @@
-//! Implemented by native-import.
+//! Classic archive, binary snapshot, and catalogue entry points.
+use super::{Buf, string, with_game, write_error, write_json, write_text};
+use crate::classic::{Kind, TextureAsk, classic};
+use crate::game::Game;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::ffi::c_char;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+
+thread_local! {
+    static ARCHIVE_BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static ARCHIVE_PENDING: RefCell<std::collections::HashMap<&'static str, String>> = RefCell::default();
+}
+
+pub(super) fn boundary<R>(fallback: R, f: impl FnOnce() -> R) -> R {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
+// A zero-length input may have a null pointer.
+pub(super) unsafe fn input<'a, T>(ptr: *const T, len: u32) -> Result<&'a [T], &'static str> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null()
+        || !ptr.is_aligned()
+        || (len as usize) > isize::MAX as usize / std::mem::size_of::<T>()
+    {
+        return Err("invalid input array");
+    }
+    // SAFETY: The caller supplies len initialized elements for the duration of the call.
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len as usize) })
+}
+
+unsafe fn strings<'a>(ptr: *const *const c_char, count: u32) -> Result<Vec<&'a str>, &'static str> {
+    unsafe { input(ptr, count)? }
+        .iter()
+        .map(|&s| unsafe { string(s) })
+        .collect()
+}
+
+pub(super) unsafe fn archive_bytes(out: *mut Buf, bytes: Vec<u8>) -> i32 {
+    // SAFETY: The caller supplies a writable result pointer, or null.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    ARCHIVE_BYTES.with_borrow_mut(|held| {
+        *held = bytes;
+        *out = Buf::from_slice(held);
+        i32::from(!out.ptr.is_null())
+    })
+}
+
+pub(super) unsafe fn pending_json(
+    key: &'static str,
+    buf: *mut c_char,
+    cap: u32,
+    drain: impl FnOnce() -> String,
+) -> i32 {
+    ARCHIVE_PENDING.with_borrow_mut(|pending| {
+        let text = pending.entry(key).or_insert_with(drain);
+        let n = unsafe { write_text(buf, cap, text) };
+        if n >= 0 && !buf.is_null() && cap > n.unsigned_abs() {
+            pending.remove(key);
+        }
+        n
+    })
+}
+
+fn ask(kind: &str, name: &str, face: i64) -> Option<TextureAsk> {
+    match kind {
+        "face" => Some(TextureAsk::Face(name.into(), usize::try_from(face).ok()?)),
+        "runtime" => Some(TextureAsk::Runtime(name.into())),
+        _ => None,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_open(
+    g: *mut Game,
+    game_dir: *const c_char,
+    cache: *const c_char,
+) -> i32 {
+    boundary(0, || {
+        let result = (|| {
+            let dir = unsafe { string(game_dir)? };
+            let cache = unsafe { string(cache)? };
+            classic().open(Path::new(dir), PathBuf::from(cache))
+        })();
+        match result {
+            Ok(()) => {
+                ARCHIVE_PENDING.with_borrow_mut(|p| {
+                    p.remove("classic_finished");
+                    p.remove("textures_finished");
+                });
+                FINISHED_PIXELS.with_borrow_mut(Vec::clear);
+                1
+            }
+            Err(e) => {
+                unsafe { with_game(g, |g| g.fail(&e)) };
+                0
+            }
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_request(
+    _: *mut Game,
+    kind: *const c_char,
+    name: *const c_char,
+) -> i32 {
+    boundary(0, || {
+        let (Ok(kind), Ok(name)) = (unsafe { string(kind) }, unsafe { string(name) }) else {
+            return 0;
+        };
+        i32::from(Kind::parse(kind).is_some_and(|k| classic().request(k, name)))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_finished(_: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
+    boundary(-1, || unsafe {
+        pending_json("classic_finished", buf, cap, || {
+            Value::Array(
+                classic()
+                    .finished()
+                    .into_iter()
+                    .map(|d| {
+                        let (path, error) = match d.result {
+                            Ok(path) => (path.to_string_lossy().into_owned(), String::new()),
+                            Err(e) => (String::new(), e),
+                        };
+                        json!({"kind": d.kind.name(), "name": d.name, "path": path, "error": error})
+                    })
+                    .collect(),
+            )
+            .to_string()
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_map_exits(_: *mut Game, map: i64, buf: *mut c_char, cap: u32) -> i32 {
+    boundary(-1, || {
+        let value = u16::try_from(map).ok().and_then(|m| classic().map_exits(m)).map_or_else(
+            || json!({"ready": false}),
+            |x| json!({"ready": true, "level": x.level, "maps": x.exits.iter().map(|(m, _)| m).collect::<Vec<_>>(), "levels": x.exits.iter().map(|(_, l)| l).collect::<Vec<_>>()}),
+        );
+        unsafe { write_json(buf, cap, &value) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_encounter_maps(g: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
+    let encounters = unsafe {
+        with_game(g, |g| {
+            g.shared().and_then(|s| crate::encounters::current(&s))
+        })
+    };
+    boundary(-1, || {
+        let value = encounters.map_or_else(
+            || json!({"ready": false}),
+            |(map, groups)| {
+                let groups: Vec<_> = groups
+                    .into_iter()
+                    .map(|g| {
+                        let level = crate::encounters::level_of(&g.file).unwrap_or_default();
+                        json!({"map": g.map, "rate": g.rate, "file": g.file, "level": level})
+                    })
+                    .collect();
+                json!({"ready": true, "map": map, "groups": groups})
+            },
+        );
+        unsafe { write_json(buf, cap, &value) }
+    })
+}
+
+// Generate checked UTF-8 argument adapters. Archive queries may be called preboot.
+macro_rules! text_call {
+    ($symbol:ident($($arg:ident: $ty:ty),*); $($s:ident),*; $result:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $symbol(_: *mut Game, $($arg: $ty,)* $($s: *const c_char,)* buf: *mut c_char, cap: u32) -> i32 {
+            boundary(-1, || {
+                $(let $s = match unsafe { string($s) } {
+                    Ok(s) => s,
+                    Err(e) => return unsafe { write_error(buf, cap, e) },
+                };)*
+                let text: String = $result;
+                unsafe { write_text(buf, cap, &text) }
+            })
+        }
+    };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_decode_text(
+    _: *mut Game,
+    text: *const u8,
+    len: u32,
+    language: *const c_char,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    boundary(-1, || {
+        let result = (|| {
+            Ok::<_, &'static str>(
+                classic()
+                    .decode(unsafe { string(language)? }, unsafe { input(text, len)? })
+                    .unwrap_or_default(),
+            )
+        })();
+        match result {
+            Ok(s) => unsafe { write_text(buf, cap, &s) },
+            Err(e) => unsafe { write_error(buf, cap, e) },
+        }
+    })
+}
+
+text_call!(ffxu_kernel_name(id: i64); language; u16::try_from(id).ok().and_then(|id| classic().kernel_name(language, id)).unwrap_or_default());
+text_call!(ffxu_grid_node_name(kind: i64); language; u16::try_from(kind).ok().and_then(|id| classic().grid_node_name(language, id)).unwrap_or_default());
+text_call!(ffxu_place_name(index: i64); language; u16::try_from(index).ok().and_then(|id| classic().place_name(language, id)).unwrap_or_default());
+text_call!(ffxu_loc_text(index: i64); language; u32::try_from(index).ok().and_then(|id| classic().loc_text(language, id)).unwrap_or_default());
+text_call!(ffxu_loc_text_utf8(index: i64); language; u32::try_from(index).ok().and_then(|id| classic().loc_text_utf8(language, id)).unwrap_or_default());
+text_call!(ffxu_weapon_name(record: i64); language; {
+    u32::try_from(record).ok().and_then(|rec| {
+        let b = rec.to_le_bytes();
+        classic().weapon_name(language, u16::from_le_bytes([b[0], b[1]]), b[2], b[3] & 1 != 0)
+    }).unwrap_or_default()
+});
+text_call!(ffxu_classic_character_skeleton(); name; classic().character_skeleton(name).unwrap_or_default());
+text_call!(ffxu_classic_texture_uses(); level; classic().texture_uses(level).unwrap_or_default());
+text_call!(ffxu_classic_map_game_data(); level; classic().map_game_data(level).unwrap_or_default());
+text_call!(ffxu_classic_list(); needle; json!(classic().list(needle)).to_string());
+text_call!(ffxu_classic_sounds(); kind, language; {
+    Value::Array(classic().sounds(kind, language).into_iter().map(|s| json!({"id": s.id, "name": s.name, "bank": s.bank, "sample": s.sample})).collect()).to_string()
+});
+
+macro_rules! catalogue {
+    ($symbol:ident, $method:ident) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $symbol(
+            _: *mut Game,
+            langs: *const *const c_char,
+            count: u32,
+            buf: *mut c_char,
+            cap: u32,
+        ) -> i32 {
+            boundary(-1, || match unsafe { strings(langs, count) } {
+                Ok(langs) => unsafe {
+                    write_text(buf, cap, &classic().$method(&langs).unwrap_or_default())
+                },
+                Err(e) => unsafe { write_error(buf, cap, e) },
+            })
+        }
+    };
+}
+catalogue!(ffxu_classic_map_catalogue, map_catalogue);
+catalogue!(ffxu_classic_characters, character_list);
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_effect_switches(
+    _: *mut Game,
+    effect: *const c_char,
+    names: *const *const c_char,
+    count: u32,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    boundary(-1, || {
+        match (unsafe { string(effect) }, unsafe { strings(names, count) }) {
+            (Ok(effect), Ok(names)) => unsafe {
+                write_json(buf, cap, &json!(classic().effect_switches(effect, &names)))
+            },
+            (Err(e), _) | (_, Err(e)) => unsafe { write_error(buf, cap, e) },
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_texture(
+    _: *mut Game,
+    path: *const c_char,
+    face: i64,
+    out: *mut Buf,
+) -> i32 {
+    boundary(0, || {
+        let bytes = unsafe { string(path) }
+            .ok()
+            .zip(usize::try_from(face).ok())
+            .and_then(|(p, f)| classic().texture_png(p, f))
+            .unwrap_or_default();
+        unsafe { archive_bytes(out, bytes) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_runtime_texture(
+    _: *mut Game,
+    name: *const c_char,
+    out: *mut Buf,
+) -> i32 {
+    boundary(0, || {
+        let bytes = unsafe { string(name) }
+            .ok()
+            .and_then(|n| classic().runtime_texture_png(n))
+            .unwrap_or_default();
+        unsafe { archive_bytes(out, bytes) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_texture_is_cube(_: *mut Game, path: *const c_char) -> i32 {
+    boundary(0, || {
+        i32::from(unsafe { string(path) }.is_ok_and(|p| classic().texture_is_cube(p)))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_texture_request(
+    _: *mut Game,
+    id: i64,
+    kind: *const c_char,
+    name: *const c_char,
+    face: i64,
+) -> i32 {
+    boundary(0, || {
+        let result = unsafe { string(kind) }
+            .ok()
+            .zip(unsafe { string(name) }.ok())
+            .and_then(|(k, n)| ask(k, n, face));
+        i32::from(result.is_some_and(|a| classic().texture_request(id, a)))
+    })
+}
+
+fn pixels_info(id: i64, p: Option<&ffx_import::Pixels>) -> Value {
+    p.map_or_else(|| json!({"id": id, "found": false}), |p| json!({"id": id, "found": true, "width": p.width, "height": p.height, "faces": p.faces}))
+}
+
+// Byte storage for queued results is kept until the successful poll, then moved
+// to the consumer-facing buffer by ffxu_texture_finished_pixels.
+thread_local! {
+    static FINISHED_PIXELS: RefCell<Vec<Option<Vec<u8>>>> = const { RefCell::new(Vec::new()) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_textures_finished(_: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
+    boundary(-1, || unsafe {
+        pending_json("textures_finished", buf, cap, || {
+            let mut payloads = Vec::new();
+            let mut items = Vec::new();
+            for (id, p) in classic().textures_finished() {
+                let mut info = pixels_info(id, p.as_ref());
+                if let Some(p) = p {
+                    info["rgba_slot"] = json!(payloads.len());
+                    payloads.push(Some(p.rgba));
+                }
+                items.push(info);
+            }
+            FINISHED_PIXELS.with_borrow_mut(|held| *held = payloads);
+            Value::Array(items).to_string()
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_texture_finished_pixels(
+    _: *mut Game,
+    slot: u32,
+    out: *mut Buf,
+) -> i32 {
+    boundary(0, || {
+        if out.is_null() {
+            return 0;
+        }
+        let px = FINISHED_PIXELS
+            .with_borrow_mut(|held| held.get_mut(slot as usize).and_then(Option::take));
+        unsafe { archive_bytes(out, px.unwrap_or_default()) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_texture_now(
+    _: *mut Game,
+    kind: *const c_char,
+    name: *const c_char,
+    face: i64,
+    pixels: *mut Buf,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    boundary(-1, || {
+        let px = unsafe { string(kind) }
+            .ok()
+            .zip(unsafe { string(name) }.ok())
+            .and_then(|(k, n)| ask(k, n, face))
+            .and_then(|a| classic().texture_rgba(&a));
+        let text = pixels_info(0, px.as_ref()).to_string();
+        unsafe {
+            archive_bytes(pixels, px.map(|p| p.rgba).unwrap_or_default());
+            write_text(buf, cap, &text)
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_dev_saves(_: *mut Game, out: *mut Buf) -> i32 {
+    boundary(0, || {
+        let bytes = classic()
+            .dev_saves()
+            .into_iter()
+            .flat_map(|d| [d.number, d.map, d.entrance, d.scenario])
+            .flat_map(|x| i32::from(x).to_le_bytes())
+            .collect();
+        unsafe { archive_bytes(out, bytes) }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_sound_pcm(
+    _: *mut Game,
+    bank: *const c_char,
+    sample: i64,
+    pcm: *mut Buf,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    boundary(-1, || {
+        let p = unsafe { string(bank) }
+            .ok()
+            .zip(u32::try_from(sample).ok())
+            .and_then(|(bank, sample)| classic().sound_pcm(bank, sample));
+        let (value, bytes) = p.map_or_else(|| (json!({"found": false}), Vec::new()), |p| {
+            let (begin, end) = p.looped.map_or((-1, -1), |(a, b)| (i64::from(a), i64::from(b)));
+            (json!({"found": true, "rate": p.rate, "channels": p.channels, "loop_begin": begin, "loop_end": end}), p.samples.into_iter().flat_map(i16::to_le_bytes).collect())
+        });
+        unsafe {
+            archive_bytes(pcm, bytes);
+            write_json(buf, cap, &value)
+        }
+    })
+}
+
+unsafe fn result_buf(out: *mut Buf, bytes: &[u8]) -> i32 {
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    *out = Buf::from_slice(bytes);
+    i32::from(!out.ptr.is_null())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_effect_draws_held(g: *mut Game, update: i64, out: *mut Buf) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            g.fx = g
+                .shared()
+                .and_then(|s| {
+                    u32::try_from(update)
+                        .ok()
+                        .and_then(|u| s.vfx.frame(u))
+                        .or_else(|| s.vfx.latest())
+                })
+                .map(|f| f.encode())
+                .unwrap_or_default();
+            result_buf(out, &g.fx)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_effect_draws(g: *mut Game, update: i64, out: *mut Buf) -> i32 {
+    unsafe { ffxu_effect_draws_held(g, update, out) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_effect_draws_address(g: *mut Game, out: *mut Buf) -> i32 {
+    unsafe { with_game(g, |g| result_buf(out, &g.fx)) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_effect_draw_owners(g: *mut Game, update: i64, out: *mut Buf) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            g.held = u32::try_from(update)
+                .ok()
+                .and_then(crate::fxowner::owners)
+                .map(|o| {
+                    crate::fxowner::encode(&o)
+                        .into_iter()
+                        .flat_map(i32::to_le_bytes)
+                        .collect()
+                })
+                .unwrap_or_default();
+            result_buf(out, &g.held)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_cloth_held(g: *mut Game, update: i64, out: *mut Buf) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            g.cloth = g
+                .shared()
+                .and_then(|s| u32::try_from(update).ok().and_then(|u| s.cloth.frame(u)))
+                .map(|f| f.encode())
+                .unwrap_or_default();
+            result_buf(out, &g.cloth)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_cloth_address(g: *mut Game, out: *mut Buf) -> i32 {
+    unsafe { with_game(g, |g| result_buf(out, &g.cloth)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::null_mut;
+
+    #[test]
+    fn json_drain_survives_probe_and_short_buffer() {
+        let mut drain_count = 0;
+        let mut drain = || {
+            drain_count += 1;
+            String::from("[1]")
+        };
+        let mut short = [0; 3];
+        let mut full = [0; 4];
+        unsafe {
+            assert_eq!(pending_json("test", null_mut(), 0, &mut drain), 3);
+            assert_eq!(pending_json("test", short.as_mut_ptr(), 3, &mut drain), 3);
+            assert_eq!(pending_json("test", full.as_mut_ptr(), 4, &mut drain), 3);
+            assert_eq!(std::ffi::CStr::from_ptr(full.as_ptr()).to_bytes(), b"[1]");
+        }
+        assert_eq!(drain_count, 1);
+    }
+
+    #[test]
+    fn archive_abi_reads_besaid_and_tidus() {
+        use std::ffi::CString;
+        use std::time::{Duration, Instant};
+        let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+            return;
+        };
+        let cache = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(".scratch")
+            .join(format!("native-import-abi-{}", std::process::id()));
+        let game_str = CString::new(game.as_encoded_bytes()).unwrap();
+        let cache_str = CString::new(cache.as_os_str().as_encoded_bytes()).unwrap();
+        unsafe {
+            assert_eq!(
+                ffxu_classic_open(null_mut(), game_str.as_ptr(), cache_str.as_ptr()),
+                1
+            );
+            assert_eq!(
+                ffxu_classic_request(null_mut(), c"map".as_ptr(), c"bsil00".as_ptr()),
+                1
+            );
+            assert_eq!(
+                ffxu_classic_request(null_mut(), c"chr".as_ptr(), c"c001".as_ptr()),
+                1
+            );
+        }
+        fn read_json(f: impl Fn(*mut c_char, u32) -> i32) -> Value {
+            let mut len = f(null_mut(), 0);
+            loop {
+                let cap = u32::try_from(len).unwrap() + 1;
+                let mut bytes = vec![0; cap as usize];
+                len = f(bytes.as_mut_ptr().cast(), cap);
+                let n = usize::try_from(len).unwrap();
+                if n < bytes.len() {
+                    return serde_json::from_slice(&bytes[..n]).unwrap();
+                }
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let mut imported = 0;
+        while imported != 2 && Instant::now() < deadline {
+            for item in read_json(|b, cap| unsafe { ffxu_classic_finished(null_mut(), b, cap) })
+                .as_array()
+                .unwrap()
+            {
+                assert_eq!(item["error"], "");
+                assert!(Path::new(item["path"].as_str().unwrap()).is_file());
+                imported += 1;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert_eq!(imported, 2);
+        let mut exits = json!({"ready":false});
+        while exits["ready"] == false && Instant::now() < deadline {
+            exits = read_json(|b, cap| unsafe { ffxu_map_exits(null_mut(), 0x46, b, cap) });
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert_eq!(exits["ready"], true);
+        assert!(!exits["maps"].as_array().unwrap().is_empty());
+        let catalogue = read_json(|b, cap| unsafe {
+            ffxu_classic_map_catalogue(null_mut(), std::ptr::null(), 0, b, cap)
+        });
+        assert!(catalogue.to_string().contains("bsil00"));
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+}

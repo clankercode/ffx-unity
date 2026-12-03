@@ -1,7 +1,7 @@
 // Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copied from gd-ffx at dc64581; ffx-unity uses pinned local dependencies.
-// Changes: keep game-data test output under .scratch/.
+// Changes: game-data tests under .scratch/, shared cache validation and atomic writes.
 
 //! The classic importer (docs/importer.md): the game's own maps and
 //! characters, read from the player's `FFX_Data.vbf`, as glTF binaries
@@ -144,6 +144,86 @@ pub fn character_model_path(model: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{PS3DATA}/chr/{kind}/{m}/mdl/d3d11/{m}.dae.phyre"))
+}
+
+/// Resolve a cache directory before any writes, rejecting Steam and game paths.
+///
+/// # Errors
+/// Missing existing ancestor, unresolved symlink, parent traversal, or protected path.
+pub fn cache_directory(path: &Path, game: &Path) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    fn resolve(path: &Path) -> std::io::Result<PathBuf> {
+        match path.canonicalize() {
+            Ok(p) => Ok(p),
+            Err(e) if e.kind() == ErrorKind::NotFound && !path.is_symlink() => {
+                let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                    return Err(e);
+                };
+                Ok(resolve(parent)?.join(name))
+            }
+            Err(e) => Err(e),
+        }
+    }
+    let path = std::path::absolute(path)?;
+    let game = game.canonicalize()?;
+    let denied = || {
+        Error::new(
+            ErrorKind::PermissionDenied,
+            "cache must be isolated from the game and Steam, with no symlinked content directories or '..'",
+        )
+    };
+    if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(denied());
+    }
+    let path = resolve(&path)?;
+    if path.starts_with(&game)
+        || path.components().any(|c| {
+            c.as_os_str().eq_ignore_ascii_case("steamapps")
+                || c.as_os_str().eq_ignore_ascii_case("compatdata")
+        })
+    {
+        return Err(denied());
+    }
+    for kind in ["map", "map2d", "chr", "chr-motions"] {
+        if path.join(kind).is_symlink() || game.starts_with(path.join(kind)) {
+            return Err(denied());
+        }
+    }
+    Ok(path)
+}
+
+// Create a unique temporary file without following symlinks or clobbering
+// another worker's output, then publish by rename. No readers see half a GLB.
+fn write_glb(out: &Path, glb: &[u8]) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write as _};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TEMP: AtomicU64 = AtomicU64::new(0);
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let (tmp, mut file) = loop {
+        let part = format!(
+            "glb.{}.{}.part",
+            std::process::id(),
+            TEMP.fetch_add(1, Ordering::Relaxed)
+        );
+        let tmp = out.with_extension(part);
+        match std::fs::File::create_new(&tmp) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e),
+        }
+    };
+    let result = file.write_all(glb);
+    drop(file);
+    let result = result.and_then(|()| std::fs::rename(&tmp, out));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// The player's archive, open.
@@ -814,13 +894,7 @@ impl Importer {
             return Ok(out.to_path_buf());
         }
         let glb = self.model_glb(path)?;
-        if let Some(dir) = out.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        // written beside, then moved: a reader never sees half a file
-        let tmp = out.with_extension("glb.part");
-        std::fs::write(&tmp, glb)?;
-        std::fs::rename(&tmp, out)?;
+        write_glb(out, &glb)?;
         Ok(out.to_path_buf())
     }
 
