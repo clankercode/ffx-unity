@@ -306,9 +306,17 @@ impl Classic {
     }
 
     /// An original movie copied to the local classic cache; the game archive is read only.
-    pub fn import_movie(&self, name: &str) -> Option<PathBuf> {
-        let open = lock(&self.open).clone()?;
-        open.importer.import_movie(name, &open.cache).ok()
+    ///
+    /// # Errors
+    /// Why not: the library is not open, the name is invalid, the archive
+    /// has no such movie, or the cache cannot be written.
+    pub fn import_movie(&self, name: &str) -> Result<PathBuf, String> {
+        let open = lock(&self.open)
+            .clone()
+            .ok_or("the classic library is not open")?;
+        open.importer
+            .import_movie(name, &open.cache)
+            .map_err(|e| e.to_string())
     }
 
     /// The game's sounds of kind `kind` (`music`, `sfx`, `voice`) by id, with

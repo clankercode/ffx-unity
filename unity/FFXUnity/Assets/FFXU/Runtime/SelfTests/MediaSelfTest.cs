@@ -1,6 +1,8 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Text;
+using System.Threading;
 using UnityEngine;
 using FFXU.Runtime.Media;
 
@@ -10,12 +12,17 @@ namespace FFXU.Runtime
     internal sealed class MediaSelfTest : MonoBehaviour
     {
         internal const int Sea = 0xc355;
-        private bool _audio, _movie, _done;
-        private double _started, _warmup, _maxMix;
-        private int _moviePhase, _requestFrame;
+        /// <summary>Unity frames traced after a skip press.</summary>
+        private const int TraceFrames = 10;
+        private bool _audio, _movie, _natural, _done;
+        private double _started, _warmup, _maxMix, _skipAt;
+        private int _moviePhase, _requestFrame, _traced;
         private long _requestUpdate;
         private long _pulled, _underruns, _dropped, _firstFrame;
-        private uint _initialMap;
+        private uint _initialMap, _skippedSeq;
+        private float _readPeakAfter, _readPeakBefore;
+        private string _skippedName = "", _secondMovie = "";
+        private readonly StringBuilder _trace = new();
         private IDisposable? _registration;
         private AudioClip? _tone;
 
@@ -27,6 +34,7 @@ namespace FFXU.Runtime
             var test = new GameObject("MediaSelfTest").AddComponent<MediaSelfTest>();
             test._audio = audio;
             test._movie = movie;
+            test._natural = GameSettings.Flag("movie-natural");
             test._started = Time.realtimeSinceStartupAsDouble;
             if (!audio || GameSettings.Flag("media-battle")) return;
             test._tone = AudioClip.Create("Synthetic sea stand-in", 48000, 1, 48000, false);
@@ -41,7 +49,8 @@ namespace FFXU.Runtime
             if (_done) return;
             double now = Time.realtimeSinceStartupAsDouble;
             int seconds = Math.Max(2, GameSettings.Int("media-seconds", 5));
-            if (now - _started > (_movie ? 180 : seconds + 90)) { Finish(false, $"timed out (movie phase {_moviePhase})"); return; }
+            double limit = _movie ? (_natural ? 300 : 180) : seconds + 90;
+            if (now - _started > limit) { Finish(false, $"timed out (movie phase {_moviePhase})"); return; }
             var host = GameHost.Instance;
             var game = host?.Game;
             var world = host?.View.Current?.World;
@@ -79,6 +88,9 @@ namespace FFXU.Runtime
             var movie = MovieView.Instance;
             if (movie == null) return;
             var playback = movie.Playback;
+            // the native state itself (MovieView resets its copy when it closes)
+            var native = _moviePhase >= 2 ? game.MovieState() : playback;
+            if (_requestFrame > 0) TraceSkip(movie, game, native);
             switch (_moviePhase)
             {
                 case 0 when movie.PictureVisible && playback.frame > 2:
@@ -93,28 +105,73 @@ namespace FFXU.Runtime
                     break;
                 case 4:
                     _moviePhase = 2;
-                    if (GameSettings.Flag("movie-natural")) break;
+                    _skippedSeq = playback.seq;
+                    if (_natural) break;
+                    _readPeakBefore = playback.read_level;
                     if (!movie.Skip()) { Finish(false, "skip request rejected"); break; }
                     _requestFrame = Time.frameCount;
                     _requestUpdate = game.SnapshotUpdate;
+                    _skippedName = movie.MovieName;
+                    _skipAt = now;
+                    if (movie.PictureVisible) { Finish(false, "the picture was still visible in the press frame"); break; }
                     break;
-                case 2 when !movie.PictureVisible && (!playback.playing || playback.ended):
-                    if (!GameSettings.Flag("movie-natural"))
+                case 2 when !movie.PictureVisible && (!playback.playing || playback.ended || movie.MovieName.Length == 0):
+                    if (!_natural)
                         Debug.Log($"ffx: movie selftest: native end observed after {game.SnapshotUpdate - _requestUpdate} game update(s), {Time.frameCount - _requestFrame} Unity frame(s)");
                     _moviePhase++;
                     break;
-                case 3 when world.Map != _initialMap || world.PlayerControl:
-                    Finish(true, $"movie advanced from frame {_firstFrame}, cleared its picture, and game continued on map {world.Map}");
+                case 3:
+                    // A later movie (a new open on the manager) must not read as ended at its start.
+                    if (native.seq != _skippedSeq && native.seq != 0 && native.playing && _secondMovie.Length == 0)
+                        _secondMovie = $"id {native.id} (open {native.seq}, frame {native.frame}, ended={native.ended})";
+                    if (world.Map == _initialMap && !world.PlayerControl) break;
+                    string second = _secondMovie.Length == 0 ? "no later movie reached" : "later movie " + _secondMovie;
+                    if (_secondMovie.Contains("ended=True")) { Finish(false, "a later movie read as ended at its start: " + _secondMovie); break; }
+                    if (_natural)
+                        Finish(true, $"movie advanced from frame {_firstFrame}, cleared its picture after its natural end, and game continued on map {world.Map}");
+                    else if (_readPeakAfter > 0)
+                        Finish(false, FormattableString.Invariant($"the movie's reads were not silent after the press (peak RMS {_readPeakAfter:F5})"));
+                    else
+                        Finish(true, FormattableString.Invariant($"movie advanced from frame {_firstFrame}, skip silenced and cleared its picture in press frame {_requestFrame}, movie reads after the press peak RMS {_readPeakAfter:F5} (before {_readPeakBefore:F5}), game continued on map {world.Map}; {second}"));
                     break;
             }
         }
 
+        /// <summary>The Unity frames after a skip press: picture, mix and output levels, the movie's reads, and the
+        /// native skip's progress in game updates.</summary>
+        private void TraceSkip(MovieView movie, Interop.FfxGame game, Interop.MoviePlayback p)
+        {
+            bool ours = p.seq == _skippedSeq;
+            if (ours) _readPeakAfter = Math.Max(_readPeakAfter, p.skip_read_peak);
+            if (_traced > TraceFrames) return;
+            _trace.Clear();
+            _trace.Append(FormattableString.Invariant(
+                $"ffx: movie skip trace: unity frame {Time.frameCount} (+{Time.frameCount - _requestFrame}, {1000 * (Time.realtimeSinceStartupAsDouble - _skipAt):F0} ms) picture={(movie.PictureVisible ? "shown" : "gone")}"));
+            _trace.Append(FormattableString.Invariant(
+                $" press frame {movie.SkipPressFrame} picture-gone frame {movie.SkipPictureFrame} mix={game.AudioMixLevel():F5} output={p.output_level:F5}"));
+            if (ours)
+                _trace.Append(FormattableString.Invariant(
+                    $" read={p.read_level:F5} reads-after-press={p.skip_reads} read-peak={p.skip_read_peak:F5} held={p.skip_held} silenced-after={p.skip_silenced_after} flushed={p.skip_flushed} applied-after={p.skip_applied_after} ended-after={p.skip_ended_after} updates={game.SnapshotUpdate - _requestUpdate}"));
+            else
+                _trace.Append($" movie {(_skippedName.Length > 0 ? _skippedName : "-")} gone (open now {p.seq}) updates={game.SnapshotUpdate - _requestUpdate}");
+            Debug.Log(_trace.ToString());
+            _traced++;
+        }
+
         private void Finish(bool pass, string note)
         {
+            if (_done) return;
             _done = true;
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} ({(_audio ? "selftest-audio" : "selftest-movie")}: {note})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
-            Application.Quit(pass ? 0 : 1);
+            int code = pass ? 0 : 1;
+            Application.Quit(code);
+#if !UNITY_EDITOR
+            // Application.Quit stops the native game on the way out (bounded at 2 s); should the quit path still
+            // stall, the verdict is already logged: leave with its code after 15 s.
+            new Thread(() => { Thread.Sleep(15000); Debug.LogWarning("ffx selftest: quit took over 15 s; exiting"); Environment.Exit(code); })
+                { IsBackground = true, Name = "ffx selftest exit" }.Start();
+#endif
         }
 
         private void OnDestroy()
