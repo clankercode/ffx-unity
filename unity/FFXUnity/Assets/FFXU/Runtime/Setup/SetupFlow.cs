@@ -211,7 +211,7 @@ namespace FFXU.Runtime.Setup
                     choice.AddToClassList("setup-candidate");
                     choice.tooltip = candidate.Path;
                     Label(choice, "setup-candidate-title", "FINAL FANTASY X/X-2 HD Remaster · " + candidate.Source);
-                    var path = Label(choice, "setup-candidate-path", candidate.Path.Length <= 54 ? candidate.Path : candidate.Path.Substring(0, 12) + "…" + candidate.Path.Substring(candidate.Path.Length - 39));
+                    var path = Label(choice, "setup-candidate-path", candidate.Path.Length <= 42 ? candidate.Path : candidate.Path.Substring(0, 9) + "…" + candidate.Path.Substring(candidate.Path.Length - 32));
                     choice.RegisterCallback<FocusInEvent>(_ => path.tooltip = candidate.Path);
                     if (copies == 1) Label(choice, "setup-candidate-action", "Continue");
                     if (candidate == _candidate) choice.schedule.Execute(choice.Focus);
