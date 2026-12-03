@@ -14,6 +14,9 @@ namespace FFXU.Runtime.UI
         private readonly Label _prompt = new();
         private readonly VisualElement _actions = new();
         private readonly List<Button> _rows = new();
+        private readonly List<Action> _activate = new();
+        private readonly List<Button> _confirmationButtons = new();
+        private int _confirmationCursor;
         private readonly List<Texture2D> _textures = new();
         private int _cursor;
         private Action? _confirm;
@@ -62,17 +65,18 @@ namespace FFXU.Runtime.UI
                         var seconds = Math.Max(0, details.playSeconds);
                         caption += $"  |  {seconds / 3600:D2}:{seconds / 60 % 60:D2}:{seconds % 60:D2}";
                     }
-                    var load = new Button(() => Ask("Load this save? Unsaved progress will be lost.", "Load save", () => Load?.Invoke(entry)))
+                    Action loadEntry = () => Ask("Load this save? Unsaved progress will be lost.", "Load save", () => Load?.Invoke(entry));
+                    var load = new Button(loadEntry)
                     {
                         text = caption + (entry.Kept ? " (kept)" : "") + (DateTime.TryParse(entry.saved, out var date) ? $"\n{date.ToLocalTime():g}" : ""),
                         style = { minHeight = 44, flexGrow = 1, unityTextAlign = TextAnchor.MiddleLeft }
                     };
-                    _rows.Add(load);
+                    AddTarget(load, loadEntry);
                     row.Add(load);
                     if (!entry.Stock)
                     {
-                        if (!entry.Kept) row.Add(new Button(() => Keep?.Invoke(entry)) { text = "Keep", style = { minHeight = 44 } });
-                        row.Add(new Button(() => Ask("Delete this save?", "Delete save", () => Delete?.Invoke(entry))) { text = "Delete", style = { minHeight = 44 } });
+                        if (!entry.Kept) AddAction(row, "Keep", () => Keep?.Invoke(entry));
+                        AddAction(row, "Delete", () => Ask("Delete this save?", "Delete save", () => Delete?.Invoke(entry)));
                     }
                     _list.Add(row);
                 }
@@ -88,9 +92,42 @@ namespace FFXU.Runtime.UI
             catch (ArgumentException) { return null; }
         }
 
+        private void AddTarget(Button button, Action action)
+        {
+            var index = _rows.Count;
+            _rows.Add(button);
+            _activate.Add(action);
+            button.RegisterCallback<FocusInEvent>(_ => _cursor = index);
+        }
+
+        private void AddAction(VisualElement row, string label, Action action)
+        {
+            var button = new Button(action) { text = label, style = { minHeight = 44 } };
+            AddTarget(button, action);
+            row.Add(button);
+        }
+
+        internal void Submit()
+        {
+            if (Confirming)
+            {
+                var confirm = _confirm;
+                var accepted = _confirmationCursor == 1;
+                Cancel();
+                if (accepted) confirm?.Invoke();
+            }
+            else if (_cursor < _activate.Count) _activate[_cursor]();
+        }
+
         internal void Move(int delta)
         {
-            if (Confirming || _rows.Count == 0) return;
+            if (Confirming)
+            {
+                _confirmationCursor = Mathf.Clamp(_confirmationCursor + delta, 0, 1);
+                _confirmationButtons[_confirmationCursor].Focus();
+                return;
+            }
+            if (_rows.Count == 0) return;
             _cursor = Mathf.Clamp(_cursor + delta, 0, _rows.Count - 1);
             _rows[_cursor].Focus();
             _list.ScrollTo(_rows[_cursor]);
@@ -107,6 +144,8 @@ namespace FFXU.Runtime.UI
             _confirm = null;
             _prompt.text = "";
             _actions.Clear();
+            _confirmationButtons.Clear();
+            _confirmationCursor = 0;
             _list.SetEnabled(true);
             Move(0);
         }
@@ -118,14 +157,20 @@ namespace FFXU.Runtime.UI
             _actions.Clear();
             _list.SetEnabled(false);
             var cancel = new Button(Cancel) { text = "Cancel", style = { minHeight = 44 } };
+            var accept = new Button(() => { var confirm = _confirm; Cancel(); confirm?.Invoke(); }) { text = verb, style = { minHeight = 44 } };
+            _confirmationButtons.Add(cancel);
+            _confirmationButtons.Add(accept);
+            cancel.RegisterCallback<FocusInEvent>(_ => _confirmationCursor = 0);
+            accept.RegisterCallback<FocusInEvent>(_ => _confirmationCursor = 1);
             _actions.Add(cancel);
-            _actions.Add(new Button(() => { var confirm = _confirm; Cancel(); confirm?.Invoke(); }) { text = verb, style = { minHeight = 44 } });
+            _actions.Add(accept);
             cancel.Focus();
         }
 
         private void ClearEntries()
         {
             _rows.Clear();
+            _activate.Clear();
             _list.Clear();
             foreach (var texture in _textures) UnityEngine.Object.Destroy(texture);
             _textures.Clear();
