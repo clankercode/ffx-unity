@@ -66,6 +66,9 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 - **Build paths.** Native builds use `FFX_RUST_DIR=$REPO/upstream/ffx-rust` and
   `CARGO_TARGET_DIR=$REPO/.build/cargo-target` (shared: cargo serialises with its own lock).
   The game folder is `FFX_GAME_DIR` (see "The game folder" above; never hard-code it).
+- **Players always run under `timeout`** (`timeout 300 tools/capped.sh nice -n 10 .build/player/...`).
+  `-quit` is an editor flag: a player ignores it and runs until killed. Check afterwards that no
+  player of yours is left (`pgrep -af FFXUnity.x86_64`) and stop yours by exact PID.
 - **Editor runs.** `unity run <project> -- <editor arguments>` starts the editor in batch mode
   (`-- -batchmode -quit -nographics -executeMethod <Type.Method> -logFile <file>`), waits, and
   tails the log. Exit codes and `error CS` lines in the log are the compile verdict.
