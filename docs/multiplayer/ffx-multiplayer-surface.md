@@ -128,10 +128,51 @@ client implements:
   - 52 golden bodies;
   - text-policy cases;
   - skeleton and handle cases;
-  - a `regions` array mapping place index to region id, added in a small follow-up commit (which changes the
-    file's sha1).
+  - a `regions` array mapping place index to region id, added in a small follow-up commit.
 
-  The chief sends the merge commit.
+  **Final:** branch `chat` at `016a80b`, `docs/chat-vectors.json` sha1 `9523f9d2d2bebc1de1cc25b0d8f806652860f933`
+  (protocol.md section 6.10). `regions` holds:
+  - `by_place`: 349 place indexes, each mapped to a region id;
+  - `names`: 27 `[macrodic section, index]` pairs. Each client reads the names from its own install, so no game
+    text is in the file.
+
+  **Update (2026-12-04):** branch `chat` at `44be225`, sha1 `0eaf5b6db85608e9c016fc05b20b898d83e9732d` (replaces
+  the one above). One look-alike key changed: ϲ (U+03F2) now folds to ς (U+03C2), because NFKD runs first. There's
+  a new `every_lookalike_letter` skeleton vector. Nothing else changed.
+
+  **ffx-wasm's browser chat** is merged (`merge-perf1` at `3a6ab2b`) and byte-exact against these vectors; its live
+  relay smoke waits for the WebSocket relay with resume. Their parity list for a second client:
+  - frames 0x12–0x16 and 0x95–0x9A;
+  - the section 6.6 text policy, with the NFKD look-alike skeleton;
+  - regions by place id only, with names from the client's own text;
+  - ListRooms and Who are counted, Admin is not, and Admin is never resent after a resume;
+  - `grace_ms` 0 means a fresh Hello.
+
+  **Presence Pose vectors** (channel 1): relay `proto2-contract` at `60db22e`, `docs/presence-vectors.json` (sha1
+  begins `9ee09a90`). Six encode cases (the 29-byte base and the 35-byte avatar tail) and nine reader-rule cases
+  (a partial tail, the gait cap at 200, NaN and range rejects). The browser seat implements this layout first
+  (Wander mode is presence only).
+
+  **ffx-wasm's browser Wander seat** is merged (`merge-perf1` at `6f57561`): opt-in and draw-only, with no game
+  writes, and live against `ffxmp-bot --presence-sim` (179 poses decoded). Their parity list for a second client:
+  - a Pose at 15 Hz, counted in simulation updates: send the 29-byte base, accept the 35-byte avatar tail, and apply
+    the reader rules;
+  - take a seat only when `RoomJoined.mode` is 4 (Wander), after `ReplayDone`. In any other mode, leave and rejoin as
+    a spectator (a host just leaves). On `room_full`, stay in the lobby;
+  - bound role changes, so a mode that flips back and forth doesn't churn;
+  - never decide admission from `RoomList`.
+
+  **ffx-multiplayer's avatars** (mod `main` at `4d76e39`): remote players walk as any of 14 field models (8 party
+  and 6 story NPCs), loaded on demand. The wire is unchanged: the pose's optional tail is `model` (`u16`, offset 29)
+  then `gait` (`f32`, offset 31). A client that draws remote players maps `model` to its own models and falls back
+  to the colour ring for a key it doesn't know. The keys are in the mod's `Presence/Avatar.Pure.cs` (`AvatarModels`).
+  FFXU could draw these with `StateView3D`'s character models, which it already loads.
+
+  **ffx-multiplayer's NetLab lite** (mod `main` at `51035eb`): a client-local network lab below the transport (delay,
+  jitter, loss and bandwidth per direction; one-shot faults: Cut, Outage with a reconnect embargo, Stall,
+  Half-open), set from F9 or `FFXMP_NETLAB=<preset>[,knob=value...]`. The wire is unchanged. A lab in FFXU would
+  parse the shared vector, relay `netlab-proxy` `docs/netlab-presets.json`, the same way, so a preset such as
+  `wan100` means the same in every client.
 
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the

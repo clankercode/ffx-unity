@@ -1,7 +1,7 @@
 //! Movie PCM EOF workaround for the pinned host.
 
 use std::cell::Cell;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ffx_bridge::Mem;
 use ffx_host::exec::{Exec, Next};
@@ -31,72 +31,100 @@ pub fn register(table: &mut Table) {
     }
 }
 
+/// Player memory as the hooks touch it: the executor's arena, or a test host's.
+trait Words {
+    fn word(&mut self, at: u32) -> u32;
+    fn set_word(&mut self, at: u32, value: u32);
+}
+
+impl Words for Exec {
+    fn word(&mut self, at: u32) -> u32 {
+        self.mem().read(at)
+    }
+
+    fn set_word(&mut self, at: u32, value: u32) {
+        self.mem().write(at, value);
+    }
+}
+
+fn lock() -> MutexGuard<'static, ()> {
+    PCM.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn init(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    e.mem().write(args.ecx + STOP, 0u32);
+    reset(e, args.ecx);
     next.call(e, args)
 }
 
+/// A new stream: clear the stop flag before `createSound` reads its first chunks.
+fn reset(w: &mut impl Words, player: u32) {
+    w.set_word(player + STOP, 0);
+}
+
 fn read(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    let _guard = PCM
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if e.mem().read::<u32>(args.ecx + STOP) == 1 {
-        return Ret::eax(0);
+    pcm_read(e, args.ecx, |e| next.call(e, args)).unwrap_or(Ret::eax(0))
+}
+
+/// One PCM read: serialised with [`teardown`], skipped once the player has
+/// stopped, and marked as the read whose own packet ring [`packet_taken`] watches.
+fn pcm_read<W: Words, R>(w: &mut W, player: u32, original: impl FnOnce(&mut W) -> R) -> Option<R> {
+    let _guard = lock();
+    if w.word(player + STOP) == 1 {
+        return None;
     }
-    ACTIVE.set(Some(args.ecx));
-    let ret = next.call(e, args);
+    ACTIVE.set(Some(player));
+    let ret = original(w);
     ACTIVE.set(None);
-    ret
+    Some(ret)
 }
 
 fn front(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
-    finish_packet_read(&mut e.mem(), ACTIVE.get(), args.ecx, ret.eax);
+    packet_taken(e, args.ecx, ret.eax);
     ret
 }
 
-fn finish_packet_read(mem: &mut impl Mem, active_player: Option<u32>, queue: u32, packet: u32) {
+/// After `CDataFrameQueue_Front(queue)` returned `packet` on this thread.
+fn packet_taken(w: &mut impl Words, queue: u32, packet: u32) {
+    finish_packet_read(w, ACTIVE.get(), queue, packet);
+}
+
+fn finish_packet_read(w: &mut impl Words, active_player: Option<u32>, queue: u32, packet: u32) {
     if packet == 0
         && let Some(player) = active_player.filter(|p| p + PACKETS == queue)
     {
         // Front returns null only when the packet ring is closed and drained.
         // AudioRead checks this flag in both loops; the unread tail is already
         // zeroed by ffx-host. Leave it set until the next AudioInit.
-        mem.write(player + STOP, 1u32);
+        w.set_word(player + STOP, 1);
     }
 }
 
 fn shutdown(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    let player = args.ecx;
-    // Wake a read blocked in Front *before* acquiring the read lock. The
-    // original closes the queue again, then releases the decoder and ring.
-    let queue = Args {
-        ecx: player + PACKETS,
-        ..Args::default()
+    let close = |e: &mut Exec, queue: u32| {
+        let queue = Args {
+            ecx: queue,
+            ..Args::default()
+        };
+        let _ = e.call(QUEUE_CLOSE, Conv::Thiscall, &queue);
     };
-    let _ = e.call(QUEUE_CLOSE, Conv::Thiscall, &queue);
-    let _guard = PCM
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    e.mem().write(player + STOP, 1u32);
-    next.call(e, args)
+    teardown(e, args.ecx, close, |e| next.call(e, args))
+}
+
+/// Decoder teardown. Wake a read blocked in Front *before* acquiring the read
+/// lock (`close` the packet ring; the original closes it again), wait for that
+/// read to leave, stop later reads, then release the decoder and ring.
+fn teardown<W: Words, R>(
+    w: &mut W,
+    player: u32,
+    close: impl FnOnce(&mut W, u32),
+    original: impl FnOnce(&mut W) -> R,
+) -> R {
+    close(w, player + PACKETS);
+    let _guard = lock();
+    w.set_word(player + STOP, 1);
+    original(w)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ffx_bridge::VecMem;
-
-    #[test]
-    fn only_eof_in_the_active_pcm_read_stops_the_sample_loop() {
-        let player = 0x1000;
-        let mut mem = VecMem::new(player, 0x300);
-        mem.write(player + STOP, 0xcdcd_cdcdu32);
-        finish_packet_read(&mut mem, Some(player), player + PACKETS, 0x2000);
-        finish_packet_read(&mut mem, Some(player), player, 0);
-        finish_packet_read(&mut mem, None, player + PACKETS, 0);
-        assert_eq!(mem.read::<u32>(player + STOP), 0xcdcd_cdcd);
-        finish_packet_read(&mut mem, Some(player), player + PACKETS, 0);
-        assert_eq!(mem.read::<u32>(player + STOP), 1);
-    }
-}
+mod tests;

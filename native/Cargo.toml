@@ -14,6 +14,8 @@ ffx-battle = { path = "../upstream/ffx-rust/crates/ffx-battle", default-features
 ffx-kernel = { path = "../upstream/ffx-rust/crates/ffx-kernel", default-features = false }
 ffx-system = { path = "../upstream/ffx-rust/crates/ffx-system", default-features = false }
 ffx-script = { path = "../upstream/ffx-rust/crates/ffx-script", default-features = false }
+ffx-graphic = { path = "../upstream/ffx-rust/crates/ffx-graphic", default-features = false }
+ffx-pcui = { path = "../upstream/ffx-rust/crates/ffx-pcui", default-features = false }
 ffx-state = { path = "../upstream/ffx-rust/crates/ffx-state", default-features = false }
 ffx-text = { path = "../upstream/ffx-rust/crates/ffx-text", default-features = false }
 ffx-vbf = { path = "../upstream/ffx-rust/crates/ffx-vbf", default-features = false }

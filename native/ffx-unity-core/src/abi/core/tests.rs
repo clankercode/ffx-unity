@@ -370,14 +370,27 @@ fn headless_real_clock_and_besaid_devsave() {
         ffxu_scan_input(g, 0xc8, 1);
     }
     let mut steps = Vec::new();
+    // An update's draw owners are stored before its snapshot can be read: a
+    // frontend that reads snapshot U always finds owners(U) (asked the other
+    // way round here, so a boundary between the two reads cannot fail it).
+    let (mut checked, mut late) = (0u32, 0u32);
     wait_for(g, || {
         let mut held = Buf::default();
         if unsafe { crate::abi::fx_events(g, &mut held) } == 1 {
             steps.extend_from_slice(unsafe { slice::from_raw_parts(held.ptr, held.len as usize) });
         }
+        let shown = unsafe { ffxu_snapshot_update(g) };
+        let owned = crate::abi::fx_owned_update();
+        if shown > 0 && owned >= 0 {
+            checked += 1;
+            late += u32::from(owned < shown);
+        }
         steps.len() >= 2 * 48
     });
     unsafe { ffxu_scan_input(g, 0xc8, 0) };
+    eprintln!("owners before snapshots: {checked} reads, {late} with the snapshot ahead");
+    assert!(checked > 10, "{checked}");
+    assert_eq!(late, 0, "a snapshot was readable before its draw owners");
     let word = |i: usize| u32::from_le_bytes(steps[4 * i..4 * i + 4].try_into().unwrap());
     eprintln!(
         "footstep: slot {} id {:#x} sound kind {} id {:#x} ground {:#x} table {:#x} at {:?}",
@@ -592,6 +605,57 @@ fn headless_real_clock_and_besaid_devsave() {
         std::fs::read(anywhere.join("ffx_000")).unwrap(),
         anywhere_auto
     );
+    // Lane R1: a fiend killed in a battle gives a death event (FFXU_TEST_BATTLE=1:
+    // the fight takes about half a minute of taps on Enter).
+    if std::env::var_os("FFXU_TEST_BATTLE").is_some() {
+        assert_eq!(unsafe { ffxu_request_battle(g, 3, 0, 0) }, 1);
+        let mut death = Vec::new();
+        let (start, mut tap, mut taps) = (Instant::now(), Instant::now(), 0u32);
+        while death.is_empty() && start.elapsed() < Duration::from_secs(100) {
+            assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{}", text(g, ffxu_state));
+            if start.elapsed() > Duration::from_secs(6)
+                && tap.elapsed() > Duration::from_millis(550)
+            {
+                // the game's own boosters: F2 the power-up, F4 the auto-battle, once each;
+                // then Enter for whatever still waits
+                tap = Instant::now();
+                taps += 1;
+                let key = match taps {
+                    1 => 0x3c,
+                    2 => 0x3e,
+                    _ => 0x1c,
+                };
+                unsafe { ffxu_scan_input(g, key, 1) };
+                sleep(Duration::from_millis(100));
+                unsafe { ffxu_scan_input(g, key, 0) };
+            }
+            let mut held = Buf::default();
+            if unsafe { crate::abi::fx_events(g, &mut held) } == 1 {
+                let bytes = unsafe { slice::from_raw_parts(held.ptr, held.len as usize) };
+                for e in bytes.as_chunks::<48>().0 {
+                    if u32::from_le_bytes(e[..4].try_into().unwrap()) == 2 {
+                        death = e.to_vec();
+                    }
+                }
+            }
+            sleep(Duration::from_millis(15));
+        }
+        assert!(!death.is_empty(), "no death event: {}", text(g, ffxu_state));
+        let word = |i: usize| u32::from_le_bytes(death[4 * i..4 * i + 4].try_into().unwrap());
+        eprintln!(
+            "death: slot {} id {:#x} actor {:#x} kind {} effect {:#x} serial {} after {:.0?}",
+            word(2) as i32,
+            word(3),
+            word(4),
+            word(5),
+            word(6),
+            word(11),
+            start.elapsed()
+        );
+        assert!((0x14..=0x1b).contains(&word(4)) && (word(2) as i32) >= 0);
+        assert_eq!(word(6) & 0xff, word(4));
+        sleep(Duration::from_secs(4));
+    }
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, parked);
     let stopping = Instant::now();
