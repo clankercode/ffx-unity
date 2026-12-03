@@ -218,3 +218,27 @@ ffx-multiplayer's scene mirror is merged and reviewed (mod `main` at `0645df8`);
 
 A future FFXU client must at least ignore channel 7 cleanly. It could also drive its own scene actors from it, using
 the character models `StateView3D` already loads.
+
+## 2026-12-04: G5b "away takeover in battle" (designed, not implemented)
+
+ffx-multiplayer has designed G5b; it isn't merged yet. A battle player who goes away (for example a hidden browser
+tab, MemberLink state 3) no longer stalls the room: the host's timeout pick stands in for their turns. Every client
+agrees on the winner by relay order alone, so the relay doesn't change. The design is the `G5b` section and section
+3.1 of ffx-multiplayer's design doc (branch `away-takeover`, `84e82dc`).
+
+What a client needs:
+- **Capability:** set bit 0 of the presence Pose's optional byte 35 to advertise G5b.
+- **Activation:** bit 7 of the Start flags (byte 9) means "takeover on". The host sets it only when every
+  participant is capable.
+- **Marker:** a client that can go away sends battle kind 13 `{kind u8, battle_id u32, on u8}` to All when it goes
+  away and when it returns. It's counted and echoed.
+- **Authority** follows the marker at its ordered position, never MemberLink. A host fallback Cmd is valid only
+  while the holder's marker is on at that point, and the first valid Cmd per (battle, turn, actor) wins.
+- **Echo-only while away:** a holder with its marker on applies its own Cmds only on their echo, until the first
+  turn after its marker-off echo. A client that never goes away (a desktop client like FFXU) never pays the echo
+  latency.
+- **Overdrive:** an away holder's minigame gets the game's own no-input result, never a made-up value.
+
+A client that never sets the capability bit never gets takeover battles; nothing changes for it. FFXU, a desktop
+client, can leave the bit clear until a multiplayer lane exists. A later FFXU client that pauses on focus loss would
+send the marker.
