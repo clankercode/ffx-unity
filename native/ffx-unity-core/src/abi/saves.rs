@@ -10,6 +10,11 @@ use serde_json::json;
 use super::{with_game, write_error, write_text};
 use crate::game::Game;
 
+mod load;
+pub(crate) use load::register;
+
+static LOAD: Mutex<Option<Option<Result<String, String>>>> = Mutex::new(None);
+
 const SIZE: u32 = 0x6900;
 const MENU_ENABLED: u32 = 0x008b_e320;
 const FIELD_CONTROL: u32 = 0x0086_bae0;
@@ -184,6 +189,79 @@ pub unsafe extern "C" fn ffxu_take_save_pack(
             }
             *pending = Pack::Idle;
             1
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_save_book(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |_| i32::from(load::active())) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_load_pack(
+    g: *mut Game,
+    bytes: *const u8,
+    len: u32,
+    book: i32,
+) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            if len != SIZE || bytes.is_null() || !(0..=1).contains(&book) {
+                return i32::from(g.fail("Expected a PC save and a valid book."));
+            }
+            let mut state = LOAD
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.is_some() {
+                return i32::from(g.fail("A load is already pending."));
+            }
+            let elsewhere = book == 1;
+            let directory = match load::prepare_target(elsewhere) {
+                Ok(dir) => dir,
+                Err(e) => return i32::from(g.fail(&e)),
+            };
+            let bytes = std::slice::from_raw_parts(bytes, SIZE as usize).to_vec();
+            if !g.enqueue_boundary_job(move |exec| {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    load::load(exec, &bytes, elsewhere, directory)
+                }))
+                .unwrap_or_else(|_| Err("Save loading stopped unexpectedly.".into()));
+                *LOAD
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Some(result));
+                Ok("save load completed".into())
+            }) {
+                return 0;
+            }
+            *state = Some(None);
+            1
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_take_save_load(
+    g: *mut Game,
+    text: *mut c_char,
+    capacity: u32,
+) -> i32 {
+    unsafe {
+        with_game(g, |_| {
+            let mut state = LOAD
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(Some(result)) = &*state else {
+                return 0;
+            };
+            let message = result.as_ref().unwrap_or_else(|e| e);
+            if text.is_null() || capacity as usize <= message.len() {
+                return -2;
+            }
+            write_text(text, capacity, message);
+            let code = if result.is_ok() { 1 } else { -1 };
+            *state = None;
+            code
         })
     }
 }
