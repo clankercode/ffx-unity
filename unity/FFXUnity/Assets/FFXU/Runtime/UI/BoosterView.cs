@@ -10,17 +10,27 @@ namespace FFXU.Runtime.UI
         private readonly Label _badges, _tipText;
         private readonly List<string> _active = new();
         private int _key = -1;
+        private bool _hudOffset;
+        // Both panels use the 1280×720 reference units FpsHud uses; with the HUD showing they move down below it.
+        private const float BadgeTop = 22, TipTop = 105;
         internal BoosterView(VisualElement root)
         {
-            _badge = Ui.Panel(root, "booster-badges"); _badge.style.left = 30; _badge.style.top = 22;
+            _badge = Ui.Panel(root, "booster-badges"); _badge.style.left = 30; _badge.style.top = BadgeTop;
             _badges = Ui.Label(_badge, "ui-title");
-            _tip = Ui.Panel(root, "game-tip", 530); _tip.style.left = 30; _tip.style.top = 105;
+            _tip = Ui.Panel(root, "game-tip", 530); _tip.style.left = 30; _tip.style.top = TipTop;
             _tipText = Ui.Label(_tip);
             Ui.Show(_badge, false); Ui.Show(_tip, false);
         }
 
         internal void Render(Snapshot s, FlashScreens flash, double now)
         {
+            if (_hudOffset != FpsHud.IsShowing)
+            {
+                _hudOffset = FpsHud.IsShowing;
+                float badgeTop = _hudOffset ? FpsHud.BottomRef + 6 : BadgeTop;
+                _badge.style.top = badgeTop;
+                _tip.style.top = TipTop + (badgeTop - BadgeTop);
+            }
             var b = s.Boosters;
             int key = b.SpeedLevel | b.Encounters << 8 | (b.AutoBattle ? 1 << 16 : 0) | (b.Powerup ? 1 << 17 : 0);
             if (key != _key)

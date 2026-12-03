@@ -8,13 +8,16 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-ffx-battle.workspace = true
 ffx-bridge.workspace = true
 ffx-host.workspace = true
 ffx-state.workspace = true
+ffx-battle.workspace = true
+ffx-kernel.workspace = true
+ffx-system.workspace = true
 ffx-text.workspace = true
 ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true
+flate2 = "1"
 
 [build-dependencies]
 cc = "1"

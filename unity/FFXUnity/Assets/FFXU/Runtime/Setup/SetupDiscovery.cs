@@ -63,10 +63,27 @@ namespace FFXU.Runtime.Setup
             }
         }
 
+        /// <summary>
+        /// A run no person is driving: a self-test (including --selftest-firstrun), a benchmark or shot run, or a
+        /// batch-mode player. Such runs read only the Steam root and save folder they are given.
+        /// </summary>
+        public static bool AutomatedRun(IReadOnlyList<string> args)
+        {
+            for (int i = 1; i < args.Count; i++)
+            {
+                if (args[i].Equals("-batchmode", StringComparison.OrdinalIgnoreCase)) return true;
+                foreach (var flag in Boot.SelfEndingFlags)
+                    if (args[i].StartsWith(flag, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
         internal static IEnumerable<string> SteamRoots()
         {
             var single = Environment.GetEnvironmentVariable("FFXU_STEAM_ROOT");
             if (!string.IsNullOrWhiteSpace(single)) { yield return single; yield break; }
+            // Automated runs get a fake root (FFXU_STEAM_ROOT) or none: never the machine's own Steam.
+            if (AutomatedRun(Environment.GetCommandLineArgs())) yield break;
             if (Windows)
             {
                 var user = RegistryPath(unchecked((int)0x80000001), @"Software\Valve\Steam", "SteamPath");

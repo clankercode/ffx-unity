@@ -27,7 +27,7 @@ namespace FFXU.Runtime.UI
             get
             {
                 if (_settings != null) return _settings;
-                _settings = new Settings { SkipIntro = Debug.isDebugBuild };
+                _settings = new Settings { SkipIntro = BuildFlavor.IsDev };
                 try { if (File.Exists(SettingsFile)) JsonUtility.FromJsonOverwrite(File.ReadAllText(SettingsFile), _settings); }
                 catch (Exception e) { Debug.LogWarning($"ffx: could not read UI settings ({e.GetType().Name})"); }
                 _settings.Cap = Mathf.Clamp(_settings.Cap, 0, Caps.Length - 1);
