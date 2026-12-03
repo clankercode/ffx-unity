@@ -104,7 +104,14 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     results come back to `.scratch/sweep/`.
   - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
     `.scratch/xleft/`, and `tools/xleft.sh fetch STAMP/...` brings back what it wrote.
-  - Never copy the game to the box yourself, and never run anything there outside the script.
+  - **x-alpha** (48 cores, no GPU or desktop, shared with other projects) takes headless runs and sweeps too, four
+    at once, each waiting until the box has 10 GB of memory free:
+    `tools/xleft.sh --host x-alpha sync`, then `tools/xleft.sh --host x-alpha run --headless ...` or `... sweep`.
+    Prefer it for long headless work (the full sweep, repeated runs) so x-left stays free for GPU runs. Sync your
+    player to each box you use.
+  - **Hidden runs** use a private Xvfb on the box for now (the owner agreed, 2026-12-04); they move to `tmc` once
+    its native runner is merged, so the owner can watch them.
+  - Never copy the game to a box yourself, and never run anything there outside the script.
 - **Players always run under a timeout** (`tools/xleft.sh run --timeout S`). `-quit` is an editor flag: a player
   ignores it and runs until killed.
 - **Editor runs.** `unity run <project> -- <editor arguments>` starts the editor in batch mode
