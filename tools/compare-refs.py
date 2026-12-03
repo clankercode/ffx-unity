@@ -20,12 +20,15 @@ def main():
     output = args.diff or args.actual.with_suffix(".diff.png")
     if output.resolve() in (args.actual.resolve(), args.reference.resolve()):
         parser.error("diff may not overwrite either input")
-    with Image.open(args.actual) as src, Image.open(args.reference) as ref:
-        actual = src.convert("RGB")
-        if actual.size != ref.size:
-            print(f"resizing actual from {actual.width}x{actual.height} to {ref.width}x{ref.height}")
-            actual = actual.resize(ref.size, Image.Resampling.LANCZOS)
-        diff = ImageChops.difference(actual, ref.convert("RGB"))
+    try:
+        with Image.open(args.actual) as src, Image.open(args.reference) as ref:
+            actual = src.convert("RGB")
+            if actual.size != ref.size:
+                print(f"resizing actual from {actual.width}x{actual.height} to {ref.width}x{ref.height}")
+                actual = actual.resize(ref.size, Image.Resampling.LANCZOS)
+            diff = ImageChops.difference(actual, ref.convert("RGB"))
+    except FileNotFoundError as error:
+        parser.error(f"image not found: {error.filename}")
     r, g, b = ImageStat.Stat(diff).mean
     mean = (r + g + b) / 3
     diff.save(output)
