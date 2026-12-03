@@ -7,7 +7,6 @@ use serde_json::json;
 use std::ffi::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
-use std::slice;
 
 #[repr(C)]
 pub struct Vec2i {
@@ -203,13 +202,7 @@ pub unsafe extern "C" fn ffxu_set_battle_party(g: *mut Game, party: *const u8, l
             if len != 8 || party.is_null() {
                 return i32::from(g.fail("expected eight battle party slots"));
             }
-            let Some(shared) = g.shared().filter(|_| g.running()) else {
-                return i32::from(g.fail("game is not running or has not booted"));
-            };
-            shared
-                .arena()
-                .write_bytes(0x0113_07e8, slice::from_raw_parts(party, 8));
-            1
+            i32::from(g.set_battle_party(party.cast::<[u8; 8]>().read()))
         })
     }
 }

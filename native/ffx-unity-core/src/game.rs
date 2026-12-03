@@ -16,6 +16,13 @@ use crate::snapshots::Encoded;
 
 pub(crate) static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
 
+enum Job {
+    Party([u8; 8]),
+    Request(Request),
+}
+
+type Inbox = Arc<Mutex<Vec<Job>>>;
+
 pub(crate) struct Game {
     pub(crate) bridge: Arc<Bridge>,
     pub(crate) error: String,
@@ -25,6 +32,7 @@ pub(crate) struct Game {
     pub(crate) snapshots: Option<Encoded>,
     pub(crate) results: Arc<Mutex<Vec<String>>>,
     shared: Arc<Mutex<Option<Arc<Shared>>>>,
+    inbox: Inbox,
     boot_speed: Arc<Mutex<f64>>,
     outcome: Arc<Mutex<Option<String>>>,
     thread: Option<JoinHandle<()>>,
@@ -123,13 +131,23 @@ impl Game {
         );
         let boot_speed = Arc::new(Mutex::new(1.0));
         let speed_thread = Arc::clone(&boot_speed);
+        let inbox: Inbox = Arc::default();
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let dispatcher = (Arc::clone(&inbox), Arc::clone(&results));
         let native_opening = crate::abi::native_opening();
         let thread = thread::Builder::new()
             .name("ffx-game".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_game(exe, resolved, native_opening, &shared_thread, &speed_thread)
+                    run_game(
+                        exe,
+                        resolved,
+                        native_opening,
+                        &shared_thread,
+                        &speed_thread,
+                        dispatcher,
+                    )
                 }))
                 .unwrap_or_else(|_| "error: the game thread panicked".into());
                 if let Some(s) = shared_thread.lock().ok().and_then(|s| s.clone()) {
@@ -156,7 +174,8 @@ impl Game {
             fx: Vec::new(),
             cloth: Vec::new(),
             snapshots: None,
-            results: Arc::default(),
+            inbox,
+            results,
         })
     }
 
@@ -299,21 +318,60 @@ impl Game {
         }
     }
 
-    pub(crate) fn request(&mut self, request: Request) -> bool {
-        let Some(s) = self.shared().filter(|_| self.running()) else {
+    fn enqueue(&mut self, job: Job) -> bool {
+        if self.shared().is_none() || !self.running() {
             return self.fail("game is not running or has not booted");
-        };
-        let results = Arc::clone(&self.results);
-        s.requests.push(
-            request,
-            Box::new(move |r| {
-                if let Ok(mut v) = results.lock() {
-                    v.push(r.unwrap_or_else(|e| format!("err {e}")));
-                }
-            }),
-        );
+        }
+        self.inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(job);
         true
     }
+
+    pub(crate) fn request(&mut self, request: Request) -> bool {
+        self.enqueue(Job::Request(request))
+    }
+
+    pub(crate) fn set_battle_party(&mut self, party: [u8; 8]) -> bool {
+        self.enqueue(Job::Party(party))
+    }
+}
+
+// The host invokes observers on the game main thread immediately before its
+// request queue. Dispatch both party and battle here so a request cannot slip
+// past its preceding party update between the observer and request processing.
+fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Arc<Mutex<Vec<String>>>) {
+    let weak = Arc::downgrade(shared);
+    shared.observers.add(Arc::new(move |_| {
+        let jobs = std::mem::take(
+            &mut *inbox
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let Some(shared) = weak.upgrade() else { return };
+        for job in jobs {
+            match job {
+                Job::Party(party) => {
+                    shared.arena().write_bytes(0x0113_07e8, &party);
+                    if let Ok(mut v) = results.lock() {
+                        v.push("battle party updated".into());
+                    }
+                }
+                Job::Request(request) => {
+                    let results = Arc::clone(&results);
+                    shared.requests.push(
+                        request,
+                        Box::new(move |r| {
+                            if let Ok(mut v) = results.lock() {
+                                v.push(r.unwrap_or_else(|e| format!("err {e}")));
+                            }
+                        }),
+                    );
+                }
+            }
+        }
+    }));
 }
 
 fn run_game(
@@ -322,6 +380,7 @@ fn run_game(
     native_opening: bool,
     shared: &Mutex<Option<Arc<Shared>>>,
     boot_speed: &Mutex<f64>,
+    dispatcher: (Inbox, Arc<Mutex<Vec<String>>>),
 ) -> String {
     let opts = ffx_host::Options {
         documents: Some(documents),
@@ -342,6 +401,7 @@ fn run_game(
         Err(e) => return format!("boot: {e}"),
     };
     let s = exec.shared();
+    install_dispatcher(s, dispatcher.0, dispatcher.1);
     crate::snapshots::observe(s);
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);

@@ -42,9 +42,10 @@ headers are the reference for each function and its JSON fields.
   when a playable scene is ready. Poll `ffxu_state` for `booted` and `outcome`;
   `ffxu_last_error` reports startup or rejected-request details. The upstream
   platform and other state are process-lifetime: restart the process to start
-  another game (including a second Editor Play session). Arrange for the Unity
-  owner to stop before a managed domain reload; losing the only handle leaves
-  restarting the process as the way to recover. Call `ffxu_set_native_opening(NULL, 1)` before boot to opt into
+  another game after stopping. Before a managed domain reload, the Unity
+  editor owner must either retain the handle and quiesce Unity audio and
+  input callbacks, or stop the game and restart the process before playing
+  again. Call `ffxu_set_native_opening(NULL, 1)` before boot to opt into
   native opening instead of skipping it.
 - `ffxu_stop` requests shutdown. A timeout returns 0 without destroying the
   handle, so the caller may retry. Returning 1 consumes the handle. Do not
@@ -70,7 +71,8 @@ headers are the reference for each function and its JSON fields.
   is not measured by the native state.
 - `ffxu_request_battle` and `ffxu_request_devsave` queue a game-thread request;
   `ffxu_request_results` drains completion strings. `ffxu_set_battle_party`
-  writes eight party slots before a debug battle; an empty slot is `0xff`.
+  queues eight party slots to update at the game-thread frame boundary
+  before a subsequent battle request. An empty slot is `0xff`.
   `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×.
 - `ffxu_request_map_jump` returns an error. The pinned host has no map-jump
   request at the main-thread frame boundary. Its script-native transition
