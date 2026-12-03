@@ -1,0 +1,128 @@
+// Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/ClassicMaterials.cs.
+// Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: HLSL with shared URP material buffer.
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+TEXTURE2D(_Tex); SAMPLER(sampler_Tex);
+TEXTURE2D(_Tex1); SAMPLER(sampler_Tex1);
+TEXTURE2D(_Normal1); SAMPLER(sampler_Normal1);
+TEXTURE2D(_Normal2); SAMPLER(sampler_Normal2);
+TEXTURECUBE(_Cube); SAMPLER(sampler_Cube);
+CBUFFER_START(UnityPerMaterial)
+float4 _MaterialColour, _VertexColour, _Emissiveness, _Scroll, _UvOffset;
+float4 _UVSets, _ScrollTex0, _ScrollTex1, _ScrollN1, _ScrollN2, _SpecularColour;
+float4 _SceneTan, _LayerRect, _LayerUV;
+float4x4 _SceneView;
+float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
+CBUFFER_END
+float3 _ffx_colour_scale, _ffx_fog_colour, _ffx_ambient;
+float4 _ffx_fog, _ffx_light_dirs[3], _ffx_light_colours[3], _ffx_layer_window;
+float _ffx_time, _ffx_linear_out, _ffx_layer_far;
+struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR; };
+struct Varyings { float4 clip:SV_POSITION; float4 uv:TEXCOORD0; float3 world:TEXCOORD1; float3 normal:TEXCOORD2; float3 tangent:TEXCOORD3; float4 colour:COLOR; };
+float3 Curve(float3 x) { return min(x,.4)*2.1 + clamp(x,.4,.58)*1.08 - .47; }
+float3 OutputColour(float3 c) { return _ffx_linear_out < .5 ? c : SRGBToLinear(saturate(c)); }
+float3 Fog(float3 c, float depth) {
+    float t = saturate((depth-_ffx_fog.x)/max(_ffx_fog.y-_ffx_fog.x,.01));
+    return lerp(c, _ffx_fog_colour, min(pow(t,max(_ffx_fog.z,.001)),_ffx_fog.w)*_FogEffect);
+}
+float2 Scroll(float2 v) { return frac(v * _ffx_time); }
+Varyings Vert(Attributes i) {
+    Varyings o;
+    o.world=TransformObjectToWorld(i.p); o.clip=TransformWorldToHClip(o.world);
+    o.normal=TransformObjectToWorldNormal(i.n); o.tangent=TransformObjectToWorldDir(i.tangent.xyz);
+    o.uv=float4(i.uv,i.uv1); o.colour=i.colour;
+#if FFX_LAYER
+    float x=(-i.p.x-256)/256+_ffx_layer_window.z;
+    float y=(-(i.p.y-224)/224+_ffx_layer_window.w)*_ffx_layer_window.y+_ffx_layer_window.x;
+    float4 d=mul(UNITY_MATRIX_P,float4(0,0,-min(10*i.p.z,_ffx_layer_far),1));
+    o.clip=float4(x*sign(UNITY_MATRIX_P[0][0]),y*sign(UNITY_MATRIX_P[1][1]),d.z/d.w,1);
+#endif
+#if FFX_UV1
+    o.uv.xy=i.uv1;
+#endif
+#if FFX_UV_MORPH
+    o.uv.xy=lerp(o.uv.xy, lerp(i.uv,i.uv1,_UvMorphSet),_Morph);
+#endif
+#if FFX_COLOUR_MORPH
+    o.colour=lerp(o.colour,float4(i.colourRG,i.colourBA),_Morph);
+#endif
+#if FFX_UV_SCROLL
+    o.uv.xy+=_UvOffset.xy;
+#endif
+    return o;
+}
+float4 Frag(Varyings i):SV_Target {
+    float depth=-TransformWorldToView(i.world).z;
+    float2 uv=i.uv.xy;
+#if FFX_UV_ANIM
+    uv+=Scroll(_Scroll.xy);
+#endif
+#if FFX_PROJECTEDLAYER
+    float3 v=mul(_SceneView,float4(i.world,1)).xyz;
+    clip(-v.z-.001);
+    float2 ndc=v.xy/(-v.z*_SceneTan.xy); ndc.y-=_MapPanY;
+    float2 px=float2(256+256*ndc.x,224-224*ndc.y);
+    float2 t=(px-_LayerRect.xy)/max(_LayerRect.zw-_LayerRect.xy,.001);
+    clip(min(t,1-t)); uv=lerp(_LayerUV.xy,_LayerUV.zw,t);
+#endif
+    float4 c=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
+#if FFX_ALPHA_TEST || FFX_CHARACTER
+    clip(c.a-_AlphaThreshold);
+#endif
+#if FFX_CHARACTER
+    float3 n=normalize(i.normal), light=_ffx_ambient;
+    for(int k=0;k<3;k++) {float h=dot(_ffx_light_dirs[k].xyz,n)*.5+.5; light+=_ffx_light_colours[k].xyz*h*h;}
+    return float4(OutputColour(Fog(min((c*_VertexColour*_MaterialColour).rgb*light,1),depth)),1);
+#elif FFX_LAYER || FFX_PROJECTEDLAYER
+    c*=_MaterialColour;
+    #if FFX_LAYER
+    c*=i.colour;
+    #else
+    c*=_VertexColour;
+    #endif
+    clip(c.a-_AlphaThreshold); return float4(OutputColour(c.rgb),c.a);
+#elif FFX_WATER
+    float3 n=normalize(i.normal), v=normalize(i.world-GetCameraPositionWS());
+    float4 reflectN=float4(.56,.70,.80,1), reflectV=reflectN;
+    if (_HasCube>.5) {
+        float3 a=SAMPLE_TEXTURE2D(_Normal1,sampler_Normal1,lerp(i.uv.xy,i.uv.zw,_UVSets.z)+Scroll(_ScrollN1.xy)).rgb;
+        float3 b=SAMPLE_TEXTURE2D(_Normal2,sampler_Normal2,lerp(i.uv.xy,i.uv.zw,_UVSets.w)+Scroll(_ScrollN2.xy)).rgb;
+        float3 t=dot(i.tangent,i.tangent)<1e-6 ? float3(-1,0,0):normalize(i.tangent);
+        float3 nt=normalize(a+b-1); n=normalize(nt.x*t-nt.y*cross(t,n)+nt.z*n);
+        reflectN=SAMPLE_TEXTURECUBE(_Cube,sampler_Cube,n);
+        reflectV=SAMPLE_TEXTURECUBE(_Cube,sampler_Cube,reflect(v,n));
+    }
+    float4 baseColour=float4(0,0,0,1);
+    #if FFX_TEXTURE
+    baseColour+=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,lerp(i.uv.xy,i.uv.zw,_UVSets.x)+Scroll(_ScrollTex0.xy));
+    baseColour+=SAMPLE_TEXTURE2D(_Tex1,sampler_Tex1,lerp(i.uv.xy,i.uv.zw,_UVSets.y)+Scroll(_ScrollTex1.xy));
+    #endif
+    c=(baseColour*_MultiTexBlend*_MaterialColour*reflectN+reflectV*_Shininess*float4(_SpecularColour.rgb,1))*i.colour;
+    #if FFX_FOG
+    c.rgb=Fog(c.rgb,depth);
+    #endif
+    c=saturate(c*float4(_ffx_colour_scale,1)); c.rgb=OutputColour(Curve(c.rgb));
+    #if FFX_REFRACTION
+    float2 screen=GetNormalizedScreenSpaceUV(i.clip);
+    float2 nv=mul((float3x3)UNITY_MATRIX_V,normalize(n*float3(8,1,8))).xy;
+    float2 offset=clamp(float2(-.0125*nv.x,.00625*dot(n,v)*nv.y)/max(depth,10),-.05,.05);
+    c.rgb=c.a*c.rgb+(1-c.a)*(SampleSceneColor(screen+offset)-SampleSceneColor(screen));
+    #endif
+    return c;
+#else
+    c*=i.colour*_MaterialColour;
+    c.rgb*=1+_Emissiveness.rgb;
+    #if FFX_FOG
+    c.rgb=Fog(c.rgb,depth);
+    #endif
+    c.rgb=Curve(c.rgb*_ffx_colour_scale);
+    #if FFX_PREMUL
+    if (_ffx_linear_out>.5) {float a=max(c.a,1e-4); c.rgb=OutputColour(c.rgb/a)*a;}
+    #else
+    c.rgb=OutputColour(c.rgb);
+    #endif
+    return saturate(c);
+#endif
+}

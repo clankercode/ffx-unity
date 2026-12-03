@@ -49,6 +49,33 @@ All output goes to `.scratch/refs/gd-ffx/`, ignored by git. Keep both the images
 3. Use gd-ffx's `tools/compare/regress.py` (Python with Pillow) on equally sized PNGs. It reports mean absolute RGB error on a 0–255 scale, the share of pixels off by more than 24, and the worst spatial cell, and writes a local diff PNG. Review the diff for cropping, camera, alpha and geometry errors; a low global mean can hide a small broken region.
 4. Begin at 0.5/255 mean error for repeatability of gd-ffx map-only shots. Re-capture three times at the same update, then use `max(0.5, 1.5 × observed_noise + 0.3)` per save as a starting tolerance, not a requirement for Unity's different renderer. A noisy room (e.g. save 22's harbor camera or save 61's mist) may need a matched camera frame or region comparison instead. Establish separate tolerances on reviewed Unity captures rather than weakening the whole suite.
 
+### Unity classic checkpoint
+
+Build the Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`),
+export `FFX_GAME_DIR` with `tools/find-game.sh`, and use a private display and
+runtime directory. Keep the cache, saves, logs and pictures under `.scratch/`.
+For save 7, run the following from the repository root (use the held update
+from the local manifest):
+
+```sh
+mkdir -p .scratch/b2/data/documents
+export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
+update=$(python3 -I -c 'import json; print(json.load(open(".scratch/refs/gd-ffx/manifest.json"))["images"]["classic/devsave-7-map.png"]["held_update"])')
+FFX_NO_STEAM=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a timeout 180 tools/capped.sh nice -n 10 \
+  .build/player/linux64/FFXUnity.x86_64 -force-glcore -screen-width 1280 -screen-height 720 \
+  -screen-fullscreen 0 --devsave=7 --shot=.scratch/b2/devsave-7-map.png \
+  --hold-shot --hold-update="$update" --hide-actors --data-dir="$PWD/.scratch/b2/data" \
+  --documents="$PWD/.scratch/b2/data/documents" -logFile "$PWD/.scratch/b2/shot.log"
+tools/compare-refs.py .scratch/b2/devsave-7-map.png .scratch/refs/gd-ffx/classic/devsave-7-map.png
+```
+
+For the runtime structural check, replace the shot/hold/hide options with
+`--selftest-besaid`. The classic path blends gamma values in an 8-bit UNorm
+URP RenderGraph target; the glow and decode run before the final presentation.
+The projected-layer shader is available for Phase C rebuilt content. The live
+2D layer path uses the game's screen quad/depth projection. The snapshot has
+no near plane field: the near plane is 0.5, matching gd-ffx.
+
 ## Local evidence
 
 The runs retain full output in the local log directories. The first classic save 7 smoke captured both PNGs, each 1280×720: “hold: held at update 502” and “PASS (field /map/bsil/bsil00/ (map 46): 12 models (390 bones), 73 objects (0 without a mesh)”. The Dummy driver pumped at 48 kHz; the log reported 113 ms (113 ms mean queue + 0 ms device) and GNU time reported 1,920,516 KiB peak RSS. These audio figures do not measure speaker/device latency. Peak RSS is GNU time's maximum for a timed command, not combined memory for the slice.
