@@ -70,3 +70,30 @@ The test launches a time-limited headless core with Steam disabled and a new
 state, asks the core's own packer and writer to produce a save, then reads only
 that new file. No Steam account, user save or Steam prefix is accessed by the
 save test. Sandboxes under `.scratch/` can be removed after testing.
+
+## Next: C1 — shadow harness
+
+1. **Pair the inputs.** Start ffx-rust as the sole authority with Steam disabled
+   and a fresh `.scratch/` Documents folder. Run the same archive, language,
+   developer save or new-game seed, and recorded inputs in both paths. Capture
+   input and request order by core update number. Compare against the current
+   snapshot from `ffxu_snapshots_held` at the end of that same update, before
+   rendering or interpolation. Use lockstep for verification; report missing
+   samples separately rather than comparing different updates.
+2. **Start where C0 has an independent answer.** On a save load, compare the
+   C# decode with the native load input before transitions mutate it: destination
+   map and entrance, scenario, gil and party where the reference exposes them.
+   When a field, encounter or battle loads, use the native snapshot or a
+   boundary probe to identify the resource and compare the selected records:
+   script worker/entry and initial offsets, encounter group/formation and
+   monster IDs, and message table/index/flags in the selected language. Only
+   compare values that have a native counterpart at that phase; record gaps in
+   the reference API explicitly. C0 does not predict per-update script or battle
+   state. Compare those fields only as later C# subsystems begin computing them.
+3. **Make mismatches replayable.** Keep a report per developer save and input
+   replay, with counts of comparisons, missing samples and unsupported fields.
+   For the first mismatch per field, record the replay/seed, update, checkpoint,
+   resource key, field path and both values. Compare IDs, flags and serialized
+   values exactly; define any clock normalization or numeric tolerance per
+   field. Keep detailed traces local in `.scratch/`. Shadow mismatches fail
+   verification runs but never alter native gameplay.
