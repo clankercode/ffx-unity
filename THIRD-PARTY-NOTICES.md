@@ -24,6 +24,10 @@ Apache-2.0. Runtime glTF loading uses [Unity glTFast](https://docs.unity3d.com/P
 Dynamic glTF extras use [Json.NET](https://www.newtonsoft.com/json) (MIT),
 from Unity’s `com.unity.nuget.newtonsoft-json` package.
 
+The developer state overlay, benchmark and scripted save/load checks follow
+gd-ffx's `DebugView.cs`, `BenchTest.cs`, `SaveTest.cs` and `LoadTest.cs` at
+`dc64581`, under MIT OR Apache-2.0.
+
 Neither the original game nor its assets are distributed with this project.
 
 ## Standalone C# readers

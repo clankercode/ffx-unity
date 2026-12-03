@@ -42,7 +42,7 @@ for scene; do
         "--bench=$scene" "--bench-json=$json" -logFile "$log")
     # Start the scope outside the sandbox: systemd-run requires the real user bus.
     if tools/capped.sh nice -n 10 "$FFXU_GUI_ISOLATION/scripts/isolated-run" --wayland --size 1920x1080x24 --timeout 120 \
-        --env "FFX_GAME_DIR=$FFX_GAME_DIR" --env FFX_NO_STEAM=1 -- "${args[@]}" >"$out/$scene.isolated.log" 2>&1 && print_row "$json"; then
+        --env "FFX_GAME_DIR=$FFX_GAME_DIR" --env FFX_NO_STEAM=1 -- "${args[@]}" -force-wayland >"$out/$scene.isolated.log" 2>&1 && print_row "$json"; then
         continue
     fi
     printf '%s: private run failed or did not reach the GPU; see %s\n' "$scene" "$out/$scene.isolated.log" >&2
