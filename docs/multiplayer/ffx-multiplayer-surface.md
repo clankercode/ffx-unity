@@ -249,7 +249,8 @@ send the marker.
 - **Vectors** (ready 2026-12-04): `g5b-vectors.json` in ff33's multiplayer test project, branch `away-takeover` at
   `89d1b11`. It holds all 24 relay orders, both marker-off races, and the packed marker and Cmd payloads. G5b is a
   dormant foundation there: the capability bit and the Start activation stay off until the native hold and release
-  and the no-input Overdrive result are proven.
+  and the no-input Overdrive result are proven. ffx-wasm's browser replays them (test-only, all passing); they are the
+  shared conformance set for any client that implements G5b.
 
 ## 2026-12-04: minimap blips and MapMark (designed, implementation starting)
 
