@@ -13,7 +13,7 @@ namespace FFXU.Runtime.Saves
         private readonly SaveLibrary _library;
         private readonly byte[] _text = new byte[2048];
         private byte[]? _packed;
-        private byte[]? _thumbnail;
+        private Task<byte[]?>? _thumbnail;
         private Task<SaveEntry>? _write;
         private Task<byte[]>? _read;
         private bool _loading, _classic, _numbered;
@@ -29,17 +29,18 @@ namespace FFXU.Runtime.Saves
         internal Task Delete(SaveEntry entry) => Task.Run(() => _library.Delete(entry));
         internal Task Keep(SaveEntry entry) => Task.Run(() => _library.Keep(entry, entry.Label));
 
-        internal void SaveNumbered(FfxGame game, SaveEntry? overwrite, byte[]? thumbnail = null)
+        internal void SaveNumbered(FfxGame game, SaveEntry? overwrite, Task<byte[]?>? thumbnail = null)
         {
             if (Busy) return;
-            Save(game, thumbnail);
+            bool classic = !game.AnywhereActive;
+            Save(game, classic ? null : thumbnail);
             if (_packed == null) return;
             _numbered = true;
-            _classic = !game.AnywhereActive;
+            _classic = classic;
             _overwrite = overwrite;
         }
 
-        internal void Save(FfxGame game, byte[]? thumbnail)
+        internal void Save(FfxGame game, Task<byte[]?>? thumbnail)
         {
             if (Busy) return;
             if (!game.RequestSavePack()) { Notice?.Invoke(game.LastError); return; }
@@ -71,10 +72,13 @@ namespace FFXU.Runtime.Saves
                     if (code == 1)
                     {
                         _numberedWrite = numbered;
-                        _write = Task.Run(() =>
+                        _write = Task.Run(async () =>
                         {
-                            if (!numbered) return _library.Save(packed, metadata, thumbnail, "Quick save", false);
-                            _library.WriteNumbered(classic, overwrite, packed, metadata, thumbnail);
+                            // Disk work never depends indefinitely on a GPU callback.
+                            byte[]? png = thumbnail != null && await Task.WhenAny(thumbnail, Task.Delay(2000)) == thumbnail
+                                ? await thumbnail : null;
+                            if (!numbered) return _library.Save(packed, metadata, png, "Quick save", false);
+                            _library.WriteNumbered(classic, overwrite, packed, metadata, png);
                             return overwrite ?? new SaveEntry();
                         });
                     }
