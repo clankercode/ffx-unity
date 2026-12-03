@@ -94,6 +94,19 @@ namespace FFXU.Runtime.UI
             _confirmation.style.display = DisplayStyle.None;
             // The owner consumes Back independently of UI Toolkit focus.
             RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation());
+            // Moves come from Navigate (the game's controls, read by the owner), so UI Toolkit's own arrow and stick
+            // navigation must not move the list a second step. Tab still moves between the buttons.
+            RegisterCallback<NavigationMoveEvent>(e =>
+            {
+                if (e.direction is NavigationMoveEvent.Direction.Up or NavigationMoveEvent.Direction.Down
+                    or NavigationMoveEvent.Direction.Left or NavigationMoveEvent.Direction.Right)
+                    e.StopPropagation();
+            }, TrickleDown.TrickleDown);
+            _list.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode is KeyCode.UpArrow or KeyCode.DownArrow or KeyCode.LeftArrow or KeyCode.RightArrow)
+                    e.StopPropagation();
+            }, TrickleDown.TrickleDown);
             style.display = DisplayStyle.None;
         }
 
@@ -421,6 +434,31 @@ namespace FFXU.Runtime.UI
             _externalBusy = busy;
             if (status != null) _status.text = status;
             UpdateActions();
+        }
+
+        /// <summary>The game's controls on this screen (the owner, 2026-12-04: "I would like to be able to press 'c'
+        /// (confirm)"): Up and Down move through the saves, Left and Right switch the book (loading only), Confirm
+        /// chooses (the highlighted save, or "New save"), and a confirmation takes Left/Right to pick Cancel or the
+        /// action. Back stays with the caller. Called once a frame by the screen's owner with that frame's presses.</summary>
+        internal void Navigate(bool up, bool down, bool left, bool right, bool confirm)
+        {
+            if (!_active || _externalBusy || _busy) return;
+            if (Confirming)
+            {
+                if (left) _cancel.Focus();
+                else if (right) _accept.Focus();
+                else if (confirm) Submit();
+                return;
+            }
+            int count = _list.itemsSource?.Count ?? 0;
+            if ((up || down) && count > 0)
+            {
+                int index = _list.selectedIndex < 0 ? 0 : Math.Clamp(_list.selectedIndex + (down ? 1 : -1), 0, count - 1);
+                if (index != _list.selectedIndex) { _list.selectedIndex = index; _list.ScrollToItem(index); }
+                _list.Focus();
+            }
+            else if ((left || right) && !_saving && _book != left) SwitchBook(left ? false : true);
+            else if (confirm && _list.selectedIndex >= 0) Submit();
         }
 
         internal void GoBack()

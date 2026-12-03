@@ -500,6 +500,12 @@ namespace FFXU.Runtime.Saves
             catch (FileNotFoundException) { return false; }
         }
 
+        /// <summary>The book's autosave file (<c>ffx_000</c>), or null when the book's folder doesn't exist yet.</summary>
+        public string? AutosavePath(bool classic)
+        {
+            lock (_gate) return StockDirectory(classic) is { } directory ? SlotPath(directory, 0) : null;
+        }
+
         public SaveEntry CopyAutosave(bool classic)
         {
             lock (_gate)

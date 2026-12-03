@@ -25,6 +25,14 @@ namespace FFXU.Runtime
         private string _page = "Actors", _section = "World", _response = "";
         private bool _compact, _full, _held, _request, _automation;
         private double _next, _requestDeadline;
+        private int _saveNoticeSeq;
+        /// <summary>The Snapshot page's text is bounded (the owner, 2026-12-04: Snapshot › Actors took about a second a
+        /// frame, every bone's 16 floats on their own line for every actor). Lists show <see cref="ListPreview"/> records
+        /// unless one is picked by index; numeric arrays print on one line; the whole page stops at <see cref="MaxLines"/>.</summary>
+        private const int MaxLines = 400, ListPreview = 3, MaxNumbers = 16;
+        private int _lines, _pick = -1;
+        private string _shown = "";
+        private IntegerField? _pickField;
 
         private void Awake() => _automation = GameSettings.Arg("bench") != null || GameSettings.Arg("shot") != null;
 
@@ -56,6 +64,11 @@ namespace FFXU.Runtime
                 }
             }
             if (!_compact && !_full) return;
+            if (_full && UI.Ui.Instance is { } ui && ui.SaveNoticeSeq != _saveNoticeSeq)
+            {
+                _saveNoticeSeq = ui.SaveNoticeSeq;
+                SetStatus(ui.SaveNotice);
+            }
             if (host.View.Current is not { } s) { _summary!.text = "Waiting for game state"; return; }
             var w = s.World;
             _summary!.text = $"Map {w.Map}  {w.Level}\nEntrance {w.Entrance}   ·   Story {w.Story}   ·   Update {s.Update}\n"
@@ -71,9 +84,25 @@ namespace FFXU.Runtime
                                      (GameStateView.Drawn(a) ? "" : "  [not drawn]"));
                 }
             else if (_page == "Snapshot")
-                Dump(typeof(Api.Snapshot).GetField(_section)?.GetValue(s), 0);
-            _body!.text = _text.ToString();
+            {
+                _lines = 0;
+                Dump(typeof(Api.Snapshot).GetField(_section)?.GetValue(s), 0, _pick);
+                if (_lines >= MaxLines) _text.AppendLine($"… cut at {MaxLines} lines: pick one record by its index above.");
+            }
+            // Text layout is the expensive part: only hand the label a page that changed.
+            string page = _text.ToString();
+            if (page != _shown) _body!.text = _shown = page;
         }
+
+        /// <summary>For the self-check: the full panel on the Snapshot page at <paramref name="section"/>.</summary>
+        internal void ShowSnapshot(string section)
+        {
+            if (GameHost.Instance is not { } host) return;
+            _page = "Snapshot"; _section = section; _pick = -1;
+            SetMode(host, false, true);
+        }
+
+        internal int ShownLength => _shown.Length;
 
         private void SetMode(GameHost host, bool compact, bool full)
         {
@@ -160,6 +189,27 @@ namespace FFXU.Runtime
             }) { text = "Step one update" });
             card.Add(time);
             card.Add(new Label("Real time runs while paused."));
+            // Saves (the owner, 2026-12-04): a numbered save in the active book now, and a standing option that copies
+            // each new autosave (ffx_000) to the next free slot of its book.
+            var saves = new VisualElement(); saves.style.flexDirection = FlexDirection.Row; saves.style.alignItems = Align.Center;
+            saves.Add(new Button(() =>
+            {
+                if (GameHost.Instance?.Game is not { } game || UI.Ui.Instance is not { } ui) return;
+                // The save is packed at a native frame boundary: parked updates would never reach one.
+                if (_held) { ResumeNative(); SetMode(GameHost.Instance!, false, true); }
+                _saveNoticeSeq = ui.SaveNoticeSeq;
+                SetStatus(ui.SaveNow(game));
+            }) { text = "Save now" });
+            var keep = new Toggle("Copy every new autosave to a new slot") { value = UI.Ui.Instance?.Autosaves.Enabled == true };
+            keep.RegisterValueChangedCallback(e =>
+            {
+                if (UI.Ui.Instance is not { } ui) { keep.SetValueWithoutNotify(false); return; }
+                ui.Autosaves.Enabled = e.newValue;
+                SetStatus(e.newValue ? "New autosaves will be copied to a new slot." : "Autosaves are no longer copied.");
+            });
+            keep.style.marginLeft = 12;
+            saves.Add(keep);
+            card.Add(saves);
             _status.text = _response;
             card.Add(_status);
             var pages = new VisualElement(); pages.style.flexDirection = FlexDirection.Row;
@@ -168,20 +218,28 @@ namespace FFXU.Runtime
                 {
                     _page = page; _next = 0;
                     _snapshotField!.style.display = page == "Snapshot" ? DisplayStyle.Flex : DisplayStyle.None;
+                    _pickField!.style.display = page == "Snapshot" ? DisplayStyle.Flex : DisplayStyle.None;
                 }) { text = page });
             card.Add(pages);
             var sections = new List<string>();
             foreach (var field in typeof(Api.Snapshot).GetFields(BindingFlags.Public | BindingFlags.Instance)) sections.Add(field.Name);
             _snapshotField = new DropdownField("Snapshot section", sections, _section);
             _snapshotField.style.display = _page == "Snapshot" ? DisplayStyle.Flex : DisplayStyle.None;
-            _snapshotField.RegisterValueChangedCallback(e => { _section = e.newValue; _next = 0; });
+            _snapshotField.RegisterValueChangedCallback(e => { _section = e.newValue; _pick = -1; _pickField?.SetValueWithoutNotify(-1); _next = 0; });
             card.Add(_snapshotField);
+            // A list section (Actors, ...) shows a few records; an index shows that one record in full (-1: the overview).
+            _pickField = new IntegerField("Record index (-1 overview)") { value = _pick };
+            _pickField.style.display = _page == "Snapshot" ? DisplayStyle.Flex : DisplayStyle.None;
+            _pickField.RegisterValueChangedCallback(e => { _pick = Math.Max(-1, e.newValue); _next = 0; });
+            card.Add(_pickField);
             var scroll = new ScrollView(); scroll.style.flexGrow = 1; card.Add(scroll);
             _body = new Label { enableRichText = false }; scroll.Add(_body);
+            _shown = "";
             // The default runtime theme draws light controls even inside this dark card.
             card.Query<Button>().ForEach(button => button.style.color = Color.black);
             card.Query<VisualElement>(className: "unity-base-text-field__input")
                 .ForEach(input => input.style.color = Color.black);
+            card.Query<Toggle>().ForEach(toggle => toggle.labelElement.style.color = (Color)new Color32(233, 239, 244, 255));
             _snapshotField.Query<VisualElement>(className: "unity-base-popup-field__input")
                 .ForEach(input => input.style.color = Color.black);
         }
@@ -216,28 +274,68 @@ namespace FFXU.Runtime
             if (_status != null) _status.text = message;
         }
 
-        private void Dump(object? value, int depth)
+        /// <summary>Writes a snapshot value as indented text, bounded: numeric arrays on one line (a 4×4 matrix as its
+        /// translation), lists as a count plus <see cref="ListPreview"/> records (or record <paramref name="pick"/> in
+        /// full, at the top level), and nothing past <see cref="MaxLines"/>.</summary>
+        private void Dump(object? value, int depth, int pick = -1)
         {
+            if (_lines >= MaxLines) return;
             if (value == null || value is string || value.GetType().Namespace != "FFXU.Api" && value is not IList)
-            { _text.AppendLine(value?.ToString() ?? "null"); return; }
-            _text.AppendLine();
+            { Line(value?.ToString() ?? "null"); return; }
             if (value is IList items)
             {
-                for (int i = 0; i < items.Count; i++)
+                if (Numbers(items)) return;
+                if (depth == 0 && pick >= 0)
                 {
-                    _text.Append(' ', depth * 2).Append('[').Append(i).Append("] ");
-                    Dump(items[i], depth + 1);
+                    if (pick >= items.Count) { Line($"{items.Count} records; no record {pick}"); return; }
+                    Line($"record {pick} of {items.Count}");
+                    Dump(items[pick], depth + 1);
+                    return;
+                }
+                int shown = depth == 0 ? Math.Min(items.Count, ListPreview) : 0;
+                Line(items.Count == 0 ? "(empty)" : shown < items.Count
+                    ? $"{items.Count} records" + (shown > 0 ? $" (the first {shown}; pick one by index for the rest)" : "")
+                    : $"{items.Count} records");
+                for (int i = 0; i < shown && _lines < MaxLines; i++)
+                {
+                    _text.Append(' ', (depth + 1) * 2).Append('[').Append(i).Append("] ");
+                    Dump(items[i], depth + 2);
                 }
                 return;
             }
+            _text.AppendLine(); _lines++;
             var type = value.GetType();
             if (!_fields.TryGetValue(type, out var fields))
                 _fields[type] = fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public);
             foreach (var field in fields)
             {
+                if (_lines >= MaxLines) return;
                 _text.Append(' ', depth * 2).Append(field.Name).Append(": ");
                 Dump(field.GetValue(value), depth + 1);
             }
+        }
+
+        private void Line(string text) { _text.AppendLine(text); _lines++; }
+
+        /// <summary>A list of numbers on one line: a 16-float matrix as its translation, others up to
+        /// <see cref="MaxNumbers"/> values.</summary>
+        private bool Numbers(IList items)
+        {
+            if (items is float[] m && m.Length == 16)
+            {
+                _text.Append("matrix, translation (").Append(m[12].ToString("F2")).Append(", ").Append(m[13].ToString("F2"))
+                    .Append(", ").Append(m[14].ToString("F2")).AppendLine(")");
+                _lines++;
+                return true;
+            }
+            if (items.Count == 0 || items[0] is not (float or double or int or uint or short or ushort or byte or sbyte or long or ulong or bool))
+                return false;
+            _text.Append('[');
+            int n = Math.Min(items.Count, MaxNumbers);
+            for (int i = 0; i < n; i++) _text.Append(i == 0 ? "" : ", ").Append(items[i] is float f ? f.ToString("G6") : items[i]);
+            _text.AppendLine(items.Count > n ? $", … {items.Count} values]" : "]");
+            _lines++;
+            return true;
         }
 
         private void OnDisable()
