@@ -1,0 +1,268 @@
+#nullable enable
+using System;
+using System.Globalization;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime
+{
+    /// <summary>Compact, non-interactive FPS and display-frame history.</summary>
+    [DefaultExecutionOrder(10)] // After FpsOverlay records the frame and handles F9.
+    public sealed class FpsHud : MonoBehaviour
+    {
+        private const float FastMs = 6.25f, GoodMs = 10f, PlotMaxMs = 20f;
+        private static readonly Color32 Fast = new Color32(112, 223, 161, 255);
+        private static readonly Color32 Good = new Color32(255, 208, 103, 255);
+        private static readonly Color32 Slow = new Color32(255, 113, 108, 255);
+        private static readonly Color32 Guide = new Color32(154, 163, 174, 95);
+
+        private static bool _automated, _requested;
+        internal static bool IsShowing { get; private set; }
+
+        // This is the player's preference; F9 and the welcome screen only suppress the display.
+        public static bool Visible
+        {
+            get => !_automated && _requested;
+            set => _requested = value;
+        }
+
+        private FpsOverlay _overlay = null!;
+        private PanelSettings? _settings;
+        private VisualElement? _card, _plot;
+        private Label? _readout;
+        private double _nextText;
+        private int _lastFps = -1;
+#if !FFXU_RELEASE || UNITY_EDITOR
+        // Opt-in player probe: samples only HUD-owned main-thread work, not world/UI rendering.
+        private bool _measure;
+        private int _draws;
+        private long _ticks, _bytes, _maxBytes;
+#endif
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void Reset()
+        {
+            var args = Environment.GetCommandLineArgs();
+            _automated = Application.isBatchMode || IsAutomated(args);
+            _requested = !_automated && InitialVisibility(BuildFlavor.IsDev, args);
+            IsShowing = false;
+        }
+
+        internal static void Install(FpsOverlay overlay)
+        {
+            if (_automated) return;
+            var hud = overlay.gameObject.AddComponent<FpsHud>();
+            hud._overlay = overlay;
+#if !FFXU_RELEASE || UNITY_EDITOR
+            hud._measure = GameSettings.Flag("fps-hud-measure");
+#endif
+        }
+
+        public static bool IsAutomated(string[] args)
+        {
+            for (int i = 1; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (arg.Equals("-batchmode", StringComparison.OrdinalIgnoreCase) ||
+                    arg.StartsWith("--selftest", StringComparison.Ordinal) ||
+                    IsOption(arg, "--shot") || IsOption(arg, "--bench") ||
+                    IsOption(arg, "--ux-shots") || IsOption(arg, "--world-frame-times")) return true;
+            }
+            return false;
+        }
+
+        private static bool IsOption(string arg, string option) =>
+            arg.StartsWith(option, StringComparison.Ordinal) &&
+            (arg.Length == option.Length || arg[option.Length] == '=');
+
+        public static bool InitialVisibility(bool dev, string[] args)
+        {
+            if (IsAutomated(args)) return false;
+            for (int i = args.Length - 1; i > 0; i--)
+            {
+                if (args[i] == "--fps") return true;
+                if (args[i] == "--no-fps") return false;
+            }
+            return dev;
+        }
+
+        private static class TextCache
+        {
+            internal static readonly string[] Values = Create();
+            private static string[] Create()
+            {
+                var values = new string[1000];
+                for (int i = 0; i < values.Length; i++) values[i] = i.ToString(CultureInfo.InvariantCulture);
+                return values;
+            }
+        }
+
+        public static string FpsText(int fps) => TextCache.Values[Mathf.Clamp(fps, 0, 999)];
+
+        public static Color32 BarColor(float ms) => ms <= FastMs ? Fast : ms <= GoodMs ? Good : Slow;
+
+        private void Update()
+        {
+            bool started = GameHost.Instance is { Started: true };
+            if (started && Keyboard.current?.minusKey.wasPressedThisFrame == true) Visible = !Visible;
+            bool show = Visible && started && !_overlay.IsShowing;
+            if (show != IsShowing)
+            {
+                if (show && _card == null) CreatePanel();
+                if (_card != null) _card.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+                IsShowing = show;
+                _nextText = 0;
+            }
+            if (!show) return;
+
+#if !FFXU_RELEASE || UNITY_EDITOR
+            if (_measure && Measuring)
+            {
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+                Refresh();
+                Record(bytes, ticks);
+                return;
+            }
+#endif
+            Refresh();
+        }
+
+        private void Refresh()
+        {
+            _plot!.MarkDirtyRepaint();
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now < _nextText) return;
+            _nextText = now + .25;
+            int fps = Mathf.RoundToInt(Mathf.Min(999f, _overlay.History.FpsOver(.5f)));
+            if (_lastFps == fps) return;
+            _lastFps = fps;
+            _readout!.text = FpsText(fps);
+        }
+
+        private void CreatePanel()
+        {
+            _settings = ScriptableObject.CreateInstance<PanelSettings>();
+            _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+            _settings.referenceResolution = new Vector2Int(1280, 720);
+            _settings.screenMatchMode = PanelScreenMatchMode.Expand;
+            _settings.sortingOrder = 40;
+            _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
+
+            var layer = new GameObject("FPS HUD");
+            layer.SetActive(false);
+            layer.transform.SetParent(transform, false);
+            var document = layer.AddComponent<UIDocument>();
+            document.panelSettings = _settings;
+            layer.SetActive(true);
+            var root = document.rootVisualElement;
+            root.pickingMode = PickingMode.Ignore;
+            var card = _card = new VisualElement { pickingMode = PickingMode.Ignore };
+            card.style.position = Position.Absolute;
+            card.style.left = card.style.top = 8;
+            card.style.width = 107;
+            card.style.height = 32;
+            card.style.paddingLeft = card.style.paddingRight = 5;
+            card.style.backgroundColor = (Color)new Color32(18, 22, 29, 226);
+            card.style.color = (Color)new Color32(241, 245, 250, 255);
+            root.Add(card);
+
+            var row = new VisualElement { pickingMode = PickingMode.Ignore };
+            row.style.height = 17;
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.alignItems = Align.FlexEnd;
+            _readout = new Label { pickingMode = PickingMode.Ignore };
+            _readout.style.fontSize = 14;
+            _readout.style.unityFontStyleAndWeight = FontStyle.Bold;
+            var unit = new Label("FPS") { pickingMode = PickingMode.Ignore };
+            unit.style.fontSize = 8;
+            unit.style.color = (Color)new Color32(177, 187, 199, 255);
+            row.Add(_readout);
+            row.Add(unit);
+            card.Add(row);
+
+            _plot = new VisualElement { pickingMode = PickingMode.Ignore };
+            _plot.style.height = 12;
+            _plot.generateVisualContent += Draw;
+            card.Add(_plot);
+        }
+
+        private void Draw(MeshGenerationContext context)
+        {
+#if !FFXU_RELEASE || UNITY_EDITOR
+            if (_measure)
+            {
+                if (Measuring)
+                {
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+                    DrawPlot(context);
+                    Record(bytes, ticks);
+                }
+                else DrawPlot(context);
+                if (++_draws == 420)
+                    Debug.Log($"FFXU FPS HUD: 300 frames, {_bytes} B total, {_maxBytes} B max per callback, " +
+                        $"{1000.0 * _ticks / System.Diagnostics.Stopwatch.Frequency / 300:F4} ms/frame (refresh + mesh)");
+                return;
+            }
+#endif
+            DrawPlot(context);
+        }
+
+#if !FFXU_RELEASE || UNITY_EDITOR
+        private bool Measuring => _draws >= 120 && _draws < 420;
+
+        private void Record(long bytes, long ticks)
+        {
+            _ticks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            _bytes += allocated;
+            _maxBytes = Math.Max(_maxBytes, allocated);
+        }
+#endif
+
+        private void DrawPlot(MeshGenerationContext context)
+        {
+            var rect = _plot!.contentRect;
+            if (rect.width <= 0 || rect.height <= 0) return;
+            var history = _overlay.History;
+            int count = history.Stats.Count;
+            int quads = count + 2;
+            var mesh = context.Allocate(quads * 4, quads * 6);
+            float dx = rect.width / FrameHistory.Capacity;
+            float yPerMs = rect.height / PlotMaxMs;
+            for (int i = 0; i < count; i++)
+            {
+                float ms = history[i];
+                int slot = FrameHistory.Capacity - count + i;
+                float height = Mathf.Clamp(ms * yPerMs, 0.5f, rect.height);
+                Quad(mesh, i, slot * dx, rect.height - height, (slot + 1) * dx, rect.height, BarColor(ms));
+            }
+            float y = rect.height - FastMs * yPerMs;
+            Quad(mesh, count, 0, y, rect.width, y + .5f, Guide);
+            y = rect.height - GoodMs * yPerMs;
+            Quad(mesh, count + 1, 0, y, rect.width, y + .5f, Guide);
+        }
+
+        private static void Quad(MeshWriteData mesh, int index, float l, float t, float r, float b, Color32 tint)
+        {
+            var v = new Vertex { tint = tint, position = new Vector3(l, t, Vertex.nearZ) };
+            mesh.SetNextVertex(v);
+            v.position.x = r; mesh.SetNextVertex(v);
+            v.position.y = b; mesh.SetNextVertex(v);
+            v.position.x = l; mesh.SetNextVertex(v);
+            ushort i = (ushort)(index * 4);
+            mesh.SetNextIndex(i); mesh.SetNextIndex((ushort)(i + 1)); mesh.SetNextIndex((ushort)(i + 2));
+            mesh.SetNextIndex(i); mesh.SetNextIndex((ushort)(i + 2)); mesh.SetNextIndex((ushort)(i + 3));
+        }
+
+        private void OnDisable()
+        {
+            IsShowing = false;
+            if (_card != null) _card.style.display = DisplayStyle.None;
+        }
+
+        private void OnDestroy() { if (_settings != null) Destroy(_settings); }
+    }
+}

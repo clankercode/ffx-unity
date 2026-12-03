@@ -15,6 +15,13 @@ tools/unity.sh settings      # effective PlayerSettings and graphics API default
 
 Tests write NUnit XML reports to `.scratch/`. Editor runs are serialized by `.scratch/unity.lock` and use the shared memory cap. Logs and built players are local-only. Standalone uses Mono and .NET Standard 2.1, with default graphics APIs and both input backends (for IMGUI compatibility). The Unity splash screen is disabled in PlayerSettings; Unity 6000.3.29f1 with a Personal licence preserved that setting in both standalone players.
 
+Builds are dev by default (including progress builds), with the compact FPS HUD on.
+Use `FFXU_RELEASE=1 tools/unity.sh build linux64` (or `win64`) to compile a
+release-flavor player with the HUD off by default. This does not change project
+settings or Unity's Development Build setting. While playing, `-` toggles the HUD;
+`--fps` and `--no-fps` override the default for one run. F9's detailed frame panel
+supersedes the compact HUD. Automated and reference screenshot runs never show it.
+
 The headless boot check needs no game files:
 
 ```sh

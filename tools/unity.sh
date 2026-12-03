@@ -108,6 +108,7 @@ case ${1:-} in
     check) [[ $# == 1 ]] || usage; run_method CompileAll 'compile ok' ;;
     build)
         [[ $# == 2 ]] || usage
+        export FFXU_RELEASE="${FFXU_RELEASE:-0}"
         case $2 in
             win64) run_method BuildWindows64 'build win64: Succeeded' ;;
             linux64) run_method BuildLinux64 'build linux64: Succeeded' ;;
