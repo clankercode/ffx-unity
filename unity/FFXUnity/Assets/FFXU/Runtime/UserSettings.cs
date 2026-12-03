@@ -12,7 +12,7 @@ namespace FFXU.Runtime
     public sealed class UserSettings
     {
         private static UserSettings _current;
-        public static UserSettings Current => _current ??= Load(Paths.Data, Debug.isDebugBuild);
+        public static UserSettings Current => _current ??= Load(Paths.Data, BuildFlavor.IsDev);
         internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag);
         internal static readonly int[] FrameLimits = { 30, 60, 120, 144, 160, 240, -1 };
         internal static readonly string[] VoiceLanguages = { "", "en", "jp" };

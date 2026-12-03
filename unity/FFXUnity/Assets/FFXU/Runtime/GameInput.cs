@@ -306,7 +306,8 @@ namespace FFXU.Runtime
             for (int i = 0; i < _pads.Length; i++)
             {
                 if (_pads[i] == null) continue;
-                var vibration = active ? game.GetPadVibration(i) : default;
+                // A parked game (native pause) holds its last motor speeds; the pads go quiet meanwhile.
+                var vibration = active && !game.IsPaused ? game.GetPadVibration(i) : default;
                 var previous = _sentVibration[i];
                 if (vibration.LowFrequency != previous.LowFrequency || vibration.HighFrequency != previous.HighFrequency)
                 {

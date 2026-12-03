@@ -65,3 +65,7 @@
 - [ ] Add a test for visibility controlled by a default-on setting and a request that becomes disabled after losing field control. Verify red.
 - [ ] Wire Save here, Load, active book label and toast. Add F5/F6 only if neither is bound to the game. Defer a title continue option if it requires title ownership changes, and report it.
 - [ ] Verify the Besaid quit/restart round trip, classic hash check, disabled cutscene and battle cases, Linux/Windows builds and privacy. Store the menu, toast and both-books page screenshots under `.scratch/b14/`. Report unrun checks and review findings before requesting landing.
+
+### Later: exact placement (not in B14)
+
+B14 returns to the room entrance; do not add position restore to this version. For a future investigation, `Native_SetPos_0126` reaches `AtelSetPos3d`; with `snap=1` it synchronizes position history on both the worker and control work. Line triggers compare the segment from `pos+0x10` to `pos+0`, so synchronizing both endpoints matters, but the force-check bit is an exception to the ordinary movement check. Point and box trigger membership, walk-mesh validity, and safe event timing remain unverified. Do not treat the setter alone as a safe placement API.

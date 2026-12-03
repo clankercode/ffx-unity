@@ -1142,6 +1142,16 @@ fn align_texcoords(attrs: &mut serde_json::Map<String, Value>, material: &Value,
 /// packed colour and cloth streams, keeping the real accessor indices intact.
 /// Alias an existing accessor: the padding needs no additional vertex data.
 fn fill_texcoord_gaps(doc: &mut Value) {
+    const SETS: [&str; 8] = [
+        "TEXCOORD_0",
+        "TEXCOORD_1",
+        "TEXCOORD_2",
+        "TEXCOORD_3",
+        "TEXCOORD_4",
+        "TEXCOORD_5",
+        "TEXCOORD_6",
+        "TEXCOORD_7",
+    ];
     let Some(meshes) = doc["meshes"].as_array_mut() else {
         return;
     };
@@ -1153,16 +1163,6 @@ fn fill_texcoord_gaps(doc: &mut Value) {
             let Some(attrs) = primitive["attributes"].as_object_mut() else {
                 continue;
             };
-            const SETS: [&str; 8] = [
-                "TEXCOORD_0",
-                "TEXCOORD_1",
-                "TEXCOORD_2",
-                "TEXCOORD_3",
-                "TEXCOORD_4",
-                "TEXCOORD_5",
-                "TEXCOORD_6",
-                "TEXCOORD_7",
-            ];
             let Some(last) = SETS.iter().rposition(|key| attrs.contains_key(*key)) else {
                 continue;
             };
@@ -2156,6 +2156,32 @@ mod tests {
         assert!(cache_directory(&Path::new(&dir).join("cache"), Path::new(&dir)).is_err());
     }
 
+    /// Every primitive that carries the packed channel `TEXCOORD_<last>` also
+    /// has every lower set, so glTFast reads up to it.
+    fn assert_no_uv_gaps(files: &[(&std::path::PathBuf, usize)]) {
+        for &(p, last) in files {
+            let doc = glb_json(&std::fs::read(p).unwrap());
+            let channel = format!("TEXCOORD_{last}");
+            let payloads: Vec<_> = doc["meshes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|m| m["primitives"].as_array().unwrap())
+                .filter_map(|p| p.get("attributes").filter(|a| a.get(&channel).is_some()))
+                .collect();
+            assert!(!payloads.is_empty(), "no payloads for {}", p.display());
+            for attributes in payloads {
+                for i in 0..last {
+                    assert!(
+                        attributes.get(format!("TEXCOORD_{i}")).is_some(),
+                        "UV gap before the packed channel in {}",
+                        p.display()
+                    );
+                }
+            }
+        }
+    }
+
     /// On the player's game (skips without `FFX_GAME_DIR`): the opening's
     /// map and Tidus import.
     #[test]
@@ -2264,27 +2290,7 @@ mod tests {
         assert_eq!(sea["extras"]["ffx_texcoords"]["TEXCOORD7"], 1);
         let chr = imp.import_character("c001", &cache).unwrap();
         let tint = imp.import_map("/map/klyt/klyt05/", &cache).unwrap();
-        for (p, last) in [(&chr, 2), (&tint, 3)] {
-            let doc = glb_json(&std::fs::read(p).unwrap());
-            let channel = format!("TEXCOORD_{last}");
-            let payloads: Vec<_> = doc["meshes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|m| m["primitives"].as_array().unwrap())
-                .filter_map(|p| p.get("attributes").filter(|a| a.get(&channel).is_some()))
-                .collect();
-            assert!(!payloads.is_empty(), "no payloads for {}", p.display());
-            for attributes in payloads {
-                for i in 0..last {
-                    assert!(
-                        attributes.get(format!("TEXCOORD_{i}")).is_some(),
-                        "UV gap before the packed channel in {}",
-                        p.display()
-                    );
-                }
-            }
-        }
+        assert_no_uv_gaps(&[(&chr, 2), (&tint, 3)]);
         for p in [&map, &chr, &layers] {
             let b = std::fs::read(p).unwrap();
             assert_eq!(&b[0..4], b"glTF", "{}", p.display());

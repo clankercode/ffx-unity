@@ -223,7 +223,7 @@ pub unsafe extern "C" fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32 {
 pub unsafe extern "C" fn ffxu_request_map_jump(g: *mut Game, _map: i32, _entrance: i32) -> i32 {
     unsafe {
         with_game(g, |g| {
-            i32::from(g.fail("map jump is unavailable: ffx-host needs a main-thread map transition request with gameplay checks"))
+            i32::from(g.fail("map jump is unavailable: nothing checks that a jump is safe from the current field, battle or event state"))
         })
     }
 }

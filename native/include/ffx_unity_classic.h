@@ -30,7 +30,9 @@ int32_t ffxu_kernel_name(ffxu_game *g, int64_t id, const char *language, char *b
 /* PNG bytes: face 0 for 2D, 0–5 for cube; runtime by game name. */
 int32_t ffxu_classic_texture(ffxu_game *g, const char *path, int64_t face, ffxu_buf *out);
 int32_t ffxu_runtime_texture(ffxu_game *g, const char *name, ffxu_buf *out);
-/* A full queue returns 0 immediately and produces no finished result. */
+/* Queues decoding on two worker threads and returns at once; 0 (no finished
+ * result follows) when the archive is not open, kind is not "face" or
+ * "runtime", a string is invalid, or no worker could start. */
 int32_t ffxu_texture_request(ffxu_game *g, int64_t id, const char *kind, const char *name, int64_t face);
 /* [{id,found,width,height,faces,rgba_slot}]; when absent, only id and
  * found. For each found item, fetch its slot once before the next batch.
