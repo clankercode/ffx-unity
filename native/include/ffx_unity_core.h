@@ -59,7 +59,7 @@ int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t 
  * subsequently queued battle. Completion appears in ffxu_request_results. */
 int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
-/* May return 0 and set last_error when safe map transitions are unavailable. */
+/* Unsupported: always returns 0 and sets last_error (native/README.md). */
 int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
  * probe/undersized buffer does not consume results. */

@@ -148,7 +148,7 @@ pub(crate) struct Game {
     pub(crate) fx: Vec<u8>,
     pub(crate) cloth: Vec<u8>,
     pub(crate) snapshots: Option<Encoded>,
-    pub(crate) results: Arc<Mutex<Vec<String>>>,
+    pub(crate) results: Results,
     shared: Arc<Mutex<Option<Arc<Shared>>>>,
     inbox: Inbox,
     boundary: Arc<Boundary>,
@@ -533,7 +533,7 @@ fn last_error_of(rejected: &str, outcome: Option<&str>) -> String {
 // The host invokes observers on the game main thread immediately before its
 // request queue. Dispatch both party and battle here so a request cannot slip
 // past its preceding party update between the observer and request processing.
-fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Arc<Mutex<Vec<String>>>) {
+fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
     let weak = Arc::downgrade(shared);
     shared.observers.add(Arc::new(move |_| {
         let jobs = std::mem::take(
@@ -572,7 +572,7 @@ fn run_game(
     native_opening: bool,
     shared: &Mutex<Option<Arc<Shared>>>,
     boot_speed: &Mutex<f64>,
-    dispatcher: (Inbox, Arc<Mutex<Vec<String>>>),
+    dispatcher: (Inbox, Results),
     boundary: Arc<Boundary>,
 ) -> String {
     let opts = ffx_host::Options {

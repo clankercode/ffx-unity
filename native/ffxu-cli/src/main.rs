@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const USAGE: &str = "ffxu doctor --game-dir DIR [--cache DIR]\nffxu import --game-dir DIR --cache DIR [--map LEVEL]... [--character NAME]... [--movie NAME]... [--all] [--include-motions] [--jobs N]\nffxu import --game-dir DIR --list";
+const USAGE: &str = "ffxu doctor --game-dir DIR [--cache DIR]\nffxu import --game-dir DIR --cache DIR [--map LEVEL]... [--character NAME]... [--movie NAME]... [--all] [--include-motions] [--jobs N]\nffxu import --game-dir DIR --list [--include-motions]";
 const BUILD: &str = "0537b2a1047f3266e73495cd4e35f63f0777f4231d417699f979954686da686d";
 const SUFFIX: &str = ".dae.phyre";
 const PREFIX: &str = "ffx_data/gamedata/ps3data/";
@@ -289,7 +289,7 @@ fn execute(importer: &Importer, cache: &Path, jobs: &Jobs, workers: usize) -> Re
 }
 
 fn classify_for_import(path: &str, jobs: &mut Jobs, options: &Options) {
-    classify(path, jobs, options.include_motions || options.list);
+    classify(path, jobs, options.include_motions);
 }
 
 fn import(options: &Options, game: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -429,6 +429,9 @@ mod tests {
         let options = parse(["--all"].map(OsString::from)).unwrap();
         classify_for_import(&path, &mut jobs, &options);
         assert!(jobs.contains_key(&(Kind::Character, "c001".into())));
+        assert!(!jobs.contains_key(&(Kind::Motions, "c001".into())));
+        let options = parse(["--list"].map(OsString::from)).unwrap();
+        classify_for_import(&path, &mut jobs, &options);
         assert!(!jobs.contains_key(&(Kind::Motions, "c001".into())));
         let options = parse(["--all", "--include-motions"].map(OsString::from)).unwrap();
         classify_for_import(&path, &mut jobs, &options);
