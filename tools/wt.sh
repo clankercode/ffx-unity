@@ -30,10 +30,15 @@ case ${1:-} in
         else
             git -C "$main" worktree add -b "lane/$lane" "$dir" "$base"
         fi
-        # upstream/ is read-only for lanes: link the main tree's pinned checkouts (1.2 GB not copied)
+        # upstream/ is read-only for lanes. Git needs real submodule checkouts there (a symlink makes
+        # `git status` fail), so clone each from the main tree's at the pinned commit, borrowing its
+        # objects (--shared: only the working files are written). Builds still use the main tree's
+        # checkouts (tools/native.sh: FFX_RUST_DIR), so the shared Cargo target stays warm.
         for sub in upstream/ffx-rust upstream/gd-ffx; do
+            pinned=$(git -C "$main" ls-tree HEAD "$sub" | awk '{print $3}')
             rmdir "$dir/$sub" 2>/dev/null || true
-            [[ -e $dir/$sub ]] || ln -s "$main/$sub" "$dir/$sub"
+            git clone --quiet --shared --no-checkout "$main/$sub" "$dir/$sub"
+            git -C "$dir/$sub" checkout --quiet --detach "$pinned"
         done
         # the native plug-ins are build outputs, not in git: copy the main tree's current ones
         rsync -a "$main/unity/FFXUnity/Assets/FFXU/Plugins/" "$dir/unity/FFXUnity/Assets/FFXU/Plugins/"
@@ -59,8 +64,19 @@ case ${1:-} in
         [[ $# == 2 ]] || usage
         lane=$2; lane_ok "$lane"
         dir="$wt_root/$lane"
-        for sub in upstream/ffx-rust upstream/gd-ffx; do [[ -L $dir/$sub ]] && rm "$dir/$sub"; done
-        git -C "$main" worktree remove "$dir"
+        # the submodule clones are untracked content to git worktree: remove them first
+        for sub in upstream/ffx-rust upstream/gd-ffx; do
+            if [[ -L $dir/$sub ]]; then rm -- "${dir:?}/${sub:?}"
+            elif [[ -d $dir/$sub/.git ]] && [[ -z $(git -C "$dir/$sub" status --porcelain) ]]; then rm -rf -- "${dir:?}/${sub:?}"
+            fi
+        done
+        # refuse while tracked files have uncommitted changes or there are untracked non-ignored
+        # files; the ignored ones (.scratch with the Unity mirror, .build, the copied plug-ins) go
+        if [[ -n $(git -C "$dir" status --porcelain --ignore-submodules=all) ]]; then
+            printf '%s has uncommitted or untracked files (git status); commit or remove them first.\n' "$dir" >&2
+            exit 1
+        fi
+        git -C "$main" worktree remove --force "$dir"
         if git -C "$main" merge-base --is-ancestor "lane/$lane" "$integration"; then
             git -C "$main" branch -d "lane/$lane"
         else
