@@ -34,6 +34,26 @@ entry, move it into that lane's brief and delete it here.
 
 ## Remaster look
 
+- **Switch between the original and new graphics while playing** (owner, 2026-12-04: "some remakes have a toggle
+  where you can switch between old and new graphics. That would be cool for us to do, too, and it would allow you
+  to preserve a vanilla look for comparison to the baselines").
+  - **One key, live, and in the menu.** It flips the whole picture between Classic and Remastered at once:
+    materials, lighting, post, effect replacements (R1's footprints and pyreflies) and, later, upscaled textures.
+    It's also a setting in B7's Graphics page. Design section 7 already plans F7, as in gd-ffx.
+  - **No pause, hitch or reload on the switch.** Both paths stay resident, the game keeps running, and the frame
+    after the press is already the other look. A short cross-fade is optional.
+  - **Classic is a whole-game state, not a set of individual switches.** `--look=classic` and the in-game Classic
+    both draw exactly what the sweep measures, so a player's Classic picture is the baseline picture. That needs
+    one shared "Look" state that every remaster feature reads, replacing today's start-up-only `--look=classic`
+    (`GameSettings.ForceClassic`). The sweep keeps forcing it and checking that it holds.
+  - **A side-by-side or wipe view** (dev menu first) helps the comparison: split the screen at a draggable line.
+  - **Done when:**
+    - the switch is instant on the real GPU (no frame over 16 ms at the press);
+    - a sweep save shot with the live toggle set to Classic matches one shot with `--look=classic` within the
+      run's own noise.
+
+  Goes to the Remastered-look lane (R2), or sooner as a small lane once R1 lands, since R1's footprints are the first
+  remaster feature that needs it.
 - **Upscaling and anti-aliasing that work** (from B7's review, 2026-12-04). B7 hid its Upscaling and
   Anti-aliasing rows because neither worked: StateView3D turns camera post-processing off, which URP's FXAA, SMAA,
   TAA, FSR and STP all need. Make them real in the Remastered look (R2), with proof that the Classic picture at
