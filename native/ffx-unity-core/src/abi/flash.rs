@@ -1,3 +1,8 @@
+// Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Ported from gd-ffx at dc64581 (rust/ffx-gd/src/game.rs's #[func]s): Godot
+// Dictionaries and packed arrays become flat JSON and held buffers.
+
 //! Esc callbacks, opening controls, and Flash timeline inspection.
 use super::classic::{archive_bytes, boundary, pending_json};
 use super::{Buf, set_native_opening, string, with_game, write_error, write_json};

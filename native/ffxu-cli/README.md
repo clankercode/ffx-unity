@@ -24,10 +24,15 @@ A failed import does not remove successful entries. `doctor` also exits nonzero
 if it cannot open the archive or the executable differs from the pinned core's
 supported Steam build.
 
-Full import duration and final cache size: **not measured**. A partial run
-encountered battle-map models with no drawable mesh, which the importer
-now reports as skipped. On the available Steam archive, `--list` identified 296 3D maps, 146 2D map layers, and 872 each
-of characters and motion previews (2,267 MiB of source model bytes, not a
-measurement of GLB disk use). A selected Besaid/Tidus import produced four GLBs
-using 46 MiB on disk. Embedded textures, shaders and animations can substantially
-change the size; listing needs no cache and writes no files.
+On the available Steam archive, `--list` identifies 296 3D maps, 146 2D map
+layers, and 872 each of characters and motion previews (2,186 jobs; listing
+needs no cache and writes no files).
+
+Full import, measured (2026-12-03, release build, `--all --jobs 4`, 32-thread
+Linux machine, cold cache): **270 s, 9.7 GiB** (10,136,432 KiB), peak memory
+1.6 GB. By folder: `map/` 6.0 GiB (292 GLBs), `chr-motions/` 1.9 GiB (857),
+`map2d/` 1.15 GiB (117), `chr/` 0.6 GiB (857). Embedded PNG textures are 86 % of
+`map/` and 99 % of `map2d/`; each GLB embeds its own copies (the unique PNG
+bytes across `map/` are 3.7 GiB of its 5.2 GiB). Models with no drawable mesh
+(4 battle maps, 15 skeleton-only characters, 29 empty 2D layers) are skipped,
+not failed. A Besaid map (`bsil00`, 3D and 2D) imports in 2.8 s to 24 MiB.

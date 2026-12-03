@@ -9,6 +9,9 @@
  * across size probes and insufficient buffers, advancing only after a copy.
  * Use a cache outside the game folder and Steam library. */
 int32_t ffxu_classic_open(ffxu_game *g, const char *game_dir, const char *cache);
+/* Why the last classic_open failed (empty after a success); usable with NULL
+ * g, before start. With g, last_error reports the same text. */
+int32_t ffxu_classic_open_error(ffxu_game *g, char *buf, uint32_t cap);
 int32_t ffxu_classic_request(ffxu_game *g, const char *kind, const char *name);
 /* [{kind,name,path,error}], path or error is empty. */
 int32_t ffxu_classic_finished(ffxu_game *g, char *buf, uint32_t cap);

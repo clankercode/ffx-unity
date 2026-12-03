@@ -1,6 +1,7 @@
 // Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Copied from gd-ffx at dc64581; ffx-unity uses pinned local dependencies.
+// Copied from gd-ffx at dc64581; ffx-unity uses pinned local dependencies
+// and applies the cache guard to `--out`.
 
 //! `ffx-import`: the classic importer from the command line.
 //!
@@ -91,6 +92,14 @@ fn main() -> ExitCode {
     let Some(out) = out else {
         eprintln!("--out DIR is needed");
         return ExitCode::FAILURE;
+    };
+    // the same guard as the runtime cache: never under the game or Steam
+    let out = match ffx_import::cache_directory(&out, &game) {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("--out {}: {e}", out.display());
+            return ExitCode::FAILURE;
+        }
     };
     let mut ok = true;
     for n in names {
