@@ -319,11 +319,12 @@ namespace FFXU.Runtime.UI
                     _speed = host.Game.Speed;
                     ui.Pause.StepSpeedForTest(host.Game, 1); _entered = now; break;
                 case 20 when now - _entered > 0.2:
-                    if (PageShot("speed-notice")) break;
+                    // Checked on the frame the picture is taken: a capture frame can outlast the notice's 1.5 s on llvmpipe.
                     int next = UserSettings.StepSpeed(_speed, 1);
-                    if (Math.Abs(host.Game.Speed - UserSettings.Speeds[next]) > 1e-9 || UserSettings.Current.Speed != UserSettings.Speeds[next]
-                        || !ui.Pause.SpeedNoticeShown || ui.Pause.SpeedNotice != UserSettings.SpeedNotices[next])
-                    { Finish(false, $"the speed step from x{_speed} gave x{host.Game.Speed} (stored x{UserSettings.Current.Speed}, notice '{ui.Pause.SpeedNotice}')"); break; }
+                    if (!_pageShot && (Math.Abs(host.Game.Speed - UserSettings.Speeds[next]) > 1e-9 || UserSettings.Current.Speed != UserSettings.Speeds[next]
+                        || !ui.Pause.SpeedNoticeShown || ui.Pause.SpeedNotice != UserSettings.SpeedNotices[next]))
+                    { Finish(false, $"the speed step from x{_speed} gave x{host.Game.Speed} (stored x{UserSettings.Current.Speed}, notice '{ui.Pause.SpeedNotice}', shown {ui.Pause.SpeedNoticeShown})"); break; }
+                    if (PageShot("speed-notice")) break;
                     _phase = 21; _entered = now; break;
                 case 21 when now - _entered > 1.0:
                     // Saved like the Game page's row (written 0.5 s after the change).
