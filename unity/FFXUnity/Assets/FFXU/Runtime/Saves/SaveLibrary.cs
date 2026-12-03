@@ -344,6 +344,27 @@ namespace FFXU.Runtime.Saves
             lock (_gate) return StockDirectory(classic) is { } directory ? SlotNumbers(directory) : new List<int>();
         }
 
+        /// <summary>The book's slots, newest first (the owner, 2026-12-04: "Newest should be at the top"): by the
+        /// file's last write, then by the higher slot number. One file-system stat per slot and no reads, so a list of
+        /// 1,000 saves still indexes at once on a worker.</summary>
+        public List<int> IndexSlotsNewestFirst(bool classic)
+        {
+            lock (_gate)
+            {
+                if (StockDirectory(classic) is not { } directory) return new List<int>();
+                var slots = SlotNumbers(directory);
+                var written = new Dictionary<int, long>(slots.Count);
+                foreach (int slot in slots)
+                {
+                    try { written[slot] = System.IO.File.GetLastWriteTimeUtc(SlotPath(directory, slot)).Ticks; }
+                    catch (IOException) { written[slot] = 0; }
+                    catch (UnauthorizedAccessException) { written[slot] = 0; }
+                }
+                slots.Sort((a, b) => written[b] != written[a] ? written[b].CompareTo(written[a]) : b.CompareTo(a));
+                return slots;
+            }
+        }
+
         public List<SaveEntry> ReadSlotPage(bool classic, IReadOnlyList<int> slots, int start, int count)
         {
             if (start < 0 || count < 0 || start > slots.Count) throw new ArgumentOutOfRangeException();

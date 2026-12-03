@@ -268,8 +268,9 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>The game's menu controls on FFXU's save screen, as on the Esc menu: arrows or the pad's d-pad and
-        /// left stick move, C, Enter, Space or the pad's South button confirm. Enter and Space presses that UI Toolkit
-        /// already turns into a submit on the focused list or button are left to it.</summary>
+        /// left stick move; C confirms. Enter, Space and the pad's South button stay with UI Toolkit, which already
+        /// turns them into a submit on the focused list or button: handling them here as well submitted twice (the
+        /// second submit cancelled the confirmation the first one opened).</summary>
         private void NavigateSaves()
         {
             var k = Keyboard.current;
@@ -278,7 +279,7 @@ namespace FFXU.Runtime.UI
             bool down = k?.downArrowKey.wasPressedThisFrame == true || p?.dpad.down.wasPressedThisFrame == true || p?.leftStick.down.wasPressedThisFrame == true;
             bool left = k?.leftArrowKey.wasPressedThisFrame == true || p?.dpad.left.wasPressedThisFrame == true || p?.leftStick.left.wasPressedThisFrame == true;
             bool right = k?.rightArrowKey.wasPressedThisFrame == true || p?.dpad.right.wasPressedThisFrame == true || p?.leftStick.right.wasPressedThisFrame == true;
-            bool confirm = k?.cKey.wasPressedThisFrame == true || p?.buttonSouth.wasPressedThisFrame == true;
+            bool confirm = k?.cKey.wasPressedThisFrame == true;
             if (up || down || left || right || confirm) _saves.Navigate(up, down, left, right, confirm);
         }
 
