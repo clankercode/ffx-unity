@@ -123,8 +123,15 @@ client implements:
   spot (a room u16 plus x, y, z); the relay forwards it only to players in the same FFX room.
 - **Text:** at most 200 characters and 800 bytes, normalised by the server. Bit 6 of a pose's `state` means
   "typing".
-- **Golden encodings:** `docs/chat-vectors.json` on the relay's `chat` branch. The chief sends its commit when the
-  contract lands.
+- **Golden encodings:** `docs/chat-vectors.json` on the relay's `chat` branch, committed at `71f2861` (not merged).
+  The same commit adds `docs/protocol.md` section 6, "Chat". The file has:
+  - 52 golden bodies;
+  - text-policy cases;
+  - skeleton and handle cases;
+  - a `regions` array mapping place index to region id, added in a small follow-up commit (which changes the
+    file's sha1).
+
+  The chief sends the merge commit.
 
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the

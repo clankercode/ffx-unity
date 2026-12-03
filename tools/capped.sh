@@ -29,4 +29,12 @@ if ! systemctl --user is-active -q ffxu.slice 2>/dev/null; then
     systemctl --user start ffxu.slice
 fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
-exec systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-400%}" "$@"
+properties=()
+if [[ ${1:-} == --runtime-max=* ]]; then
+    seconds=${1#*=}
+    [[ $seconds =~ ^[1-9][0-9]*$ ]] || { printf 'capped: expected a positive runtime in seconds\n' >&2; exit 2; }
+    # Backstop an inner timeout: stop the whole cgroup, including reparented children.
+    properties=(--property="RuntimeMaxSec=${seconds}s" --property=TimeoutStopSec=5s)
+    shift
+fi
+exec systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-400%}" "${properties[@]}" "$@"
