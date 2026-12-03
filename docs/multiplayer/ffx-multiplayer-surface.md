@@ -128,8 +128,13 @@ client implements:
   - 52 golden bodies;
   - text-policy cases;
   - skeleton and handle cases;
-  - a `regions` array mapping place index to region id, added in a small follow-up commit (which changes the
-    file's sha1).
+  - a `regions` array mapping place index to region id, added in a small follow-up commit.
+
+  **Final:** branch `chat` at `016a80b`, `docs/chat-vectors.json` sha1 `9523f9d2d2bebc1de1cc25b0d8f806652860f933`
+  (protocol.md section 6.10). `regions` holds:
+  - `by_place`: 349 place indexes, each mapped to a region id;
+  - `names`: 27 `[macrodic section, index]` pairs. Each client reads the names from its own install, so no game
+    text is in the file.
 
   The chief sends the merge commit.
 
