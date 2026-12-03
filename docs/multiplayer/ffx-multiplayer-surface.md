@@ -264,3 +264,7 @@ what the player sees, 4.4 is the wire, 4.6 is what other clients need, and 6 is 
 
 For FFXU: lane B12's minimap and room map (`Runtime/Map/`) are where a future multiplayer lane would draw these
 marks, using B12's existing marker placement. Nothing changes now.
+- **What a mark snaps to** (ffx-multiplayer, to be added to the shared vectors and section 4.4): snap kind 0 is
+  none; 1 is a fiend id, which the host decides and every client agrees on; 2 is a script worker index, defined per
+  room. If a snap doesn't resolve, the receiver falls back to the mark's xyz. The vectors will have encode and
+  decode samples for each kind, including one that doesn't resolve.
