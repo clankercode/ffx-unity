@@ -38,7 +38,11 @@ panel, `FfxGame.IsPaused`), and a movie that does not loop holds its last
 frame. The stock picture is shown behind the game's movie frame by the
 native queue's mean delay plus Unity's DSP buffer (about 200 ms, capped at
 0.5 s), so it meets its sound; it holds a frame when it runs ahead. The offset
-was not measured against a real output device.
+was not measured against a real output device. When the decoder supports it,
+its playback speed follows the game setting, including changes during a movie.
+The native movie still owns the playhead and end: if it cannot keep up, Unity
+holds or corrects the picture rather than running ahead of the game. The native
+FMOD mix still runs on the audio device's clock, not the game clock.
 
 The skip (End, or "Skip the intro"): in the press frame the picture goes
 (black until the game ends the movie), the movie's read callback delivers
@@ -76,7 +80,11 @@ so they pass muted. Add `--audio` to hear them.
   movie's natural end", the known stall in
   `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it shows
   under load). That failure is known and does not block this lane.
-  `--movie-screenshot=PATH` requests a local screenshot before the end.
+  Add `--movie-speed-check --speed=2` to assert the decoder rate and log
+  the visible duration, first and last frames and largest forward display step.
+  Add `--movie-speed-live` to change the speed during playback and check that
+  the decoder follows it. `--movie-screenshot=PATH` requests a local screenshot
+  before the end.
   Never commit it. Both exit on their own after the verdict
   (a 15 s fallback exit covers a stalled quit).
 
