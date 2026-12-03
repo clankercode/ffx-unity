@@ -53,7 +53,9 @@ namespace FFXU.Editor
                 scenes = new[] { "Assets/Scenes/Boot.unity" },
                 locationPathName = Path.Combine(directory, filename),
                 target = target,
-                options = BuildOptions.StrictMode
+                options = BuildOptions.StrictMode,
+                extraScriptingDefines = Environment.GetEnvironmentVariable("FFXU_RELEASE") == "1"
+                    ? new[] { "FFXU_RELEASE" } : Array.Empty<string>()
             });
             if (report.summary.result != BuildResult.Succeeded)
                 throw new InvalidOperationException($"FFXU build {platform}: {report.summary.result} ({report.summary.totalErrors} errors)");

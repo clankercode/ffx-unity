@@ -78,6 +78,7 @@ struct Open {
     charset: Mutex<Option<(String, ffx_text::Charset)>>,
     asked: Mutex<HashSet<(Kind, String)>>,
     done: Mutex<Vec<Done>>,
+    progress: Mutex<(u64, u64, u64)>,
     textures: Mutex<Vec<TextureDone>>,
     exits: Mutex<Exits>,
 }
@@ -164,6 +165,12 @@ impl Classic {
     pub fn open(&self, game_dir: &std::path::Path, cache: PathBuf) -> Result<(), String> {
         let game_dir = game_dir.canonicalize().map_err(|e| e.to_string())?;
         let cache = ffx_import::cache_directory(&cache, &game_dir).map_err(|e| e.to_string())?;
+        if lock(&self.open)
+            .as_ref()
+            .is_some_and(|o| o.game_dir == game_dir && o.cache == cache)
+        {
+            return Ok(());
+        }
         let importer = Importer::open(&game_dir).map_err(|e| e.to_string())?;
         *lock(&self.open) = Some(Arc::new(Open {
             importer: Arc::new(importer),
@@ -172,6 +179,7 @@ impl Classic {
             charset: Mutex::default(),
             asked: Mutex::default(),
             done: Mutex::default(),
+            progress: Mutex::default(),
             textures: Mutex::default(),
             exits: Mutex::default(),
         }));
@@ -452,6 +460,12 @@ impl Classic {
             .unwrap_or_default()
     }
 
+    pub(crate) fn progress(&self) -> (u64, u64, u64) {
+        lock(&self.open)
+            .as_ref()
+            .map_or((0, 0, 0), |open| *lock(&open.progress))
+    }
+
     /// Imports `name` on a thread of its own (once: a repeated ask while
     /// it runs or after it finished does nothing). False when the archive
     /// is not open.
@@ -462,6 +476,7 @@ impl Classic {
         if !lock(&open.asked).insert((kind, name.to_string())) {
             return true;
         }
+        lock(&open.progress).0 += 1;
         let name = name.to_string();
         let worker = Arc::clone(&open);
         let asked_name = name.clone();
@@ -476,6 +491,16 @@ impl Classic {
                         .importer
                         .import_character_motions(&name, &worker.cache),
                 };
+                let size = r
+                    .as_ref()
+                    .ok()
+                    .and_then(|p| std::fs::metadata(p).ok())
+                    .map_or(0, |m| m.len());
+                {
+                    let mut progress = lock(&worker.progress);
+                    progress.1 += 1;
+                    progress.2 = progress.2.saturating_add(size);
+                }
                 lock(&worker.done).push(Done {
                     kind,
                     name,
@@ -484,6 +509,7 @@ impl Classic {
             });
         if spawned.is_err() {
             lock(&open.asked).remove(&(kind, asked_name));
+            lock(&open.progress).0 -= 1;
         }
         spawned.is_ok()
     }

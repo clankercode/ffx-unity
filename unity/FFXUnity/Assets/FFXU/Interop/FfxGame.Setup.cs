@@ -1,0 +1,67 @@
+#nullable enable
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using static FFXU.Interop.NativeMethods;
+
+namespace FFXU.Interop
+{
+    public sealed partial class FfxGame
+    {
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void SetupProgress(uint stage, ulong done, ulong total);
+
+        [Serializable]
+        public sealed class SetupCheck
+        {
+            public string archiveError = "", executableError = "", startupError = "", cacheError = "", cacheVolume = "", sha256 = "";
+            public long availableBytes, fullBytes, onDemandBytes;
+            public int archiveEntries, cacheFormat;
+            public bool onDemand, full;
+        }
+
+        [Serializable]
+        private sealed class SetupOpenResult { public string error = ""; }
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_game_check([MarshalAs(UnmanagedType.LPUTF8Str)] string game,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string cache, SetupProgress? progress, out NativeMethods.Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_setup_classic_open([MarshalAs(UnmanagedType.LPUTF8Str)] string game,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string cache, out NativeMethods.Buffer result);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_setup_import_all([MarshalAs(UnmanagedType.LPUTF8Str)] string game,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string cache, SetupProgress? progress, out NativeMethods.Buffer result);
+
+        public static void ImportClassicForSetup(string game, string cache, SetupProgress progress)
+        {
+            string error = SetupJson<SetupOpenResult>(ffxu_setup_import_all(game, cache, progress, out var result), result).error;
+            if (error.Length > 0) throw new System.IO.IOException(error);
+        }
+
+        // No live Game handle. These calls and JsonUtility.FromJson can run on a worker.
+        public static SetupCheck CheckInstallation(string game, string cache, SetupProgress? progress = null) =>
+            SetupJson<SetupCheck>(ffxu_game_check(game, cache, progress, out var result), result);
+
+        public static string OpenClassicForSetup(string game, string cache) =>
+            SetupJson<SetupOpenResult>(ffxu_setup_classic_open(game, cache, out var result), result).error;
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_classic_progress(out ulong requested, out ulong finished, out ulong bytes);
+
+        public static (ulong Requested, ulong Finished, ulong OutputBytes) ClassicProgress()
+        {
+            ffxu_classic_progress(out var requested, out var finished, out var bytes);
+            return (requested, finished, bytes);
+        }
+
+        private static T SetupJson<T>(int status, NativeMethods.Buffer result)
+        {
+            var bytes = Bytes(status, result);
+            if (bytes.Length == 0) throw new InvalidOperationException("The native setup plug-in returned no result.");
+            return Parse<T>(Encoding.UTF8.GetString(bytes));
+        }
+    }
+}

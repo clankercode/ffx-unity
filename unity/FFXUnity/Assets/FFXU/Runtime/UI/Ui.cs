@@ -21,6 +21,7 @@ namespace FFXU.Runtime.UI
         internal int DamageNumbers => _hud.VisibleNumbers;
         private PanelSettings _settings;
         private FontAsset _textFont;
+        private bool _cjkLoaded;
         private readonly List<FontAsset> _fontFallbacks = new();
         private BattleHudView _hud;
         private FieldMenuView _field;
@@ -36,7 +37,19 @@ namespace FFXU.Runtime.UI
         private static void RegisterOpening() => GameHost.WantNativeOpening = () => !OptionsPanel.SkipIntro;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        private static void Install()
+        private static void InstallAtSceneLoad()
+        {
+            if (!GameHost.UsesSetup && !GameSettings.Flag("boot-first-frame")) { Install(); Instance?.LoadCjkFonts("jp"); }
+        }
+
+        // Called after the first setup frame; safe to call again on the fast acceptance path.
+        internal static void BuildDeferred(string language = null)
+        {
+            Install();
+            Instance?.LoadCjkFonts(language);
+        }
+
+        internal static void Install()
         {
             if (GameHost.Instance == null || Instance != null) return;
             var layer = new GameObject("FFXU game UI");
@@ -80,8 +93,13 @@ namespace FFXU.Runtime.UI
             if (font == null) return;
             _textFont = FontAsset.CreateFontAsset(font);
             if (_textFont == null) return;
-            // The archive supplies the dialogue bytes. For system language coverage, use
-            // the same class of installed CJK fallbacks as the gd-ffx native text views.
+            root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_textFont));
+        }
+
+        private void LoadCjkFonts(string language)
+        {
+            if (_cjkLoaded || _textFont == null || language is not ("jp" or "kr" or "ch")) return;
+            _cjkLoaded = true;
             string[] families = { "Noto Sans CJK JP", "Yu Gothic", "Meiryo", "Noto Sans CJK KR", "Malgun Gothic", "Noto Sans CJK SC", "Microsoft YaHei" };
             var installed = new HashSet<string>(Font.GetOSInstalledFontNames(), StringComparer.OrdinalIgnoreCase);
             foreach (string family in families)
@@ -91,7 +109,6 @@ namespace FFXU.Runtime.UI
                 if (fallback != null) _fontFallbacks.Add(fallback);
             }
             _textFont.fallbackFontAssetTable = _fontFallbacks;
-            root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_textFont));
         }
 
         internal MenuList Menu(VisualElement parent, string name, bool horizontal = false)
@@ -113,6 +130,7 @@ namespace FFXU.Runtime.UI
                     _opening.Tick(host, game, Flash, now);
                 }
                 if (host.View.Current is not { } s) return;
+                LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
                 if (_decoded != host.View.Decoded)
                 {
