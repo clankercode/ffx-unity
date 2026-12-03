@@ -11,7 +11,9 @@ save=${1:-all}
 paths=(classic remastered)
 [[ "$save" == all ]] || paths=("${2:-classic}")
 root=$(cd "$(dirname "$0")/.." && pwd)
-scratch="$root/.scratch"
+# shellcheck source=tools/shared.sh
+. "$root/tools/shared.sh"
+scratch="$shared/.scratch"   # the oracle's pictures and its gd-ffx copy are the main tree's, for every worktree
 ref="$scratch/refs/gd-ffx"
 copy="$scratch/gd-ffx"
 state="$scratch/gd-ffx-state"

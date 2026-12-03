@@ -3,6 +3,8 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 project="$root/unity/FFXUnity"
 scratch="$root/.scratch"
+# shellcheck source=tools/shared.sh
+. "$root/tools/shared.sh"   # $shared: the main tree (the machine-wide Unity lock lives there)
 usage() {
     printf 'Usage: %s check|build win64|build linux64|test|test PlayMode|csproj|quickbuild|settings|configure-splash|open\n' "$0" >&2
     exit 2
@@ -72,13 +74,15 @@ run_method() {
         return 1
     fi
 }
-mkdir -p "$scratch"
+mkdir -p "$scratch" "$shared/.scratch"
 # One lock for the whole command: the mirror sync, the editor run, the build of the
-# generated projects and the log checks. Lanes share the mirror; without this, another
-# lane's sync could replace the sources between this sync and this editor's start.
-exec 9>"$scratch/unity.lock"
+# generated projects and the log checks. Lanes in the main tree share its mirror; without
+# this, another lane's sync could replace the sources between this sync and this editor's
+# start. The lock is the main tree's from every worktree too: one heavy Unity job at a
+# time on the machine (each worktree has its own mirror and Library).
+exec 9>"$shared/.scratch/unity.lock"
 if ! flock --exclusive --nonblock 9; then
-    printf 'Waiting for another Unity job (.scratch/unity.lock)...\n' >&2
+    printf 'Waiting for another Unity job (%s/.scratch/unity.lock)...\n' "$shared" >&2
     flock --exclusive 9
 fi
 export FFXU_PLAYER_DIR="${FFXU_PLAYER_DIR:-$root/.build/player}"
