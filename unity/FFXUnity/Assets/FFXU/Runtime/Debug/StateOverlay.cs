@@ -152,6 +152,7 @@ namespace FFXU.Runtime
             time.Add(hold);
             var next = new Button(NextSnapshot) { text = "Next available snapshot" };
             time.Add(next); card.Add(time);
+            card.Add(new Label("Native pause / single-step unavailable: requires core support."));
             card.Add(new Label("View controls only: the native core keeps running."));
             _status.text = _response;
             card.Add(_status);
