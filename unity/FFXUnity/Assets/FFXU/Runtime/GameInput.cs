@@ -23,6 +23,11 @@ namespace FFXU.Runtime
         private readonly int[] _queuedHold = new int[256];
         private readonly long[] _holdUntil = new long[256];
         private readonly long[] _upUntil = new long[256];
+        // Wall-clock caps on the same: a press that pauses the game (Start, a menu that halts the field) stops the
+        // update number, so the release would never come by updates alone.
+        private readonly double[] _holdDeadline = new double[256];
+        private readonly double[] _upDeadline = new double[256];
+        private const double HoldCapBase = 0.25, HoldCapPerUpdate = 0.05, UpCap = 0.1;
 
         public void Tap(int scan, double until)
         {
@@ -66,13 +71,21 @@ namespace FFXU.Runtime
                 bool paced = false;
                 if (_holdUntil[i] != 0)
                 {
-                    if (update >= _holdUntil[i]) { _holdUntil[i] = 0; _upUntil[i] = update + 2; }
+                    // released after its updates, or after the wall-clock cap when the game stopped updating
+                    if (update >= _holdUntil[i] || now >= _holdDeadline[i])
+                    {
+                        _holdUntil[i] = 0;
+                        _upUntil[i] = update + 2;
+                        _upDeadline[i] = now + UpCap;
+                    }
                     else paced = true;
                 }
-                if (_holdUntil[i] == 0 && _queued[i] > 0 && update >= 0 && update >= _upUntil[i] && focused)
+                bool upDone = update >= _upUntil[i] || now >= _upDeadline[i];
+                if (_holdUntil[i] == 0 && _queued[i] > 0 && update >= 0 && upDone && focused)
                 {
                     _queued[i]--;
                     _holdUntil[i] = update + _queuedHold[i];
+                    _holdDeadline[i] = now + HoldCapBase + HoldCapPerUpdate * _queuedHold[i];
                     paced = true;
                 }
                 bool next = down[i] || (focused && (_taps[i] > now || paced));
@@ -92,6 +105,8 @@ namespace FFXU.Runtime
             Array.Clear(_queued, 0, _queued.Length);
             Array.Clear(_holdUntil, 0, _holdUntil.Length);
             Array.Clear(_upUntil, 0, _upUntil.Length);
+            Array.Clear(_holdDeadline, 0, _holdDeadline.Length);
+            Array.Clear(_upDeadline, 0, _upDeadline.Length);
             Poll(game, false, false, -1);
         }
 
