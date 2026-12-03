@@ -30,6 +30,9 @@ gd-ffx's `DebugView.cs`, `BenchTest.cs`, `SaveTest.cs` and `LoadTest.cs` at
 
 Neither the original game nor its assets are distributed with this project.
 
+The game UI bundles Lato Regular, copyright Łukasz Dziedzic, under the
+[SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/UI/Lato-LICENSE.txt).
+
 ## Standalone C# readers
 
 `game/FFXU.Game.Archive`, `game/FFXU.Game.Atel`, and the save field names
