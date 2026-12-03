@@ -1,0 +1,50 @@
+.map-root { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.map-dim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgb(3, 12, 17); }
+.map-picture { position: absolute; }
+.map-caption {
+    position: absolute; flex-direction: row; align-items: center; justify-content: center;
+}
+.map-caption-pill {
+    flex-direction: row; align-items: center; padding: 2px 10px 3px 6px; border-radius: 11px;
+    background-color: rgba(7, 24, 31, 0.78); border-width: 1px; border-color: rgba(132, 200, 186, 0.35);
+}
+.map-caption-text { color: #dcefe8; font-size: 13px; margin: 0; padding: 0; -unity-text-align: middle-left; }
+.map-key {
+    color: #f3c787; font-size: 11px; -unity-font-style: bold; margin: 0 7px 0 0; padding: 0 5px 1px 5px;
+    border-radius: 4px; border-width: 1px; border-color: rgba(243, 199, 135, 0.6); background-color: rgba(243, 199, 135, 0.1);
+    -unity-text-align: middle-center;
+}
+.map-chrome { position: absolute; overflow: hidden; }
+.map-head { position: absolute; left: 28px; top: 20px; }
+.map-kicker { color: #84c8ba; font-size: 12px; letter-spacing: 3px; -unity-font-style: bold; margin: 0; padding: 0; }
+.map-title { color: #f6f7ee; font-size: 30px; -unity-font-style: bold; margin: 2px 0 0 0; padding: 0; text-shadow: 0 2px 6px rgba(2, 12, 16, 0.9); }
+.map-badge {
+    position: absolute; right: 28px; top: 24px; color: #f3c787; font-size: 12px; letter-spacing: 3px; -unity-font-style: bold;
+    padding: 3px 12px 4px 12px; border-radius: 12px; border-width: 1px; border-color: rgba(243, 199, 135, 0.55);
+    background-color: rgba(7, 24, 31, 0.72);
+}
+.map-compass { position: absolute; right: 28px; top: 58px; align-items: center; }
+.map-needle { width: 40px; height: 40px; }
+.map-compass-text { color: #84c8ba; font-size: 9px; letter-spacing: 2px; -unity-font-style: bold; margin: 3px 0 0 0; padding: 0; }
+.map-foot {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 44px; flex-direction: row; align-items: center;
+    justify-content: space-between; padding: 0 26px 0 22px; background-color: rgba(5, 18, 24, 0.66);
+    border-top-width: 1px; border-top-color: rgba(132, 200, 186, 0.22);
+    border-bottom-left-radius: 17px; border-bottom-right-radius: 17px;
+}
+.map-row { flex-direction: row; align-items: center; }
+.map-legend-item { flex-direction: row; align-items: center; margin-right: 16px; }
+.map-icon { width: 20px; height: 20px; margin-right: 4px; }
+.map-legend-text { color: #cfe3de; font-size: 13px; margin: 0; padding: 0; }
+.map-hint { color: #9dbcb9; font-size: 13px; margin: 0 14px 0 0; padding: 0; }
+.map-pin { position: absolute; left: 50%; top: 50%; width: 0; height: 0; align-items: center; justify-content: flex-end; }
+.map-exit {
+    position: absolute; left: 50%; top: 50%; color: #fff0d0; font-size: 14px; white-space: nowrap; margin: 0;
+    padding: 2px 9px 3px 9px; border-radius: 4px; background-color: rgba(6, 22, 29, 0.86);
+    border-width: 1px; border-color: rgba(243, 199, 135, 0.5); border-bottom-width: 2px; border-bottom-color: #f3c787;
+}
+.map-stem { position: absolute; left: 50%; top: 50%; background-color: rgba(243, 199, 135, 0.85); }
+.map-you {
+    position: absolute; top: 17px; color: #1c1405; font-size: 11px; -unity-font-style: bold; letter-spacing: 1px; margin: 0;
+    padding: 1px 7px 2px 7px; border-radius: 8px; background-color: #ffd67a;
+}

@@ -148,6 +148,11 @@ client implements:
   - ListRooms and Who are counted, Admin is not, and Admin is never resent after a resume;
   - `grace_ms` 0 means a fresh Hello.
 
+  **Presence Pose vectors** (channel 1): relay `proto2-contract` at `60db22e`, `docs/presence-vectors.json` (sha1
+  begins `9ee09a90`). Six encode cases (the 29-byte base and the 35-byte avatar tail) and nine reader-rule cases
+  (a partial tail, the gait cap at 200, NaN and range rejects). The browser seat implements this layout first
+  (Wander mode is presence only).
+
   The chief sends the merge commit.
 
 **What this means for FFXU:**
