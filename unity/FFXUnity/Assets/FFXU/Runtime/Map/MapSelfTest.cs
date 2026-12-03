@@ -97,11 +97,18 @@ namespace FFXU.Runtime.RoomMap
             // closed: the game must run again
             map.ForcedProgress = null;
             map.State.Close();
-            for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
+            // the closing takes a third of a second of the map's own clock, which a slow software renderer stretches:
+            // count frames, not seconds (it must be shut within 120 frames), then give the game time to move
+            int frames = 0;
+            while (map.State.Active && frames++ < 120) yield return null;
+            bool shut = !map.State.Active;
+            double until = Time.realtimeSinceStartupAsDouble + 6;
+            while (host.View.Current!.Update <= still && Time.realtimeSinceStartupAsDouble < until) yield return null;
+            for (int k = 0; k < 3; k++) yield return null;
             long after = host.View.Current!.Update;
-            bool ok = paused && claimed && still == held && after > still && !host.Game.IsPaused && !map.State.Active;
+            bool ok = paused && claimed && still == held && after > still && !host.Game.IsPaused && shut;
             Finish(ok, $"{minimap}; opened at update {before}; held {held} -> {still} (parked {paused}, the map's own pause {claimed}); "
-                + $"closed and ran on to {after} (parked {host.Game.IsPaused})");
+                + $"shut {shut} after {frames} frame(s) and ran on to {after} (parked {host.Game.IsPaused})");
         }
 
         private static IEnumerator Shot(string dir, string name)

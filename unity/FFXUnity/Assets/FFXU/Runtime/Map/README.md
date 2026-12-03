@@ -16,8 +16,10 @@ own shader.
 - **Markers:** the player (an arrow that shows facing), the party, people, creatures, save spheres, treasure chests
   and exits. Save spheres, chests and exits beyond the circle's edge are pinned to the rim with a pointer.
 - **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
-  of a second while its camera pulls out to frame the whole room, in the part of the panel that the title and the
-  legend leave free. The game is held while it is open. Each exit is labelled with the place it leads to.
+  of a second while its camera pulls out to frame the whole room in the part of the panel that the title and the
+  legend leave free: the floor and the walls the map draws around it, but the floor never fills less than about
+  70% of that area (walls beyond that run off the panel's edge). The game is held while it is open. Each exit is
+  labelled with the place it leads to.
   - Orbit: drag with the left button, the pad's right stick, or the arrow keys.
   - Zoom: the wheel, the pad's triggers, or a pinch.
   - Pan: drag with the right button, the pad's left stick, or two fingers.
@@ -60,9 +62,9 @@ The picture is made in two steps, so the costly one need not run every frame:
    view by a homography of the ground plane, which is exact for points at the player's height. The markers and the
    frame (vignette, ring, shape in alpha) are drawn over it.
 
-At rest the room's picture is redrawn at 20 Hz, a little wider than the circle, and only when the view moved. The
-markers and the glide between redraws run at the full frame rate. While the room map opens, and while it is open, the
-room is redrawn every frame.
+While the player walks, the room's picture is redrawn at 20 Hz, a little wider than the circle; the markers and the
+glide between redraws run at the full frame rate. When neither the camera nor any marker moved, nothing is drawn at
+all: the last picture stays. While the room map opens, and while it is open, the room is redrawn every frame.
 
 **The floor field.** `WalkGeometry` bakes a small texture over the room: for each texel, the distance to the walkable
 floor and the height of the nearest floor. `MapSurface.shader` reads it to drop everything far from the floor and
@@ -95,9 +97,13 @@ Markers come only from the game's live state and the room's own script. Nothing 
   whose destination has no name gets a marker and no label.
 
 **When markers meet.** The player's arrow is drawn last and never moves. An exit, a save sphere or a chest that
-would sit under it, or under one another, is moved aside on the screen by its own width (`MapMarkers.Spread`);
-people stay where they stand. In the room map an exit's label takes the first free place above or below its marker,
-near or further off, joined to it by a line, and never covers the player's tag, a marker or another label.
+overlaps it, or one another, is moved aside on the screen (`MapMarkers.Spread`); people stay where they stand. A
+thing the player stands on (its middle within half the arrow's radius) is not moved: it stays under the arrow.
+
+**Labels.** In the room map `MapLabels.Place` puts each exit's label above, below, right or left of its marker, near
+or further off, on the side with the most room, and joins the two with a line from the marker's edge. Neither the
+label nor its line may touch the player's arrow, its tag, another marker, or a label or line placed before. An exit
+the player stands on is named beside the arrow and its tag as one group, never through them.
 
 Not shown, because the data is not in the state API yet: the current objective's direction (the game's guide map
 destination marker) and the game's own "minimap off" flag. Both need a small native read.
@@ -122,7 +128,8 @@ Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a priv
 # pictures: the minimap, eight frames of the opening, the room map and two orbited views
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-shots=<dir>
 # another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
-# the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb)
+# the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
+# walking, the room map, each beside a baseline without the map
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>
 ```
 
