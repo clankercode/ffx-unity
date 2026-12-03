@@ -162,6 +162,12 @@ client implements:
   - bound role changes, so a mode that flips back and forth doesn't churn;
   - never decide admission from `RoomList`.
 
+  **ffx-multiplayer's avatars** (mod `main` at `4d76e39`): remote players walk as any of 14 field models (8 party
+  and 6 story NPCs), loaded on demand. The wire is unchanged: the pose's optional tail is `model` (`u16`, offset 29)
+  then `gait` (`f32`, offset 31). A client that draws remote players maps `model` to its own models and falls back
+  to the colour ring for a key it doesn't know. The keys are in the mod's `Presence/Avatar.Pure.cs` (`AvatarModels`).
+  FFXU could draw these with `StateView3D`'s character models, which it already loads.
+
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
   map's title. That's the save record's `+0x0e`, or `+0xd4` when `+0xd6` is set. The mod debounces it over 3 s and
