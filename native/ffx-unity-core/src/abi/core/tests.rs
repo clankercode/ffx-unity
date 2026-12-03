@@ -1,6 +1,7 @@
 use super::*;
 use std::ffi::{CStr, CString};
 use std::path::Path;
+use std::slice;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -111,6 +112,13 @@ fn headless_real_clock_and_besaid_devsave() {
     wait_for(g, || {
         let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
         s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+    });
+    // A setter is accepted synchronously, but completion is reported by the
+    // game-thread observer at the next frame boundary.
+    let party = [0, 1, 2, 3, 4, 5, 6, 0xff];
+    assert_eq!(unsafe { ffxu_set_battle_party(g, party.as_ptr(), 8) }, 1);
+    wait_for(g, || {
+        text(g, ffxu_request_results).contains("battle party updated")
     });
     // Measure after the map has reached steady state, not during data loading.
     let a = unsafe { ffxu_snapshot_update(g) };

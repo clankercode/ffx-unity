@@ -53,6 +53,8 @@ int32_t ffxu_cloth_held(ffxu_game *g, int64_t update, ffxu_buf *out);
 int32_t ffxu_cloth_address(ffxu_game *g, ffxu_buf *out);
 
 int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t formation);
+/* Queues eight party slots (0xff for empty) on the game thread before a
+ * subsequently queued battle. Completion appears in ffxu_request_results. */
 int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
 /* May return 0 and set last_error when safe map transitions are unavailable. */
