@@ -129,24 +129,26 @@ namespace FFXU.Runtime.RoomMap
             report.Append($"  \"room\": \"{map.Summary}\",\n  \"phases\": [\n");
             float seconds = GameSettings.Int("map-bench-seconds", 6);
             // each phase next to its own baseline: the same world, with and without the map
-            (string Name, bool Off, float? Progress, bool Redraw)[] phases =
+            (string Name, bool Off, float? Progress, bool Redraw, bool Moving)[] phases =
             {
-                ("running, no map", true, null, false), ("minimap", false, 0f, false), ("minimap, room redrawn every frame", false, 0f, true),
-                ("running, no map (again)", true, null, false),
-                ("room map", false, 1f, false), ("room map, room redrawn every frame", false, 1f, true),
-                ("held, no map", true, null, false)
+                ("running, no map", true, null, false, false), ("minimap, standing", false, 0f, false, false), ("minimap, walking", false, 0f, false, true),
+                ("minimap, room redrawn every frame", false, 0f, true, true),
+                ("running, no map (again)", true, null, false, false),
+                ("room map", false, 1f, false, false), ("room map, room redrawn every frame", false, 1f, true, true),
+                ("held, no map", true, null, false, false)
             };
             double[] gpuMs = new double[phases.Length], frameMs = new double[phases.Length];
+            double perTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             for (int p = 0; p < phases.Length; p++)
             {
                 var phase = phases[p];
                 bool heldBaseline = phase.Name.StartsWith("held", StringComparison.Ordinal);
-                map.ForceOff = phase.Off; map.ForcedProgress = phase.Off ? null : phase.Progress; map.AlwaysRedraw = phase.Redraw;
+                map.ForceOff = phase.Off; map.ForcedProgress = phase.Off ? null : phase.Progress; map.AlwaysRedraw = phase.Redraw; map.Moving = phase.Moving;
                 // the map lets go of its own pause a frame after it shuts: hold the baseline only after that
                 for (float t = 0; t < .4f; t += Time.unscaledDeltaTime) yield return null;
                 if (heldBaseline) host.Game!.SetPaused(true);
                 for (float t = 0; t < 1.1f; t += Time.unscaledDeltaTime) yield return null;
-                map.Measure = true; map.Cost = default;
+                map.Measure = true; map.Cost = default; map.Parts = default;
                 double sum = 0; int n = 0, frames = 0;
                 double start = Time.realtimeSinceStartupAsDouble;
                 while (Time.realtimeSinceStartupAsDouble - start < seconds)
@@ -159,19 +161,26 @@ namespace FFXU.Runtime.RoomMap
                 map.Measure = false;
                 if (heldBaseline) host.Game!.SetPaused(false);
                 var cost = map.Cost;
+                var parts = map.Parts;
+                int ticks = Mathf.Max(cost.Frames, 1);
                 gpuMs[p] = n > 0 ? sum / n : -1; frameMs[p] = elapsed / frames * 1000;
-                double cpu = cost.Frames > 0 ? 1000.0 * cost.Ticks / System.Diagnostics.Stopwatch.Frequency / cost.Frames : 0;
+                double cpu = cost.Frames > 0 ? cost.Ticks * perTick / cost.Frames : 0, bytes = cost.Frames > 0 ? (double)cost.Bytes / cost.Frames : 0;
                 report.Append(string.Format(CultureInfo.InvariantCulture,
-                    "    {{\"phase\": \"{0}\", \"gpu_ms\": {1:F4}, \"frame_ms\": {2:F4}, \"frames\": {3}, \"map_main_thread_ms\": {4:F4}, \"map_bytes_per_frame\": {5:F1}}}{6}\n",
-                    phase.Name, gpuMs[p], frameMs[p], frames, cpu, cost.Frames > 0 ? (double)cost.Bytes / cost.Frames : 0, p + 1 < phases.Length ? "," : ""));
-                Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx map bench: {0}: GPU {1:F3} ms, frame {2:F3} ms, map main thread {3:F4} ms, {4:F1} B/frame",
-                    phase.Name, gpuMs[p], frameMs[p], cpu, cost.Frames > 0 ? (double)cost.Bytes / cost.Frames : 0));
+                    "    {{\"phase\": \"{0}\", \"gpu_ms\": {1:F4}, \"frame_ms\": {2:F4}, \"frames\": {3}, \"map_main_thread_ms\": {4:F4}, \"map_bytes_per_frame\": {5:F1}, "
+                    + "\"room_ms\": {6:F4}, \"markers_ms\": {7:F4}, \"picture_ms\": {8:F4}, \"rooms_drawn\": {9}, \"pictures_drawn\": {10} }}{11}\n",
+                    phase.Name, gpuMs[p], frameMs[p], frames, cpu, bytes, parts.Room * perTick / ticks, parts.Mark * perTick / ticks, parts.Picture * perTick / ticks,
+                    parts.Rooms, parts.Pictures, p + 1 < phases.Length ? "," : ""));
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx map bench: {0}: GPU {1:F3} ms, frame {2:F3} ms, map main thread {3:F4} ms (room {5:F4}, markers {6:F4}, picture {7:F4}; {8} room and {9} picture draw(s) in {10} frames), {4:F1} B/frame",
+                    phase.Name, gpuMs[p], frameMs[p], cpu, bytes, parts.Room * perTick / ticks, parts.Mark * perTick / ticks, parts.Picture * perTick / ticks, parts.Rooms, parts.Pictures, cost.Frames));
             }
+            map.Moving = false;
             gpu.Dispose();
             report.Append("  ],\n");
+            double running = (gpuMs[0] + gpuMs[4]) / 2;
             report.Append(string.Format(CultureInfo.InvariantCulture,
-                "  \"minimap_gpu_ms\": {0:F4}, \"minimap_redraw_gpu_ms\": {1:F4}, \"room_map_gpu_ms\": {2:F4}, \"room_map_redraw_gpu_ms\": {3:F4}\n}}\n",
-                gpuMs[1] - (gpuMs[0] + gpuMs[3]) / 2, gpuMs[2] - (gpuMs[0] + gpuMs[3]) / 2, gpuMs[4] - gpuMs[6], gpuMs[5] - gpuMs[6]));
+                "  \"minimap_gpu_ms\": {0:F4}, \"minimap_walking_gpu_ms\": {1:F4}, \"minimap_redraw_gpu_ms\": {2:F4}, \"room_map_gpu_ms\": {3:F4}, \"room_map_redraw_gpu_ms\": {4:F4}\n}}\n",
+                gpuMs[1] - running, gpuMs[2] - running, gpuMs[3] - running, gpuMs[5] - gpuMs[7], gpuMs[6] - gpuMs[7]));
             file = Path.GetFullPath(file);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllText(file, report.ToString());

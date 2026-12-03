@@ -381,32 +381,157 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void ThingsOnOneSpotPartAndNothingHidesUnderThePlayer()
+        public void ThingsPartAndWhatThePlayerStandsOnStaysUnderTheArrow()
         {
-            // the player, an exit and a save sphere on one spot, a person beside them, a chest far off
-            var at = new[] { new Vector2(100, 50), new Vector2(100, 50), new Vector2(101, 50), new Vector2(104, 52), new Vector2(400, 0), new Vector2(100, 50) };
-            var radius = new[] { 10f, 7, 7, 4, 6, 7 };
+            // the player on an exit, a save sphere half under the arrow, a chest just beside it, a person, a chest far off
+            var at = new[] { new Vector2(100, 50), new Vector2(102, 51), new Vector2(109, 50), new Vector2(100, 62), new Vector2(104, 52), new Vector2(400, 0), new Vector2(100, 50) };
+            var radius = new[] { 10f, 7, 7, 6, 4, 6, 7 };
             const byte thing = MapMarkers.Drawn | MapMarkers.Thing;
-            var how = new byte[] { MapMarkers.Drawn, thing, thing, MapMarkers.Drawn, thing, 0 };
-            MapMarkers.Spread(at, radius, how, at.Length, 0, 2);
+            var how = new byte[] { MapMarkers.Drawn, thing, thing, thing, MapMarkers.Drawn, thing, 0 };
+            var clear = new float[at.Length];
+            MapMarkers.Spread(at, radius, how, clear, at.Length, 0, 2);
             Assert.That(at[0], Is.EqualTo(new Vector2(100, 50)), "the player stays");
-            Assert.That(Vector2.Distance(at[1], at[0]), Is.GreaterThanOrEqualTo(18.9f), "the exit is clear of the player");
-            Assert.That(Vector2.Distance(at[2], at[0]), Is.GreaterThanOrEqualTo(18.9f), "the save sphere is clear of the player");
-            Assert.That(Vector2.Distance(at[1], at[2]), Is.GreaterThanOrEqualTo(12f), "and they are clear of each other");
-            Assert.That(Vector2.Distance(at[1], at[0]), Is.LessThan(45), "but still beside the spot");
-            Assert.That(at[3], Is.EqualTo(new Vector2(104, 52)), "people stay where they stand");
-            Assert.That(at[4], Is.EqualTo(new Vector2(400, 0)), "a marker with room is not moved");
-            Assert.That(at[5], Is.EqualTo(new Vector2(100, 50)), "a marker that is not drawn is not moved");
+            Assert.That(at[1], Is.EqualTo(new Vector2(102, 51)), "the exit the player stands on stays, under the arrow");
+            Assert.That(how[1] & MapMarkers.Held, Is.Not.Zero, "and is marked as held");
+            Assert.That(Vector2.Distance(at[2], at[0]), Is.InRange(14f, 19.1f), "the save sphere half under the arrow moves most of the way out");
+            Assert.That(how[2] & MapMarkers.Held, Is.Zero);
+            Assert.That(Vector2.Distance(at[3], at[0]), Is.GreaterThanOrEqualTo(17.9f), "the chest beside the arrow is clear of it");
+            Assert.That(Vector2.Distance(at[2], at[3]), Is.GreaterThanOrEqualTo(14f), "and the two are clear of each other");
+            Assert.That(Vector2.Distance(at[3], at[0]), Is.LessThan(45), "but still beside the spot");
+            Assert.That(at[4], Is.EqualTo(new Vector2(104, 52)), "people stay where they stand");
+            Assert.That(at[5], Is.EqualTo(new Vector2(400, 0)), "a marker with room is not moved");
+            Assert.That(at[6], Is.EqualTo(new Vector2(100, 50)), "a marker that is not drawn is not moved");
+            // walking up to a thing does not make it jump: a little further in, a little less moved
+            float before = float.MaxValue;
+            for (float d = 10; d >= 5; d -= .25f)
+            {
+                var pair = new[] { Vector2.zero, new Vector2(d, 0) };
+                MapMarkers.Spread(pair, new[] { 10f, 7f }, new[] { MapMarkers.Drawn, thing }, new float[2], 2, 0, 2);
+                Assert.That(pair[1].x, Is.LessThanOrEqualTo(before + 1e-3f), $"at {d}");
+                Assert.That(before == float.MaxValue || before - pair[1].x < 3.5f, Is.True, $"at {d}: no jump ({before} to {pair[1].x})");
+                before = pair[1].x;
+            }
             // the same input gives the same picture: no flicker
-            var again = new[] { new Vector2(100, 50), new Vector2(100, 50), new Vector2(101, 50) };
-            MapMarkers.Spread(again, radius, how, 3, 0, 2);
-            var third = new[] { new Vector2(100, 50), new Vector2(100, 50), new Vector2(101, 50) };
-            MapMarkers.Spread(third, radius, how, 3, 0, 2);
+            var again = new[] { new Vector2(100, 50), new Vector2(120, 50), new Vector2(120, 50) };
+            MapMarkers.Spread(again, radius, new[] { MapMarkers.Drawn, thing, thing }, new float[3], 3, 0, 2);
+            var third = new[] { new Vector2(100, 50), new Vector2(120, 50), new Vector2(120, 50) };
+            MapMarkers.Spread(third, radius, new[] { MapMarkers.Drawn, thing, thing }, new float[3], 3, 0, 2);
             Assert.That(again, Is.EqualTo(third));
+            Assert.That(Vector2.Distance(again[1], again[2]), Is.GreaterThanOrEqualTo(14f), "two things on one spot part");
             // without a player the things still part
             var alone = new[] { new Vector2(0, 0), new Vector2(0, 0) };
-            MapMarkers.Spread(alone, new[] { 5f, 5f }, new[] { thing, thing }, 2, -1, 2);
+            MapMarkers.Spread(alone, new[] { 5f, 5f }, new[] { thing, thing }, new float[2], 2, -1, 2);
             Assert.That(Vector2.Distance(alone[0], alone[1]), Is.GreaterThanOrEqualTo(11.9f));
+        }
+
+        private static readonly Rect Panel = Rect.MinMaxRect(-800, -360, 800, 400);
+
+        private static void AssertClear(MapLabels.Placed placed, Rect own, Rect[] taken, int count, string what)
+        {
+            Assert.That(placed.Fits, Is.True, what + ": a free place was found");
+            Assert.That(MapLabels.Within(Panel, placed.Label), Is.True, what + ": the label is inside the panel");
+            for (int i = 0; i < count; i++)
+            {
+                if (MapLabels.Within(own, taken[i])) continue;
+                Assert.That(placed.Label.Overlaps(taken[i]), Is.False, $"{what}: the label covers nothing ({i})");
+                Assert.That(placed.Leader.Overlaps(taken[i]), Is.False, $"{what}: the line crosses nothing ({i})");
+            }
+            // the line joins the group's edge to the label and stays outside the group
+            Assert.That(placed.Leader.width * placed.Leader.height, Is.GreaterThan(0), what + ": there is a line");
+            var inner = Rect.MinMaxRect(own.xMin + .5f, own.yMin + .5f, own.xMax - .5f, own.yMax - .5f);
+            Assert.That(placed.Leader.Overlaps(inner), Is.False, what + ": the line does not run through its own group");
+        }
+
+        [Test]
+        public void ALabelSitsAboveItsMarkerWhenNothingIsInTheWay()
+        {
+            var spot = new Rect(-8, 92, 16, 16);
+            var taken = new[] { spot };
+            var placed = MapLabels.Place(spot, new Vector2(150, 25), taken, 1, Panel, 9, 34);
+            AssertClear(placed, spot, taken, 1, "alone");
+            Assert.That(placed.Label.yMax, Is.EqualTo(spot.yMin - 9).Within(1e-3f), "above, near");
+            Assert.That(placed.Label.center.x, Is.EqualTo(spot.center.x).Within(1e-3f));
+            Assert.That(placed.Leader.yMax, Is.EqualTo(spot.yMin).Within(1e-3f), "the line ends on the marker's edge");
+        }
+
+        [Test]
+        public void NoLabelOrLineCrossesThePlayersArrowItsTagOrAnotherMarker()
+        {
+            // the player stands on an exit: the arrow, the tag under it, the exit under the arrow, a save sphere to
+            // the right, people above, and a second exit a little way off
+            var arrow = new Rect(88, 188, 24, 24);
+            var tag = new Rect(76, 215, 48, 20);
+            var exit = new Rect(92, 193, 16, 16);
+            var sphere = new Rect(115, 190, 18, 18);
+            var person = new Rect(94, 150, 10, 10);
+            var other = new Rect(40, 262, 16, 16);
+            var taken = new Rect[16];
+            int n = 0;
+            taken[n++] = arrow; taken[n++] = tag; taken[n++] = exit; taken[n++] = sphere; taken[n++] = person; taken[n++] = other;
+            var group = MapLabels.Union(MapLabels.Union(arrow, tag), exit);
+            var first = MapLabels.Place(group, new Vector2(150, 25), taken, n, Panel, 9, 34);
+            AssertClear(first, group, taken, n, "the exit under the player");
+            Assert.That(first.Label.xMax, Is.LessThan(group.xMin), "on the side away from the save sphere");
+            Assert.That(first.Leader.Overlaps(arrow) || first.Leader.Overlaps(tag), Is.False, "the line never crosses the arrow or its tag");
+            taken[n++] = first.Label; taken[n++] = first.Leader;
+            // the second exit's label keeps clear of all of that, the first label and its line too
+            var second = MapLabels.Place(other, new Vector2(170, 25), taken, n, Panel, 9, 34);
+            AssertClear(second, other, taken, n, "the exit beside it");
+            Assert.That(second.Label.Overlaps(first.Label), Is.False);
+            taken[n++] = second.Label; taken[n++] = second.Leader;
+            // a marker straight above an exit: the line does not go through it
+            var below = new Rect(292, 100, 16, 16);
+            var above = new Rect(294, 70, 12, 12);
+            taken[n++] = below; taken[n++] = above;
+            var third = MapLabels.Place(below, new Vector2(120, 25), taken, n, Panel, 9, 34);
+            AssertClear(third, below, taken, n, "an exit under another marker");
+            Assert.That(third.Leader.Overlaps(above), Is.False);
+        }
+
+        [Test]
+        public void ALabelWithNoFreeSideSaysSoAndStaysInThePanel()
+        {
+            var spot = new Rect(-8, -8, 16, 16);
+            var taken = new[] { new Rect(-400, -200, 800, 400) };
+            var placed = MapLabels.Place(spot, new Vector2(150, 25), taken, 1, Panel, 9, 34);
+            Assert.That(placed.Fits, Is.False);
+            Assert.That(placed.Label.xMin, Is.GreaterThanOrEqualTo(Panel.xMin));
+            Assert.That(placed.Label.xMax, Is.LessThanOrEqualTo(Panel.xMax));
+            // at the panel's edge the label takes a side that is inside
+            var edge = new Rect(Panel.xMax - 30, -340, 16, 16);
+            var corner = MapLabels.Place(edge, new Vector2(150, 25), new[] { edge }, 1, Panel, 9, 34);
+            Assert.That(corner.Fits, Is.True);
+            Assert.That(MapLabels.Within(Panel, corner.Label), Is.True);
+        }
+
+        [Test]
+        public void TheRoomMapFramesTheWallsAroundTheFloor()
+        {
+            var hull = new[] { new Vector3(0, 0, 0), new Vector3(400, 0, 0), new Vector3(400, 10, 300), new Vector3(0, 0, 300) };
+            // open country: the ground around the floor, as far as the map draws it, and the walls' height
+            var open = WalkGeometry.Outline(hull, new Bounds(new Vector3(200, 0, 150), new Vector3(9000, 4000, 9000)), 60, 50);
+            Assert.That(open.Length, Is.EqualTo(8));
+            var b = new Bounds(open[0], Vector3.zero);
+            foreach (var p in open) b.Encapsulate(p);
+            Assert.That(b.min.x, Is.EqualTo(-60 * Mathf.Sqrt(.64f)).Within(1f));
+            Assert.That(b.max.y, Is.EqualTo(60).Within(1e-3f), "the walls' tops are framed");
+            Assert.That(b.min.y, Is.EqualTo(0).Within(1e-3f));
+            // a room with tight walls is framed on its walls, with the least margin where the floor reaches past them
+            var shell = new Bounds(new Vector3(200, 20, 180), new Vector3(430, 40, 300));
+            var tight = WalkGeometry.Outline(hull, shell, 60, 50);
+            b = new Bounds(tight[0], Vector3.zero);
+            foreach (var p in tight) b.Encapsulate(p);
+            Assert.That(b.min.x, Is.EqualTo(shell.min.x).Within(1e-3f), "out to the wall");
+            Assert.That(b.max.x, Is.EqualTo(shell.max.x).Within(1e-3f));
+            Assert.That(b.max.y, Is.EqualTo(shell.max.y).Within(1e-3f), "up to the wall's top");
+            Assert.That(b.min.z, Is.LessThan(-5f), "the floor past the walls keeps a margin");
+            foreach (var p in hull) Assert.That(b.Contains(p), Is.True, "the floor is always inside");
+            // a painted room: the floor and the least margin
+            var flat = WalkGeometry.Outline(hull, null, 0, 0);
+            b = new Bounds(flat[0], Vector3.zero);
+            foreach (var p in flat) b.Encapsulate(p);
+            Assert.That(b.size.y, Is.EqualTo(10).Within(1e-3f));
+            Assert.That(b.min.x, Is.InRange(-12f, -8f));
         }
 
         [Test]

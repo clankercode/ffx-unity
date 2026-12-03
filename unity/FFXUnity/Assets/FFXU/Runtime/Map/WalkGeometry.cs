@@ -131,6 +131,41 @@ namespace FFXU.Runtime.RoomMap
             return g;
         }
 
+        /// <summary>
+        /// What the room map frames: the floor's outline pushed outwards by <paramref name="margin"/> (the walls and
+        /// ground around the floor that the map still draws), at the floor's height and <paramref name="rise"/>
+        /// above it (the walls' tops). <paramref name="shell"/> is the bounds of the room's own geometry: the
+        /// outline is not pushed past it, so a room with tight walls is framed on its walls. It always keeps
+        /// <paramref name="least"/> around the floor, also where the floor reaches past the geometry.
+        /// </summary>
+        public static Vector3[] Outline(Vector3[] hull, Bounds? shell, float margin, float rise, float least = 12)
+        {
+            if (hull.Length == 0) return hull;
+            var middle = Vector3.zero;
+            foreach (var p in hull) middle += p;
+            middle /= hull.Length;
+            var outline = new Vector3[hull.Length * 2];
+            for (int i = 0; i < hull.Length; i++)
+            {
+                var p = hull[i];
+                var away = new Vector3(p.x - middle.x, 0, p.z - middle.z);
+                away = away.sqrMagnitude > 1e-6f ? away.normalized : Vector3.zero;
+                var far = p + away * Mathf.Max(margin, least);
+                float top = p.y + rise;
+                if (shell is { } s)
+                {
+                    var near = p + away * least;
+                    // no further out than the room's geometry, and never nearer than the least margin
+                    far.x = away.x >= 0 ? Mathf.Max(Mathf.Min(far.x, s.max.x), near.x) : Mathf.Min(Mathf.Max(far.x, s.min.x), near.x);
+                    far.z = away.z >= 0 ? Mathf.Max(Mathf.Min(far.z, s.max.z), near.z) : Mathf.Min(Mathf.Max(far.z, s.min.z), near.z);
+                    top = Mathf.Max(Mathf.Min(top, s.max.y), p.y);
+                }
+                outline[i * 2] = far;
+                outline[i * 2 + 1] = new Vector3(far.x, top, far.z);
+            }
+            return outline;
+        }
+
         /// <summary>The convex hull on the ground (Andrew's monotone chain) of the open floor's corners.</summary>
         private static Vector3[] ConvexHull(Vector3[] vertices, Color32[] colours, bool openOnly)
         {

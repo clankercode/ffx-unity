@@ -67,7 +67,11 @@ namespace FFXU.Runtime.RoomMap
         public readonly MarkerMesh Markers = new();
         public RenderTexture? Picture => _final;
         public bool HasBase { get; private set; }
+        /// <summary>Whether the frame's picture holds a drawn frame (false after its target was made anew).</summary>
+        public bool HasPicture { get; private set; }
         public int RoomParts => _room.Count;
+        /// <summary>The bounds of the room's geometry that the map draws (null without any).</summary>
+        public Bounds? RoomShell { get; private set; }
         public int FloorTriangles { get; private set; }
         /// <summary>Whether the shaders loaded (a build without them draws nothing rather than failing).</summary>
         public bool Ready { get; }
@@ -124,6 +128,7 @@ namespace FFXU.Runtime.RoomMap
                 if (m != null) UnityEngine.Object.Destroy(m);
             _surfaces.Clear();
             HasBase = false;
+            RoomShell = null;
             if (renderers == null || !Ready) return;
             foreach (var renderer in renderers)
             {
@@ -133,7 +138,9 @@ namespace FFXU.Runtime.RoomMap
                 bool any = false;
                 for (int i = 0; i < sources.Length; i++)
                     if (sources[i] != null && (materials[i] = Surface(sources[i])) != null) any = true;
-                if (any) _room.Add(new RoomPart(renderer, materials));
+                if (!any) continue;
+                _room.Add(new RoomPart(renderer, materials));
+                if (RoomShell is { } shell) { shell.Encapsulate(renderer.bounds); RoomShell = shell; } else RoomShell = renderer.bounds;
             }
         }
 
@@ -223,6 +230,7 @@ namespace FFXU.Runtime.RoomMap
             if (_final == null || _final.width != width || _final.height != height)
             {
                 Release(ref _final);
+                HasPicture = false;
                 _final = Target("Map picture", width, height, GraphicsFormat.R8G8B8A8_SRGB, false, FilterMode.Bilinear);
             }
         }
@@ -363,6 +371,7 @@ namespace FFXU.Runtime.RoomMap
             cmd.DrawProcedural(Matrix4x4.identity, _composite, 1, MeshTopology.Triangles, 3);
             cmd.DrawProcedural(Matrix4x4.identity, _composite, 2, MeshTopology.Triangles, 3);
             Graphics.ExecuteCommandBuffer(cmd);
+            HasPicture = true;
         }
 
         /// <summary>The picture's part of its texture (the frame is centred in it).</summary>
