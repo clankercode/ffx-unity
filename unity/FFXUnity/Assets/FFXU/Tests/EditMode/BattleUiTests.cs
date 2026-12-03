@@ -91,12 +91,6 @@ namespace FFXU.Tests
             Assert.That(fish, Is.Not.Null);
             Assert.That(System.Text.Encoding.ASCII.GetString(fish.Name, 0, fish.NameLength), Is.EqualTo("Fish"));
             Assert.That((fish.Slot, fish.IconNumber, fish.Tick, fish.Monster, fish.InOrder, fish.Dead), Is.EqualTo((6, 1, 15, true, true, false)));
-            Assert.That(fish.PortraitKey, Is.EqualTo(v.Find(20).PortraitKey), "fiends of one kind share a picture");
-            Assert.That(v.Find(0).PortraitKey, Is.Not.EqualTo(v.Find(4).PortraitKey));
-            fish.Model = 0x1046; v.Find(20).Model = 0x1046;
-            Assert.That(fish.PortraitKey, Is.EqualTo(v.Find(20).PortraitKey), "the model says the kind when it is known");
-            fish.Model = 0x1047;
-            Assert.That(fish.PortraitKey, Is.Not.EqualTo(v.Find(20).PortraitKey));
             Assert.That((v.Order[2].Actor, v.Order[2].Ticks), Is.EqualTo((21, 4)));
             Assert.That(v.Order[9].Actor, Is.EqualTo(BattleView.NoActor));
             Assert.That((v.Growth[0].NextAp, v.Growth[0].Ap, v.Growth[0].Levels), Is.EqualTo((340, 84u, 2)));

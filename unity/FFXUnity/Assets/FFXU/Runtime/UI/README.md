@@ -136,9 +136,27 @@ update, the battlers' names, and the results model. The models in
   badges, and during a preview how far the row moved. Rows slide to their new
   places in 0.18 s. Rows of possible targets can be hovered and clicked.
 - **Avatars** (`Battle/BattlePortraits`) are the battlers' own models drawn at
-  run time into one render texture with a command buffer: two live cells (who
-  acts, who is aimed at) and one still per party member or kind of fiend,
-  refreshed one at a time. Nothing of the game is stored.
+  run time into one render texture with a command buffer. Every battler in the
+  bar has one slot, drawn again every frame at the size it has on screen, and
+  all rows of that battler show it. Nothing of the game is stored. The draws
+  are handed to the frame's render context
+  (`ScriptableRenderContext.ExecuteCommandBuffer`); running the buffer at once
+  (`Graphics.ExecuteCommandBuffer`) cost the main thread three times as much.
+  Measured on a Radeon RX 5700 XT at 60 fps, a 1861×1024 window, dev save 7,
+  battle 3,0,0 with a target being chosen (12 rows, 4 avatars):
+
+  | | Vulkan | OpenGL core |
+  |---|---|---|
+  | The bar's own main-thread code, a frame | 0.078 ms, 0 B | 0.102 ms, 0 B |
+  | The same with the buffer run at once | 0.253 ms | not measured |
+  | GPU, bar on minus bar off | +0.14 ms | no GPU timing |
+  | Before (one avatar a frame, the acting one at about 29 a second) | 0.095 ms | 0.121 ms |
+
+  The GPU figure moves by about ±0.1 ms between runs (four runs gave −0.01 to
+  +0.14 ms), so it says only that the avatars stay far under 0.5 ms. The cost
+  follows the models, not the number of battlers: four piranhas with the party
+  (6 avatars) took 0.093 ms, Sahagin Chiefs (5) 0.082 ms, and the Sinscales
+  of field 85 (5) 0.168 ms, the dearest seen and not looked into.
 - **The command window** names who is choosing, lists the game's commands or
   targets with the game's own cursor, and ends with the game's help line for
   what the cursor is on (`UiText.BattleHelp`). Under "Target" it names the one
@@ -151,8 +169,17 @@ update, the battlers' names, and the results model. The models in
   its own. When the gear won does not fit, the game's exchange runs: the gear
   held (rows from `ffxu_battle_view`, six shown as in the game, scrolled with
   the game's Up and Down) beside the gear won. "Done" sends the game's Select
-  and "Back" its Cancel, as the scan codes of the game's default keys; the
-  buttons carry no key name until FFXU has a binding table to read it from.
+  and "Back" its Cancel, and each button names the key bound to it
+  (`GameInput.BindingName`).
+- **A battle started from the F12 panel.** The open panel holds the player's
+  keys, so it closes once a battle it asked for runs. A request that fails
+  leaves it open with the reason, and one that gets no answer while the game's
+  update number stands still says the game is not updating. In build 010 a
+  battle won this way ended on a black screen with only the old results box,
+  until Confirm: the game fades the battle out there and nothing else was
+  drawn. The results screen's own backdrop ends that. Whether it was the black
+  screen the owner reported (2026-12-03) is not proven: that session's log is
+  gone, and theirs came right after a softlock that lane N2 has since fixed.
 - **Layout.** Everything anchored to the screen sits in
   `Battle/BattleLayout.Container` (an element named `battle-safe` that fills the
   panel). A safe area for wide and narrow screens only has to size that element.

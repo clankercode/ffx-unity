@@ -9,8 +9,6 @@ namespace FFXU.Runtime.UI.Battle
     {
         public const int FirstMonster = 20, NameBytes = 40;
         public int Index, Flags, IconType, IconNumber, Id, Slot = -1, Ctb, Tick;
-        /// <summary>Which model it is drawn with (a number per model name in this battle), -1 unknown: set by the views.</summary>
-        public int Model = -1;
         public readonly byte[] Name = new byte[NameBytes];
         public int NameLength;
         public bool InOrder => (Flags & 1) != 0;
@@ -19,8 +17,6 @@ namespace FFXU.Runtime.UI.Battle
         public bool Slow => (Flags & 8) != 0;
         public bool Shown => (Flags & 0x10) != 0;
         public bool Monster => Index >= FirstMonster;
-        /// <summary>What a cached picture of it is shared by: monsters of one kind share theirs.</summary>
-        public int PortraitKey => Monster ? Model >= 0 ? 0x20000 | Model : 0x10000 | Id : Index;
     }
 
     public struct TurnInfo

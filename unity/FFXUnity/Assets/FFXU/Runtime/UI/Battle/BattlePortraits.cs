@@ -8,42 +8,39 @@ using UnityEngine.Rendering;
 namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
-    /// The battlers' avatars: each is the battler's own model, drawn at run time into a cell of one render texture
-    /// (nothing of the game is stored). Two large cells are live (who acts and who is aimed at); the small ones are
-    /// stills, one per party member or kind of fiend, drawn once the model is there and refreshed one at a time
-    /// now and then. Drawing a cell costs about 0.2 ms of the main thread, so the live cells share
-    /// <see cref="LiveBudget"/> redraws a second, whatever the frame rate. One alone is redrawn
-    /// <see cref="LiveRate"/> times a second: once per pose the game makes. While a command runs its user keeps
-    /// that rate and its target takes the rest; while a target is chosen (both stand idle) they share evenly.
+    /// The battlers' avatars: each is the battler's own model, drawn at run time into its slot of one render
+    /// texture (nothing of the game is stored). Every battler in the bar has one slot, however many rows it has,
+    /// and every slot in use is drawn again every frame: all avatars move at the frame rate, and a battler is
+    /// drawn once a frame. A picture is drawn at the size it has on screen (large for who acts and who is aimed
+    /// at, small for the rest), so its pixels map one to one.
     ///
-    /// A cell is drawn with a command buffer: the battler's renderers with their own materials, under a portrait
-    /// camera's matrices (no camera object, no culling pass, no layer). The cells are drawn just before the
-    /// frame's own cameras render: the models are posed and skinned for this frame by then, and the framing is
-    /// read off the same posed bones, so a fast move cannot leave the picture.
-    /// At most one live cell and one still are drawn in a frame, more only while pictures are missing.
+    /// A slot is drawn with a command buffer: the battler's renderers with their own materials, under a portrait
+    /// camera's matrices (no camera object, no culling pass, no layer, nothing else of the scene). All slots go
+    /// into one buffer and one render target, handed to the frame's render context just before its cameras render:
+    /// the models are posed and skinned for this frame by then, the framing is read off the same posed bones (a
+    /// fast move cannot leave the picture), and the draws run with the frame's own on the render thread. Running
+    /// the buffer at once instead cost the main thread three times as much (measured: README, "Avatars").
     /// </summary>
     internal sealed class BattlePortraits
     {
-        internal const int Lives = 2, Stills = 24, Cells = Lives + Stills;
-        /// <summary>The most redraws of one live cell per second (the game poses its models 30 times a second).</summary>
-        internal const double LiveRate = 30, StillEvery = 0.35;
-        /// <summary>Redraws per second for the live cells together.</summary>
-        internal const double LiveBudget = 40;
+        /// <summary>Slots (the bar has at most 12 rows, so at most 12 battlers), in a square of <see cref="Columns"/>.</summary>
+        internal const int Cells = 16, Columns = 4;
+        /// <summary>Pixels kept free between two slots, so that a picture's rim never samples its neighbour.</summary>
+        private const int Gutter = 2;
         private const float Fov = 22f;
-        private const int Retakes = 5;
-        private const double RetakeEvery = 0.4;
 
         private struct Cell
         {
-            public RectInt Px;
-            public int Key, Battler;
+            /// <summary>The slot's corner in the texture. The picture fills <see cref="Size"/> pixels from it.</summary>
+            public Vector2Int At;
+            /// <summary>The battler shown (-1: free), the size asked for, and the size last drawn at.</summary>
+            public int Battler, Size, Shown;
             public bool Ready, Framed;
-            public int Taken;
             public string Why;
             public double Drawn;
-            /// <summary>The bar's pass that last asked for this still.</summary>
+            /// <summary>The bar's pass that last asked for this slot.</summary>
             public int Used;
-            // where the portrait camera looks (a live avatar's turns and zooms are eased)
+            // where the portrait camera looks (its turns and zooms are eased)
             public Vector3 Centre, Direction;
             public float Radius;
         }
@@ -83,29 +80,48 @@ namespace FFXU.Runtime.UI.Battle
         // skinned battlers the main camera does not see are still posed, so that their avatars are not stale
         private readonly List<SkinnedMeshRenderer> _offscreen = new();
         private CommandBuffer? _commands;
-        private int _nextStill, _nextMissing, _unit;
-        private double _stillAt, _now;
+        private int _big, _small, _focus = -1, _target = -1;
+        private double _now;
+        // where each side stands this frame (an avatar is seen from its opponents' side)
+        private Vector3 _partyAt, _foesAt;
+        private int _partyCount, _foeCount;
         /// <summary>
-        /// A still is in use while a row asked for it in the bar's newest pass or the one before (<see cref="Pass"/>).
-        /// Passes are counted, not timed: however long a frame takes, a still that every pass asks for never lapses.
+        /// A slot is in use while a row asked for it in the bar's newest pass or the one before (<see cref="Pass"/>).
+        /// Passes are counted, not timed: however long a frame takes, a slot that every pass asks for never lapses.
         /// </summary>
         private const int InUsePasses = 2;
         private int _pass;
 
-        /// <summary>The bar starts laying out its rows: the stills it asks for until the next pass are the ones in use.</summary>
-        internal void Pass() => _pass++;
-        private bool InUse(in Cell c) => c.Key >= 0 && _pass - c.Used < InUsePasses;
+        /// <summary>
+        /// The bar starts laying out its rows: the slots it asks for until the next pass are the ones in use.
+        /// <paramref name="focus"/> and <paramref name="target"/> (-1: nobody) are shown large, at
+        /// <paramref name="big"/> screen pixels, the others at <paramref name="small"/>.
+        /// </summary>
+        internal void Pass(int focus, int target, int big, int small)
+        {
+            _pass++; _focus = focus; _target = target;
+            big = Mathf.Clamp(big, 16, 512); small = Mathf.Clamp(small, 8, big);
+            if (big == _big && small == _small) return;
+            // the window changed size: new slots, every picture drawn again
+            Release();
+            Layout(big, small);
+            for (int i = 0; i < Cells; i++) _cells[i].Ready = false;
+            Version++;
+        }
+        private bool InUse(in Cell c) => c.Battler >= 0 && _pass - c.Used < InUsePasses;
 
         internal RenderTexture? Texture { get; private set; }
-        internal int Width => 8 * _unit;
-        internal int Height => 4 * _unit;
+        internal int Width => Columns * (_big + Gutter);
+        internal int Height => (Cells + Columns - 1) / Columns * (_big + Gutter);
         /// <summary>Counts up when a cell's picture becomes available or is dropped.</summary>
         internal int Version { get; private set; }
-        /// <summary>Cells drawn since the start (for the checks).</summary>
+        /// <summary>For the checks: slots drawn since the start, and in the newest frame the slots in use and those drawn.</summary>
         internal long Drawn { get; private set; }
+        internal int InUseCount { get; private set; }
+        internal int DrawnLast { get; private set; }
         /// <summary>
         /// For the cost check: the time and the allocations of drawing the avatars, and of that the time spent
-        /// handing the draws to the graphics device.
+        /// handing the draws to the render context.
         /// </summary>
         internal static bool Measure;
         internal static long Ticks, Bytes, ExecuteTicks;
@@ -116,8 +132,7 @@ namespace FFXU.Runtime.UI.Battle
 
         internal BattlePortraits()
         {
-            for (int i = 0; i < Cells; i++) _cells[i].Key = _cells[i].Battler = -1;
-            Layout(UnitFor(Screen.height));
+            for (int i = 0; i < Cells; i++) _cells[i].Battler = -1;
             RenderPipelineManager.beginContextRendering += BeforeRendering;
             Application.quitting += Quit;
         }
@@ -142,7 +157,7 @@ namespace FFXU.Runtime.UI.Battle
             _request = null;
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
-            Render(s, v, _requestAt);
+            Render(context, s, v, _requestAt);
             if (Measure)
             {
                 Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
@@ -150,21 +165,11 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
 
-        /// <summary>
-        /// A still's side in pixels for a screen this tall (a live cell is twice that): about twice what the bar
-        /// shows, so that the picture is scaled down once, cleanly.
-        /// </summary>
-        internal static int UnitFor(int screenHeight) => screenHeight <= 800 ? 64 : screenHeight <= 1300 ? 96 : 128;
-
-        /// <summary>The live cells side by side at the top left; the stills fill the rest, row by row.</summary>
-        private void Layout(int unit)
+        private void Layout(int big, int small)
         {
-            _unit = unit;
-            for (int i = 0; i < Lives; i++) _cells[i].Px = new RectInt(i * 2 * unit, 2 * unit, 2 * unit, 2 * unit);
-            int cell = Lives;
-            for (int row = 0; row < 4; row++)
-                for (int column = row < 2 ? 2 * Lives : 0; column < 8 && cell < Cells; column++)
-                    _cells[cell++].Px = new RectInt(column * unit, (3 - row) * unit, unit, unit);
+            _big = big; _small = small;
+            for (int i = 0; i < Cells; i++)
+                _cells[i].At = new Vector2Int(i % Columns * (big + Gutter), i / Columns * (big + Gutter));
         }
 
         private void Release()
@@ -174,38 +179,33 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         internal bool Ready(int cell) => (uint)cell < Cells && _cells[cell].Ready;
-        /// <summary>For the checks: when a cell was last drawn, and where its pixels are.</summary>
+        /// <summary>The size, in pixels, of a slot's picture (it changes when its battler becomes large or small).</summary>
+        internal int Size(int cell) => (uint)cell < Cells ? _cells[cell].Size : 0;
+        /// <summary>For the checks: a battler's slot (-1: none), when a slot was last drawn, and all of a slot's pixels.</summary>
+        internal int CellOf(int battler)
+        {
+            for (int i = 0; i < Cells; i++) if (_cells[i].Battler == battler && battler >= 0) return i;
+            return -1;
+        }
         internal double DrawnAt(int cell) => _cells[cell].Drawn;
-        internal RectInt Pixels(int cell) => _cells[cell].Px;
-        /// <summary>Cells in use that have no picture yet.</summary>
+        internal RectInt Slot(int cell) => new RectInt(_cells[cell].At.x, _cells[cell].At.y, _big, _big);
+        /// <summary>Slots in use that have no picture yet.</summary>
         internal int Pending
         {
             get
             {
                 int n = 0;
-                for (int i = 0; i < Cells; i++)
-                    if (!_cells[i].Ready && (i < Lives ? _cells[i].Battler >= 0 : InUse(_cells[i]))) n++;
-                return n;
-            }
-        }
-        /// <summary>Stills in use whose first pictures are still being retaken.</summary>
-        internal int Settling
-        {
-            get
-            {
-                int n = 0;
-                for (int i = Lives; i < Cells; i++)
-                    if (InUse(_cells[i]) && _cells[i].Taken < Retakes) n++;
+                for (int i = 0; i < Cells; i++) if (!_cells[i].Ready && InUse(_cells[i])) n++;
                 return n;
             }
         }
         internal int ReadyCount { get { int n = 0; for (int i = 0; i < Cells; i++) if (_cells[i].Ready) n++; return n; } }
 
-        /// <summary>The cell's rectangle in the texture, v up.</summary>
+        /// <summary>The picture's rectangle in the texture, v up.</summary>
         internal Rect Uv(int cell)
         {
-            var px = _cells[cell].Px;
-            return new Rect(px.x / (float)Width, px.y / (float)Height, px.width / (float)Width, px.height / (float)Height);
+            var c = _cells[cell];
+            return new Rect(c.At.x / (float)Width, c.At.y / (float)Height, c.Size / (float)Width, c.Size / (float)Height);
         }
 
         /// <summary>Forgets every picture (the battle is over).</summary>
@@ -214,8 +214,8 @@ namespace FFXU.Runtime.UI.Battle
             bool any = false;
             for (int i = 0; i < Cells; i++)
             {
-                any |= _cells[i].Key >= 0 || _cells[i].Battler >= 0;
-                _cells[i].Key = _cells[i].Battler = -1; _cells[i].Ready = _cells[i].Framed = false; _cells[i].Taken = 0;
+                any |= _cells[i].Battler >= 0;
+                _cells[i].Battler = -1; _cells[i].Ready = _cells[i].Framed = false;
             }
             _lists.Clear();
             for (int i = 0; i < _offscreen.Count; i++)
@@ -231,8 +231,8 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < Cells; i++)
             {
                 var c = _cells[i];
-                if (i < Lives ? c.Battler < 0 : !InUse(c)) continue;
-                line.Append(line.Length > 0 ? "; " : "").Append(i < Lives ? "live " : "still ").Append(i).Append(" battler ").Append(c.Battler)
+                if (!InUse(c)) continue;
+                line.Append(line.Length > 0 ? "; " : "").Append("slot ").Append(i).Append(" battler ").Append(c.Battler).Append(' ').Append(c.Size).Append(" px")
                     .Append(c.Ready ? " ready" : " no picture").Append(c.Ready || c.Why == null ? "" : " (" + c.Why + ")");
                 if (c.Framed) line.Append(" at ").Append(c.Centre.ToString("F1")).Append(" radius ").Append(c.Radius.ToString("F1"));
             }
@@ -324,94 +324,44 @@ namespace FFXU.Runtime.UI.Battle
             Object.Destroy(copy);
         }
 
-        /// <summary>Live cell <paramref name="which"/> follows battler <paramref name="battler"/> (-1: nobody).</summary>
-        internal void Live(int which, int battler)
+        /// <summary>
+        /// The slot of battler <paramref name="battler"/>, assigned when new. Every row of one battler has the same
+        /// slot: it is drawn once a frame, however often it is shown.
+        /// </summary>
+        internal int Assign(int battler)
         {
-            ref var c = ref _cells[which];
-            if (c.Battler == battler) return;
-            c.Battler = battler; c.Framed = false;
-            if (c.Ready) { c.Ready = false; Version++; }
-        }
-
-        /// <summary>The still cell of <paramref name="b"/>'s kind (shared by fiends of one kind), assigned when new.</summary>
-        internal int Still(BattlerInfo b, BattleView v)
-        {
-            int key = b.PortraitKey, free = -1, oldest = -1;
-            for (int i = Lives; i < Cells; i++)
+            int size = battler == _focus || battler == _target ? _big : _small, free = -1, oldest = -1;
+            for (int i = 0; i < Cells; i++)
             {
                 ref var c = ref _cells[i];
-                if (c.Key == key)
+                if (c.Battler == battler)
                 {
                     c.Used = _pass;
-                    // drawn from one that is still standing
-                    if (c.Battler != b.Index && !(v.Find(c.Battler) is { Shown: true, Dead: false })) c.Battler = b.Index;
+                    if (c.Size != size) { c.Size = size; Version++; }
                     return i;
                 }
-                if (c.Key < 0) { if (free < 0) free = i; }
+                if (c.Battler < 0) { if (free < 0) free = i; }
                 else if (oldest < 0 || c.Used < _cells[oldest].Used) oldest = i;
             }
             int cell = free >= 0 ? free : oldest;
             ref var taken = ref _cells[cell];
             if (taken.Ready) Version++;
-            taken.Key = key; taken.Battler = b.Index; taken.Ready = taken.Framed = false; taken.Used = _pass; taken.Taken = 0;
+            taken.Battler = battler; taken.Size = size; taken.Ready = taken.Framed = false; taken.Used = _pass;
             return cell;
         }
 
-        /// <summary>Draws what is due this frame.</summary>
-        private void Render(Snapshot s, BattleView v, double now)
+        /// <summary>Draws every slot in use.</summary>
+        private void Render(ScriptableRenderContext context, Snapshot s, BattleView v, double now)
         {
             _now = now;
+            InUseCount = DrawnLast = 0;
             // the world shows the battle once its map is up: until then the models stand where they last were
-            if (!v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
-            int unit = UnitFor(Screen.height);
-            if (unit != _unit)
-            {
-                // the window changed size: new cells, every picture drawn again
-                Release();
-                Layout(unit);
-                for (int i = 0; i < Cells; i++) _cells[i].Ready = false;
-                Version++;
-            }
-            int first = -1, second = -1, third = -1;
-            // The live cells: each has its share of the budget, and the one most overdue is drawn (one a frame,
-            // unless a picture is missing). Cell 0 is who acts or chooses, cell 1 who is aimed at.
-            bool both = _cells[0].Battler >= 0 && _cells[1].Battler >= 0, running = v.ActingActor != BattleView.NoActor;
-            int due = -1;
-            // (a little under a whole interval: a frame that comes a hair early still counts)
-            double most = .94;
-            for (int i = 0; i < Lives; i++)
-            {
-                ref var c = ref _cells[i];
-                if (c.Battler < 0) continue;
-                if (!c.Ready) { if (first < 0) first = i; else second = i; continue; }
-                double rate = !both ? LiveRate : !running ? LiveBudget / 2 : i == 0 ? LiveRate : LiveBudget - LiveRate;
-                double overdue = (now - c.Drawn) * rate;
-                if (overdue >= most) { most = overdue; due = i; }
-            }
-            if (due >= 0) { if (first < 0) first = due; else if (second < 0) second = due; }
-            // one that cannot be drawn yet (its model still loads) must not hold up the others: they take turns
-            for (int k = 0; k < Stills && third < 0; k++)
-            {
-                int i = Lives + (_nextMissing + k) % Stills;
-                ref var c = ref _cells[i];
-                if (!InUse(c)) continue;
-                // the battle's opening moves everyone into place: a still's first pictures are retaken soon
-                if (!c.Ready || c.Taken < Retakes && now - c.Drawn >= RetakeEvery) { third = i; _nextMissing = i - Lives + 1; }
-            }
-            if (third < 0 && now - _stillAt >= StillEvery)
-            {
-                _stillAt = now;
-                for (int k = 0; k < Stills && third < 0; k++)
-                {
-                    int i = Lives + (_nextStill + k) % Stills;
-                    // not while it acts: an attack's pose is no portrait
-                    if (InUse(_cells[i]) && _cells[i].Battler != v.ActingActor) { third = i; _nextStill = i - Lives + 1; }
-                }
-            }
-            if (first < 0 && second < 0 && third < 0) return;
+            if (_big == 0 || !v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
+            for (int i = 0; i < Cells; i++) if (InUse(_cells[i])) InUseCount++;
+            if (InUseCount == 0) return;
             if (Texture == null)
             {
-                // no alpha: a cell is a filled square (the element cuts the disc), whatever the materials blend
+                // no alpha: a picture is a filled square (the element cuts the disc), whatever the materials blend
                 Texture = new RenderTexture(Width, Height, 24, GraphicsFormat.B10G11R11_UFloatPack32)
                 { name = "FFXU battle portraits", antiAliasing = 4, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
                 Texture.Create();
@@ -421,9 +371,10 @@ namespace FFXU.Runtime.UI.Battle
                 GL.Clear(true, true, Color.black);
                 RenderTexture.active = all;
             }
+            Sides(s, v);
             var cmd = _commands!;
             cmd.Clear();
-            // the other cells' samples are kept: only the cells drawn change
+            // a slot that is not drawn this frame keeps its picture (a row may still be fading out with it)
             cmd.SetRenderTarget(Texture, RenderBufferLoadAction.Load, RenderBufferStoreAction.StoreAndResolve,
                 RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             // the classic shaders write display values for the game's gamma target; here they write linear ones,
@@ -436,44 +387,67 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(FogId, NoFog);
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
-            bool any = false;
-            if (first >= 0) any |= DrawCell(cmd, world, first, s, v, now);
-            if (second >= 0) any |= DrawCell(cmd, world, second, s, v, now);
-            if (third >= 0) any |= DrawCell(cmd, world, third, s, v, now);
+            for (int i = 0; i < Cells; i++)
+                if (InUse(_cells[i]) && DrawCell(cmd, world, i, s, v, now)) DrawnLast++;
             cmd.DisableScissorRect();
             cmd.SetGlobalFloat(LinearOut, 0);
             cmd.SetGlobalVector(FogId, fog);
             cmd.SetGlobalVector(AmbientId, ambient);
             if (_roomDirs.Count > 0) cmd.SetGlobalVectorArray(LightDirs, _roomDirs);
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
-            if (!any) return;
-            var active = RenderTexture.active;
+            if (DrawnLast == 0) return;
             long at = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-            Graphics.ExecuteCommandBuffer(cmd);
+            // the context copies the buffer and runs it ahead of the cameras' own commands
+            context.ExecuteCommandBuffer(cmd);
             if (Measure) ExecuteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - at;
-            RenderTexture.active = active;
+        }
+
+        /// <summary>Where the party and the fiends stand (the middle of each side's standing battlers).</summary>
+        private void Sides(Snapshot s, BattleView v)
+        {
+            _partyAt = _foesAt = Vector3.zero; _partyCount = _foeCount = 0;
+            for (int i = 0; i < v.BattlerCount; i++)
+            {
+                var o = v.Battlers[i];
+                if (o.Slot < 0 || !o.Shown || o.Dead) continue;
+                foreach (var other in s.Actors)
+                {
+                    if (other.Slot != o.Slot) continue;
+                    if (o.Monster) { _foesAt += GameStateView.FieldPoint(other.Position); _foeCount++; }
+                    else { _partyAt += GameStateView.FieldPoint(other.Position); _partyCount++; }
+                    break;
+                }
+            }
+        }
+
+        /// <summary>A slot that could not be drawn keeps its picture, unless that was taken at another size.</summary>
+        private bool Skip(ref Cell c, string why)
+        {
+            c.Why = why;
+            if (c.Ready && c.Shown != c.Size) { c.Ready = false; Version++; }
+            return false;
         }
 
         private bool DrawCell(CommandBuffer cmd, StateView3D world, int cell, Snapshot s, BattleView v, double now)
         {
             ref var c = ref _cells[cell];
-            if (v.Find(c.Battler) is not { Slot: >= 0 } b) { c.Why = "no battler"; return false; }
-            if (!b.Shown) { c.Why = "not shown"; return false; }
-            if (world.ActorModel((ushort)b.Slot) is not { } model || model.Parts.Count == 0) { c.Why = "no model"; return false; }
-            if (!model.Root.activeInHierarchy) { c.Why = "model not drawn"; return false; }
+            if (v.Find(c.Battler) is not { Slot: >= 0 } b) return Skip(ref c, "no battler");
+            if (!b.Shown) return Skip(ref c, "not shown");
+            if (world.ActorModel((ushort)b.Slot) is not { } model || model.Parts.Count == 0) return Skip(ref c, "no model");
+            if (!model.Root.activeInHierarchy) return Skip(ref c, "model not drawn");
             Actor? actor = null;
             foreach (var a in s.Actors) if (a.Slot == b.Slot) { actor = a; break; }
-            if (actor == null) { c.Why = "no actor"; return false; }
-            if (!GameStateView.Drawn(actor)) { c.Why = "hidden"; return false; }
+            if (actor == null) return Skip(ref c, "no actor");
+            if (!GameStateView.Drawn(actor)) return Skip(ref c, "hidden");
             var list = ListOf(model, now);
             // a model is skinned when a camera first draws it: its first frames have nothing to show
-            if (list.Draws.Count == 0) { c.Why = "nothing to draw"; return false; }
-            if (now - list.First < 0.25) { c.Why = "new"; return false; }
-            if (!Aim(actor, b, model, list, s, v, out var centre, out var direction, out float radius)) { c.Why = "no framing"; return false; }
-            if (cell < Lives && c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
+            if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
+            if (now - list.First < 0.25) return Skip(ref c, "new");
+            if (!Aim(actor, b, model, list, out var centre, out var direction, out float radius)) return Skip(ref c, "no framing");
+            if (c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
             {
-                // A live avatar: the camera turns and zooms gently, but stays on its subject. A leap crosses the
-                // field in a few frames, and a camera that trails it shows the legs or nothing at all.
+                // The camera turns and zooms gently, but stays on its subject. A leap crosses the field in a few
+                // frames, and a camera that trails it shows the legs or nothing at all.
                 float dt = (float)(now - c.Drawn), k = 1 - Mathf.Exp(-dt / .30f);
                 c.Centre = Vector3.Lerp(c.Centre, centre, 1 - Mathf.Exp(-dt / .05f));
                 var behind = c.Centre - centre;
@@ -490,11 +464,13 @@ namespace FFXU.Runtime.UI.Battle
             // a camera looks along -z
             view.SetRow(2, -view.GetRow(2));
             var projection = Matrix4x4.Perspective(Fov, 1, distance * .2f, distance * 2.5f);
-            // the clear is kept to the cell, and may change the matrices: set them after it
-            var px = new Rect(c.Px.x, c.Px.y, c.Px.width, c.Px.height);
-            cmd.SetViewport(px);
-            cmd.EnableScissorRect(px);
+            // all of the slot is cleared (a larger picture may have been there), then the picture's own pixels
+            // are drawn. The clear may change the matrices: set them after it.
+            var slot = new Rect(c.At.x, c.At.y, _big, _big);
+            cmd.SetViewport(slot);
+            cmd.EnableScissorRect(slot);
             cmd.ClearRenderTarget(true, true, b.Monster ? FoeBack : PartyBack);
+            cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
             cmd.SetViewProjectionMatrices(view, projection);
             // the lights go with the camera (a direction points from the surface to its light)
             Vector3 right = Vector3.Cross(Vector3.up, c.Direction).normalized;
@@ -509,8 +485,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (d.Renderer != null && d.Renderer.enabled && d.Renderer.gameObject.activeInHierarchy)
                     cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
             }
-            c.Drawn = now;
-            if (c.Taken < Retakes) c.Taken++;
+            c.Drawn = now; c.Shown = c.Size;
             Drawn++;
             if (!c.Ready) { c.Ready = true; Version++; }
             return true;
@@ -556,7 +531,7 @@ namespace FFXU.Runtime.UI.Battle
         /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
         /// from the front), a little to one side and above.
         /// </summary>
-        private static bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, Snapshot s, BattleView v, out Vector3 centre, out Vector3 direction, out float radius)
+        private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius)
         {
             var root = GameStateView.FieldPoint(a.Position);
             direction = Vector3.forward; centre = root; radius = 0;
@@ -615,15 +590,8 @@ namespace FFXU.Runtime.UI.Battle
             if (!(radius > 1e-3f) || float.IsNaN(centre.x + centre.y + centre.z)) return false;
 
             // its opponents' side
-            Vector3 toward = Vector3.zero; int others = 0;
-            for (int i = 0; i < v.BattlerCount; i++)
-            {
-                var o = v.Battlers[i];
-                if (o.Monster == b.Monster || o.Slot < 0 || !o.Shown || o.Dead) continue;
-                foreach (var other in s.Actors)
-                    if (other.Slot == o.Slot) { toward += GameStateView.FieldPoint(other.Position); others++; break; }
-            }
-            Vector3 flat = others > 0 ? toward / others - root : Ui.Camera != null ? Ui.Camera.transform.position - root : Vector3.forward;
+            int others = b.Monster ? _partyCount : _foeCount;
+            Vector3 flat = others > 0 ? (b.Monster ? _partyAt : _foesAt) / others - root : Ui.Camera != null ? Ui.Camera.transform.position - root : Vector3.forward;
             flat.y = 0;
             flat = flat.sqrMagnitude < 1e-6f ? Vector3.forward : flat.normalized;
             flat = Quaternion.AngleAxis(24, Vector3.up) * flat;

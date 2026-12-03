@@ -43,6 +43,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _root, _panel, _apSection, _gilSection, _itemsColumn, _gearColumn, _heldColumn;
         private readonly Label _phase, _bonus, _party, _counted, _noItems, _noGear, _wonTitle, _heldTitle, _full;
         private readonly Label _hint, _pointer, _done, _back, _above, _below;
+        private string _doneKey, _backKey;
         private readonly Amount _gil;
         private readonly MemberRow[] _rows = new MemberRow[ResultsModel.MaxMembers];
         private readonly ItemRow[] _items = new ItemRow[MaxItems];
@@ -289,6 +290,13 @@ namespace FFXU.Runtime.UI
             Ui.Show(_heldColumn, _exchange && held);
             Ui.Show(_done, _exchange && !_picked);
             Ui.Show(_back, _picked);
+            if (_exchange)
+            {
+                // the buttons name the keys bound to what they send (the names are cached by GameInput)
+                string done = GameInput.BindingName(SelectAction, false), back = GameInput.BindingName(CancelAction, false);
+                if (!ReferenceEquals(done, _doneKey)) { _doneKey = done; _done.text = done == "Unbound" ? "Done" : "Done (" + done + ")"; }
+                if (!ReferenceEquals(back, _backKey)) { _backKey = back; _back.text = back == "Unbound" ? "Back" : "Back (" + back + ")"; }
+            }
             _wonTitle.EnableInClassList(TitleActive, wonActive);
             _heldTitle.EnableInClassList(TitleActive, _heldActive);
 
@@ -459,7 +467,7 @@ namespace FFXU.Runtime.UI
             private readonly Label _dim, _lit;
             private Eased _sweep;
             private long _value = -1;
-            private float _set = -1f, _pop = LandPop;
+            private float _set = -1f, _pop = LandPop, _width;
             private bool _full;
 
             internal Amount(VisualElement parent, string style)
@@ -470,8 +478,15 @@ namespace FFXU.Runtime.UI
                 _clip = Box(Root, "br-amount-clip");
                 _lit = Ui.Label(_clip, "br-amount-lit");
                 _edge = Box(_clip, "br-amount-edge");
-                // the bright copy keeps the full width inside its narrower clip, so the two copies line up
-                _dim.RegisterCallback<GeometryChangedEvent>(e => _lit.style.width = e.newRect.width);
+                // The bright copy keeps the full width inside its narrower clip, so the two copies line up. The clip
+                // is sized from the text's own width: a share of the element's would sweep past the text wherever
+                // the element is laid out wider than its text.
+                _dim.RegisterCallback<GeometryChangedEvent>(e =>
+                {
+                    _width = e.newRect.width;
+                    _lit.style.width = _width;
+                    _set = -1f;
+                });
                 Reset();
             }
 
@@ -494,6 +509,18 @@ namespace FFXU.Runtime.UI
                 bool fresh = _sweep.Fresh;
                 _sweep.Aim(Mathf.Clamp01(progress));
                 if (fresh) _full = _sweep.Shown >= 1f;
+                // a count that was skipped shows its end in this frame, with the labels that say so
+                Show();
+            }
+
+            /// <summary>Sizes the bright copy's clip to the sweep and shows the glint while it is under way.</summary>
+            private void Show()
+            {
+                float p = _sweep.Shown;
+                if (p < 0f || _width <= 0f || Math.Abs(p - _set) <= 0.0005f) return;
+                _set = p;
+                _clip.style.width = p * _width;
+                Ui.Show(_edge, p > 0.002f && p < 0.998f);
             }
 
             internal void Tick(float dt, float k)
@@ -501,12 +528,7 @@ namespace FFXU.Runtime.UI
                 if (_sweep.Fresh) return;
                 _sweep.Step(dt, k);
                 float p = _sweep.Shown;
-                if (Math.Abs(p - _set) > 0.0005f)
-                {
-                    _set = p;
-                    _clip.style.width = Length.Percent(p * 100f);
-                    Ui.Show(_edge, p > 0.002f && p < 0.998f);
-                }
+                Show();
                 if (p >= 1f && !_full) _pop = 0f;
                 _full = p >= 1f;
                 if (_pop >= LandPop) return;
