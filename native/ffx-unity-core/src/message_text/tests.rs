@@ -10,11 +10,11 @@ fn panicking_reader_does_not_unwind_or_replace_original_snapshot() {
         }],
         ..Default::default()
     });
-    let mut current = Arc::clone(&original);
     let reader = |_, _: &mut [u8]| panic!("test read failure");
-    let result = super::capture(&reader, &mut current, &mut super::TextCache::default());
-    assert!(result.is_empty());
-    assert!(Arc::ptr_eq(&original, &current));
+    let result = super::capture(&reader, &original, &mut super::TextCache::default());
+    assert!(result.battle_help.is_none());
+    assert!(result.windows.iter().all(Option::is_none));
+    assert_eq!(original.messages[0].text, b"base");
 }
 
 #[test]
@@ -130,9 +130,17 @@ fn live_window_expands_nested_dictionary_and_uses_the_renamed_save_member() {
         }
         true
     };
-    let mut snap = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
-    super::capture(&reader, &mut snap, &mut super::TextCache::default());
-    assert_eq!(snap.messages[0].text, b"abcdef\x3a42");
+    let original = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
+    let mut cache = super::TextCache::default();
+    let captured = super::capture(&reader, &original, &mut cache);
+    let next = super::capture(&reader, &original, &mut cache);
+    let text = captured.windows[0].as_ref().unwrap();
+    assert_eq!(&**text, b"abcdef\x3a42");
+    assert!(std::sync::Arc::ptr_eq(
+        text,
+        next.windows[0].as_ref().unwrap()
+    ));
+    assert_ne!(original.messages[0].text, **text);
 }
 
 #[test]
@@ -192,9 +200,9 @@ fn besaid_dialogue_and_kernel_names_expand_from_the_installed_archive() {
         }
         true
     };
-    let mut s = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
-    super::capture(&reader, &mut s, &mut super::TextCache::default());
-    let text = charset.decode(&s.messages[0].text);
+    let s = ffx_state::read(&reader, 0, 0.0);
+    let frame = super::capture(&reader, &s, &mut super::TextCache::default());
+    let text = charset.decode(frame.windows[0].as_deref().unwrap());
     assert!(text.contains("TestName, coach"), "{text}");
     assert!(text.contains("Besaid Aurochs"), "{text}");
     assert!(text.contains("\nPotion\n"), "{text}");

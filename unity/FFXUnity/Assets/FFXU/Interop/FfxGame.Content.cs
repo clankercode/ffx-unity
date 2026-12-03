@@ -25,8 +25,17 @@ namespace FFXU.Interop
         public string LocTextUtf8(int index, string language) => ReadText((b, n) => ffxu_loc_text_utf8(_game, index, language, b, n));
         public string LocalizedText(uint index, string language, bool flash) =>
             ReadText((b, n) => ffxu_localized_text(_game, index, language, flash ? 1u : 0u, b, n));
-        public string MessageText(uint update, uint window, string language) =>
-            ReadText((b, n) => Math.Max(0, ffxu_message_text(_game, update, window, language, b, n)));
+        public string? MessageText(uint update, uint window, string language)
+        {
+            bool available = false;
+            string text = ReadText((b, n) =>
+            {
+                int length = ffxu_message_text(_game, update, window, language, b, n);
+                available = length >= 0;
+                return Math.Max(0, length);
+            });
+            return available ? text : null;
+        }
         public string FlashText(int index, string language) => FlashLines(index, language).Replace('\n', ' ');
         public string FlashLines(int index, string language) => string.Join("\n", LocalizedText((uint)index, language, true).Replace("\n", "@el@").Split("@el@").Select(s => s.Trim()));
         public string GridNodeName(int kind, string language) => ReadText((b, n) => ffxu_grid_node_name(_game, kind, language, b, n));
