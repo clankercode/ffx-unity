@@ -1,0 +1,59 @@
+using System.Collections.Generic;
+using FFXU.Api;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI
+{
+    internal sealed class SaveLoadView
+    {
+        private readonly VisualElement _dim, _box, _dialog;
+        private readonly Label _help, _count, _message;
+        private readonly MenuList _list, _buttons;
+        private readonly List<string> _rows = new();
+        private readonly string[] _answers = new string[2];
+        private int _version = -1, _top;
+        private bool _open;
+
+        internal SaveLoadView(VisualElement root, Ui ui)
+        {
+            _dim = new VisualElement { name = "save-load", pickingMode = PickingMode.Ignore };
+            _dim.AddToClassList("ui-dimmer"); root.Add(_dim);
+            _box = Ui.Panel(_dim, "save-files", 1040); Ui.Center(_box);
+            _help = Ui.Label(_box, "ui-title"); _count = Ui.Label(_box);
+            _list = ui.Menu(_box, "slots");
+            _dialog = Ui.Panel(_dim, "save-confirmation", 500); Ui.Center(_dialog);
+            _dialog.style.top = Length.Percent(40);
+            _message = Ui.Label(_dialog); _buttons = ui.Menu(_dialog, "save-buttons", true);
+            Ui.Show(_dim, false);
+        }
+
+        internal void Render(Snapshot s, FlashScreens flash)
+        {
+            bool open = s.Menus.SaveState is not (0 or 0xa) && flash.Shown > 0;
+            Ui.Show(_dim, open);
+            bool wasOpen = _open; _open = open;
+            if (!open || wasOpen && _version == flash.Version && _top == s.Menus.SaveTop) return;
+            _version = flash.Version; _top = s.Menus.SaveTop;
+            Ui.Text(_help, MessageView.Clean(flash.Help)); Ui.Text(_count, flash.Count);
+            _rows.Clear(); int cursor = -1;
+            foreach (var row in flash.Items)
+            {
+                if (row.Key < _top || row.Key >= _top + 5) continue;
+                if (row.Key == flash.Focus) cursor = _rows.Count;
+                _rows.Add(row.Value.Text);
+            }
+            _list.Present(_rows, flash.Question.HasValue || flash.Message != null ? -1 : cursor, _top);
+            bool modal = flash.Question.HasValue || flash.Message != null;
+            Ui.Show(_dialog, modal);
+            if (!modal) return;
+            Ui.Show(_buttons.Root, flash.Question.HasValue);
+            if (flash.Question is { } q)
+            {
+                Ui.Text(_message, MessageView.Clean(q.Text.Replace("@el@", "\n")));
+                _answers[0] = q.Yes; _answers[1] = q.No;
+                _buttons.Present(_answers, flash.Button, flash.Shown);
+            }
+            else Ui.Text(_message, MessageView.Clean(flash.Message.Replace("@el@", "\n")));
+        }
+    }
+}
