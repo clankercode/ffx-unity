@@ -23,6 +23,10 @@ namespace FFXU.Runtime
         private bool _load, _done, _inputCheck, _thumbnailCheck;
         private int _inputStep, _loggedStep = -1;
         private string? _expectedParty;
+        private int _pagingCount, _pagingStep, _pagingFrames;
+        private bool _pagingOpened;
+        private long _pagingBaseline;
+        private double _pagingStart, _pagingReady;
         private Keyboard? _keyboard;
         private Gamepad? _pad;
         private Mouse? _mouse;
@@ -47,6 +51,7 @@ namespace FFXU.Runtime
             _load = mode == "load";
             _thumbnailCheck = GameSettings.Flag("selftest-save-thumbnail");
             _expectedParty = GameSettings.Arg("selftest-save-party");
+            _pagingCount = GameSettings.Int("selftest-save-pages", 0);
             if (mode != null && !_load) { Finish(false, "use --selftest-saves or --selftest-saves=load"); return; }
             // Never automate the owner's save folder, including an existing Unity data directory.
             if (GameSettings.Arg("data-dir") == null) { Finish(false, "an explicit fresh --data-dir under .scratch is required"); return; }
@@ -107,6 +112,7 @@ namespace FFXU.Runtime
             bool list = s.Menus.SaveState is not (0 or 0xa) && flash.Items.Count > 0 && flash.Message == null;
             try
             {
+                if (_pagingCount > 0 && TickPaging(ui, now)) return;
                 if (_inputCheck && TickInput(ui, s, elapsed, now)) return;
                 switch (_phase)
                 {
@@ -152,6 +158,7 @@ namespace FFXU.Runtime
                         }
                         Finish(true, "created a manual save in the private documents folder"); break;
                     case Phase.Title when s.World.Map == Title && elapsed > 6:
+                        if (_pagingCount > 0) _pagingBaseline = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
                         Press(Confirm); Next(Phase.LoadList); break;
                     case Phase.Title when s.World.Map == Campfire && elapsed > 8:
                         Press(StartButton); _at = now; break;
@@ -172,6 +179,46 @@ namespace FFXU.Runtime
                 }
             }
             catch (Exception e) { Finish(false, e.Message); }
+        }
+
+        private bool TickPaging(Ui ui, double now)
+        {
+            if (_phase != Phase.LoadList) return false;
+            if (ui.OwnedSaveKind != 1) return true;
+            var view = ui.OwnedSaves;
+            var list = view.Q<ListView>();
+            if (!_pagingOpened) { _pagingOpened = true; _pagingStart = now; _pagingFrames = 0; }
+            ++_pagingFrames;
+            var counts = view.PagingCounts();
+            if (_pagingStep == 2)
+            {
+                if (now - _pagingReady > 0.5) Finish(true, "lazy paging, selected row and visible art verified");
+                return true;
+            }
+            if (list.itemsSource == null || counts.Pictures == 0 || counts.Headers == 0) return true;
+            if (list.itemsSource.Count != _pagingCount) throw new InvalidOperationException("Unexpected paging fixture size.");
+            if (_pagingStep == 1 && !view.Query<Label>(className: "save-row-heading").ToList().Exists(
+                label => label.text.StartsWith($"Save {_pagingCount}  ·", StringComparison.Ordinal))) return true;
+            if (counts.Pages > (_pagingStep == 0 ? 1 : 2) || counts.Rows > 12 || counts.Pictures > counts.Rows)
+                throw new InvalidOperationException($"Paging was not bounded: {counts}");
+            long allocation = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() - _pagingBaseline;
+            Debug.Log($"ffx selftest: paging count={_pagingCount} step={_pagingStep} pages={counts.Pages} headers={counts.Headers} " +
+                $"rows={counts.Rows} pictures={counts.Pictures} elapsed_ms={(now - _pagingStart) * 1000:F1} frames={_pagingFrames} unity_alloc_delta={allocation}");
+            if (_pagingStep == 0 && _pagingCount > 24)
+            {
+                list.selectedIndex = _pagingCount - 1;
+                list.ScrollToItem(_pagingCount - 1);
+                _pagingStep = 1;
+                _pagingStart = now;
+                _pagingFrames = 0;
+            }
+            else
+            {
+                ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"paging-{_pagingCount}.png"));
+                _pagingReady = now;
+                _pagingStep = 2;
+            }
+            return true;
         }
 
         // Drive the installed screen, not Submit/Accept directly. One edge per
