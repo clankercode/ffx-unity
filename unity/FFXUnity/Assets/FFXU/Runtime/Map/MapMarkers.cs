@@ -273,6 +273,8 @@ namespace FFXU.Runtime.RoomMap
             float bestScore = float.MinValue;
             for (int k = 0; k < Places; k++)
             {
+                // a later place scores at most Comfort - 3k: once that cannot beat the best one, the search is over
+                if (bestScore >= Comfort - k * 3) break;
                 var c = k < 12 ? Candidate(own, size, k & 3, k < 4 ? near : k < 8 ? far : far * 2, thickness)
                     : Shifted(own, size, k & 1, (k & 2) != 0 ? 1 : -1, k < 16 ? near : far, thickness);
                 if (!Within(bounds, c.Label)) continue;
