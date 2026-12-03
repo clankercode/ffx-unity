@@ -36,7 +36,12 @@ namespace FFXU.Runtime.UI
         private static void RegisterOpening() => GameHost.WantNativeOpening = () => !OptionsPanel.SkipIntro;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        private static void Install()
+        private static void InstallAtSceneLoad()
+        {
+            if (!GameHost.UsesSetup) Install();
+        }
+
+        internal static void Install()
         {
             if (GameHost.Instance == null || Instance != null) return;
             var layer = new GameObject("FFXU game UI");

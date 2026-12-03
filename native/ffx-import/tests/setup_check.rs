@@ -28,7 +28,8 @@ fn missing_files_do_not_hide_a_wrong_executable_and_hash_progress() {
         GameCheck {
             archive: Err(_),
             executable: Err(_),
-            cache: Ok(Some(_))
+            cache: Ok(Some(_)),
+            ..
         }
     ));
     let bytes = vec![0_u8; 2_000_000];
@@ -69,4 +70,15 @@ fn supported_copy_has_a_readable_archive_and_expected_hash() {
     let check = check_game(Path::new(&path), None, |_| {});
     assert!(check.archive.unwrap() > 0);
     assert!(check.executable.unwrap().supported);
+}
+
+#[test]
+fn missing_startup_runtime_names_the_file() {
+    let Some(path) = std::env::var_os("FFXU_TEST_MISSING_RUNTIME") else {
+        return;
+    };
+    let check = check_game(Path::new(&path), None, |_| {});
+    assert!(check.archive.is_ok());
+    assert!(check.executable.unwrap().supported);
+    assert!(check.startup_error.unwrap().contains("msvcr110.dll"));
 }

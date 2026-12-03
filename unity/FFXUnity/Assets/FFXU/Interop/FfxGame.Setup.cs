@@ -14,7 +14,7 @@ namespace FFXU.Interop
         [Serializable]
         public sealed class SetupCheck
         {
-            public string archiveError = "", executableError = "", cacheError = "", cacheVolume = "", sha256 = "";
+            public string archiveError = "", executableError = "", startupError = "", cacheError = "", cacheVolume = "", sha256 = "";
             public long availableBytes, fullBytes, onDemandBytes;
             public int archiveEntries, cacheFormat;
             public bool onDemand, full;

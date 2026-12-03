@@ -51,6 +51,7 @@ pub struct GameCheck {
     pub archive: Result<usize, String>,
     pub executable: Result<Executable, String>,
     pub cache: io::Result<Option<CacheSpace>>,
+    pub startup_error: Option<String>,
 }
 
 /// Check every prerequisite, even when another fails. This never creates the cache.
@@ -85,7 +86,16 @@ pub fn check_game(
             }
         });
     report(Stage::Space, 0, 0);
+    // The pinned core opens this C runtime beside FFX.exe before its notice.
+    // Optional loose overrides are probed by the core but fall back to the archive.
+    let startup_error = ["msvcr110.dll"].into_iter().find_map(|name| {
+        let path = game.join(name);
+        File::open(&path).and_then(|file| file.metadata()).ok().filter(|meta| meta.is_file() && meta.len() > 0).is_none().then(|| {
+            format!("{name} is missing or unreadable. In Steam, choose Verify integrity of game files.")
+        })
+    });
     GameCheck {
+        startup_error,
         archive,
         executable,
         cache: cache.map(cache_space).transpose(),
