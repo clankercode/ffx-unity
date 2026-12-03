@@ -27,6 +27,7 @@ namespace FFXU.Runtime.Setup
         private ScrollView _body = null!;
         private Material? _sea;
         private RenderTexture? _seaTexture;
+        private Texture2D? _seaStill;
         private VisualElement _horizon = null!;
         private SetupChoice? _saved;
         private SetupDiscovery.Candidate? _candidate;
@@ -34,6 +35,7 @@ namespace FFXU.Runtime.Setup
         private bool _selfTest, _badTest, _missingRuntimeTest, _bootErrorTest, _changing, _loading, _preferredInvalid, _mapVisible;
         private bool _firstFrame, _active, _finished;
         private int _welcomeFrames;
+        private bool _uiWarmed;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private double _accept, _welcome, _testDeadline, _nextMapProgress, _bootDeadline;
         private string _data = "", _cache = "", _documents = "";
@@ -73,6 +75,14 @@ namespace FFXU.Runtime.Setup
                 FinishTest(false);
                 return;
             }
+            if (host.Started) { BuildPanel(); return; }
+            _active = true;
+            _host.Capture(this, true);
+            _seaStill = Resources.Load<Texture2D>("SetupSeaStill");
+        }
+
+        private void BuildPanel()
+        {
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = new Vector2Int(1280, 720);
@@ -102,10 +112,6 @@ namespace FFXU.Runtime.Setup
             _status = Label(_card, "setup-status");
             _progress = new ProgressBar(); _card.Add(_progress);
             Ui.Show(_card, false);
-            if (host.Started) return;
-            Show();
-            Ui.Show(_card, false);
-            Discover();
         }
 
         private static bool IsolatedTestData(string data)
@@ -129,6 +135,12 @@ namespace FFXU.Runtime.Setup
         {
             var label = new Label(text) { enableRichText = false, pickingMode = PickingMode.Ignore };
             label.AddToClassList(style); parent.Add(label); return label;
+        }
+
+        private void OnGUI()
+        {
+            if (!_active || _root != null || _seaStill == null || Event.current.type != EventType.Repaint) return;
+            GUI.DrawTexture(new Rect(0, 0, UnityEngine.Screen.width, UnityEngine.Screen.height), _seaStill, ScaleMode.StretchToFill);
         }
 
         private void Show()
@@ -366,6 +378,7 @@ namespace FFXU.Runtime.Setup
             try
             {
                 await Task.Yield(); // Render the named step before work starts.
+                Ui.BuildDeferred(language);
                 var setupWork = new SetupWorkProgress();
                 var load = Task.Run(() => {
                     var openError = FfxGame.OpenClassicForSetup(game, _cache);
@@ -433,11 +446,22 @@ namespace FFXU.Runtime.Setup
 
         private void LateUpdate()
         {
+            if (_finished) return;
             DrawSea();
             if (_active && !_firstFrame)
             {
                 _firstFrame = true; _welcome = Time.realtimeSinceStartupAsDouble;
                 Debug.Log($"FFXU setup: welcome first frame at {_welcome:F3}s");
+            }
+            else if (_active && !_uiWarmed && !_changing)
+            {
+                _uiWarmed = true;
+                BuildPanel();
+                Show();
+                if (_seaStill != null) _horizon.style.backgroundImage = Background.FromTexture2D(_seaStill);
+                Ui.Show(_card, false);
+                Discover();
+                Ui.BuildDeferred();
             }
             if (_active && _welcomeFrames >= 0 && ++_welcomeFrames > 1 && Time.realtimeSinceStartupAsDouble - _welcome >= 3)
             {
