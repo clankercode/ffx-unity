@@ -116,3 +116,16 @@ surface. Report problems you find in other lanes' files; don't fix them there.
 
 Commit in your worktree, `lane(pc-menu): ...`. When a slice is green, ask the lead to land it. Report at most 400
 words: what was built, the measured numbers, what is known not to work.
+
+## Addendum (the owner, 2026-12-03): Esc is "back" on menu screens
+
+"from main menu > load, on that page you can press esc to open the pause menu but it probably should just go back."
+
+Escape opens FFXU's menu only during play: the field, and battle if the game allows its menu there. Wherever a
+screen has a back action, Escape (and pad Back) means back: the title and its Load page, the field menu and its
+sub-screens, the save screen, shops, naming, and FFXU's own screens. That means:
+- the game's cancel input, for the game's screens;
+- the screen's own back, for FFXU's screens.
+
+On the title, the menu's settings stay reachable through a "Settings" choice on the title (FFXU draws the title's
+choices). Add a test for each case.
