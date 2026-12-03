@@ -3,6 +3,11 @@
 // (see THIRD-PARTY-NOTICES.md). Changes for Unity: half-resolution raster URP blits.
 Shader "Hidden/FFXU/Classic/Post"
 {
+    Properties
+    {
+        // The PC menu's brightness; 1 leaves the decode unchanged (ClassicPost sets it on every decode pass too).
+        [HideInInspector] _PcBrightness ("PC brightness", Float) = 1
+    }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" }

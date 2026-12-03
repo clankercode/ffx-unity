@@ -8,16 +8,23 @@ using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
 {
+    /// <summary>
+    /// The paused frame behind the PC menu, captured and blurred once when it opens (ClassicPost enqueues
+    /// <see cref="CapturePass"/> only while a capture is wanted), then shown as a still while the world camera rests.
+    /// The texture and its UI background are made ahead of time (<see cref="Prepare"/>), and a hidden capture at
+    /// start-up builds the blur's pipeline state, so the first open does no allocation or shader work.
+    /// </summary>
     internal sealed class PcMenuBackdrop
     {
         internal static PcMenuBackdrop Current { get; private set; }
         private readonly VisualElement _image;
         private RTHandle _texture;
         private Camera _camera;
-        private bool _cameraEnabled;
-        private int _capturedAt = -1;
+        private bool _cameraEnabled, _warming, _warned;
+        private int _capturedAt = -1, _wantedAt = -1;
         internal bool WantsCapture { get; private set; }
-        internal bool Ready => _capturedAt >= 0;
+        /// <summary>A hidden capture has run: the blur's shaders and pipeline state exist.</summary>
+        internal bool Warm { get; private set; }
 
         internal PcMenuBackdrop(VisualElement parent)
         {
@@ -29,31 +36,84 @@ namespace FFXU.Runtime.UI
             parent.Add(_image); Ui.Show(_image, false);
         }
 
-        internal void Start()
+        /// <summary>Allocates the quarter-size texture for this screen and binds it as the image's background.</summary>
+        internal void Prepare(int width, int height)
         {
+            int w = Mathf.Max(1, width / 4), h = Mathf.Max(1, height / 4);
+            if (_texture != null && _texture.rt.width == w && _texture.rt.height == h) return;
+            _texture?.Release();
+            _texture = RTHandles.Alloc(w, h, colorFormat: GraphicsFormat.R8G8B8A8_UNorm,
+                filterMode: FilterMode.Bilinear, name: "PC menu backdrop");
+            _image.style.backgroundImage = Background.FromRenderTexture(_texture.rt);
+        }
+
+        /// <summary>One capture with nothing shown, to build the blur passes before the first open.</summary>
+        internal void WarmUp()
+        {
+            if (Warm || Current != null && Current != this) return;
             Current = this;
-            _camera = Ui.Camera;
-            _cameraEnabled = _camera != null && _camera.enabled;
-            _capturedAt = -1;
+            _warming = true;
+            _wantedAt = Time.frameCount;
             WantsCapture = true;
         }
 
-        internal void Tick(bool live)
+        internal void Start()
         {
-            if (_capturedAt < 0 || Time.frameCount <= _capturedAt) return;
+            Current = this;
+            _warming = false;
+            _camera = Ui.Camera;
+            _cameraEnabled = _camera != null && _camera.enabled;
+            _capturedAt = -1;
+            _wantedAt = Time.frameCount;
+            WantsCapture = true;
+        }
+
+        /// <summary>Called each frame: finishes a warm-up, shows the still once captured, rests or wakes the camera.</summary>
+        internal void Tick(bool open, bool live)
+        {
+            if (_warming)
+            {
+                if (_capturedAt >= 0) { _warming = false; Warm = true; WantsCapture = false; if (Current == this) Current = null; }
+                else if (Time.frameCount - _wantedAt > 30) { _warming = false; Warm = true; WantsCapture = false; if (Current == this) Current = null; }
+                return;
+            }
+            if (!open) return;
+            if (_capturedAt < 0)
+            {
+                // The camera draws straight to the back buffer (no intermediate texture): no capture; keep the dim.
+                if (WantsCapture && Time.frameCount - _wantedAt > 5 && !_warned)
+                {
+                    _warned = true;
+                    Debug.LogWarning("ffx pc-menu: no frame to capture behind the menu; showing the plain dim");
+                }
+                return;
+            }
+            if (Time.frameCount <= _capturedAt) return;
             Ui.Show(_image, !live);
             if (_camera != null && _cameraEnabled && _camera.enabled != live) _camera.enabled = live;
         }
 
+        /// <summary>Takes a new still (after a live page, so the backdrop shows the changed picture).</summary>
+        internal void Recapture()
+        {
+            if (Current != this || _camera == null) return;
+            if (_cameraEnabled && !_camera.enabled) _camera.enabled = true;
+            Ui.Show(_image, false);
+            _capturedAt = -1;
+            _wantedAt = Time.frameCount;
+            WantsCapture = true;
+        }
+
         internal void Stop()
         {
+            if (_warming) return;
             if (Current == this) Current = null;
             WantsCapture = false;
             Ui.Show(_image, false);
             if (_camera != null && _cameraEnabled) _camera.enabled = true;
         }
 
-        internal void Dispose() { Stop(); _texture?.Release(); _texture = null; }
+        internal void Dispose() { _warming = false; Stop(); _texture?.Release(); _texture = null; }
 
         internal sealed class CapturePass : ScriptableRenderPass
         {
@@ -73,14 +133,8 @@ namespace FFXU.Runtime.UI
                 if (resources.isActiveTargetBackBuffer) return;
                 var source = resources.activeColorTexture;
                 var desc = graph.GetTextureDesc(source);
-                int w = Mathf.Max(1, desc.width / 4), h = Mathf.Max(1, desc.height / 4);
-                if (target._texture == null || target._texture.rt.width != w || target._texture.rt.height != h)
-                {
-                    target._texture?.Release();
-                    target._texture = RTHandles.Alloc(w, h, colorFormat: GraphicsFormat.R8G8B8A8_UNorm,
-                        filterMode: FilterMode.Bilinear, name: "PC menu backdrop");
-                    target._image.style.backgroundImage = Background.FromRenderTexture(target._texture.rt);
-                }
+                target.Prepare(desc.width, desc.height);
+                int w = target._texture.rt.width, h = target._texture.rt.height;
                 var copy = graph.ImportTexture(target._texture);
                 var half = graph.CreateTexture(new TextureDesc(w, h) { colorFormat = GraphicsFormat.R8G8B8A8_UNorm, filterMode = FilterMode.Bilinear, name = "PC blur horizontal" });
                 graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source, half, _blur, 0), passName: "PC blur horizontal");
