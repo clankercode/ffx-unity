@@ -20,8 +20,8 @@ pub(super) fn number(place: u32, position: [f32; 3]) -> u32 {
         }
     }
     let mut point = Point([0; 12]);
-    for (dst, n) in point.0.chunks_exact_mut(4).zip(position) {
-        dst.copy_from_slice(&n.to_le_bytes());
+    for (dst, n) in point.0.as_chunks_mut::<4>().0.iter_mut().zip(position) {
+        *dst = n.to_le_bytes();
     }
     fix_mappic(&point, place)
 }
