@@ -1,0 +1,22 @@
+# Backlog: owner requests not yet assigned to a lane
+
+The lead keeps this list. Each entry gives the owner's request, its date, and where it goes. When a lane takes an
+entry, move it into that lane's brief and delete it here.
+
+## UI polish
+
+- **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
+  notice and label with a small, cute, chibi-style chocobo running happily. It must be FFXU's own original art: an
+  animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
+  and unobtrusive, and play while the save is written. Goes to a UI-polish lane after B7, B8 and B10, or to the
+  remaster art pass.
+
+## Assigned elsewhere (kept here until landed)
+
+- **Background volume as one line** (owner, 2026-12-03): on lane B7's Audio page, "Background volume" is a single
+  row with the label, a mute speaker toggle, a 0-100% slider and its value, the mute and the slider kept in sync.
+  Every volume row uses the same one-line layout. Given to the B7 reviewer (review-pc-menu).
+- **The underwater battle overlay stutters at high fps** (owner, 2026-12-03): given to lane R1 (fx-remaster), as a
+  cheap correct fix now. Recreating it waits for the underwater remaster.
+- **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
+  (review-audio-movies), wired into B7's Audio page.
