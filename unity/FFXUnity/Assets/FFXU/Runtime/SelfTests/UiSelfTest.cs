@@ -14,7 +14,7 @@ namespace FFXU.Runtime.UI
         private enum Check { None, Menu, Battle, Ux }
         private Check _check;
         private int _phase, _frame;
-        private double _entered, _started, _readySince = -1, _nextBattleInput, _nextPauseInput;
+        private double _entered, _started, _readySince = -1, _nextBattleInput;
         private string _shotDir;
         private readonly HashSet<string> _shots = new();
         private bool _picked, _finish;
@@ -158,22 +158,12 @@ namespace FFXU.Runtime.UI
                 case 16 when !s.Menus.EscMenu && !ui.Pause.Blocking && now - _entered > 0.5:
                     _encounters = s.Boosters.Encounters; Tap(host, 0x3d); Next(now); break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
-                    Shot("booster"); TapStart(host, now); Next(now); break;
-                case 18 when s.World.Paused && now >= _nextPauseInput:
-                    Shot("pause"); TapStart(host, now); Next(now); break;
-                case 18 when !s.World.Paused && now >= _nextPauseInput:
-                    TapStart(host, now); break;
+                    Shot("booster"); Tap(host, 0x30); Next(now); break;
+                case 18 when s.World.Paused && now - _entered > 0.5:
+                    Shot("pause"); Tap(host, 0x30); Next(now); break;
                 case 19 when !s.World.Paused && now - _entered > 0.35:
                     Finish(true, "mouse hover and touch pick through the game's cursor, ESC menu and options, parameter confirmations, booster and pause"); break;
-                case 19 when s.World.Paused && now >= _nextPauseInput:
-                    TapStart(host, now); break;
             }
-        }
-
-        private void TapStart(GameHost host, double now)
-        {
-            host.Tap(0x30, 0.45);
-            _nextPauseInput = now + 1.0;
         }
 
         private static void Pointer(MenuList list, int row, bool click, string pointerType)
