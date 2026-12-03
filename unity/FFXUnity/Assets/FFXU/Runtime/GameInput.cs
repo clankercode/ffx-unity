@@ -16,13 +16,33 @@ namespace FFXU.Runtime
         private bool _mouseInside;
         private Vector2Int _mousePosition;
 
+        // Update-paced taps (TapUpdates): queued presses per key, the game update a press holds until, and the update
+        // a released key stays up until, so the game samples every press down and every release up whatever the
+        // frame rate or the machine's load.
+        private readonly int[] _queued = new int[256];
+        private readonly int[] _queuedHold = new int[256];
+        private readonly long[] _holdUntil = new long[256];
+        private readonly long[] _upUntil = new long[256];
+
         public void Tap(int scan, double until)
         {
             if ((uint)scan > 255 || scan == 0) return;
             _taps[scan] = Math.Max(until, _taps[scan]);
         }
 
-        public void Poll(FfxGame game, bool focused, bool captured)
+        /// <summary>
+        /// Queues one press of <paramref name="scan"/> held for <paramref name="updates"/> of the game's updates, then
+        /// released for at least two before the next queued press of the same key: taps measured in the game's
+        /// updates, not wall time, so none is missed when updates come slowly.
+        /// </summary>
+        public void TapUpdates(int scan, int updates)
+        {
+            if ((uint)scan > 255 || scan == 0) return;
+            _queued[scan]++;
+            _queuedHold[scan] = Math.Max(1, updates);
+        }
+
+        public void Poll(FfxGame game, bool focused, bool captured, long update)
         {
             var keyboard = focused && !captured ? Keyboard.current : null;
             bool canSend = focused && !captured;
@@ -35,7 +55,19 @@ namespace FFXU.Runtime
                     if (key.isPressed && key.keyCode != Key.F10 && ScanCode.Of(key.keyCode) is int scan) down[scan] = true;
             for (int i = 1; i < down.Length; i++)
             {
-                bool next = canSend && (down[i] || _taps[i] > now);
+                bool paced = false;
+                if (_holdUntil[i] != 0)
+                {
+                    if (update >= _holdUntil[i]) { _holdUntil[i] = 0; _upUntil[i] = update + 2; }
+                    else paced = true;
+                }
+                if (_holdUntil[i] == 0 && _queued[i] > 0 && update >= 0 && update >= _upUntil[i] && canSend)
+                {
+                    _queued[i]--;
+                    _holdUntil[i] = update + _queuedHold[i];
+                    paced = true;
+                }
+                bool next = canSend && (down[i] || _taps[i] > now || paced);
                 if (next != _sentKeys[i]) game.ScanInput(i, _sentKeys[i] = next);
             }
             MousePoll(game, canSend ? Mouse.current : null);
@@ -45,7 +77,10 @@ namespace FFXU.Runtime
         public void ReleaseHeld(FfxGame game)
         {
             Array.Clear(_taps, 0, _taps.Length);
-            Poll(game, false, false);
+            Array.Clear(_queued, 0, _queued.Length);
+            Array.Clear(_holdUntil, 0, _holdUntil.Length);
+            Array.Clear(_upUntil, 0, _upUntil.Length);
+            Poll(game, false, false, -1);
         }
 
         private void MousePoll(FfxGame game, Mouse mouse)
