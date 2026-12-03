@@ -22,9 +22,8 @@ namespace FFXU.Runtime
         private double _pictureAt;
         private long _videoFrame = -1, _maxPictureStep, _firstVideoFrame, _startNativeFrame, _lastNativeFrame;
         private double _heldSeconds, _clipLength, _lastPictureAt;
-        private int _largePictureSteps;
+        private int _largePictureSteps, _excusedPictureSteps;
         private long _maxUnexplainedStep;
-        private float _previousRate;
         private bool _speedCheck, _liveSpeed;
         private double _nextSpeed, _pauseAt;
         private bool _pauseCheck;
@@ -123,16 +122,21 @@ namespace FFXU.Runtime
                 {
                     long step = Math.Abs(video.frame - _videoFrame);
                     _maxPictureStep = Math.Max(_maxPictureStep, step);
-                    // A presentation hitch can consume several source frames at a normal decoder rate.
-                    // Ceil allows for the unknown fractional source timestamp at the last sample.
-                    double due = (now - _lastPictureAt) * _previousRate * video.frameRate;
-                    bool unexplained = video.frame < _videoFrame || step > Math.Ceiling(due);
-                    if (unexplained) _maxUnexplainedStep = Math.Max(_maxUnexplainedStep, step);
-                    if (step > 2 && _largePictureSteps++ < 8)
-                        Debug.Log(FormattableString.Invariant($"ffx: movie display gap: {_videoFrame}→{video.frame} after {(now - _lastPictureAt) * 1000:F1}ms, native {playback.frame}, decoder {_previousRate:F3}×, frames due {due:F2}, unexplained {unexplained}"));
+                    if (step > 2)
+                    {
+                        double gap = now - _lastPictureAt;
+                        // MovieView applies its rate in LateUpdate, after this probe's prior Update.
+                        float intervalRate = video.playbackSpeed;
+                        double due = gap * intervalRate * video.frameRate;
+                        // Allow the unknown fractional source timestamp, but only after a gap longer than two frames.
+                        bool excused = video.frame > _videoFrame && due > 2 && step <= Math.Ceiling(due);
+                        if (excused) _excusedPictureSteps++;
+                        else _maxUnexplainedStep = Math.Max(_maxUnexplainedStep, step);
+                        if (_largePictureSteps++ < 8 || !excused)
+                            Debug.Log(FormattableString.Invariant($"ffx: movie display gap: {_videoFrame}→{video.frame} after {gap * 1000:F1}ms, native {playback.frame}, decoder {intervalRate:F3}×, frames due {due:F2}, excused {excused}"));
+                    }
                 }
                 _lastPictureAt = now;
-                _previousRate = video.playbackSpeed;
                 _videoFrame = video.frame;
                 _lastNativeFrame = playback.frame;
             }
@@ -186,7 +190,7 @@ namespace FFXU.Runtime
                     if (_speedCheck)
                     {
                         double visible = now - _pictureAt - _heldSeconds;
-                        Debug.Log(FormattableString.Invariant($"ffx: movie speed check: active picture {visible:F3}s (clip {_clipLength:F3}s; ideal {(_liveSpeed ? "variable" : FormattableString.Invariant($"{_clipLength / game.Speed:F3}s"))}), native {(_lastNativeFrame - _startNativeFrame) / Math.Max(.001, visible):F2} frames/s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest display step {_maxPictureStep} frames"));
+                        Debug.Log(FormattableString.Invariant($"ffx: movie speed check: active picture {visible:F3}s (clip {_clipLength:F3}s; ideal {(_liveSpeed ? "variable" : FormattableString.Invariant($"{_clipLength / game.Speed:F3}s"))}), native {(_lastNativeFrame - _startNativeFrame) / Math.Max(.001, visible):F2} frames/s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest display step {_maxPictureStep} frames, excused steps {_excusedPictureSteps}/{_largePictureSteps}"));
                     }
                     if (_speedCheck && (_maxUnexplainedStep > 2 || _pauseCheck && _pausePhase != 4))
                     {

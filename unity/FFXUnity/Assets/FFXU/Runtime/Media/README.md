@@ -86,7 +86,9 @@ so they pass muted. Add `--audio` to hear them.
   `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it shows
   under load). That failure is known and does not block this lane.
   Add `--movie-speed-check --speed=2` to log the active picture duration,
-  measured native rate, and largest display step. Add `--movie-speed-live`
+  measured native rate, largest display step, and count of excused steps.
+  A step over two frames fails unless it is forward and the presentation
+  interval accounts for it at the decoder rate. Add `--movie-speed-live`
   to switch speed while the picture is visible, and `--movie-speed-pause` to
   check that Escape holds the picture and resumes without a jump. Use a real
   GPU (`tools/xleft.sh`) for cadence checks. `--movie-screenshot=PATH` requests
