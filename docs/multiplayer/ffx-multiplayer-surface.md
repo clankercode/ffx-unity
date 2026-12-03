@@ -89,3 +89,16 @@ ffx-multiplayer reports the network lab and protocol 2 (resume after a drop) spe
 
 Nothing changes in FFXU now: no multiplayer lane is planned yet. When one starts, it reads the spec at its
 then-current version and the vectors file.
+
+## 2026-12-04: battle sync rounds 1-5 merged
+
+ffx-multiplayer merged battle sync rounds 1-5 into the mod's main branch (`a455838`). The wire is unchanged. A
+compatible client must match this behaviour (the mod's design.md, sections 3.6-3.10, on main):
+
+- **The load barrier.** The host's load barrier releases every player who has left, whether or not they held a seat.
+- **Seats move only on a real departure:** a MemberLeft, or a Dropped scoped to the battle. A HostChanged on its
+  own moves nothing.
+- **A guest waits 10 s** for the ordered Seat of each departed seat holder.
+
+**Next, in design:** host transfer becomes a handshake. The host offers, the candidate confirms its state, then the
+host commits or cancels. The chief sends the spec when it's written.
