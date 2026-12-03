@@ -144,33 +144,49 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The quad's half size over the shape's radius (the shader's PAD).</summary>
         internal const float Pad = 2.2f;
 
-        /// <summary>How a marker is drawn this frame (bits): on the picture, on the minimap's rim, a thing that keeps clear of other things.</summary>
-        public const byte Drawn = 1, OnRim = 2, Thing = 4;
+        /// <summary>
+        /// How a marker is drawn this frame (bits): on the picture, on the minimap's rim, a thing that keeps clear of
+        /// other things, and (set by <see cref="Spread"/>) a thing the player stands on, left under the arrow.
+        /// </summary>
+        public const byte Drawn = 1, OnRim = 2, Thing = 4, Held = 8;
 
         /// <summary>
-        /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another and
-        /// none sits under marker <paramref name="keep"/> (the player, which does not move; -1 for none). People
-        /// stay where they stand. Things on the same spot part in a fixed direction, so the picture does not
-        /// flicker. Allocates nothing.
+        /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another.
+        /// Marker <paramref name="keep"/> is the player and never moves (-1 for none). A thing the player stands on
+        /// (its middle within half the arrow's radius) stays where it is, under the arrow, and gets
+        /// <see cref="Held"/>. One that only overlaps the arrow moves clear of it, the more the further out it is, so
+        /// nothing jumps as the player walks up to it. People stay where they stand. Things on the same spot part in
+        /// a fixed direction, so the picture does not flicker. <paramref name="clear"/> is working space of the
+        /// same length. Allocates nothing.
         /// </summary>
-        public static void Spread(Vector2[] at, float[] radius, byte[] how, int count, int keep, float gap)
+        public static void Spread(Vector2[] at, float[] radius, byte[] how, float[] clear, int count, int keep, float gap)
         {
+            const byte thing = Drawn | Thing;
             bool kept = keep >= 0 && keep < count && (how[keep] & Drawn) != 0;
-            for (int round = 0; round < 3; round++)
+            for (int i = 0; i < count; i++)
+            {
+                clear[i] = 0;
+                how[i] &= unchecked((byte)~Held);
+                if (!kept || i == keep || (how[i] & thing) != thing) continue;
+                float near = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(radius[keep] * .5f, radius[keep], Vector2.Distance(at[i], at[keep])));
+                if (near <= 0) how[i] |= Held;
+                else clear[i] = (radius[i] + radius[keep] + gap) * near;
+            }
+            for (int round = 0; round < 6; round++)
             {
                 for (int i = 0; i < count; i++)
                 {
-                    if (i == keep || (how[i] & (Drawn | Thing)) != (Drawn | Thing)) continue;
+                    if (i == keep || (how[i] & (thing | Held)) != thing) continue;
                     for (int j = i + 1; j < count; j++)
-                        if (j != keep && (how[j] & (Drawn | Thing)) == (Drawn | Thing))
+                        if (j != keep && (how[j] & (thing | Held)) == thing)
                             Part(ref at[i], ref at[j], radius[i] + radius[j] + gap, .5f, i * 7 + j);
                 }
                 if (!kept) continue;
                 for (int i = 0; i < count; i++)
                 {
-                    if (i == keep || (how[i] & (Drawn | Thing)) != (Drawn | Thing)) continue;
+                    if (clear[i] <= 0) continue;
                     var still = at[keep];
-                    Part(ref at[i], ref still, radius[i] + radius[keep] + gap, 1, i);
+                    Part(ref at[i], ref still, clear[i], 1, i);
                 }
             }
         }
@@ -201,6 +217,83 @@ namespace FFXU.Runtime.RoomMap
             alpha = Mathf.Clamp01(1 - (distance - limit) / (radius * 2.5f));
             alpha = .35f + .65f * alpha;
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Where a label goes beside the marker (or group of markers) it names, and the line that joins the two. All in
+    /// one measure, y down. Allocates nothing.
+    /// </summary>
+    public static class MapLabels
+    {
+        public struct Placed
+        {
+            public Rect Label;
+            /// <summary>The line from the group's edge to the label: straight up, down or across, as a thin rectangle.</summary>
+            public Rect Leader;
+            /// <summary>False when no side was free and the label was put above regardless.</summary>
+            public bool Fits;
+        }
+
+        /// <summary>A label this far from everything else is far enough: beyond it the nearer side wins.</summary>
+        private const float Comfort = 40;
+
+        /// <summary>
+        /// Tries above, below, right and left of <paramref name="own"/>, near then far, and takes the side with
+        /// the most room around it. A place is free when the label and its line stay inside
+        /// <paramref name="bounds"/> and touch none of <paramref name="taken"/> (the player's arrow, its tag, other
+        /// markers, labels and lines placed before), except what lies inside <paramref name="own"/> itself. The
+        /// line starts on the edge of <paramref name="own"/>, so it never runs through the group it belongs to.
+        /// </summary>
+        public static Placed Place(Rect own, Vector2 size, Rect[] taken, int count, Rect bounds, float near, float far, float thickness = 2)
+        {
+            var best = default(Placed);
+            float bestScore = float.MinValue;
+            for (int k = 0; k < 8; k++)
+            {
+                var c = Candidate(own, size, k & 3, k < 4 ? near : far, thickness);
+                if (!Within(bounds, c.Label)) continue;
+                bool free = true;
+                float clearance = Comfort;
+                for (int t = 0; t < count; t++)
+                {
+                    var r = taken[t];
+                    if (Within(own, r)) continue; // a part of the group itself
+                    if (c.Label.Overlaps(r) || c.Leader.Overlaps(r)) { free = false; break; }
+                    clearance = Mathf.Min(clearance, Gap(c.Label, r));
+                }
+                float score = clearance - k * 3;
+                if (!free || score <= bestScore) continue;
+                bestScore = score; best = c; best.Fits = true;
+            }
+            if (best.Fits) return best;
+            best = Candidate(own, size, 0, near, thickness);
+            best.Label.x = Mathf.Clamp(best.Label.x, bounds.xMin, Mathf.Max(bounds.xMin, bounds.xMax - size.x));
+            return best;
+        }
+
+        private static Placed Candidate(Rect own, Vector2 size, int side, float lift, float thickness)
+        {
+            float cx = own.center.x, cy = own.center.y, half = thickness * .5f;
+            return side switch
+            {
+                0 => new Placed { Label = new Rect(cx - size.x * .5f, own.yMin - lift - size.y, size.x, size.y), Leader = new Rect(cx - half, own.yMin - lift, thickness, lift) },
+                1 => new Placed { Label = new Rect(cx - size.x * .5f, own.yMax + lift, size.x, size.y), Leader = new Rect(cx - half, own.yMax, thickness, lift) },
+                2 => new Placed { Label = new Rect(own.xMax + lift, cy - size.y * .5f, size.x, size.y), Leader = new Rect(own.xMax, cy - half, lift, thickness) },
+                _ => new Placed { Label = new Rect(own.xMin - lift - size.x, cy - size.y * .5f, size.x, size.y), Leader = new Rect(own.xMin - lift, cy - half, lift, thickness) }
+            };
+        }
+
+        public static bool Within(Rect outer, Rect inner) =>
+            inner.xMin >= outer.xMin - 1e-3f && inner.xMax <= outer.xMax + 1e-3f && inner.yMin >= outer.yMin - 1e-3f && inner.yMax <= outer.yMax + 1e-3f;
+
+        public static Rect Union(Rect a, Rect b) =>
+            Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin), Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
+
+        private static float Gap(Rect a, Rect b)
+        {
+            float dx = Mathf.Max(0, Mathf.Max(a.xMin - b.xMax, b.xMin - a.xMax)), dy = Mathf.Max(0, Mathf.Max(a.yMin - b.yMax, b.yMin - a.yMax));
+            return Mathf.Sqrt(dx * dx + dy * dy);
         }
     }
 
@@ -237,7 +330,10 @@ namespace FFXU.Runtime.RoomMap
             Mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e5f);
         }
 
-        public void Clear() => Count = 0;
+        /// <summary>A number that changes when what was added changes: the same picture gives the same number.</summary>
+        public int Signature { get; private set; }
+        public void Clear() { Count = 0; Signature = 17; }
+        private static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
 
         /// <summary>
         /// One marker: its centre in pixels from the picture's centre, the way its top points (a unit vector),
@@ -250,6 +346,14 @@ namespace FFXU.Runtime.RoomMap
             var right = new Vector2(up.y, -up.x) * half;
             up *= half;
             var data = new Vector4(shape, radius, variant, pulse);
+            unchecked
+            {
+                int h = Signature;
+                h = h * 31 + Bits(centre.x); h = h * 31 + Bits(centre.y); h = h * 31 + Bits(up.x); h = h * 31 + Bits(up.y);
+                h = h * 31 + Bits(radius); h = h * 31 + Bits(pulse); h = h * 31 + shape + ((int)variant << 8);
+                h = h * 31 + (colour.r | colour.g << 8 | colour.b << 16 | colour.a << 24);
+                Signature = h;
+            }
             int v = Count++ * 4;
             _vertices[v] = new Vertex { Position = centre - right - up, Colour = colour, Uv = new Vector4(-1, -1), Data = data };
             _vertices[v + 1] = new Vertex { Position = centre + right - up, Colour = colour, Uv = new Vector4(1, -1), Data = data };
