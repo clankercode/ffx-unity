@@ -160,9 +160,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(g.SampleField(50, 50).x, Is.EqualTo(0), "on the floor");
             Assert.That(g.SampleField(50, 50).y, Is.EqualTo(0).Within(.01f));
             Assert.That(g.SampleField(-30, 50).x, Is.EqualTo(30).Within(texel * 2), "30 units west of the floor");
-            Assert.That(g.SampleField(50, 140).x, Is.EqualTo(40).Within(texel * 2));
+            Assert.That(g.SampleField(50, 125).x, Is.EqualTo(25).Within(texel * 2));
             // the strip the player cannot enter is not floor
-            Assert.That(g.SampleField(140, 50).x, Is.EqualTo(40).Within(texel * 2));
+            Assert.That(g.SampleField(125, 50).x, Is.EqualTo(25).Within(texel * 2));
             Assert.That(g.SampleField(-30, -30).x, Is.EqualTo(30 * Mathf.Sqrt(2)).Within(texel * 3));
         }
 
@@ -510,6 +510,133 @@ namespace FFXU.Tests.EditMode
             var corner = MapLabels.Place(edge, new Vector2(150, 25), new[] { edge }, 1, Panel, 9, 34);
             Assert.That(corner.Fits, Is.True);
             Assert.That(MapLabels.Within(Panel, corner.Label), Is.True);
+        }
+
+        // ---- the independent review's findings (2026-12-04) ---------------------------------------------------------
+
+        [Test]
+        public void ShapesKeepClearByWhatTheyCoverNotByTheirRadii()
+        {
+            // the arrow's point and a save sphere's ring reach well past their radii: the review measured them touching
+            float arrow = 9.9f, sphere = 6.9f, chest = 6.3f;
+            var at = new[] { new Vector2(0, 0), new Vector2(3, 12), new Vector2(4, 12) };
+            var radius = new[] { arrow, sphere, chest };
+            var extent = new[] { arrow * MapMarkers.Reach(MarkerKind.Player), sphere * MapMarkers.Reach(MarkerKind.SaveSphere), chest * MapMarkers.Reach(MarkerKind.Chest) };
+            const byte thing = MapMarkers.Drawn | MapMarkers.Thing;
+            MapMarkers.Spread(at, radius, new[] { MapMarkers.Drawn, thing, thing }, new float[3], 3, 0, 1.5f, extent);
+            Assert.That(Vector2.Distance(at[1], at[0]), Is.GreaterThanOrEqualTo(extent[0] + extent[1] + 1.4f), "the sphere's ring is clear of the arrow's point");
+            Assert.That(Vector2.Distance(at[2], at[0]), Is.GreaterThanOrEqualTo(extent[0] + extent[2] + 1.4f), "the chest too");
+            Assert.That(Vector2.Distance(at[1], at[2]), Is.GreaterThanOrEqualTo(extent[1] + extent[2] + 1.2f), "and the two things' outlines do not meet");
+            // what the shader draws: the dart's point at 1.2 radii and the ring at 1.31, each with its outline of .26 and a pixel
+            Assert.That(MapMarkers.Reach(MarkerKind.Player), Is.GreaterThanOrEqualTo(1.2f + .26f + .1f));
+            Assert.That(MapMarkers.Reach(MarkerKind.SaveSphere), Is.GreaterThanOrEqualTo(1.31f + .26f + .1f));
+            Assert.That(MapMarkers.Reach(MarkerKind.Exit), Is.GreaterThanOrEqualTo(1.1f + .26f + .1f));
+        }
+
+        [Test]
+        public void ThePlayersTagMovesOffAMarkerAndOutOfTheLegend()
+        {
+            var bounds = Rect.MinMaxRect(-600, -280, 600, 300);
+            Rect Below(Vector2 me) => new(me.x - 22, me.y + 16, 44, 18);
+            Rect Above(Vector2 me) => new(me.x - 22, me.y - 34, 44, 18);
+            var me = new Vector2(100, 100);
+            var spots = new Rect[8];
+            // nothing near: below
+            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 2, bounds, 1), Is.EqualTo(1));
+            // an exit just below the arrow (the review's blocker: its diamond was hidden under the tag): above
+            spots[2] = new Rect(92, 118, 16, 16);
+            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 3, bounds, 1), Is.EqualTo(-1));
+            // a save sphere above as well: no tag at all, rather than one over a marker
+            spots[3] = new Rect(96, 68, 20, 20);
+            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 4, bounds, 1), Is.EqualTo(0));
+            // near the panel's bottom the tag would run into the legend: above
+            var low = new Vector2(0, 290);
+            Assert.That(MapLabels.TagSide(Below(low), Above(low), spots, 2, 2, bounds, 1), Is.EqualTo(-1));
+            // once above it stays above while that is free: no flipping as a marker passes
+            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 2, bounds, -1), Is.EqualTo(-1));
+            // the first two places are the arrow's and the tag's own: never counted
+            spots[0] = Below(me); spots[1] = Below(me);
+            Assert.That(MapLabels.TagSide(Below(me), Above(me), spots, 2, 2, bounds, 1), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AnExitBelowThePlayerIsNamedClearOfTheArrowTheTagAndTheSphere()
+        {
+            // the review's picture (besaid/room-above.png): the exit just under the arrow, a save sphere above it; the
+            // tag has no free side there, so the group is the arrow and the exit, and the label must cover neither
+            var arrow = new Rect(84, 84, 32, 32);
+            var exit = new Rect(90, 112, 20, 20);
+            var sphere = new Rect(108, 56, 24, 24);
+            var group = MapLabels.Union(arrow, exit);
+            var taken = new[] { arrow, arrow, exit, sphere };
+            var placed = MapLabels.Place(group, new Vector2(143, 25), taken, 4, Panel, 9, 34);
+            AssertClear(placed, group, taken, 4, "the exit below the player");
+            Assert.That(placed.Label.Overlaps(arrow) || placed.Label.Overlaps(sphere) || placed.Label.Overlaps(exit), Is.False);
+        }
+
+        [Test]
+        public void ALabelWithNoRoomBesideItsMarkerTriesFurtherOutAndToTheSide()
+        {
+            // a marker below, labels left and right, and something low above it: the eight places next to it are taken
+            var spot = new Rect(-8, -8, 16, 16);
+            var below = new Rect(-100, 12, 200, 60);
+            Rect right = new(20, -14, 190, 28), left = new(-210, -14, 190, 28);
+            var taken = new[] { spot, below, right, left, new Rect(-100, -70, 84, 60) };
+            var placed = MapLabels.Place(spot, new Vector2(150, 25), taken, 5, Panel, 9, 34);
+            Assert.That(placed.Fits, Is.True, "above, twice as far out");
+            Assert.That(placed.Label.yMax, Is.LessThan(-70));
+            for (int i = 1; i < 5; i++)
+            {
+                Assert.That(placed.Label.Overlaps(taken[i]), Is.False, $"the label covers nothing ({i})");
+                Assert.That(placed.Leader.Overlaps(taken[i]), Is.False, $"the line crosses nothing ({i})");
+            }
+            // a tall thing up the left side: no centred place above is free at any height, so the label goes up and to the right
+            taken[4] = new Rect(-100, -200, 84, 190);
+            placed = MapLabels.Place(spot, new Vector2(150, 25), taken, 5, Panel, 9, 34);
+            Assert.That(placed.Fits, Is.True, "above, to the side");
+            Assert.That(placed.Label.xMin, Is.GreaterThan(taken[4].xMax));
+            for (int i = 1; i < 5; i++)
+            {
+                Assert.That(placed.Label.Overlaps(taken[i]), Is.False, $"to the side: the label covers nothing ({i})");
+                Assert.That(placed.Leader.Overlaps(taken[i]), Is.False, $"to the side: the line crosses nothing ({i})");
+            }
+            Assert.That(placed.Leader.xMin, Is.GreaterThanOrEqualTo(placed.Label.xMin).And.LessThanOrEqualTo(placed.Label.xMax), "the line still meets its label");
+            // an exit just under the compass: its name does not go over the needle, whatever else fails
+            var compass = new Rect(600, -300, 84, 62);
+            var under = new Rect(630, -232, 16, 16);
+            var named = MapLabels.Place(under, new Vector2(150, 25), new[] { under, compass }, 2, Panel, 9, 34);
+            Assert.That(named.Fits, Is.True);
+            Assert.That(named.Label.Overlaps(compass) || named.Leader.Overlaps(compass), Is.False);
+        }
+
+        [Test]
+        public void TheMinimapsCaptionStaysOnTheScreen()
+        {
+            // centred under the circle (its middle 109 units from a 1280-unit root's right edge)
+            Assert.That(MapView.CaptionLeft(1171, 120, 1280, 22), Is.EqualTo(1111).Within(1e-3f));
+            // "Macalania Woods - To T. Plains" (about 236 units wide) ran 8 units off the right edge
+            float left = MapView.CaptionLeft(1171, 236, 1280, 22);
+            Assert.That(left + 236, Is.LessThanOrEqualTo(1280 - 22 + 1e-3f));
+            // the smallest minimap (120 units), a 24-letter name
+            left = MapView.CaptionLeft(1198, 198, 1280, 22);
+            Assert.That(left + 198, Is.LessThanOrEqualTo(1280 - 22 + 1e-3f));
+            // wider than the screen: its start stays in view
+            Assert.That(MapView.CaptionLeft(200, 500, 320, 22), Is.EqualTo(22));
+        }
+
+        [Test]
+        public void ASmallRoomsReachStopsAtItsWalls()
+        {
+            // the Crusaders Lodge's floor is about 70 by 155 units; its window's forest backdrop stands 33 and more
+            // beyond the floor and was drawn as a quad floating beside the room
+            float lodge = WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(70, 10, 155)));
+            Assert.That(lodge, Is.LessThan(33));
+            Assert.That(lodge, Is.GreaterThanOrEqualTo(24), "its walls, a few units outside the floor, are still drawn");
+            // a large room is as before: three tenths of its longer side, at most 170
+            Assert.That(WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(600, 10, 1140))), Is.EqualTo(170));
+            Assert.That(WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(300, 10, 400))), Is.EqualTo(120).Within(1e-3f));
+            for (float s = 20; s < 700; s += 10)
+                Assert.That(WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(s + 10, 1, 5))), Is.GreaterThanOrEqualTo(WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(s, 1, 5)))), $"no step at {s}");
         }
 
         private static Rect Screen(MapPose pose, Vector3[] points, float aspect)

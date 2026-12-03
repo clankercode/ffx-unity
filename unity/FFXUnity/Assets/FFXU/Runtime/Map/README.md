@@ -176,6 +176,7 @@ FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scra
 # another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
 # or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP
 # the room without its blended layers, for a before-and-after pair: --map-layers=off
+# a name shown in place of the place's (a long one, to see that it fits): --map-name=TEXT
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
 # walking, the room map, each beside a baseline without the map
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>
