@@ -32,14 +32,14 @@ namespace FFXU.Runtime
         private PanelSettings? _settings;
         private VisualElement? _card, _plot;
         private Label? _readout;
-        private double _nextText;
+        private double _nextPlot, _nextText;
         private int _lastFps = -1;
         private Vertex[] _vertices = null!;
         private ushort[] _indices = null!;
 #if !FFXU_RELEASE || UNITY_EDITOR
         // Opt-in player probe: samples only HUD-owned main-thread work, not world/UI rendering.
         private bool _measure;
-        private int _draws;
+        private int _frames;
         private long _ticks, _bytes, _maxBytes;
 #endif
 
@@ -115,18 +115,25 @@ namespace FFXU.Runtime
                 if (show && _card == null) CreatePanel();
                 if (_card != null) _card.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
                 IsShowing = show;
-                _nextText = 0;
+                _nextPlot = _nextText = 0;
             }
             if (!show) return;
 
 #if !FFXU_RELEASE || UNITY_EDITOR
-            if (_measure && Measuring)
+            if (_measure)
             {
-                long bytes = GC.GetAllocatedBytesForCurrentThread();
-                long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
-                Refresh();
-                Record(bytes, ticks);
-                return;
+                if (_frames == 900)
+                    Debug.Log($"FFXU FPS HUD: 300 frames, {_bytes} B total, {_maxBytes} B max per callback, " +
+                        $"{1000.0 * _ticks / System.Diagnostics.Stopwatch.Frequency / 300:F4} ms/frame (refresh + mesh)");
+                if (_frames < 901) _frames++;
+                if (Measuring)
+                {
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+                    Refresh();
+                    Record(bytes, ticks);
+                    return;
+                }
             }
 #endif
             Refresh();
@@ -134,8 +141,14 @@ namespace FFXU.Runtime
 
         private void Refresh()
         {
-            _plot!.MarkDirtyRepaint();
             double now = Time.realtimeSinceStartupAsDouble;
+            // The plot is only ~145 px wide at 1080p. Keep all 240 samples,
+            // but don't rebuild the mesh on every high-refresh display frame.
+            if (now >= _nextPlot)
+            {
+                _nextPlot = now + 1.0 / 60;
+                _plot!.MarkDirtyRepaint();
+            }
             if (now < _nextText) return;
             _nextText = now + .25;
             int fps = Mathf.RoundToInt(Mathf.Min(999f, _overlay.History.FpsOver(.5f)));
@@ -206,19 +219,12 @@ namespace FFXU.Runtime
         private void Draw(MeshGenerationContext context)
         {
 #if !FFXU_RELEASE || UNITY_EDITOR
-            if (_measure)
+            if (_measure && Measuring)
             {
-                if (Measuring)
-                {
-                    long bytes = GC.GetAllocatedBytesForCurrentThread();
-                    long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
-                    DrawPlot(context);
-                    Record(bytes, ticks);
-                }
-                else DrawPlot(context);
-                if (++_draws == 900)
-                    Debug.Log($"FFXU FPS HUD: 300 frames, {_bytes} B total, {_maxBytes} B max per callback, " +
-                        $"{1000.0 * _ticks / System.Diagnostics.Stopwatch.Frequency / 300:F4} ms/frame (refresh + mesh)");
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+                DrawPlot(context);
+                Record(bytes, ticks);
                 return;
             }
 #endif
@@ -226,7 +232,7 @@ namespace FFXU.Runtime
         }
 
 #if !FFXU_RELEASE || UNITY_EDITOR
-        private bool Measuring => _draws >= 600 && _draws < 900;
+        private bool Measuring => _frames > 600 && _frames <= 900;
 
         private void Record(long bytes, long ticks)
         {
