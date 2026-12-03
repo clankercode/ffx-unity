@@ -37,3 +37,41 @@ Also it would be great if you could give me status updates under ~/served-html/f
 
 ## Open questions for Max
 
+Work goes on with the default shown for each; answer any of them here or in chat and the plan
+follows. Design: `docs/superpowers/specs/2026-12-03-ffx-unity-design.md`.
+
+1. **Target hardware for ">100 fps".** Default: 1920x1080, remastered "High" preset, a
+   mid-range desktop GPU of 2021-2023 (RTX 3060 / RX 6600 class) and this machine's
+   Radeon 8050S; budgets in the design, section 12. Is there a specific machine or resolution
+   (1440p? 4K? Steam Deck?) it must hit?
+2. **Platforms.** Default: Windows x64 first, Linux x64 second, no macOS. Steam Deck as Linux?
+3. **Build backend.** Unity cannot cross-build IL2CPP for Windows from Linux, so the default is
+   Mono. If a Windows build machine is available later, IL2CPP gives some speed. OK as Mono?
+4. **Intro skip.** Logos are always skipped. Default for "skip the intro" (the opening movie
+   and the first prologue movie): off, a setting in the launcher and options. Want it on?
+5. **Cutscene skip.** The game has no skip for scripted scenes; the default plays the scene at
+   high speed behind a "Skipping..." card (story state stays exact), stopping at choices.
+   Acceptable, or should skips jump straight to the end where that is safe?
+6. **Texture upscaling.** Default: an optional AI upscale of the game's textures at import, on
+   the player's machine, off unless chosen in settings (the upscaler downloaded on demand).
+   Wanted on by default, or not at all?
+7. **Recreated characters and landmarks.** FFXU ships generic original art (terrain, foliage,
+   water, skies, props, UI) and builds everything else from the player's files on their
+   machine. Hand-made remakes of the game's own characters, monsters and landmarks would be
+   derivative works, so the default is: none in the package; any made for the showcase stay
+   local content packs. OK?
+8. **Fahrenheit.** Its existing mods are 32-bit patches of `FFX.exe` and cannot run on the
+   ffx-rust core. Default: a hook API with Fahrenheit's model (hook chains, call the original,
+   game memory) that a Fahrenheit backend can bind to, plus ffx-rust's own .NET mods. Is a
+   specific platform or mod the integration must run?
+9. **Editors' order.** Default: Atel scripts (with live debugging), then enemies and
+   formations, then kernel tables and text, then story/plot views. Different priorities?
+10. **Distribution and name.** Default: a zip ("FFX Unity") with the program, no installer,
+    and a first-run screen that finds the Steam install. Installer wanted? Another name?
+11. **Saves.** Default: FFXU keeps its own saves (sandboxed) with an "import my Steam saves"
+    action that copies them in and never writes back. Should it use the game's save folder
+    instead?
+12. **Languages.** Default: text and voices follow the game's settings, English by default, the
+    other languages the archive has selectable.
+13. **FFX-2.** Out of scope by default (the archive has it; the core does not run it).
+14. **Publishing.** The repository stays local (no remote) until you say where it goes.
