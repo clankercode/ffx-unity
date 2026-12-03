@@ -49,15 +49,23 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 ## Working conventions
 
 - **English everywhere**: code, comments, identifiers, commit messages, docs, reports.
-- **Git.** Commit your own paths only (`git add <paths>`, never `git add -A`), on `main`, with the
+- **Git.** All lanes share one working tree on the integration branch **`ffxu-dev`**; the lead
+  merges it into `main` at milestones. Never switch, create or rename branches, never rebase,
+  reset or stash in the shared tree (other lanes' uncommitted work is in it). Commit your own
+  paths only (`git commit -- <paths>` after `git add <paths>`, never `git add -A`), with the
   subject `lane(<name>): <what changed>` (at most 72 characters) and a body that says why. Commit
   messages carry no attribution or co-author lines. If `git` fails on `index.lock`, wait a few
   seconds and retry (other lanes commit too). Never stage `Library/`, `Temp/`, `Logs/`,
   `.scratch/`, `*.csproj`, `*.sln`, or anything under `upstream/`.
+- **The game folder.** `export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"` (it reads
+  Steam's library list; never write the path into a tracked file, a log you commit, or a
+  message).
+- **C# for Unity is C# 9** (Unity 6.3's compiler): no collection expressions (`= []`), no
+  primary constructors, no `required`, no raw string literals, no file-scoped namespaces.
 - **Commands that take longer than 20 seconds** run in the background; keep working meanwhile.
 - **Build paths.** Native builds use `FFX_RUST_DIR=$REPO/upstream/ffx-rust` and
   `CARGO_TARGET_DIR=$REPO/.build/cargo-target` (shared: cargo serialises with its own lock).
-  The game folder is `FFX_GAME_DIR` (set it from your shell; never hard-code it).
+  The game folder is `FFX_GAME_DIR` (see "The game folder" above; never hard-code it).
 - **Editor runs.** `unity run <project> -- <editor arguments>` starts the editor in batch mode
   (`-- -batchmode -quit -nographics -executeMethod <Type.Method> -logFile <file>`), waits, and
   tails the log. Exit codes and `error CS` lines in the log are the compile verdict.
