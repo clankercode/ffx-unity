@@ -2,7 +2,7 @@
 #define FFX_UNITY_H
 #include <stdint.h>
 
-/* ABI v2. The library owns only one live game per process. All calls except
+/* ABI v3. The library owns only one live game per process. All calls except
  * audio_pull and the pre-game setup API are Unity main-thread-only.
  * Stop the audio callback before calling stop. Calling stop consumes a non-NULL g, even if it times out.
  * Struct arguments/results are passed by pointer; input strings are UTF-8 and

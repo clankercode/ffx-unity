@@ -101,6 +101,12 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - **Players at once:** run at most two players at the same time.
   - **Never** set `FFXU_CPU_QUOTA` or `FFXU_LP_THREADS` higher. Only `tools/bench.sh`'s real-GPU runs do,
     and it handles that itself.
+- **Real-GPU runs on x-left** (the owner, 2026-12-04). `tools/xleft.sh sync` copies your built player to the GPU
+  box, and `tools/xleft.sh run --timeout S -- <player args>` runs it there in a normal window on the box's desktop
+  (Radeon, Vulkan), with the box's one shared, read-only game copy, a fresh data folder per run and the box's GPU
+  lock. Its log comes back to `.scratch/xleft/`. The owner likes to watch these runs: no warning is needed. Use it
+  for frame timing, visual checks and anything llvmpipe gets wrong. Never copy the game to the box yourself, and
+  never run anything there outside the script.
 - **Players always run under `timeout`** (`timeout 300 tools/capped.sh nice -n 10 .build/player/...`).
   `-quit` is an editor flag: a player ignores it and runs until killed. Check afterwards that no
   player of yours is left (`pgrep -af FFXUnity.x86_64`) and stop yours by exact PID.
