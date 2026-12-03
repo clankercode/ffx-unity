@@ -218,3 +218,57 @@ ffx-multiplayer's scene mirror is merged and reviewed (mod `main` at `0645df8`);
 
 A future FFXU client must at least ignore channel 7 cleanly. It could also drive its own scene actors from it, using
 the character models `StateView3D` already loads.
+
+## 2026-12-04: G5b "away takeover in battle" (designed, not implemented)
+
+ffx-multiplayer has designed G5b; it isn't merged yet. A battle player who goes away (for example a hidden browser
+tab, MemberLink state 3) no longer stalls the room: the host's timeout pick stands in for their turns. Every client
+agrees on the winner by relay order alone, so the relay doesn't change. The design is the `G5b` section and section
+3.1 of ffx-multiplayer's design doc (branch `away-takeover`, `84e82dc`).
+
+What a client needs:
+- **Capability:** set bit 0 of the presence Pose's optional byte 35 to advertise G5b.
+- **Activation:** bit 7 of the Start flags (byte 9) means "takeover on". The host sets it only when every
+  participant is capable.
+- **Marker:** a client that can go away sends battle kind 13 `{kind u8, battle_id u32, on u8}` to All when it goes
+  away and when it returns. It's counted and echoed.
+- **Authority** follows the marker at its ordered position, never MemberLink. A host fallback Cmd is valid only
+  while the holder's marker is on at that point, and the first valid Cmd per (battle, turn, actor) wins.
+- **Echo-only while away:** a holder with its marker on applies its own Cmds only on their echo, until the first
+  turn after its marker-off echo. A client that never goes away (a desktop client like FFXU) never pays the echo
+  latency.
+- **Overdrive:** an away holder's minigame gets the game's own no-input result, never a made-up value.
+
+A client that never sets the capability bit never gets takeover battles; nothing changes for it. FFXU, a desktop
+client, can leave the bit clear until a multiplayer lane exists. A later FFXU client that pauses on focus loss would
+send the marker.
+- **Marker-off against a host fallback Cmd** (confirmed by ffx-multiplayer): relay order alone decides. If the
+  holder's marker-off is ordered before the host's fallback Cmd, that Cmd is invalid at its position and the
+  holder's next valid Cmd wins. If it's ordered after, the host Cmd wins and the holder applies it from the echo.
+  Both orderings become named cases in the shared test vectors, next to the 24-order matrix.
+- **Vectors** (ready 2026-12-04): `g5b-vectors.json` in ff33's multiplayer test project, branch `away-takeover` at
+  `89d1b11`. It holds all 24 relay orders, both marker-off races, and the packed marker and Cmd payloads. G5b is a
+  dormant foundation there: the capability bit and the Start activation stay off until the native hold and release
+  and the no-input Overdrive result are proven.
+
+## 2026-12-04: minimap blips and MapMark (designed, implementation starting)
+
+ffx-multiplayer has designed shared minimap marks. Their design is ff33's `notes/mp-minimap/design.md`: section 1 is
+what the player sees, 4.4 is the wire, 4.6 is what other clients need, and 6 is fairness.
+- **MapMark** (channel 6, Ui, kind 1), 23 bytes little-endian: `kind u8 = 1, op u8 (0 ping, 1 set waypoint, 2
+  clear), style u8 (0 here, 1 danger), ttl_s u8, seq u16, room u16, x/y/z f32, snap_kind u8, snap_id u16`.
+  - Relay flags: a ping goes to Others with no flags; setting or clearing a waypoint is Sticky.
+  - Receiving: drop payloads under 23 bytes, drop non-finite coordinates or any above 1e5, ignore unknown ops, and
+    count the ttl from ServerMs.
+  - It replaces the unimplemented "Ping-a-spot" row in the relay's protocol.md.
+- **NetLab:** a ping is skipped once its ttl has passed; setting or clearing a waypoint always applies.
+- **The look:** each client draws its own minimap. Section 1's glyphs are the shared look: the friend arrow and its
+  states, the fiend ✕, pings, waypoints, edge arrows and the friend pip.
+- **Fairness:** in Hunt, hunter and prey visibility is filtered before drawing; every client must match it.
+
+For FFXU: lane B12's minimap and room map (`Runtime/Map/`) are where a future multiplayer lane would draw these
+marks, using B12's existing marker placement. Nothing changes now.
+- **What a mark snaps to** (ffx-multiplayer, to be added to the shared vectors and section 4.4): snap kind 0 is
+  none; 1 is a fiend id, which the host decides and every client agrees on; 2 is a script worker index, defined per
+  room. If a snap doesn't resolve, the receiver falls back to the mark's xyz. The vectors will have encode and
+  decode samples for each kind, including one that doesn't resolve.
