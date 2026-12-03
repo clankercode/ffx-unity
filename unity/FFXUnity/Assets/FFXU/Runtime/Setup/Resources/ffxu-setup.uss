@@ -16,6 +16,6 @@
 
 .setup-candidate { padding-top: 9px; padding-bottom: 9px; align-items: flex-start; }
 .setup-candidate-title { font-size: 15px; white-space: normal; -unity-font-style: bold; }
-.setup-candidate-path { font-size: 14px; opacity: 0.82; white-space: nowrap; }
+.setup-candidate-path { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 14px; opacity: 0.82; white-space: nowrap; }
 .setup-candidate-action { font-size: 18px; margin-top: 5px; }
 .setup-button:focus, .setup-folder:focus { border-width: 2px; }
