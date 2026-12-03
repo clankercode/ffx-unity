@@ -123,8 +123,15 @@ client implements:
   spot (a room u16 plus x, y, z); the relay forwards it only to players in the same FFX room.
 - **Text:** at most 200 characters and 800 bytes, normalised by the server. Bit 6 of a pose's `state` means
   "typing".
-- **Golden encodings:** `docs/chat-vectors.json` on the relay's `chat` branch. The chief sends its commit when the
-  contract lands.
+- **Golden encodings:** `docs/chat-vectors.json` on the relay's `chat` branch, committed at `71f2861` (not merged).
+  The same commit adds `docs/protocol.md` section 6, "Chat". The file has:
+  - 52 golden bodies;
+  - text-policy cases;
+  - skeleton and handle cases;
+  - a `regions` array mapping place index to region id, added in a small follow-up commit (which changes the
+    file's sha1).
+
+  The chief sends the merge commit.
 
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
@@ -134,3 +141,13 @@ client implements:
 - **Bubbles:** they reuse FFXU's world-anchored UI.
 
 Nothing changes now. No multiplayer lane is planned yet.
+
+## 2026-12-04: protocol 2 contract committed (not merged)
+
+The protocol-2 contract (netlab P0) is committed on the relay's `proto2-contract` branch (`965ea18`), not yet merged
+to main:
+- `docs/protocol.md`: a new section 5.
+- `docs/proto2-vectors.json`, sha1 `0a594e415353aa01017b944b9cf795b59f6adda8`: 25 golden frame bodies (Hello
+  and Welcome v2 with A1, resume, links, away) and the lists of counted frames.
+
+A future FFXU client's codec tests check against that file at the merged commit. The chief sends the merge commit.

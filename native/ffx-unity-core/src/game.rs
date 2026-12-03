@@ -603,8 +603,14 @@ fn run_game(
     crate::esc::register(&mut table);
     crate::flash::register(&mut table);
     crate::media::register(&mut table);
+    crate::movie_eof::register(&mut table);
+    crate::fmod_trace::register(&mut table);
+    if crate::abi::diagnostics::atel_stall_enabled() {
+        crate::atel_stall::register(&mut table);
+    }
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
+    crate::fxglow::register(&mut table);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),

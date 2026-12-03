@@ -2,6 +2,7 @@
 mod battle;
 mod classic;
 mod core;
+pub(crate) mod diagnostics;
 #[cfg(test)]
 pub(crate) use core::ffxu_stop;
 #[cfg(test)]
