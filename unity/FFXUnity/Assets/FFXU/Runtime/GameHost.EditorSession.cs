@@ -67,11 +67,8 @@ namespace FFXU.Runtime
                 try
                 {
                     var game = FfxGame.AttachEditorHandle(handle);
-                    if (!game.Stop() && !game.Stop())
-                    {
-                        Debug.LogError("ffx: the native game did not stop during editor shutdown.");
-                        return;
-                    }
+                    if (!game.Stop())
+                        Debug.LogError("ffx: native shutdown timed out; a thread may remain until process exit.");
                     game.Dispose();
                     SessionState.EraseString(HandleKey);
                     SessionState.EraseString(DirectoryKey);

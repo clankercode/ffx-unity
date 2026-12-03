@@ -1,6 +1,8 @@
 //! C boundary helpers. These never dereference an audio-thread handle.
 mod classic;
 mod core;
+#[cfg(test)]
+pub(crate) use core::ffxu_stop;
 mod flash;
 mod media;
 

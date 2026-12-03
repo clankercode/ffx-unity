@@ -95,6 +95,43 @@ pub enum TextureAsk {
 /// (`None`: not in the archive, or no such face).
 pub type TextureDone = (i64, Option<Pixels>);
 
+type TextureJob = (Arc<Open>, i64, TextureAsk);
+
+fn texture_pool() -> Option<&'static std::sync::mpsc::SyncSender<TextureJob>> {
+    static POOL: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<TextureJob>>> =
+        std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TextureJob>(256);
+        let rx = Arc::new(Mutex::new(rx));
+        let mut started = false;
+        for index in 0..2 {
+            let rx = Arc::clone(&rx);
+            started |= std::thread::Builder::new()
+                .name(format!("ffx-texture-{index}"))
+                .spawn(move || {
+                    loop {
+                        let job = lock(&rx).recv();
+                        let Ok((open, id, ask)) = job else { break };
+                        let px =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &ask {
+                                TextureAsk::Face(path, face) => {
+                                    open.importer.texture_rgba(path, *face)
+                                }
+                                TextureAsk::Runtime(name) => {
+                                    open.importer.runtime_texture_rgba(name)
+                                }
+                            }))
+                            .unwrap_or_default();
+                        lock(&open.textures).push((id, px));
+                    }
+                })
+                .is_ok();
+        }
+        started.then_some(tx)
+    })
+    .as_ref()
+}
+
 /// The importer, its cache and the imports under way.
 #[derive(Default)]
 pub struct Classic {
@@ -286,25 +323,13 @@ impl Classic {
         }
     }
 
-    /// Reads a texture on a thread of its own (the archive read and the
-    /// block decoding cost milliseconds; Unity's main thread should not
-    /// wait for them); [`Classic::textures_finished`] hands it over with
-    /// `id`. False when the archive is not open.
+    /// Queues texture decoding on the shared worker pool. False when the
+    /// archive is not open or the queue is full; no completion follows then.
     pub fn texture_request(&self, id: i64, ask: TextureAsk) -> bool {
         let Some(open) = lock(&self.open).clone() else {
             return false;
         };
-
-        std::thread::Builder::new()
-            .name("ffx-texture".into())
-            .spawn(move || {
-                let px = match &ask {
-                    TextureAsk::Face(path, face) => open.importer.texture_rgba(path, *face),
-                    TextureAsk::Runtime(name) => open.importer.runtime_texture_rgba(name),
-                };
-                lock(&open.textures).push((id, px));
-            })
-            .is_ok()
+        texture_pool().is_some_and(|pool| pool.try_send((open, id, ask)).is_ok())
     }
 
     /// The textures read since the last call, by id (`None`: not in the

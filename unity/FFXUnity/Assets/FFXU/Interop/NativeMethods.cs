@@ -20,7 +20,13 @@ namespace FFXU.Interop
         public short ThumbLX, ThumbLY, ThumbRX, ThumbRY;
     }
 
-    // ABI v1, native/include/ffx_unity.h and its area headers.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PadVibration
+    {
+        public ushort LowFrequency, HighFrequency;
+    }
+
+    // ABI v2, native/include/ffx_unity.h and its area headers.
     internal static class NativeMethods
     {
         const string Library = "ffx_unity_core";
@@ -102,6 +108,9 @@ namespace FFXU.Interop
         internal static extern double ffxu_speed(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_set_fast(IntPtr g, int on);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void ffxu_scan_input(IntPtr g, long scan, int down);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -124,6 +133,9 @@ namespace FFXU.Interop
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void ffxu_pad_removed(IntPtr g, int index);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_pad_vibration(IntPtr g, int index, out PadVibration vibration);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_audio_pull(IntPtr g, [Out] float[] dst, int frames);

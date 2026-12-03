@@ -6,6 +6,50 @@ using UnityEngine.Rendering;
 
 public sealed class EffectsWireTests
 {
+    [TestCase(0, 0f, 1f, 10f / 127f, 20)] // Save 9's white mix filter, not a ~79/255 lift.
+    [TestCase(0, 0.5f, 0f, 0.5f, 64)] // Halfway through a black fade.
+    [TestCase(1, 0.5f, 1f, 0.25f, 191)]
+    [TestCase(2, 0.5f, 1f, 0.25f, 64)]
+    public void ScreenOverlayBlendsInGamma(int pass, float background, float source, float alpha, int expected)
+    {
+        if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat))
+            Assert.Ignore("Screen overlay shader test requires a graphics device with a float render target.");
+        var mat = new Material(Resources.Load<Shader>("ClassicScreenEffects"));
+        var target = RenderTexture.GetTemporary(1, 1, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+        var input = new Texture2D(1, 1, TextureFormat.RGBAFloat, false, true);
+        var pixel = new Texture2D(1, 1, TextureFormat.RGBAFloat, false, true);
+        var saved = RenderTexture.active;
+        var copyId = Shader.PropertyToID("_ffx_effect_copy");
+        var savedCopy = Shader.GetGlobalTexture(copyId);
+        var colourId = Shader.PropertyToID("_ffx_overlay_colour");
+        var savedColour = Shader.GetGlobalVector(colourId);
+        try
+        {
+            float linear = Mathf.GammaToLinearSpace(background);
+            var scene = new Color(linear, linear, linear, 1);
+            input.SetPixel(0, 0, scene);
+            input.Apply();
+            RenderTexture.active = target;
+            GL.Clear(false, true, scene);
+            Shader.SetGlobalTexture(copyId, input);
+            Shader.SetGlobalVector(colourId, new Vector4(source, source, source, alpha));
+            Assert.That(mat.SetPass(pass), Is.True);
+            Graphics.DrawProceduralNow(MeshTopology.Triangles, 3);
+            pixel.ReadPixels(new Rect(0, 0, 1, 1), 0, 0);
+            Assert.That(Mathf.LinearToGammaSpace(pixel.GetPixel(0, 0).r) * 255f, Is.EqualTo(expected).Within(1));
+        }
+        finally
+        {
+            Shader.SetGlobalVector(colourId, savedColour);
+            Shader.SetGlobalTexture(copyId, savedCopy);
+            RenderTexture.active = saved;
+            RenderTexture.ReleaseTemporary(target);
+            Object.DestroyImmediate(pixel);
+            Object.DestroyImmediate(input);
+            Object.DestroyImmediate(mat);
+        }
+    }
+
     [Test]
     public void FxdrReadsDrawsAndRejectsTruncatedKeptBuffer()
     {
