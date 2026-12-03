@@ -89,6 +89,11 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   `.build/cargo-target` (`tools/native.sh` sets both, from any worktree; cargo serialises with its
   own lock).
   The game folder is `FFX_GAME_DIR` (see "The game folder" above; never hard-code it).
+- **Headless players run through `tools/headless-env.sh`** (from 2026-12-04):
+  `tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a <player> ...`. Without it, Unity's
+  engine audio can reach the machine owner's desktop audio session, or hang at start-up (see
+  `docs/building.md`). GPU benchmarks through the isolation script are the one exception: that script
+  has its own private session.
 - **Players always run under `timeout`** (`timeout 300 tools/capped.sh nice -n 10 .build/player/...`).
   `-quit` is an editor flag: a player ignores it and runs until killed. Check afterwards that no
   player of yours is left (`pgrep -af FFXUnity.x86_64`) and stop yours by exact PID.

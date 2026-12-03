@@ -18,6 +18,9 @@ namespace FFXU.Runtime
             return null;
         }
         public static bool Flag(string name) => Array.IndexOf(Args, "--" + name) >= 0;
+
+        /// <summary>A process-wide override: all render and effect paths must stay Classic.</summary>
+        public static bool ForceClassic { get; } = Arg("look") == "classic";
         public static int Int(string name, int fallback) => int.TryParse(Arg(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
         /// <summary>The languages <c>GameSetting.ini</c>'s <c>Language=</c> takes (the game's key table).</summary>
