@@ -20,7 +20,7 @@ namespace FFXU.Runtime.UI
         internal BattleHudView(VisualElement root)
         {
             _root = root;
-            _party = Ui.Panel(root, "battle-party", 390);
+            _party = Ui.Panel(root, "battle-party", 440);
             _party.style.right = Length.Percent(4); _party.style.bottom = Length.Percent(5);
             _next = Ui.Panel(root, "turn-order");
             _next.style.right = Length.Percent(4); _next.style.top = Length.Percent(4);
@@ -104,7 +104,7 @@ namespace FFXU.Runtime.UI
             {
                 Ui.Show(Root, true);
                 float ratio = b.MaxHp == 0 ? 0 : Mathf.Clamp01((float)b.Hp / b.MaxHp);
-                Ui.Text(_label, $"{name}    HP {b.Hp}/{b.MaxHp}    MP {b.Mp}/{b.MaxMp}" + (b.Dead ? "    KO" : ""));
+                Ui.Text(_label, $"{name}   HP {b.Hp}/{b.MaxHp}   MP {b.Mp}/{b.MaxMp}" + (b.Dead ? "    KO" : ""));
                 _fill.style.width = Length.Percent(ratio * 100);
                 _fill.style.backgroundColor = ratio <= .25f ? new Color(1f, .70f, .47f) : new Color(.52f, .78f, .73f);
             }

@@ -26,10 +26,11 @@ namespace FFXU.Runtime.UI
         private EscMenuState _esc;
         private GameHost _host;
         private FfxGame _game;
-        private bool _open, _leaving;
+        private bool _open, _leaving, _wantOptions, _optionsOnly;
+        private double _wantOptionsUntil;
         private string _note = "";
         private readonly string[] _resume = { "Resume" };
-        internal bool Blocking => _open;
+        internal bool Blocking => _open || _optionsOnly;
         internal string Screen => _open ? _page.ToString() : _pause.style.display.value == DisplayStyle.Flex ? "Pause" : "";
         internal int Cursor => _cursor;
         internal void SelectRow(int row) => Select(row, true);
@@ -53,16 +54,32 @@ namespace FFXU.Runtime.UI
             _host = host; _game = game;
             bool wasOpen = _open;
             _open = s.Menus.EscMenu;
-            if (!wasOpen && _open) { _page = Page.Home; _cursor = 0; _leaving = false; _pending = -1; _polled = 0; }
+            var k = Keyboard.current;
+            bool hotkey = k?.f10Key.wasPressedThisFrame == true;
+            if (hotkey && !_open && !_optionsOnly)
+            {
+                _wantOptions = true; _wantOptionsUntil = now + 0.75;
+                host.Tap(0x01);
+            }
+            if (!wasOpen && _open)
+            {
+                _page = _wantOptions || _optionsOnly ? Page.Options : Page.Home;
+                _wantOptions = _optionsOnly = false;
+                _cursor = 0; _leaving = false; _pending = -1; _polled = 0;
+            }
+            if (_wantOptions && now > _wantOptionsUntil)
+            {
+                _wantOptions = false; _optionsOnly = true; _page = Page.Options;
+            }
             if (wasOpen && !_open)
             {
                 host.Capture(this, false); _leaving = false;
                 if (_booster != 0) { host.Tap(_booster); _booster = 0; }
             }
-            bool paused = !_open && s.World.Paused;
-            Ui.Show(_dim, _open || paused); Ui.Show(_pause, paused);
+            bool paused = !_open && !_optionsOnly && s.World.Paused;
+            Ui.Show(_dim, Blocking || paused); Ui.Show(_pause, paused);
             Ui.Show(_box, _open && _page != Page.Options);
-            if (!_open) { _options.Tick(false, game, null, false, false, false, false, false); return; }
+            if (!Blocking) { _options.Tick(false, game, null, false, false, false, false, false); return; }
             if (!_leaving) host.Capture(this, true);
             if (now >= _polled)
             {
@@ -76,7 +93,6 @@ namespace FFXU.Runtime.UI
                     else _note = answered ? flash.EscMessage ?? "Not available now." : "The game did not accept the request.";
                 }
             }
-            var k = Keyboard.current;
             var p = Gamepad.current;
             bool up = k?.upArrowKey.wasPressedThisFrame == true || p?.dpad.up.wasPressedThisFrame == true;
             bool down = k?.downArrowKey.wasPressedThisFrame == true || p?.dpad.down.wasPressedThisFrame == true;
@@ -85,10 +101,12 @@ namespace FFXU.Runtime.UI
             bool confirm = k?.enterKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || p?.buttonSouth.wasPressedThisFrame == true;
             bool back = k?.escapeKey.wasPressedThisFrame == true || k?.xKey.wasPressedThisFrame == true || p?.buttonEast.wasPressedThisFrame == true;
             if (!wasOpen) back = false;
+            bool wasOptions = _page == Page.Options;
+            if (hotkey && _open && !wasOptions) _page = Page.Options;
             if (_page == Page.Options)
             {
-                if (back) Back();
-                _options.Tick(_page == Page.Options, game, Back, up, down, left, right, confirm);
+                if (back || hotkey && wasOptions) Back();
+                _options.Tick(Blocking && _page == Page.Options, game, Back, up, down, left, right, confirm);
                 return;
             }
             _options.Tick(false, game, null, false, false, false, false, false);
@@ -143,7 +161,10 @@ namespace FFXU.Runtime.UI
             switch (_page)
             {
                 case Page.Home: Resume(); break;
-                case Page.Options: _page = Page.Home; _cursor = 1; break;
+                case Page.Options:
+                    _page = Page.Home; _cursor = 1;
+                    if (_optionsOnly) { _optionsOnly = false; _host.Capture(this, false); }
+                    break;
                 case Page.Confirm: Select(1, true); break;
                 default: _page = Page.Home; _cursor = 0; break;
             }
