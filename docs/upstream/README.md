@@ -24,3 +24,5 @@ sync clock), unless FMOD is held too.
 
 After applying in a separate ffx-rust checkout, run
 `cargo test -p ffx-host --lib held_real_clock_is_constant_for_all_readers`.
+
+A glow-order field sampled on entry and stored on ffx-host's captured VFX frame would remove Unity's FXDR sidecar.

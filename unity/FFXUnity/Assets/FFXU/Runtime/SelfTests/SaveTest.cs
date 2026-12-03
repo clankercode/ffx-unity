@@ -239,7 +239,7 @@ namespace FFXU.Runtime
                     (_load && (snapshot.World.Map != Title || ui.Messages.TitleChoices.Cursor < 0)))
                     throw new InvalidOperationException("Back did not return to the title/field without Pause.");
                 if (!_load && !snapshot.World.PlayerControl) return true;
-                Finish(true, "selection, Enter, mouse, pad South, Esc and pad East on the owned screen");
+                Finish(true, "selection, Enter, mouse, pad South, C, X, Esc and pad East on the owned screen");
                 return true;
             }
             if (elapsed < 1) return true;
@@ -293,6 +293,18 @@ namespace FFXU.Runtime
                     return true;
                 case 16:
                     if (view.Confirming) throw new InvalidOperationException("Pad East left confirmation open.");
+                    // The game's confirm key (the owner, 2026-12-04): C chooses the highlighted row.
+                    InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.C));
+                    _inputStep = 17;
+                    return true;
+                case 18:
+                    if (!view.Confirming) throw new InvalidOperationException("C did not open confirmation.");
+                    if (list.selectedIndex != 1) throw new InvalidOperationException($"C moved the selection to {list.selectedIndex}.");
+                    InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.X));
+                    _inputStep = 19;
+                    return true;
+                case 20:
+                    if (view.Confirming) throw new InvalidOperationException("X did not dismiss confirmation.");
                     if (_load) InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.Escape));
                     else InputSystem.QueueStateEvent(_pad!, new GamepadState().WithButton(GamepadButton.East));
                     _inputStep = 11;

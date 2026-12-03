@@ -8,6 +8,7 @@ mod esc;
 mod flash;
 mod fmod_trace;
 mod fxevents;
+mod fxglow;
 mod fxowner;
 mod game;
 mod keys;

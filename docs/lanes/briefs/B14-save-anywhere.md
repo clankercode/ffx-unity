@@ -100,8 +100,9 @@ The owner, 2026-12-03:
    - A **"Load"** row opens a page listing both books, anywhere saves first, each labelled. Loading asks for
      confirmation when there is unsaved progress.
    - Mouse, touch and pad on everything.
-   - **Keys:** F5 saves here and F6 opens the load page, but only if the game binds neither. Check that first, as
-     B7 did for Escape. Add them to `GameInput.OwnKey` with a small named hunk.
+   - **Keys:** F5 is the game's own HUD toggle (the owner, 2026-12-04): never take it. Quick save goes on F6 if
+     the game doesn't bind it (check first, as B7 did for Escape), otherwise on Ctrl+S. The Saves page has no key
+     of its own; it opens from the Esc menu. Add the key to `GameInput.OwnKey` with a small named hunk.
 7. **The title.** If it's simple, add an entry "Continue from an anywhere save" to the title's choices (FFXU draws
    them). Otherwise leave it for later and say so.
 8. **Builds.** Available in development and release builds. A setting (B7's Gameplay or Interface page, a
@@ -200,3 +201,105 @@ Checks for this addendum:
 - A save at a sphere through FFXU's screen, which the game's own loader then reads back.
 - Pictures of the screen with 3 saves and with 1,000.
 - The visual-review-and-fix skill until both reviews pass.
+
+## Follow-up round (after B7 lands): owner bug first
+
+**"Load requires the title screen or free control in the field", shown on the title** (the owner, 2026-12-04,
+progress build 010). Their session:
+1. load a save from the title;
+2. play;
+3. return to the title;
+4. pick Load again.
+
+The log shows title → `znkd06` → title three times.
+
+**What they picked** (the owner, later the same day): an autosave, and slot 1 too, both refused. Another autosave
+loaded fine later, and so does a developer save (`--devsave`). So cover both books in the reproduction: the
+Anywhere autosave and a Classic slot, each picked from a title reached by returning from play, not only from the
+first title after start-up.
+
+**Likely cause:** `native/ffx-unity-core/src/abi/saves/load.rs` `load()` treats the title as settled only while
+`g_SaveData+2` still holds the opening map (`0x15c`). After a game has been loaded or played, `g_SaveData` holds
+that game's map. So a later title is never "settled", and the field check (`eligibility`) refuses it.
+
+**What to do:**
+- **Reproduce first:** a self-check that loads from the title, returns to the title, and loads again (and a third
+  time).
+- **The check:** accept the title whenever the title map is up and its menu is idle, without depending on what
+  `g_SaveData` holds. Upstream `ffx-hook/src/loadsave.rs` has no such guard. Find the game's own signal that the
+  title menu can take input: the title script's state or its ctrl work, not the save data.
+- **Keep refusing:** a pending jump, and a title that is still fading in.
+- **Gate:** the repeated-load self-check passes, and both books (Classic and Anywhere) load from a second title.
+
+**Second, before anything new: a save can be left empty (data loss).** The owner's Classic autosave `ffx_000` was 0
+bytes after a session of build 011 (written 04:41, the player quit at 04:49). The game writes a save by opening it
+with `CREATE_ALWAYS` (ffx-rust `crates/ffx-host/src/files.rs` `Files::open`, disposition 2: truncate) and then
+writing 26,880 bytes. A stop, quit or crash between the two leaves an empty file, and the slot is lost. That may
+also be the owner's "autosave won't load".
+- **FFXU's side:** ffx-rust is read-only, so FFXU protects the books itself:
+  - before the game's save writer runs (FFXU's own save requests, and the game's autosave path: find the hook that
+    sees the write begin, or watch the folder), keep the slot's last good copy (`ffx_NNN.bak`, one per slot);
+  - a slot found empty or short (not `SaveLibrary.SaveSize`) at start-up or when the list is read is restored from
+    its `.bak`, with a notice; if there is no backup, the list shows it as damaged rather than failing to load;
+  - FFXU's own writes (`SaveNumbered`, `CopyAutosave`, promote, quick saves) write to a temporary file and rename it
+    into place.
+- **Upstream:** write `docs/upstream/ffx-host-atomic-save-write.md`: buffer a write-opened documents file and
+  rename it into place on `CloseHandle`, so a stop between open and write never truncates a save.
+- **Gate:** a self-check that stops the game between the open and the write (a test hook) leaves the previous save
+  readable, and the list shows the restored slot.
+
+## Addendum 2: a Saves menu in the Esc menu (the owner, 2026-12-04)
+
+> "from the esc pause menu (maybe as a menu unto itself): make a quicksave, copy autosave/quicksave to slot (promote
+> to normal save), view saves (loading saves enabled if in the field/overworld/etc, otherwise show load button etc
+> as disabled), and any other relevant features you can think of."
+
+Do this after the owner bug above, in the same round. Most of it reuses what this lane has already landed:
+`SaveLibrary` (quick saves, `Keep`, `Delete`, `CopyAutosave`), `SaveController` and the save screen.
+
+1. **A "Saves" row on the Esc menu's Home page**, after Resume (`PauseView.HomeRow`, `HomeLabels`). It opens the
+   Saves page. It has no key of its own (F5 is the game's HUD toggle; see design item 6).
+2. **The Saves page is the save screen from addendum 1**, opened from the Esc menu, with an action bar above the
+   list:
+   - **Quick save** (also its key from design item 6): writes a rotating quick save in the Anywhere book, shows the toast with its
+     thumbnail, and never blocks a frame.
+   - **Load the latest quick save.**
+   - **Last saved:** a quiet line, for example "Last saved 12 min ago (quick save)". It counts game time since the
+     last save of any kind: autosave, quick, sphere or kept.
+3. **Per-save actions** on the highlighted save (buttons, plus pad and keys, as in addendum 1 item 8):
+   - **Load:** enabled only where loading is allowed: free control in the field or on the world map, or the title.
+     It uses the same check as the native `eligibility`, fixed by the owner bug above. Elsewhere it's shown disabled
+     with the reason ("Not in battle", "Not during a cutscene").
+   - **Keep as a save** (the owner's "promote"), for the autosave and quick saves: copy it byte for byte, with its
+     sidecar and picture, to the next free numbered slot of the same book, then highlight the new row. Books never
+     mix: a quick save becomes a kept Anywhere save, and the Classic autosave a Classic slot. This generalises
+     `CopyAutosave`.
+   - **Rename** (the sidecar's label), **Pin/Unpin** a quick save, and **Delete** with confirmation, all through
+     the library's existing calls.
+   - Browsing, details, keeping, renaming and deleting work everywhere the Esc menu opens, battle included. Only
+     Load and Quick save depend on where the player is.
+4. **Safety, other useful parts:**
+   - **Undo a load:** before a load from the Esc menu, if saving is allowed and there's unsaved progress, write a
+     quick save labelled "Before loading <name>" first. The confirmation then says the current progress is kept as
+     a quick save, not lost.
+   - **Save and quit:** the Quit page gets a "Quick save and quit" row where saving is allowed.
+   - **Settings** (B7's Gameplay page): the number of rotating quick slots (default 10). The existing setting
+     hides the Anywhere rows and keys for a pure run (design item 8), and it hides this page's Quick save and
+     Keep rows too, but never the list or Load.
+5. **Checks:**
+   - EditMode: "keep as a save" for the autosave and a quick save in both books (byte-identical, next free number,
+     the same book, sidecar and picture copied); the enabled rules per place (field, world map, battle, cutscene,
+     title); the "before loading" quick save.
+   - A player run from `--devsave=7`: Esc → Saves → Quick save → keep it as a save → load it. Then the same page
+     opened in a battle (`--battle=3,0,0`): Load and Quick save are disabled with the reason, and Keep still works.
+   - Pictures of the Saves page in the field and in battle, then the visual-review-and-fix skill until both
+     reviews pass.
+
+**Already built by the lead (2026-12-04), for this round to reuse:** the F12 developer panel's "Save now" and
+"Copy every new autosave to a new slot" (see `Runtime/Saves/AutosaveKeeper.cs`). The Saves page's "Keep as a save"
+uses the same copy.
+
+**Game controls on the save screen** (the owner, 2026-12-04: "I would like to be able to press 'c' (confirm) to
+select the create new save option"). Built by the lead in `dev-saves`: `AnywhereLoadView.Navigate` with arrows
+or the pad's d-pad and stick to move, C or pad South to choose, Left and Right for the book and for Cancel and
+Confirm in a confirmation, X and Esc for Back. The Saves page in addendum 2 uses the same controls.
