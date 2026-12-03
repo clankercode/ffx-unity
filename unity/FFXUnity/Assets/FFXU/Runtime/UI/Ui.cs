@@ -97,7 +97,12 @@ namespace FFXU.Runtime.UI
             Pause = new PauseView(root, this);
             root.Add(_saves = new AnywhereLoadView());
             _saveController = new SaveController(Paths.Data);
-            _saveController.Notice += message => _saves.Operation(false, message);
+            _saveController.Notice += message =>
+            {
+                _saves.Operation(false, message);
+                if (GameSettings.Flag("selftest-saves") || GameSettings.Arg("selftest-saves") != null)
+                    Debug.Log($"ffx selftest: save operation: {message}");
+            };
             _saveController.LoadQueued += CloseOwnedSave;
             _saveController.NumberedSaved += CloseOwnedSave;
             _saves.Closed += CloseOwnedSave;
