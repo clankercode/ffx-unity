@@ -9,7 +9,7 @@ namespace FFXU.Runtime.UI
     internal sealed class FlashScreens
     {
         internal readonly SortedDictionary<int, SaveItem> Items = new();
-        internal string Help = "", Count = "", Message, EscMessage, Tip = "";
+        internal string Help = "", Count = "", Message, Tip = "";
         internal (string Text, string Yes, string No)? Question;
         internal int Focus = -1, Button, Version, Shown, AutosaveSeq;
         internal double TipUntil, AutosaveUntil;
@@ -39,7 +39,6 @@ namespace FFXU.Runtime.UI
                 Tip = MessageView.Clean(c.Arg(1).Replace("@el@", "\n")); TipUntil = now + 4;
                 Debug.Log($"ffx: tip: {Tip}");
             }
-            if (c.Movie == "escmenu.swf" && c.Function == "showPopUpStd") EscMessage = c.Arg(0);
             if (!c.Movie.StartsWith("saveload", StringComparison.Ordinal)) return;
             Version++;
             switch (c.Function)

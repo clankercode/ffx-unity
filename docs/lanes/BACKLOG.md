@@ -25,11 +25,6 @@ entry, move it into that lane's brief and delete it here.
   close by context (after a space, a line start or an opening bracket: U+201C, otherwise U+201D; the same for
   single quotes) or draw a straight `"`. Add a test on that line. Small; it goes to the next lane that touches
   `MessageView` or `message_text`.
-- **"Skip the intro" is On by default in dev builds** (owner, 2026-12-04: "it autoskipped the video"). Every
-  progress build is a dev build, so the Zanarkand opening movie is skipped unless F10's option is turned off; the
-  owner's own `ui-settings.json` has it on. Default it to Off in every build, and keep the skip for automated
-  runs through their flags only. Show the option in B7's Gameplay page. Small; next lane that touches
-  `OptionsPanel` or B7's review.
 
 ## World and movies
 
@@ -65,19 +60,21 @@ entry, move it into that lane's brief and delete it here.
 - **The opening Zanarkand movie's natural end** (N2's review, 2026-12-04): `OPL_us` (movie 88, event `znkd0801`)
   takes the same voice read as Luca's, so the N2 fix covers it, but no developer save reaches the prologue: save 22
   stands in. Check it on the first real run through the prologue (a New Game test, or a save made there).
-- **Background volume as one line** (owner, 2026-12-03): on lane B7's Audio page, "Background volume" is a single
-  row with the label, a mute speaker toggle, a 0-100% slider and its value, the mute and the slider kept in sync.
-  Every volume row uses the same one-line layout. Given to the B7 reviewer (review-pc-menu).
 - **The underwater battle overlay stutters at high fps** (owner, 2026-12-03): given to lane R1 (fx-remaster), as a
   cheap correct fix now. Recreating it waits for the underwater remaster.
-- **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
-  (review-audio-movies), wired into B7's Audio page.
 - **Close the sweep to at least 100/110** (owner, 2026-12-03): lane B15 (classic-fidelity), 2026-12-04.
-- **Game speed ×1.5 and speed hotkeys** (owner, 2026-12-04): ×1.5 in the System settings' game speed; Ctrl+Shift+Up
-  and Down, and `[` (slower) and `]` (faster), step through the same list, apply at once, are saved like the menu
-  choice, and show a short notice. Given to the B7 reviewer (review-pc-menu), 2026-12-04.
-- **"Skip intro" Off by default in every build** (owner, 2026-12-04); automated runs keep skipping through their
-  flags. Given to the B7 reviewer (review-pc-menu), 2026-12-04.
+
+## Found while landing B7 (2026-12-04)
+
+- **The UX self-check stops at the choice** (B7's review). `--selftest-ux` times out in phase 4 on map 46 (the
+  game's choice, before any menu step) on ffxu-dev's own build 012 too, so it's older than B7. Phases 1-3 move the
+  choice cursor with mouse and touch through `MessageView`'s choice rows; phase 4 waits for the touch pick to close
+  the choice. Find which landed change broke it (the choice rows, the pointer path, or focus: the run had
+  `focus False`), fix it, and keep the self-check in the landing checks. Next lane that touches `MessageView` or
+  `UiSelfTest`, or a small fix lane.
+- **A 3-4 ms spike on the first frame after the game parks** (B7's review, x-left GPU). In `StateView3D` and
+  `Effects`, with or without the menu; it shows as a slow menu open. Goes to the world and effects owners (R1's
+  follow-up, or a world-fixes lane).
 
 ## Remaster look
 

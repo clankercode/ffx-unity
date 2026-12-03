@@ -12,7 +12,8 @@ namespace FFXU.Runtime
 {
     public sealed class ClassicPost : ScriptableRendererFeature
     {
-        private Material _material;
+        private Material _material, _menuBlur;
+        private UI.PcMenuBackdrop.CapturePass _menuCapture;
         private BeginPass _begin;
         private DecodePass _decode;
         private GlowPass _glowBefore, _glowAfter;
@@ -20,6 +21,10 @@ namespace FFXU.Runtime
         public override void Create()
         {
             CoreUtils.Destroy(_material);
+            CoreUtils.Destroy(_menuBlur);
+            var blurShader = Resources.Load<Shader>("PcMenuBlur");
+            _menuBlur = blurShader != null ? CoreUtils.CreateEngineMaterial(blurShader) : null;
+            _menuCapture = _menuBlur != null ? new UI.PcMenuBackdrop.CapturePass(_menuBlur) : null;
             _effects?.Dispose();
             _effects = new Effects.EffectRenderPasses();
             var shader = Resources.Load<Shader>("ClassicPost");
@@ -39,10 +44,11 @@ namespace FFXU.Runtime
                     ? _glowAfter : _glowBefore);
             renderer.EnqueuePass(_decode);
             _effects.Enqueue(renderer);
+            if (_menuCapture != null && UI.PcMenuBackdrop.Current?.WantsCapture == true) renderer.EnqueuePass(_menuCapture);
             UI.Ui.Instance?.SaveCapture.Enqueue(renderer);
             Looks.LookPasses.Enqueue(renderer);
         }
-        protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); _effects?.Dispose(); }
+        protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); CoreUtils.Destroy(_menuBlur); _effects?.Dispose(); }
 
         private sealed class BeginPass : ScriptableRenderPass
         {
@@ -136,6 +142,7 @@ namespace FFXU.Runtime
                 // An sRGB attachment preserves an 8-bit step per gamma level.
                 desc.colorFormat = GraphicsFormat.R8G8B8A8_SRGB;
                 var destination = graph.CreateTexture(desc);
+                _material.SetFloat("_PcBrightness", UI.OptionsPanel.Brightness);
                 graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source, destination, _material, 4), passName: "Classic decode");
                 resources.cameraColor = destination;
             }
