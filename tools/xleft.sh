@@ -1,26 +1,35 @@
 #!/usr/bin/env bash
-# Runs a built Linux player on the GPU box (default host x-left: a Radeon on RADV) so its frames are real-GPU
-# frames, not llvmpipe's. The owner prefers to watch these runs: the player opens a normal window on the box's
-# desktop (Wayland). One GPU run at a time on the box: the box's shared lock, also taken by the browser port.
+# Runs a built Linux player on the test box (default host x-left: 16 cores, a Radeon on RADV). Every player run goes
+# here, never on the machine the agents work on (the owner, 2026-12-04: players there took 3-6 GB of RAM each).
+# Two kinds of run:
+# - GPU (the default): a normal window on the box's desktop (Wayland, Vulkan), real-GPU frames. The owner likes to
+#   watch these. One at a time on the box: the box's shared GPU lock, also taken by the browser port.
+# - Headless (--headless): a private Xvfb (software GL, as the sweep and the self-checks use), muted, no window.
+#   At most three at once on the box (a shared slot lock), each in its own systemd scope with 6 GB of memory and
+#   four cores.
 #
 #   tools/xleft.sh sync [player-dir]           copy a player (default .build/player/linux64) to the box
-#   tools/xleft.sh run [--timeout S] [--fresh] -- ARGS
+#   tools/xleft.sh run [--headless] [--timeout S] [--fresh] [--size WxH] -- ARGS
 #                                              run it there with ARGS; its log comes back to .scratch/xleft/.
 #                                              --fresh: an empty data folder (no shared import cache linked in)
+#   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
+#                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
+#   tools/xleft.sh dir                         print the lane's folder on the box (for scripts that rsync themselves)
 #
 # The game is the box's one shared, read-only copy (FFXU_XLEFT_GAME, default /data/shared/ffx-game): never copy
 # the game per agent. Every run sets FFX_NO_STEAM=1 and an isolated data folder, <lane>/.scratch/<stamp>/data on the
-# box (under a .scratch folder, which the save self-checks require of their test data).
+# box (under a .scratch folder, which the save self-checks require of their test data). The lanes' folders are on the
+# box's large disk (/data/shared/ffxu-runs/<lane>; its home disk is nearly full).
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 host=${FFXU_XLEFT_HOST:-x-left}
 game=${FFXU_XLEFT_GAME:-/data/shared/ffx-game}
 # One folder per worktree on the box, so lanes don't replace each other's players.
 lane=$(basename -- "$root")
-remote=${FFXU_XLEFT_DIR:-ffxu-runs/$lane}
+remote=${FFXU_XLEFT_DIR:-/data/shared/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 case ${1:-} in
     sync)
@@ -29,48 +38,105 @@ case ${1:-} in
         ssh -o BatchMode=yes "$host" "mkdir -p '$remote/player' '$remote/.scratch'"
         rsync -a --delete "$player/" "$host:$remote/player/"
         printf 'Player synced to %s:%s/player\n' "$host" "$remote" ;;
+    dir) printf '%s:%s\n' "$host" "$remote" ;;
     run)
         shift
-        timeout=300
-        link_cache=1
+        timeout=300 link_cache=1 headless=0 size=1280x720
         while [[ ${1:-} == --* && ${1:-} != -- ]]; do
             case $1 in
                 --timeout) timeout=$2; shift 2 ;;
                 --fresh) link_cache=0; shift ;;   # an empty data folder, no import cache (some save checks need one)
+                --headless) headless=1; shift ;;
+                --size) size=$2; shift 2 ;;
                 *) usage ;;
             esac
         done
         [[ ${1:-} == -- ]] && shift
-        [[ $timeout =~ ^[1-9][0-9]*$ ]] || usage
-        stamp=$(date +%Y%m%d-%H%M%S)
+        [[ $timeout =~ ^[1-9][0-9]*$ && $size =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]] || usage
+        stamp=$(date +%Y%m%d-%H%M%S)-$$
         mkdir -p "$local_out"
         quoted=$(printf '%q ' "$@")
-        # The remote side: the shared GPU lock, the desktop's Wayland session, the shared game, a fresh data folder
-        # per run (fresh documents and settings) with the lane's import cache (classic/) linked in so it survives
-        # between runs, and the log beside them.
-        # The player's own exit status is the script's.
+        # The remote side: the shared game, a fresh data folder per run (fresh documents and settings) with the lane's
+        # import cache (classic/) linked in so it survives between runs, and the log beside them. A GPU run takes the
+        # box's GPU lock and its desktop; a headless run takes one of three slots and its own Xvfb, in a scope with a
+        # memory and CPU limit. The player's own exit status is the script's.
         status=0
-        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" "$link_cache" <<EOF || status=$?
+        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" "$link_cache" "$headless" "$size" <<EOF || status=$?
 set -euo pipefail
-remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5
+remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5 headless=\$6 size=\$7
 cd "\$remote"
 [[ -x player/FFXUnity.x86_64 ]] || { echo 'No player on the box: run tools/xleft.sh sync first.' >&2; exit 2; }
 [[ -f "\$game/FFX.exe" ]] || { echo "No game at \$game" >&2; exit 2; }
 run=.scratch/\$stamp; mkdir -p "\$run" classic
 if [[ \$link_cache == 1 ]]; then mkdir -p "\$run/data"; ln -sfn "\$PWD/classic" "\$run/data/classic"; fi
-exec 8>"\$HOME/x-left-gpu.lock"
-flock -n 8 || { echo 'Waiting for the GPU lock (another GPU run on this box)...' >&2; flock 8; }
-export XDG_RUNTIME_DIR=/run/user/\$(id -u) WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0}
-export FFX_NO_STEAM=1 FFX_GAME_DIR="\$game"
+export XDG_RUNTIME_DIR=/run/user/\$(id -u) FFX_NO_STEAM=1 FFX_GAME_DIR="\$game"
 status=0
-timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 -force-vulkan -force-wayland \
-    -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
+if [[ \$headless == 1 ]]; then
+    # three headless slots on the box, shared by every lane
+    slot=""
+    while [[ -z \$slot ]]; do
+        for n in 1 2 3; do
+            exec 8>"\$HOME/.ffxu-headless-\$n.lock"
+            if flock -n 8; then slot=\$n; break; fi
+            exec 8>&-
+        done
+        [[ -n \$slot ]] || { echo 'Waiting for a headless slot (three players already running on the box)...' >&2; sleep 5; }
+    done
+    export LP_NUM_THREADS=2 SDL_AUDIODRIVER=dummy
+    unset WAYLAND_DISPLAY DISPLAY
+    systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 -p CPUQuota=400% \
+        timeout --kill-after=10 "\$timeout" nice -n 15 \
+        xvfb-run -a -s "-screen 0 \${size}x24" player/FFXUnity.x86_64 -force-glcore \
+        -screen-width "\${size%x*}" -screen-height "\${size#*x}" -screen-fullscreen 0 --mute \
+        -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
+else
+    exec 8>"\$HOME/x-left-gpu.lock"
+    flock -n 8 || { echo 'Waiting for the GPU lock (another GPU run on this box)...' >&2; flock 8; }
+    export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0}
+    timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 -force-vulkan -force-wayland \
+        -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
+fi
 echo "x-left run \$run exit \$status" >&2
 exit \$status
 EOF
         rsync -a "$host:$remote/.scratch/$stamp/player.log" "$local_out/$stamp.log" 2>/dev/null || true
         printf 'Log: %s\n' "$local_out/$stamp.log"
         grep -m1 -E 'Renderer:|GfxDevice|Vulkan.*(device|Device)' "$local_out/$stamp.log" 2>/dev/null || true
+        exit $status ;;
+    sweep)
+        # The developer-save sweep (tools/sweep.py) on the box: the lane's synced player, the shared reference pictures
+        # (/data/shared/ffxu-refs, synced from the main tree when they change), one headless slot for the whole sweep
+        # (its players run one after another), and the results back in the lane's .scratch/sweep/.
+        shift
+        common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
+        refs_local=$(dirname -- "$common")/.scratch/refs/gd-ffx
+        [[ -f $refs_local/manifest.json ]] || { printf 'No reference pictures at %s\n' "$refs_local" >&2; exit 2; }
+        ssh -o BatchMode=yes "$host" "mkdir -p /data/shared/ffxu-refs '$remote/tools' '$remote/.scratch/sweep'"
+        rsync -a --delete "$refs_local/" "$host:/data/shared/ffxu-refs/gd-ffx/"
+        rsync -a "$root/tools/sweep.py" "$root/tools/compare-refs.py" "$host:$remote/tools/"
+        status=0
+        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$(printf '%q ' "$@")" <<'EOF' || status=$?
+set -euo pipefail
+remote=$1 game=$2 args=$3
+cd "$remote"
+[[ -x player/FFXUnity.x86_64 ]] || { echo 'No player on the box: run tools/xleft.sh sync first.' >&2; exit 2; }
+mkdir -p .build/player && ln -sfn "$PWD/player" .build/player/linux64
+slot=""
+while [[ -z $slot ]]; do
+    for n in 1 2 3; do
+        exec 8>"$HOME/.ffxu-headless-$n.lock"
+        if flock -n 8; then slot=$n; break; fi
+        exec 8>&-
+    done
+    [[ -n $slot ]] || { echo 'Waiting for a headless slot...' >&2; sleep 5; }
+done
+export XDG_RUNTIME_DIR=/run/user/$(id -u) FFX_GAME_DIR="$game" FFXU_SWEEP_REMOTE=1 FFXU_REFS=/data/shared/ffxu-refs/gd-ffx
+eval "set -- $args"
+nice -n 15 python3 -I tools/sweep.py "$@"
+EOF
+        mkdir -p "$root/.scratch/sweep"
+        rsync -a "$host:$remote/.scratch/sweep/" "$root/.scratch/sweep/"
+        printf 'Sweep results: %s\n' "$root/.scratch/sweep"
         exit $status ;;
     fetch)
         shift; [[ $# -gt 0 ]] || usage
