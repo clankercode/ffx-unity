@@ -1,0 +1,77 @@
+# Lane rules (every subagent working in this repository)
+
+These rules apply to every lane (subagent, worktree or workflow) in ffx-unity. A lane's
+brief adds its scope; these rules never change per lane. Read them once, follow them always.
+
+## What this project is
+
+ffx-unity ("FFX Unity", FFXU) ports FINAL FANTASY X (Steam HD Remaster) to Unity 6.3 LTS
+(URP). The game logic is **ffx-rust** (an MIT OR Apache-2.0 Rust reimplementation, pinned as the
+submodule `upstream/ffx-rust`), embedded in Unity through a native library. The architecture is a
+port of **gd-ffx** (`upstream/gd-ffx`, MIT OR Apache-2.0, a Godot 4 frontend for the same core):
+its Rust GDExtension becomes our C-ABI library, its C# views become Unity views.
+Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
+`docs/research/` for the research behind it.
+
+## Hard rules
+
+1. **Nothing of the game is ever committed or shipped.** No game files, no extracted or converted
+   assets, no decompilation output, no saves, no textures or maps made from the game's. The game is
+   read from the player's own Steam install at run time.
+2. **The game folder and Steam are read-only.** Never write under a Steam library, a Steam prefix
+   (`compatdata/...`), or the game folder. Never let a run reach a Steam account: every run of the
+   game core sets `FFX_NO_STEAM=1` and passes an isolated documents folder (`--documents`, under
+   `.scratch/`). Saves of the machine's owner are never read or written.
+3. **`upstream/` is read-only.** The submodules are references. Do not edit, commit in, or format
+   them; do not leave them on another commit. Changes that upstream needs are written up in your
+   report, not applied there.
+4. **Privacy in tracked files.** No home paths, user names, e-mail addresses or machine-specific
+   absolute paths in tracked files (code, docs, scripts, scenes, project settings). Resolve paths
+   from the repository root, environment variables (`FFX_GAME_DIR`, `FFX_RUST_DIR`) or settings.
+5. **Licences.** Code ported or copied from gd-ffx, ffx-rust or Godot keeps its licence notice
+   (MIT OR Apache-2.0; Godot's math is MIT). No GPL code in anything that ships. Fahrenheit and
+   VBFExtract are references for facts only: do not copy or port their code. List third-party code
+   you bring in, with its licence, in `THIRD-PARTY-NOTICES.md`.
+6. **The machine is shared and short on memory.** Every heavy command (cargo, the Unity editor, a
+   player, Godot, the game core) runs through `tools/capped.sh` (the shared 18 GB cap, no swap) with
+   `nice -n 10`. At most two heavy jobs per lane at once. Never kill a process you did not start,
+   and kill yours by exact PID.
+7. **The Unity editor only through the CLI.** Start it with `unity run`, `unity open`, `unity build`,
+   `unity test` (never `Editor/Unity` directly: the licence lives in the CLI's sign-in). One editor
+   at a time per project folder: take `flock` on `.scratch/unity.lock` around each editor run.
+8. **No visible windows.** Headless runs only (`-batchmode`, `-nographics`, `--headless`); when a
+   display is needed use `xvfb-run -a`. Nothing may appear on the machine's desktop.
+9. **Scope.** Change only what your brief owns. Do not reformat, refactor or "improve" other lanes'
+   files; report problems you see there instead.
+10. **No pushing.** Commits are local. Pushing, publishing, opening issues or pull requests upstream
+    is the integrator's job.
+
+## Working conventions
+
+- **English everywhere**: code, comments, identifiers, commit messages, docs, reports.
+- **Git.** Commit your own paths only (`git add <paths>`, never `git add -A`), on `main`, with the
+  subject `lane(<name>): <what changed>` (at most 72 characters) and a body that says why. Commit
+  messages carry no attribution or co-author lines. If `git` fails on `index.lock`, wait a few
+  seconds and retry (other lanes commit too). Never stage `Library/`, `Temp/`, `Logs/`,
+  `.scratch/`, `*.csproj`, `*.sln`, or anything under `upstream/`.
+- **Commands that take longer than 20 seconds** run in the background; keep working meanwhile.
+- **Build paths.** Native builds use `FFX_RUST_DIR=$REPO/upstream/ffx-rust` and
+  `CARGO_TARGET_DIR=$REPO/.build/cargo-target` (shared: cargo serialises with its own lock).
+  The game folder is `FFX_GAME_DIR` (set it from your shell; never hard-code it).
+- **Editor runs.** `unity run <project> -- <editor arguments>` starts the editor in batch mode
+  (`-- -batchmode -quit -nographics -executeMethod <Type.Method> -logFile <file>`), waits, and
+  tails the log. Exit codes and `error CS` lines in the log are the compile verdict.
+- **Evidence before claims.** A report says what was run and what it printed. A step that was
+  not run is marked "not run". Never claim a check passed without its output.
+
+## Definition of done (a lane's deliverable)
+
+1. It builds and its tests pass through the project's check commands (listed in the brief).
+2. The privacy check passes: `python3 -I tools/check-privacy.py` (no home paths, user names or
+   e-mail addresses in tracked files).
+3. Its files are committed (path-scoped), with third-party code listed in `THIRD-PARTY-NOTICES.md`.
+4. Its documentation is updated: what it does and how to run it, in the place the brief names.
+5. The lane's report (at most 400 words) states: what was built, the exact commands run and their
+   results, what is known not to work, and what the next lane needs to know.
+6. A review follows every lane: an independent reviewer checks the work against the brief and the
+   design; findings are fixed before the lane is called done.

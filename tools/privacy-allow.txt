@@ -1,0 +1,3 @@
+# Substrings allowed in tracked files (tools/check-privacy.py), one a line.
+# Keep this list short: every line is something of a person or a machine that
+# is published with the repository.
