@@ -40,7 +40,16 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
    `unity test` (never `Editor/Unity` directly: the licence lives in the CLI's sign-in). One editor
    at a time per project folder: take `flock` on `.scratch/unity.lock` around each editor run.
 8. **No visible windows.** Headless runs only (`-batchmode`, `-nographics`, `--headless`); when a
-   display is needed use `xvfb-run -a`. Nothing may appear on the machine's desktop.
+   display is needed use `xvfb-run -a` or the isolation script below. Nothing may appear on the
+   machine's own desktop. Xvfb renders on the CPU (llvmpipe): its frame times are not the
+   project's numbers. **GPU benchmarks** (the >100/160 fps targets) run on the real GPU in one of
+   two isolated ways, with the agent skill `isolating-gui-runs` (its folder is `$FFXU_GUI_ISOLATION`;
+   the lead gives the path in the brief; read its `SKILL.md` first):
+   `scripts/isolated-run --wayland --timeout N -- <player>` (a private headless KWin; check the log
+   says the GPU, "RADV", not llvmpipe), or, when that does not reach the GPU,
+   `scripts/kwin-desktops launch-on Agent --class '^FFXUnity' -- <player>` (the machine's
+   permanent "Agent" virtual desktop, set aside for real frame timing; never the user's desktop;
+   kill the player by PID afterwards; never remove the Agent desktop). One GPU benchmark at a time.
 9. **Scope.** Change only what your brief owns. Do not reformat, refactor or "improve" other lanes'
    files; report problems you see there instead.
 10. **No pushing.** Commits are local. Pushing, publishing, opening issues or pull requests upstream
