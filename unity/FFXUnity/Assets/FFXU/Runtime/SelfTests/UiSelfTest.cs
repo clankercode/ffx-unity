@@ -14,7 +14,7 @@ namespace FFXU.Runtime.UI
         private enum Check { None, Menu, Battle, Ux }
         private Check _check;
         private int _phase, _frame;
-        private double _entered, _started;
+        private double _entered, _started, _readySince = -1;
         private string _shotDir;
         private readonly HashSet<string> _shots = new();
         private bool _picked, _finish;
@@ -38,7 +38,7 @@ namespace FFXU.Runtime.UI
             if (_check != Check.None && now - _started > GameSettings.Int("selftest-timeout", 100))
             {
                 var s = host.View.Current;
-                Finish(false, $"{_check} timed out in phase {_phase} on map {s?.World.Map:x}, menu mask {s?.Menus.MainMask:x}, choice {ui.Messages.Choices?.Cursor}");
+                Finish(false, $"{_check} timed out in phase {_phase} on map {s?.World.Map:x}, menu mask {s?.Menus.MainMask:x}, choice {ui.Messages.Choices?.Cursor}, focus {Application.isFocused}, main cursor {s?.Menus.MainCursor}, battle cursor {s?.Menus.BattleCursor}");
                 return;
             }
             if (host.Game == null || host.View.Current is not { } snap) return;
@@ -72,12 +72,12 @@ namespace FFXU.Runtime.UI
         {
             switch (_phase)
             {
-                case 0 when FieldReady(s) && _frame > 30:
-                    host.Tap(0x2f); Next(now); break;
+                case 0 when FieldReady(s, now) && _frame > 30:
+                    Tap(host, 0x2f); Next(now); break;
                 case 1 when (s.Menus.MainMask & 2) != 0 && ui.Field.Choices.Cursor >= 0 && now - _entered > 0.45:
-                    Shot("field-menu"); host.Tap(0xd0); Next(now); break;
+                    Shot("field-menu"); Tap(host, 0xd0); Next(now); break;
                 case 2 when ui.Field.Choices.Cursor == 1 && now - _entered > 0.3:
-                    host.Tap(0x1c); Next(now); break;
+                    Tap(host, 0x1c); Next(now); break;
                 case 3 when (s.Menus.MainMask & 8) != 0 && s.Save.Items.Count > 0 && now - _entered > 0.35:
                     Shot("items"); Finish(true, $"the menu and the party; the item screen: {s.Save.Items.Count} item(s)"); break;
             }
@@ -87,17 +87,17 @@ namespace FFXU.Runtime.UI
         {
             switch (_phase)
             {
-                case 0 when FieldReady(s) && _frame > 30:
+                case 0 when FieldReady(s, now) && _frame > 30:
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue battle"); break; }
                     Debug.Log($"ffx: battle {field},{group},{formation} asked"); Next(now); break;
                 case 1 when s.World.Battle && WorldReady(s) && s.Menus.BattleIds.Length >= 2 && ui.Battle.Commands.Cursor >= 0 && now - _entered > 0.5:
-                    Shot("battle"); host.Tap(0x1c); Next(now); break;
+                    Shot("battle"); Tap(host, 0x1c); Next(now); break;
                 case 2 when ui.Battle.TargetOpen && now - _entered > 0.45:
                     Debug.Log($"ffx selftest: ok   the target selection: {ui.Battle.Target}");
-                    Shot("battle-target"); host.Tap(0x1c); Next(now); break;
+                    Shot("battle-target"); Tap(host, 0x1c); Next(now); break;
                 case 3 when ui.DamageNumbers > 0:
                     Shot("battle-damage"); Finish(true, $"battle {s.World.Level}: the command menu, HUD, target selection, and {ui.DamageNumbers} damage number(s)"); break;
             }
@@ -109,8 +109,8 @@ namespace FFXU.Runtime.UI
             foreach (var m in s.Messages) if (_phase == 4 && m.Picked == 1) _picked = true;
             switch (_phase)
             {
-                case 0 when FieldReady(s) && _frame > 45:
-                    host.Tap(0x1c); Next(now); break;
+                case 0 when FieldReady(s, now) && _frame > 45:
+                    Tap(host, 0x1c); Next(now); break;
                 case 1 when choice?.Cursor == 0 && now - _entered > 0.55:
                     Shot("choice-0"); Pointer(choice, 1, false, UnityEngine.UIElements.PointerType.mouse); Next(now); break;
                 case 2 when choice?.Cursor == 1 && now - _entered > 0.22:
@@ -120,7 +120,7 @@ namespace FFXU.Runtime.UI
                 case 4 when choice == null && s.World.PlayerControl && now - _entered > 0.5:
                     if (!_picked) { Finish(false, "the touch click did not pick option 1"); break; }
                     Debug.Log("ffx selftest: ok   the confirm picks option 1 (picked seen: True); the choice closed");
-                    host.Tap(0x01); Next(now); break;
+                    Tap(host, 0x01); Next(now); break;
                 case 5 when ui.Pause.Screen == "Home" && now - _entered > 0.4:
                     Shot("esc-menu"); _eventFrame = s.World.EventFrame; Next(now); break;
                 case 6 when now - _entered > 0.5:
@@ -146,11 +146,11 @@ namespace FFXU.Runtime.UI
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
                     ui.Pause.SelectRow(0); Next(now); break;
                 case 16 when !s.Menus.EscMenu && s.World.PlayerControl && now - _entered > 0.25:
-                    _encounters = s.Boosters.Encounters; host.Tap(0x3d); Next(now); break;
+                    _encounters = s.Boosters.Encounters; Tap(host, 0x3d); Next(now); break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
-                    Shot("booster"); host.Tap(0x30); Next(now); break;
+                    Shot("booster"); Tap(host, 0x30); Next(now); break;
                 case 18 when s.World.Paused && now - _entered > 0.35:
-                    Shot("pause"); host.Tap(0x30); Next(now); break;
+                    Shot("pause"); Tap(host, 0x30); Next(now); break;
                 case 19 when !s.World.Paused && now - _entered > 0.35:
                     Finish(true, "mouse hover and touch pick through the game's cursor, ESC menu and options, parameter confirmations, booster and pause"); break;
             }
@@ -182,7 +182,13 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        private static bool FieldReady(Snapshot s) => s.World.Map == 70 && s.World.PlayerControl && WorldReady(s);
+        private bool FieldReady(Snapshot s, double now)
+        {
+            if (s.World.Map != 70 || !s.World.PlayerControl || !WorldReady(s)) { _readySince = -1; return false; }
+            if (_readySince < 0) _readySince = now;
+            return now - _readySince > 1.4;
+        }
+        private static void Tap(GameHost host, int scan) => host.Tap(scan, 0.25);
         private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
         private void Next(double now) { _phase++; _entered = now; }
