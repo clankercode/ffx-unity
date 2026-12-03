@@ -108,12 +108,17 @@ case ${1:-} in
     quickbuild)
         [[ $# == 1 ]] || usage
         command -v dotnet >/dev/null || { printf '.NET SDK is required on PATH.\n' >&2; exit 1; }
+        # Hold the editor lock for the whole loop: an editor run in the same project folder
+        # (the shared mirror, above all) rewrites the project files and clears Temp/obj.
+        exec 9>"$scratch/unity.lock"
+        flock --exclusive 9
         for assembly in Api Gd Interop Runtime Editor Tests.EditMode Tests.PlayMode; do
             file="$project/FFXU.$assembly.csproj"
             [[ -f $file ]] || { printf 'Missing %s; run tools/unity.sh csproj.\n' "$file" >&2; exit 1; }
             "$root/tools/capped.sh" nice -n 10 dotnet build "$file" --nologo --verbosity quiet \
                 --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0
-        done ;;
+        done
+        exec 9>&- ;;
     settings) [[ $# == 1 ]] || usage; run_method PrintSettings 'settings:' ;;
     configure-splash) [[ $# == 1 ]] || usage; run_method ConfigureSplash 'settings:' ;;
     open)

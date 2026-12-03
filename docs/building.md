@@ -23,7 +23,7 @@ tools/unity.sh quickbuild # fast .NET check against Unity-generated project file
 tools/check-all.sh        # quickbuild, Unity compile, EditMode tests, privacy check
 ```
 
-`quickbuild` compiles with C# 9, matching this Unity version. It does not import Unity assets, update project references or replace the Unity compile/test. The generated `.csproj`, `.sln` and `.slnx` files and build products are ignored. Use `check` or `test` before handing off a change.
+`quickbuild` compiles with C# 9, matching this Unity version. It holds the editor lock while it builds. While an interactive editor has the project open, the editor commands run in a mirror (`.scratch/unity-mirror/`); the mirror is shared, so run `csproj` and `quickbuild` back to back, and use `FFXU_UNITY_SOURCE=head` to check only what is committed (lanes share one working tree). It does not import Unity assets, update project references or replace the Unity compile/test. The generated `.csproj`, `.sln` and `.slnx` files and build products are ignored. Use `check` or `test` before handing off a change.
 
 To keep a batch Editor open for CLI commands, run `tools/unity.sh open` in a separate terminal. It holds the Editor lock until closed; do not run another Editor command that starts a process while it is open. From a second terminal:
 
