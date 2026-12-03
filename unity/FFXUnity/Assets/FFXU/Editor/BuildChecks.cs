@@ -42,7 +42,11 @@ namespace FFXU.Editor
 
         private static void Build(BuildTarget target, string platform, string filename)
         {
-            string directory = Path.GetFullPath(Path.Combine(ProjectRoot, "../..", ".build", "player", platform));
+            // FFXU_PLAYER_DIR: tools/unity.sh sets it (a mirrored project builds into the repository's .build/ too)
+            string root = System.Environment.GetEnvironmentVariable("FFXU_PLAYER_DIR");
+            string directory = Path.GetFullPath(string.IsNullOrEmpty(root)
+                ? Path.Combine(ProjectRoot, "../..", ".build", "player", platform)
+                : Path.Combine(root, platform));
             Directory.CreateDirectory(directory);
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
