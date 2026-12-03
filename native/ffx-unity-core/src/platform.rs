@@ -594,6 +594,13 @@ impl Bridge {
         }
     }
 
+    /// The low- and high-frequency XInput motor speeds, or no connected pad.
+    pub(crate) fn pad_vibration(&self, index: usize) -> Option<[u16; 2]> {
+        let pads = lock(&self.pads);
+        let slot = pads.get(index)?;
+        slot.pad.map(|_| slot.vibration)
+    }
+
     /// The program's message boxes so far.
     #[must_use]
     pub fn message_boxes(&self) -> Vec<(String, String)> {
@@ -1271,6 +1278,21 @@ mod tests {
         let s = p.xinput_state(0).unwrap();
         assert_eq!(u16::from_le_bytes([s[4], s[5]]), 0x1000);
         assert!(p.xinput_state(1).is_err());
+    }
+
+    #[test]
+    fn rumble_preserves_motor_order_and_clears_on_disconnect() {
+        let bridge = Arc::new(Bridge::default());
+        let p = UnityPlatform::new(Arc::clone(&bridge));
+        bridge.put_pad(1, 42, Some(Pad::default()));
+        assert_eq!(p.xinput_set_state(1, [0x34, 0x12, 0x78, 0x56]), 0);
+        assert_eq!(bridge.pad_vibration(1), Some([0x1234, 0x5678]));
+        assert_eq!(bridge.pad_vibration(0), None);
+        assert_eq!(bridge.pad_vibration(PADS), None);
+        bridge.put_pad(1, 43, None);
+        assert_eq!(bridge.pad_vibration(1), None);
+        bridge.put_pad(1, 44, Some(Pad::default()));
+        assert_eq!(bridge.pad_vibration(1), Some([0, 0]));
     }
 
     /// One of the mixer's blocks (1,600 frames), left `v`, right -`v`.
