@@ -155,7 +155,7 @@ namespace FFXU.Runtime.UI
                     ui.Pause.BackForTest(); Next(now); break;
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
                     ui.Pause.SelectRow(0); Next(now); break;
-                case 16 when !s.Menus.EscMenu && s.World.PlayerControl && now - _entered > 0.25:
+                case 16 when !s.Menus.EscMenu && !ui.Pause.Blocking && now - _entered > 0.5:
                     _encounters = s.Boosters.Encounters; Tap(host, 0x3d); Next(now); break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
                     Shot("booster"); Tap(host, 0x30); Next(now); break;
