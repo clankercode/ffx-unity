@@ -209,8 +209,8 @@ namespace FFXU.Tests
             var settings = MaskedBlurSettings.Default;
             settings.MinRadius = 2f; settings.MaxRadius = 10f; settings.Refraction = 8f;
             settings.Polarity = MaskPolarity.BrightIsBlurred;
-            MaskedBlur.Compute(settings, 1920, 1080, 768, 432, true, true, out var full, out int fullLevels);
-            MaskedBlur.Compute(settings, 3840, 2160, 768, 432, true, true, out var big, out int bigLevels);
+            MaskedBlur.Compute(settings, 1920, 1080, true, true, out var full, out int fullLevels);
+            MaskedBlur.Compute(settings, 3840, 2160, true, true, out var big, out int bigLevels);
             Assert.That(full.Blur.x, NUnit.Framework.Is.EqualTo(2f));
             Assert.That(full.Blur.y, NUnit.Framework.Is.EqualTo(10f));
             Assert.That(big.Blur.y, NUnit.Framework.Is.EqualTo(20f), "the same share of the picture at 2160 lines");
@@ -219,7 +219,11 @@ namespace FFXU.Tests
             Assert.That(full.MaskTone.w, NUnit.Framework.Is.EqualTo(1f), "a mask is bound");
             Assert.That(full.Optics.x, NUnit.Framework.Is.EqualTo(8f / 1920).Within(1e-7f));
             Assert.That(big.Optics.x, NUnit.Framework.Is.EqualTo(full.Optics.x).Within(1e-7f), "the bend is the same share of the picture");
-            MaskedBlur.Compute(settings, 1920, 1080, 1, 1, false, false, out var bare, out _);
+            // the mask's slope is read over the same distance on the picture at every size: 3 of 1080 lines either way
+            Assert.That(full.MaskStep.y, NUnit.Framework.Is.EqualTo(3f / 1080).Within(1e-7f));
+            Assert.That(full.MaskStep.x, NUnit.Framework.Is.EqualTo(3f / 1920).Within(1e-7f));
+            Assert.That(big.MaskStep, NUnit.Framework.Is.EqualTo(full.MaskStep));
+            MaskedBlur.Compute(settings, 1920, 1080, false, false, out var bare, out _);
             Assert.That(bare.MaskTone.w, NUnit.Framework.Is.EqualTo(0f));
             Assert.That(bare.Optics, NUnit.Framework.Is.EqualTo(Vector4.zero), "nothing to bend by without a mask");
         }
@@ -231,7 +235,7 @@ namespace FFXU.Tests
             settings.MinRadius = 2f; settings.MaxRadius = 20f; settings.Refraction = 5f; settings.Chromatic = 1f;
             settings.Tint = new Color(.5f, .6f, .7f); settings.Brightness = .8f; settings.Saturation = .5f;
             settings.Light = new Color(.1f, .1f, .1f);
-            MaskedBlur.Compute(settings.Faded(0f), 1920, 1080, 256, 256, true, true, out var none, out int levels);
+            MaskedBlur.Compute(settings.Faded(0f), 1920, 1080, true, true, out var none, out int levels);
             Assert.That(levels, NUnit.Framework.Is.EqualTo(0), "no pyramid is built");
             Assert.That(none.Blur.x, NUnit.Framework.Is.EqualTo(0f));
             Assert.That(none.Blur.y, NUnit.Framework.Is.EqualTo(0f));

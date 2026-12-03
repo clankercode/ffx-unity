@@ -17,7 +17,8 @@ namespace FFXU.Runtime.Looks
     /// over a test card with <c>--no-game</c> or <c>--look-card</c>. Views: <c>caustic-glass</c>, <c>caustics</c>
     /// (the field as the blur reads it), <c>amount</c> (the blur amount) and <c>off</c> (the picture alone).
     /// <list type="bullet">
-    /// <item><c>--look-json=FILE</c>: a look to show (the Developer page's "Copy as JSON").</item>
+    /// <item><c>--look-json=FILE</c> or <c>--look-json={...}</c>: a look to show (the Developer page's "Copy as
+    /// JSON"); fields left out keep the default's values.</item>
     /// <item><c>--look-polarity=sharp|blurred</c>.</item>
     /// <item><c>--look-clock=SECONDS</c>: a fixed field time, for pictures that repeat exactly.</item>
     /// <item><c>--look-shot=FILE.png</c>, <c>--look-shots=N</c>, <c>--look-shot-interval=SECONDS</c>: holds the
@@ -27,6 +28,7 @@ namespace FFXU.Runtime.Looks
     /// <item><c>--look-bench=SECONDS</c>, <c>--look-bench-json=FILE</c>: frame and GPU times with the look off,
     /// on, and repeated, then quits.</item>
     /// </list>
+    /// A relative file name is taken below the run's data folder (<c>--data-dir</c>).
     /// </summary>
     [DefaultExecutionOrder(900)]
     internal sealed class LookTest : MonoBehaviour
@@ -73,7 +75,7 @@ namespace FFXU.Runtime.Looks
             _look = CausticGlassLook.Default;
             if (GameSettings.Arg("look-json") is { } json)
             {
-                try { _look = CausticGlassLook.FromJson(File.ReadAllText(Path.GetFullPath(json)), _look); }
+                try { _look = CausticGlassLook.FromJson(json.TrimStart().StartsWith("{", StringComparison.Ordinal) ? json : File.ReadAllText(InData(json)), _look); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { Fail($"--look-json: {e.Message}"); return; }
             }
             switch (GameSettings.Arg("look-polarity"))
@@ -230,7 +232,7 @@ namespace FFXU.Runtime.Looks
         {
             int count = Mathf.Max(1, GameSettings.Int("look-shots", 1));
             if (!float.TryParse(GameSettings.Arg("look-shot-interval"), NumberStyles.Float, CultureInfo.InvariantCulture, out float interval)) interval = 1f;
-            path = Path.GetFullPath(path);
+            path = InData(path);
             string stem = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path));
             double first = _clock;
             for (int i = 0; i < count; i++)
@@ -362,13 +364,16 @@ namespace FFXU.Runtime.Looks
             text.Append("  ]\n}\n");
             try
             {
-                string path = Path.GetFullPath(GameSettings.Arg("look-bench-json") ?? Path.Combine(Paths.Data, "look-bench.json"));
+                string path = InData(GameSettings.Arg("look-bench-json") ?? "look-bench.json");
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, text.ToString());
                 Pass($"benchmark written to {path}");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Fail(e.Message); }
         }
+
+        /// <summary>A file the run names: as given when absolute, otherwise below the run's data folder.</summary>
+        private static string InData(string path) => Path.GetFullPath(Path.Combine(Paths.Data, path));
 
         private static string F(double value) => value.ToString("F4", CultureInfo.InvariantCulture);
 
