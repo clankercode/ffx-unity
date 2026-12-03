@@ -22,6 +22,7 @@ namespace FFXU.Runtime
         public string Error { get; private set; } = "";
         /// <summary>Whether the game's start-up opening runs for FFXU's UI to draw (set at the boot; false on a reattach).</summary>
         public bool NativeOpening { get; private set; }
+        internal bool BootsToDevSave { get; private set; }
         /// <summary>
         /// Asked once, just before the core starts (set it in a BeforeSceneLoad hook): true runs the game's opening
         /// for the UI to draw and finish; false or unset ends it on its first frame, as a developer save does.
@@ -128,6 +129,7 @@ namespace FFXU.Runtime
                 var game = Game!;
                 Started = true;
                 _devsave = reattached ? 0 : devsave > 0 ? devsave : GameSettings.Int("devsave", 0);
+                BootsToDevSave = _devsave > 0;
                 game.SetFocus(_focused);
                 SendWindow(game);
                 if (!GameSettings.Flag("mute"))

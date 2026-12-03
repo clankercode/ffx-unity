@@ -11,13 +11,30 @@ namespace FFXU.Runtime.UI
     public sealed class MessageView
     {
         private static readonly Regex ControlCode = new(@"\{[^}]*\}");
+        private static readonly string[] TitleEnglish = { "New Game", "Load" };
+        private static readonly string[] TitleJapanese = { "ニューゲーム", "ロード" };
         private readonly Dictionary<int, Window> _windows = new();
         private readonly VisualElement _root;
         private readonly Ui _ui;
+        private readonly VisualElement _title;
+        private readonly MenuList _titleRows;
         internal MenuList Choices { get; private set; }
+        internal MenuList TitleChoices => _titleRows;
         internal string Body { get; private set; } = "";
 
-        internal MessageView(VisualElement root, Ui ui) { _root = root; _ui = ui; }
+        internal MessageView(VisualElement root, Ui ui)
+        {
+            _root = root;
+            _ui = ui;
+            _title = Ui.Panel(root, "title-menu", 390);
+            // The classic title backdrop contains the old labels baked into its right side.
+            _title.style.right = 0;
+            _title.style.bottom = Length.Percent(33);
+            _title.style.minHeight = 120;
+            _title.style.backgroundColor = (Color)new Color32(12, 26, 48, 255);
+            _titleRows = ui.Menu(_title, "title-choices");
+            Ui.Show(_title, false);
+        }
 
         public static string LanguageCode(byte language) => language switch
         { 0 => "jp", 2 => "fr", 3 => "sp", 4 => "de", 5 => "it", 9 => "kr", 10 => "ch", _ => "us" };
@@ -42,10 +59,19 @@ namespace FFXU.Runtime.UI
         {
             Body = "";
             Choices = null;
+            bool title = false;
             foreach (var w in _windows.Values) w.Seen = false;
             foreach (var m in snap.Messages)
             {
-                if (m.State == 0 || m.Text.Length == 0) continue;
+                if (m.State == 0) continue;
+                // test20's window 2 supplies the cursor; the visible labels are baked into the map art.
+                if (snap.World.Map == 0x17 && m.Window == 2 && (m.Mode & 2) != 0 && m.Choice >= 0)
+                {
+                    title = true;
+                    _titleRows.Present(snap.World.Language == 0 ? TitleJapanese : TitleEnglish, m.Choice, m.Window);
+                    continue;
+                }
+                if (m.Text.Length == 0) continue;
                 if (!_windows.TryGetValue(m.Window, out var w)) _windows[m.Window] = w = new Window(_root, _ui, m.Window);
                 w.Seen = true;
                 var layout = Layout(text.Raw(m.Text), m.Flags >> 8, m.Choice);
@@ -59,6 +85,8 @@ namespace FFXU.Runtime.UI
                 Body = layout.Body;
                 if (layout.Options.Length > 0) Choices = w.Rows;
             }
+            Ui.Show(_title, title);
+            if (!title) _titleRows.Present(Array.Empty<string>(), -1);
             foreach (var w in _windows.Values) if (!w.Seen) Ui.Show(w.Panel, false);
         }
 

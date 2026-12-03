@@ -110,7 +110,7 @@ namespace FFXU.Runtime.UI
                 if (!Pause.Blocking)
                 {
                     Flash.Poll(game, now);
-                    _opening.Tick(game, Flash, now);
+                    _opening.Tick(host, game, Flash, now);
                 }
                 if (host.View.Current is not { } s) return;
                 _text.Bind(game, s.World.Language);

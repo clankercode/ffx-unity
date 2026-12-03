@@ -89,13 +89,15 @@ namespace FFXU.Runtime
             var host = GameHost.Instance;
             if (host == null) return;
             _test?.Tick(host);
-            if (!host.Started || host.Game == null || host.View.Current is not { } s) return;
+            if (!host.Started || host.Game == null) return;
             if (_library == null)
             {
+                // Localized opening text needs the archive before a world snapshot exists.
                 if (host.GameDirectory is not string path) return;
                 _library = new ClassicLibrary(host.Game, path, Paths.Classic);
-                StartCamera();
             }
+            if (host.View.Current is not { } s) return;
+            if (_camera == null) StartCamera();
             _library.Poll();
             var view = host.View;
             UpdateMap(s);
