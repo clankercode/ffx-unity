@@ -2,9 +2,10 @@
 # Build and test the native Unity plugin under the shared resource cap.
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-export FFX_RUST_DIR="$repo/upstream/ffx-rust"
-# one Cargo target for every worktree (tools/wt.sh): 14 GB not rebuilt per lane; Cargo locks it
+# one Cargo target and one ffx-rust source path for every worktree (tools/wt.sh): the same source
+# path keeps the shared target's cache valid (14 GB not rebuilt per lane); Cargo locks the target
 shared=$(cd -- "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
+export FFX_RUST_DIR="${FFX_RUST_DIR:-$shared/upstream/ffx-rust}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$shared/.build/cargo-target}"
 export FFX_NO_STEAM=1
 cd "$repo/native"
