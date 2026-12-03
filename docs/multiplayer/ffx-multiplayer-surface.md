@@ -206,3 +206,15 @@ ffx-multiplayer reports:
 
 Nothing changes now: FFXU has no multiplayer lane yet. A future client's battle-start state machine follows A3 and
 checks the protocol 2 vectors at `ad99e02`.
+
+## 2026-12-04: scene mirror (cutscenes on channel 7)
+
+ffx-multiplayer's scene mirror is merged and reviewed (mod `main` at `0645df8`); a live re-test is pending.
+- **What it does:** a player in a cutscene sends the scene's actor poses and motions on relay channel 7, so friends
+  in the same room see the same characters move.
+- **The format:** a 9-byte header, then 39 bytes per actor, at most 1,881 bytes. A receiver rejects unknown header
+  flags. Actor flag `0x08` means Held. Details are in the mod's `docs/design.md` (scene mirror) and
+  `Presence/SceneMirror.Pure.cs`.
+
+A future FFXU client must at least ignore channel 7 cleanly. It could also drive its own scene actors from it, using
+the character models `StateView3D` already loads.
