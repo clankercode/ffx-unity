@@ -66,7 +66,8 @@ int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
-/* Requests an update-boundary park or resumes it; game wall time still runs.
+/* Requests an update-boundary park or resumes it; game wall time still runs,
+ * but the parked time is kept out of the frame pacing (no catch-up after).
  * Returns 1 if accepted. Poll is_paused for the boundary acknowledgement. */
 int32_t ffxu_set_paused(ffxu_game *g, int32_t on);
 /* 1 only when parked; may be 0 while a step or a boundary job runs. */

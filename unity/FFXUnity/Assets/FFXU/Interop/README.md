@@ -14,8 +14,11 @@ fresh boot or to change directories. Editor shutdown stops the game.
 `SetPaused` parks at a published native frame boundary; `IsPaused` acknowledges
 that the park has been reached. `Step(n)` permits exactly `n` updates, then the
 game parks again. Real time and native workers keep running during the park;
-the frontend owns menu audio ducking. A queued debugger menu job can permit one
-update without releasing the pause.
+the frontend owns menu audio ducking. The parked time is taken out of the
+game's own pacing (the limiter and the update's step), so the updates after a
+park or a step run one frame each, with no catch-up. A voice-synced cut scene
+still catches up with its voice, which kept playing. A queued debugger menu
+job can permit one update without releasing the pause.
 
 `SetFast` uncaps native updates and mutes audio without stopping snapshot publication.
 Use it behind a skipping screen: Unity decides whether to present the snapshots.
@@ -62,8 +65,8 @@ without using the live game handle. `RequestMovieSkip` queues a skip for the
 current native movie player; the game thread rechecks it before seeking to
 EOF and setting completion. Neither call operates on the Flash opening.
 
-`TextureRequest` queues decode work on a two-worker pool. When the queue is
-full it returns `false` immediately and does not produce a finished result.
+`TextureRequest` queues decode work on a two-worker pool and returns at once;
+`false` (no finished result follows) means the archive is not open.
 
 `RequestMapJump` is not supported. The upstream title-load harness invokes
 map jump only after a save has armed the destination and the title script

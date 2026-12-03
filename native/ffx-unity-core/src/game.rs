@@ -81,18 +81,38 @@ impl Boundary {
             // A job batch gets one update of its own only if no explicit step
             // already permits this update. Jobs arriving later wait for the next boundary.
             state.steps = state.steps.saturating_sub(1);
-            state.ready = std::mem::take(&mut state.pending);
+            let mut pending = std::mem::take(&mut state.pending);
+            state.ready.append(&mut pending);
             if let Some(since) = held_at.filter(|_| shared.clock.is_real()) {
-                // Game_Main set `last` before entering animate. Remove just the
-                // parked duration from its scheduling debt, not from game time.
-                const LIMITER_LAST: u32 = 0x00cc_9d00;
-                let mut mem = ffx_host::arena::ArenaMem {
-                    arena: Arc::clone(shared.arena()),
-                };
-                let last: f64 = mem.read(LIMITER_LAST);
-                mem.write(LIMITER_LAST, last + (shared.clock.now() - since));
+                discount_hold(shared, shared.clock.now() - since);
             }
         }
+    }
+}
+
+/// Keeps a hold of `held` seconds (real clock) out of the game's pacing, so
+/// the updates after it run as if it never happened: no catch-up.
+/// `Game_Main`'s limiter (`g_FrameLimiterLast`, from `g_AppStartTime`) would
+/// otherwise run its frames back to back, and `PApplication::frame` would
+/// give the next update the whole hold as its step (`app +0x24`, the `dt`
+/// `Sg_FrameSync` turns into up to 9 world ticks). The step is the app's
+/// time less its paused time (`app +0x28`, `f32`), which is where the game
+/// keeps its own holds; the absolute clocks (`GetTime`, `g_AppStartTime`,
+/// `graphicGetTimeInMicroseconds`) are left alone, so the threads that run
+/// on during the hold (FMOD, the loader) never see time go back.
+fn discount_hold(shared: &Shared, held: f64) {
+    const LIMITER_LAST: u32 = 0x00cc_9d00;
+    const APP_PAUSED: u32 = 0x28;
+    let mut mem = ffx_host::arena::ArenaMem {
+        arena: Arc::clone(shared.arena()),
+    };
+    let last: f64 = mem.read(LIMITER_LAST);
+    mem.write(LIMITER_LAST, last + held);
+    let app = shared.clock.app.load(std::sync::atomic::Ordering::Acquire);
+    if app != 0 {
+        let paused: f32 = mem.read(app + APP_PAUSED);
+        #[allow(clippy::cast_possible_truncation)] // the game's own f32
+        mem.write(app + APP_PAUSED, (f64::from(paused) + held) as f32);
     }
 }
 
