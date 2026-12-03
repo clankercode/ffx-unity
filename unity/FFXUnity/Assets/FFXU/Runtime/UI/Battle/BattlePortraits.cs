@@ -12,8 +12,9 @@ namespace FFXU.Runtime.UI.Battle
     /// (nothing of the game is stored). Two large cells are live (who acts and who is aimed at); the small ones are
     /// stills, one per party member or kind of fiend, drawn once the model is there and refreshed one at a time
     /// now and then. Drawing a cell costs about 0.2 ms of the main thread, so the live cells share
-    /// <see cref="LiveBudget"/> redraws a second: one alone is redrawn <see cref="LiveRate"/> times a second,
-    /// two 20 times each, whatever the frame rate.
+    /// <see cref="LiveBudget"/> redraws a second, whatever the frame rate. One alone is redrawn
+    /// <see cref="LiveRate"/> times a second: once per pose the game makes. While a command runs its user keeps
+    /// that rate and its target takes the rest; while a target is chosen (both stand idle) they share evenly.
     ///
     /// A cell is drawn with a command buffer: the battler's renderers with their own materials, under a portrait
     /// camera's matrices (no camera object, no culling pass, no layer). The framing comes from the snapshot's bones.
@@ -77,8 +78,8 @@ namespace FFXU.Runtime.UI.Battle
         // skinned battlers the main camera does not see are still posed, so that their avatars are not stale
         private readonly List<SkinnedMeshRenderer> _offscreen = new();
         private CommandBuffer? _commands;
-        private int _nextStill, _nextLive, _nextMissing, _unit;
-        private double _stillAt, _now, _liveCredit;
+        private int _nextStill, _nextMissing, _unit;
+        private double _stillAt, _now;
         /// <summary>A still is in use while a row asked for it this recently (seconds).</summary>
         private const double InUse = 0.5;
 
@@ -124,6 +125,9 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         internal bool Ready(int cell) => (uint)cell < Cells && _cells[cell].Ready;
+        /// <summary>For the checks: when a cell was last drawn, and where its pixels are.</summary>
+        internal double DrawnAt(int cell) => _cells[cell].Drawn;
+        internal RectInt Pixels(int cell) => _cells[cell].Px;
         /// <summary>Cells in use that have no picture yet.</summary>
         internal int Pending
         {
@@ -307,7 +311,6 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Draws what is due this frame.</summary>
         internal void Render(Snapshot s, BattleView v, double now)
         {
-            double before = _now;
             _now = now;
             // the world shows the battle once its map is up: until then the models stand where they last were
             if (!v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
@@ -321,17 +324,22 @@ namespace FFXU.Runtime.UI.Battle
                 Version++;
             }
             int first = -1, second = -1, third = -1;
-            // the live cells take turns within their budget, unless one has no picture yet
-            _liveCredit = System.Math.Min(1.5, _liveCredit + (now - before) * LiveBudget);
-            for (int k = 0; k < Lives; k++)
+            // The live cells: each has its share of the budget, and the one most overdue is drawn (one a frame,
+            // unless a picture is missing). Cell 0 is who acts or chooses, cell 1 who is aimed at.
+            bool both = _cells[0].Battler >= 0 && _cells[1].Battler >= 0, running = v.ActingActor != BattleView.NoActor;
+            int due = -1;
+            // (a little under a whole interval: a frame that comes a hair early still counts)
+            double most = .94;
+            for (int i = 0; i < Lives; i++)
             {
-                int i = (_nextLive + k) % Lives;
                 ref var c = ref _cells[i];
                 if (c.Battler < 0) continue;
-                if (!c.Ready) { if (first < 0) first = i; else second = i; }
-                // (a little under the rate's own interval: a frame that comes a hair early still counts)
-                else if (first < 0 && _liveCredit >= 1 && now - c.Drawn >= .94 / LiveRate) { first = i; _nextLive = i + 1; _liveCredit -= 1; }
+                if (!c.Ready) { if (first < 0) first = i; else second = i; continue; }
+                double rate = !both ? LiveRate : !running ? LiveBudget / 2 : i == 0 ? LiveRate : LiveBudget - LiveRate;
+                double overdue = (now - c.Drawn) * rate;
+                if (overdue >= most) { most = overdue; due = i; }
             }
+            if (due >= 0) { if (first < 0) first = due; else if (second < 0) second = due; }
             // one that cannot be drawn yet (its model still loads) must not hold up the others: they take turns
             for (int k = 0; k < Stills && third < 0; k++)
             {

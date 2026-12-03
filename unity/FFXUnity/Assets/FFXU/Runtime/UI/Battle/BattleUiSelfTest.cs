@@ -16,6 +16,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <c>--battle-ui-shots=DIR</c> saves a picture of each stage; <c>--battle-ui-cost</c> measures what the bar and
     /// its avatars cost per frame at 60 frames a second while a target is chosen (the frame's GPU and main-thread
     /// time with the bar against without it, and the time and the allocations of the bar's own code).
+    /// <c>--battle-ui-sequence</c> saves the acting battler's avatar over consecutive frames of its action as one
+    /// contact sheet, and logs which of those frames redrew it.
     /// </summary>
     internal sealed class BattleUiSelfTest : MonoBehaviour
     {
@@ -24,7 +26,7 @@ namespace FFXU.Runtime.UI.Battle
         private int _phase, _frame, _taps, _shots, _resultState = -1;
         private double _entered, _started, _readySince = -1, _nextTap, _segmentAt;
         private string? _shotDir;
-        private bool _finish, _cost, _sawCount, _sawLetters, _sawTarget;
+        private bool _finish, _cost, _sequence, _sawCount, _sawLetters, _sawTarget;
         private string _summary = "";
         // the cost measurement
         private int _segment = -1, _n;
@@ -47,6 +49,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             _shotDir = GameSettings.Arg("battle-ui-shots");
             _cost = GameSettings.Flag("battle-ui-cost");
+            _sequence = GameSettings.Flag("battle-ui-sequence");
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -66,6 +69,8 @@ namespace FFXU.Runtime.UI.Battle
             if (host.Game == null || host.View.Current is not { } s || BattleHudView.Current is not { } hud) return;
             _frame++;
             var end = s.Menus.BattleEnd;
+            if (_sequence && _shotDir != null && !_sheetDone && (_sheet != null || _phase == 3 && data.View.ActingActor != BattleView.NoActor))
+                Sequence(hud);
             switch (_phase)
             {
                 case 0 when FieldReady(s, now) && _frame > 30:
@@ -263,6 +268,55 @@ namespace FFXU.Runtime.UI.Battle
             if (_allocRecorder.Valid) _allocSum += _allocRecorder.LastValue;
             _frameSum += Time.unscaledDeltaTime * 1000;
             _ownTicks = BattleHudView.MeasuredTicks; _ownAlloc = BattleHudView.MeasuredBytes;
+        }
+
+        // ---- the acting battler's avatar over consecutive frames, as a contact sheet ----
+
+        private const int SheetColumns = 12, SheetRows = 4;
+        private Texture2D? _sheet;
+        private bool _sheetDone;
+        private int _sheetFrame, _sheetRate, _sheetSync;
+        private double _sheetDrawn, _sheetMs;
+        private readonly System.Text.StringBuilder _sheetLog = new();
+
+        private void Sequence(BattleHudView hud)
+        {
+            var portraits = hud.Portraits;
+            if (portraits.Texture == null) return;
+            var px = portraits.Pixels(0);
+            if (_sheet == null)
+            {
+                _sheet = new Texture2D(SheetColumns * px.width, SheetRows * px.height, TextureFormat.RGBAFloat, false, true);
+                // a steady 60 frames a second: each cell of the sheet is one frame, 1/60 s after the last
+                _sheetRate = Application.targetFrameRate; _sheetSync = QualitySettings.vSyncCount;
+                QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60;
+                _sheetDrawn = portraits.DrawnAt(0);
+                return;
+            }
+            if (px.width * SheetColumns != _sheet.width) { _sheetDone = true; return; }
+            var active = RenderTexture.active;
+            RenderTexture.active = portraits.Texture;
+            _sheet.ReadPixels(new Rect(px.x, px.y, px.width, px.height), _sheetFrame % SheetColumns * px.width,
+                (SheetRows - 1 - _sheetFrame / SheetColumns) * px.height, false);
+            RenderTexture.active = active;
+            double drawn = portraits.DrawnAt(0);
+            _sheetLog.Append(drawn != _sheetDrawn ? '1' : '0');
+            _sheetDrawn = drawn;
+            _sheetMs += Time.unscaledDeltaTime * 1000;
+            if (++_sheetFrame < SheetColumns * SheetRows) return;
+            _sheetDone = true;
+            Application.targetFrameRate = _sheetRate; QualitySettings.vSyncCount = _sheetSync;
+            var pixels = _sheet.GetPixels();
+            for (int i = 0; i < pixels.Length; i++) { pixels[i] = pixels[i].gamma; pixels[i].a = 1; }
+            _sheet.SetPixels(pixels);
+            Directory.CreateDirectory(_shotDir!);
+            string file = Path.Combine(_shotDir!, "acting-sequence.png");
+            File.WriteAllBytes(file, _sheet.EncodeToPNG());
+            Destroy(_sheet);
+            int redrawn = 0;
+            for (int i = 0; i < _sheetLog.Length; i++) if (_sheetLog[i] == '1') redrawn++;
+            Debug.Log($"ffx battle-ui: the acting avatar over {_sheetFrame} frames of {_sheetMs / _sheetFrame:F1} ms: redrawn in {redrawn} ({_sheetLog}); "
+                + $"{redrawn / (_sheetMs / 1000):F1} pictures a second; sheet {file} ({SheetColumns} frames a row, in reading order)");
         }
 
         private long _drawnAt;
