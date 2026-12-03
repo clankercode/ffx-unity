@@ -110,7 +110,15 @@ namespace FFXU.Runtime
             root.Add(card);
             var title = new Label(_full ? "DEVELOPER TOOLS  /  F12" : "STATE  /  SHIFT+F12") { pickingMode = PickingMode.Ignore };
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
-            card.Add(title);
+            var header = new VisualElement { pickingMode = PickingMode.Ignore };
+            header.style.flexDirection = FlexDirection.Row;
+            title.style.flexGrow = 1;
+            header.Add(title);
+            if (_full) header.Add(new Button(() =>
+            {
+                if (GameHost.Instance is { } host) SetMode(host, true, false);
+            }) { text = "Collapse" });
+            card.Add(header);
             _summary = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
             card.Add(_summary);
             if (!_full) return;
