@@ -251,6 +251,9 @@ send the marker.
   dormant foundation there: the capability bit and the Start activation stay off until the native hold and release
   and the no-input Overdrive result are proven. ffx-wasm's browser replays them (test-only, all passing); they are the
   shared conformance set for any client that implements G5b.
+- **Review round 2 passed** (2026-12-04, `701e22e` on `away-takeover`; approve, nothing to fix), not merged yet. The
+  wire is unchanged. Two rules were added: an ordered MemberLeft stays in force across a rejoin with the same id, and
+  the reducer is bound to its battle id. The spec is ffx-multiplayer's `docs/design.md`, around lines 440-460.
 
 ## 2026-12-04: minimap blips and MapMark (designed, implementation starting)
 
