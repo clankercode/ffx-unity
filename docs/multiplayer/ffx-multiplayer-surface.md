@@ -134,3 +134,13 @@ client implements:
 - **Bubbles:** they reuse FFXU's world-anchored UI.
 
 Nothing changes now. No multiplayer lane is planned yet.
+
+## 2026-12-04: protocol 2 contract committed (not merged)
+
+The protocol-2 contract (netlab P0) is committed on the relay's `proto2-contract` branch (`965ea18`), not yet merged
+to main:
+- `docs/protocol.md`: a new section 5.
+- `docs/proto2-vectors.json`, sha1 `0a594e415353aa01017b944b9cf795b59f6adda8`: 25 golden frame bodies (Hello
+  and Welcome v2 with A1, resume, links, away) and the lists of counted frames.
+
+A future FFXU client's codec tests check against that file at the merged commit. The chief sends the merge commit.
