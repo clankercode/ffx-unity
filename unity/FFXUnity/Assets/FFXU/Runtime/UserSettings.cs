@@ -65,6 +65,10 @@ namespace FFXU.Runtime
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 
+        // lane R3 (caustic-glass): what shows behind the Esc menu (Glass, Blur or Dim) and the glass's look, for the
+        // Interface page and the Developer page. Command line: --menu-background=, --menu-glass-polarity=, --menu-glass=.
+        public Looks.MenuBackgroundSettings MenuBackground = new();
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -115,6 +119,7 @@ namespace FFXU.Runtime
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
+            run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Clamp();
             return run;
         }
@@ -157,6 +162,8 @@ namespace FFXU.Runtime
             PadButtons ??= Array.Empty<int>();
             Minimap ??= new RoomMap.MapSettings();
             Minimap.Clamp();
+            MenuBackground ??= new Looks.MenuBackgroundSettings();
+            MenuBackground.Clamp();
         }
 
         [Serializable]
