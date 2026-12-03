@@ -11,8 +11,10 @@ use super::{with_game, write_error, write_text};
 use crate::game::Game;
 
 mod load;
+mod screen;
 pub(crate) fn register(table: &mut ffx_host::table::Table, classic: &std::path::Path) {
     load::register(table, classic);
+    screen::register(table);
     #[cfg(test)]
     assert!(table.chain(
         0x0064_84d0,
@@ -96,6 +98,9 @@ pub(crate) fn observe(exec: &mut Exec) {
 }
 
 fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
+    if screen::current() == screen::SAVE {
+        return pack_at_boundary(exec);
+    }
     match eligibility(exec)? {
         1 => (),
         3 => return Err("Not during a battle.".into()),
@@ -160,6 +165,33 @@ fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     })();
     exec.release(out);
     result
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_owned_save_screen(g: *mut Game, on: i32) -> i32 {
+    unsafe {
+        with_game(g, |_| {
+            screen::enable(on != 0);
+            1
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_save_screen(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |g| if g.running() { screen::current() } else { 0 }) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_close_save_screen(g: *mut Game) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            i32::from(g.enqueue_boundary_job(|exec| {
+                screen::close(exec)?;
+                Ok("save screen closed".into())
+            }))
+        })
+    }
 }
 
 #[unsafe(no_mangle)]
