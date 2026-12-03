@@ -10,6 +10,7 @@ namespace FFXU.Runtime.UI
         private readonly Label _badges, _tipText;
         private readonly List<string> _active = new();
         private int _key = -1;
+        private bool _hudOffset;
         internal BoosterView(VisualElement root)
         {
             _badge = Ui.Panel(root, "booster-badges"); _badge.style.left = 30; _badge.style.top = 22;
@@ -21,6 +22,13 @@ namespace FFXU.Runtime.UI
 
         internal void Render(Snapshot s, FlashScreens flash, double now)
         {
+            if (_hudOffset != FpsHud.IsShowing)
+            {
+                _hudOffset = FpsHud.IsShowing;
+                // Both panels use the same 720p reference scale. The HUD ends at y=40.
+                _badge.style.top = _hudOffset ? 46 : 22;
+                _tip.style.top = _hudOffset ? 129 : 105;
+            }
             var b = s.Boosters;
             int key = b.SpeedLevel | b.Encounters << 8 | (b.AutoBattle ? 1 << 16 : 0) | (b.Powerup ? 1 << 17 : 0);
             if (key != _key)
