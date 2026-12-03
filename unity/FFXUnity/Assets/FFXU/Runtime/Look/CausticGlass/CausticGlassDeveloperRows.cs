@@ -57,22 +57,23 @@ namespace FFXU.Runtime.Looks
         }
 
         // The tint as a hue and a strength: white with none, towards the pure hue with more. A tint this page made
-        // has a value of 1, so the two numbers give the colour back.
+        // has a value of 1, so the two numbers give the colour back. The numbers describe the colour as seen; the
+        // blur's tint is in linear light.
         public static float TintHue(Color tint)
         {
-            Color.RGBToHSV(tint, out float h, out float s, out _);
+            Color.RGBToHSV(tint.gamma, out float h, out float s, out _);
             return s <= 1e-4f ? 0 : Mathf.Round(h * 360f) % 360f;
         }
 
         public static float TintStrength(Color tint)
         {
-            Color.RGBToHSV(tint, out _, out float s, out _);
+            Color.RGBToHSV(tint.gamma, out _, out float s, out _);
             return s;
         }
 
         public static Color Tint(float hueDegrees, float strength)
         {
-            var c = Color.HSVToRGB(Mathf.Repeat(hueDegrees, 360f) / 360f, Mathf.Clamp01(strength), 1f);
+            var c = Color.HSVToRGB(Mathf.Repeat(hueDegrees, 360f) / 360f, Mathf.Clamp01(strength), 1f).linear;
             c.a = 1f;
             return c;
         }
