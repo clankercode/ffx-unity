@@ -1042,10 +1042,13 @@ name = "ffx-unity-core"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "ffx-battle",
  "ffx-bridge",
  "ffx-host",
  "ffx-import",
+ "ffx-kernel",
  "ffx-state",
+ "ffx-system",
  "ffx-text",
  "serde_json",
 ]
