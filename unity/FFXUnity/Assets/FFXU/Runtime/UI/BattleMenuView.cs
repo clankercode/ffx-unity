@@ -25,6 +25,7 @@ namespace FFXU.Runtime.UI
         internal MenuList Commands => _commands;
         internal string Target => _target.text;
         internal bool TargetOpen => _handsOpen > 0;
+        internal bool PanelOpen { get; private set; }
         internal BattleEndView End => _end;
 
         internal BattleMenuView(VisualElement root, Ui ui)
@@ -52,6 +53,9 @@ namespace FFXU.Runtime.UI
             var target = m.BattleTarget;
             bool targeting = target.Open && !s.Boosters.AutoBattle;
             bool open = s.World.Battle && !m.EscMenu && !m.BattleEnd.Open && (targeting || m.BattleWindow != 0 && m.BattleDepth >= 0 && m.BattleIds.Length >= 2);
+            // while a command runs the game's windows are shut (its target record stays set until the next turn)
+            if (BattleData.Shared.View.ActingActor != BattleView.NoActor) open = false;
+            PanelOpen = open;
             Ui.Show(_panel, open);
             _handsOpen = 0;
             if (!open) return;

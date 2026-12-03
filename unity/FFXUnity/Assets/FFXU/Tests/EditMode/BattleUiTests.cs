@@ -81,6 +81,10 @@ namespace FFXU.Tests
             Assert.That((fish.Slot, fish.IconNumber, fish.Tick, fish.Monster, fish.InOrder, fish.Dead), Is.EqualTo((6, 1, 15, true, true, false)));
             Assert.That(fish.PortraitKey, Is.EqualTo(v.Find(20).PortraitKey), "fiends of one kind share a picture");
             Assert.That(v.Find(0).PortraitKey, Is.Not.EqualTo(v.Find(4).PortraitKey));
+            fish.Model = 0x1046; v.Find(20).Model = 0x1046;
+            Assert.That(fish.PortraitKey, Is.EqualTo(v.Find(20).PortraitKey), "the model says the kind when it is known");
+            fish.Model = 0x1047;
+            Assert.That(fish.PortraitKey, Is.Not.EqualTo(v.Find(20).PortraitKey));
             Assert.That((v.Order[2].Actor, v.Order[2].Ticks), Is.EqualTo((21, 4)));
             Assert.That(v.Order[9].Actor, Is.EqualTo(BattleView.NoActor));
             Assert.That((v.Growth[0].NextAp, v.Growth[0].Ap, v.Growth[0].Levels), Is.EqualTo((340, 84u, 2)));
@@ -145,14 +149,27 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void TheActorOfARunningCommandStaysCurrent()
+        public void TheActorOfARunningCommandStaysOnTop()
         {
+            // actor 0 attacks: the game's list has moved on to the turns after this one
             var r = Battle();
-            r.Acting = 4;
+            r.Acting = 0;
+            r.Order.Clear();
+            r.Order.AddRange(new[] { (4, 2), (21, 4), (20, 38), (0, 42), (4, 47) });
             var model = new CtbModel();
+            model.Build(Parse(r), 1u << 20, 5);
+            var rows = model.Rows;
+            Assert.That(model.Count, Is.EqualTo(5), "the turn being taken counts as a row");
+            Assert.That((rows[0].Actor, rows[0].Acting, rows[0].Current, rows[0].Ticks, rows[0].Occurrence), Is.EqualTo((0, true, true, 0, 0)));
+            Assert.That((rows[1].Actor, rows[1].Current, rows[1].Acting), Is.EqualTo((4, false, false)));
+            Assert.That((rows[4].Actor, rows[4].Occurrence, rows[4].Ticks), Is.EqualTo((0, 1, 42)),
+                "its next turn keeps the row it had while the command was chosen");
+            Assert.That(rows[3].Target, Is.True);
+
+            // its turn again at once (the list starts with it at no ticks): no second row for it
+            r.Order.Insert(0, (0, 0));
             model.Build(Parse(r), 0, 5);
-            Assert.That(model.Rows[1].Current, Is.True);
-            Assert.That(model.Rows[2].Current, Is.False);
+            Assert.That((model.Rows[0].Actor, model.Rows[0].Acting, model.Rows[0].Current, model.Rows[1].Actor), Is.EqualTo((0, false, true, 4)));
             r.InBattle = false;
             model.Build(Parse(r), 0, 5);
             Assert.That(model.Count, Is.Zero);
