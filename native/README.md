@@ -85,6 +85,25 @@ headers are the reference for each function and its JSON fields.
   queues eight party slots to update at the game-thread frame boundary
   before a subsequent battle request. An empty slot is `0xff`.
   `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×.
+- **Saves** (`abi/saves.rs`): `ffxu_request_save_pack` packs the live game
+  the way the game packs a save, and `ffxu_request_load_pack` loads 0x6900
+  save bytes into either book. Both run at the frame boundary and recheck
+  there. `ffxu_save_availability` (1 free control in the field, 2 blocked,
+  3 battle, 4 the title with its menu idle) and `ffxu_load_availability`
+  (1 allowed, 2 blocked, 3 battle, 5 a map change is queued, 6 the title is
+  not ready) are the last boundary's answers, for a front end to enable or
+  disable its buttons; the load makes the same check itself.
+  - **The title is judged by the game's own state, not by `g_SaveData`.** Its
+    menu takes input when the title script (`test20`) waits in its choice:
+    message window 2 open as a choice window with its rows laid out, no fade
+    (`g_FadeActive`) and no queued map jump. After a game has been played,
+    `g_SaveData` keeps that game's maps, and a title reached again (a game
+    over: the title's first visit, the logo, the opening, Start) has the
+    opening as its previous map, not the logo. A load is also allowed while
+    the game holds its own Load screen open for the front end (the title's
+    Load choice).
+  - `ffxu_saves_test_hook(g, 1)` is for self-checks: from free control in the
+    field it goes back to the title the way a game over does.
 - `ffxu_request_map_jump` returns an error. The pinned host has no map-jump
   request at the main-thread frame boundary. Its script-native transition
   assumes an active event/worker and managed transition state. Exposing it

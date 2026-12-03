@@ -29,6 +29,16 @@ tools/sweep.sh all
 
 The sweep runs once per save, serially in CPU-rendered Xvfb. The local Markdown and JSON reports (`.scratch/sweep/`) distinguish successful captures from exact map/update matches. Mean difference is a diagnostic, not a PASS threshold; compare exact matches first. Missing images and timed-out games are reported, not silently skipped. Use `--timeout SECONDS` to change the per-player deadline.
 
+## Load from a title reached after play
+
+`--selftest-title-reload --devsave=7` (with `--language=en --assume-focus` and a fresh `--data-dir`, as `tools/test-box.sh (not published) run` gives) checks the owner's bug of 2026-12-04: Load refused on a title reached again after play.
+
+1. In the field it makes a Classic save and an Anywhere quick save, and loads each there, so both books also get an autosave. (The game skips the autosave of the first map entry after a visit to the title.)
+2. Four times over it returns to the title the way a game over does (`FfxGame.SavesTestHook(1)`: the title's first visit, the logo, the opening, Start), opens the title's own Load page and loads through FFXU's save screen: Classic slot 1, the Anywhere quick save, the Anywhere autosave, the Classic autosave.
+3. Every load must be accepted and reach the save's map with the right book active. A refusal prints the native reason.
+
+It takes about four minutes; `--selftest-timeout=S` changes its 420 s limit. The native test `headless_real_clock_and_besaid_devsave` covers the same path without a player: three titles, both books, through the title's Load screen and from the idle menu, and it checks that nothing is loadable while the title is on its way in.
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.

@@ -52,8 +52,23 @@ const PACK_SAVE: u32 = 0x008b_3e60;
 const WRITE_CRC: u32 = 0x0064_8f20;
 const CURRENT_MAP: u32 = 0x012f_bc40;
 const PLAYER_POS: u32 = 0x00cc_b9a8;
+/// The title's map (`test20`).
+const TITLE: u32 = 0x17;
+/// `g_TkEventJumpRequest`: a map jump waits for the scene step.
+const JUMP_REQUEST: u32 = 0x0133_084c;
+/// `g_FadeActive`: a bit per running fade.
+const FADE_ACTIVE: u32 = 0x0130_0704;
+/// `g_AtelMsgWindows` (2 banks x 8 windows of 0x2c bytes; `+0x14` the state,
+/// `+0x1d` the mode), the bank in use (`g_AtelMenuExecStatus`) and the text
+/// boxes' table (one record per window: `+2` the cursor, `+4`/`+5` the rows).
+const MSG_WINDOWS: u32 = 0x0132_6d70;
+const MSG_BANK: u32 = 0x0132_6b82;
+const MSG_TABLE: u32 = 0x0186_8a90;
+/// `AtelJumpGameOver`: back to the title, as after a lost battle.
+const JUMP_GAME_OVER: u32 = 0x0086_da10;
 
 static AVAILABILITY: AtomicI32 = AtomicI32::new(0);
+static LOAD_AVAILABILITY: AtomicI32 = AtomicI32::new(0);
 static PACK: Mutex<Pack> = Mutex::new(Pack::Idle);
 
 enum Pack {
@@ -66,12 +81,44 @@ fn call(exec: &mut Exec, target: u32, args: &[u32]) -> Result<u32, String> {
     exec.call_cdecl(target, args).map_err(|e| e.to_string())
 }
 
+/// Whether the title's menu takes input: the game's own state, not what
+/// `g_SaveData` holds (after the opening or a game over the title's previous
+/// map is not the logo's). The title script (`test20`) waits in its choice
+/// (window 2 open as a choice window, its rows laid out and the cursor on
+/// one), no fade runs and no map jump is queued. A title that is still
+/// fading in, or the first visit that goes on to the logo, has no such window.
+fn title_menu_idle(exec: &Exec) -> bool {
+    let mem = exec.mem();
+    if mem.read::<u32>(CURRENT_MAP) != TITLE
+        || mem.read::<u32>(JUMP_REQUEST) != 0
+        || mem.read::<u32>(FADE_ACTIVE) != 0
+    {
+        return false;
+    }
+    let bank = u32::from(mem.read::<u8>(MSG_BANK).cast_signed().clamp(0, 1).cast_unsigned());
+    let window = MSG_WINDOWS + (2 + bank * 8) * 0x2c;
+    if mem.read::<u16>(window + 0x14) == 0 || mem.read::<u8>(window + 0x1d) & 2 == 0 {
+        return false;
+    }
+    let record = mem.read::<u32>(MSG_TABLE + 2 * 4);
+    if record == 0 || !exec.arena().is_mapped(record, 0x19) {
+        return false;
+    }
+    let byte = |offset: u32| mem.read::<u8>(record + offset).cast_signed();
+    byte(5) > byte(4) && byte(2) >= byte(4)
+}
+
+/// 1 free control in the field (save and load), 2 blocked, 3 battle, 4 the
+/// title with its menu idle (load only).
 fn eligibility(exec: &mut Exec) -> Result<i32, String> {
     let mem = exec.mem();
     // No field at the title or before initialization. A movie, game pause,
     // an open menu or a queued field menu also precludes a boundary save.
     let map = mem.read::<u32>(CURRENT_MAP);
-    if map == 0 || map == 0x17 {
+    if map == TITLE {
+        return Ok(if title_menu_idle(exec) { 4 } else { 2 });
+    }
+    if map == 0 {
         return Ok(2);
     }
     if call(exec, BATTLE_STATUS, &[])? != 0 {
@@ -93,8 +140,37 @@ fn eligibility(exec: &mut Exec) -> Result<i32, String> {
     }
 }
 
+/// Whether a save can be loaded now: 1 yes, 2 blocked (an event, a menu, a
+/// movie), 3 battle, 5 a map jump is queued, 6 the title is not ready yet.
+/// Loading is allowed with free control in the field, on the title while its
+/// menu is idle, and while the game holds its own Load screen open for FFXU
+/// (the title's Load choice: the title script waits in it, as it would in
+/// the stock list).
+fn load_eligibility(exec: &mut Exec, field: i32) -> i32 {
+    let mem = exec.mem();
+    if mem.read::<u32>(JUMP_REQUEST) != 0 {
+        return 5;
+    }
+    if screen::current() == screen::LOAD {
+        return 1;
+    }
+    match field {
+        1 | 4 => 1,
+        3 => 3,
+        _ if mem.read::<u32>(CURRENT_MAP) == TITLE => 6,
+        _ => 2,
+    }
+}
+
 pub(crate) fn observe(exec: &mut Exec) {
-    AVAILABILITY.store(eligibility(exec).unwrap_or(0), Ordering::Release);
+    let field = eligibility(exec).unwrap_or(0);
+    AVAILABILITY.store(field, Ordering::Release);
+    let load = if field == 0 {
+        0
+    } else {
+        load_eligibility(exec, field)
+    };
+    LOAD_AVAILABILITY.store(load, Ordering::Release);
 }
 
 fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
@@ -167,6 +243,25 @@ fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     result
 }
 
+/// Self-checks only. Action 1: back to the title the way a game over goes
+/// (`AtelJumpGameOver`), from free control in the field. The result arrives
+/// in `ffxu_request_results`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_saves_test_hook(g: *mut Game, action: i32) -> i32 {
+    unsafe {
+        with_game(g, |g| match action {
+            1 => i32::from(g.enqueue_boundary_job(|exec| {
+                if eligibility(exec)? != 1 {
+                    return Err("the title jump needs free control in the field".into());
+                }
+                call(exec, JUMP_GAME_OVER, &[])?;
+                Ok("save test: jumped to the title as a game over does".into())
+            })),
+            _ => i32::from(g.fail("unknown save test action")),
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_set_owned_save_screen(g: *mut Game, on: i32) -> i32 {
     unsafe {
@@ -200,6 +295,19 @@ pub unsafe extern "C" fn ffxu_save_availability(g: *mut Game) -> i32 {
         with_game(g, |g| {
             if g.running() {
                 AVAILABILITY.load(Ordering::Acquire)
+            } else {
+                0
+            }
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_load_availability(g: *mut Game) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            if g.running() {
+                LOAD_AVAILABILITY.load(Ordering::Acquire)
             } else {
                 0
             }
@@ -361,6 +469,10 @@ mod tests {
             SAVE_EVENT,
             PACK_SAVE,
             WRITE_CRC,
+            JUMP_GAME_OVER,
+            0x006f_0510, // the autosave's writer
+            0x006f_0860, // the save menu's writer
+            0x006f_0330, // SetUpDefaultSaveFolder
         ] {
             assert!(
                 table.get(address).is_some(),

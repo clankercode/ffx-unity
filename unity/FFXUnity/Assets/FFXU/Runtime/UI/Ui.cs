@@ -37,6 +37,18 @@ namespace FFXU.Runtime.UI
         internal string SaveNotice { get; private set; } = "";
         internal int SaveNoticeSeq { get; private set; }
         internal AutosaveKeeper Autosaves => _autosaves;
+        /// <summary>A save, a load or their file work is in progress.</summary>
+        internal bool SaveBusy => _saveController.Busy;
+        internal SaveLibrary SaveLibrary => _saveController.Library;
+
+        /// <summary>Loads a save where the game allows it (the native load checks: free control in the field, or the
+        /// title). The outcome arrives through <see cref="SaveNotice"/>. False while another save or load runs.</summary>
+        internal bool LoadSave(SaveEntry entry)
+        {
+            if (_saveController.Busy) return false;
+            _saveController.Load(entry);
+            return true;
+        }
         internal SaveThumbnail SaveCapture { get; } = new();
         private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
         private string _thumbnailLevel;

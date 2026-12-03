@@ -11,6 +11,10 @@ namespace FFXU.Interop
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_save_availability(IntPtr game);
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_load_availability(IntPtr game);
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_saves_test_hook(IntPtr game, int action);
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_save_book(IntPtr game);
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_request_save_pack(IntPtr game);
@@ -37,7 +41,15 @@ namespace FFXU.Interop
         public bool OwnSaveScreen() => ffxu_set_owned_save_screen(_game, 1) == 1;
         public int SaveScreen => ffxu_save_screen(_game);
         public bool CloseSaveScreen() => ffxu_close_save_screen(_game) == 1;
+        /// <summary>Whether a save can be made here, as of the game's last update: 0 unknown, 1 free control in the
+        /// field, 2 blocked (an event, a menu, a movie), 3 battle, 4 the title with its menu idle.</summary>
         public int SaveAvailability => ffxu_save_availability(_game);
+        /// <summary>Whether a save can be loaded here, as of the game's last update (the check the load itself makes):
+        /// 0 unknown, 1 allowed (free control in the field, or the title's menu or Load page), 2 blocked, 3 battle,
+        /// 5 the map is changing, 6 the title is not ready yet.</summary>
+        public int LoadAvailability => ffxu_load_availability(_game);
+        /// <summary>Self-checks only. Action 1: back to the title as a game over goes, from free control in the field.</summary>
+        public bool SavesTestHook(int action) => ffxu_saves_test_hook(_game, action) == 1;
         public bool AnywhereActive => ffxu_save_book(_game) == 1;
         public bool RequestSavePack() => ffxu_request_save_pack(_game) == 1;
         public bool RequestSaveLoad(byte[] bytes, bool classic) => ffxu_request_load_pack(_game, bytes, (uint)bytes.Length, classic ? 0 : 1) == 1;

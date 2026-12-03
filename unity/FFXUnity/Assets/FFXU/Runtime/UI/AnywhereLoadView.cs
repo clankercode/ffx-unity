@@ -340,6 +340,33 @@ namespace FFXU.Runtime.UI
             _copy.SetEnabled(!_externalBusy && !_busy && !Confirming && _entries.TryGetValue(0, out var first) && first.Id == "0");
         }
 
+        /// <summary>Self-checks: shows a book and highlights one of its saves (a numbered slot by its number, or the
+        /// newest quick save for an empty <paramref name="id"/>). False until that row is listed with its header read.</summary>
+        internal bool SelectForTest(bool classic, bool stock, string id)
+        {
+            if (!_active || _externalBusy || _busy || Confirming || _library == null) return false;
+            if (_book != classic) { SwitchBook(classic); return false; }
+            if (_list.itemsSource == null) return false;
+            int index;
+            if (!stock)
+            {
+                index = id.Length == 0 ? (_quick.Count > 0 ? 0 : -1) : _quick.FindIndex(entry => entry.Id == id);
+                if (index >= 0 && _saving) ++index;
+            }
+            else
+            {
+                if (!int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int slot)) return false;
+                index = _slots.IndexOf(slot);
+                if (index < 0) return false;
+                if (!_entries.ContainsKey(index)) { FetchPage(index / PageSize); return false; }
+                index += Prefix;
+            }
+            if (index < 0) return false;
+            _list.selectedIndex = index;
+            _list.ScrollToItem(index);
+            return Entry(index) != null;
+        }
+
         internal (int Pages, int Headers, int Rows, int Pictures) PagingCounts()
         {
             int rows = 0, pictures = 0;

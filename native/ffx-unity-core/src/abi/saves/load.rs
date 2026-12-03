@@ -9,9 +9,8 @@ use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
-use super::{CURRENT_MAP, SIZE, call, eligibility};
+use super::{JUMP_REQUEST, SIZE, TITLE, call, eligibility, load_eligibility};
 
-const TITLE: u32 = 0x17;
 const OPENING: u32 = 0x15c;
 const INIT_SCENE: u32 = 0x0088_e070;
 const DEFAULT_FOLDER: u32 = 0x006f_0330;
@@ -19,8 +18,6 @@ const FOLDER: u32 = 0x00ce_6ee0;
 const FOLDER_SET: u32 = 0x00ce_72e0;
 const MANAGER: u32 = 0x00ce_81f4;
 const CHECK_CRC: u32 = 0x0064_7d70;
-const JUMP_REQUEST: u32 = 0x0133_084c;
-const SAVE_DATA: u32 = 0x0112_ca90;
 const CONTEXT: u32 = 0x0132_6b28;
 const CTRL_WORKS: u32 = 0x0132_5ba0;
 const ANYWHERE_FOLDER: &str = "C:\\FFXDocuments\\";
@@ -152,11 +149,16 @@ pub(super) fn load(
     elsewhere: bool,
     directory: PathBuf,
 ) -> Result<String, String> {
-    let mem = exec.mem();
-    let map = mem.read::<u32>(CURRENT_MAP);
-    let settled_title = map == TITLE && mem.read::<u16>(SAVE_DATA + 2) == OPENING as u16;
-    if mem.read::<u32>(JUMP_REQUEST) != 0 || (!settled_title && eligibility(exec)? != 1) {
-        return Err("Load requires the title screen or free control in the field.".into());
+    // The game's own state, never what `g_SaveData` holds: a title reached
+    // again after play keeps that game's maps there (the owner's "Load
+    // requires the title screen", shown on the title, 2026-12-04).
+    let field = eligibility(exec)?;
+    match load_eligibility(exec, field) {
+        1 => (),
+        3 => return Err("Not in battle.".into()),
+        5 => return Err("Not while the map is changing.".into()),
+        6 => return Err("The title screen is not ready yet.".into()),
+        _ => return Err("Load requires the title screen or free control in the field.".into()),
     }
     if [0, TITLE as u16, OPENING as u16].contains(&u16::from_le_bytes([bytes[0xfa], bytes[0xfb]])) {
         return Err("This save does not return to a playable map.".into());
