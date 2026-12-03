@@ -296,17 +296,24 @@ namespace FFXU.Runtime.UI.Battle
         public static uint ApLeft(BattleEnd e, int character) =>
             character >= 0 && 4 * character + 4 <= e.Ap.Length ? BitConverter.ToUInt32(e.Ap, 4 * character) : 0;
 
-        /// <summary>Overkills are counted while the battle runs: its end clears the battle's own state.</summary>
+        /// <summary>
+        /// Overkills are counted while the battle runs: its end clears the battle's own state, and the results
+        /// open only after it. They are forgotten when the results close.
+        /// </summary>
         public void Battle(BattleView v)
         {
             if (v.InBattle) { _overkills = v.Overkills; _overkillAp = v.OverkillAp; }
-            else if (!_was) _overkills = 0;
         }
 
         public void Update(BattleEnd e, BattleView v)
         {
             Open = e.Open;
-            if (!Open) { _was = false; Count = 0; return; }
+            if (!Open)
+            {
+                if (_was) { _overkills = 0; _overkillAp = 0; }
+                _was = false; Count = 0;
+                return;
+            }
             if (!_was)
             {
                 _was = true;
