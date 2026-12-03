@@ -1,23 +1,169 @@
 // Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/UserSettings.cs.
 // Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
-// (see THIRD-PARTY-NOTICES.md). Changes for Unity: boot-time command-line subset; persistence belongs to the launcher.
+// (see THIRD-PARTY-NOTICES.md). Unity keeps its own persisted settings and run overrides.
+using System;
 using System.Globalization;
+using System.IO;
+using UnityEngine;
 
 namespace FFXU.Runtime
 {
+    [Serializable]
     public sealed class UserSettings
     {
-        public static UserSettings Current { get; } = new();
-        public double Speed { get; } = double.TryParse(GameSettings.Arg("speed"), NumberStyles.Float,
-            CultureInfo.InvariantCulture, out var speed) && !double.IsNaN(speed) && !double.IsInfinity(speed) ? speed : 1;
+        private static UserSettings _current;
+        public static UserSettings Current => _current ??= Load(Paths.Data);
+        internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag, Automated);
+
+        /// <summary>
+        /// A run that ends itself (self-test, bench, shot: <see cref="Boot.IsSelfEnding"/>) or loads a developer save.
+        /// Such runs skip the opening unless --skip-intro=off; it is a run override, never saved.
+        /// </summary>
+        internal static bool Automated => _automated ??= IsAutomated(Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0));
+        private static bool? _automated;
+        internal static bool IsAutomated(string[] args, int devsave) => Boot.IsSelfEnding(args) || devsave > 0;
+        internal static readonly int[] FrameLimits = { 30, 60, 120, 144, 160, 240, -1 };
+        internal static readonly string[] VoiceLanguages = { "", "en", "jp" };
+        private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
+        private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
+
+        /// <summary>The game speeds the Game page and the speed hotkeys step through (the owner added ×1.5, 2026-12-04).</summary>
+        internal static readonly double[] Speeds = { 0.25, 0.5, 1, 1.5, 2, 4, 8 };
+        /// <summary>The hotkeys' notice for each speed, made once (no formatting on a key press).</summary>
+        internal static readonly string[] SpeedNotices = { "Game speed ×0.25", "Game speed ×0.5", "Game speed ×1", "Game speed ×1.5", "Game speed ×2", "Game speed ×4", "Game speed ×8" };
+        /// <summary>The index of the speed nearest <paramref name="speed"/> (a stored 3 snaps to ×2 or ×4, never -1).</summary>
+        internal static int SpeedIndex(double speed)
+        {
+            int best = 0;
+            for (int i = 1; i < Speeds.Length; i++)
+                if (Math.Abs(Speeds[i] - speed) < Math.Abs(Speeds[best] - speed)) best = i;
+            return best;
+        }
+        /// <summary>One step slower (-1) or faster (+1) from the nearest listed speed; stays at either end.</summary>
+        internal static int StepSpeed(double speed, int direction) =>
+            Math.Max(0, Math.Min(Speeds.Length - 1, SpeedIndex(speed) + Math.Sign(direction)));
+
+        // Render scale 1, no upscaler and no AA by default: the classic picture as the reference sweep draws it.
+        public int FrameLimit = 160, Width, Height, WindowMode = -1, Monitor = -1, Upscaler = 2, AntiAliasing;
+        public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
+        public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
+        // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
+        // kept while the window is not focused. Each channel's mute keeps its level for unmuting.
+        public float Movies = 1f, Background = 1f;
+        public bool MuteMaster, MuteMusic, MuteEffects, MuteVoice, MuteMovies, MuteBackground;
+        public double Speed = 1;
+        public string TextLanguage = "", VoiceLanguage = "";
+        public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
 
         // Lane R1 (fx-remaster): recreated effects. "Effects: Classic / Remastered" (false: every effect the classic
         // way), then one switch per recreated effect. Read every frame, so a menu can flip them while playing.
-        // Command line: --fx-remaster=false, --fx-pyreflies=false, --fx-footsteps=false.
-        public bool RemasteredEffects = FxSwitch("fx-remaster"), RemasteredPyreflies = FxSwitch("fx-pyreflies"), RemasteredFootsteps = FxSwitch("fx-footsteps");
+        // Command line: --fx-remaster=false, --fx-pyreflies=false, --fx-footsteps=false. Not saved (as on ffxu-dev):
+        // the command line sets them for the run.
+        [NonSerialized] public bool RemasteredEffects = FxSwitch("fx-remaster"), RemasteredPyreflies = FxSwitch("fx-pyreflies"), RemasteredFootsteps = FxSwitch("fx-footsteps");
         private static bool FxSwitch(string name) => !bool.TryParse(GameSettings.Arg(name), out bool on) || on;
 
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
+
+        /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
+        public static UserSettings Load(string directory)
+        {
+            var settings = new UserSettings();
+            string path = Path.Combine(directory, "settings.json");
+            string legacyPath = Path.Combine(directory, "ui-settings.json");
+            try
+            {
+                if (File.Exists(path)) JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
+                else if (File.Exists(legacyPath))
+                {
+                    var legacy = new Legacy();
+                    JsonUtility.FromJsonOverwrite(File.ReadAllText(legacyPath), legacy);
+                    settings.FrameLimit = LegacyCaps[Mathf.Clamp(legacy.Cap, 0, LegacyCaps.Length - 1)];
+                    settings.Speed = LegacySpeeds[Mathf.Clamp(legacy.Speed, 0, LegacySpeeds.Length - 1)];
+                    settings.Glow = legacy.Glow;
+                    settings.SkipIntro = legacy.SkipIntro;
+                    settings.Save(directory);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            { Debug.LogWarning($"ffx: could not read settings ({e.GetType().Name})"); }
+            settings.Clamp();
+            return settings;
+        }
+
+        public void Save(string directory)
+        {
+            Clamp();
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "settings.json");
+            string temporary = path + ".tmp";
+            File.WriteAllText(temporary, JsonUtility.ToJson(this, true));
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
+        }
+
+        public UserSettings WithOverrides(Func<string, string> arg, Func<string, bool> flag, bool automated = false)
+        {
+            var run = (UserSettings)MemberwiseClone();
+            run.Keys = (int[])Keys.Clone();
+            run.PadButtons = (int[])PadButtons.Clone();
+            run.Speed = Number(arg("speed"), Speed);
+            run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
+            run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);
+            run.FrameLimit = Integer(arg("frame-limit"), FrameLimit);
+            run.RenderScale = (float)Number(arg("render-scale"), RenderScale);
+            run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
+            run.VSync = Switch(arg("vsync"), VSync);
+            run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
+            run.Clamp();
+            return run;
+        }
+
+        private static double Number(string value, double fallback) => double.TryParse(value, NumberStyles.Float,
+            CultureInfo.InvariantCulture, out double parsed) && !double.IsNaN(parsed) && !double.IsInfinity(parsed) ? parsed : fallback;
+        private static int Integer(string value, int fallback) => int.TryParse(value, NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out int parsed) ? parsed : fallback;
+        private static bool Switch(string value, bool fallback) =>
+            value is "on" or "On" or "ON" ? true : value is "off" or "Off" or "OFF" ? false : bool.TryParse(value, out bool parsed) ? parsed : fallback;
+        private static string LanguageOverride(string value, string fallback, string[] allowed)
+        {
+            string code = value?.ToLowerInvariant();
+            return code != null && Array.IndexOf(allowed, code) >= 0 ? code : fallback;
+        }
+        private static float Bounded(float value, float min, float max, float fallback = 1) =>
+            float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Clamp(value, min, max);
+
+        private void Clamp()
+        {
+            if (Array.IndexOf(FrameLimits, FrameLimit) < 0 && FrameLimit != 90) FrameLimit = 160;
+            if (Width < 320 || Height < 240 || Width > 16384 || Height > 16384) Width = Height = 0;
+            WindowMode = Mathf.Clamp(WindowMode, -1, 2);
+            Monitor = Mathf.Clamp(Monitor, -1, 63);
+            Upscaler = Mathf.Clamp(Upscaler, 0, 2);
+            AntiAliasing = Mathf.Clamp(AntiAliasing, 0, 3);
+            Speed = double.IsNaN(Speed) || double.IsInfinity(Speed) ? 1 : Math.Max(0.25, Math.Min(8, Speed));
+            RenderScale = Bounded(RenderScale, 0.5f, 1);
+            Brightness = Bounded(Brightness, 0.5f, 1.5f);
+            Master = Bounded(Master, 0, 1);
+            Music = Bounded(Music, 0, 1);
+            Effects = Bounded(Effects, 0, 1);
+            Voice = Bounded(Voice, 0, 1);
+            Movies = Bounded(Movies, 0, 1);
+            Background = Bounded(Background, 0, 1);
+            UiScale = Bounded(UiScale, 0.8f, 1.3f);
+            TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
+            VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
+            Keys ??= Array.Empty<int>();
+            PadButtons ??= Array.Empty<int>();
+            Minimap ??= new RoomMap.MapSettings();
+            Minimap.Clamp();
+        }
+
+        [Serializable]
+        private sealed class Legacy
+        {
+            public int Cap = 1, Speed = 1;
+            public bool Glow = true, SkipIntro;
+        }
     }
 }
