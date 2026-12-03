@@ -19,9 +19,14 @@ namespace FFXU.Runtime
         private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
         private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
 
-        public int FrameLimit = 160, Width, Height, WindowMode = -1, Monitor = -1, Upscaler, AntiAliasing;
-        public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true;
-        public float RenderScale = 0.8f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
+        // Render scale 1, no upscaler and no AA by default: the classic picture as the reference sweep draws it.
+        public int FrameLimit = 160, Width, Height, WindowMode = -1, Monitor = -1, Upscaler = 2, AntiAliasing;
+        public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
+        public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
+        // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
+        // kept while the window is not focused. Each channel's mute keeps its level for unmuting.
+        public float Movies = 1f, Background = 1f;
+        public bool MuteMaster, MuteMusic, MuteEffects, MuteVoice, MuteMovies, MuteBackground;
         public double Speed = 1;
         public string TextLanguage = "", VoiceLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
@@ -101,12 +106,14 @@ namespace FFXU.Runtime
             Upscaler = Mathf.Clamp(Upscaler, 0, 2);
             AntiAliasing = Mathf.Clamp(AntiAliasing, 0, 3);
             Speed = double.IsNaN(Speed) || double.IsInfinity(Speed) ? 1 : Math.Max(0.25, Math.Min(8, Speed));
-            RenderScale = Bounded(RenderScale, 0.5f, 1, 0.8f);
+            RenderScale = Bounded(RenderScale, 0.5f, 1);
             Brightness = Bounded(Brightness, 0.5f, 1.5f);
             Master = Bounded(Master, 0, 1);
             Music = Bounded(Music, 0, 1);
             Effects = Bounded(Effects, 0, 1);
             Voice = Bounded(Voice, 0, 1);
+            Movies = Bounded(Movies, 0, 1);
+            Background = Bounded(Background, 0, 1);
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
