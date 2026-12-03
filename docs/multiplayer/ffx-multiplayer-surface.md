@@ -242,3 +242,7 @@ What a client needs:
 A client that never sets the capability bit never gets takeover battles; nothing changes for it. FFXU, a desktop
 client, can leave the bit clear until a multiplayer lane exists. A later FFXU client that pauses on focus loss would
 send the marker.
+- **Marker-off against a host fallback Cmd** (confirmed by ffx-multiplayer): relay order alone decides. If the
+  holder's marker-off is ordered before the host's fallback Cmd, that Cmd is invalid at its position and the
+  holder's next valid Cmd wins. If it's ordered after, the host Cmd wins and the holder applies it from the echo.
+  Both orderings become named cases in the shared test vectors, next to the 24-order matrix.
