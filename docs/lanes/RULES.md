@@ -58,22 +58,35 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 ## Working conventions
 
 - **English everywhere**: code, comments, identifiers, commit messages, docs, reports.
-- **Git.** All lanes share one working tree on the integration branch **`ffxu-dev`**; the lead
-  merges it into `main` at milestones. Never switch, create or rename branches, never rebase,
-  reset or stash in the shared tree (other lanes' uncommitted work is in it). Commit your own
-  paths only (`git commit -- <paths>` after `git add <paths>`, never `git add -A`), with the
-  subject `lane(<name>): <what changed>` (at most 72 characters) and a body that says why. Commit
-  messages carry no attribution or co-author lines. If `git` fails on `index.lock`, wait a few
-  seconds and retry (other lanes commit too). Never stage `Library/`, `Temp/`, `Logs/`,
-  `.scratch/`, `*.csproj`, `*.sln`, or anything under `upstream/`.
+- **Git: each lane in its own worktree** (from 2026-12-03 on). The lead creates it with
+  `tools/wt.sh new <lane>`: a checkout at `../ffx-unity-wt/<lane>` on branch `lane/<lane>`, made
+  from the integration branch **`ffxu-dev`**. Work, build and commit only there; nobody else
+  edits your files, and your half-done files break nobody's build. `upstream/` in a worktree is a
+  link to the main tree's pinned checkouts (still read-only), and the native plug-ins are copied
+  in at creation (rebuild them with `tools/native.sh` when you change `native/`). The tools share
+  what must be machine-wide through the main tree (`tools/shared.sh`): the Unity lock (one heavy
+  Unity job on the machine at a time), the reference pictures (`.scratch/refs`) and the Cargo
+  target. Your `.scratch/` (logs, your Unity mirror, whose first build takes several minutes)
+  and `.build/player` are your worktree's own. To take others' landed work, run
+  `git merge ffxu-dev` in your worktree (never rebase a branch others may have merged). When a
+  slice is done and green, tell the lead: the lead lands it into `ffxu-dev` (`tools/wt.sh land`)
+  and merges `ffxu-dev` into `main` at milestones. Commit messages: subject
+  `lane(<name>): <what changed>` (at most 72 characters) and a body that says why, with no
+  attribution or co-author lines. Never stage `Library/`, `Temp/`, `Logs/`, `.scratch/`,
+  `.build/`, Unity's generated `*.csproj`/`*.sln`, or anything under `upstream/`.
+- **Lanes started before worktrees** still work in the main tree on `ffxu-dev`: never switch,
+  create or rename branches, rebase, reset or stash there (others' uncommitted work is in it);
+  commit your own paths only (`git add <paths>` then `git commit -- <paths>`, never `git add -A`);
+  if `git` fails on `index.lock`, wait a few seconds and retry.
 - **The game folder.** `export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"` (it reads
   Steam's library list; never write the path into a tracked file, a log you commit, or a
   message).
 - **C# for Unity is C# 9** (Unity 6.3's compiler): no collection expressions (`= []`), no
   primary constructors, no `required`, no raw string literals, no file-scoped namespaces.
 - **Commands that take longer than 20 seconds** run in the background; keep working meanwhile.
-- **Build paths.** Native builds use `FFX_RUST_DIR=$REPO/upstream/ffx-rust` and
-  `CARGO_TARGET_DIR=$REPO/.build/cargo-target` (shared: cargo serialises with its own lock).
+- **Build paths.** Native builds use `FFX_RUST_DIR=$REPO/upstream/ffx-rust` and the main tree's
+  `.build/cargo-target` (`tools/native.sh` sets both, from any worktree; cargo serialises with its
+  own lock).
   The game folder is `FFX_GAME_DIR` (see "The game folder" above; never hard-code it).
 - **Players always run under `timeout`** (`timeout 300 tools/capped.sh nice -n 10 .build/player/...`).
   `-quit` is an editor flag: a player ignores it and runs until killed. Check afterwards that no

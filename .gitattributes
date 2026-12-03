@@ -1,0 +1,44 @@
+# Text files keep LF in git (Unity, C#, Rust, scripts and docs are edited on Linux and Windows).
+* text=auto eol=lf
+
+# Unity's YAML assets (Force Text serialisation): merge as text, keep LF. For a conflicting
+# scene or prefab, Unity's UnityYAMLMerge can be set up locally as a merge tool
+# (docs: "Smart Merge"); a lane should avoid two lanes editing one scene at all.
+*.unity     text eol=lf linguist-generated
+*.prefab    text eol=lf linguist-generated
+*.asset     text eol=lf linguist-generated
+*.mat       text eol=lf linguist-generated
+*.meta      text eol=lf linguist-generated
+*.controller text eol=lf linguist-generated
+*.anim      text eol=lf linguist-generated
+*.uss       text eol=lf
+*.uxml      text eol=lf
+
+# Windows scripts keep CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary: never diff or normalise. (No game content is ever committed: only original art,
+# fonts with their licences and the built native plug-ins' metadata.)
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.tga   binary
+*.psd   binary
+*.exr   binary
+*.hdr   binary
+*.ttf   binary
+*.otf   binary
+*.wav   binary
+*.ogg   binary
+*.mp4   binary
+*.webm  binary
+*.glb   binary
+*.fbx   binary
+*.blend binary
+*.so    binary
+*.dll   binary
+*.dylib binary
+*.bundle binary
+*.zip   binary
