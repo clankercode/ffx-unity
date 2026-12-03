@@ -95,14 +95,14 @@ namespace FFXU.Runtime.RoomMap
         private readonly Dictionary<int, string> _placeNames = new();
 
         // the UI
-        private VisualElement? _root, _dim, _corner, _chrome, _head, _pins, _caption, _pill;
+        private VisualElement? _root, _dim, _corner, _chrome, _head, _compass, _pins, _caption, _pill;
         private Picture? _picture;
         private Label? _captionText, _title, _you;
         private readonly Label[] _labels = new Label[MaxLabels];
         private int _labelCount;
         private RenderTexture? _icons;
         private Rect _pictureRect, _chromeRect, _captionRect;
-        private float _dimShown = -1, _chromeShown = -1, _pinsShown = -1, _captionShown = -1, _pictureShown = -1, _cornerSize = -1;
+        private float _compassShown = -1, _dimShown = -1, _chromeShown = -1, _pinsShown = -1, _captionShown = -1, _pictureShown = -1, _cornerSize = -1;
         private readonly int[] _counts = new int[8];
 
         internal MapOpenState State => _state;
@@ -744,7 +744,7 @@ namespace FFXU.Runtime.RoomMap
             Text(_head, "map-kicker", "ROOM MAP");
             _title = Text(_head, "map-title", "");
             Text(_chrome, "map-badge", "GAME HELD");
-            var compass = Element(_chrome, "map-compass");
+            var compass = _compass = Element(_chrome, "map-compass");
             _needle = new Needle();
             _needle.AddToClassList("map-needle");
             compass.Add(_needle);
@@ -843,6 +843,8 @@ namespace FFXU.Runtime.RoomMap
                 tag = side != 0 ? TagBox(me, side) : arrow;
                 group = MapLabels.Union(arrow, tag);
             }
+            // the compass steps back while the player's arrow is under it (the room slid there): the arrow is the one thing always shown
+            Fade(_compass!, ref _compassShown, player && arrow.Overlaps(CompassBox(room.size)) ? .22f : 1);
             _taken[0] = arrow; _taken[1] = tag;
             // nothing moved since the labels were placed (the room map at rest): they, their lines and the tag stay
             int key = taken * 397 ^ room.GetHashCode() ^ side * 7919;
@@ -910,14 +912,14 @@ namespace FFXU.Runtime.RoomMap
 
         // The room map's fixed parts, in UI units from the panel's centre, y down (they follow ffxu-map.uss).
 
-        /// <summary>The compass and its caption, under the badge in the top right corner.</summary>
-        public static Rect CompassBox(Vector2 panel) => new Rect(panel.x * .5f - 28 - 84, -panel.y * .5f + 56, 84, 62);
+        /// <summary>The compass and its caption on their backing, under the badge in the top right corner.</summary>
+        public static Rect CompassBox(Vector2 panel) => new Rect(panel.x * .5f - 22 - 96, -panel.y * .5f + 52, 96, 70);
 
         /// <summary>The badge and the compass together.</summary>
-        public static Rect CornerBox(Vector2 panel) => Rect.MinMaxRect(panel.x * .5f - 28 - 110, -panel.y * .5f + 22, panel.x * .5f - 26, -panel.y * .5f + 120);
+        public static Rect CornerBox(Vector2 panel) => Rect.MinMaxRect(panel.x * .5f - 28 - 110, -panel.y * .5f + 22, panel.x * .5f - 20, -panel.y * .5f + 124);
 
         /// <summary>The kicker and the title, as large as they were laid out (<paramref name="head"/>).</summary>
-        public static Rect HeadBox(Vector2 panel, Vector2 head) => new Rect(-panel.x * .5f + 24, -panel.y * .5f + 16, head.x + 8, head.y + 8);
+        public static Rect HeadBox(Vector2 panel, Vector2 head) => new Rect(-panel.x * .5f + 16, -panel.y * .5f + 12, head.x + 4, head.y + 4);
 
         /// <summary>Whether a marker's square lies under the legend bar, the title, the badge or the compass.</summary>
         public static bool UnderChrome(Rect spot, Vector2 panel, Vector2 head) =>
