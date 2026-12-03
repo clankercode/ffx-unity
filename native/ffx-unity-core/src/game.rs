@@ -311,6 +311,16 @@ impl Game {
         }
     }
 
+    pub(crate) fn set_fast(&mut self, enabled: bool) -> bool {
+        let Some(shared) = self.shared().filter(|_| self.running()) else {
+            return self.fail("game is not running or has not booted");
+        };
+        self.bridge.audio.set_muted(enabled);
+        shared.clock.set_frame_interval(enabled.then_some(0.0));
+        shared.clock.set_vsync(enabled.then_some(false));
+        true
+    }
+
     fn enqueue(&mut self, job: Job) -> bool {
         if self.shared().is_none() || !self.running() {
             return self.fail("game is not running or has not booted");

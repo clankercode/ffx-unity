@@ -11,6 +11,9 @@ audio but retains the native game. The next Play resumes the live game and
 keeps its original game and documents directories; restart the editor for a
 fresh boot or to change directories. Editor shutdown stops the game.
 
+`SetFast` uncaps native updates and mutes audio without stopping snapshot publication.
+Use it behind a skipping screen: Unity decides whether to present the snapshots.
+
 `PadState` must advance its packet number whenever an input changes.
 `GetPadVibration` reads the low- and high-frequency XInput motor speeds as
 unsigned 16-bit values (zero for a disconnected slot).

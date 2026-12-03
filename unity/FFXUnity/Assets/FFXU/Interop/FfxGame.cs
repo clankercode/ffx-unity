@@ -134,6 +134,7 @@ namespace FFXU.Interop
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
         public double Speed => ffxu_speed(_game);
+        public bool SetFast(bool on) => ffxu_set_fast(_game, Bit(on)) != 0;
         public void ScanInput(int scan, bool down) => ffxu_scan_input(_game, scan, Bit(down));
         public bool KeyInput(int scan, bool down)
         {
