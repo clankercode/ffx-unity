@@ -129,10 +129,36 @@ namespace FFXU.Runtime
             }
             return m;
         }
+        /// <summary>The effect variant switches the 2D layers' look depends on.</summary>
+        private static readonly string[] LayerSwitches = { "MASK_DEPTH", "ADDITIVE_BLENDING" };
+        private static readonly System.Collections.Generic.Dictionary<string, string[]> KnownSwitches = new();
+
+        /// <summary>
+        /// A 2D layer's blend and depth write from its effect variant (gd-ffx's <c>LayerShader</c>):
+        /// added (SRC_ALPHA, ONE) with <c>ADDITIVE_BLENDING</c>, else source alpha over the picture;
+        /// depth written unless <c>MASK_DEPTH</c>. Main thread (the library answers there).
+        /// </summary>
+        public static void LayerVariant(Material m, string? effect, FFXU.Interop.FfxGame? game)
+        {
+            string[]? on = null;
+            if (effect != null && effect.IndexOf(".fx#", StringComparison.OrdinalIgnoreCase) >= 0
+                && !KnownSwitches.TryGetValue(effect, out on) && game != null)
+                KnownSwitches[effect] = on = game.ClassicEffectSwitches(effect, LayerSwitches) ?? Array.Empty<string>();
+            bool add = on != null && Array.IndexOf(on, "ADDITIVE_BLENDING") >= 0;
+            bool writes = on == null || Array.IndexOf(on, "MASK_DEPTH") < 0;
+            m.SetFloat("_SrcBlend", (int)BlendMode.SrcAlpha);
+            m.SetFloat("_DstBlend", (int)(add ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
+            m.SetFloat("_ZWrite", writes ? 1 : 0);
+        }
+
+        /// <summary>
+        /// A 2D layer's material for the map's pass (gd-ffx's <c>LayerPass</c>): in
+        /// <c>preTransparentATC</c> (<paramref name="atc"/>) the layers that write depth cut at alpha
+        /// 0.5; in <c>preTransparent</c> nothing is cut. The depth write stays the variant's.
+        /// </summary>
         public static void LayerPass(Material m, bool atc, int queue)
         {
-            m.SetFloat("_ZWrite", atc ? 1 : 0);
-            m.SetFloat("_AlphaThreshold", atc ? .5f : 0);
+            m.SetFloat("_AlphaThreshold", atc && m.GetFloat("_ZWrite") > .5f ? .5f : 0);
             m.renderQueue = queue;
         }
         public static float SetTime(Snapshot? previous, Snapshot? current, float alpha)
@@ -144,6 +170,31 @@ namespace FFXU.Runtime
             Shader.SetGlobalFloat("_ffx_time", t);
             return t;
         }
+
+        /// <summary>
+        /// The globals' defaults (gd-ffx's <c>Register</c>), before the first look: an unset global
+        /// reads 0 in Unity, so the colour scale would black out the picture and the far fog
+        /// (65536, 65537) would fog everything until the game's look arrives.
+        /// </summary>
+        public static void EnsureGlobals()
+        {
+            if (_globals) return;
+            _globals = true;
+            Shader.SetGlobalVector("_ffx_colour_scale", Vector4.one);
+            Shader.SetGlobalVector("_ffx_fog_colour", Vector4.zero);
+            Shader.SetGlobalVector("_ffx_fog", new Vector4(65536, 65537, 1, 0));
+            Shader.SetGlobalVector("_ffx_ambient", new Vector4(.42f, .42f, .42f, 0));
+            Directions[0] = -Gd.Space.Direction(new Vector3(-.4f, .8f, .45f).normalized);
+            Colours[0] = new Vector4(.75f, .75f, .75f, 0);
+            Directions[1] = Directions[2] = Colours[1] = Colours[2] = Vector4.zero;
+            Shader.SetGlobalVectorArray("_ffx_light_dirs", Directions);
+            Shader.SetGlobalVectorArray("_ffx_light_colours", Colours);
+            Shader.SetGlobalVector("_ffx_layer_window", new Vector4(1f / 3f - 2f * .035f, 4f / 3f, 0, 0));
+            Shader.SetGlobalFloat("_ffx_layer_far", 19000);
+            Shader.SetGlobalFloat("_ffx_time", 0);
+            Shader.SetGlobalFloat("_ffx_linear_out", 0);
+        }
+        private static bool _globals;
         public static void SetLook(Look? look)
         {
             if (look is not { Valid: true } l) return;

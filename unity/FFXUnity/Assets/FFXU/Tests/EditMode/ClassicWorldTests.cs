@@ -54,6 +54,32 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void LayerVariantSwitchesSetBlendAndTheCutFollowsDepthWrite()
+        {
+            var extras = GltfExtras.Parse("{\"materials\":[{\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyrePrerenderedShader.fx#00\"}}]}");
+            var material = ClassicMaterials.Apply(extras.Materials[0], null, 0, false, true);
+            try
+            {
+                // no switches known (no game): source alpha over the picture, depth written
+                ClassicMaterials.LayerVariant(material, material.name, null);
+                Assert.That(material.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha));
+                Assert.That(material.GetFloat("_ZWrite"), Is.EqualTo(1));
+                ClassicMaterials.LayerPass(material, true, 2501);
+                Assert.That(material.GetFloat("_AlphaThreshold"), Is.EqualTo(.5f));
+                // a blended map's pass cuts nothing and keeps the variant's depth write
+                ClassicMaterials.LayerPass(material, false, 2501);
+                Assert.That(material.GetFloat("_AlphaThreshold"), Is.EqualTo(0));
+                Assert.That(material.GetFloat("_ZWrite"), Is.EqualTo(1));
+                // MASK_DEPTH layers never cut
+                material.SetFloat("_ZWrite", 0);
+                ClassicMaterials.LayerPass(material, true, 2502);
+                Assert.That(material.GetFloat("_AlphaThreshold"), Is.EqualTo(0));
+                Assert.That(material.renderQueue, Is.EqualTo(2502));
+            }
+            finally { Object.DestroyImmediate(material); }
+        }
+
+        [Test]
         public void SplittingBonePoseRemovesParentRotationAndTranslation()
         {
             var parent = Matrix4x4.TRS(new Vector3(8, 1, 0), Quaternion.Euler(0, 0, 90), Vector3.one);

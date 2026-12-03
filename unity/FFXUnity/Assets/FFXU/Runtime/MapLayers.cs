@@ -58,6 +58,9 @@ namespace FFXU.Runtime
                 var match = LayerName.Match(part.Renderer.name);
                 if (!match.Success) continue;
                 part.Renderer.bounds = new Bounds(Vector3.zero, Vector3.one * 2e6f);
+                // each layer's blend and depth write by its effect variant (gd-ffx's FixLayers)
+                foreach (var mat in part.Renderer.sharedMaterials)
+                    if (mat != null) ClassicMaterials.LayerVariant(mat, mat.name, GameHost.Instance?.Game);
                 _layers.Add((part.Renderer, int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), part.Mesh.bounds.center.z));
             }
             _layers.Sort((a,b) => b.Depth.CompareTo(a.Depth));

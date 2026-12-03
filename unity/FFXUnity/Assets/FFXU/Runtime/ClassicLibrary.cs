@@ -70,6 +70,19 @@ namespace FFXU.Runtime
             return _assets[key] = LoadFile(path, kind, name, _cancel.Token);
         }
 
+        /// <summary>
+        /// Drops a loaded map's import (its meshes, textures and materials) once no instance of it
+        /// is shown or kept (gd-ffx frees a map's scene with its resources when it is dropped). The
+        /// characters' imports stay: their models are pooled across maps.
+        /// </summary>
+        internal void Unload(string kind, string name)
+        {
+            var key = (kind, name);
+            if (!_assets.TryGetValue(key, out var task) || !task.IsCompleted) return;
+            _assets.Remove(key);
+            if (task.IsCompletedSuccessfully) task.Result?.Dispose();
+        }
+
         private async Task<Asset?> LoadFile(string path, string kind, string name, CancellationToken cancel)
         {
             GltfImport? import = null;
