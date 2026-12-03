@@ -129,8 +129,10 @@ namespace FFXU.Runtime
                 SendWindow(game);
                 if (!GameSettings.Flag("mute"))
                 {
-                    _audio = GetComponent<GameAudio>() ?? gameObject.AddComponent<GameAudio>();
-                    _audio.Attach(game);
+                    // Not `??`: in the editor a missing component is a fake-null Unity object that `??` keeps.
+                    if (!TryGetComponent<GameAudio>(out var audio)) audio = gameObject.AddComponent<GameAudio>();
+                    _audio = audio;
+                    audio.Attach(game);
                 }
                 if (GetComponent<StateOverlay>() == null) gameObject.AddComponent<StateOverlay>();
                 Debug.Log($"ffx: {(reattached ? "reattached to" : "booting")} the game (native {game.Version.library_version})");
@@ -170,11 +172,13 @@ namespace FFXU.Runtime
         private void SendWindow(FfxGame game)
         {
             var size = new Vector2Int(Screen.width, Screen.height);
+            var origin = Screen.mainWindowPosition;
+            // Screen.mainWindowDisplayInfo carries the display's name (a string): read it only when the window
+            // moved or resized, not every frame.
+            if (size == _sizeSent && origin == _originSent && _screenSent != default) return;
             var display = Screen.mainWindowDisplayInfo;
             var screen = new Vector2Int(display.width, display.height);
             if (screen.x <= 0 || screen.y <= 0) screen = size;
-            var origin = Screen.mainWindowPosition;
-            if (size == _sizeSent && screen == _screenSent && origin == _originSent) return;
             game.SetWindow(size, screen, origin);
             _sizeSent = size; _screenSent = screen; _originSent = origin;
         }
@@ -190,12 +194,16 @@ namespace FFXU.Runtime
             Game.SetFocus(focused);
         }
 
-        /// <summary>While any view captures input, the native game's input is released.</summary>
+        /// <summary>
+        /// While any view captures input, the player's keys, mouse and pads do not reach the game (those held are
+        /// let go); the views' own <see cref="Tap"/>s and <see cref="TapUpdates"/> still do, as gd-ffx's.
+        /// </summary>
         public void Capture(object who, bool on)
         {
             if (on)
             {
-                if (_captors.Add(who) && _captors.Count == 1 && Started && Game != null) _input.ReleaseHeld(Game);
+                if (_captors.Add(who) && _captors.Count == 1 && Started && Game != null)
+                    _input.ReleaseForCapture(Game, _focused, View.Current?.Update ?? -1L);
             }
             else _captors.Remove(who);
         }
@@ -203,7 +211,7 @@ namespace FFXU.Runtime
         /// <summary>
         /// One press of a DirectInput scan code held for <paramref name="updates"/> of the game's updates and released
         /// for at least two before the key's next queued press (paced by the snapshots' update numbers, not wall time).
-        /// Presses queue: two calls make two distinct presses. Cleared when the window loses focus or a view captures.
+        /// Presses queue: two calls make two distinct presses. Cleared when the window loses focus (not when a view captures).
         /// </summary>
         public void TapUpdates(int scan, int updates = 2) => _input.TapUpdates(scan, updates);
 
