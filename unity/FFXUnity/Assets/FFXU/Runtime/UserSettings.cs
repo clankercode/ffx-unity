@@ -12,8 +12,16 @@ namespace FFXU.Runtime
     public sealed class UserSettings
     {
         private static UserSettings _current;
-        public static UserSettings Current => _current ??= Load(Paths.Data, BuildFlavor.IsDev);
-        internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag);
+        public static UserSettings Current => _current ??= Load(Paths.Data);
+        internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag, Automated);
+
+        /// <summary>
+        /// A run that ends itself (self-test, bench, shot: <see cref="Boot.IsSelfEnding"/>) or loads a developer save.
+        /// Such runs skip the opening unless --skip-intro=off; it is a run override, never saved.
+        /// </summary>
+        internal static bool Automated => _automated ??= IsAutomated(Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0));
+        private static bool? _automated;
+        internal static bool IsAutomated(string[] args, int devsave) => Boot.IsSelfEnding(args) || devsave > 0;
         internal static readonly int[] FrameLimits = { 30, 60, 120, 144, 160, 240, -1 };
         internal static readonly string[] VoiceLanguages = { "", "en", "jp" };
         private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
@@ -31,9 +39,10 @@ namespace FFXU.Runtime
         public string TextLanguage = "", VoiceLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
 
-        public static UserSettings Load(string directory, bool development)
+        /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
+        public static UserSettings Load(string directory)
         {
-            var settings = new UserSettings { SkipIntro = development };
+            var settings = new UserSettings();
             string path = Path.Combine(directory, "settings.json");
             string legacyPath = Path.Combine(directory, "ui-settings.json");
             try
@@ -41,7 +50,7 @@ namespace FFXU.Runtime
                 if (File.Exists(path)) JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
                 else if (File.Exists(legacyPath))
                 {
-                    var legacy = new Legacy { SkipIntro = development };
+                    var legacy = new Legacy();
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(legacyPath), legacy);
                     settings.FrameLimit = LegacyCaps[Mathf.Clamp(legacy.Cap, 0, LegacyCaps.Length - 1)];
                     settings.Speed = LegacySpeeds[Mathf.Clamp(legacy.Speed, 0, LegacySpeeds.Length - 1)];
@@ -67,7 +76,7 @@ namespace FFXU.Runtime
             else File.Move(temporary, path);
         }
 
-        public UserSettings WithOverrides(Func<string, string> arg, Func<string, bool> flag)
+        public UserSettings WithOverrides(Func<string, string> arg, Func<string, bool> flag, bool automated = false)
         {
             var run = (UserSettings)MemberwiseClone();
             run.Keys = (int[])Keys.Clone();
@@ -79,7 +88,7 @@ namespace FFXU.Runtime
             run.RenderScale = (float)Number(arg("render-scale"), RenderScale);
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
-            run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), SkipIntro);
+            run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.Clamp();
             return run;
         }
@@ -88,7 +97,8 @@ namespace FFXU.Runtime
             CultureInfo.InvariantCulture, out double parsed) && !double.IsNaN(parsed) && !double.IsInfinity(parsed) ? parsed : fallback;
         private static int Integer(string value, int fallback) => int.TryParse(value, NumberStyles.Integer,
             CultureInfo.InvariantCulture, out int parsed) ? parsed : fallback;
-        private static bool Switch(string value, bool fallback) => bool.TryParse(value, out bool parsed) ? parsed : fallback;
+        private static bool Switch(string value, bool fallback) =>
+            value is "on" or "On" or "ON" ? true : value is "off" or "Off" or "OFF" ? false : bool.TryParse(value, out bool parsed) ? parsed : fallback;
         private static string LanguageOverride(string value, string fallback, string[] allowed)
         {
             string code = value?.ToLowerInvariant();

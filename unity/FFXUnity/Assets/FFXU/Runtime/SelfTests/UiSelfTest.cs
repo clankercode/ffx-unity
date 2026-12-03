@@ -196,7 +196,7 @@ namespace FFXU.Runtime.UI
                 case 9 when ui.Pause.Screen == "Home":
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     if (UserSettings.Current.AutoHideCursor == _cursorSetting ||
-                        UserSettings.Load(Paths.Data, BuildFlavor.IsDev).AutoHideCursor == _cursorSetting)
+                        UserSettings.Load(Paths.Data).AutoHideCursor == _cursorSetting)
                     { Finish(false, "PC menu setting was not persisted across closing and reopening"); break; }
                     Debug.Log("ffx selftest: ok   a setting changed, the menu closed and reopened, the setting kept");
                     // Put it back (an isolated data folder holds it anyway).

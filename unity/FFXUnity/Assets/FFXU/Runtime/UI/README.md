@@ -20,7 +20,9 @@ when the new file does not exist. `--language`, `--speed`, `--frame-limit`,
 `--vsync`, `--render-scale`, `--master-volume`, `--mute`, and `--skip-opening`
 are run overrides, not saved preferences; their rows say "(command line)". The
 intro preference is exposed as `OptionsPanel.SkipIntro`; the startup notice is
-drawn by Unity.
+drawn by Unity. The opening plays by default in every build; a saved Skip
+intro still wins. Self-ending runs (`Boot.IsSelfEnding`) and `--devsave` skip
+it unless `--skip-intro=off`, a run override that is never saved.
 
 ### The PC menu (lane B7)
 
