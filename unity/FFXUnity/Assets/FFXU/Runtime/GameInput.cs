@@ -151,9 +151,14 @@ namespace FFXU.Runtime
             }
             if (KeyNames.TryGetValue(control, out var name)) return name;
             name = $"Scan {control:X2}";
+            // The layout's name (displayName asks the OS; not in batch mode, where there is no display to ask).
             if (Keyboard.current is { } k)
                 foreach (var key in k.allKeys)
-                    if (ScanCode.Of(key.keyCode) == control) { name = key.displayName; break; }
+                    if (ScanCode.Of(key.keyCode) == control)
+                    { name = Application.isBatchMode ? key.keyCode.ToString() : key.displayName; break; }
+            if (name.StartsWith("Scan", StringComparison.Ordinal))
+                foreach (Key key in Enum.GetValues(typeof(Key)))
+                    if (ScanCode.Of(key) == control) { name = key.ToString(); break; }
             return KeyNames[control] = name;
         }
 
