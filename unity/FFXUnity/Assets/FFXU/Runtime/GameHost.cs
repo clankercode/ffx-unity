@@ -20,6 +20,13 @@ namespace FFXU.Runtime
         public string? GameDirectory { get; private set; }
         public bool Started { get; private set; }
         public string Error { get; private set; } = "";
+        /// <summary>Whether the game's start-up opening runs for FFXU's UI to draw (set at the boot; false on a reattach).</summary>
+        public bool NativeOpening { get; private set; }
+        /// <summary>
+        /// Asked once, just before the core starts (set it in a BeforeSceneLoad hook): true runs the game's opening
+        /// for the UI to draw and finish; false or unset ends it on its first frame, as a developer save does.
+        /// </summary>
+        public static Func<bool>? WantNativeOpening { get; set; }
         public long AudioFrames => _audio == null ? 0 : _audio.PulledFrames;
         private GameInput _input = new();
         private readonly HashSet<object> _captors = new();
@@ -96,8 +103,12 @@ namespace FFXU.Runtime
                         return Fail("game folder must contain FFX.exe and data/FFX_Data.vbf");
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
                     Game = new FfxGame();
-                    // The native opening renderer is a later lane; finish it on its first frame for now.
-                    Game.SetNativeOpening(false);
+                    // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
+                    // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first
+                    // frame. The core reads it in Start.
+                    NativeOpening = devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
+                        && (WantNativeOpening?.Invoke() ?? false);
+                    Game.SetNativeOpening(NativeOpening);
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
                     GameDirectory = gameDir;
 #if UNITY_EDITOR
