@@ -13,12 +13,14 @@ use std::time::Instant;
 
 use ffx_state::Snapshot;
 
+use crate::message_text::{FrameText, TextCache};
+
 /// The game's pace: 30 updates a second.
 pub const UPDATE: f64 = 1.0 / 30.0;
 
 struct Frame {
     snapshot: Arc<Snapshot>,
-    battle_help: Arc<[u8]>,
+    text: FrameText,
     bytes: OnceLock<Arc<Vec<u8>>>,
 }
 
@@ -46,7 +48,7 @@ pub struct Snapshots {
 
 impl Snapshots {
     /// A new snapshot came (the game's main thread: only stores it).
-    pub fn push(&self, s: &Arc<Snapshot>, battle_help: Arc<[u8]>) {
+    pub fn push(&self, s: &Arc<Snapshot>, text: FrameText) {
         let now = Instant::now();
         let Ok(mut p) = self.pair.lock() else { return };
         if let Some(at) = p.at {
@@ -60,7 +62,7 @@ impl Snapshots {
         p.previous = p.current.take();
         p.current = Some(Arc::new(Frame {
             snapshot: Arc::clone(s),
-            battle_help,
+            text,
             bytes: OnceLock::new(),
         }));
         p.at = Some(now);
@@ -85,7 +87,7 @@ impl Snapshots {
                     previous: None,
                     current: None,
                     current_state: None,
-                    battle_help: Arc::default(),
+                    text: FrameText::default(),
                     age: 0.0,
                     interval: UPDATE,
                 };
@@ -103,7 +105,7 @@ impl Snapshots {
             previous: previous.as_deref().map(Frame::encoded),
             current: current.as_deref().map(Frame::encoded),
             current_state: current.as_ref().map(|f| Arc::clone(&f.snapshot)),
-            battle_help: current.map_or_else(Arc::default, |f| Arc::clone(&f.battle_help)),
+            text: current.map_or_else(FrameText::default, |f| f.text.clone()),
             age,
             interval,
         }
@@ -118,7 +120,7 @@ pub struct Encoded {
     /// The newest.
     pub current: Option<Arc<Vec<u8>>>,
     pub(crate) current_state: Option<Arc<Snapshot>>,
-    pub(crate) battle_help: Arc<[u8]>,
+    pub(crate) text: FrameText,
     /// Seconds since the newest came.
     pub age: f64,
     /// Seconds between updates (smoothed).
@@ -131,24 +133,19 @@ pub fn global() -> &'static Arc<Snapshots> {
     S.get_or_init(Arc::default)
 }
 
-pub(crate) fn empty_help() -> Arc<[u8]> {
-    static EMPTY: OnceLock<Arc<[u8]>> = OnceLock::new();
-    Arc::clone(EMPTY.get_or_init(Arc::default))
-}
-
 /// Registers the observer that feeds [`global`] on the game `shared` (the
 /// boot's, before its entry runs).
 pub fn observe(shared: &ffx_host::exec::Shared) {
     let s = Arc::clone(global());
     let weak = Arc::downgrade(shared.arena());
-    let cache = Mutex::new(crate::message_text::TextCache::default());
+    let cache = Mutex::new(TextCache::default());
     let profile = std::env::var_os("FFXU_TEXT_PROFILE").is_some();
     let totals = Mutex::new([(0u32, 0u128); 2]);
     shared.observers.add(Arc::new(move |snap| {
         let start = profile.then(Instant::now);
         let has_windows = !snap.messages.is_empty();
         if !has_windows && !snap.world.battle {
-            s.push(snap, empty_help());
+            s.push(snap, FrameText::default());
         } else if let Some(arena) = weak.upgrade() {
             let read = |at, out: &mut [u8]| {
                 if !arena.is_mapped(at, out.len()) {
@@ -157,12 +154,11 @@ pub fn observe(shared: &ffx_host::exec::Shared) {
                 arena.read_bytes(at, out);
                 true
             };
-            let mut snapshot = Arc::clone(snap);
             let mut cache = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let help = crate::message_text::capture(&read, &mut snapshot, &mut cache);
-            s.push(&snapshot, help);
+            let text = crate::message_text::capture(&read, snap, &mut cache);
+            s.push(snap, text);
         }
         if let Some(start) = start {
             let nanos = start.elapsed().as_nanos();
@@ -195,7 +191,7 @@ mod tests {
                     update: u,
                     ..Snapshot::default()
                 }),
-                Arc::default(),
+                FrameText::default(),
             );
         }
         assert_eq!(s.update(), 3);
@@ -211,7 +207,7 @@ mod tests {
                 update: 4,
                 ..Snapshot::default()
             }),
-            Arc::default(),
+            FrameText::default(),
         );
         assert!(Arc::ptr_eq(&cur, &s.encoded().previous.unwrap()));
     }

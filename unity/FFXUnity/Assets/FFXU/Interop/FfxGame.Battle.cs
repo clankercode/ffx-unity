@@ -1,0 +1,34 @@
+#nullable enable
+using System;
+using System.Runtime.InteropServices;
+
+namespace FFXU.Interop
+{
+    // The battle UI's ABI: native/include/ffx_unity_battle.h.
+    public sealed partial class FfxGame
+    {
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_view(IntPtr g, out NativeMethods.Buffer view);
+
+        private bool _noBattleView;
+
+        /// <summary>
+        /// Copies the battle view of the newest update ("FXBV": the turn order, the battlers' names, who acts) into
+        /// <paramref name="buffer"/>, grown when needed. Returns its length, 0 without one (also with a native
+        /// library from before this call existed).
+        /// </summary>
+        public int BattleView(ref byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noBattleView) return 0;
+            try
+            {
+                return ffxu_battle_view(_game, out var held) <= 0 ? 0 : CopyInto(held, ref buffer);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noBattleView = true;
+                return 0;
+            }
+        }
+    }
+}

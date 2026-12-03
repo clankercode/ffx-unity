@@ -11,13 +11,27 @@ int32_t ffxu_audio_events(ffxu_game *g, ffxu_buf *out);
 void ffxu_set_audio_replaced(ffxu_game *g, int64_t kind, const int32_t *ids, uint32_t count);
 /* LE32 pairs: id, start count. */
 int32_t ffxu_audio_seen(ffxu_game *g, int64_t kind, ffxu_buf *out);
-/* [{opened,name,path,player,looping}]; drained after successful copy. */
+/* [{opened,name,path,player,looping,seq}]; drained after successful copy.
+ * seq numbers every open (a terminate carries the manager movie's, else 0). */
 int32_t ffxu_movie_events(ffxu_game *g, char *buf, uint32_t cap);
-/* {playing,frame,paused,ended,player}; 29.97 fps. */
+/* The manager's movie: {playing,frame,paused,ended,player,id,seq,
+ * skip_pending,skip_applied,skip_rejected,skip_silenced_after,
+ * skip_applied_after,skip_ended_after,skip_held,skip_flushed,skip_reads,
+ * skip_read_peak,read_level,output_level}. frame at 29.97 fps (0xfffe ended
+ * or skipped); ended since this open; id the game's movie number (0 the
+ * opening); the skip_* of this open's skip (updates after the press, -1 not
+ * yet; frames dropped from the output queue; the movie's reads after the
+ * press and their peak RMS); read_level the RMS of the movie's last read,
+ * output_level of the last output fill. */
 int32_t ffxu_movie_state(ffxu_game *g, char *buf, uint32_t cap);
-/* Queue a skip for the active player; returns 1 if accepted, not yet completed. */
-int32_t ffxu_request_movie_skip(ffxu_game *g, uint32_t player);
-/* Import a stock WebM by basename into the initialized classic cache. Returns a UTF-8 path or empty. */
+/* Ask for the skip of open seq on player (the manager's movie). From the call
+ * the movie's reads are silence and the output queue is dropped and held; the
+ * next update zeroes the movie channel and releases the output, and the
+ * game's own skip writes follow once the movie shows frame 2. 1 if accepted
+ * (not yet completed), 0 if the movie cannot be skipped. */
+int32_t ffxu_request_movie_skip(ffxu_game *g, uint32_t player, uint32_t seq);
+/* Import a stock WebM by basename into the initialized classic cache: the UTF-8
+ * path's length, or -1 with the reason in buf. */
 int32_t ffxu_import_movie(const char *name, char *buf, uint32_t cap);
 double ffxu_audio_mix_level(ffxu_game *g);
 /* {master,music,voice,sfx,music_held,voice_held,levels}; volumes 0–1 as the

@@ -59,12 +59,14 @@ pub unsafe extern "C" fn ffxu_message_text(
                 return -1;
             };
             let text = if window == u32::MAX {
-                &frame.battle_help[..]
+                frame.text.battle_help.as_deref().unwrap_or_default()
             } else {
                 let Some(m) = snap.messages.iter().find(|m| u32::from(m.window) == window) else {
                     return -1;
                 };
-                &m.text
+                frame.text.windows[window as usize]
+                    .as_deref()
+                    .unwrap_or(&m.text)
             };
             if text.is_empty() {
                 return write_text(buf, cap, "");

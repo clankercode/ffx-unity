@@ -54,7 +54,21 @@ All output goes to `.scratch/refs/gd-ffx/`, ignored by git. Keep both the images
 Run `tools/sweep.sh all` (or pass one or more save numbers) to force Classic with
 `--look=classic`, which overrides both the look and effects for the process. A
 capture without confirmation of the active Classic look and effects fails the
-self-check. The sweep reports its count within 12/255 in `.scratch/sweep/`.
+self-check. The sweep reports its raw count within 12/255 in `.scratch/sweep/`.
+Saves 51, 53, 67, and 96 are marked noisy: exact-update launches can still
+show different effect draws. Keep their raw scores, but use same-session
+comparisons of a frozen frame to judge renderer changes on those saves. In
+three independent Unity launches, saves 51 and 53 differed by up to 29.227
+and 31.011/255 respectively, comparing only exact held updates. Supplying a
+fixed seed did not establish repeatability for save 51; seed activation was
+not confirmed.
+
+The glow-order sweep passed all 110 Classic self-checks, matched 99 exact
+map/update checkpoints, and scored 85/110 within 12/255 (median 7.382, worst
+70.240), up from 82/110 (83/110 after retrying save 87). The raw result retains
+save 29's loss: one sweep run landed on a different camera shot; 0 of 6 repeats
+did. At the exact checkpoint, the frozen glow-before capture matched the
+control at 9.730/255; forcing glow after Main increased the error to 11.435/255.
 
 Build the Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`),
 export `FFX_GAME_DIR` with `tools/find-game.sh`, and use a private display and

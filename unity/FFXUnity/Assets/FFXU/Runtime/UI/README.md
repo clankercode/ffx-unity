@@ -90,7 +90,7 @@ drawn by Unity.
   the slow systems around each open, to find allocators.
 
 Script dialogue and battle help use the live window's native macro resolver
-before snapshot publication. `UiText.Message` retains TO formatting tokens
+before snapshot publication, and stored alongside the held snapshot without copying its game state. `UiText.Message` retains TO formatting tokens
 for `MessageView.Layout`; `UiText.Raw` and `UiText.BattleHelp` return plain
 label text. Unity renders the text and choices, not the game's packets; it
 maps pen colors and positions to rich text and does not replay timing or
@@ -109,6 +109,38 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - Add `--ux-shots=DIR` to save PNGs of the screens visited in that run; the
   same flag also captures opening, autosave, save/load, results and grid
   screens when visited manually. Use a fresh data directory per check.
+
+## Battle UI
+
+`BattleHudView` (the turn order bar, the party's gauges, the damage numbers),
+`BattleMenuView` (commands and targets) and `BattleEndView` (the results) share
+`Battle/BattleData`: the native battle view (`ffxu_battle_view`) parsed once per
+update, the battlers' names, and the results model. The models in
+`Battle/BattleModel.cs` have no Unity types and are covered by
+`Tests/EditMode/BattleUiTests.cs`.
+
+- **Names.** A battler's name is the battle actor's own (the one
+  `MsBtlReadMonster` copied in), decoded in the player's language. The game
+  letters fiends only in its CTB icons; here two or more fiends that share a name
+  get A, B, C in that same order wherever they are named.
+- **The turn order bar** (`Battle/CtbBar`) lists the coming turns as the game's
+  CTB window does, and while a command is being chosen the list that command
+  would give. Each row has the game's purple bar (three bands of 20 ticks) with
+  the avatar at the end of the first band, the ticks as a number, haste and slow
+  badges, and during a preview how far the row moved. Rows slide to their new
+  places in 0.18 s. Rows of possible targets can be hovered and clicked.
+- **Avatars** (`Battle/BattlePortraits`) are the battlers' own models drawn at
+  run time into one render texture with a command buffer: two live cells (who
+  acts, who is aimed at) and one still per party member or kind of fiend,
+  refreshed one at a time. Nothing of the game is stored.
+- **Layout.** Everything anchored to the screen sits in
+  `Battle/BattleLayout.Container` (an element named `battle-safe` that fills the
+  panel). A safe area for wide and narrow screens only has to size that element.
+
+Player check: `--selftest-battle-ui --devsave=7 [--battle=F,G,N]` fights a
+battle to its end and checks the bar, the names and the results;
+`--battle-ui-shots=DIR` saves a picture of each stage, and `--battle-ui-cost`
+measures what the bar costs per frame (run it on a real GPU).
 
 Lato Regular by Łukasz Dziedzic is bundled under the SIL Open Font License,
 version 1.1; see [Lato-LICENSE.txt](Lato-LICENSE.txt). Game text is decoded

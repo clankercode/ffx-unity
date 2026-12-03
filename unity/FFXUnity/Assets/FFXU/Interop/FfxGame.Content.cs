@@ -25,8 +25,17 @@ namespace FFXU.Interop
         public string LocTextUtf8(int index, string language) => ReadText((b, n) => ffxu_loc_text_utf8(_game, index, language, b, n));
         public string LocalizedText(uint index, string language, bool flash) =>
             ReadText((b, n) => ffxu_localized_text(_game, index, language, flash ? 1u : 0u, b, n));
-        public string MessageText(uint update, uint window, string language) =>
-            ReadText((b, n) => Math.Max(0, ffxu_message_text(_game, update, window, language, b, n)));
+        public string? MessageText(uint update, uint window, string language)
+        {
+            bool available = false;
+            string text = ReadText((b, n) =>
+            {
+                int length = ffxu_message_text(_game, update, window, language, b, n);
+                available = length >= 0;
+                return Math.Max(0, length);
+            });
+            return available ? text : null;
+        }
         public string FlashText(int index, string language) => FlashLines(index, language).Replace('\n', ' ');
         public string FlashLines(int index, string language) => string.Join("\n", LocalizedText((uint)index, language, true).Replace("\n", "@el@").Split("@el@").Select(s => s.Trim()));
         public string GridNodeName(int kind, string language) => ReadText((b, n) => ffxu_grid_node_name(_game, kind, language, b, n));
@@ -82,12 +91,13 @@ namespace FFXU.Interop
         public void SetAudioReplaced(int kind, int[] ids) => ffxu_set_audio_replaced(_game, kind, ids, (uint)ids.Length);
         public int[] AudioSeen(int kind) => Words(Bytes(ffxu_audio_seen(_game, kind, out var b), b));
         public MovieEvent[] MovieEvents() => ParseArray<MovieEvent>(ReadText((b, n) => ffxu_movie_events(_game, b, n)));
-        public bool RequestMovieSkip(uint player) => ffxu_request_movie_skip(_game, player) != 0;
-        public System.Threading.Tasks.Task<string?> ImportMovie(string name) => System.Threading.Tasks.Task.Run(() =>
-        {
-            string path = ReadText((b, n) => ffxu_import_movie(name, b, n));
-            return path.Length == 0 ? null : path;
-        });
+        /// <summary>Asks for the skip of the manager's movie (its player and open <c>seq</c>, from
+        /// <see cref="MovieEvent"/>); a request never applies to a later movie on the same player.</summary>
+        public bool RequestMovieSkip(uint player, uint seq) => ffxu_request_movie_skip(_game, player, seq) != 0;
+        /// <summary>Extracts a stock movie to the classic cache on a worker; the task faults with the native
+        /// reason (library not open, invalid name, not in the archive, cache not writable).</summary>
+        public System.Threading.Tasks.Task<string> ImportMovie(string name) => System.Threading.Tasks.Task.Run(
+            () => ReadText((b, n) => ffxu_import_movie(name, b, n)));
         public MoviePlayback MovieState() => Parse<MoviePlayback>(ReadText((b, n) => ffxu_movie_state(_game, b, n)));
         public double AudioMixLevel() => ffxu_audio_mix_level(_game);
         public AudioHoldState AudioHolds() => Parse<AudioHoldState>(ReadText((b, n) => ffxu_audio_holds(_game, b, n)));
@@ -154,8 +164,21 @@ namespace FFXU.Interop
     [Serializable] internal sealed class EncounterGroup { public int map, rate; public string level = ""; }
     [Serializable] public sealed class ClassicSoundResult { public int id, sample; public string name = "", bank = ""; }
     [Serializable] public sealed class SoundInfo { public bool found; public int rate, channels, loop_begin, loop_end; }
-    [Serializable] public sealed class MovieEvent { public bool opened, looping; public string name = "", path = ""; public uint player; }
-    [Serializable] public sealed class MoviePlayback { public bool playing, paused, ended; public long frame; public uint player; public uint id; }
+    [Serializable] public sealed class MovieEvent { public bool opened, looping; public string name = "", path = ""; public uint player, seq; }
+    [Serializable] public sealed class MoviePlayback
+    {
+        public bool playing, paused, ended;
+        public long frame;
+        public uint player, id, seq;
+        /// <summary>The skip asked for this open: waiting for the first frames, done, or refused.</summary>
+        public bool skip_pending, skip_applied, skip_rejected;
+        /// <summary>Game updates from the press to the movie's silence, to the skip writes, to its terminate (-1 not yet).</summary>
+        public int skip_silenced_after = -1, skip_applied_after = -1, skip_ended_after = -1;
+        /// <summary>Mixed frames dropped from the output queue at the press and at the update's flush; the
+        /// movie's reads after the press and their peak RMS (0: silence).</summary>
+        public int skip_held, skip_flushed, skip_reads;
+        public float skip_read_peak, read_level, output_level;
+    }
     [Serializable] public sealed class AudioHoldState
     {
         public double master, music, voice, sfx;
