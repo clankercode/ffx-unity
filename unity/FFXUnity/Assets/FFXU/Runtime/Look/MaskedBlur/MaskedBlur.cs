@@ -100,7 +100,8 @@ namespace FFXU.Runtime.Looks
         {
             float pixels = height / ReferenceHeight;
             float min = Mathf.Clamp(s.MinRadius * pixels, 0, MaxRadius), max = Mathf.Clamp(s.MaxRadius * pixels, 0, MaxRadius);
-            levels = LevelsFor(Mathf.Max(min, max), width, height);
+            float most = Mathf.Max(min, max);
+            levels = most > 0 ? LevelsFor(Mathf.Max(most, Mathf.Clamp(s.PyramidRadius * pixels, 0, MaxRadius)), width, height) : 0;
             u.MaskSt = new Vector4(s.MaskScale.x, s.MaskScale.y, s.MaskOffset.x, s.MaskOffset.y);
             u.MaskChannel = s.MaskChannel;
             u.MaskTone = new Vector4(s.MaskContrast, s.MaskBias, s.Polarity == MaskPolarity.BrightIsBlurred ? 1 : 0, hasMask ? 1 : 0);

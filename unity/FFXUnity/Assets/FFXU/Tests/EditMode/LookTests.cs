@@ -274,6 +274,18 @@ namespace FFXU.Tests
             Assert.That(none.Dither.x, NUnit.Framework.Is.EqualTo(0f), "no dither on an untouched picture");
             var half = settings.Faded(.5f);
             Assert.That(half.MaxRadius, NUnit.Framework.Is.EqualTo(10f));
+            // through a fade the pyramid keeps the full look's depth: one set of passes from the first frame to the last
+            MaskedBlur.Compute(settings.Faded(1f), 1920, 1080, true, true, out _, out int full);
+            foreach (float strength in new[] { .001f, .1f, .5f, .9f })
+            {
+                MaskedBlur.Compute(settings.Faded(strength), 1920, 1080, true, true, out var faded, out int depth);
+                Assert.That(depth, NUnit.Framework.Is.EqualTo(full), $"at strength {strength}");
+                Assert.That(faded.Blur.y, NUnit.Framework.Is.EqualTo(20f * strength).Within(1e-5f), "the radius itself still fades");
+            }
+            // without it, the depth follows the radius
+            var shallow = settings; shallow.MaxRadius = 2f; shallow.MinRadius = 0f;
+            MaskedBlur.Compute(shallow, 1920, 1080, true, true, out _, out int two);
+            Assert.That(two, NUnit.Framework.Is.LessThan(full));
             Assert.That(settings.Faded(1f).MaxRadius, NUnit.Framework.Is.EqualTo(20f));
         }
 

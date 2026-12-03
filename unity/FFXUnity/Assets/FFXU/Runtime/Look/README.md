@@ -84,6 +84,7 @@ a mask texture set in the inspector.
 | `Refraction` | 0 (off) | How far the mask's slope bends the view; the slope is read over 3 pixels either way, whatever the mask's size |
 | `Chromatic` | 0 (off) | How much further red bends, and blue less |
 | `ShowAmount` | off | Shows the blur amount as grey, for tuning a mask |
+| `PyramidRadius` | 0 | While anything is blurred, the pyramid is built for at least this radius, so a fade keeps one set of passes; `Faded` sets it |
 
 `settings.Faded(t)` gives the settings at a strength of 0 (the source unchanged, no pyramid built) to 1.
 

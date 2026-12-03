@@ -45,6 +45,12 @@ namespace FFXU.Runtime.Looks
         public float Chromatic;
         /// <summary>Shows the blur amount (0 sharp to 1 fully blurred) as grey, for tuning a mask.</summary>
         public bool ShowAmount;
+        /// <summary>
+        /// While anything is blurred, the pyramid is built for at least this radius. A blur whose radius changes from
+        /// frame to frame (a fade) then keeps one set of passes: each other depth is another frame layout for the
+        /// renderer to work out, on the frame it first appears. 0: as deep as the radii need. <see cref="Faded"/> sets it.
+        /// </summary>
+        public float PyramidRadius;
 
         public static MaskedBlurSettings Default => new MaskedBlurSettings
         {
@@ -62,6 +68,8 @@ namespace FFXU.Runtime.Looks
         {
             strength = Mathf.Clamp01(strength);
             var s = this;
+            // (the pyramid stays as deep as the full look's, however far the fade has got)
+            s.PyramidRadius = Mathf.Max(PyramidRadius, Mathf.Max(MinRadius, MaxRadius));
             s.MinRadius *= strength; s.MaxRadius *= strength;
             s.Refraction *= strength; s.Chromatic *= strength;
             s.Tint = Color.Lerp(Color.white, Tint, strength);
