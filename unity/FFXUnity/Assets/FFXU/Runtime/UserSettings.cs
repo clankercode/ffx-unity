@@ -10,5 +10,7 @@ namespace FFXU.Runtime
         public static UserSettings Current { get; } = new();
         public double Speed { get; } = double.TryParse(GameSettings.Arg("speed"), NumberStyles.Float,
             CultureInfo.InvariantCulture, out var speed) && !double.IsNaN(speed) && !double.IsInfinity(speed) ? speed : 1;
+        // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
+        public RoomMap.MapSettings Minimap = new();
     }
 }

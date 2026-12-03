@@ -32,6 +32,11 @@ namespace FFXU.Runtime.UI
         private SaveLoadView _legacySaves;
         private AnywhereLoadView _saves;
         private SaveController _saveController;
+        private AutosaveKeeper _autosaves;
+        /// <summary>The latest save or autosave-copy message, and a count that changes with each (the F12 panel shows it).</summary>
+        internal string SaveNotice { get; private set; } = "";
+        internal int SaveNoticeSeq { get; private set; }
+        internal AutosaveKeeper Autosaves => _autosaves;
         internal SaveThumbnail SaveCapture { get; } = new();
         private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
         private string _thumbnailLevel;
@@ -107,8 +112,11 @@ namespace FFXU.Runtime.UI
             Pause = new PauseView(root, this);
             root.Add(_saves = new AnywhereLoadView());
             _saveController = new SaveController(Paths.Data);
+            _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);
+            _autosaves.Notice += SetSaveNotice;
             _saveController.Notice += message =>
             {
+                SetSaveNotice(message);
                 _saves.Operation(false, message);
                 if (GameSettings.Flag("selftest-saves") || GameSettings.Arg("selftest-saves") != null)
                     Debug.Log($"ffx selftest: save operation: {message}");
@@ -196,6 +204,7 @@ namespace FFXU.Runtime.UI
                 _saveThumbnailTracking = field;
                 SaveCapture.Track(field);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
+                if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 _boosters.Render(s, Flash, now);
                 if (!saveBlocking) Pause.Tick(host, game, s, _text, Flash, now);
@@ -249,12 +258,29 @@ namespace FFXU.Runtime.UI
             if (!_closingSave && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
                 Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true))
                 _saves.GoBack();
+            else if (!_closingSave && (Application.isFocused || GameSettings.Flag("assume-focus"))) NavigateSaves();
             if (_closingSave && now >= _closeDeadline)
             {
                 _closingSave = false;
                 _saves.Operation(false, "The game did not close the save screen. Try Back again.");
             }
             return true;
+        }
+
+        /// <summary>The game's menu controls on FFXU's save screen, as on the Esc menu: arrows or the pad's d-pad and
+        /// left stick move; C confirms. Enter, Space and the pad's South button stay with UI Toolkit, which already
+        /// turns them into a submit on the focused list or button: handling them here as well submitted twice (the
+        /// second submit cancelled the confirmation the first one opened).</summary>
+        private void NavigateSaves()
+        {
+            var k = Keyboard.current;
+            var p = Gamepad.current;
+            bool up = k?.upArrowKey.wasPressedThisFrame == true || p?.dpad.up.wasPressedThisFrame == true || p?.leftStick.up.wasPressedThisFrame == true;
+            bool down = k?.downArrowKey.wasPressedThisFrame == true || p?.dpad.down.wasPressedThisFrame == true || p?.leftStick.down.wasPressedThisFrame == true;
+            bool left = k?.leftArrowKey.wasPressedThisFrame == true || p?.dpad.left.wasPressedThisFrame == true || p?.leftStick.left.wasPressedThisFrame == true;
+            bool right = k?.rightArrowKey.wasPressedThisFrame == true || p?.dpad.right.wasPressedThisFrame == true || p?.leftStick.right.wasPressedThisFrame == true;
+            bool confirm = k?.cKey.wasPressedThisFrame == true;
+            if (up || down || left || right || confirm) _saves.Navigate(up, down, left, right, confirm);
         }
 
         private void CloseOwnedSave()
@@ -268,6 +294,23 @@ namespace FFXU.Runtime.UI
 
         // B7 calls this from Save here; eligibility and toast remain with the menu integration.
         internal void SaveHere(FfxGame game) => _saveController.Save(game, _pauseThumbnail);
+
+        /// <summary>The F12 panel's "Save now": a new numbered save in the active book, where the game allows saving
+        /// (the native pack refuses elsewhere, with its reason, through <see cref="SaveNotice"/>). Returns what to show
+        /// at once.</summary>
+        internal string SaveNow(FfxGame game)
+        {
+            if (!_ownSaves) return "Saving needs FFXU's own save screen, which this run doesn't use.";
+            if (_saveController.Busy) return "A save or load is already in progress.";
+            _saveController.SaveNumbered(game, null, _lastFieldThumbnail ?? SaveCapture.Freeze());
+            return _saveController.Busy ? "Saving…" : (game.LastError.Length != 0 ? game.LastError : "Could not start the save.");
+        }
+
+        private void SetSaveNotice(string message)
+        {
+            SaveNotice = message;
+            SaveNoticeSeq++;
+        }
 
         private void OnDestroy()
         {
