@@ -59,6 +59,12 @@ int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t 
  * subsequently queued battle. Completion appears in ffxu_request_results. */
 int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
+/* Opt into front-end ownership before entering a stock save/load screen. */
+int32_t ffxu_set_owned_save_screen(ffxu_game *g, int32_t on);
+/* 0 closed, 1 game-requested load, 2 game-requested save. */
+int32_t ffxu_save_screen(ffxu_game *g);
+/* Queue the stock close sequence for the owned screen. */
+int32_t ffxu_close_save_screen(ffxu_game *g);
 /* Cached at a game boundary: 0 unknown, 1 free field, 2 blocked, 3 battle. */
 int32_t ffxu_save_availability(ffxu_game *g);
 /* Request one pack on the game thread; free field control is rechecked there. */
