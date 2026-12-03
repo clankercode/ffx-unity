@@ -172,3 +172,49 @@ A follow-up slice, after the review's fixes. The owner: "a good start", but:
 
 Checks: screenshots of each changed screen in `.scratch/b8/`, at 16:9 and 21:9, with a long path. The
 `visual-review-and-fix` skill until both of its reviews pass. The self-tests still pass.
+
+## Part 2: the loading screens (the owner, 2026-12-04)
+
+> "when preparing next area shows up, it should show the list of files that are being loaded. also show all the
+> loaded files but in smaller font and gray."
+>
+> "for the loading screens like that, let's have a skyrim style loading screen where an object/weapon/armor
+> (ideally one already loaded in memory) is shown slowly rotating with a dark bg."
+
+This covers "Preparing the next area…" (`SetupFlow.cs`, today one line with a file count) and the first-run
+loading screen.
+
+1. **The files.**
+   - **Loading now:** the files being imported, in the normal text size: their kind (map, character, weapon,
+     motion, texture) and their game path, for example `map/bsil/bsil02`.
+   - **Loaded:** the files already done this wait, below, smaller and in grey, newest first.
+   - **Native side:** the importer needs a small addition. A bounded ring of recent names with their state (asked,
+     running, done, failed), read through one new call, such as `ffxu_classic_recent(buf)` returning
+     `{kind, name, state}` rows. Add it in its own `abi/` file. The importer is `native/ffx-unity-core/src/classic.rs`
+     (`request`, `progress`); don't change `ffxu_abi_version`.
+   - **Scale:** the list must stay readable with hundreds of files. Show the newest of each group that fit, and
+     an "and N more" line.
+2. **A Skyrim-style showcase while it loads.**
+   - **The scene:** a dark background, a soft key light, and one model turning slowly (about one turn every
+     20-30 s) in the middle of the screen, slightly off-centre, leaving room for the text.
+   - **The model:** a weapon, armour or object, ideally one already in memory, such as a party member's weapon
+     (`chr/wep/...`), which the game loads with the party. Choose from what `ClassicLibrary` already holds, so the
+     showcase never adds to the load it's waiting for. If nothing suitable is loaded yet (the very first load),
+     show the dark background and the list alone.
+   - **Its name:** the model's name in the game's own text when there is one, such as a weapon's name.
+   - **Transitions:** a gentle fade in and out. On a fast load (under about 0.5 s) show nothing, so a quick room
+     change never flashes the screen.
+   - **Classic look:** this screen is FFXU's own, so the Classic look doesn't change it. It must not draw during a
+     sweep capture.
+3. **Cost:** the showcase must not slow the load. It renders at most 30 fps while loading, with no allocation per
+   frame.
+
+**Checks:**
+- pictures at 16:9 and 21:9 of:
+  - a first visit to a map with a long file list;
+  - a quick room change, with no flash;
+  - a showcase with a weapon;
+- the load time with and without the showcase (equal within noise);
+- the `visual-review-and-fix` skill until both of its reviews pass.
+
+Part 2 starts after Part 1 lands.

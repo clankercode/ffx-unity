@@ -1,0 +1,9 @@
+# Movie PCM read can trap the FMOD manager after demux EOF
+
+Observed with ffx-rust `0bdfabe4`, embedded in FFXU on the real clock. Reproducer: FFXU developer save 22, let movie 24 end naturally. Run two players concurrently (see [FFXU issue and reproducer](../lanes/known-issues/movie-natural-end-voice-stall.md)).
+
+`EventSystem::update` services feeder PCM requests on the FMOD manager thread. On natural EOF, `ffx-movie/src/mkv.rs::demux_loop` closes the audio packet queue. `CDataFrameQueue_Front` eventually returns null once that queue cannot provide another packet. `ffx-pcui/src/video.rs::bridge::audio_read` breaks **only the inner packet loop**, then re-enters the sample loop with samples still requested and `player+0xd8 != 1`. Neither EOF nor `audio_shutdown` sets the flag; it was `0xcdcdcdcd` in both traced stalls. The PCM call never returns. With the manager still inside that call, advancing the FMOD command ring's tail cannot serve commands, including voice read `0x10`. The feeder and game continue separately.
+
+Suggested upstream fix: leave the outer sample loop on the null packet result, preserving the samples already converted and the existing partial-read return semantics. The host already zero-fills each PCM callback buffer. Also coordinate in-flight callbacks with `AudioShutdown`: the host reports the sound ready immediately and releases its stream without waiting for a callback that may still touch Vorbis and the packet ring. Queue closure must precede the join/lock so a blocked read can exit. Reopen must reset any per-stream stop state before callbacks begin.
+
+FFXU's native workaround scopes the existing `+0xd8` stop flag to an active audio read whose own packet `Front` returned null, resets it at audio init, and serializes PCM reads with teardown after waking the queue. No timeout, retry, or FMOD command reordering. Upstream sources are unchanged.

@@ -11,15 +11,21 @@ namespace FFXU.Runtime
         // or a self-check runs: those (self-tests, benchmarks, shots) end with their own exit code.
         internal static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
 
+        /// <summary>Whether the command line runs a self-check that ends the run itself (a self-test, benchmark or shot).</summary>
+        internal static bool IsSelfEnding(string[] args)
+        {
+            foreach (string arg in args)
+                foreach (string flag in SelfEndingFlags)
+                    if (arg.StartsWith(flag, System.StringComparison.Ordinal)) return true;
+            return false;
+        }
+
         internal static bool QuitAfterBoot()
         {
             if (!Application.isBatchMode) return false;
             string[] args = System.Environment.GetCommandLineArgs();
             if (System.Array.IndexOf(args, "-quit") < 0) return false;
-            foreach (string arg in args)
-                foreach (string flag in SelfEndingFlags)
-                    if (arg.StartsWith(flag, System.StringComparison.Ordinal)) return false;
-            return true;
+            return !IsSelfEnding(args);
         }
 
 #if !UNITY_EDITOR

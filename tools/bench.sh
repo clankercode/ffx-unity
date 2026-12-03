@@ -45,7 +45,7 @@ for scene; do
         --mute "--data-dir=$scratch/bench-data" "--documents=$scratch/bench-data/documents"
         "--bench=$scene" "--bench-json=$json" -logFile "$log")
     # Start the scope outside the sandbox: systemd-run requires the real user bus.
-    if tools/capped.sh nice -n 10 "$FFXU_GUI_ISOLATION/scripts/isolated-run" --wayland --size 1920x1080x24 --timeout 120 \
+    if FFXU_CPU_QUOTA="${FFXU_CPU_QUOTA:-1200%}" tools/capped.sh nice -n 10 "$FFXU_GUI_ISOLATION/scripts/isolated-run" --wayland --size 1920x1080x24 --timeout 120 \
         --env "FFX_GAME_DIR=$FFX_GAME_DIR" --env FFX_NO_STEAM=1 -- "${args[@]}" -force-wayland >"$out/$scene.isolated.log" 2>&1 && print_row "$json"; then
         continue
     fi
@@ -62,6 +62,6 @@ for scene; do
     [[ ! -f $log ]] || mv -- "$log" "$out/$scene.private.log"
     rm -f -- "$json"
     "$desktop_tool" launch-on Agent --class '^FFXUnity' --watch 135 \
-        --log "$out/$scene.agent.log" -- timeout -k 5 120 tools/capped.sh nice -n 10 "${args[@]}" >&2
+        --log "$out/$scene.agent.log" -- timeout -k 5 120 env FFXU_CPU_QUOTA="${FFXU_CPU_QUOTA:-1200%}" tools/capped.sh nice -n 10 "${args[@]}" >&2
     print_row "$json"
 done

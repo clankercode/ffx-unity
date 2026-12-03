@@ -16,7 +16,7 @@ namespace FFXU.Interop
     /// <summary>Main-thread face of the native game. Only AudioPull may run on the audio thread.</summary>
     public sealed partial class FfxGame : IDisposable
     {
-        public const uint ExpectedAbi = 2;
+        public const uint ExpectedAbi = 3;
         private IntPtr _game;
         private readonly object _audioGate = new();
         private string _startError = "";
@@ -66,6 +66,9 @@ namespace FFXU.Interop
             }
         }
 #endif
+
+        /// <summary>Requests an Atel wait report if scripts stop progressing after boot.</summary>
+        public static void EnableAtelStallCheck() => ffxu_enable_atel_stall_check();
 
         /// <summary>Launches the process's only game, with a private documents directory.</summary>
         public bool Start(string gameDir, string documentsDir)
