@@ -4,7 +4,9 @@
 # desktop (Wayland). One GPU run at a time on the box: the box's shared lock, also taken by the browser port.
 #
 #   tools/xleft.sh sync [player-dir]           copy a player (default .build/player/linux64) to the box
-#   tools/xleft.sh run [--timeout S] -- ARGS   run it there with ARGS; its log comes back to .scratch/xleft/
+#   tools/xleft.sh run [--timeout S] [--fresh] -- ARGS
+#                                              run it there with ARGS; its log comes back to .scratch/xleft/.
+#                                              --fresh: an empty data folder (no shared import cache linked in)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
 #
 # The game is the box's one shared, read-only copy (FFXU_XLEFT_GAME, default /data/shared/ffx-game): never copy
@@ -30,7 +32,14 @@ case ${1:-} in
     run)
         shift
         timeout=300
-        [[ ${1:-} == --timeout ]] && { timeout=$2; shift 2; }
+        link_cache=1
+        while [[ ${1:-} == --* && ${1:-} != -- ]]; do
+            case $1 in
+                --timeout) timeout=$2; shift 2 ;;
+                --fresh) link_cache=0; shift ;;   # an empty data folder, no import cache (some save checks need one)
+                *) usage ;;
+            esac
+        done
         [[ ${1:-} == -- ]] && shift
         [[ $timeout =~ ^[1-9][0-9]*$ ]] || usage
         stamp=$(date +%Y%m%d-%H%M%S)
@@ -41,14 +50,14 @@ case ${1:-} in
         # between runs, and the log beside them.
         # The player's own exit status is the script's.
         status=0
-        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" <<EOF || status=$?
+        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" "$link_cache" <<EOF || status=$?
 set -euo pipefail
-remote=\$1 game=\$2 stamp=\$3 timeout=\$4
+remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5
 cd "\$remote"
 [[ -x player/FFXUnity.x86_64 ]] || { echo 'No player on the box: run tools/xleft.sh sync first.' >&2; exit 2; }
 [[ -f "\$game/FFX.exe" ]] || { echo "No game at \$game" >&2; exit 2; }
-run=.scratch/\$stamp; mkdir -p "\$run/data" classic
-ln -sfn "\$PWD/classic" "\$run/data/classic"
+run=.scratch/\$stamp; mkdir -p "\$run" classic
+if [[ \$link_cache == 1 ]]; then mkdir -p "\$run/data"; ln -sfn "\$PWD/classic" "\$run/data/classic"; fi
 exec 8>"\$HOME/x-left-gpu.lock"
 flock -n 8 || { echo 'Waiting for the GPU lock (another GPU run on this box)...' >&2; flock 8; }
 export XDG_RUNTIME_DIR=/run/user/\$(id -u) WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0}
