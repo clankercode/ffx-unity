@@ -30,7 +30,9 @@ int32_t ffxu_kernel_name(ffxu_game *g, int64_t id, const char *language, char *b
 /* PNG bytes: face 0 for 2D, 0–5 for cube; runtime by game name. */
 int32_t ffxu_classic_texture(ffxu_game *g, const char *path, int64_t face, ffxu_buf *out);
 int32_t ffxu_runtime_texture(ffxu_game *g, const char *name, ffxu_buf *out);
-/* A full queue returns 0 immediately and produces no finished result. */
+/* Queues decoding on two worker threads and returns at once; 0 (no finished
+ * result follows) when the archive is not open, kind is not "face" or
+ * "runtime", a string is invalid, or no worker could start. */
 int32_t ffxu_texture_request(ffxu_game *g, int64_t id, const char *kind, const char *name, int64_t face);
 /* [{id,found,width,height,faces,rgba_slot}]; when absent, only id and
  * found. For each found item, fetch its slot once before the next batch.
@@ -71,6 +73,8 @@ int32_t ffxu_classic_texture_is_cube(ffxu_game *g, const char *path);
 int32_t ffxu_classic_effect_switches(ffxu_game *g, const char *effect, const char *const *names, uint32_t count, char *buf, uint32_t cap);
 int32_t ffxu_grid_node_name(ffxu_game *g, int64_t kind, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_place_name(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
+/* JPEG from the installed game, selected with the recorded position and place. */
+int32_t ffxu_save_picture(uint32_t place, float x, float y, float z, int32_t japanese, ffxu_buf *out);
 int32_t ffxu_weapon_name(ffxu_game *g, int64_t record, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_loc_text(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_loc_text_utf8(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);

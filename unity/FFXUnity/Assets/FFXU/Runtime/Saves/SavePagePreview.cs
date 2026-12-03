@@ -23,9 +23,10 @@ namespace FFXU.Runtime.Saves
             root.style.backgroundColor = (Color)new Color32(23, 42, 50, 255);
             root.style.alignItems = Align.Center;
             root.style.justifyContent = Justify.Center;
-            var panel = new AnywhereLoadView { style = { width = Length.Percent(86), maxWidth = 660, maxHeight = Length.Percent(92),
-                paddingLeft = 20, paddingRight = 20, paddingTop = 20, paddingBottom = 20,
-                backgroundColor = (Color)new Color32(239, 244, 245, 255), color = (Color)new Color32(23, 42, 50, 255) } };
+            root.AddToClassList("ui-game");
+            var theme = Resources.Load<StyleSheet>("ffxu");
+            if (theme != null) root.styleSheets.Add(theme);
+            var panel = new AnywhereLoadView();
             root.Add(panel);
             panel.Present(new[]
             {
@@ -33,7 +34,7 @@ namespace FFXU.Runtime.Saves
                 new SaveEntry { label = "Before the temple at the end of the coastal trail", kept = true, saved = "2026-12-03T09:10:00Z", metadata = "{\"place\":26,\"playSeconds\":2040}" },
                 new SaveEntry { label = "Autosave", Classic = true, Stock = true, saved = "2026-12-03T09:00:00Z" },
                 new SaveEntry { label = "Save 1", Classic = true, Stock = true, saved = "2026-12-03T08:30:00Z" },
-            }, thumbnail: entry => entry.Stock ? null : Landscape(), placeName: _ => "Besaid");
+            }, thumbnail: entry => entry.Stock ? null : Landscape());
             if (GameSettings.Flag("save-page-confirm")) panel.Submit();
         }
 

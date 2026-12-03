@@ -4,6 +4,7 @@ mod classic;
 mod encounters;
 mod esc;
 mod flash;
+mod fxevents;
 mod fxowner;
 mod game;
 mod keys;

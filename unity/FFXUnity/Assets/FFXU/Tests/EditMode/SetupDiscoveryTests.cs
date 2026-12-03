@@ -71,6 +71,48 @@ namespace FFXU.Tests
             finally { Directory.Delete(temp, true); }
         }
 
+        [TestCase(new[] { "FFXUnity", "--selftest-firstrun" }, true)]
+        [TestCase(new[] { "FFXUnity", "--selftest-firstrun=bad", "--data-dir=x" }, true)]
+        [TestCase(new[] { "FFXUnity", "-batchmode", "-quit" }, true)]
+        [TestCase(new[] { "FFXUnity", "--bench=world" }, true)]
+        [TestCase(new[] { "FFXUnity" }, false)]
+        [TestCase(new[] { "FFXUnity", "--game-dir=/games/FFX" }, false)]
+        public void AutomatedRunsAreRecognised(string[] args, bool automated) =>
+            Assert.That(SetupDiscovery.AutomatedRun(args), Is.EqualTo(automated));
+
+        [Test]
+        public void AutomatedRunsNeverSearchRealSaveFolders()
+        {
+            var temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                // A "real" save folder in both the documents and a Steam root: it must not be found by a self-test.
+                var documents = Path.Combine(temp, "documents");
+                var steam = Path.Combine(temp, "steam");
+                MakeSave(Path.Combine(documents, "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X"));
+                MakeSave(Path.Combine(steam, "userdata", "1", "359870", "remote"));
+                bool rootsAsked = false;
+                System.Collections.Generic.IEnumerable<string> Roots() { rootsAsked = true; return new[] { steam }; }
+                foreach (var (automated, noSteam) in new[] { (true, false), (false, true), (true, true) })
+                    Assert.That(SetupSaves.Find(null, automated, noSteam, documents, Roots), Is.Null);
+                Assert.That(rootsAsked, Is.False);
+                // A person's normal start does look (and only offers the folder; copying is a separate choice).
+                Assert.That(SetupSaves.Find(null, false, false, documents, Roots), Does.EndWith("FINAL FANTASY X"));
+                // The override is the only folder an automated run looks at.
+                var synthetic = Path.Combine(temp, "synthetic");
+                MakeSave(synthetic);
+                Assert.That(SetupSaves.Find(synthetic, true, true, documents, Roots), Is.EqualTo(synthetic));
+                Assert.That(SetupSaves.Find(Path.Combine(temp, "none"), true, true, documents, Roots), Is.Null);
+            }
+            finally { Directory.Delete(temp, true); }
+        }
+
+        private static void MakeSave(string folder)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(Path.Combine(folder, "ffx_000"), new byte[0x6900]);
+        }
+
         private static string Escape(string path) => path.Replace("\\", "\\\\");
         private static string MakeLibrary(string library)
         {
