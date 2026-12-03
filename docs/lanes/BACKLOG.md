@@ -21,6 +21,10 @@ entry, move it into that lane's brief and delete it here.
 - **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
   (review-audio-movies), wired into B7's Audio page.
 - **Close the sweep to at least 100/110** (owner, 2026-12-03): lane B15 (classic-fidelity), 2026-12-04.
+- **Headless runs are silent unless asked** (owner, 2026-12-04: "headless mode should mute audio unless
+  specifically enabled"). One rule for every sound source (game mix, replacement audio, movie sound, test tones):
+  muted when headless (batch mode, no graphics device, or a self-test, bench or shot flag), unless `--audio` is
+  given; `--mute` always mutes. Given to the B6 reviewer (review-audio-movies).
 
 ## Native
 
