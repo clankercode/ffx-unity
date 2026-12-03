@@ -161,18 +161,29 @@ namespace FFXU.Runtime.Effects
             if (used == 0) return;
             for (int i = 0; i < Capture.VertexCount; i++)
                 if (!ValidPoint(Capture.Positions[i])) Capture.Positions[i] = Vector3.zero;
+            Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
+        }
+
+        /// <summary>
+        /// Puts one capture's vertices and its parts' triangles in <paramref name="mesh"/>, replacing the last
+        /// capture's whole. The arrays may be longer than what is used.
+        /// </summary>
+        public static void Upload(Mesh mesh, Vector3[] positions, Color[] colours, Vector2[] uvs, int vertices, int[] indices,
+            List<(Material Material, int Pass, int First, int Count)> parts)
+        {
+            // The last capture goes first, triangles and all: Unity refuses a vertex upload that is smaller than
+            // what the mesh's triangles still name, and the mesh then keeps the old vertices under the new parts
+            // (flat squares where an effect's quads were some updates ago).
+            mesh.Clear(true);
             // Use Unity's sized channel uploads so there are no uninitialized tail vertices.
-            _mesh.SetVertices(Capture.Positions, 0, Capture.VertexCount, UploadFlags);
-            _mesh.SetColors(Capture.Colours, 0, Capture.VertexCount, UploadFlags);
-            _mesh.SetUVs(0, Capture.Uvs, 0, Capture.VertexCount, UploadFlags);
-            _mesh.indexFormat = IndexFormat.UInt32;
-            _mesh.subMeshCount = _parts.Count;
-            for (int i = 0; i < _parts.Count; i++)
-            {
-                var part = _parts[i];
-                _mesh.SetIndices(_indices, part.First, part.Count, MeshTopology.Triangles, i, false);
-            }
-            _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 40000f);
+            mesh.SetVertices(positions, 0, vertices, UploadFlags);
+            mesh.SetColors(colours, 0, vertices, UploadFlags);
+            mesh.SetUVs(0, uvs, 0, vertices, UploadFlags);
+            mesh.indexFormat = IndexFormat.UInt32;
+            mesh.subMeshCount = parts.Count;
+            for (int i = 0; i < parts.Count; i++)
+                mesh.SetIndices(indices, parts[i].First, parts[i].Count, MeshTopology.Triangles, i, false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 40000f);
         }
 
         private static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
