@@ -15,6 +15,8 @@ namespace FFXU.Runtime
         private readonly string? _shot;
         private readonly bool _besaid, _hold;
         private readonly double _deadline;
+        private readonly long _absoluteHold;
+        private bool _pauseRequested;
         private long _holdAt = -1;
         private double _heldSince = -1;
         private bool _slowed, _done;
@@ -22,6 +24,7 @@ namespace FFXU.Runtime
         {
             _world = world; _shot = shot; _besaid = besaid;
             _hold = shot != null && GameSettings.Flag("hold-shot");
+            _absoluteHold = _hold && long.TryParse(GameSettings.Arg("hold-update"), out var update) ? update : -1;
             _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
         }
         internal static bool WantsShot => GameSettings.Arg("shot") != null;
@@ -30,6 +33,8 @@ namespace FFXU.Runtime
             var shot = GameSettings.Arg("shot"); bool test = GameSettings.Flag("selftest-besaid");
             return shot != null || test ? new BesaidTest(world,shot,test) : null;
         }
+        internal static bool CanStartHold(long target, int modelsPending) => target >= 0 || modelsPending == 0;
+
         internal void Tick(GameHost host)
         {
             if (_done) return;
@@ -39,14 +44,16 @@ namespace FFXU.Runtime
                 Finish(false, $"timed out (level={_world.MapLevel}, models={_world.Posed.Models}, posed={_world.Posed.PosedBones}, objects={_world.ObjectsPlaced})");
                 return;
             }
-            if (host.View.Current is not { } s || !MapPrefetch.IsMapLevel(s.World.Level) || _world.MapLevel != s.World.Level) return;
+            if (host.View.Current is not { } s) return;
+            if (_absoluteHold >= 0 && CanStartHold(_absoluteHold, _world.ModelsPending) && !HoldExact(host, s.Update, time)) return;
+            if (!MapPrefetch.IsMapLevel(s.World.Level) || _world.MapLevel != s.World.Level) return;
             if (_besaid && (s.World.Map != 70 || !s.World.PlayerControl || _world.Posed.PosedBones <= 40 || _world.ObjectsPlaced == 0 || _world.Morphed.Meshes == 0)) return;
-            if (_world.ModelsPending != 0) return;
+            if (!CanStartHold(-1, _world.ModelsPending)) return;
             if (_hold)
             {
                 if (_heldSince < 0)
                 {
-                    if (_holdAt < 0) _holdAt = long.TryParse(GameSettings.Arg("hold-update"),out var u) ? u : s.Update + 150;
+                    if (_holdAt < 0) _holdAt = s.Update + 150;
                     if (s.Update < _holdAt)
                     {
                         if (!_slowed && s.Update >= _holdAt - 30) { _slowed = true; host.Game?.SetSpeed(.25); }
@@ -65,6 +72,34 @@ namespace FFXU.Runtime
             if (_shot == null) Finish(true,note);
             else { _done = true; _world.StartCoroutine(Capture(_shot,note)); }
         }
+        // Model imports run in the renderer. Park the native game before the
+        // absolute target, then step the exact remainder even if Unity skips frames.
+        private bool HoldExact(GameHost host, long update, double time)
+        {
+            if (_heldSince >= 0) return true;
+            if (host.Game is not { } game || update < _absoluteHold - 30) return false;
+            if (!_pauseRequested)
+            {
+                host.HoldPause(this, true);
+                _pauseRequested = true;
+            }
+            if (!game.IsPaused || game.SnapshotUpdate != update) return false;
+            if (update > _absoluteHold)
+            {
+                Finish(false, $"missed hold update {_absoluteHold} (parked at {update})");
+                return false;
+            }
+            if (update < _absoluteHold)
+            {
+                if (!game.Step((uint)(_absoluteHold - update))) Finish(false, "could not step to hold update");
+                return false;
+            }
+            host.View.HoldAtCurrent();
+            _heldSince = time;
+            Debug.Log($"ffx selftest: hold: held at update {update}");
+            return true;
+        }
+
         private IEnumerator Capture(string path, string note)
         {
             yield return new WaitForEndOfFrame();
