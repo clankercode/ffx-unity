@@ -1,58 +1,87 @@
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.UI.Battle;
 using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
 {
+    /// <summary>
+    /// The battle's standing UI: the turn order bar (<see cref="CtbBar"/>) down the right edge with the battlers'
+    /// live avatars (<see cref="BattlePortraits"/>), the party's gauges under it, and the damage numbers. It also
+    /// refreshes what the battle views share (<see cref="BattleData"/>) before any of them renders.
+    ///
+    /// Everything anchored to the screen sits in <see cref="BattleLayout.Container"/>.
+    /// </summary>
     internal sealed class BattleHudView
     {
         internal const int FirstMonster = 20;
-        private readonly VisualElement _root, _party, _next;
-        private readonly Label _order;
+        private readonly VisualElement _root, _safe, _party;
+        private readonly BattlePortraits _portraits = new();
+        private readonly CtbBar _bar;
         private readonly List<Gauge> _gauges = new();
         private readonly List<Pop> _pops = new();
-        private readonly List<Battler> _turns = new();
-        private readonly List<string> _turnNames = new();
         private int _popCount;
+        private bool _battle;
         internal int VisibleNumbers => _popCount;
+        /// <summary>For the checks: the bar's rows, the avatars with a picture, and the cells drawn so far.</summary>
+        internal CtbBar Bar => _bar;
+        internal BattlePortraits Portraits => _portraits;
+        internal static BattleHudView Current { get; private set; }
+        /// <summary>For the cost check: the bar and its avatars off, and the time and allocations of their code.</summary>
+        internal bool BarEnabled = true;
+        internal static bool Measure;
+        internal static long MeasuredTicks, MeasuredBytes;
 
         internal BattleHudView(VisualElement root)
         {
             _root = root;
-            _party = Ui.Panel(root, "battle-party", 440);
-            _party.style.right = Length.Percent(4); _party.style.bottom = Length.Percent(5);
-            _next = Ui.Panel(root, "turn-order");
-            _next.style.right = Length.Percent(4); _next.style.top = Length.Percent(4);
-            _next.style.maxWidth = Length.Percent(67);
-            _order = Ui.Label(_next);
-            Ui.Show(_party, false); Ui.Show(_next, false);
+            Current = this;
+            var sheet = Resources.Load<StyleSheet>("ffxu-battle");
+            if (sheet != null) root.styleSheets.Add(sheet);
+            _safe = BattleLayout.Container(root);
+            _bar = new CtbBar(_safe, _portraits, (actor, confirm) => BattleData.Shared.PickTarget?.Invoke(actor, confirm));
+            _party = Ui.Panel(_safe, "battle-party");
+            _party.AddToClassList("battle-party");
+            _party.style.right = BattleLayout.Margin; _party.style.bottom = BattleLayout.Margin;
+            Ui.Show(_party, false);
         }
 
         internal void Render(Snapshot s, UiText text)
         {
+            var data = BattleData.Shared;
+            data.Refresh(text.Game, s, text);
             bool battle = s.World.Battle && !s.Menus.BattleEnd.Open && !s.Menus.EscMenu;
-            _turns.Clear(); int count = 0;
+            int count = 0;
             if (battle)
+            {
+                int acting = data.View.ActingActor != BattleView.NoActor ? data.View.ActingActor
+                    : s.Menus.BattleWindow != 0 ? s.Menus.BattleCharacter : -1;
                 foreach (var b in s.Battlers)
                 {
-                    if (!b.Exists) continue;
-                    if (!b.Dead) _turns.Add(b);
-                    if (b.Index >= FirstMonster) continue;
+                    if (!b.Exists || b.Index >= FirstMonster) continue;
                     if (count == _gauges.Count) _gauges.Add(new Gauge(_party));
-                    _gauges[count++].Show(Name(s, text, b.Index), b);
+                    _gauges[count++].Show(data.Name(s, text, b.Index), b, b.Index == acting);
                 }
+            }
             for (int i = count; i < _gauges.Count; i++) Ui.Show(_gauges[i].Root, false);
             Ui.Show(_party, count > 0);
-            _turns.Sort(CompareTurn);
-            _turnNames.Clear();
-            for (int i = 0; i < _turns.Count && i < 8; i++)
+
+            // the bar takes the edge above the gauges
+            float top = BattleLayout.Margin, room = _safe.layout.height - top - BattleLayout.Margin - 12
+                - (count > 0 ? float.IsNaN(_party.layout.height) ? 150 : _party.layout.height : 0);
+            long ticks = 0, bytes = 0;
+            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
+            _bar.Place(top, BattleLayout.Margin);
+            _bar.Render(s, text, data, battle && BarEnabled, room);
+            if (Measure)
             {
-                var b = _turns[i]; var name = Name(s, text, b.Index);
-                _turnNames.Add(b.Index < FirstMonster ? name : $"[{name}]");
+                MeasuredTicks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+                MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
-            Ui.Show(_next, _turnNames.Count > 0);
-            if (_turnNames.Count > 0) Ui.Text(_order, "Next: " + string.Join(" › ", _turnNames));
+            if (_battle && !s.World.Battle) _portraits.Clear();
+            _battle = s.World.Battle;
+
             _popCount = 0;
             if (battle)
                 foreach (var n in s.Effects.Numbers)
@@ -64,8 +93,19 @@ namespace FFXU.Runtime.UI
             for (int i = _popCount; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
         }
 
+        /// <summary>Every frame: the bar's motion, the avatars due, and the damage numbers over their battlers.</summary>
         internal void Place()
         {
+            long ticks = 0, bytes = 0;
+            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
+            _bar.Tick(Time.unscaledDeltaTime);
+            if (_bar.Rows > 0 && GameHost.Instance?.View.Current is { } s)
+                _portraits.Render(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
+            if (Measure)
+            {
+                MeasuredTicks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+                MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
+            }
             if (_popCount == 0 || Ui.Camera == null) return;
             for (int i = 0; i < _popCount; i++)
             {
@@ -77,36 +117,80 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        private static int CompareTurn(Battler a, Battler b) => a.Ctb != b.Ctb ? a.Ctb.CompareTo(b.Ctb) : a.Index.CompareTo(b.Index);
-        internal static string Name(Snapshot s, UiText text, int index) => index < FirstMonster && index < s.Save.Members.Count
-            ? text.Member(s, index) : ActorOf(s, index) is { Model: { Length: > 0 } } a ? a.Model : $"#{index:x}";
+        /// <summary>A battler's name as shown anywhere: in the player's language, lettered when fiends share it.</summary>
+        internal static string Name(Snapshot s, UiText text, int index) => BattleData.Shared.Name(s, text, index);
+
         internal static Actor ActorOf(Snapshot s, int index)
         {
+            // the battle view knows the battler's own character record; the snapshot's order is the fallback
+            if (BattleData.Shared.View.Find(index) is { Slot: >= 0 } b)
+                foreach (var a in s.Actors)
+                    if (a.Slot == b.Slot) return a;
             int monster = index - FirstMonster;
             foreach (var a in s.Actors)
                 if (index < FirstMonster ? a.Kind == 0 && a.Id == index + 1 : a.Kind == 1 && monster-- == 0) return a;
             return null;
         }
 
+        private static VisualElement Box(VisualElement parent, string style)
+        {
+            var e = new VisualElement { pickingMode = PickingMode.Ignore };
+            e.AddToClassList(style);
+            parent.Add(e);
+            return e;
+        }
+
+        /// <summary>A party member's row: the name, and HP and MP as numbers over their meters.</summary>
         private sealed class Gauge
         {
             internal readonly VisualElement Root;
-            private readonly Label _label;
-            private readonly VisualElement _fill;
+            private readonly Label _name, _hp, _mp;
+            private readonly VisualElement _hpFill, _mpFill;
+            private int _shownHp = -1, _shownMaxHp = -1, _shownMp = -1, _shownMaxMp = -1;
+            private bool _low, _ko, _now;
+
             internal Gauge(VisualElement parent)
             {
-                Root = new VisualElement { pickingMode = PickingMode.Ignore }; parent.Add(Root);
-                _label = Ui.Label(Root);
-                var meter = new VisualElement { pickingMode = PickingMode.Ignore }; Root.Add(meter); meter.AddToClassList("ui-gauge");
-                _fill = new VisualElement { pickingMode = PickingMode.Ignore }; meter.Add(_fill); _fill.AddToClassList("ui-gauge-fill");
+                Root = Box(parent, "party-row");
+                _name = Ui.Label(Root, "party-name");
+                (_hp, _hpFill) = Stat(Root, "HP", "hp");
+                (_mp, _mpFill) = Stat(Root, "MP", "mp");
             }
-            internal void Show(string name, Battler b)
+
+            private static (Label, VisualElement) Stat(VisualElement parent, string tag, string kind)
+            {
+                var stat = Box(parent, "party-stat");
+                stat.AddToClassList("party-stat-" + kind);
+                var head = Box(stat, "party-head");
+                Ui.Label(head, "party-tag", tag);
+                var value = Ui.Label(head, "party-value");
+                value.AddToClassList("party-value-" + kind);
+                var fill = Box(Box(stat, "party-meter"), "party-fill");
+                fill.AddToClassList("party-fill-" + kind);
+                return (value, fill);
+            }
+
+            internal void Show(string name, Battler b, bool now)
             {
                 Ui.Show(Root, true);
-                float ratio = b.MaxHp == 0 ? 0 : Mathf.Clamp01((float)b.Hp / b.MaxHp);
-                Ui.Text(_label, $"{name}   HP {b.Hp}/{b.MaxHp}   MP {b.Mp}/{b.MaxMp}" + (b.Dead ? "    KO" : ""));
-                _fill.style.width = Length.Percent(ratio * 100);
-                _fill.style.backgroundColor = ratio <= .25f ? new Color(1f, .70f, .47f) : new Color(.52f, .78f, .73f);
+                Ui.Text(_name, name);
+                if (b.Hp != _shownHp || b.MaxHp != _shownMaxHp)
+                {
+                    _shownHp = b.Hp; _shownMaxHp = b.MaxHp;
+                    float ratio = b.MaxHp <= 0 ? 0 : Mathf.Clamp01((float)b.Hp / b.MaxHp);
+                    _hp.text = b.Hp + " / " + b.MaxHp;
+                    _hpFill.style.width = Length.Percent(ratio * 100);
+                    bool low = ratio <= .25f;
+                    if (low != _low) { _low = low; _hpFill.EnableInClassList("party-fill-low", low); }
+                }
+                if (b.Mp != _shownMp || b.MaxMp != _shownMaxMp)
+                {
+                    _shownMp = b.Mp; _shownMaxMp = b.MaxMp;
+                    _mp.text = b.Mp + " / " + b.MaxMp;
+                    _mpFill.style.width = Length.Percent(b.MaxMp <= 0 ? 0 : Mathf.Clamp01((float)b.Mp / b.MaxMp) * 100);
+                }
+                if (b.Dead != _ko) { _ko = b.Dead; Root.EnableInClassList("party-ko", _ko); }
+                if (now != _now) { _now = now; Root.EnableInClassList("party-now", now); }
             }
         }
 
@@ -115,11 +199,16 @@ namespace FFXU.Runtime.UI
             internal readonly Label Label;
             internal Vector3 At;
             internal float Rise;
+            private int _value = int.MinValue, _word = -1, _digits = -1;
             internal Pop(Label label) => Label = label;
             internal void Update(Actor a, BattleNumber n)
             {
-                string word = n.Word switch { 0x3a => "MP", 0x3b => "Miss", 0x3c => "Immune", 0x3d => "Overkill", _ => "" };
-                Ui.Text(Label, n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}");
+                if (n.Value != _value || n.Word != _word || n.Digits != _digits)
+                {
+                    _value = n.Value; _word = n.Word; _digits = n.Digits;
+                    string word = n.Word switch { 0x3a => "MP", 0x3b => "Miss", 0x3c => "Immune", 0x3d => "Overkill", _ => "" };
+                    Label.text = n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}";
+                }
                 At = GameStateView.FieldPoint(a.Position) + 14f * Vector3.up;
                 Rise = n.Age * 1.2f;
                 Label.style.opacity = Mathf.Clamp01((n.Life - n.Age) / 5f);
