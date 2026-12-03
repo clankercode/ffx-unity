@@ -200,6 +200,18 @@ namespace FFXU.Tests
                 Is.EqualTo(new[] { "C:\\" }));
         }
 
+        [Test]
+        public void BrowserSkipsMountsTheRuntimeCannotDescribe()
+        {
+            // x-left (2026-12-04): an autofs mount point Mono reports with no format broke "Find your game"
+            var mounts = new (string, string, DriveType)[] {
+                ("/", "ext4", DriveType.Fixed), ("/mnt/catalog", null, DriveType.Unknown), (null, "ext4", DriveType.Fixed),
+                ("/mnt/vol1", "", DriveType.Fixed), ("/proc", "proc", DriveType.Ram),
+            };
+            Assert.That(SetupBrowser.UsefulMounts(mounts, false), Is.EqualTo(new[] { "/", "/mnt/catalog", "/mnt/vol1" }));
+            Assert.DoesNotThrow(() => SetupBrowser.Places("/home/someone"));
+        }
+
         private static void MakeSave(string folder)
         {
             Directory.CreateDirectory(folder);
