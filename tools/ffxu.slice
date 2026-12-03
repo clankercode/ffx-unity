@@ -1,7 +1,9 @@
 # Shared resource cap for ffx-unity's heavy jobs (cargo, Unity, Godot): see tools/capped.sh.
+# CPUQuota: all of FFXU's jobs together use at most 12 of the machine's 32 cores.
 [Slice]
 MemoryMax=18G
 MemorySwapMax=0
+CPUQuota=1200%
 CPUWeight=50
 IOWeight=50
 OOMPolicy=stop

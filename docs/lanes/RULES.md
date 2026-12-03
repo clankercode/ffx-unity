@@ -94,6 +94,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   engine audio can reach the machine owner's desktop audio session, or hang at start-up (see
   `docs/building.md`). GPU benchmarks through the isolation script are the one exception: that script
   has its own private session.
+- **CPU limits** (the owner, 2026-12-04: three test players drove the load past 150 on 32 cores).
+  - **Per run:** every command run through `tools/capped.sh` gets four cores at most, and all of FFXU together
+    gets 12 (`tools/ffxu.slice`).
+  - **Under Xvfb:** `tools/headless-env.sh` limits the software renderer to two threads (`LP_NUM_THREADS`).
+  - **Players at once:** run at most two players at the same time.
+  - **Never** set `FFXU_CPU_QUOTA` or `FFXU_LP_THREADS` higher. Only `tools/bench.sh`'s real-GPU runs do,
+    and it handles that itself.
 - **Players always run under `timeout`** (`timeout 300 tools/capped.sh nice -n 10 .build/player/...`).
   `-quit` is an editor flag: a player ignores it and runs until killed. Check afterwards that no
   player of yours is left (`pgrep -af FFXUnity.x86_64`) and stop yours by exact PID.
