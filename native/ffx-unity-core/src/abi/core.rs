@@ -256,6 +256,21 @@ pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_paused(g: *mut Game, on: i32) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.set_paused(on != 0))) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_is_paused(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.is_paused())) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_step(g: *mut Game, updates: u32) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.step(updates))) }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_set_fast(g: *mut Game, on: i32) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.set_fast(on != 0))) }
 }
