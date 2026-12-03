@@ -43,4 +43,18 @@ if [[ ${1:-} == --runtime-max=* ]]; then
     properties=(--property="RuntimeMaxSec=${seconds}s" --property=TimeoutStopSec=5s)
     shift
 fi
+# A heavy build (cargo, the Unity CLI) waits for the machine-wide build lock (tools/shared.sh). tools/native.sh and
+# tools/unity.sh take it themselves and their capped runs inherit it; this covers direct calls. The job keeps the
+# lock's descriptor and releases it when it exits (Unity's helper servers don't keep inherited lock descriptors).
+build=
+for word in "$@"; do
+    case $word in nice|-n|[0-9]*|env|*=*) continue ;; cargo|cargo-*|unity) build=1 ;; esac
+    break
+done
+if [[ -n $build ]]; then
+    root=$(cd -- "$here/.." && pwd)
+    # shellcheck source=tools/shared.sh
+    . "$here/shared.sh"
+    take_build_lock
+fi
 exec systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-300%}" "${properties[@]}" "$@"
