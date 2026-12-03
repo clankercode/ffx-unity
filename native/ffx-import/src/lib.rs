@@ -668,6 +668,9 @@ impl Importer {
     }
 
     /// Extract a stock video by basename into the classic cache (not the game folder).
+    ///
+    /// # Errors
+    /// The movie name is invalid, the archive cannot supply it, or the cache cannot be written.
     pub fn import_movie(&self, name: &str, cache: &Path) -> Result<PathBuf> {
         let name = name.to_ascii_lowercase();
         let stem = name.strip_suffix(".webm").unwrap_or(&name);
