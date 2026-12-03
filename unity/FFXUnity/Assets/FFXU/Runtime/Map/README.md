@@ -87,6 +87,10 @@ within 4 units of it: there they would hide the room (a ceiling, an awning over 
 are kept. The first version cut them everywhere, which left a patchwork of holes in the roofs of Besaid Village's
 huts (their domes are part single-sided, part two-sided).
 
+Known: each of those huts still shows a small opening in its roof over the doorway. The walkable floor runs in
+through the door, so the roof above it counts as hanging over the floor. It shows the door from above and was
+accepted for this slice.
+
 An interior's reach beyond its floor stops half way to its geometry's furthest side (`WalkGeometry.ReachWithin`):
 its walls stand at the floor's edge, and what lies further out is the view through a door or a window.
 
