@@ -153,7 +153,26 @@ client implements:
   (a partial tail, the gait cap at 200, NaN and range rejects). The browser seat implements this layout first
   (Wander mode is presence only).
 
-  The chief sends the merge commit.
+  **ffx-wasm's browser Wander seat** is merged (`merge-perf1` at `6f57561`): opt-in and draw-only, with no game
+  writes, and live against `ffxmp-bot --presence-sim` (179 poses decoded). Their parity list for a second client:
+  - a Pose at 15 Hz, counted in simulation updates: send the 29-byte base, accept the 35-byte avatar tail, and apply
+    the reader rules;
+  - take a seat only when `RoomJoined.mode` is 4 (Wander), after `ReplayDone`. In any other mode, leave and rejoin as
+    a spectator (a host just leaves). On `room_full`, stay in the lobby;
+  - bound role changes, so a mode that flips back and forth doesn't churn;
+  - never decide admission from `RoomList`.
+
+  **ffx-multiplayer's avatars** (mod `main` at `4d76e39`): remote players walk as any of 14 field models (8 party
+  and 6 story NPCs), loaded on demand. The wire is unchanged: the pose's optional tail is `model` (`u16`, offset 29)
+  then `gait` (`f32`, offset 31). A client that draws remote players maps `model` to its own models and falls back
+  to the colour ring for a key it doesn't know. The keys are in the mod's `Presence/Avatar.Pure.cs` (`AvatarModels`).
+  FFXU could draw these with `StateView3D`'s character models, which it already loads.
+
+  **ffx-multiplayer's NetLab lite** (mod `main` at `51035eb`): a client-local network lab below the transport (delay,
+  jitter, loss and bandwidth per direction; one-shot faults: Cut, Outage with a reconnect embargo, Stall,
+  Half-open), set from F9 or `FFXMP_NETLAB=<preset>[,knob=value...]`. The wire is unchanged. A lab in FFXU would
+  parse the shared vector, relay `netlab-proxy` `docs/netlab-presets.json`, the same way, so a preset such as
+  `wan100` means the same in every client.
 
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
