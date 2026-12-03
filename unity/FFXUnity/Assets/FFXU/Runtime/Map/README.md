@@ -65,8 +65,25 @@ The picture is made in two steps, so the costly one need not run every frame:
    frame (vignette, ring, shape in alpha) are drawn over it.
 
 While the player walks, the room's picture is redrawn at 20 Hz, a little wider than the circle; the markers and the
-glide between redraws run at the full frame rate. When neither the camera nor any marker moved, nothing is drawn at
-all: the last picture stays. While the room map opens, and while it is open, the room is redrawn every frame.
+glide between redraws run at the full frame rate. When neither the camera nor any marker moved, both pictures are
+drawn again only about twice a second (so that a door that opened or a light that changed still shows). While the
+room map opens the room is redrawn every frame; once open, when the view is dragged (up to 60 Hz), and its markers
+every frame (the ring around the player moves).
+
+## Cost
+
+Measured with `--map-bench` at Besaid's beach (developer save 7), 1920x1080, Vulkan, on a Radeon RX 5700 XT (RADV),
+six seconds a phase, each beside a baseline without the map (2026-12-04):
+
+| | GPU, over the baseline | The map on the main thread |
+| --- | --- | --- |
+| Minimap, standing | 0.01 ms | 0.19 ms |
+| Minimap, walking | 0.03 ms | 0.31 ms |
+| Minimap, the room redrawn every frame (worst case) | 0.16 ms | 0.67 ms |
+| Room map, open | 0.27 ms | 0.33 ms |
+| Room map, the room redrawn every frame (dragging) | 0.80 ms | 0.79 ms |
+
+The baselines were 1.59 ms of GPU time a frame. The map allocated nothing in any phase (0 bytes a frame).
 
 **The floor field.** `WalkGeometry` bakes a small texture over the room: for each texel, the distance to the walkable
 floor and the height of the nearest floor. `MapSurface.shader` reads it to drop everything far from the floor and
