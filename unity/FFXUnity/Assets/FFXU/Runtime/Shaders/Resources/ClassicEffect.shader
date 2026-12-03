@@ -37,7 +37,6 @@ Shader "FFXU/Classic/Effect"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
             TEXTURE2D(_Tex);
-            SAMPLER(sampler_Tex);
             TEXTURE2D_X(_ffx_effect_copy);
             CBUFFER_START(UnityPerMaterial)
             float _Form,_AddressU,_AddressV;
@@ -61,8 +60,13 @@ Shader "FFXU/Classic/Effect"
                     #endif
                     t=float4(SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,uv).rgb,1);
                 #elif FFX_TEXTURE
-                    if (_AddressU<1.5 && _AddressV<1.5) t=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,i.uv);
-                    else t=SAMPLE_TEXTURE2D(_Tex,sampler_LinearClamp,float2(Address(i.uv.x,_AddressU),Address(i.uv.y,_AddressV)));
+                    // The game uploads a file texture's stored rows (bottom first) and samples them at
+                    // (u, v); the import gives upright rows (top first), which Unity places from v = 0
+                    // up, so the same texel is at (u, 1 - v), as gd-ffx's flip_v (effects-draw.md,
+                    // "Texture coordinates"). The address mode applies after the flip, as there.
+                    float2 uv=float2(i.uv.x,1-i.uv.y);
+                    if (_AddressU<1.5 && _AddressV<1.5) t=SAMPLE_TEXTURE2D(_Tex,sampler_TrilinearRepeat,uv);
+                    else t=SAMPLE_TEXTURE2D(_Tex,sampler_TrilinearClamp,float2(Address(uv.x,_AddressU),Address(uv.y,_AddressV)));
                 #endif
                 float4 c=t*i.c*2;
                 if (_Form==1) c.rgb=c.a*min(c.rgb,1);
