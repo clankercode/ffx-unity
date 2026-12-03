@@ -12,12 +12,12 @@ own shader.
 - **The minimap** (a circle, top right): the room around the player from an angled camera, turned so that where the
   game's camera looks is up. The walkable floor glows, with a bright rim along its edges and a gate on each exit.
   The room's real geometry sits under it, darkened and outlined, with everything above head height removed so
-  interiors open up. The room's name is on the lower edge.
+  interiors open up. The place's name is on the lower edge.
 - **Markers:** the player (an arrow that shows facing), the party, people, creatures, save spheres, treasure chests
   and exits. Save spheres, chests and exits beyond the circle's edge are pinned to the rim with a pointer.
 - **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
-  of a second while its camera pulls out to frame the whole room. The game is held while it is open. Each exit is
-  labelled with the place it leads to.
+  of a second while its camera pulls out to frame the whole room, in the part of the panel that the title and the
+  legend leave free. The game is held while it is open. Each exit is labelled with the place it leads to.
   - Orbit: drag with the left button, the pad's right stick, or the arrow keys.
   - Zoom: the wheel, the pad's triggers, or a pinch.
   - Pan: drag with the right button, the pad's left stick, or two fingers.
@@ -46,6 +46,7 @@ one run:
 | `MapMarkers.cs` | Which actors are marked and how; the markers' mesh. |
 | `MapRenderer.cs` | The command buffers that draw the picture. |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
+| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). |
 | `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
@@ -71,6 +72,14 @@ knowing anything about a particular room.
 **Rooms without 3D geometry** (the game's painted rooms) are drawn from the walk mesh alone, as a lit slab with a
 grid (`MapSlab.shader`).
 
+## The place's name
+
+The title and the minimap's caption show the place the game's own save screen would name a save made on this spot:
+`ffxu_save_place` (the game's `AtelGetSaveDic`: the place a script forced, else the running script's own), then
+`FfxGame.PlaceName`, which is what the save screens read. So the map and the save screens always agree. The name
+can change inside one room: Besaid's first map is "Besaid - Beach" on the sand, though its script's header says
+"Besaid - Port". The map catalogue's name for the room is used only where the game has no place for the spot.
+
 ## Markers: what is real
 
 Markers come only from the game's live state and the room's own script. Nothing is guessed:
@@ -84,6 +93,11 @@ Markers come only from the game's live state and the room's own script. Nothing 
 - **Exits:** the room script's triggers that change the map and have a line or a point in the script's constants.
   Triggers with no place are left out. The label is the destination's place name from the map catalogue; an exit
   whose destination has no name gets a marker and no label.
+
+**When markers meet.** The player's arrow is drawn last and never moves. An exit, a save sphere or a chest that
+would sit under it, or under one another, is moved aside on the screen by its own width (`MapMarkers.Spread`);
+people stay where they stand. In the room map an exit's label takes the first free place above or below its marker,
+near or further off, joined to it by a line, and never covers the player's tag, a marker or another label.
 
 Not shown, because the data is not in the state API yet: the current objective's direction (the game's guide map
 destination marker) and the game's own "minimap off" flag. Both need a small native read.

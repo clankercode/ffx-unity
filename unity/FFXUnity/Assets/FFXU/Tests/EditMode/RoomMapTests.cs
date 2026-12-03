@@ -329,6 +329,87 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheRoomMapCentresAndFillsOnTheFloorsOutline()
+        {
+            var data = MapData.Parse(Json, 70)!;
+            var g = WalkGeometry.Build(data.Walk!, data.Exits, 32);
+            Assert.That(g.Hull.Length, Is.EqualTo(4), "the square floor's four corners; the strip the player cannot enter is not framed");
+            // an L-shaped outline far from the given centre
+            var outline = new[] { new Vector3(100, 0, 0), new Vector3(700, 5, 0), new Vector3(700, 0, 200), new Vector3(300, 20, 900), new Vector3(100, 0, 900) };
+            foreach (float yaw in new[] { 0f, 60f, 215f })
+            {
+                var pose = MapPose.Frame(outline, new Vector3(0, 0, 0), yaw, 52, 30, 16f / 9, .8f);
+                var projector = new MapProjector(pose, new Vector2(1600, 900), 900);
+                float left = 1, right = -1, bottom = 1, top = -1;
+                foreach (var point in outline)
+                {
+                    Assert.That(projector.Project(point, out var at), Is.True);
+                    left = Mathf.Min(left, at.x / 800); right = Mathf.Max(right, at.x / 800);
+                    bottom = Mathf.Min(bottom, at.y / 450); top = Mathf.Max(top, at.y / 450);
+                }
+                Assert.That(Mathf.Max(Mathf.Max(-left, right), Mathf.Max(-bottom, top)), Is.EqualTo(.8f).Within(.03f), $"yaw {yaw}: fills the frame to its margin");
+                Assert.That(Mathf.Abs(left + right), Is.LessThan(.06f), $"yaw {yaw}: centred across");
+                Assert.That(Mathf.Abs(bottom + top), Is.LessThan(.06f), $"yaw {yaw}: centred up and down");
+            }
+        }
+
+        [Test]
+        public void TheRoomMapKeepsTheRoomClearOfTheTitleAndTheLegend()
+        {
+            var outline = new[] { new Vector3(-300, 0, -900), new Vector3(250, 0, -900), new Vector3(400, 30, 700), new Vector3(-300, 0, 500) };
+            // the window the panel leaves: narrower, and lower than the middle (a title above, a legend below)
+            var window = new Rect(-.9f, -.8f, 1.8f, 1.5f);
+            foreach (float yaw in new[] { 0f, 135f, 290f })
+            {
+                var pose = MapPose.Frame(outline, new Vector3(50, 0, 60), yaw, 52, 30, 1.72f, window);
+                var projector = new MapProjector(pose, new Vector2(1720, 1000), 1600);
+                float left = 2, right = -2, bottom = 2, top = -2;
+                foreach (var point in outline)
+                {
+                    Assert.That(projector.Project(point, out var at), Is.True);
+                    left = Mathf.Min(left, at.x / 860); right = Mathf.Max(right, at.x / 860);
+                    bottom = Mathf.Min(bottom, at.y / 500); top = Mathf.Max(top, at.y / 500);
+                }
+                Assert.That(left, Is.GreaterThan(window.xMin - .02f), $"yaw {yaw}: inside on the left");
+                Assert.That(right, Is.LessThan(window.xMax + .02f), $"yaw {yaw}: inside on the right");
+                Assert.That(bottom, Is.GreaterThan(window.yMin - .02f), $"yaw {yaw}: above the legend");
+                Assert.That(top, Is.LessThan(window.yMax + .02f), $"yaw {yaw}: below the title");
+                Assert.That((left + right) * .5f, Is.EqualTo(window.center.x).Within(.04f), $"yaw {yaw}: centred across the window");
+                Assert.That((bottom + top) * .5f, Is.EqualTo(window.center.y).Within(.04f), $"yaw {yaw}: centred up and down the window");
+                Assert.That(Mathf.Max((right - left) / window.width, (top - bottom) / window.height), Is.EqualTo(1).Within(.04f), $"yaw {yaw}: fills the window one way");
+            }
+        }
+
+        [Test]
+        public void ThingsOnOneSpotPartAndNothingHidesUnderThePlayer()
+        {
+            // the player, an exit and a save sphere on one spot, a person beside them, a chest far off
+            var at = new[] { new Vector2(100, 50), new Vector2(100, 50), new Vector2(101, 50), new Vector2(104, 52), new Vector2(400, 0), new Vector2(100, 50) };
+            var radius = new[] { 10f, 7, 7, 4, 6, 7 };
+            const byte thing = MapMarkers.Drawn | MapMarkers.Thing;
+            var how = new byte[] { MapMarkers.Drawn, thing, thing, MapMarkers.Drawn, thing, 0 };
+            MapMarkers.Spread(at, radius, how, at.Length, 0, 2);
+            Assert.That(at[0], Is.EqualTo(new Vector2(100, 50)), "the player stays");
+            Assert.That(Vector2.Distance(at[1], at[0]), Is.GreaterThanOrEqualTo(18.9f), "the exit is clear of the player");
+            Assert.That(Vector2.Distance(at[2], at[0]), Is.GreaterThanOrEqualTo(18.9f), "the save sphere is clear of the player");
+            Assert.That(Vector2.Distance(at[1], at[2]), Is.GreaterThanOrEqualTo(12f), "and they are clear of each other");
+            Assert.That(Vector2.Distance(at[1], at[0]), Is.LessThan(45), "but still beside the spot");
+            Assert.That(at[3], Is.EqualTo(new Vector2(104, 52)), "people stay where they stand");
+            Assert.That(at[4], Is.EqualTo(new Vector2(400, 0)), "a marker with room is not moved");
+            Assert.That(at[5], Is.EqualTo(new Vector2(100, 50)), "a marker that is not drawn is not moved");
+            // the same input gives the same picture: no flicker
+            var again = new[] { new Vector2(100, 50), new Vector2(100, 50), new Vector2(101, 50) };
+            MapMarkers.Spread(again, radius, how, 3, 0, 2);
+            var third = new[] { new Vector2(100, 50), new Vector2(100, 50), new Vector2(101, 50) };
+            MapMarkers.Spread(third, radius, how, 3, 0, 2);
+            Assert.That(again, Is.EqualTo(third));
+            // without a player the things still part
+            var alone = new[] { new Vector2(0, 0), new Vector2(0, 0) };
+            MapMarkers.Spread(alone, new[] { 5f, 5f }, new[] { thing, thing }, 2, -1, 2);
+            Assert.That(Vector2.Distance(alone[0], alone[1]), Is.GreaterThanOrEqualTo(11.9f));
+        }
+
+        [Test]
         public void PosesBlendTheShortWayRound()
         {
             var a = new MapPose(Vector3.zero, 350, 56, 100, 30);

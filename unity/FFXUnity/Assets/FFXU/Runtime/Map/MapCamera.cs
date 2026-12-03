@@ -59,6 +59,46 @@ namespace FFXU.Runtime.RoomMap
             return distance;
         }
 
+        /// <summary>
+        /// Where to look and from how far, so that all of <paramref name="points"/> sit inside the picture, centred,
+        /// and fill <paramref name="fill"/> of its width or height.
+        /// </summary>
+        public static MapPose Frame(Vector3[] points, Vector3 centre, float yaw, float pitch, float fov, float aspect, float fill = .86f) =>
+            Frame(points, centre, yaw, pitch, fov, aspect, new Rect(-fill, -fill, 2 * fill, 2 * fill));
+
+        /// <summary>
+        /// The same into a part of the picture: <paramref name="window"/> is in the picture's own measure (-1 to 1
+        /// across and up). The points end up centred in the window and touch its sides or its top and bottom.
+        /// The look point slides along the ground; the angles stay.
+        /// </summary>
+        public static MapPose Frame(Vector3[] points, Vector3 centre, float yaw, float pitch, float fov, float aspect, Rect window)
+        {
+            var inverse = Quaternion.Inverse(Quaternion.Euler(pitch, yaw, 0));
+            var flat = Quaternion.Euler(0, yaw, 0);
+            float ty = Mathf.Tan(fov * .5f * Mathf.Deg2Rad), tx = ty * aspect;
+            float climb = Mathf.Max(Mathf.Sin(pitch * Mathf.Deg2Rad), .2f);
+            float halfX = Mathf.Max(window.width * .5f, .05f), halfY = Mathf.Max(window.height * .5f, .05f);
+            // far enough to start with that every point is in front of the eye
+            float reach = 1;
+            for (int i = 0; i < points.Length; i++) reach = Mathf.Max(reach, (points[i] - centre).magnitude);
+            float distance = reach * (1 + 1 / Mathf.Min(tx * halfX, ty * halfY));
+            // sliding changes the size a little and the distance the middle, so go round until both hold
+            for (int round = 0; round < 12 && points.Length > 0; round++)
+            {
+                float left = float.MaxValue, right = float.MinValue, bottom = float.MaxValue, top = float.MinValue;
+                for (int i = 0; i < points.Length; i++)
+                {
+                    var p = inverse * (points[i] - centre);
+                    float depth = Mathf.Max(distance + p.z, distance * .02f), x = p.x / (depth * tx), y = p.y / (depth * ty);
+                    left = Mathf.Min(left, x); right = Mathf.Max(right, x); bottom = Mathf.Min(bottom, y); top = Mathf.Max(top, y);
+                }
+                float sx = ((left + right) * .5f - window.center.x) * tx * distance, sy = ((bottom + top) * .5f - window.center.y) * ty * distance / climb;
+                centre += flat * new Vector3(sx, 0, sy);
+                distance = Mathf.Max(distance * Mathf.Max((right - left) / (2 * halfX), (top - bottom) / (2 * halfY)), 1);
+            }
+            return new MapPose(centre, yaw, pitch, distance, fov);
+        }
+
         /// <summary>The heading (the yaw that puts it up on the screen) of a direction on the ground.</summary>
         public static float Heading(Vector3 forward, float fallback)
         {

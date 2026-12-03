@@ -14,7 +14,7 @@
     border-radius: 4px; border-width: 1px; border-color: rgba(243, 199, 135, 0.6); background-color: rgba(243, 199, 135, 0.1);
     -unity-text-align: middle-center;
 }
-.map-chrome { position: absolute; }
+.map-chrome { position: absolute; overflow: hidden; }
 .map-head { position: absolute; left: 28px; top: 20px; }
 .map-kicker { color: #84c8ba; font-size: 12px; letter-spacing: 3px; -unity-font-style: bold; margin: 0; padding: 0; }
 .map-title { color: #f6f7ee; font-size: 30px; -unity-font-style: bold; margin: 2px 0 0 0; padding: 0; text-shadow: 0 2px 6px rgba(2, 12, 16, 0.9); }
@@ -36,11 +36,12 @@
 .map-hint { color: #9dbcb9; font-size: 13px; margin: 0 14px 0 0; padding: 0; }
 .map-pin { position: absolute; left: 50%; top: 50%; width: 0; height: 0; align-items: center; justify-content: flex-end; }
 .map-exit {
-    position: absolute; bottom: 13px; color: #fff0d0; font-size: 14px; white-space: nowrap; margin: 0;
+    position: absolute; color: #fff0d0; font-size: 14px; white-space: nowrap; margin: 0;
     padding: 2px 9px 3px 9px; border-radius: 4px; background-color: rgba(6, 22, 29, 0.86);
     border-width: 1px; border-color: rgba(243, 199, 135, 0.5); border-bottom-width: 2px; border-bottom-color: #f3c787;
 }
+.map-stem { position: absolute; width: 2px; background-color: rgba(243, 199, 135, 0.85); }
 .map-you {
-    position: absolute; top: 12px; color: #1c1405; font-size: 11px; -unity-font-style: bold; letter-spacing: 1px; margin: 0;
+    position: absolute; top: 17px; color: #1c1405; font-size: 11px; -unity-font-style: bold; letter-spacing: 1px; margin: 0;
     padding: 1px 7px 2px 7px; border-radius: 8px; background-color: #ffd67a;
 }

@@ -144,6 +144,48 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The quad's half size over the shape's radius (the shader's PAD).</summary>
         internal const float Pad = 2.2f;
 
+        /// <summary>How a marker is drawn this frame (bits): on the picture, on the minimap's rim, a thing that keeps clear of other things.</summary>
+        public const byte Drawn = 1, OnRim = 2, Thing = 4;
+
+        /// <summary>
+        /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another and
+        /// none sits under marker <paramref name="keep"/> (the player, which does not move; -1 for none). People
+        /// stay where they stand. Things on the same spot part in a fixed direction, so the picture does not
+        /// flicker. Allocates nothing.
+        /// </summary>
+        public static void Spread(Vector2[] at, float[] radius, byte[] how, int count, int keep, float gap)
+        {
+            bool kept = keep >= 0 && keep < count && (how[keep] & Drawn) != 0;
+            for (int round = 0; round < 3; round++)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (i == keep || (how[i] & (Drawn | Thing)) != (Drawn | Thing)) continue;
+                    for (int j = i + 1; j < count; j++)
+                        if (j != keep && (how[j] & (Drawn | Thing)) == (Drawn | Thing))
+                            Part(ref at[i], ref at[j], radius[i] + radius[j] + gap, .5f, i * 7 + j);
+                }
+                if (!kept) continue;
+                for (int i = 0; i < count; i++)
+                {
+                    if (i == keep || (how[i] & (Drawn | Thing)) != (Drawn | Thing)) continue;
+                    var still = at[keep];
+                    Part(ref at[i], ref still, radius[i] + radius[keep] + gap, 1, i);
+                }
+            }
+        }
+
+        private static void Part(ref Vector2 a, ref Vector2 b, float apart, float share, int seed)
+        {
+            var d = a - b;
+            float distance = d.magnitude;
+            if (distance >= apart) return;
+            if (distance < 1e-3f) { float angle = seed * 2.39996f + .6f; d = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)); }
+            else d /= distance;
+            a += d * ((apart - distance) * share);
+            b -= d * ((apart - distance) * (1 - share));
+        }
+
         /// <summary>
         /// Where a marker goes in a round frame of <paramref name="radius"/> pixels: itself when inside, else
         /// (only with <paramref name="pin"/>) on the rim towards it, fading with its distance beyond the rim.
