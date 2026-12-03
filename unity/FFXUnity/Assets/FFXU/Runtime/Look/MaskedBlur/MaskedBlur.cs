@@ -26,6 +26,8 @@ namespace FFXU.Runtime.Looks
         public const float ReferenceHeight = 1080f;
         /// <summary>Sigma, in source pixels, of pyramid level 1 read through the smooth filter; level k is 2^(k-1) times it.</summary>
         public const float Level1Sigma = 1.5f;
+        /// <summary>The mask's slope (for the refraction) is the difference over this many reference pixels either way.</summary>
+        public const float GradientStep = 3f;
 
         private static readonly int SourceId = Shader.PropertyToID("_MbSource");
         private static readonly int SourceTexelId = Shader.PropertyToID("_MbSourceTexel");
@@ -91,8 +93,8 @@ namespace FFXU.Runtime.Looks
         }
 
         /// <summary>The composite pass's values and the pyramid's level count for these settings (also for tools and tests).</summary>
-        public static void Compute(in MaskedBlurSettings s, int width, int height, int maskWidth, int maskHeight,
-            bool hasMask, bool destinationIsSrgb, out Uniforms u, out int levels)
+        public static void Compute(in MaskedBlurSettings s, int width, int height, bool hasMask, bool destinationIsSrgb,
+            out Uniforms u, out int levels)
         {
             float pixels = height / ReferenceHeight;
             float min = Mathf.Clamp(s.MinRadius * pixels, 0, MaxRadius), max = Mathf.Clamp(s.MaxRadius * pixels, 0, MaxRadius);
@@ -100,7 +102,10 @@ namespace FFXU.Runtime.Looks
             u.MaskSt = new Vector4(s.MaskScale.x, s.MaskScale.y, s.MaskOffset.x, s.MaskOffset.y);
             u.MaskChannel = s.MaskChannel;
             u.MaskTone = new Vector4(s.MaskContrast, s.MaskBias, s.Polarity == MaskPolarity.BrightIsBlurred ? 1 : 0, hasMask ? 1 : 0);
-            u.MaskStep = new Vector4(1f / Mathf.Max(1, maskWidth), 1f / Mathf.Max(1, maskHeight), 0, 0);
+            // The mask's slope is read over a fixed distance on the picture, so the bend does not change with the
+            // mask's resolution.
+            u.MaskStep = new Vector4(GradientStep / ReferenceHeight * height / Mathf.Max(1, width) * s.MaskScale.x,
+                GradientStep / ReferenceHeight * s.MaskScale.y, 0, 0);
             u.Blur = new Vector4(min, max, levels, s.ShowAmount ? 1 : 0);
             float bendX = pixels / Mathf.Max(1, width), bendY = pixels / Mathf.Max(1, height);
             u.Optics = hasMask
@@ -156,14 +161,8 @@ namespace FFXU.Runtime.Looks
             int width = sourceInfo.width, height = sourceInfo.height;
             if (width <= 0 || height <= 0) return;
             bool hasMask = mask.IsValid();
-            int maskWidth = 1, maskHeight = 1;
-            if (hasMask)
-            {
-                var maskInfo = graph.GetRenderTargetInfo(mask);
-                maskWidth = maskInfo.width; maskHeight = maskInfo.height;
-            }
             bool srgb = GraphicsFormatUtility.IsSRGBFormat(graph.GetRenderTargetInfo(destination).format);
-            Compute(settings, width, height, maskWidth, maskHeight, hasMask, srgb, out var uniforms, out int levels);
+            Compute(settings, width, height, hasMask, srgb, out var uniforms, out int levels);
 
             // The pyramid first (the graph runs passes in the order they are added): each level is the one above
             // it, halved. The levels are small (a third of the source's pixels in all), keep the source's format

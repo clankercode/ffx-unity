@@ -36,7 +36,10 @@ namespace FFXU.Runtime.Looks
         public float Brightness, Saturation;
         /// <summary>Light added where the mask is bright (rgb, usually dim): the mask shows as light on the glass.</summary>
         public Color Light;
-        /// <summary>How far the mask's slope bends the view, in pixels per unit of mask difference. 0 is off.</summary>
+        /// <summary>
+        /// How far the mask's slope bends the view: pixels per unit of mask difference across
+        /// <see cref="MaskedBlur.GradientStep"/> pixels either way. 0 is off.
+        /// </summary>
         public float Refraction;
         /// <summary>How much further red bends, and blue less, than green (pixels, as Refraction). 0 is off.</summary>
         public float Chromatic;

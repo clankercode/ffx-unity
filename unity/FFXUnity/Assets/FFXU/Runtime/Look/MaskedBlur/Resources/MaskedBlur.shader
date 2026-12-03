@@ -25,7 +25,7 @@ Shader "Hidden/FFXU/Look/MaskedBlur"
         float4 _MbMaskST;       // xy: scale, zw: offset
         float4 _MbMaskChannel;  // weights of the mask's channels
         float4 _MbMaskTone;     // x: contrast, y: bias, z: 1 when bright is blurred, w: 1 when there is a mask
-        float4 _MbMaskStep;     // xy: the gradient's step in mask UV
+        float4 _MbMaskStep;     // xy: the gradient's step in mask UV (a fixed distance on the picture)
         float4 _MbBlur;         // x: minimum sigma, y: maximum sigma (source pixels), z: level count, w: debug view
         float4 _MbOptics;       // xy: refraction in UV per unit of mask gradient, zw: the same for the chromatic split
         float4 _MbTint;         // rgb: tint x brightness, a: saturation

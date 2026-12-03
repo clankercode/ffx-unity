@@ -13,8 +13,9 @@ namespace FFXU.Runtime.Looks
         public int MaskHeight;
 
         /// <summary>
-        /// Frosted water glass, tasteful first: slow, soft, low contrast. Bright filaments are the clear streaks
-        /// (bright = sharp, the owner's first ask); everything else is softly blurred.
+        /// Frosted water glass, tasteful first: slow, soft, low contrast. Bright filaments are the clearer streaks
+        /// (bright = sharp, the owner's first ask); everything else is softly blurred. The streaks keep a small
+        /// blur of their own: a thin strip of the fully sharp picture shows its fine texture as a row of dots.
         /// </summary>
         public static CausticGlassLook Default
         {
@@ -24,8 +25,8 @@ namespace FFXU.Runtime.Looks
                 look.Caustics.Scale = 1.5f;
                 look.Caustics.Speed = .35f;
                 look.Caustics.Sharpness = .35f;
-                look.Blur.MinRadius = 1.5f;
-                look.Blur.MaxRadius = 14f;
+                look.Blur.MinRadius = 2.5f;
+                look.Blur.MaxRadius = 12f;
                 look.Blur.Polarity = MaskPolarity.BrightIsSharp;
                 return look;
             }
