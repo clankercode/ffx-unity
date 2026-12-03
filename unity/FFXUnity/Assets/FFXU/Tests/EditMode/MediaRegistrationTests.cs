@@ -68,6 +68,7 @@ namespace FFXU.Tests
             Assert.Throws<ArgumentException>(() => AudioReplacements.RegisterMovieFile("synthetic", @"\\?\C:\synthetic.webm"));
             Assert.Throws<ArgumentException>(() => AudioReplacements.RegisterMovieFile("synthetic", @"\\.\C:\synthetic.webm"));
             Assert.Throws<ArgumentException>(() => AudioReplacements.RegisterMovieFile("synthetic", "pack/synthetic.webm"), "relative");
+            Assert.Throws<ArgumentException>(() => AudioReplacements.RegisterMovieFile("synthetic", "C:synthetic.webm"), "drive-relative");
             Assert.Throws<ArgumentException>(() => AudioReplacements.RegisterMovieFile("synthetic", Path.Combine(_dir, "pack", "missing.webm")));
             Assert.Throws<ArgumentException>(() => AudioReplacements.RegisterMovieFile("synthetic", Path.Combine(_dir, "pack", "synthetic.txt")));
             Assert.Throws<ArgumentException>(() => AudioReplacements.RegisterMovieFile("synthetic", ""));

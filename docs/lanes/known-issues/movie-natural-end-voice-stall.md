@@ -8,7 +8,7 @@ Developer save 22 is the Luca arrival (`lchb0201`, map 267). There, movie 24 (`L
 
 - No character loads (c001, c005).
 - No map change.
-- The selftest fails with `timed out (movie phase 3)`.
+- The selftest fails with `no map change within 120 s after the movie's natural end` (before 2026-12-04: `timed out (movie phase 3)`).
 
 The game itself keeps updating at 13-19 fps, so it is not a hang.
 
@@ -48,8 +48,8 @@ The stall is load-dependent. Two players at once stalled 2 of 2 times:
 ```sh
 export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
 run() {  # NAME
-  FFX_AUDIO_LOG=1 FFX_HOST_NOTES=1 FFX_NO_STEAM=1 PULSE_SERVER=unix:/nonexistent \
-  xvfb-run -a -s '-screen 0 1280x720x24' timeout 330 tools/capped.sh nice -n 10 \
+  FFX_AUDIO_LOG=1 FFX_HOST_NOTES=1 FFX_NO_STEAM=1 timeout 330 tools/capped.sh nice -n 10 \
+  tools/headless-env.sh xvfb-run -a -s '-screen 0 1280x720x24' \
     .build/player/linux64/FFXUnity.x86_64 -screen-width 1280 -screen-height 720 \
     -logFile "$PWD/.scratch/stall/$1.log" --data-dir="$PWD/.scratch/stall/$1-data" --language=en \
     --assume-focus --selftest-movie --movie-natural --devsave=22

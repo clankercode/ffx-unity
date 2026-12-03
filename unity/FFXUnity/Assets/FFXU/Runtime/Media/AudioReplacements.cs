@@ -61,7 +61,7 @@ namespace FFXU.Runtime.Media
         /// their own folder; empty allows any local file.</summary>
         public static readonly List<string> AllowedRoots = new();
 
-        /// <summary>Registers a local movie file. The path must be rooted and local (no UNC share, no device path),
+        /// <summary>Registers a local movie file. The path must be fully qualified and local (no drive-relative <c>C:file</c>, no UNC share, no device path),
         /// name an existing <c>.webm</c>, <c>.mp4</c>, <c>.m4v</c> or <c>.mov</c> file, and lie under <paramref name="root"/>
         /// (or one of <see cref="AllowedRoots"/>) when given. Throws <see cref="ArgumentException"/> otherwise.</summary>
         public static IDisposable RegisterMovieFile(string id, string path, bool replaceSound = true, string? root = null)
@@ -73,8 +73,8 @@ namespace FFXU.Runtime.Media
         internal static string ValidateMovieFile(string path, string? root = null)
         {
             if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("A movie file path is required.", nameof(path));
-            if (IsRemoteOrDevice(path) || !System.IO.Path.IsPathRooted(path))
-                throw new ArgumentException($"A movie file must be a rooted local path: {path}", nameof(path));
+            if (IsRemoteOrDevice(path) || !System.IO.Path.IsPathFullyQualified(path))
+                throw new ArgumentException($"A movie file must be a full local path: {path}", nameof(path));
             string full = System.IO.Path.GetFullPath(path);
             if (IsRemoteOrDevice(full)) throw new ArgumentException($"A movie file must be a local path: {path}", nameof(path));
             string ext = System.IO.Path.GetExtension(full);
@@ -99,7 +99,7 @@ namespace FFXU.Runtime.Media
 
         private static bool Under(string full, string root)
         {
-            if (string.IsNullOrWhiteSpace(root) || IsRemoteOrDevice(root) || !System.IO.Path.IsPathRooted(root)) return false;
+            if (string.IsNullOrWhiteSpace(root) || IsRemoteOrDevice(root) || !System.IO.Path.IsPathFullyQualified(root)) return false;
             string r = System.IO.Path.GetFullPath(root).TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
             var cmp = Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor
                 ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
