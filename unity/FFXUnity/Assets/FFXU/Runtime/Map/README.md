@@ -12,7 +12,7 @@ own shader.
 - **The minimap** (a circle, top right): the room around the player from an angled camera, turned so that where the
   game's camera looks is up. The walkable floor glows, with a bright rim along its edges and a gate on each exit.
   The room's real geometry sits under it, darkened and outlined, with everything above head height removed so
-  interiors open up. The place's name is on the lower edge.
+  interiors open up. The place's name hangs just under the circle.
 - **Markers:** the player (an arrow that shows facing), the party, people, creatures, save spheres, treasure chests
   and exits. Save spheres, chests and exits beyond the circle's edge are pinned to the rim with a pointer.
 - **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
@@ -141,4 +141,5 @@ again after it closes. It ends with `ffx map: PASS` or `FAIL` in the log and the
 ## For lane B11 (viewport)
 
 `MapView.Corner` is the minimap's container: an absolutely placed element, 22 units from the top-right corner of
-the game UI's root. Move or re-parent it into the safe area; the map follows its `worldBound`.
+the game UI's root. Move or re-parent it into the safe area; the map follows its `worldBound`. The place's name
+hangs under it (5 units below, about 30 high, up to 60 wider on each side), so leave that much room below.

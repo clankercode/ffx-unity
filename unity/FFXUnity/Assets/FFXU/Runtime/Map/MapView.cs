@@ -881,8 +881,8 @@ namespace FFXU.Runtime.RoomMap
             Fade(_pins!, ref _pinsShown, Mathf.InverseLerp(.9f, 1, e));
             Fade(_caption!, ref _captionShown, shown * (1 - Mathf.Clamp01(e * 4)) * (_captionText!.text.Length > 0 ? 1 : 0));
             if (shown <= 0 || e > 0) return;
-            // the room's name sits on the circle's lower edge
-            var place = new Rect(_pictureRect.x - 60, _pictureRect.yMax - 13, _pictureRect.width + 120, 0);
+            // the place's name hangs just under the circle: on its edge it covered the markers pinned to the lower rim
+            var place = new Rect(_pictureRect.x - 60, _pictureRect.yMax + 5, _pictureRect.width + 120, 0);
             if (place == _captionRect) return;
             _captionRect = place;
             var c = _caption!.style;

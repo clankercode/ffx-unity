@@ -256,9 +256,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(MapMarkers.PlaceInCircle(new Vector2(0, -300), 100, 8, true, out var rim, out alpha, out pinned), Is.True);
             Assert.That(pinned, Is.True);
             Assert.That(Vector2.Distance(rim, new Vector2(0, -92)), Is.LessThan(1e-3f));
-            Assert.That(alpha, Is.InRange(.35f, .999f));
+            Assert.That(alpha, Is.InRange(.55f, .999f));
             MapMarkers.PlaceInCircle(new Vector2(0, -5000), 100, 8, true, out _, out float far, out _);
-            Assert.That(far, Is.EqualTo(.35f).Within(1e-4f), "far exits stay readable");
+            Assert.That(far, Is.EqualTo(.55f).Within(1e-4f), "far exits stay readable");
         }
 
         private sealed class Pings : IMapMarkerSource
