@@ -21,6 +21,17 @@ entry, move it into that lane's brief and delete it here.
 - **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
   (review-audio-movies), wired into B7's Audio page.
 
+## Native
+
+- **Voice stall after a movie's natural end, under load** (found by the B6 review, 2026-12-03). After Luca's movie
+  plays to its end (not skipped), the script's first voice line (`iVoiceRead`, FMOD command 0x10) is pushed, but
+  the FMOD manager never reads the voice bank, so the script waits forever while the game keeps updating. It
+  reproduces with two players running at once (2 of 2), and appeared at random under heavy load before. Skips
+  never stall. Write-up: `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it lands with B6's fixes).
+  Suspects: ffx-host's FMOD turn on the real clock, our `Fmod_PushCommand` wrapper, the movie stream mixed past its
+  PCM. Needs a native lane with tracing in the FMOD manager thread. A fault in upstream is written up in
+  `docs/upstream/` for the owner to decide on. Next native lane, once fewer than 8 agents are running.
+
 ## Design
 
 - **A full UI design pass** (owner, 2026-12-03): today's menus, subtitles, HUD and screens are functional first
