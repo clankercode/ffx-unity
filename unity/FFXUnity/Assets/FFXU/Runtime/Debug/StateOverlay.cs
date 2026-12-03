@@ -78,6 +78,8 @@ namespace FFXU.Runtime
         private void SetMode(GameHost host, bool compact, bool full)
         {
             _compact = compact; _full = full;
+            // The hold lives in the full panel: collapsing or closing it must not leave the world view frozen.
+            if (!full && _held) { _held = false; GameStateView.Frozen = false; }
             host.Capture(this, full);
             if (_layer == null && (compact || full)) CreatePanel();
             if (_layer == null) return;
