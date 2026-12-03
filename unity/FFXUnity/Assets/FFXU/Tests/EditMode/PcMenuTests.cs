@@ -1,0 +1,288 @@
+using System;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools.Constraints;
+using UnityEngine.UIElements;
+using Is = UnityEngine.TestTools.Constraints.Is;
+
+namespace FFXU.Tests
+{
+    /// <summary>The PC menu's Escape routing, its bindings model, and its per-frame paths' allocation.</summary>
+    public sealed class PcMenuTests
+    {
+        private static Snapshot Field(ushort map = 70) => new Snapshot { World = new World { Map = map, PlayerControl = true } };
+
+        [Test]
+        public void EscapeOpensTheMenuInPlainFieldPlay() =>
+            Assert.That(PcMenuRouting.Route(Field(), false), NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
+
+        [Test]
+        public void EscapeOpensTheMenuInBattleAndCutscenes()
+        {
+            var battle = Field(); battle.World.Battle = true; battle.World.PlayerControl = false;
+            Assert.That(PcMenuRouting.Route(battle, false), NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
+        }
+
+        [Test]
+        public void EscapeOnTheTitleOpensSettings() =>
+            Assert.That(PcMenuRouting.Route(Field(PcMenuRouting.TitleMap), false), NUnit.Framework.Is.EqualTo(EscapeRoute.OpenSettings));
+
+        [TestCase(0xbu)]
+        [TestCase(0xcu)]
+        [TestCase(0x11u)]
+        public void EscapeOnTheTitleLoadPageGoesBack(uint state)
+        {
+            var title = Field(PcMenuRouting.TitleMap); title.Menus.SaveState = state;
+            Assert.That(PcMenuRouting.Route(title, false), NUnit.Framework.Is.EqualTo(EscapeRoute.GameBack));
+        }
+
+        [TestCase(1u)]
+        [TestCase(6u)]
+        public void EscapeOnTheSaveScreenGoesBack(uint state)
+        {
+            var s = Field(); s.Menus.SaveState = state;
+            Assert.That(PcMenuRouting.Route(s, false), NUnit.Framework.Is.EqualTo(EscapeRoute.GameBack));
+        }
+
+        [TestCase(0x2u, TestName = "Field menu")]
+        [TestCase(0x1000u, TestName = "Weapon shop")]
+        [TestCase(0x2000u, TestName = "Item shop")]
+        [TestCase(0x4000u, TestName = "Name entry (slot 0xe)")]
+        [TestCase(0x20000u, TestName = "Battle results")]
+        public void EscapeOnGameMenusGoesBack(uint mask)
+        {
+            var s = Field(); s.Menus.MainMask = mask;
+            Assert.That(PcMenuRouting.Route(s, false), NUnit.Framework.Is.EqualTo(EscapeRoute.GameBack));
+        }
+
+        [Test]
+        public void EscapeOnTheSphereGridGoesBack()
+        {
+            var s = Field(); s.SphereGrid.Open = true;
+            Assert.That(PcMenuRouting.Route(s, false), NUnit.Framework.Is.EqualTo(EscapeRoute.GameBack));
+        }
+
+        [Test]
+        public void AnFfxuScreenHandlesItsOwnBack()
+        {
+            Assert.That(PcMenuRouting.Route(Field(), true), NUnit.Framework.Is.EqualTo(EscapeRoute.Screen));
+            Assert.That(PcMenuRouting.Route(null, false), NUnit.Framework.Is.EqualTo(EscapeRoute.None));
+        }
+
+        [Test]
+        public void IdleSaveMachineIsPlay()
+        {
+            var s = Field(); s.Menus.SaveState = 0xa;
+            Assert.That(PcMenuRouting.Route(s, false), NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
+        }
+
+        [Test]
+        public void PadViewOpensOnlyDuringPlay()
+        {
+            Assert.That(PcMenuRouting.PadOpens(EscapeRoute.OpenMenu), NUnit.Framework.Is.True);
+            Assert.That(PcMenuRouting.PadOpens(EscapeRoute.GameBack), NUnit.Framework.Is.False);
+            Assert.That(PcMenuRouting.PadOpens(EscapeRoute.Screen), NUnit.Framework.Is.False);
+        }
+
+        // ---- Bindings ----
+
+        private const int Confirm = 0x2e, Cancel = 0x2d, Square = 0x2c;
+
+        [Test]
+        public void BindingSwapsWithTheActionThatHeldTheControl()
+        {
+            var prefs = new UserSettings();
+            GameInput.Bind(prefs, Confirm, Cancel, false); // Confirm onto X: Cancel takes C
+            Assert.That(GameInput.ControlOf(prefs, Confirm, false), NUnit.Framework.Is.EqualTo(Cancel));
+            Assert.That(GameInput.ControlOf(prefs, Cancel, false), NUnit.Framework.Is.EqualTo(Confirm));
+            GameInput.Bind(prefs, Cancel, Square, false); // Cancel onto Z: Square takes C; Confirm keeps X
+            Assert.That(GameInput.ControlOf(prefs, Confirm, false), NUnit.Framework.Is.EqualTo(Cancel));
+            Assert.That(GameInput.ControlOf(prefs, Cancel, false), NUnit.Framework.Is.EqualTo(Square));
+            Assert.That(GameInput.ControlOf(prefs, Square, false), NUnit.Framework.Is.EqualTo(Confirm));
+            Assert.That(GameInput.ActionOf(prefs, Cancel, false), NUnit.Framework.Is.EqualTo(Confirm));
+        }
+
+        [Test]
+        public void BindingAnUnusedControlLeavesTheOldOneUnbound()
+        {
+            var prefs = new UserSettings();
+            GameInput.Bind(prefs, Confirm, 0x17, false); // onto I, which sends nothing of the game's
+            Assert.That(GameInput.ControlOf(prefs, Confirm, false), NUnit.Framework.Is.EqualTo(0x17));
+            Assert.That(GameInput.ActionOf(prefs, 0x17, false), NUnit.Framework.Is.EqualTo(Confirm));
+            Assert.That(GameInput.ActionOf(prefs, Confirm, false), NUnit.Framework.Is.EqualTo(0x17));
+        }
+
+        [Test]
+        public void PadBindingsSwapAndResetRestoresDefaults()
+        {
+            var prefs = new UserSettings();
+            GameInput.Bind(prefs, 0x1000, 0x2000, true); // South onto East: East takes South
+            Assert.That(GameInput.ActionOf(prefs, 0x2000, true), NUnit.Framework.Is.EqualTo(0x1000));
+            Assert.That(GameInput.ActionOf(prefs, 0x1000, true), NUnit.Framework.Is.EqualTo(0x2000));
+            Assert.That(GameInput.BindingName(prefs, 0x1000, true), NUnit.Framework.Is.EqualTo("East"));
+            Assert.That(GameInput.BindingName(prefs, 0x20, true), NUnit.Framework.Is.EqualTo("Select"));
+            prefs.Keys = Array.Empty<int>(); prefs.PadButtons = Array.Empty<int>();
+            Assert.That(GameInput.ActionOf(prefs, 0x1000, true), NUnit.Framework.Is.EqualTo(0x1000));
+            Assert.That(GameInput.BindingName(prefs, 0x1000, true), NUnit.Framework.Is.EqualTo("South"));
+        }
+
+        // ---- Settings ----
+
+        [Test]
+        public void AudioFieldsDefaultClampAndPersist()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var fresh = UserSettings.Load(dir, false);
+                Assert.That(fresh.Background, NUnit.Framework.Is.EqualTo(1));
+                Assert.That(fresh.Movies, NUnit.Framework.Is.EqualTo(1));
+                Assert.That(fresh.MuteMusic, NUnit.Framework.Is.False);
+                Assert.That(fresh.RenderScale, NUnit.Framework.Is.EqualTo(1));
+                Assert.That(fresh.Upscaler, NUnit.Framework.Is.EqualTo(2));
+                System.IO.Directory.CreateDirectory(dir);
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "settings.json"),
+                    "{\"Background\":4,\"Movies\":-1,\"MuteVoice\":true,\"Voice\":0.4,\"ShowFps\":true}");
+                var loaded = UserSettings.Load(dir, false);
+                Assert.That(loaded.Background, NUnit.Framework.Is.EqualTo(1));
+                Assert.That(loaded.Movies, NUnit.Framework.Is.Zero);
+                Assert.That(loaded.MuteVoice, NUnit.Framework.Is.True);
+                Assert.That(loaded.Voice, NUnit.Framework.Is.EqualTo(0.4f).Within(1e-6));
+                Assert.That(loaded.ShowFps, NUnit.Framework.Is.True);
+                loaded.Background = 0.25f; loaded.MuteMusic = true;
+                loaded.Save(dir);
+                loaded.Save(dir); // replaces the existing file
+                var again = UserSettings.Load(dir, false);
+                Assert.That(again.Background, NUnit.Framework.Is.EqualTo(0.25f).Within(1e-6));
+                Assert.That(again.MuteMusic, NUnit.Framework.Is.True);
+            }
+            finally { if (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true); }
+        }
+
+        // ---- Allocation: the menu's per-frame paths, on a standalone tree with no game ----
+
+        private GameObject _host;
+        private PauseView _view;
+        private Snapshot _snapshot;
+
+        private void Build()
+        {
+            _host = new GameObject("PC menu test");
+            var ui = _host.AddComponent<Ui>(); // Awake does not run in EditMode: only the helpers are used
+            var root = new VisualElement();
+            _view = new PauseView(root, ui);
+            _view.OpenForTest();
+            _snapshot = Field();
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _view?.Dispose(); _view = null;
+            if (_host != null) UnityEngine.Object.DestroyImmediate(_host);
+        }
+
+        [Test]
+        public void IdleOpenFrameDoesNotAllocate()
+        {
+            Build();
+            var none = new PauseView.MenuKeys();
+            for (int i = 0; i < 3; i++) { _view.HandleOpenInput(none); _view.TickOpen(_snapshot, false); _view.Options.Tick(true, i); }
+            Assert.That(() =>
+            {
+                _view.HandleOpenInput(none);
+                _view.TickOpen(_snapshot, false);
+                _view.Options.Tick(true, 10);
+            }, Is.Not.AllocatingGCMemory());
+        }
+
+        [Test]
+        public void MovingBetweenRowsAndCategoriesDoesNotAllocate()
+        {
+            Build();
+            var down = new PauseView.MenuKeys { Down = true };
+            var up = new PauseView.MenuKeys { Up = true };
+            var right = new PauseView.MenuKeys { Right = true };
+            var back = new PauseView.MenuKeys { Back = true, Escape = true };
+            var confirm = new PauseView.MenuKeys { Confirm = true };
+            // Home → Settings, then through every category and into each page's rows once to warm caches.
+            _view.HandleOpenInput(down); _view.HandleOpenInput(confirm); _view.TickOpen(_snapshot, false);
+            for (int c = 0; c < OptionsPanel.Categories.Length; c++)
+            {
+                _view.HandleOpenInput(right); _view.HandleOpenInput(down); _view.HandleOpenInput(up);
+                _view.HandleOpenInput(back); _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
+            }
+            Assert.That(() =>
+            {
+                for (int c = 0; c < OptionsPanel.Categories.Length; c++)
+                {
+                    _view.HandleOpenInput(right); _view.HandleOpenInput(down); _view.HandleOpenInput(up);
+                    _view.HandleOpenInput(back); _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
+                }
+            }, Is.Not.AllocatingGCMemory());
+        }
+
+        [Test]
+        public void HomeAndFeaturesPagesDoNotAllocate()
+        {
+            Build();
+            var down = new PauseView.MenuKeys { Down = true };
+            var up = new PauseView.MenuKeys { Up = true };
+            // Warm: Home rows, then the Features page and back.
+            for (int i = 0; i < 5; i++) { _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false); }
+            _view.SelectHome(PauseView.HomeRow.Features); _view.TickOpen(_snapshot, false);
+            _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
+            _view.BackForTest(); _view.TickOpen(_snapshot, false);
+            Assert.That(() =>
+            {
+                _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
+                _view.HandleOpenInput(up); _view.TickOpen(_snapshot, false);
+                _view.SelectHome(PauseView.HomeRow.Features); _view.TickOpen(_snapshot, false);
+                _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
+                _view.BackForTest(); _view.TickOpen(_snapshot, false);
+            }, Is.Not.AllocatingGCMemory());
+        }
+
+        [Test]
+        public void AudioRowStepDoesNotAllocateExceptTheSave()
+        {
+            var parent = new VisualElement();
+            float level = 0.5f; bool muted = false;
+            var row = new PcMenuAudioRow(parent, "Music", () => level, () => muted, (v, m) => { level = v; muted = m; });
+            row.Step(1); row.Step(-1); row.ToggleMute(); row.ToggleMute();
+            Assert.That(() => { row.Step(1); row.Step(-1); row.ToggleMute(); row.ToggleMute(); }, Is.Not.AllocatingGCMemory());
+            Assert.That(row.ValueText, NUnit.Framework.Is.EqualTo("50%"));
+            row.ToggleMute();
+            Assert.That(row.ValueText, NUnit.Framework.Is.EqualTo(PcMenuAudioRow.MutedText));
+            Assert.That(level, NUnit.Framework.Is.EqualTo(0.5f), "muting keeps the level");
+            row.Step(1);
+            Assert.That(muted, NUnit.Framework.Is.False, "a step up unmutes");
+        }
+
+        /// <summary>
+        /// The control: the constraint must see a known allocation on this Mono, or every "does not allocate" test
+        /// above would pass on a counter that always reads 0.
+        /// </summary>
+        [Test]
+        public void TheAllocationConstraintSeesAKnownAllocation()
+        {
+            object sink = null;
+            Assert.That(() => { sink = new byte[64]; }, Is.AllocatingGCMemory());
+            Assert.That(sink, NUnit.Framework.Is.Not.Null);
+        }
+
+        [Test]
+        public void RoutingDoesNotAllocate()
+        {
+            var s = Field();
+            var route = EscapeRoute.None;
+            route = PcMenuRouting.Route(s, false);
+            // A statement body: a lambda that returns a value is not a TestDelegate.
+            Assert.That(() => { route = PcMenuRouting.Route(s, false); }, Is.Not.AllocatingGCMemory());
+            Assert.That(route, NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
+        }
+    }
+}
