@@ -56,8 +56,14 @@ namespace FFXU.Runtime
         /// FFXU's own keys, never the game's: Escape (the PC menu, or back), Minus (the FPS HUD), and gd-ffx's
         /// F7 (RemasterKey), F8 (Replacements.Key), F9 (FpsKey), F10 (OptionsKey), F11 (FullscreenKey),
         /// F12 (DebugKey). F1 to F4 are the game's boosters. The game binds nothing to Minus by default.
+        /// [ and ] step the game speed (the game's default table binds neither, DIK 0x1a and 0x1b).
         /// </summary>
-        public static bool OwnKey(Key key) => key is Key.Escape or Key.Minus or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12;
+        public static bool OwnKey(Key key) => key is Key.Escape or Key.Minus or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12
+            or Key.LeftBracket or Key.RightBracket;
+
+        /// <summary>Ctrl+Shift with Up or Down steps the game speed: while both modifiers are down, the arrows are FFXU's.</summary>
+        internal static bool SpeedChord(Keyboard k) => k != null && k.ctrlKey.isPressed && k.shiftKey.isPressed;
+        private static bool IsArrow(Key key) => key is Key.UpArrow or Key.DownArrow or Key.LeftArrow or Key.RightArrow;
 
         private static readonly int[] PadBits = { 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 4096, 8192, 16384, 32768 };
         private static readonly string[] PadNames = { "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Start", "Select", "Left stick", "Right stick", "L1", "R1", "South", "East", "West", "North" };
@@ -170,10 +176,13 @@ namespace FFXU.Runtime
             // Track the union of real and synthetic downs, and release on device removal.
             Span<bool> down = stackalloc bool[256];
             down.Clear();
+            bool chord = SpeedChord(keyboard);
             if (keyboard != null)
                 foreach (var key in keyboard.allKeys)
                     if (!OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int source)
                     {
+                        // An arrow pressed with Ctrl+Shift stays withheld until released (no stray cursor move after).
+                        if (chord && key.isPressed && IsArrow(key.keyCode)) _blockedKeys[source] = true;
                         _blockedKeys[source] &= key.isPressed;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
