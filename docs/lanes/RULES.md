@@ -106,14 +106,16 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     included; measure both when a cost matters. The box's screen is 1920×1080, so larger windows don't fit there.
   - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
     results come back to `.scratch/sweep/`. Its players always use software GL under Xvfb (the references were made
-    that way), so run it on x-alpha.
+    that way). **Run it on x-left for now** (2026-12-04): on x-alpha models load late, the self-check holds past the
+    reference's update, and only 13 of 110 pictures were exact (99 on x-left). Back to x-alpha once the hold is
+    exact there.
   - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
     `.scratch/xleft/`, and `tools/xleft.sh fetch STAMP/...` brings back what it wrote.
   - **x-alpha** (48 cores, no GPU or desktop, shared with other projects) takes headless runs and sweeps too, four
     at once, each waiting until the box has 10 GB of memory free:
     `tools/xleft.sh --host x-alpha sync`, then `tools/xleft.sh --host x-alpha run --headless ...` or `... sweep`.
-    Prefer it for long headless work (the full sweep, repeated runs) so x-left stays free for GPU runs. Sync your
-    player to each box you use.
+    Prefer it for long headless work (repeated runs; not the sweep for now, see above) so x-left stays free for GPU
+    runs. Sync your player to each box you use.
   - **Hidden runs on x-left go through `tmc`** (merged 2026-12-04), so the owner can watch them; `tmc status --game
     ffxu` on x-left lists them with your lane as the holder. Never start tmc yourself; the script does it.
   - `tools/xleft.sh clean` empties your lane's run folders on a box once you've fetched what you cite (add
