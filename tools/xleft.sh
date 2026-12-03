@@ -9,7 +9,7 @@
 #   four cores.
 #
 #   tools/xleft.sh sync [player-dir]           copy a player (default .build/player/linux64) to the box
-#   tools/xleft.sh run [--headless] [--timeout S] [--fresh] [--size WxH] -- ARGS
+#   tools/xleft.sh run [--headless] [--timeout S] [--fresh] [--size WxH] [--api vulkan|glcore] -- ARGS
 #                                              run it there with ARGS; its log comes back to .scratch/xleft/.
 #                                              --fresh: an empty data folder (no shared import cache linked in)
 #   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
@@ -52,10 +52,11 @@ case ${1:-} in
     dir) printf '%s:%s\n' "$host" "$remote" ;;
     run)
         shift
-        timeout=300 link_cache=1 headless=0 size=1280x720
+        timeout=300 link_cache=1 headless=0 size=1280x720 api=vulkan
         while [[ ${1:-} == --* && ${1:-} != -- ]]; do
             case $1 in
                 --timeout) timeout=$2; shift 2 ;;
+                --api) api=$2; shift 2 ;;         # a GPU run's graphics API: vulkan (default) or glcore
                 --fresh) link_cache=0; shift ;;   # an empty data folder, no import cache (some save checks need one)
                 --headless) headless=1; shift ;;
                 --size) size=$2; shift 2 ;;
@@ -63,7 +64,9 @@ case ${1:-} in
             esac
         done
         [[ ${1:-} == -- ]] && shift
-        [[ $timeout =~ ^[1-9][0-9]*$ && $size =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]] || usage
+        [[ $timeout =~ ^[1-9][0-9]*$ && $size =~ ^[1-9][0-9]*x[1-9][0-9]*$ && $api =~ ^(vulkan|glcore)$ ]] || usage
+        # Vulkan runs as a Wayland client; OpenGL core (what the player picks on many Linux desktops) through XWayland
+        if [[ $api == glcore ]]; then gpu_flags='-force-glcore'; else gpu_flags='-force-vulkan -force-wayland'; fi
         if [[ $gpu == 0 && $headless == 0 ]]; then printf '%s has no GPU or desktop: add --headless, or use x-left.\n' "$host" >&2; exit 2; fi
         stamp=$(date +%Y%m%d-%H%M%S)-$$
         mkdir -p "$local_out"
@@ -108,8 +111,10 @@ if [[ \$headless == 1 ]]; then
 else
     exec 8>"\$HOME/x-left-gpu.lock"
     flock -n 8 || { echo 'Waiting for the GPU lock (another GPU run on this box)...' >&2; flock 8; }
-    export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0}
-    timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 -force-vulkan -force-wayland \
+    export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0} DISPLAY=\${DISPLAY:-:0}
+    # the desktop's XWayland (display :0) takes mutter's auth file; Vulkan runs don't need it
+    for auth in /run/user/\$(id -u)/.mutter-Xwaylandauth.*; do [[ -f \$auth ]] && export XAUTHORITY=\$auth; done
+    timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 $gpu_flags \
         -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
 fi
 echo "\$(hostname) run \$run exit \$status" >&2

@@ -99,7 +99,9 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     box, shared by every lane (it waits for a slot).
   - `tools/xleft.sh run --timeout S -- <player args>`: a real-GPU run in a normal window on the box's desktop
     (Radeon, Vulkan), one at a time (the box's GPU lock). Use it for frame timing, visual checks and anything
-    llvmpipe gets wrong. The owner likes to watch these runs: no warning is needed.
+    llvmpipe gets wrong. The owner likes to watch these runs: no warning is needed. `--api glcore` runs it on
+    OpenGL core instead (through the desktop's XWayland), which is what many Linux players get, the owner's
+    included; measure both when a cost matters. The box's screen is 1920×1080, so larger windows don't fit there.
   - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
     results come back to `.scratch/sweep/`.
   - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
