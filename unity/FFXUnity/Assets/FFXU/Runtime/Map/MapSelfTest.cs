@@ -114,9 +114,11 @@ namespace FFXU.Runtime.RoomMap
             way.Add(door.Middle + (through.sqrMagnitude > 1e-4f ? through.normalized : Vector3.forward) * 40);
             Debug.Log($"ffx map: walking {way.Count} step(s) from {map.PlayerAt:F0} to the exit to map {target} at {door.Middle:F0}");
             host.Capture(this, true);
-            float side = 1, best = float.MaxValue;
-            double progressed = Time.realtimeSinceStartupAsDouble, tapped = 0;
-            int flips = 0;
+            float side = 1, best = float.MaxValue, dodge = 0;
+            double start = Time.realtimeSinceStartupAsDouble, progressed = start, tapped = 0, moved = start, dodgeUntil = 0, told = 0;
+            var last = map.PlayerAt;
+            int flips = 0, dodges = 0;
+            long firstUpdate = host.View.Current?.Update ?? 0;
             while (!late() && host.View.Current is { } s && s.World.Level == from && !s.World.MapChange)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
@@ -125,7 +127,7 @@ namespace FFXU.Runtime.RoomMap
                     // someone speaks on the way: let go, and confirm until control comes back
                     Steer(host, Vector3.zero, side);
                     if (now - tapped > .6) { host.TapUpdates(0x1c, 2); tapped = now; }
-                    progressed = now;
+                    progressed = moved = now;
                     yield return null;
                     continue;
                 }
@@ -137,18 +139,34 @@ namespace FFXU.Runtime.RoomMap
                     float d = Flat(way[i] - p).sqrMagnitude;
                     if (d < nearest) { nearest = d; near = i; }
                 }
-                float left = Flat(way[way.Count - 1] - p).magnitude + (way.Count - 1 - near) * 1000f;
-                if (left < best - 1) { best = left; progressed = now; }
-                else if (now - progressed > 4)
+                // towards the first point of the way that is a few steps ahead of the player
+                int aim = Mathf.Min(near + 1, way.Count - 1);
+                while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36) aim++;
+                var towards = Flat(way[aim] - p);
+                float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
+                if (left < best - 1) { best = left; progressed = now; flips = 0; }
+                if (Flat(p - last).sqrMagnitude > 1) { last = p; moved = now; }
+                if (now >= dodgeUntil && now - moved > .7)
                 {
-                    // no nearer for four seconds: the keys' left and right are the other way round here, or a wall
-                    if (++flips > 3) { _walkError = $"the player is stuck at {p:F0}, step {near} of {way.Count}"; break; }
-                    side = -side; best = float.MaxValue; progressed = now;
-                    Debug.Log($"ffx map: stuck at {p:F0}; steering mirrored ({side})");
+                    // held up by a person or a prop the walk mesh does not know: step round it, one side then the other, further each time
+                    dodges++;
+                    dodge = (dodges % 2 == 1 ? 1 : -1) * Mathf.Min(55 + 10 * (dodges / 2), 110);
+                    dodgeUntil = now + .5 + .15 * (dodges / 2);
+                    moved = now;
+                    Debug.Log($"ffx map: held at {p:F0} on the way to step {aim} of {way.Count} {way[aim]:F0}; stepping round ({dodge:F0} deg)");
                 }
-                Steer(host, Flat(way[Mathf.Min(near + 2, way.Count - 1)] - p), side);
+                else if (now - progressed > 9)
+                {
+                    // no nearer for nine seconds: the keys' left and right are the other way round here
+                    if (++flips > 2) { _walkError = $"the player is stuck at {p:F0}, step {aim} of {way.Count}"; break; }
+                    side = -side; best = float.MaxValue; progressed = now;
+                    Debug.Log($"ffx map: no nearer at {p:F0}; steering mirrored ({side})");
+                }
+                if (now - told > 2) { told = now; Debug.Log($"ffx map: at {p:F0}, step {aim} of {way.Count}, {towards.magnitude:F0} to it"); }
+                Steer(host, now < dodgeUntil ? Quaternion.Euler(0, dodge, 0) * towards : towards, side);
                 yield return null;
             }
+            Debug.Log($"ffx map: the walk took {(host.View.Current?.Update ?? 0) - firstUpdate} game update(s), {Time.realtimeSinceStartupAsDouble - start:F1} s, {dodges} step(s) round something");
             Steer(host, Vector3.zero, side);
             host.Capture(this, false);
             if (_walkError != null) yield break;

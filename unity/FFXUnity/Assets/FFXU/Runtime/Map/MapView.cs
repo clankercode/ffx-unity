@@ -920,7 +920,7 @@ namespace FFXU.Runtime.RoomMap
             Fade(_chrome!, ref _chromeShown, shown * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.78f, 1, e)));
             Fade(_pins!, ref _pinsShown, Mathf.InverseLerp(.9f, 1, e));
             // gone before the growing panel reaches it
-            Fade(_caption!, ref _captionShown, shown * (1 - Mathf.Clamp01(e * 10)) * (_captionText!.text.Length > 0 ? 1 : 0));
+            Fade(_caption!, ref _captionShown, shown * (1 - Mathf.Clamp01(e * 40)) * (_captionText!.text.Length > 0 ? 1 : 0));
             if (shown <= 0 || e > 0) return;
             // the place's name hangs just under the circle (on its edge it covered the markers pinned to the lower rim),
             // centred under it, and a long name is moved in from the screen's edge rather than cut off by it

@@ -62,12 +62,19 @@ namespace FFXU.Runtime.RoomMap
         private static readonly Color32 SkirtColour = new(255, 255, 255, 255), GateColour = new(255, 255, 255, 255);
 
         /// <summary>How far past the floor the field reaches: what fades out around the room lies within it.</summary>
-        public static float Reach(Bounds b)
+        public static float Reach(Bounds b) => Mathf.Clamp(Mathf.Max(b.size.x, b.size.z) * .3f, 40, 170);
+
+        /// <summary>
+        /// The reach in a room whose geometry ends near its floor (an interior): no further than half way from the
+        /// floor's bounds to the geometry's furthest side, and never under 24. The walls stand at the floor's edge;
+        /// what lies in the outer half is the view through a door or a window (the Crusaders Lodge's forest
+        /// backdrop was drawn as a quad floating beside the room). Outdoors the geometry runs far past the floor,
+        /// and the reach is unchanged.
+        /// </summary>
+        public static float ReachWithin(float reach, Bounds floor, Bounds shell)
         {
-            // a small room's walls stand at its floor's edge: what lies further out is the view through its door or
-            // window (the lodge's forest backdrop), not the room. From 300 units up, three tenths of the longer side.
-            float longer = Mathf.Max(b.size.x, b.size.z);
-            return Mathf.Clamp(longer * Mathf.Lerp(.2f, .3f, Mathf.InverseLerp(150, 300, longer)), 24, 170);
+            float over = Mathf.Max(Mathf.Max(shell.max.x - floor.max.x, floor.min.x - shell.min.x), Mathf.Max(shell.max.z - floor.max.z, floor.min.z - shell.min.z));
+            return Mathf.Min(reach, Mathf.Max(24, over * .5f));
         }
 
         public static WalkGeometry Build(WalkMesh mesh, IReadOnlyList<MapExit>? exits = null, int fieldSize = DefaultFieldSize)
