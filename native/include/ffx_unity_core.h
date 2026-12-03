@@ -87,8 +87,19 @@ int32_t ffxu_save_book(ffxu_game *g);
 int32_t ffxu_request_load_pack(ffxu_game *g, const uint8_t *bytes, uint32_t len, int32_t book);
 /* 0 not ready, 1 queued scene jump, -1 rejected, -2 undersized (retains result). */
 int32_t ffxu_take_save_load(ffxu_game *g, char *message, uint32_t capacity);
+/* The game's own save writes since the last call, as a UTF-8 JSON array of
+ * {"book": 0 Classic | 1 Anywhere, "slot", "kind", "playSeconds"}. Kinds:
+ * "saved"; "kept": the write left the slot empty or short and the slot's
+ * last good copy (<slot>.bak, kept before every write) was put back;
+ * "failed": the same with no copy to put back. Returns 0 when there is
+ * nothing, the text's length, or -2 when the buffer is too small (kept). */
+int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
 /* Self-checks only. Action 1: from free control in the field, back to the
- * title the way a game over goes; the result is in ffxu_request_results. */
+ * title the way a game over goes; the result is in ffxu_request_results.
+ * Action 2: the next save the game writes stops the game between its open
+ * (the file is emptied) and its write. Action 3: the next save the game
+ * writes fails as an open that emptied the file and gave no FILE does (the
+ * game goes on; the event's kind is "kept" or "failed"). */
 int32_t ffxu_saves_test_hook(ffxu_game *g, int32_t action);
 /* Unsupported: always returns 0 and sets last_error (native/README.md). */
 int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);

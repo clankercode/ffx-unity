@@ -39,6 +39,8 @@ namespace FFXU.Runtime.UI
         internal event Action<SaveEntry>? Load;
         internal event Action<SaveEntry?>? Save;
         internal event Action? Closed;
+        /// <summary>Slots found empty or short when the list was read: restored from their backups, or damaged.</summary>
+        internal event Action<IReadOnlyList<SaveRepair>>? Repaired;
         internal bool Confirming => _confirm != null;
 
         internal AnywhereLoadView()
@@ -164,12 +166,16 @@ namespace FFXU.Runtime.UI
             int generation = _generation;
             try
             {
-                var data = await Task.Run(() => (Slots: library.IndexSlotsNewestFirst(classic),
+                // an empty or short slot gets its last good copy back before the list is made
+                var data = await Task.Run(() => (Repairs: library.Repair(), Slots: library.IndexSlotsNewestFirst(classic),
                     Quick: !classic && !_saving ? library.ReadManagedEntries() : null));
+                if (data.Repairs.Count > 0) Repaired?.Invoke(data.Repairs);
                 if (generation != _generation) return;
                 _slots.AddRange(data.Slots);
                 if (data.Quick != null) _quick.AddRange(data.Quick);
                 _status.text = _slots.Count + _quick.Count == 0 && !_saving ? "No saves in this book." : "";
+                if (data.Repairs.Exists(repair => repair.Restored))
+                    _status.text = SaveRepair.Describe(data.Repairs.FindAll(repair => repair.Restored));
                 RefreshIndex(select);
             }
             catch (Exception e) { if (generation == _generation) _status.text = e.Message; }
@@ -215,6 +221,12 @@ namespace FFXU.Runtime.UI
                 FetchPage(slotIndex / PageSize);
                 return;
             }
+            if (entry.Damaged)
+            {
+                row.Heading.text = $"{entry.Label}  ·  Damaged";
+                row.Subtitle.text = $"Cannot be loaded  ·  {SavedAt(entry)}";
+                return;
+            }
             row.Heading.text = $"{entry.Label}  ·  {Location(entry)}";
             row.Subtitle.text = $"{PlayTime(entry)}  ·  {SavedAt(entry)}";
             if (_thumbnail?.Invoke(entry) is { } image) row.Picture.image = image;
@@ -224,6 +236,7 @@ namespace FFXU.Runtime.UI
 
         private async void FillRowPicture(Row row, SaveEntry entry)
         {
+            if (entry.Damaged) return;
             int binding = row.Binding;
             var bytes = await PictureBytes(entry);
             if (row.Binding == binding) row.Picture.image = DecodePicture(bytes);
@@ -286,8 +299,14 @@ namespace FFXU.Runtime.UI
                 if (_list.selectedIndex == 0) Save?.Invoke(null);
                 else if (entry != null && entry.Id != "0") Ask("Overwrite this save?", "Overwrite", () => Save?.Invoke(entry));
             }
+            else if (entry is { Damaged: true }) _status.text = DamagedText + ". It cannot be loaded.";
             else if (entry != null) Ask("Load this save? Unsaved progress will be lost.", "Load save", () => Load?.Invoke(entry));
         }
+
+        internal const string DamagedText = "The file is empty or cut short, and there is no backup";
+        /// <summary>Self-checks: whether the highlighted row is a damaged slot.</summary>
+        internal bool SelectedDamaged => Entry(_list.selectedIndex) is { Damaged: true };
+        internal string Status => _status.text;
 
         private async void Copy()
         {
@@ -336,7 +355,7 @@ namespace FFXU.Runtime.UI
             bool managed = !_saving && !_externalBusy && !_busy && !Confirming && _library != null && entry is { Stock: false };
             _keep.SetEnabled(managed && entry is { Kept: false });
             _delete.SetEnabled(managed);
-            _primary.SetEnabled(!_externalBusy && !_busy && !Confirming && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry != null));
+            _primary.SetEnabled(!_externalBusy && !_busy && !Confirming && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry is { Damaged: false }));
             _copy.SetEnabled(!_externalBusy && !_busy && !Confirming && _entries.TryGetValue(0, out var first) && first.Id == "0");
         }
 
@@ -410,6 +429,12 @@ namespace FFXU.Runtime.UI
             _picture.style.display = DisplayStyle.None;
             _party.text = "";
             if (entry == null) { _details.text = ""; return; }
+            if (entry.Damaged)
+            {
+                _details.text = $"{entry.Label}\n{(entry.Classic ? "Classic" : "Anywhere")} · {SavedAt(entry)}\n{DamagedText}."
+                    + (entry.Id == "0" ? "\nThe game writes a new autosave when you enter the next area." : "\nSaving over it replaces it.");
+                return;
+            }
             if (_thumbnail?.Invoke(entry) is { } image)
             {
                 _picture.image = image;

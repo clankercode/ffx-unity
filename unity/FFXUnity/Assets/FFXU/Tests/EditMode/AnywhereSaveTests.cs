@@ -126,8 +126,10 @@ namespace FFXU.Tests.EditMode
                 Assert.That(updated.metadata, Is.EqualTo(withMetadata ? "new" : ""));
                 if (withPicture) Assert.That(File.ReadAllBytes(updated.Thumbnail), Is.EqualTo(picture));
                 else Assert.That(updated.Thumbnail, Is.Empty);
+                // the save that was overwritten stays beside the slot as its backup (the empty-save guard)
+                Assert.That(File.ReadAllBytes(slot + ".bak"), Is.EqualTo(new byte[SaveLibrary.SaveSize]));
                 Assert.That(Directory.GetFileSystemEntries(directory),
-                    Has.Length.EqualTo(1 + (withMetadata ? 1 : 0) + (withPicture ? 1 : 0)));
+                    Has.Length.EqualTo(2 + (withMetadata ? 1 : 0) + (withPicture ? 1 : 0)));
             }
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         }

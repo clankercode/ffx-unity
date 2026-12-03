@@ -92,6 +92,6 @@ and `ParametersResult` polls the ticket without allocating. A successful gil
 request returns the authoritative gil plus one. N1 currently grants one update
 to run a job, publishes the result in the next snapshot, and parks again. `CloseUnexpectedPcMenu` is a
 recovery request, not a way to operate the original menu. The native library
-exports 122 `ffxu_*` symbols at this revision.
+exports 123 `ffxu_*` symbols at this revision.
 
 Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker.

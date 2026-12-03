@@ -39,6 +39,21 @@ The sweep runs once per save, serially in CPU-rendered Xvfb. The local Markdown 
 
 It takes about four minutes; `--selftest-timeout=S` changes its 420 s limit. The native test `headless_real_clock_and_besaid_devsave` covers the same path without a player: three titles, both books, through the title's Load screen and from the idle menu, and it checks that nothing is loadable while the title is on its way in.
 
+## A save is never left empty
+
+The game writes a save by opening it, which empties the file, and then writing it. The owner's Classic autosave was 0 bytes after a session of build 011 (2026-12-04). Three things now protect a slot:
+
+- **A backup before every write of the game's.** The native guard copies the slot to `ffx_NNN.bak` (one per slot, beside it) when it holds a good save, before the game's writer opens it. A write that leaves the slot empty or short gets that copy back at once, with a notice over the game.
+- **A repair at start-up and whenever the save list is read** (`SaveLibrary.Repair`). A slot that is empty or not 26,880 bytes long is restored from its `.bak`, with a notice. A slot with no usable backup stays in the list as "Damaged" and can't be loaded.
+- **FFXU's own writes go through a temporary file and a rename** (numbered saves, autosave copies, quick saves, pins): flushed to the disk first, so a stop leaves the old save or the new one. Saving over a numbered save keeps the old one as the slot's `.bak`.
+
+The checks, on a box (`tools/test-box.sh (not published) run --headless`), with one data folder for both stages:
+
+1. `--selftest-save-guard=stop --devsave=7 --language=en --assume-focus`: makes Classic save 1 and loads it four times. It checks the backup before the second autosave, makes the third write fail after its open (the autosave must come back, with a notice), and stops the game between the open and the write of the fourth: the autosave is then 0 bytes on disk and `ffx_000.bak` is the save from before. It also leaves an empty `ffx_005` with no backup.
+2. `--selftest-save-guard=restart --language=en --assume-focus --data-dir=<the same folder>`: the autosave must be restored at start-up with a notice, the title's Load page must list save 5 as damaged and refuse to load it, and loading the restored autosave must reach its map.
+
+Pictures of the notices and the damaged row go to `selftest-shots/` in the data folder. The native test `tests/save_guard.rs` is the same gate without a player.
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.

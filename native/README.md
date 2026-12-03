@@ -102,8 +102,22 @@ headers are the reference for each function and its JSON fields.
     opening as its previous map, not the logo. A load is also allowed while
     the game holds its own Load screen open for the front end (the title's
     Load choice).
-  - `ffxu_saves_test_hook(g, 1)` is for self-checks: from free control in the
-    field it goes back to the title the way a game over does.
+  - **A save is never left empty** (`abi/saves/guard.rs`). The game writes a
+    save by opening it with `_wfopen(L"wb")`, which empties the file, and
+    then writing it; a stop between the two used to lose the slot. Both of
+    the game's writers (the autosave's and the save menu's) are chained:
+    before one runs, its slot is copied to `ffx_NNN.bak` when it holds a
+    good save (size and CRC), through a temporary file and a rename; when it
+    returns with the slot empty or short, that copy is put back.
+    `ffxu_take_save_guard` reports each write (`saved`, `kept`, `failed`)
+    with its book and slot. A slot left empty by a stop is restored by the
+    front end (`SaveLibrary.Repair`). The fix that belongs in ffx-host is in
+    `docs/upstream/ffx-host-atomic-save-write.md`.
+  - `ffxu_saves_test_hook` is for self-checks. Action 1: from free control
+    in the field, back to the title the way a game over goes. Action 2: the
+    game's next save write stops the game between its open and its write
+    (`tests/save_guard.rs`). Action 3: the next write fails after its open
+    emptied the file, and the game goes on.
 - `ffxu_request_map_jump` returns an error. The pinned host has no map-jump
   request at the main-thread frame boundary. Its script-native transition
   assumes an active event/worker and managed transition state. Exposing it

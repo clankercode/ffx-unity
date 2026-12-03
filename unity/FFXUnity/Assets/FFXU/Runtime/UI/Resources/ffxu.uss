@@ -43,5 +43,7 @@
 .save-picture { height: 150px; flex-shrink: 0; background-color: #091f29; }
 .save-button { color: #f4f5ec; background-color: #142e38; border-width: 1px; border-color: #426a70; margin-right: 6px; margin-bottom: 3px; font-size: 17px; white-space: normal; }
 .save-button:hover, .save-button:focus { background-color: #27535b; border-color: #84c8ba; }
+/* The save notice over the game: top right, below the speed notice, about 5 s. */
+.save-notice { position: absolute; top: 72px; right: 24px; max-width: 520px; padding: 8px 16px; white-space: normal; font-size: 18px; color: #f1e9cd; background-color: rgba(20, 57, 68, 0.9); border-width: 1px; border-color: #4c777a; border-radius: 4px; }
 .save-tab { border-bottom-width: 3px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
 .save-tab-selected, .save-tab-selected:disabled { color: #ffe1aa; background-color: #21464d; border-bottom-color: #f3c787; opacity: 1; }
