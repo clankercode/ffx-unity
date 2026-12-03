@@ -102,6 +102,12 @@ touches nothing under `/run/user` and opens only the sound card's control device
 PCM. Don't use an ALSA `type null` device instead: it takes samples at once and runs the mixer about 20
 times too fast, which breaks every timing-dependent check.
 
+**CPU.** Under Xvfb there is no GPU: Mesa's llvmpipe draws on the CPU and starts one render thread per core.
+`tools/headless-env.sh` sets `LP_NUM_THREADS=2` (`FFXU_LP_THREADS` overrides it). `tools/capped.sh` gives each
+command its own scope with `CPUQuota=400%` (`FFXU_CPU_QUOTA` overrides it), and `ffxu.slice` holds all of
+FFXU's jobs together to 12 cores. `tools/bench.sh` raises the per-run quota for its real-GPU runs, so their
+frame times aren't CPU-starved.
+
 `--devsave=N` requests a developer save once an event starts. F12 shows the
 developer overlay, F9 the frame times, F10 the options; F1-F4 always reach
 the game (its boosters). `--no-game` leaves just the scaffold scene. World and
