@@ -138,7 +138,37 @@ fn headless_real_clock_and_besaid_devsave() {
     assert!(b > a, "fast mode stalled snapshot publishing");
     assert_eq!(unsafe { ffxu_set_fast(g, 0) }, 1);
     assert!((24.0..=36.0).contains(&rate));
+    let parked = || unsafe { ffxu_is_paused(g) } == 1;
+    let update = || unsafe { ffxu_snapshot_update(g) };
+    assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
+    wait_for(g, parked);
+    let held = update();
+    sleep(Duration::from_secs(5));
+    assert_eq!(update(), held);
+    assert!(unsafe { g.as_mut().unwrap() }.enqueue_boundary_job(|exec| {
+        assert!(exec.is_main());
+        Ok("boundary job completed".into())
+    }));
+    wait_for(g, || parked() && update() == held + 1);
+    assert_eq!(
+        text(g, ffxu_request_results),
+        r#"["boundary job completed"]"#
+    );
+    assert_eq!(text(g, ffxu_request_results), "[]");
+    assert_eq!(unsafe { ffxu_step(g, 5) }, 1);
+    wait_for(g, || parked() && update() == held + 6);
+    sleep(Duration::from_millis(100));
+    assert_eq!(update(), held + 6);
+    assert_eq!(unsafe { ffxu_set_paused(g, 0) }, 1);
+    sleep(Duration::from_secs(1));
+    let resumed = update() - held - 6;
+    eprintln!("resumed after hold/step: {resumed} updates in one second");
+    assert!((10..=36).contains(&resumed));
+    assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
+    wait_for(g, parked);
+    let stopping = Instant::now();
     assert_eq!(unsafe { ffxu_stop(g, 10.0) }, 1);
+    assert!(stopping.elapsed() < Duration::from_millis(2200));
     std::mem::forget(guard);
     std::fs::remove_dir_all(docs).unwrap();
 }
