@@ -50,9 +50,14 @@ for scene; do
         printf 'To permit fallback to the dedicated Agent desktop, use FFXU_BENCH_AGENT=1.\n' >&2
         exit 1
     fi
+    desktop_tool=$FFXU_GUI_ISOLATION/scripts/kwin-desktops
+    if ! "$desktop_tool" desktops | grep -E '^[[:space:]]+[^[:space:]]+[[:space:]]+Agent$' >/dev/null; then
+        printf 'Fallback requires an existing Agent desktop that is not active.\n' >&2
+        exit 1
+    fi
     [[ ! -f $log ]] || mv -- "$log" "$out/$scene.private.log"
     rm -f -- "$json"
-    "$FFXU_GUI_ISOLATION/scripts/kwin-desktops" launch-on Agent --class '^FFXUnity' --watch 125 \
+    "$desktop_tool" launch-on Agent --class '^FFXUnity' --watch 135 \
         --log "$out/$scene.agent.log" -- timeout -k 5 120 tools/capped.sh nice -n 10 "${args[@]}" >&2
     print_row "$json"
 done
