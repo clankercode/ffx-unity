@@ -110,6 +110,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
                 std::mem::take(&mut state.ready)
             }
         };
+        crate::abi::saves::observe(exec);
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));
