@@ -82,5 +82,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The `ffxu doctor` cache space probe uses `rustix` (MIT OR Apache-2.0)
-on Unix and `windows-sys` (MIT OR Apache-2.0) on Windows.
+The `ffxu doctor` cache space probe uses `rustix` (Apache-2.0 WITH
+LLVM-exception OR Apache-2.0 OR MIT) on Unix and `windows-sys` (MIT OR
+Apache-2.0) on Windows.
