@@ -1,0 +1,129 @@
+"""Run the Unity save checks serially and compare their map-only pictures."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import tempfile
+
+
+def checkpoint(log, exit_code, picture, expected_level, expected_update):
+    held = re.findall(r"ffx selftest: hold: held at update (\d+)", log)
+    level = re.findall(r"ffx selftest: PASS \((/\S+) shown,", log)
+    passed = exit_code == 0 and picture and bool(level)
+    actual_update = int(held[-1]) if held else None
+    actual_level = level[-1] if level else None
+    return dict(self_check="PASS" if passed else "FAIL", held_update=actual_update,
+                actual_level=actual_level, checkpoint_matched=passed and actual_level == expected_level
+                and actual_update == expected_update)
+
+
+def summary(rows):
+    means = [r["mean_difference"] for r in rows if r["mean_difference"] is not None]
+    return dict(total=len(rows), passed=sum(r["self_check"] == "PASS" for r in rows), compared=len(means),
+                median_mean_difference=statistics.median(means) if means else None,
+                worst_mean_difference=max(means) if means else None)
+
+
+def report(output, rows):
+    stats = summary(rows)
+    median, worst = stats["median_mean_difference"], stats["worst_mean_difference"]
+    comparable = f"{median:.3f} / {worst:.3f}" if median is not None else "n/a"
+    headline = (f'{stats["passed"]}/{stats["total"]} self-checks PASS; {stats["compared"]} compared; '
+                f'{sum(r["checkpoint_matched"] for r in rows)} exact map/update matches; '
+                f'median / worst mean RGB difference: {comparable} (0–255).')
+    lines = ["# Unity developer-save sweep", "", headline, "",
+             "| Save | Oracle map | Self-check | Exact checkpoint | Mean RGB | Diff |",
+             "|---:|---|:---:|:---:|---:|---|"]
+    for r in rows:
+        value = r["mean_difference"]
+        diff = f'[{r["diff"]}]({r["diff"]})' if r["diff"] else "—"
+        lines.append(f'| {r["save"]} | {r["map"]} | {r["self_check"]} | '
+                     f'{"yes" if r["checkpoint_matched"] else "no"} | '
+                     f'{format(value, ".3f") if value is not None else "—"} | {diff} |')
+    for name, text in [("report.md", "\n".join(lines) + "\n"),
+                       ("report.json", json.dumps(dict(summary=stats, saves=rows), indent=2) + "\n")]:
+        temp = output / (name + ".tmp")
+        temp.write_text(text, encoding="utf-8")
+        temp.replace(output / name)
+    return headline
+
+
+def run_save(save, ref, entry, player, output, deadline):
+    name = f"devsave-{save}"
+    shot, diff, log = [output / (name + suffix) for suffix in (".png", ".diff.png", ".log")]
+    for stale in (shot, diff, log):
+        stale.unlink(missing_ok=True)
+    row = dict(save=save, map=entry.get("level"), map_number=entry.get("map_number"),
+               expected_update=entry.get("held_update"), held_update=None, actual_level=None,
+               self_check="FAIL", checkpoint_matched=False, mean_difference=None, diff=None,
+               exit_code=None, log=None)
+    if not ref.is_file() or not isinstance(row["expected_update"], int):
+        return dict(row, error="missing reference picture or held update")
+    width, height = entry["width"], entry["height"]
+    data = Path(".scratch/b5/sweep-data").resolve()
+    data.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="runtime-", dir=".scratch/b5") as runtime:
+        cmd = ["timeout", "-k", "10", str(deadline), "tools/capped.sh", "nice", "-n", "10", "env",
+               f"XDG_RUNTIME_DIR={Path(runtime).resolve()}", "WAYLAND_DISPLAY=no-wayland",
+               "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "PULSE_SERVER=unix:/nonexistent",
+               "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24", str(player),
+               "-force-glcore", "-screen-fullscreen", "0",
+               "-screen-width", str(width), "-screen-height", str(height), "--mute", f"--devsave={save}",
+               f"--shot={shot}", "--hold-shot", f'--hold-update={row["expected_update"]}', "--hide-actors",
+               f"--data-dir={data}", f"--documents={data / 'documents'}", f"--selftest-timeout={deadline - 5}",
+               "-logFile", str(log)]
+        with (output / (name + ".run.log")).open("w") as stream:
+            row["exit_code"] = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT).returncode
+    if log.is_file():
+        row["log"] = log.name
+        row.update(checkpoint(log.read_text(errors="replace"), row["exit_code"], shot.is_file(),
+                              row["map"], row["expected_update"]))
+    if shot.is_file():
+        compare = subprocess.run(["python3", "-I", "tools/compare-refs.py", str(shot), str(ref), "--diff", str(diff)],
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        (output / (name + ".compare.log")).write_text(compare.stdout, encoding="utf-8")
+        if metric := re.search(r"mean RGB: (\d+(?:\.\d+)?)/255", compare.stdout):
+            row["mean_difference"] = float(metric[1])
+            row["diff"] = diff.name
+    return row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("saves", nargs="+", metavar="all|N")
+    parser.add_argument("--timeout", type=int, default=90, help="per-player timeout in seconds")
+    args = parser.parse_args()
+    if args.timeout < 10:
+        parser.error("--timeout must be at least 10 seconds")
+    if args.saves == ["all"]:
+        saves = range(1, 111)
+    elif all(re.fullmatch(r"[0-9]{1,3}", n) and 1 <= int(n) <= 110 for n in args.saves):
+        saves = dict.fromkeys(map(int, args.saves))
+    else:
+        parser.error("choose all, or one or more save numbers from 1 to 110")
+    player = (Path(os.environ.get("FFXU_PLAYER_DIR", ".build/player")) / "linux64/FFXUnity.x86_64").resolve()
+    if not os.access(player, os.X_OK):
+        parser.error("build the Linux player with tools/unity.sh build linux64 first")
+    refs = Path(".scratch/refs/gd-ffx").resolve()
+    if not (refs / "manifest.json").is_file():
+        parser.error("missing reference manifest; see docs/reference-oracle.md")
+    manifest = json.loads((refs / "manifest.json").read_text())["images"]
+    output = Path(".scratch/sweep").resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for save in saves:
+        ref = f"classic/devsave-{save}-map.png"
+        row = run_save(save, refs / ref, manifest.get(ref, {}), player, output, args.timeout)
+        rows.append(row)
+        print(f'{save}: {row["self_check"]}, checkpoint matched={row["checkpoint_matched"]}, '
+              f'mean={row["mean_difference"]}', flush=True)
+        headline = report(output, rows)
+    print(headline)
+    return int(any(row["self_check"] != "PASS" or row["mean_difference"] is None for row in rows))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
