@@ -1,0 +1,42 @@
+# ffx-multiplayer: the surface a compatible client implements
+
+FFXU's multiplayer seams (design section 2a, "Later goals") must integrate with `ffx-multiplayer`, not become a
+second, incompatible system. Its chief tells us when the surface grows. This file records what we were told and
+where the specs live. It's a reading list for the future multiplayer lane, not a commitment. Nothing here is built
+yet.
+
+## 2026-12-03 round-up
+
+**Stable:**
+- **The wire contract:** the relay's `docs/protocol.md` (the `ffx-multiplayer-server` project).
+  - Length-prefixed binary frames, at most 1 MiB.
+  - Hello/Welcome; rooms with codes and passwords; Relay with sticky, log and echo flags; a total order per room.
+- **Channels:**
+  - 1 presence (poses at 15 Hz);
+  - 2 world;
+  - 3 battle (lockstep: BattleStart, Ready, Go, Cmd, Hash, Seat, Dropped, Rally);
+  - 4 fiends;
+  - 5 chat (room only);
+  - 6 UI;
+  - 7 scene mirror (39-byte actor rows).
+- **Battle payloads:** the mod's `BattleSync.Pure.cs` and `BattleCmd.Pure.cs`, and its design.md sections
+  3.6-3.10. In review.
+
+**Designed or in design** (the chief will say when each is final):
+1. **Protocol 2:** reconnect and resume (a resume token in Hello, a 30 s grace, counted frames with acks, ResumeDone).
+2. **A WebSocket listener on the relay:** one binary message per frame body, subprotocol `ffxmp.v2`, auth in band.
+   Raw TCP stays.
+3. **Chat:**
+   - world, region, room and DM scopes;
+   - speech bubbles above the speaker's head;
+   - a chat panel and controller quick-chat;
+   - a server-wide presence directory.
+4. **Minimap blips:** other players, fiends and pings on the field minimap; a new Ping message.
+
+## What this means for FFXU now
+
+- **Lane B12's minimap and room map:** keep the marker layer open to markers from outside the game, such as other
+  players, pings and remote fiends, with their own icon and colour. Nothing multiplayer is built yet.
+- **Lane B10's battle UI and lane B13's text:** speech bubbles and a chat panel later reuse FFXU's text and
+  world-anchored UI. No work now.
+- When a multiplayer lane starts, it reads the specs above at their then-current versions.
