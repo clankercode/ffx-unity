@@ -237,6 +237,38 @@ fn headless_real_clock_and_besaid_devsave() {
     let summary: serde_json::Value =
         serde_json::from_slice(unsafe { CStr::from_ptr(metadata.as_ptr()) }.to_bytes()).unwrap();
     assert_eq!(summary["map"], 0x46);
+    // Exercise the same reserve/handler path as a scripted save prompt, not
+    // a frontend-made request. The native window remains open for the script
+    // but the Flash save machine must never start.
+    use crate::abi::saves::{ffxu_close_save_screen, ffxu_save_screen, ffxu_set_owned_save_screen};
+    assert_eq!(unsafe { ffxu_set_owned_save_screen(g, 1) }, 1);
+    assert!(unsafe { &mut *g }.enqueue_boundary_job(|exec| {
+        exec.call_cdecl(0x0082_1750, &[0x4020_0000])
+            .map_err(|e| e.to_string())?;
+        Ok("stock save screen reserved".into())
+    }));
+    wait_for(g, || unsafe { ffxu_save_screen(g) } == 2);
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    let mut sphere_pack = [0; 0x6900];
+    let mut sphere_metadata = [0; 1024];
+    wait_for(g, || {
+        match unsafe {
+            ffxu_take_save_pack(
+                g,
+                sphere_pack.as_mut_ptr(),
+                sphere_pack.len() as u32,
+                sphere_metadata.as_mut_ptr(),
+                sphere_metadata.len() as u32,
+            )
+        } {
+            0 => false,
+            1 => true,
+            other => panic!("game-authorized save prompt did not pack: {other}"),
+        }
+    });
+    assert_eq!(&sphere_pack[0xfa..0xfc], &packed[0xfa..0xfc]);
+    assert_eq!(unsafe { ffxu_close_save_screen(g) }, 1);
+    wait_for(g, || unsafe { ffxu_save_screen(g) } == 0);
     // Lane R1: the effect hooks are in, and a walk on the beach gives footsteps.
     assert_eq!(crate::abi::fx_hooks(), 15);
     unsafe {
