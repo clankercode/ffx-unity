@@ -6,6 +6,7 @@ mod encounters;
 mod esc;
 mod flash;
 mod fxevents;
+mod fxglow;
 mod fxowner;
 mod game;
 mod keys;
