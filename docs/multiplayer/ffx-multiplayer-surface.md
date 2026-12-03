@@ -246,3 +246,21 @@ send the marker.
   holder's marker-off is ordered before the host's fallback Cmd, that Cmd is invalid at its position and the
   holder's next valid Cmd wins. If it's ordered after, the host Cmd wins and the holder applies it from the echo.
   Both orderings become named cases in the shared test vectors, next to the 24-order matrix.
+
+## 2026-12-04: minimap blips and MapMark (designed, implementation starting)
+
+ffx-multiplayer has designed shared minimap marks. Their design is ff33's `notes/mp-minimap/design.md`: section 1 is
+what the player sees, 4.4 is the wire, 4.6 is what other clients need, and 6 is fairness.
+- **MapMark** (channel 6, Ui, kind 1), 23 bytes little-endian: `kind u8 = 1, op u8 (0 ping, 1 set waypoint, 2
+  clear), style u8 (0 here, 1 danger), ttl_s u8, seq u16, room u16, x/y/z f32, snap_kind u8, snap_id u16`.
+  - Relay flags: a ping goes to Others with no flags; setting or clearing a waypoint is Sticky.
+  - Receiving: drop payloads under 23 bytes, drop non-finite coordinates or any above 1e5, ignore unknown ops, and
+    count the ttl from ServerMs.
+  - It replaces the unimplemented "Ping-a-spot" row in the relay's protocol.md.
+- **NetLab:** a ping is skipped once its ttl has passed; setting or clearing a waypoint always applies.
+- **The look:** each client draws its own minimap. Section 1's glyphs are the shared look: the friend arrow and its
+  states, the fiend ✕, pings, waypoints, edge arrows and the friend pip.
+- **Fairness:** in Hunt, hunter and prey visibility is filtered before drawing; every client must match it.
+
+For FFXU: lane B12's minimap and room map (`Runtime/Map/`) are where a future multiplayer lane would draw these
+marks, using B12's existing marker placement. Nothing changes now.
