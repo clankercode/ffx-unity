@@ -1,5 +1,6 @@
 mod abi;
 mod audio;
+mod battle;
 mod classic;
 mod encounters;
 mod esc;

@@ -576,6 +576,7 @@ fn run_game(
     };
     let s = exec.shared();
     crate::snapshots::observe(s);
+    crate::battle::observe(s);
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
