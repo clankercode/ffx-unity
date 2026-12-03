@@ -164,7 +164,7 @@ namespace FFXU.Runtime.UI
             int generation = _generation;
             try
             {
-                var data = await Task.Run(() => (Slots: library.IndexSlots(classic),
+                var data = await Task.Run(() => (Slots: library.IndexSlotsNewestFirst(classic),
                     Quick: !classic && !_saving ? library.ReadManagedEntries() : null));
                 if (generation != _generation) return;
                 _slots.AddRange(data.Slots);
