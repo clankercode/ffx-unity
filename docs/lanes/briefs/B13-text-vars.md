@@ -46,7 +46,7 @@ messages, choices and subtitles.
 
    `MessageView.Clean` must not drop unknown codes silently: log each unknown code once in dev builds.
 3. **Mis-decoded localisation lines.** The owner's screenshot, 2026-12-03, shows the field menu's Configuration
-   screen with a garbled first row (`\��xr  P��p}vts`). That's the PC settings row: title id `0x1cd`, drawn by
+   screen with a garbled first row (`\��xr  P��p}vts`). The row is title id `0x1cd`, drawn by
    `FieldMenuView` from `text.Loc(row.TitleId, …)`.
    - **Cause:** `UiText.Loc` reads every localisation-kit line as UTF-8 (`ffxu_loc_text_utf8`). The kit holds both
      UTF-8 lines (the Flash pages' texts) and lines in the game's own encoding (`ffxu_loc_text` decodes those). This
@@ -55,8 +55,9 @@ messages, choices and subtitles.
      which callers use which, so take it from the caller: Flash callers use UTF-8, Tk menu callers use the game
      encoding. A validity heuristic is only a fallback.
    - Then search for every other `Loc` use that may be the wrong kind.
-   - Lane B7 replaces the game's PC menu, so this row should open FFXU's settings and say so in FFXU's words. Use
-     the decoded game title if it reads "PC settings" correctly, or FFXU's own label.
+   - **Correction (the lane's archive probe, 2026-12-03):** `0x1cd` is the **Music** selector, not a PC settings
+     row: `0x1cd` Music / ＢＧＭ設定, `0x1ce` Original / オリジナル, `0x1d0` Arranged / アレンジ. Keep the selector and
+     decode its title and values as game text (Tk). Flash callers (Change parameters) stay UTF-8.
    - Add a test that decodes id `0x1cd` and the rows' value texts, in English and Japanese, to readable text.
 4. **Everywhere text is shown:** messages and choices, subtitles (the movie subtitles, if lane B6's MovieView shows
    any), the battle help line, item and command names, the field menu, saves, and the B10 battle UI's texts (lane
