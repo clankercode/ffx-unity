@@ -34,6 +34,9 @@ The developer state overlay, benchmark and scripted save/load checks follow
 gd-ffx's `DebugView.cs`, `BenchTest.cs`, `SaveTest.cs` and `LoadTest.cs` at
 `dc64581`, under MIT OR Apache-2.0.
 
+The Unity media views follow gd-ffx's `Remaster/AudioReplacementView.cs` and
+`Remaster/MovieView.cs` at `dc64581`, under MIT OR Apache-2.0.
+
 Neither the original game nor its assets are distributed with this project.
 
 The game UI bundles Lato Regular, copyright Łukasz Dziedzic, under the
