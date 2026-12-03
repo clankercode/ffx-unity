@@ -11,6 +11,9 @@
 .pc-heading { font-size: 32px; color: #f1e9cd; margin-bottom: 16px; white-space: normal; -unity-font-style: bold; }
 .pc-help { padding: 11px 24px; margin: 0; border-top-width: 1px; border-top-color: #4c777a; font-size: 16px; color: #ace0d4; background-color: #143944; }
 .pc-settings-scroll { flex-grow: 1; min-height: 0; }
+/* Home's rows and the settings pages share one area, stacked and switched by translate (no display changes). */
+.pc-page-host { flex-grow: 1; flex-basis: 0; min-height: 0; position: relative; }
+.pc-page-fill { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
 .pc-setting { margin: 3px 12px 3px 0; min-height: 42px; flex-shrink: 0; color: #f4f5ec; }
 Button.pc-setting { background-color: #1c414b; border-color: #4c777a; padding-left: 13px; -unity-text-align: middle-left; }
 Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
