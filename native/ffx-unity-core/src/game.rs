@@ -31,6 +31,66 @@ pub(crate) struct Game {
     started: Instant,
 }
 
+fn prepare_documents(game_dir: &Path, documents: &Path) -> Result<PathBuf, String> {
+    // Resolve existing ancestors before creating directories, including symlinks.
+    if !documents.is_absolute() {
+        return Err("documents folder must be absolute".into());
+    }
+    let absolute = documents;
+    if absolute
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err("documents folder must not contain '..'".into());
+    }
+    let ancestor = absolute
+        .ancestors()
+        .find(|p| p.exists())
+        .ok_or("documents path has no existing ancestor")?;
+    let resolved = ancestor
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .join(absolute.strip_prefix(ancestor).map_err(|e| e.to_string())?);
+    if resolved.starts_with(game_dir)
+        || game_dir.starts_with(&resolved)
+        || resolved.components().any(|c| {
+            c.as_os_str().eq_ignore_ascii_case("steamapps")
+                || c.as_os_str().eq_ignore_ascii_case("compatdata")
+                || c.as_os_str().eq_ignore_ascii_case("userdata")
+        })
+    {
+        return Err("documents must be isolated from the game folder and Steam library".into());
+    }
+    std::fs::create_dir_all(&resolved).map_err(|e| format!("documents folder: {e}"))?;
+    let marker = resolved.join(".ffxu-sandbox");
+    const MAGIC: &[u8] = b"FFX Unity private documents v1\n";
+    match std::fs::symlink_metadata(&marker) {
+        Ok(meta)
+            if meta.file_type().is_file()
+                && meta.len() == MAGIC.len() as u64
+                && std::fs::read(&marker).is_ok_and(|bytes| bytes == MAGIC) => {}
+        Ok(_) => return Err("documents sandbox marker is invalid".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if std::fs::read_dir(&resolved)
+                .map_err(|e| e.to_string())?
+                .next()
+                .is_some()
+            {
+                return Err(
+                    "pass a new or empty private documents folder, not an existing save folder"
+                        .into(),
+                );
+            }
+            use std::io::Write as _;
+            std::fs::File::create_new(&marker)
+                .and_then(|mut f| f.write_all(MAGIC))
+                .map_err(|e| format!("documents sandbox marker: {e}"))?;
+        }
+        Err(e) => return Err(format!("documents sandbox marker: {e}")),
+    }
+    Ok(resolved)
+}
+
 impl Game {
     pub(crate) fn start(game_dir: &str, documents: &str) -> Result<Self, String> {
         if BRIDGE.get().is_some() {
@@ -46,33 +106,7 @@ impl Game {
         if !exe.is_file() {
             return Err("no FFX.exe in the game folder".into());
         }
-        let documents = Path::new(documents);
-        // Resolve existing ancestors before creating directories, including symlinks.
-        let absolute = std::path::absolute(documents).map_err(|e| e.to_string())?;
-        if absolute
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
-        {
-            return Err("documents folder must not contain '..'".into());
-        }
-        let ancestor = absolute
-            .ancestors()
-            .find(|p| p.exists())
-            .ok_or("documents path has no existing ancestor")?;
-        let resolved = ancestor
-            .canonicalize()
-            .map_err(|e| e.to_string())?
-            .join(absolute.strip_prefix(ancestor).map_err(|e| e.to_string())?);
-        if resolved.starts_with(&game_dir)
-            || game_dir.starts_with(&resolved)
-            || resolved.components().any(|c| {
-                c.as_os_str().eq_ignore_ascii_case("steamapps")
-                    || c.as_os_str().eq_ignore_ascii_case("compatdata")
-            })
-        {
-            return Err("documents must be isolated from the game folder and Steam library".into());
-        }
-        std::fs::create_dir_all(&resolved).map_err(|e| format!("documents folder: {e}"))?;
+        let resolved = prepare_documents(&game_dir, Path::new(documents))?;
         let bridge = Arc::new(Bridge::default());
         // The host owns process-lifetime state and has no uninstall/reset operation.
         ffx_host::platform::install(Box::new(
@@ -328,5 +362,37 @@ fn run_game(
     match exec.run_entry() {
         Ok(stop) => stop.to_string(),
         Err(e) => format!("error: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protects_existing_non_sandbox_documents_and_reuses_marked_sandbox() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let scratch = root
+            .join(".scratch/native")
+            .join(format!("documents-test-{}", std::process::id()));
+        let game = scratch.join("game");
+        let existing = scratch.join("existing");
+        let fresh = scratch.join("fresh");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&existing).unwrap();
+        std::fs::write(existing.join("old-save"), b"never touch").unwrap();
+        let result = prepare_documents(&game, &existing);
+        let untouched = std::fs::read(existing.join("old-save")).unwrap();
+        let first = prepare_documents(&game, &fresh);
+        std::fs::write(fresh.join("test-save"), b"test").unwrap();
+        let second = prepare_documents(&game, &fresh);
+        std::fs::remove_dir_all(scratch).unwrap();
+        assert!(result.is_err());
+        assert_eq!(untouched, b"never touch");
+        assert!(first.is_ok() && second.is_ok());
     }
 }

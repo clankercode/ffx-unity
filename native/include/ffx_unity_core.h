@@ -23,7 +23,8 @@ uint32_t ffxu_abi_version(void);
 int32_t ffxu_version(char *buf, uint32_t cap);
 /* Registers the host platform for the process; a second start is not
  * supported, even after stop. Returns NULL with error text on immediate
- * failure. Pass the game directory and a separate private save directory. */
+ * failure. Pass the game directory and a separate absolute save directory. A new
+ * or empty save directory is marked as a sandbox on first use. */
 ffxu_game *ffxu_start(const char *game_dir, const char *documents, char *error, uint32_t cap);
 /* Returns 1 and destroys g, or 0 on timeout; then retry stop on the same g. */
 int32_t ffxu_stop(ffxu_game *g, double timeout);
@@ -72,7 +73,8 @@ void ffxu_set_poll_pads(ffxu_game *g, int32_t on);
 void ffxu_pad_state(ffxu_game *g, int32_t index, const ffxu_pad *state);
 void ffxu_pad_removed(ffxu_game *g, int32_t index);
 /* Writes frames of interleaved 48-kHz stereo, returning the queued frames
- * copied. The remainder is zeroed. Safe on Unity's audio thread. */
+ * copied. The remainder is zeroed. Safe on Unity's audio thread. Resample
+ * and remap channels in Unity if its output format differs. */
 int32_t ffxu_audio_pull(ffxu_game *g, float *dst, int32_t frames);
 
 #endif
