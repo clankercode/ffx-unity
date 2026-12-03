@@ -20,7 +20,8 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _image;
         private RTHandle _texture;
         private Camera _camera;
-        private bool _cameraEnabled, _warming, _warned;
+        private bool _cameraEnabled, _warming, _warned, _restCameraWas;
+        private Camera _restCamera;
         private int _capturedAt = -1, _wantedAt = -1;
         internal bool WantsCapture { get; private set; }
         /// <summary>A hidden capture has run: the blur's shaders and pipeline state exist.</summary>
@@ -33,7 +34,16 @@ namespace FFXU.Runtime.UI
             _image.style.left = _image.style.right = _image.style.top = _image.style.bottom = 0;
             _image.style.unityBackgroundImageTintColor = new Color(0.48f, 0.56f, 0.57f);
             _image.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Cover);
-            parent.Add(_image); Ui.Show(_image, false);
+            _image.usageHints = UsageHints.DynamicTransform;
+            parent.Add(_image); ShowImage(false);
+        }
+
+        // On or off screen by translate, as PauseView does its layers: never display:none, so the image's render data
+        // (and its texture binding) is made once, in the warm-up.
+        private void ShowImage(bool show)
+        {
+            var at = show ? new Translate(0, 0) : new Translate(-100000, 0);
+            if (_image.style.translate.value.x.value != at.x.value) _image.style.translate = at;
         }
 
         /// <summary>Allocates the quarter-size texture for this screen and binds it as the image's background.</summary>
@@ -55,6 +65,26 @@ namespace FFXU.Runtime.UI
             _warming = true;
             _wantedAt = Time.frameCount;
             WantsCapture = true;
+        }
+
+        /// <summary>
+        /// The open menu's resting state for one frame, hidden by the caller: the still shown and the world camera off,
+        /// so the first open's UI-only frame (and its pipeline) is not new. Then one GPU readback and PNG encode of the
+        /// still, so the process's first readback (B14's pre-menu save thumbnail on the open edge) is not the first.
+        /// </summary>
+        internal void WarmResting(bool on)
+        {
+            ShowImage(on);
+            if (on) { _restCamera = Ui.Camera; _restCameraWas = _restCamera != null && _restCamera.enabled; }
+            if (_restCamera != null && _restCameraWas) _restCamera.enabled = !on;
+            if (!on) _restCamera = null;
+            if (!on || _texture == null || !SystemInfo.supportsAsyncGPUReadback) return;
+            uint w = (uint)_texture.rt.width, h = (uint)_texture.rt.height;
+            AsyncGPUReadback.Request(_texture.rt, 0, TextureFormat.RGBA32, result =>
+            {
+                if (result.hasError) return;
+                using var png = ImageConversion.EncodeNativeArrayToPNG(result.GetData<byte>(), GraphicsFormat.R8G8B8A8_UNorm, w, h);
+            });
         }
 
         internal void Start()
@@ -89,7 +119,7 @@ namespace FFXU.Runtime.UI
                 return;
             }
             if (Time.frameCount <= _capturedAt) return;
-            Ui.Show(_image, !live);
+            ShowImage(!live);
             if (_camera != null && _cameraEnabled && _camera.enabled != live) _camera.enabled = live;
         }
 
@@ -98,7 +128,7 @@ namespace FFXU.Runtime.UI
         {
             if (Current != this || _camera == null) return;
             if (_cameraEnabled && !_camera.enabled) _camera.enabled = true;
-            Ui.Show(_image, false);
+            ShowImage(false);
             _capturedAt = -1;
             _wantedAt = Time.frameCount;
             WantsCapture = true;
@@ -109,7 +139,7 @@ namespace FFXU.Runtime.UI
             if (_warming) return;
             if (Current == this) Current = null;
             WantsCapture = false;
-            Ui.Show(_image, false);
+            ShowImage(false);
             if (_camera != null && _cameraEnabled) _camera.enabled = true;
         }
 

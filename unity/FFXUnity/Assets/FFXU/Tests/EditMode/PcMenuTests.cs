@@ -215,6 +215,30 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void OptionsPanelCategoriesAndRowsDoNotAllocate()
+        {
+            Build();
+            var options = _view.Options;
+            options.Show(null, null); // reads every row once: the per-open cost, not navigation's
+            void Walk()
+            {
+                for (int c = 0; c < OptionsPanel.Categories.Length; c++)
+                {
+                    options.SetCategory(c);
+                    options.Navigate(false, false, true, false, false);  // into the rows (Right)
+                    options.Navigate(false, true, false, false, false);  // down
+                    options.Navigate(false, true, false, false, false);  // down
+                    options.Navigate(true, false, false, false, false);  // up
+                    options.Back();                                      // out to the categories
+                }
+                options.Navigate(false, true, false, false, false);      // next category, from the list
+                options.Navigate(true, false, false, false, false);      // and back
+            }
+            Walk(); Walk();
+            Assert.That(Walk, Is.Not.AllocatingGCMemory());
+        }
+
+        [Test]
         public void MovingBetweenRowsAndCategoriesDoesNotAllocate()
         {
             Build();

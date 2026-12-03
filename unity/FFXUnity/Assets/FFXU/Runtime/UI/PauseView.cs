@@ -41,7 +41,8 @@ namespace FFXU.Runtime.UI
         private readonly Action<int, bool> _select, _category;
         private readonly Action _resume;
         private Page _page;
-        private int _cursor, _param, _warmStep = -1, _cameraWait;
+        private int _cursor, _param, _warmStep = -1, _cameraWait, _restStep, _closedAt;
+        private bool _presentHome;
         private GameHost _host;
         private FfxGame _game;
         private UiText _text;
@@ -171,16 +172,32 @@ namespace FFXU.Runtime.UI
                 if (Ui.Camera != null) _background.WarmUp();
                 else if (_cameraWait++ < 600) { _warmStep--; return; }
             }
-            else if (_background.Warm || step > pages + 40)
+            else if (_restStep == 0)
             {
+                if (!_background.Warm && step <= pages + 40) return;
+                // The open menu's resting frame: the still shown, the world camera off, Home presented as it opens.
                 _options.Hide();
-                Shown(_pause, false); Shown(_box, false); Shown(_dim, false);
+                Shown(_pause, false);
+                PresentClosedHome();
+                _background.WarmResting(true);
+                _restStep = 1;
+            }
+            else
+            {
+                _background.WarmResting(false);
+                Shown(_box, false); Shown(_dim, false);
                 _dim.style.opacity = 1;
                 _box.pickingMode = PickingMode.Position;
-                _page = Page.Home; _cursor = 0; _dirty = true;
                 _warm = true;
                 Debug.Log($"ffx pc-menu: warm after {_warmStep} frames");
             }
+        }
+
+        /// <summary>Leaves the hidden tree presenting Home as an Escape open shows it (keyboard help, cursor on Resume).</summary>
+        private void PresentClosedHome()
+        {
+            _page = Page.Home; _cursor = 0; _note = ""; _pad = false; _playStation = false;
+            Present(null);
         }
 
         private void ShowPage(Page page)
@@ -323,6 +340,7 @@ namespace FFXU.Runtime.UI
             if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
             if (!_open)
             {
+                if (_presentHome && Time.frameCount > _closedAt) { _presentHome = false; PresentClosedHome(); }
                 Shown(_dim, s.World.Paused || s.Menus.EscMenu);
                 Shown(_pause, s.World.Paused && !s.Menus.EscMenu);
                 return;
@@ -359,6 +377,16 @@ namespace FFXU.Runtime.UI
             int parameters = (int)HomeRow.Parameters;
             if (_homeEnabled[parameters] != parametersAvailable) { _homeEnabled[parameters] = parametersAvailable; _dirty = true; }
             if (!_dirty) return;
+            Present(s);
+        }
+
+        /// <summary>
+        /// Writes the current page into the tree. Every write compares first (text, display, classes), so presenting
+        /// the page the tree already shows changes nothing: the closed menu is left presenting Home, and opening on
+        /// Home then only moves its layers on screen.
+        /// </summary>
+        private void Present(Snapshot s)
+        {
             _dirty = false;
             bool options = _page == Page.Options;
             _box.EnableInClassList("pc-shell-compact", !options);
@@ -377,7 +405,7 @@ namespace FFXU.Runtime.UI
             string title = "Paused";
             switch (_page)
             {
-                case Page.Features:
+                case Page.Features when s != null:
                     title = "Special features";
                     var b = s.Boosters;
                     rows[0] = SpeedRows[Mathf.Clamp(b.SpeedLevel, 0, 2)];
@@ -451,6 +479,7 @@ namespace FFXU.Runtime.UI
             if (!_open) return;
             _open = false; _options.Hide(); _background.Stop(); _dim.pickingMode = PickingMode.Ignore;
             _wasLive = false;
+            _presentHome = true; _closedAt = Time.frameCount;
             Shown(_box, false); Shown(_dim, false);
             AudioListener.pause = false;
             if (_host == null) return;
