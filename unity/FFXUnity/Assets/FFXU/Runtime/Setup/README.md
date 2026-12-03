@@ -57,6 +57,21 @@ folder). Run players on the test box (`tools/xleft.sh run`), not on the machine 
   FOLDER and in its parent, prepare, prepare with focus). With `--firstrun-shot-dir` the other
   modes also save the loading screen.
 
+## The sea
+
+The welcome's sea is `Resources/SetupSea.shader` on its own clock (`_SeaTime`, from 0 when it first
+draws). Until then the welcome shows a baked still, the same shader at time 0: `SetupSeaStill`
+(640x360, 16:9) or `SetupSeaStillWide` (840x360, 21:9), whichever aspect is nearer the window's,
+cropped to it (never stretched). Once the live sea has drawn, the still fades out over 0.3 s. The
+stills import uncompressed, without mipmaps or a power-of-two rescale, clamped.
+
+Regenerate them after changing the shader: FFXU › Generate setup sea stills in an editor with
+graphics, or the player with `--no-game --setup-sea-stills=DIR` on the test box (copy the two PNGs
+into `Resources/`). The player run also checks each baked still against a fresh render at time 0
+and logs the difference (0/255 on x-left's Radeon). `--firstrun-sea-check`, with a first-run
+self-test, logs the welcome's sea frame by frame through the fade (16:9 on x-left: at most 0.75/255
+on average between frames).
+
 ## Preparing the next area (the loading screen)
 
 `LoadingScreen` hosts `LoadingView` on its own panel (sort order 70: above the game's UI, below the
