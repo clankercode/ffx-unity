@@ -38,6 +38,7 @@ namespace FFXU.Runtime
             renderer.EnqueuePass(_decode);
             _effects.Enqueue(renderer);
             if (_menuCapture != null && UI.PcMenuBackdrop.Current?.WantsCapture == true) renderer.EnqueuePass(_menuCapture);
+            UI.Ui.Instance?.SaveCapture.Enqueue(renderer);
         }
         protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); CoreUtils.Destroy(_menuBlur); _effects?.Dispose(); }
 

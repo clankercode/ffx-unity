@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ffx_import::{Importer, Pixels};
 
+mod save_picture;
+
 /// Process-wide importer, available before the game instance starts.
 pub(crate) fn classic() -> &'static Classic {
     static CLASSIC: OnceLock<Classic> = OnceLock::new();
@@ -82,6 +84,7 @@ struct Open {
     progress: Mutex<(u64, u64, u64)>,
     textures: Mutex<Vec<TextureDone>>,
     exits: Mutex<Exits>,
+    save_pictures: OnceLock<Option<save_picture::Pictures>>,
 }
 
 /// A texture asked for in the background ([`Classic::texture_request`]).
@@ -187,6 +190,7 @@ impl Classic {
             progress: Mutex::default(),
             textures: Mutex::default(),
             exits: Mutex::default(),
+            save_pictures: OnceLock::new(),
         }));
         Ok(())
     }
@@ -263,6 +267,16 @@ impl Classic {
         let open = lock(&self.open).clone()?;
         let name = open.importer.place_name(language, index)?;
         self.decode(language, &name)
+    }
+
+    pub fn save_picture(&self, place: u32, position: [f32; 3], japanese: bool) -> Option<Vec<u8>> {
+        let open = lock(&self.open).clone()?;
+        let pictures = open.save_pictures.get_or_init(|| {
+            let swf = open.importer.read("ffx_data/gamedata/ps3data/flash/saveload_jp.swf").ok()?;
+            save_picture::Pictures::parse(&swf)
+        }).as_ref()?;
+        let number = save_picture::number(place, position);
+        pictures.get(if number == 0 && japanese { 999 } else { number }).or_else(|| pictures.get(number)).map(<[u8]>::to_vec)
     }
 
     /// A piece of gear's name in `language`, decoded

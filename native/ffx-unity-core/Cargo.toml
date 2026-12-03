@@ -17,6 +17,7 @@ ffx-system.workspace = true
 ffx-text.workspace = true
 ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true
+flate2 = "1"
 
 [build-dependencies]
 cc = "1"
