@@ -72,14 +72,15 @@ int32_t ffxu_save_book(ffxu_game *g);
 int32_t ffxu_request_load_pack(ffxu_game *g, const uint8_t *bytes, uint32_t len, int32_t book);
 /* 0 not ready, 1 queued scene jump, -1 rejected, -2 undersized (retains result). */
 int32_t ffxu_take_save_load(ffxu_game *g, char *message, uint32_t capacity);
-/* May return 0 and set last_error when safe map transitions are unavailable. */
+/* Unsupported: always returns 0 and sets last_error (native/README.md). */
 int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
  * probe/undersized buffer does not consume results. */
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
-/* Requests an update-boundary park or resumes it; game wall time still runs.
+/* Requests an update-boundary park or resumes it; game wall time still runs,
+ * but the parked time is kept out of the frame pacing (no catch-up after).
  * Returns 1 if accepted. Poll is_paused for the boundary acknowledgement. */
 int32_t ffxu_set_paused(ffxu_game *g, int32_t on);
 /* 1 only when parked; may be 0 while a step or a boundary job runs. */

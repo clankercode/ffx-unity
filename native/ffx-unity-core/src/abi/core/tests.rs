@@ -2,6 +2,7 @@ use super::*;
 use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::slice;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -39,6 +40,95 @@ fn wait_for(g: *mut Game, mut ready: impl FnMut() -> bool) {
         assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{}", text(g, ffxu_state));
         assert!(Instant::now() < deadline, "{}", text(g, ffxu_state));
         sleep(Duration::from_millis(15));
+    }
+}
+
+/// The game's own frame pacing, sampled at each boundary after the park
+/// has released it (observers run in order), so a hold shows up the way
+/// the next updates see it.
+#[derive(Clone, Copy, Debug)]
+struct PacingSample {
+    update: u32,
+    /// `Phyre_PTimerWin32_GetTime`'s seconds.
+    clock: f64,
+    /// Game time since `g_FrameLimiterLast`: how far behind the limiter is.
+    limiter_lag: f64,
+    /// This update's step (`app +0x24`, `PApplication::frame`): the `dt`
+    /// `updateFFX` hands `Sg_FrameSync`.
+    step: f32,
+    /// `Sg_FrameSync`'s v-blank count (`0x012fb7f0`): +2 a world tick.
+    vblanks: u32,
+}
+
+struct Pacing {
+    samples: Arc<std::sync::Mutex<Vec<PacingSample>>>,
+    shared: Arc<ffx_host::exec::Shared>,
+}
+
+impl Pacing {
+    fn mem(shared: &ffx_host::exec::Shared) -> ffx_host::arena::ArenaMem {
+        ffx_host::arena::ArenaMem {
+            arena: Arc::clone(shared.arena()),
+        }
+    }
+
+    fn observe(shared: &Arc<ffx_host::exec::Shared>) -> Self {
+        use ffx_bridge::Mem as _;
+        let samples = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (into, weak) = (Arc::clone(&samples), Arc::downgrade(shared));
+        shared.observers.add(Arc::new(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            let mem = Self::mem(&s);
+            let app = s.clock.app.load(std::sync::atomic::Ordering::Acquire);
+            let clock = s.clock.now();
+            let since_start = clock - mem.read::<f64>(0x00c9_0278);
+            into.lock().unwrap().push(PacingSample {
+                update: s.clock.frame(),
+                clock,
+                limiter_lag: since_start - mem.read::<f64>(0x00cc_9d00),
+                step: mem.read(app + 0x24),
+                vblanks: mem.read(0x012f_b7f0),
+            });
+        }));
+        Self {
+            samples,
+            shared: Arc::clone(shared),
+        }
+    }
+
+    /// `g_TkTotalSyncVCounter`: the vsync thread's count, real time.
+    fn vsyncs(&self) -> u32 {
+        use ffx_bridge::Mem as _;
+        Self::mem(&self.shared).read(0x0133_0210)
+    }
+
+    /// No update from `from` on caught up with the time it was held. A hold
+    /// counted as game time gives the next update a step of the whole hold
+    /// (`Sg_FrameSync` caps it at 0.3 s: 9 world ticks) and leaves the
+    /// limiter that far behind; a busy host's slow frames (the original's
+    /// own catch-up) stay well below that.
+    fn check_no_catch_up(&self, from: i64) {
+        let samples = self.samples.lock().unwrap().clone();
+        let after: Vec<_> = samples
+            .iter()
+            .filter(|s| i64::from(s.update) >= from)
+            .collect();
+        assert!(after.len() > 20, "{after:?}");
+        for pair in after.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let ticks = b.vblanks.wrapping_sub(a.vblanks) / 2;
+            eprintln!(
+                "update {}: step {:.3} s, {ticks} tick(s), limiter lag {:.3} s, clock +{:.3} s",
+                a.update,
+                a.step,
+                a.limiter_lag,
+                b.clock - a.clock
+            );
+            assert_eq!(b.update, a.update + 1, "{a:?} {b:?}");
+            assert!(a.step < 0.25, "update {} stepped {} s", a.update, a.step);
+            assert!(ticks < 9, "update {} ran {ticks} world ticks", a.update);
+            assert!(a.limiter_lag < 0.25, "{a:?}");
+        }
     }
 }
 
@@ -210,13 +300,19 @@ fn headless_real_clock_and_besaid_devsave() {
     assert!(b > a, "fast mode stalled snapshot publishing");
     assert_eq!(unsafe { ffxu_set_fast(g, 0) }, 1);
     assert!((24.0..=36.0).contains(&rate));
+    let shared = unsafe { g.as_ref().unwrap() }.shared().unwrap();
+    let pacing = Pacing::observe(&shared);
     let parked = || unsafe { ffxu_is_paused(g) } == 1;
     let update = || unsafe { ffxu_snapshot_update(g) };
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, parked);
     let held = update();
+    let (vsyncs, clock) = (pacing.vsyncs(), shared.clock.now());
     sleep(Duration::from_secs(5));
     assert_eq!(update(), held);
+    let (vsyncs, clock) = (pacing.vsyncs() - vsyncs, shared.clock.now() - clock);
+    eprintln!("parked {clock:.2} s: the vsync thread counted {vsyncs}");
+    assert!(f64::from(vsyncs) <= clock * 59.94 * 1.1 + 10.0);
     assert!(unsafe { g.as_mut().unwrap() }.enqueue_boundary_job(|exec| {
         assert!(exec.is_main());
         Ok("boundary job completed".into())
@@ -227,15 +323,29 @@ fn headless_real_clock_and_besaid_devsave() {
         r#"["boundary job completed"]"#
     );
     assert_eq!(text(g, ffxu_request_results), "[]");
+    // A panicking job is contained on the game thread and reported.
+    assert!(unsafe { g.as_mut().unwrap() }.enqueue_boundary_job(|_| panic!("boundary job probe")));
+    wait_for(g, || parked() && update() == held + 2);
+    assert_eq!(
+        text(g, ffxu_request_results),
+        r#"["err boundary job panicked"]"#
+    );
     assert_eq!(unsafe { ffxu_step(g, 5) }, 1);
-    wait_for(g, || parked() && update() == held + 6);
+    wait_for(g, || parked() && update() == held + 7);
     sleep(Duration::from_millis(100));
-    assert_eq!(update(), held + 6);
+    assert_eq!(update(), held + 7);
+    // Single steps far apart: each update still gets one frame's time.
+    for n in [8, 9] {
+        sleep(Duration::from_secs(1));
+        assert_eq!(unsafe { ffxu_step(g, 1) }, 1);
+        wait_for(g, || parked() && update() == held + n);
+    }
     assert_eq!(unsafe { ffxu_set_paused(g, 0) }, 1);
     sleep(Duration::from_secs(1));
-    let resumed = update() - held - 6;
+    let resumed = update() - held - 9;
     eprintln!("resumed after hold/step: {resumed} updates in one second");
     assert!((10..=36).contains(&resumed));
+    pacing.check_no_catch_up(held);
 
     use crate::abi::saves::{ffxu_request_load_pack, ffxu_save_book, ffxu_take_save_load};
     let anywhere = data.join("anywhere");
