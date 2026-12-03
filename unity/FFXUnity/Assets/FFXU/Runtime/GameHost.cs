@@ -36,6 +36,9 @@ namespace FFXU.Runtime
         private bool _focused, _assumeFocus, _requestOpen;
         private int _devsave;
         internal bool Focused => _focused;
+        private byte[]? _startupPack;
+        private bool _startupPackClassic;
+        private byte[]? _startupPackResult;
         private Vector2Int _sizeSent, _screenSent, _originSent;
 
         private void Awake() => BindSceneHost();
@@ -80,7 +83,7 @@ namespace FFXU.Runtime
             // setup on a separate panel and calls StartPrepared once it has checked the folder.
             if (!UsesSetup)
             {
-                if (Paths.ExplicitGame != null || _selfTest != null) Start(null);
+                if (Paths.ExplicitGame != null || _selfTest != null || GameSettings.Arg("loadpack") != null) Start(null);
                 return;
             }
             Setup.SetupFlow.Begin(this);
@@ -95,7 +98,8 @@ namespace FFXU.Runtime
                     && (arg.StartsWith("--selftest", StringComparison.Ordinal) || arg.StartsWith("--bench", StringComparison.Ordinal)
                         || arg.StartsWith("--shot", StringComparison.Ordinal) || arg.StartsWith("--ux-shots", StringComparison.Ordinal)
                         || arg.StartsWith("--world-frame-times", StringComparison.Ordinal))) return true;
-            return GameSettings.Int("devsave", 0) != 0 || GameSettings.Flag("skip-opening");
+            return GameSettings.Int("devsave", 0) != 0 || GameSettings.Flag("skip-opening")
+                || GameSettings.Arg("loadpack") != null;
         }
 
         internal bool StartPrepared(string gameDir) => StartGame(gameDir, 0, true);
@@ -126,6 +130,22 @@ namespace FFXU.Runtime
                     gameDir = Path.GetFullPath(gameDir);
                     if (!File.Exists(Path.Combine(gameDir, "FFX.exe")) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
                         return Fail("game folder must contain FFX.exe and data/FFX_Data.vbf");
+                    if (GameSettings.Arg("loadpack") is { } packPath)
+                    {
+                        if (devsave > 0 || GameSettings.Int("devsave", 0) > 0)
+                            return Fail("Use either --loadpack or --devsave, not both.");
+                        var book = GameSettings.Arg("loadpack-book") ?? "anywhere";
+                        if (book != "classic" && book != "anywhere")
+                            return Fail("--loadpack-book must be classic or anywhere.");
+                        using var input = File.OpenRead(packPath);
+                        if (input.Length != Saves.SaveLibrary.SaveSize)
+                            return Fail("--loadpack requires a 0x6900-byte FFX save.");
+                        using var reader = new BinaryReader(input);
+                        _startupPack = reader.ReadBytes(Saves.SaveLibrary.SaveSize);
+                        if (_startupPack.Length != Saves.SaveLibrary.SaveSize)
+                            return Fail("--loadpack input was truncated.");
+                        _startupPackClassic = book == "classic";
+                    }
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
@@ -139,7 +159,7 @@ namespace FFXU.Runtime
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
                     // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first
                     // frame. The core reads it in Start.
-                    NativeOpening = devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
+                    NativeOpening = _startupPack == null && devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
                         && (GameSettings.Flag("selftest-firstrun") || (WantNativeOpening?.Invoke() ?? false));
                     Game.SetNativeOpening(NativeOpening);
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
@@ -179,6 +199,24 @@ namespace FFXU.Runtime
                 View.Refresh(game);
                 if (!game.IsRunning) { Fail(game.LastError is { Length: > 0 } why ? why : "native game stopped"); return; }
                 if (View.Error.Length != 0) { Fail(View.Error); return; }
+                // ffx-host's loadsave needs the real title after memochek, not the first boot scene.
+                if (_startupPack is { } pack && View.Current?.World is { Map: 0x17, PreviousMap: 0x15c, MapChange: false, EventFrame: > 30 })
+                {
+                    _startupPack = null;
+                    if (!game.RequestSaveLoad(pack, _startupPackClassic)) { Fail($"--loadpack: {game.LastError}"); return; }
+                    _startupPackResult = new byte[2048];
+                }
+                if (_startupPackResult is { } packResult)
+                {
+                    int code = game.TakeSaveLoad(packResult);
+                    if (code != 0)
+                    {
+                        _startupPackResult = null;
+                        var message = FfxGame.SaveResponseText(packResult);
+                        if (code != 1) { Fail($"--loadpack: {message}"); return; }
+                        Debug.Log($"ffx: --loadpack: {message}");
+                    }
+                }
                 if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)
                 {
                     if (!game.RequestDevSave(_devsave)) { Fail($"developer save {_devsave}: {game.LastError}"); return; }
