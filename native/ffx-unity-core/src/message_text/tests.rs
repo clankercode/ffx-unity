@@ -28,7 +28,7 @@ fn live_window_expands_nested_dictionary_and_uses_the_renamed_save_member() {
         true
     };
     let mut snap = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
-    super::capture(&reader, &mut snap);
+    super::capture(&reader, &mut snap, &mut super::TextCache::default());
     assert_eq!(snap.messages[0].text, b"abcdef\x3a42");
 }
 
@@ -90,7 +90,7 @@ fn besaid_dialogue_and_kernel_names_expand_from_the_installed_archive() {
         true
     };
     let mut s = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
-    super::capture(&reader, &mut s);
+    super::capture(&reader, &mut s, &mut super::TextCache::default());
     let text = charset.decode(&s.messages[0].text);
     assert!(text.contains("TestName, coach"), "{text}");
     assert!(text.contains("Besaid Aurochs"), "{text}");
@@ -98,4 +98,39 @@ fn besaid_dialogue_and_kernel_names_expand_from_the_installed_archive() {
     let key = ffx_kernel::Table::parse(&important).unwrap();
     let key = charset.decode(key.string(0, 0).unwrap());
     assert!(!key.is_empty() && text.ends_with(&key), "{text}");
+}
+
+#[test]
+fn cached_line_is_reused_but_reexpanded_after_live_variable_changes() {
+    use std::cell::Cell;
+    use std::sync::Arc;
+    let digit = Cell::new(5u8);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = match at + i as u32 {
+                0x7000 => 0x12,
+                0x7001 => 0x30,
+                0x0186_9ab1 => 0x71,
+                0x7101 => 1,
+                0x7104 => digit.get(),
+                _ => 0,
+            };
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    let first = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    assert_eq!(&*first, b"5");
+    let next = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    assert!(Arc::ptr_eq(&first, &next));
+    digit.set(9);
+    let next = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    assert_eq!(&*next, b"9");
 }

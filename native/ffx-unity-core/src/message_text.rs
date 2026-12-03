@@ -4,7 +4,9 @@
 //! macro port over a private overlay: formatting digits, folding a variable
 //! and computing treasure spoils never write to the running game.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ffx_battle::{actor, getmem, menu, minor, reward, save, stat};
 use ffx_bridge::{IMAGE_BASE, Mem};
@@ -27,12 +29,20 @@ struct Overlay<'a> {
     reader: &'a dyn Reader,
     writes: BTreeMap<u32, u8>,
     language: u8,
+    reads: RefCell<BTreeMap<(u32, usize), Vec<u8>>>,
+    tracking: bool,
 }
 
 impl Mem for Overlay<'_> {
     fn read_bytes(&self, addr: u32, out: &mut [u8]) {
         if addr >= SCRATCH || !self.reader.read_bytes(addr, out) {
             out.fill(0);
+        }
+        if self.tracking && addr < SCRATCH {
+            self.reads
+                .borrow_mut()
+                .entry((addr, out.len()))
+                .or_insert_with(|| out.to_vec());
         }
         for (i, b) in out.iter_mut().enumerate() {
             if let Some(value) = self.writes.get(&addr.wrapping_add(i as u32)) {
@@ -149,11 +159,85 @@ fn expand(
     }
 }
 
-pub(crate) fn capture(reader: &dyn Reader, snapshot: &mut std::sync::Arc<Snapshot>) -> Vec<u8> {
+#[derive(Default)]
+pub(crate) struct TextCache {
+    // Both Atel banks and a separate slot for battle help.
+    windows: [Option<Cached>; 17],
+}
+
+struct Cached {
+    language: u8,
+    at: u32,
+    reads: Vec<(u32, Vec<u8>)>,
+    expanded: Arc<[u8]>,
+}
+
+impl TextCache {
+    fn resolve(
+        &mut self,
+        mem: &mut Overlay<'_>,
+        slot: usize,
+        window: u32,
+        at: u32,
+        limit: u32,
+    ) -> Arc<[u8]> {
+        let entry = &mut self.windows[slot];
+        let mut scratch = [0u8; 64];
+        if let Some(old) = entry.as_ref()
+            && old.at == at
+            && old.language == mem.language
+            && old.reads.iter().all(|(addr, expected)| {
+                let actual = &mut scratch[..expected.len()];
+                if !mem.reader.read_bytes(*addr, actual) {
+                    actual.fill(0);
+                }
+                actual == expected
+            })
+        {
+            return Arc::clone(&old.expanded);
+        }
+        mem.writes.clear();
+        mem.tracking = true;
+        let raw = read_game_text(mem, at, limit);
+        let mut out = Vec::with_capacity(raw.len());
+        let mut budget = MAX_MACROS;
+        expand(mem, window, &raw, 0, &mut budget, &mut out);
+        mem.tracking = false;
+        // Group adjacent byte reads so that a repeated line is checked in a
+        // few arena copies rather than one mapped read per glyph.
+        let mut reads: Vec<(u32, Vec<u8>)> = Vec::new();
+        for ((addr, _), bytes) in mem.reads.take() {
+            if let Some((start, last)) = reads.last_mut()
+                && start.checked_add(last.len() as u32) == Some(addr)
+                && last.len() + bytes.len() <= scratch.len()
+            {
+                last.extend(bytes);
+            } else {
+                reads.push((addr, bytes));
+            }
+        }
+        let expanded: Arc<[u8]> = out.into();
+        *entry = Some(Cached {
+            language: mem.language,
+            at,
+            reads,
+            expanded: Arc::clone(&expanded),
+        });
+        expanded
+    }
+}
+
+pub(crate) fn capture(
+    reader: &dyn Reader,
+    snapshot: &mut Arc<Snapshot>,
+    cache: &mut TextCache,
+) -> Arc<[u8]> {
     let mut mem = Overlay {
         reader,
         writes: BTreeMap::new(),
         language: snapshot.world.language,
+        reads: RefCell::default(),
+        tracking: false,
     };
     let bank = u32::from(mem.read::<i8>(MSG_BANK).clamp(0, 1) as u8);
     let mut replacements = Vec::new();
@@ -163,22 +247,21 @@ pub(crate) fn capture(reader: &dyn Reader, snapshot: &mut std::sync::Arc<Snapsho
         if at == 0 || at == MSG_NONE {
             continue;
         }
-        mem.writes.clear();
-        let raw = read_game_text(&mem, at, MAX_SOURCE);
-        if raw.is_empty() {
-            continue;
-        }
-        let mut out = Vec::with_capacity(raw.len());
-        let mut budget = MAX_MACROS;
-        expand(&mut mem, window, &raw, 0, &mut budget, &mut out);
-        if m.text != out {
+        let out = cache.resolve(
+            &mut mem,
+            (bank * 8 + window) as usize,
+            window,
+            at,
+            MAX_SOURCE,
+        );
+        if m.text != *out {
             replacements.push((i, out));
         }
     }
     if !replacements.is_empty() {
-        let snapshot = std::sync::Arc::make_mut(snapshot);
+        let snapshot = Arc::make_mut(snapshot);
         for (i, out) in replacements {
-            snapshot.messages[i].text = out;
+            snapshot.messages[i].text = out.to_vec();
         }
     }
     mem.writes.clear();
@@ -187,13 +270,9 @@ pub(crate) fn capture(reader: &dyn Reader, snapshot: &mut std::sync::Arc<Snapsho
         || to::LIBRA_AUTO.get(&mem) == 1
         || save::bridge::MENU.get(&mem) & 0x400 == 0
     {
-        return Vec::new();
+        return crate::snapshots::empty_help();
     }
-    let raw = read_game_text(&mem, 0x0133_f538, 0x80);
-    let mut out = Vec::with_capacity(raw.len());
-    let mut budget = MAX_MACROS;
-    expand(&mut mem, 0, &raw, 0, &mut budget, &mut out);
-    out
+    cache.resolve(&mut mem, 16, 0, 0x0133_f538, 0x80)
 }
 
 /// Display form of TO text, keeping its control tokens and escaping literal
