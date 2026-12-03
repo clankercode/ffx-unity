@@ -20,7 +20,7 @@ namespace FFXU.Runtime
         private enum Phase { Boot, Settle, Choice, List, Question, Saved, Title, LoadList, LoadQuestion, Loaded }
         private const int Confirm = 0x1c, StartButton = 0x30;
         private const int Besaid = 70, Title = 0x17, Campfire = 0x15d;
-        private bool _load, _done, _inputCheck;
+        private bool _load, _done, _inputCheck, _thumbnailCheck;
         private int _inputStep, _loggedStep = -1;
         private string? _expectedParty;
         private Keyboard? _keyboard;
@@ -45,6 +45,7 @@ namespace FFXU.Runtime
         private void Prepare(string? mode)
         {
             _load = mode == "load";
+            _thumbnailCheck = GameSettings.Flag("selftest-save-thumbnail");
             _expectedParty = GameSettings.Arg("selftest-save-party");
             if (mode != null && !_load) { Finish(false, "use --selftest-saves or --selftest-saves=load"); return; }
             // Never automate the owner's save folder, including an existing Unity data directory.
@@ -76,7 +77,7 @@ namespace FFXU.Runtime
                     using var stamp = File.Open(marker, FileMode.CreateNew);
                 }
                 _host = GameHost.Instance;
-                if (_host == null || !_host.Start(null, _load ? 0 : 7)) { Finish(false, _host?.Error ?? "no game host"); return; }
+                if (_host == null || !_host.Start(null, _load || GameSettings.Arg("loadpack") != null ? 0 : 7)) { Finish(false, _host?.Error ?? "no game host"); return; }
                 _host.Capture(this, true);
                 _game = _host.Game;
                 _game?.SetFocus(true); // The test owns input even in an unfocused isolated window.
@@ -132,6 +133,23 @@ namespace FFXU.Runtime
                     case Phase.Question when elapsed > .5 && flash.Question != null && flash.Button == 0:
                         Press(Confirm); Next(Phase.Saved); break;
                     case Phase.Saved when elapsed > 1 && HasManualSave() && ui.OwnedSaveKind == 0:
+                        if (_thumbnailCheck)
+                        {
+                            if (_game.AnywhereActive)
+                            {
+                                var png = Path.Combine(Paths.Data, "anywhere", "ffx_001.png");
+                                if (!File.Exists(png)) { Finish(false, "Anywhere save has no PNG sidecar"); break; }
+                                var image = Saves.SaveThumbnail.Decode(File.ReadAllBytes(png));
+                                if (image == null) { Finish(false, "Invalid PNG sidecar"); break; }
+                                var pixels = image.GetPixels32();
+                                Destroy(image);
+                                if (!Array.Exists(pixels, p => p.r > 40 || p.g > 40 || p.b > 40))
+                                { Finish(false, "PNG sidecar has no visible world pixels"); break; }
+                                Finish(true, "Anywhere sphere save has a 320×180 PNG sidecar"); break;
+                            }
+                            if (File.Exists(Path.Combine(_folder, "ffx_001.png")))
+                            { Finish(false, "Classic save should use stock art"); break; }
+                        }
                         Finish(true, "created a manual save in the private documents folder"); break;
                     case Phase.Title when s.World.Map == Title && elapsed > 6:
                         Press(Confirm); Next(Phase.LoadList); break;
@@ -246,9 +264,10 @@ namespace FFXU.Runtime
 
         private bool HasManualSave()
         {
-            if (!Directory.Exists(_folder)) return false;
+            string folder = _thumbnailCheck && _game?.AnywhereActive == true ? Path.Combine(Paths.Data, "anywhere") : _folder;
+            if (!Directory.Exists(folder)) return false;
             for (int slot = 1; slot <= 199; slot++)
-                if (new FileInfo(Path.Combine(_folder, $"ffx_{slot:000}")) is { Exists: true, Length: 0x6900 }) return true;
+                if (new FileInfo(Path.Combine(folder, $"ffx_{slot:000}")) is { Exists: true, Length: 0x6900 }) return true;
             return false;
         }
 
