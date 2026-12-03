@@ -109,9 +109,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     included; measure both when a cost matters. The box's screen is 1920×1080, so larger windows don't fit there.
   - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
     results come back to `.scratch/sweep/`. Its players always use software GL under Xvfb (the references were made
-    that way). **Run it on x-left for now** (2026-12-04): on x-alpha models load late, the self-check holds past the
-    reference's update, and only 13 of 110 pictures were exact (99 on x-left). Back to x-alpha once the hold is
-    exact there.
+    that way). **Run it on x-left when it judges a change** (2026-12-04). Since e45bb85 the self-check holds the
+    reference's exact update on x-alpha too, but the game's own scene time there can differ at the same update:
+    of ten saves checked, 1, 21, 22, 45 and 53 came out worse than on x-left (`docs/reference-oracle.md`), and the
+    other 100 aren't checked yet. x-alpha sweeps are fine for crashes and self-check passes, not for picture scores.
   - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
     `.scratch/xleft/`, and `tools/xleft.sh fetch STAMP/...` brings back what it wrote.
   - **x-alpha** (48 cores, no GPU or desktop, shared with other projects) takes headless runs and sweeps too, four
