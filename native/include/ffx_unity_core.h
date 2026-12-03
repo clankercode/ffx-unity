@@ -67,6 +67,11 @@ int32_t ffxu_request_save_pack(ffxu_game *g);
  * -1 game rejection (metadata is UTF-8 error), -2 undersized (retains result). */
 int32_t ffxu_take_save_pack(ffxu_game *g, uint8_t *bytes, uint32_t capacity,
                             char *metadata, uint32_t metadata_capacity);
+/* Active book: 0 Classic, 1 Anywhere. A load copies bytes before returning. */
+int32_t ffxu_save_book(ffxu_game *g);
+int32_t ffxu_request_load_pack(ffxu_game *g, const uint8_t *bytes, uint32_t len, int32_t book);
+/* 0 not ready, 1 queued scene jump, -1 rejected, -2 undersized (retains result). */
+int32_t ffxu_take_save_load(ffxu_game *g, char *message, uint32_t capacity);
 /* May return 0 and set last_error when safe map transitions are unavailable. */
 int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
