@@ -46,7 +46,9 @@ in `game/FFXU.Game.Saves` adapt [Atel#](https://github.com/yutamago/ffx-atel-sha
 from commit `eabe4b2`, under the MIT license below. The data readers and the
 Steam save container reader additionally port `ffx-kernel`, `ffx-monster`,
 `ffx-battle`, and `ffx-harness` from ffx-rust `0bdfabe4`, under
-[MIT](upstream/ffx-rust/LICENSE-MIT) OR [Apache-2.0](upstream/ffx-rust/LICENSE-APACHE).
+[MIT](upstream/ffx-rust/LICENSE-MIT) OR [Apache-2.0](upstream/ffx-rust/LICENSE-APACHE);
+used here under MIT: Copyright (c) 2026 the ffx-rust contributors, with the same
+permission notice and disclaimer as Atel#'s below.
 The test project uses xUnit (Apache-2.0) and Microsoft.NET.Test.Sdk (MIT).
 
 ### Atel# MIT license
