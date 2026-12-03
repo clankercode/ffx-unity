@@ -12,13 +12,19 @@ The classic importer (`native/ffx-import`), game-state C# generator
 effect-owner, Esc, Flash and media modules are derived from gd-ffx,
 commit `dc64581`. Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.).
 They are dual-licensed MIT OR Apache-2.0; full texts are in both crates.
+The C ABI's classic, Flash and media entry points (`native/ffx-unity-core/src/abi/`)
+port gd-ffx's GDExtension methods at the same revision. The importer reads Flash
+movies with Ruffle's [`swf`](https://crates.io/crates/swf) crate (MIT OR Apache-2.0)
+and JPEG art with `jpeg-decoder` (MIT OR Apache-2.0); `ffxu doctor` hashes with
+RustCrypto's `sha2` (MIT OR Apache-2.0). Other Rust dependencies are listed with
+their licences in `native/Cargo.lock` (`cargo metadata`); none is GPL-only.
 
 The Unity `FfxGame`, `GameHost`, `GameStateView` and boot settings ports
 are derived from gd-ffx at the same revision and under the same licenses.
 The DirectInput key table follows ffx-rust at `0bdfabe4` (MIT OR Apache-2.0).
 
 The Unity classic world (including materials, shaders, content loading, posing,
-and Besaid checks) is likewise derived from gd-ffx at `dc64581`, MIT OR
+effects, cloth, screen effects, and Besaid checks) is likewise derived from gd-ffx at `dc64581`, MIT OR
 Apache-2.0. Runtime glTF loading uses [Unity glTFast](https://docs.unity3d.com/Packages/com.unity.cloud.gltfast@6.21/manual/index.html)
 6.21.0, copyright Unity Technologies and the glTFast authors, Apache-2.0.
 Dynamic glTF extras use [Json.NET](https://www.newtonsoft.com/json) (MIT),
