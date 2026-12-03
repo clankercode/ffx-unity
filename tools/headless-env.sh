@@ -12,6 +12,11 @@
 # device is opened, and audio timing stays real-time. (A `type null` device would not do: it takes samples
 # at once and runs the mixer about 20 times too fast.) The game core links no audio library; FFXU's own
 # mute rule (--mute, or headless by default) is separate.
+#
+# Under Xvfb there is no GPU: Mesa's llvmpipe draws on the CPU and by default starts one render thread per
+# core (32 here). Three test players at once drove the machine's load past 150. LP_NUM_THREADS (default 2,
+# override with FFXU_LP_THREADS) keeps each player's software renderer to a couple of cores; tools/capped.sh
+# caps the whole run at four cores.
 set -uo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 [[ $# -ge 1 ]] || { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -25,6 +30,7 @@ env -u WAYLAND_DISPLAY -u PIPEWIRE_RUNTIME_DIR \
     PIPEWIRE_REMOTE="$runtime/no-pipewire" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/no-bus" \
     ALSA_CONFIG_PATH="$here/null-alsa.conf" \
+    LP_NUM_THREADS="${FFXU_LP_THREADS:-2}" \
     "$@"
 status=$?
 rm -rf -- "${runtime:?}"
