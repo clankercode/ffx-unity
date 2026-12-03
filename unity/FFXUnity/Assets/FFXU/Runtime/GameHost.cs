@@ -165,6 +165,7 @@ namespace FFXU.Runtime
                     NativeOpening = _startupPack == null && devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
                         && (GameSettings.Flag("selftest-firstrun") || (WantNativeOpening?.Invoke() ?? false));
                     Game.SetNativeOpening(NativeOpening);
+                    if (BuildFlavor.IsDev && GameSettings.Flag("atel-stall")) FfxGame.EnableAtelStallCheck();
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
                     GameDirectory = gameDir;
 #if UNITY_EDITOR
@@ -179,6 +180,9 @@ namespace FFXU.Runtime
                 if (!reattached && UserSettings.Current.Speed != 1) game.SetSpeed(UserSettings.Current.Speed);
                 game.SetFocus(_focused || StartupPackPending);
                 SendWindow(game);
+                // --mute runs without the game's output at all (the sweep's and bench's timing): the core's feeder
+                // follows the wall clock. Other muted runs (headless by default, AudioPolicy) still pull the mix, so
+                // its timing stays a normal run's, and GameAudio hands Unity silence.
                 if (!GameSettings.Flag("mute"))
                 {
                     // Not `??`: in the editor a missing component is a fake-null Unity object that `??` keeps.

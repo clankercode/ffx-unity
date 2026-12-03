@@ -2,7 +2,7 @@
 #define FFX_UNITY_H
 #include <stdint.h>
 
-/* ABI v2. The library owns only one live game per process. All calls except
+/* ABI v3. The library owns only one live game per process. All calls except
  * audio_pull and the pre-game setup API are Unity main-thread-only.
  * Stop the audio callback before calling stop. Calling stop consumes a non-NULL g, even if it times out.
  * Struct arguments/results are passed by pointer; input strings are UTF-8 and
@@ -25,6 +25,8 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_media.h"
 #include "ffx_unity_flash.h"
 #include "ffx_unity_fx.h"
+#include "ffx_unity_battle.h"
+#include "ffx_unity_diagnostics.h"
 
 /* Pre-game setup: safe on a worker. Optional callback runs synchronously on the
  * calling thread (1 archive, 2 SHA-256 bytes, 3 disk space, 4 files imported; total=0 unknown).

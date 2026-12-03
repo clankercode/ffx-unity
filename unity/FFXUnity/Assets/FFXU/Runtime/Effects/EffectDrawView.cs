@@ -40,6 +40,7 @@ namespace FFXU.Runtime.Effects
             public int[] Indices = new int[16384];
             public byte[] Blends = new byte[2048];
             public uint Update { get; private set; }
+            public bool GlowAfterMain { get; private set; }
             public int VertexCount, IndexCount, BlendCount, DistortionVertices, DistortionIndices;
             public Vector2[] DistortionPositions = new Vector2[81], DistortionUvs = new Vector2[81];
             public Color[] DistortionColours = new Color[81];
@@ -72,7 +73,7 @@ namespace FFXU.Runtime.Effects
             private void Clear()
             {
                 Draws.Clear(); Events.Clear(); VertexCount = IndexCount = BlendCount = 0;
-                DistortionFlags = 0; DistortionVertices = DistortionIndices = 0; Blur = 0; Update = 0;
+                DistortionFlags = 0; DistortionVertices = DistortionIndices = 0; Blur = 0; Update = 0; GlowAfterMain = false;
             }
 
             public bool Decode(byte[] bytes, int length)
@@ -87,6 +88,7 @@ namespace FFXU.Runtime.Effects
                 if (U32(b, 0) != 0x52445846) return false;
                 int version = U16(b, 4);
                 if (version < 1 || version > 5) return false;
+                GlowAfterMain = (U16(b, 6) & 1) != 0;
                 Update = U32(b, 8);
                 uint events = U32(b, 16), draws = U32(b, 20);
                 int at = 24, eventSize = version >= 3 ? 20 : 16;

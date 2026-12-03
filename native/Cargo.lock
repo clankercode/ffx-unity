@@ -1047,6 +1047,7 @@ dependencies = [
  "ffx-host",
  "ffx-import",
  "ffx-kernel",
+ "ffx-script",
  "ffx-state",
  "ffx-system",
  "ffx-text",

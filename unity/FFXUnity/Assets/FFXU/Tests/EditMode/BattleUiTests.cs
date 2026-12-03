@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using FFXU.Api;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+
+namespace FFXU.Tests
+{
+    public sealed class BattleUiTests
+    {
+        // A battle view as the native library encodes it (native/include/ffx_unity_battle.h), with made-up names.
+        private sealed class Recorded
+        {
+            public readonly List<(int Index, int Flags, int IconNumber, int Id, int Slot, int Tick, string Name)> Battlers = new();
+            public readonly List<(int Actor, int Ticks)> Order = new(), Preview = new();
+            public readonly List<(int Next, uint Ap, int Levels)> Growth = new();
+            public bool InBattle = true, HasPreview;
+            public int PreviewActor = 0xff, Rank = 3, Acting = 0xff, Overkills;
+            public uint Targets, OverkillAp;
+
+            public byte[] Bytes()
+            {
+                var b = new List<byte>();
+                void U16(int v) { b.Add((byte)v); b.Add((byte)(v >> 8)); }
+                void U32(uint v) { U16((int)(v & 0xffff)); U16((int)(v >> 16)); }
+                U32(0x56425846); U16(1); U16(48); U32(77);
+                b.Add((byte)(InBattle ? 1 : 0)); b.Add((byte)(HasPreview ? 1 : 0)); b.Add((byte)PreviewActor); b.Add((byte)Rank);
+                U32(Targets); U16(0x3000); b.Add((byte)Acting); b.Add(0);
+                U32(0); U16(0xffff); b.Add((byte)Battlers.Count); b.Add(32);
+                U16(Overkills); U16(0); U32(OverkillAp); b.Add(56); b.Add((byte)Growth.Count); U16(0); U32(0);
+                foreach (var x in Battlers)
+                {
+                    int start = b.Count;
+                    b.Add((byte)x.Index); b.Add((byte)x.Flags); b.Add(0x14); b.Add((byte)x.IconNumber);
+                    U16(x.Id); U16(x.Slot); b.Add(0); b.Add((byte)x.Name.Length); b.Add((byte)x.Tick); b.Add(0);
+                    foreach (char c in x.Name) b.Add((byte)c);
+                    while (b.Count < start + 56) b.Add(0);
+                }
+                foreach (var list in new[] { Order, HasPreview ? Preview : Order })
+                    for (int k = 0; k < 32; k++)
+                    {
+                        var t = k < list.Count ? list[k] : (0xff, 0);
+                        b.Add((byte)t.Item1); b.Add(0); U16(t.Item2);
+                    }
+                foreach (var g in Growth) { U32((uint)g.Next); U32(g.Ap); b.Add((byte)g.Levels); b.Add(0); U16(0); }
+                return b.ToArray();
+            }
+        }
+
+        // Two party members against two fiends of one kind, as --battle=3,0,0 starts.
+        private static Recorded Battle()
+        {
+            var r = new Recorded();
+            r.Battlers.Add((0, 0x11, 0, 0, 0, 14, "Hero"));
+            r.Battlers.Add((4, 0x11, 0, 4, 1, 15, "Mage"));
+            r.Battlers.Add((20, 0x11, 0, 0x1046, 5, 13, "Fish"));
+            r.Battlers.Add((21, 0x11, 1, 0x1046, 6, 15, "Fish"));
+            r.Order.AddRange(new[] { (0, 0), (4, 2), (21, 4), (20, 38), (0, 42), (4, 47), (21, 49), (20, 77), (0, 84) });
+            r.Growth.Add((340, 84u, 2));
+            return r;
+        }
+
+        private static BattleView Parse(Recorded r)
+        {
+            var bytes = r.Bytes();
+            var view = new BattleView();
+            Assert.That(view.Parse(bytes, bytes.Length), Is.True);
+            return view;
+        }
+
+        [Test]
+        public void TheViewDecodesBattlersNamesAndTurns()
+        {
+            var v = Parse(Battle());
+            Assert.That(v.InBattle && !v.HasPreview);
+            Assert.That(v.Update, Is.EqualTo(77u));
+            Assert.That(v.BattlerCount, Is.EqualTo(4));
+            var fish = v.Find(21);
+            Assert.That(fish, Is.Not.Null);
+            Assert.That(System.Text.Encoding.ASCII.GetString(fish.Name, 0, fish.NameLength), Is.EqualTo("Fish"));
+            Assert.That((fish.Slot, fish.IconNumber, fish.Tick, fish.Monster, fish.InOrder, fish.Dead), Is.EqualTo((6, 1, 15, true, true, false)));
+            Assert.That(fish.PortraitKey, Is.EqualTo(v.Find(20).PortraitKey), "fiends of one kind share a picture");
+            Assert.That(v.Find(0).PortraitKey, Is.Not.EqualTo(v.Find(4).PortraitKey));
+            fish.Model = 0x1046; v.Find(20).Model = 0x1046;
+            Assert.That(fish.PortraitKey, Is.EqualTo(v.Find(20).PortraitKey), "the model says the kind when it is known");
+            fish.Model = 0x1047;
+            Assert.That(fish.PortraitKey, Is.Not.EqualTo(v.Find(20).PortraitKey));
+            Assert.That((v.Order[2].Actor, v.Order[2].Ticks), Is.EqualTo((21, 4)));
+            Assert.That(v.Order[9].Actor, Is.EqualTo(BattleView.NoActor));
+            Assert.That((v.Growth[0].NextAp, v.Growth[0].Ap, v.Growth[0].Levels), Is.EqualTo((340, 84u, 2)));
+        }
+
+        [Test]
+        public void ATruncatedOrForeignViewIsRefused()
+        {
+            var bytes = Battle().Bytes();
+            var view = new BattleView();
+            Assert.That(view.Parse(bytes, bytes.Length - 1), Is.False);
+            Assert.That(view.InBattle, Is.False);
+            bytes[0] ^= 1;
+            Assert.That(view.Parse(bytes, bytes.Length), Is.False);
+            Assert.That(view.Parse(Array.Empty<byte>(), 0), Is.False);
+        }
+
+        [Test]
+        public void TheBarListsTheNextTurnsWithTheirTicks()
+        {
+            var model = new CtbModel();
+            model.Build(Parse(Battle()), 0, 6);
+            Assert.That(model.Count, Is.EqualTo(6));
+            Assert.That(model.Previewing, Is.False);
+            var rows = model.Rows;
+            Assert.That((rows[0].Actor, rows[0].Ticks, rows[0].Current), Is.EqualTo((0, 0, true)));
+            Assert.That((rows[3].Actor, rows[3].Ticks, rows[3].Current, rows[3].Occurrence), Is.EqualTo((20, 38, false, 0)));
+            Assert.That((rows[4].Actor, rows[4].Occurrence), Is.EqualTo((0, 1)), "a second turn of one actor is its own row");
+            Assert.That(rows[4].Key, Is.Not.EqualTo(rows[0].Key));
+            Assert.That(rows[4].Landing || rows[4].Target || rows[4].Moved != 0, Is.False);
+        }
+
+        [Test]
+        public void TheBarsBandsAreTheGamesTwentyTicks()
+        {
+            Assert.That(CtbModel.Shift(0), Is.EqualTo(0f));
+            Assert.That(CtbModel.Shift(10), Is.EqualTo(.5f));
+            Assert.That(CtbModel.Shift(38), Is.EqualTo(1f), "the icon stops after the first band");
+            Assert.That(CtbModel.BandFill(38, 1), Is.EqualTo(.9f).Within(1e-6));
+            Assert.That(CtbModel.BandFill(38, 2), Is.EqualTo(0f));
+            Assert.That(CtbModel.BandFill(77, 2), Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void ChoosingACommandShowsWhereTheActorLandsAndWhoIsDelayed()
+        {
+            var r = Battle();
+            // a slow, delaying action on fiend 21: the chooser's next turn comes later, the target's too
+            r.HasPreview = true; r.PreviewActor = 0; r.Rank = 5; r.Targets = 1u << 21;
+            r.Preview.AddRange(new[] { (0, 0), (4, 2), (20, 38), (21, 40), (4, 47), (0, 70), (20, 77), (21, 85) });
+            var model = new CtbModel();
+            model.Build(Parse(r), r.Targets, 8);
+            Assert.That(model.Previewing && model.Chooser == 0);
+            var rows = model.Rows;
+            Assert.That(rows[0].Current && !rows[0].Landing);
+            Assert.That((rows[5].Actor, rows[5].Landing, rows[5].Moved, rows[5].TicksChanged), Is.EqualTo((0, true, -1, 28)),
+                "the chooser's next turn: one place later, 28 ticks more");
+            Assert.That((rows[3].Actor, rows[3].Target, rows[3].Moved, rows[3].TicksChanged), Is.EqualTo((21, true, -1, 36)));
+            Assert.That((rows[2].Actor, rows[2].Target, rows[2].Moved), Is.EqualTo((20, false, 1)), "the other fiend moves up");
+            Assert.That(rows[7].Target, Is.True, "every turn of a target is marked");
+            Assert.That((rows[1].Moved, rows[1].TicksChanged), Is.EqualTo((0, 0)));
+        }
+
+        [Test]
+        public void TheActorOfARunningCommandStaysOnTop()
+        {
+            // actor 0 attacks: the game's list has moved on to the turns after this one
+            var r = Battle();
+            r.Acting = 0;
+            r.Order.Clear();
+            r.Order.AddRange(new[] { (4, 2), (21, 4), (20, 38), (0, 42), (4, 47) });
+            var model = new CtbModel();
+            model.Build(Parse(r), 1u << 20, 5);
+            var rows = model.Rows;
+            Assert.That(model.Count, Is.EqualTo(5), "the turn being taken counts as a row");
+            Assert.That((rows[0].Actor, rows[0].Acting, rows[0].Current, rows[0].Ticks, rows[0].Occurrence), Is.EqualTo((0, true, true, 0, 0)));
+            Assert.That((rows[1].Actor, rows[1].Current, rows[1].Acting), Is.EqualTo((4, false, false)));
+            Assert.That((rows[4].Actor, rows[4].Occurrence, rows[4].Ticks), Is.EqualTo((0, 1, 42)),
+                "its next turn keeps the row it had while the command was chosen");
+            Assert.That(rows[3].Target, Is.True);
+
+            // the game keeps the command set while it runs: its list is shown, but nothing is marked as changing
+            r.HasPreview = true; r.PreviewActor = 0;
+            r.Preview.AddRange(new[] { (4, 0), (21, 2), (0, 40), (4, 45) });
+            model.Build(Parse(r), 0, 5);
+            Assert.That(model.Previewing, Is.False);
+            Assert.That((rows[0].Actor, rows[0].Acting, rows[1].Actor, rows[1].Ticks), Is.EqualTo((0, true, 4, 0)));
+            Assert.That((rows[3].Actor, rows[3].Ticks, rows[3].Landing, rows[3].TicksChanged, rows[3].Moved), Is.EqualTo((0, 40, false, 0, 0)));
+            r.HasPreview = false; r.Preview.Clear();
+
+            // its turn again at once (the list starts with it at no ticks): no second row for it
+            r.Order.Insert(0, (0, 0));
+            model.Build(Parse(r), 0, 5);
+            Assert.That((model.Rows[0].Actor, model.Rows[0].Acting, model.Rows[0].Current, model.Rows[1].Actor), Is.EqualTo((0, false, true, 4)));
+            r.InBattle = false;
+            model.Build(Parse(r), 0, 5);
+            Assert.That(model.Count, Is.Zero);
+        }
+
+        [Test]
+        public void FiendsOfOneNameGetLettersInTheGamesOrderAndKeepThem()
+        {
+            var letters = new FiendLetters();
+            Assert.That(letters.See(0, "Hero", 0), Is.False);
+            Assert.That(letters.Of(0), Is.EqualTo(-1), "party members get none");
+            Assert.That(letters.See(21, "Fish", 1), Is.False);
+            Assert.That(letters.Of(21), Is.EqualTo(-1), "a single fiend gets none");
+            Assert.That(letters.See(20, "Fish", 0), Is.True);
+            Assert.That((letters.Of(20), letters.Of(21)), Is.EqualTo((0, 1)), "the game's number orders them, not the slot seen first");
+            Assert.That(letters.See(22, "Bird", 2), Is.False);
+            Assert.That(letters.Of(22), Is.EqualTo(-1));
+            Assert.That(letters.See(23, "Fish", 3), Is.True);
+            Assert.That((letters.Of(20), letters.Of(21), letters.Of(23)), Is.EqualTo((0, 1, 2)), "a late arrival takes the next letter");
+            Assert.That(letters.See(20, "Fish", 0), Is.False, "nothing changes while it stays");
+            Assert.That((FiendLetters.Suffix(-1), FiendLetters.Suffix(0), FiendLetters.Suffix(2)), Is.EqualTo(("", " A", " C")));
+            letters.Reset();
+            Assert.That(letters.Of(20), Is.EqualTo(-1));
+        }
+
+        private static BattleEnd Results(uint gilWon, uint gilLeft, params (int Character, uint Ap, int Flash)[] rows)
+        {
+            var e = new BattleEnd { Open = true, GilWon = gilWon, GilLeft = gilLeft, GilStep = 7, Ap = new byte[4 * 18] };
+            foreach (var (character, ap, flash) in rows)
+            {
+                BitConverter.GetBytes(ap).CopyTo(e.Ap, 4 * character);
+                e.Rows.Add(new BattleEndRow { Character = (short)character, Kind = 2, InParty = true, Flash = (short)flash });
+            }
+            e.Rows.Add(new BattleEndRow { Character = 5, Kind = 0 });
+            return e;
+        }
+
+        [Test]
+        public void TheResultsKeepWhatWasEarnedWhileTheGameCountsItDown()
+        {
+            var r = Battle();
+            r.Overkills = 1; r.OverkillAp = 3;
+            var model = new ResultsModel();
+            model.Battle(Parse(r));
+            r.InBattle = false; r.Overkills = 0; r.OverkillAp = 0;
+            var v = Parse(r);
+            model.Battle(v);
+            model.Update(Results(50, 50, (0, 120, 0), (4, 60, 0)), v);
+            Assert.That(model.Open && model.Count == 2 && !model.ApDone && !model.Done);
+            Assert.That((model.Overkills, model.OverkillAp), Is.EqualTo((1, 3u)), "overkills outlive the battle's own state");
+            Assert.That((model.Members[0].Earned, model.Members[0].Counted, model.Members[0].Progress), Is.EqualTo((120u, 0u, 0f)));
+            Assert.That(model.Members[0].Fill, Is.EqualTo(84f / 340).Within(1e-6));
+            Assert.That(model.Members[0].ToNext, Is.EqualTo(256));
+
+            // half counted: the level bar has moved on, a level was gained
+            r.Growth[0] = (410, 30u, 3);
+            v = Parse(r);
+            model.Update(Results(50, 50, (0, 60, 12), (4, 0, 0)), v);
+            var hero = model.Members[0];
+            Assert.That((hero.Earned, hero.Left, hero.Counted, hero.Progress), Is.EqualTo((120u, 60u, 60u, .5f)));
+            Assert.That((hero.LevelsGained, hero.LevelUp, hero.Levels), Is.EqualTo((1, true, 3)));
+            Assert.That((model.Members[1].Earned, model.Members[1].Progress), Is.EqualTo((60u, 1f)));
+
+            // the count over (or skipped): the amounts stay
+            model.Update(Results(50, 20, (0, 0, 0), (4, 0, 0)), v);
+            Assert.That(model.ApDone && !model.Done);
+            Assert.That((model.GilCounted, model.GilProgress), Is.EqualTo((30u, .6f)));
+            model.Update(Results(50, 0, (0, 0, 0), (4, 0, 0)), v);
+            Assert.That(model.Done);
+            Assert.That((model.Members[0].Earned, model.Members[1].Earned, model.GilWon, model.GilCounted), Is.EqualTo((120u, 60u, 50u, 50u)));
+
+            // the game takes its rows away for the spoils: what each character earned stays on screen
+            var spoils = Results(50, 0, (0, 0, 0), (4, 0, 0));
+            foreach (var row in spoils.Rows) row.Kind = 0;
+            model.Update(spoils, v);
+            Assert.That(model.Count, Is.EqualTo(2));
+            Assert.That((model.Members[0].Character, model.Members[0].Earned, model.Members[1].Character, model.Members[1].Earned),
+                Is.EqualTo((0, 120u, 4, 60u)));
+
+            // closed and opened again: a new battle's results start clean
+            model.Update(new BattleEnd(), v);
+            Assert.That(model.Open, Is.False);
+            model.Battle(v);
+            model.Update(Results(5, 5, (0, 3, 0)), v);
+            Assert.That((model.Members[0].Earned, model.Members[0].LevelsGained, model.Overkills), Is.EqualTo((3u, 0, 0)));
+        }
+
+        [Test]
+        public void ACharacterWithNothingToGainReadsAsFull()
+        {
+            var v = Parse(Battle());
+            var model = new ResultsModel();
+            model.Update(Results(0, 0, (4, 0, 0)), v);
+            var m = model.Members[0];
+            Assert.That((m.Progress, m.Fill, m.ToNext), Is.EqualTo((1f, 1f, 0L)), "no growth record: the bar is full, nothing to count");
+            Assert.That(model.GilProgress, Is.EqualTo(1f));
+            Assert.That(model.Done);
+        }
+    }
+}

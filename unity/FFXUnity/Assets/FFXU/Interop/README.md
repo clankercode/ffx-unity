@@ -3,7 +3,7 @@
 `FfxGame` is the managed face of the ABI. Refer to `native/include/ffx_unity.h`
 and its area headers for argument and wire-format definitions. `GameHost`
 owns the instance; other Unity code calls `GameHost.Instance?.Game` from the
-main thread. The constructor checks ABI v2 and reads the library version. The
+main thread. The constructor checks ABI v3 and reads the library version. The
 platform can boot only once per process. `Stop` consumes the handle even on timeout. It waits at most two seconds;
 `false` means a native thread may remain until process exit. In the Unity editor,
 leaving Play mode or reloading assemblies releases input and disconnects
@@ -63,9 +63,15 @@ space; for raw render-space geometry use `FFXU.Gd.Space`. glTFast imports
 already mirrored and must not be converted again.
 
 `ImportMovie` extracts a named stock WebM to the classic cache on a worker,
-without using the live game handle. `RequestMovieSkip` queues a skip for the
-current native movie player; the game thread rechecks it before seeking to
-EOF and setting completion. Neither call operates on the Flash opening.
+without using the live game handle; its task faults with the native reason
+(library not open, invalid name, not in the archive). `RequestMovieSkip`
+takes the movie's player and open (`MovieEvent.seq`): from the call the
+movie's sound is silenced and its queued mix dropped, and the game thread
+runs the game's own armed-skip writes once the movie has shown frame 2 (the
+seek is a stub in ffx-rust: the scripts see the end and tear the player
+down). `MovieState` reports the skip's progress (`skip_pending`,
+`skip_rejected`, updates after the press). `SetAudioVolume` sets the
+player's own levels. None of these operate on the Flash opening.
 
 `TextureRequest` queues decode work on a two-worker pool and returns at once;
 `false` (no finished result follows) means the archive is not open, the kind
