@@ -241,6 +241,13 @@ saves" action that copies the player's Steam saves in, never writing back).
 4. **Remember** the folder and the cache's format version; a cache whose version differs is
    imported again, a missing file is imported when needed.
 
+**The welcome** (the owner, 2026-12-03). A bare start never shows a placeholder scene. It shows a calm,
+FFX-themed welcome made only of FFXU's own art: a dusk sea and drifting light. The welcome runs steps 1-3 with
+plain-language guidance, offers a few first-run choices (language, import mode, importing the Steam saves), and
+then continues **in the same process** into the game's opening. There is no restart. Every step that isn't
+near-instant shows real progress. Returning players go straight to loading. Lane B8
+(`docs/lanes/briefs/B8-first-run.md`).
+
 Tools: everything the import needs is in `ffx_unity_core`/`ffxu` (Rust, no external converters).
 Optional extras (an AI texture upscaler, section 7.6) are downloaded on demand into the data
 folder, by `winget` on Windows when a package exists, else a pinned release download with a
