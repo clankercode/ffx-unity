@@ -31,6 +31,12 @@ Unity project's `Assets/FFXU/Plugins/{Linux,Windows}/x86_64/`. The C smoke runs
 without game data; the headless test uses its own `.scratch/native/` documents
 subfolder and tests both real-clock pacing and the Besaid beach developer save.
 
+Classic GLB cache format 7 fills gaps in `TEXCOORD_n` attributes. This lets
+Unity import the higher channels that carry colour morphs and cloth vertex
+indices without duplicating vertex data. Earlier cache entries are rebuilt as
+needed. With `FFX_GAME_DIR` set, the `ffx-import` test
+`imports_from_the_players_archive` checks both types of packed channels.
+
 ## Using the ABI
 
 [`include/ffx_unity.h`](include/ffx_unity.h) includes all area headers. Those
