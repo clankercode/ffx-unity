@@ -134,7 +134,7 @@ namespace FFXU.Runtime
             double now = Time.realtimeSinceStartupAsDouble;
             var host = GameHost.Instance;
             if (host == null || host.Error.Length != 0) { Fail(host?.Error ?? "game host lost"); return; }
-            if (now - _start > 100) { Fail($"scene did not become ready: {host.View.Current?.World.Level}"); return; }
+            if (_window < 0 && now - _start > 100) { Fail($"scene did not become ready: {host.View.Current?.World.Level}"); return; }
             if (host.Game is not { } game || host.View.Current is not { } state || StateView3D.Instance is not { } world) return;
             bool battle = _scene == "battle";
             bool fieldReady = state.World.Map == (_scene == "luca" ? 267 : 70);
@@ -156,6 +156,9 @@ namespace FFXU.Runtime
                     return;
                 }
                 if (now - _ready < SettleSeconds) return;
+                // The UI applies a saved frame limit once the game starts (after this runner's Start): uncap again.
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
                 _loadStart = LoadAverage();
                 _window = _previous = Time.realtimeSinceStartupAsDouble;
                 _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
@@ -213,6 +216,8 @@ namespace FFXU.Runtime
         private void Finish(double seconds)
         {
             if (_walking) Walk(false);
+            if (QualitySettings.vSyncCount != 0 || Application.targetFrameRate > 0)
+            { Fail($"frame rate capped during the window (vSync {QualitySettings.vSyncCount}, target {Application.targetFrameRate})"); return; }
             var report = _samples!.Report;
             report.scene = _scene; report.level = _level; report.seconds = seconds;
             report.gpu = SystemInfo.graphicsDeviceName; report.graphics_api = SystemInfo.graphicsDeviceType.ToString();
