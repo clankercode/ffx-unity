@@ -209,7 +209,7 @@ namespace FFXU.Tests
                 ("/mnt/vol1", "", DriveType.Fixed), ("/proc", "proc", DriveType.Ram),
             };
             Assert.That(SetupBrowser.UsefulMounts(mounts, false), Is.EqualTo(new[] { "/", "/mnt/catalog", "/mnt/vol1" }));
-            Assert.DoesNotThrow(() => SetupBrowser.Places("/home/someone"));
+            Assert.DoesNotThrow(() => SetupBrowser.Places("/nonexistent-home"));
         }
 
         private static void MakeSave(string folder)
