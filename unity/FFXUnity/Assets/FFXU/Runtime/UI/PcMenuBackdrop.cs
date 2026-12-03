@@ -15,10 +15,12 @@ namespace FFXU.Runtime.UI
     /// The texture and its UI background are made ahead of time (<see cref="Prepare"/>), and a hidden capture at
     /// start-up builds the blur's pipeline state, so the first open does no allocation or shader work.
     /// <para>
-    /// Lane R3: that still is the "Blur" background. "Glass" (the default) keeps the world camera drawing the held
-    /// frame and adds the caustic glass's pass to it (<see cref="LookPasses"/>), eased in over
-    /// <see cref="FadeSeconds"/> on opening and out on closing, on unscaled time. "Dim" shows the picture under the
-    /// plain dim. A device that cannot run the glass gets Blur.
+    /// Lane R3: that still is the "Blur" background. "Glass" (the default) opens exactly as Blur does (the capture,
+    /// then the still with the camera resting), so the frame the menu opens on does the same work whatever the
+    /// background. From the frame after, the world camera draws the held frame again with the caustic glass's pass
+    /// (<see cref="LookPasses"/>) under the still, and the still fades away over <see cref="FadeSeconds"/>, on
+    /// unscaled time. Closing eases the glass out over the same time. "Dim" shows the picture under the plain dim.
+    /// A device that cannot run the glass gets Blur.
     /// </para>
     /// </summary>
     internal sealed class PcMenuBackdrop
@@ -69,8 +71,9 @@ namespace FFXU.Runtime.UI
         private CausticGlass _glass;
         private MenuBackground _mode = MenuBackground.Blur;
         private float _fade, _fadeTarget, _dimAlpha = -1;
-        private int _glassWarm, _fadeFrame = -1;
-        private bool _glassOn, _live;
+        private int _glassWarm, _fadeFrame = -1, _stillAt = -1;
+        private bool _glassOn, _live, _crossfade;
+        private float _stillOpacity = 1;
         internal MenuBackground Mode => _mode;
         /// <summary>0 (no glass) to 1 (the glass in full), before easing.</summary>
         internal float GlassFade => _fade;
@@ -82,6 +85,14 @@ namespace FFXU.Runtime.UI
             if (_fadeFrame == Time.frameCount) return;
             _fadeFrame = Time.frameCount;
             bool warm = _glassWarm > 0;
+            if (warm && _fade <= 0 && _fadeTarget <= 0)
+            {
+                // The warm-up's glass frames come after its capture, on frames the world camera draws: the frame's
+                // passes are then the ones an open menu has (the glass and no capture), so the renderer has laid
+                // that frame out before the first open.
+                var camera = Ui.Camera;
+                if (WantsCapture || camera == null || !camera.enabled) { GlassOff(); return; }
+            }
             if (!warm && _fade <= 0 && _fadeTarget <= 0) { GlassOff(); return; }
             if (!CausticGlass.Supported) { _fade = _fadeTarget = 0; _glassWarm = 0; GlassOff(); return; }
             _fade = Step(_fade, _fadeTarget, Time.unscaledDeltaTime);
@@ -91,12 +102,30 @@ namespace FFXU.Runtime.UI
             look.Blur.Light *= GlassTint.g;
             _glass.Look = look;
             // (the warm-up: a strength too small to see, so the first open makes no shader, texture or code)
-            _glass.Strength = warm && _fade <= 0 ? 0.001f : Ease(_fade);
+            // (under the opening's still the glass is already whole: what fades is the still)
+            _glass.Strength = warm && _fade <= 0 ? 0.001f : _crossfade ? 1f : Ease(_fade);
             _glass.Update(Screen.width, Screen.height);
             if (!_glassOn) { LookPasses.Add(_glass.Pass); _glassOn = true; }
             if (warm) _glassWarm--;
-            if (Current == this && !_warming && _mode == MenuBackground.Glass)
-                SetDim(Mathf.Lerp(_live ? PlainDim : 0, GlassDim, Ease(_fade)));
+            if (Current != this || _warming || _mode != MenuBackground.Glass) return;
+            SetDim(_crossfade ? GlassDim : Mathf.Lerp(PlainDim, GlassDim, Ease(_fade)));
+            if (!_crossfade) return;
+            SetStill(1 - Ease(_fade));
+            if (_fade >= 1) EndCrossfade();
+        }
+
+        private void SetStill(float opacity)
+        {
+            if (opacity == _stillOpacity) return;
+            _stillOpacity = opacity;
+            _image.style.opacity = opacity;
+        }
+
+        private void EndCrossfade()
+        {
+            if (_crossfade) ShowImage(false);
+            _crossfade = false;
+            SetStill(1);
         }
 
         private void GlassOff()
@@ -118,6 +147,7 @@ namespace FFXU.Runtime.UI
         private void SetMode(MenuBackground mode)
         {
             _mode = mode;
+            EndCrossfade();
             if (mode != MenuBackground.Glass) SetDim(-1);
             if (mode == MenuBackground.Blur) { _fade = _fadeTarget = 0; Recapture(); return; }
             // Glass and Dim: no still; the camera keeps drawing the held frame.
@@ -137,7 +167,7 @@ namespace FFXU.Runtime.UI
             _image.style.left = _image.style.right = _image.style.top = _image.style.bottom = 0;
             _image.style.unityBackgroundImageTintColor = new Color(0.48f, 0.56f, 0.57f);
             _image.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Cover);
-            _image.usageHints = UsageHints.DynamicTransform;
+            _image.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor; // (its opacity fades under the glass)
             parent.Add(_image); ShowImage(false);
         }
 
@@ -200,9 +230,11 @@ namespace FFXU.Runtime.UI
             _capturedAt = -1;
             _wantedAt = Time.frameCount;
             _mode = Resolve(Settings.Mode, CausticGlass.Supported);
-            WantsCapture = _mode == MenuBackground.Blur;
+            // Glass opens on the still too: the open frame and the next are Blur's, whatever the background.
+            WantsCapture = _mode != MenuBackground.Dim;
             _live = false;
-            _fadeTarget = _mode == MenuBackground.Glass ? 1 : 0;
+            _stillAt = -1;
+            EndCrossfade();
         }
 
         /// <summary>Called each frame: finishes a warm-up, shows the still once captured, rests or wakes the camera.</summary>
@@ -223,8 +255,9 @@ namespace FFXU.Runtime.UI
                 if (mode != _mode) SetMode(mode);
                 _live = live;
             }
-            _fadeTarget = FadeTarget(_mode, started, live);
-            if (started && _mode != MenuBackground.Blur) return;
+            bool glass = started && _mode == MenuBackground.Glass;
+            if (!glass) _fadeTarget = 0;
+            if (started && _mode == MenuBackground.Dim) return;
             if (_capturedAt < 0)
             {
                 // The camera draws straight to the back buffer (no intermediate texture): no capture; keep the dim.
@@ -233,9 +266,27 @@ namespace FFXU.Runtime.UI
                     _warned = true;
                     Debug.LogWarning("ffx pc-menu: no frame to capture behind the menu; showing the plain dim");
                 }
+                // No still to open on (the background was changed with the menu open): the glass eases in by itself.
+                if (glass && !WantsCapture) _fadeTarget = FadeTarget(_mode, true, live);
                 return;
             }
             if (Time.frameCount <= _capturedAt) return;
+            if (glass)
+            {
+                // The frame after the capture is Blur's: the still, the camera resting.
+                if (_stillAt < 0)
+                {
+                    // (a glass still easing out from a menu closed a moment ago starts again from the still)
+                    _stillAt = Time.frameCount; _crossfade = true; _fade = 0;
+                    ShowImage(true);
+                    if (_camera != null && _cameraEnabled) _camera.enabled = false;
+                    return;
+                }
+                if (_camera != null && _cameraEnabled && !_camera.enabled) _camera.enabled = true;
+                if (live) EndCrossfade();
+                _fadeTarget = FadeTarget(_mode, true, live);
+                return;
+            }
             ShowImage(!live);
             if (_camera != null && _cameraEnabled && _camera.enabled != live) _camera.enabled = live;
         }
@@ -259,6 +310,7 @@ namespace FFXU.Runtime.UI
             ShowImage(false);
             if (_camera != null && _cameraEnabled) _camera.enabled = true;
             _fadeTarget = 0; _live = false;
+            EndCrossfade();
             SetDim(-1);
         }
 
