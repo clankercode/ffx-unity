@@ -232,7 +232,12 @@ saves" action that copies the player's Steam saves in, never writing back).
 3. **Import** what is needed before play, with a progress screen: the map and character
    catalogues, the text and fonts, the first maps; the rest imports in the background while
    playing (gd-ffx's model: requested ahead, cached, reused). "Import everything now" is an
-   option (measured size and time are in `native/ffxu-cli/README.md`).
+   option (measured size and time are in `native/ffxu-cli/README.md`; measured 2026-12-03:
+   9.7 GiB in 270 s at 4 jobs, of which 3D maps 6.0, character motions 1.9, 2D layers 1.15,
+   characters 0.6). Import on demand is the default; "everything" leaves out the character
+   motions (gd-ffx uses them only in its editor). Planned for Phase C: a shared texture store
+   (each texture once, the source DXT kept as KTX2 instead of PNG embedded in every GLB), which
+   removes the duplication (3.7 of the 5.2 GiB of unique texture data is repeated today).
 4. **Remember** the folder and the cache's format version; a cache whose version differs is
    imported again, a missing file is imported when needed.
 
