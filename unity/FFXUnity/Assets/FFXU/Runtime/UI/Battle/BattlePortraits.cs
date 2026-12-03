@@ -34,7 +34,7 @@ namespace FFXU.Runtime.UI.Battle
             public int Taken;
             public string Why;
             public double Drawn, Used;
-            // where the portrait camera looks, eased so that a live avatar shows the motion instead of following it
+            // where the portrait camera looks (a live avatar's turns and zooms are eased)
             public Vector3 Centre, Direction;
             public float Radius;
         }
@@ -403,9 +403,13 @@ namespace FFXU.Runtime.UI.Battle
             if (!Aim(actor, b, model, list, s, v, out var centre, out var direction, out float radius)) { c.Why = "no framing"; return false; }
             if (cell < Lives && c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
             {
-                // a live avatar: the camera eases after its subject
-                float k = 1 - Mathf.Exp(-(float)(now - c.Drawn) / .30f);
-                c.Centre = Vector3.Lerp(c.Centre, centre, k);
+                // A live avatar: the camera turns and zooms gently, but stays on its subject. A leap crosses the
+                // field in a few frames, and a camera that trails it shows the legs or nothing at all.
+                float dt = (float)(now - c.Drawn), k = 1 - Mathf.Exp(-dt / .30f);
+                c.Centre = Vector3.Lerp(c.Centre, centre, 1 - Mathf.Exp(-dt / .05f));
+                var behind = c.Centre - centre;
+                float most = .25f * radius;
+                if (behind.sqrMagnitude > most * most) c.Centre = centre + behind.normalized * most;
                 c.Direction = Vector3.Slerp(c.Direction, direction, k);
                 c.Radius = Mathf.Lerp(c.Radius, radius, k);
             }
@@ -536,7 +540,8 @@ namespace FFXU.Runtime.UI.Battle
                 if (n > 0) centre = sum / n;
                 centre.y = top - .50f * radius;
             }
-            else radius = .36f * size.magnitude;
+            // all of it: a little inside its box, whose corners a body does not reach
+            else radius = .30f * size.magnitude;
             if (!(radius > 1e-3f) || float.IsNaN(centre.x + centre.y + centre.z)) return false;
 
             // its opponents' side
