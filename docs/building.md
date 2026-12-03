@@ -91,3 +91,9 @@ no window manager to give the player focus, and without focus the player
 sends the game no input and the game's input devices stay unacquired. Every
 self-check that presses keys (menus, battle, UX, saves) passes it under Xvfb.
 Never use it for normal play.
+
+With a game folder and no `--devsave`, the player shows the startup autosave
+notice, skips the logos, and arrives at the title. `--selftest-title` checks
+that the title cursor appears and that touching New Game enters the game's
+first New Game choice. Run it without `--devsave`; add `--assume-focus` under
+Xvfb. `--ux-shots=DIR` records the title and New Game choice.

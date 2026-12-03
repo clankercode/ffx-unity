@@ -11,7 +11,7 @@ namespace FFXU.Runtime.UI
     [DefaultExecutionOrder(200)]
     internal sealed class UiSelfTest : MonoBehaviour
     {
-        private enum Check { None, Menu, Battle, Ux }
+        private enum Check { None, Menu, Battle, Ux, Title }
         private Check _check;
         private int _phase, _frame;
         private double _entered, _started, _readySince = -1, _nextBattleInput;
@@ -25,7 +25,7 @@ namespace FFXU.Runtime.UI
         {
             _shotDir = GameSettings.Arg("ux-shots") ?? GameSettings.Arg("shot-dir");
             _check = GameSettings.Flag("selftest-menu") ? Check.Menu : GameSettings.Flag("selftest-battle") ? Check.Battle
-                : GameSettings.Flag("selftest-ux") ? Check.Ux : Check.None;
+                : GameSettings.Flag("selftest-ux") ? Check.Ux : GameSettings.Flag("selftest-title") ? Check.Title : Check.None;
             _started = Time.realtimeSinceStartupAsDouble;
             enabled = _check != Check.None || _shotDir != null;
         }
@@ -38,6 +38,9 @@ namespace FFXU.Runtime.UI
             if (_check != Check.None && now - _started > GameSettings.Int("selftest-timeout", 100))
             {
                 var s = host.View.Current;
+                if (_check == Check.Title && s != null)
+                    foreach (var message in s.Messages)
+                        Debug.Log($"ffx selftest: title window {message.Window}: state {message.State}, mode {message.Mode:x}, flags {message.Flags:x}, cursor {message.Choice}, bytes {message.Text.Length}");
                 Finish(false, $"{_check} timed out in phase {_phase} on map {s?.World.Map:x}, menu mask {s?.Menus.MainMask:x}, choice {ui.Messages.Choices?.Cursor}, focus {Application.isFocused}, main cursor {s?.Menus.MainCursor}, battle cursor {s?.Menus.BattleCursor}");
                 return;
             }
@@ -49,8 +52,24 @@ namespace FFXU.Runtime.UI
                 case Check.Menu: Menu(ui, host, snap, now); break;
                 case Check.Battle: Battle(ui, host, snap, now); break;
                 case Check.Ux: Ux(ui, host, snap, now); break;
+                case Check.Title: Title(ui, snap, now); break;
             }
             Passive(ui, snap, now);
+        }
+
+        private void Title(Ui ui, Snapshot s, double now)
+        {
+            var menu = ui.Messages.TitleChoices;
+            switch (_phase)
+            {
+                case 0 when menu.Cursor >= 0 && StateView3D.Instance?.MapLevel == s.World.Level && !s.World.Fading:
+                    Shot("title"); Next(now); break;
+                case 1 when menu.Cursor >= 0 && now - _entered > 0.5:
+                    Pointer(menu, 0, true, UnityEngine.UIElements.PointerType.touch); Next(now); break;
+                case 2 when menu.Cursor < 0 && ui.Messages.Choices?.Cursor >= 0
+                    && s.Messages.Exists(m => m.Window == 1 && m.Choice >= 0 && m.Text.Length > 0):
+                    Shot("title-new-game"); Finish(true, "title drew its native cursor and touch opened the new-game choice"); break;
+            }
         }
 
         private void Passive(Ui ui, Snapshot s, double now)

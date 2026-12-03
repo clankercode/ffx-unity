@@ -109,7 +109,7 @@ namespace FFXU.Runtime.UI
                 if (!_startup) { _startup = true; OptionsPanel.ApplyStartup(game); }
                 double now = Time.realtimeSinceStartupAsDouble;
                 Flash.Poll(game, now);
-                _opening.Tick(game, Flash, now);
+                _opening.Tick(host, game, Flash, now);
                 if (host.View.Current is not { } s) return;
                 _text.Bind(game, s.World.Language);
                 if (_decoded != host.View.Decoded)
