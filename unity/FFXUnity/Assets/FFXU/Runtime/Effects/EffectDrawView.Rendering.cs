@@ -46,7 +46,8 @@ namespace FFXU.Runtime.Effects
         internal (int Draws, int Textured, uint Update) Shown { get; private set; }
         internal HashSet<string> Ids => _shownIds;
         internal int TextureCount => _shownTextures.Count;
-        internal bool NeedsCopy { get; private set; }
+        // Per pass: whether a draw of it samples the frame copy (FrameBuffer; the DTT pass).
+        internal readonly bool[] NeedsCopy = new bool[PassAfterPost + 1];
         private static readonly bool KeepUnset = GameSettings.Flag("keep-unset-colours");
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
         private const MeshUpdateFlags UploadFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
@@ -74,7 +75,7 @@ namespace FFXU.Runtime.Effects
 
         private void Build(uint update, TextureFetcher fetch)
         {
-            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); NeedsCopy = _pending = false;
+            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
             int used = 0, drawn = 0, textured = 0;
             Grow(ref _indices, Capture.IndexCount);
             for (int i = 0; i < Capture.Draws.Count; i++)
@@ -96,9 +97,12 @@ namespace FFXU.Runtime.Effects
                 if (used == first) continue;
                 bool fb = d.Texture == FrameBufferName;
                 string textureKey = state.Textured ? d.Texture : "";
+                // A textured shader with no texture name is not drawn (gd-ffx: a flat quad of the
+                // vertex colour, the white boxes of the sun's glare, is never right).
+                if (state.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) { used = first; continue; }
                 var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch);
                 if (!material) { used = first; continue; }
-                NeedsCopy |= fb;
+                if (fb) NeedsCopy[d.Pass] = true;
                 if (state.Textured && textureKey.Length != 0) { textured++; _shownTextures.Add(textureKey); }
                 if (_owners.IdAt(i, _level) is string id) _shownIds.Add(id);
                 drawn++;
