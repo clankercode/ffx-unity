@@ -6,6 +6,7 @@ pub(crate) use core::ffxu_stop;
 mod flash;
 mod media;
 pub(crate) mod message_text;
+pub(crate) mod saves;
 mod setup;
 
 use std::ffi::{CStr, c_char};
