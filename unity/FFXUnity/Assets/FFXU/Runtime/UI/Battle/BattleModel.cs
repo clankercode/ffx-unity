@@ -9,7 +9,7 @@ namespace FFXU.Runtime.UI.Battle
     {
         public const int FirstMonster = 20, NameBytes = 40;
         public int Index, Flags, IconType, IconNumber, Id, Slot = -1, Ctb, Tick;
-        /// <summary>Its model (the snapshot actor's id, <c>kind &lt;&lt; 12 | number</c>), -1 unknown: set by the views.</summary>
+        /// <summary>Which model it is drawn with (a number per model name in this battle), -1 unknown: set by the views.</summary>
         public int Model = -1;
         public readonly byte[] Name = new byte[NameBytes];
         public int NameLength;
@@ -162,7 +162,8 @@ namespace FFXU.Runtime.UI.Battle
         public void Build(BattleView v, uint targets, int rows)
         {
             Count = 0;
-            Previewing = v.InBattle && v.HasPreview;
+            // while a command runs the game still lists with it, but nothing is being chosen: no changes to mark
+            Previewing = v.InBattle && v.HasPreview && v.ActingActor == BattleView.NoActor;
             Chooser = Previewing ? v.PreviewActor : BattleView.NoActor;
             if (!v.InBattle) return;
             Array.Clear(_seen, 0, _seen.Length);

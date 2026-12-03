@@ -166,6 +166,15 @@ namespace FFXU.Tests
                 "its next turn keeps the row it had while the command was chosen");
             Assert.That(rows[3].Target, Is.True);
 
+            // the game keeps the command set while it runs: its list is shown, but nothing is marked as changing
+            r.HasPreview = true; r.PreviewActor = 0;
+            r.Preview.AddRange(new[] { (4, 0), (21, 2), (0, 40), (4, 45) });
+            model.Build(Parse(r), 0, 5);
+            Assert.That(model.Previewing, Is.False);
+            Assert.That((rows[0].Actor, rows[0].Acting, rows[1].Actor, rows[1].Ticks), Is.EqualTo((0, true, 4, 0)));
+            Assert.That((rows[3].Actor, rows[3].Ticks, rows[3].Landing, rows[3].TicksChanged, rows[3].Moved), Is.EqualTo((0, 40, false, 0, 0)));
+            r.HasPreview = false; r.Preview.Clear();
+
             // its turn again at once (the list starts with it at no ticks): no second row for it
             r.Order.Insert(0, (0, 0));
             model.Build(Parse(r), 0, 5);
