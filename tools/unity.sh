@@ -11,7 +11,7 @@ usage() {
 }
 editor() {
     # the script holds .scratch/unity.lock (fd 9) from before the mirror sync to the end
-    "$root/tools/capped.sh" nice -n 10 unity "$@"
+    "$root/tools/capped.sh" nice -n 15 unity "$@"
 }
 # The project folder may be open in someone's interactive editor (Unity refuses a
 # second editor on one project). Then, or with FFXU_UNITY_MIRROR=1, editor runs use a
@@ -171,7 +171,7 @@ case ${1:-} in
         for assembly in Api Gd Interop Runtime Editor Tests.EditMode Tests.PlayMode; do
             file="$project/FFXU.$assembly.csproj"
             [[ -f $file ]] || { printf 'Missing %s; run tools/unity.sh csproj.\n' "$file" >&2; exit 1; }
-            "$root/tools/capped.sh" nice -n 10 dotnet build "$file" --nologo --verbosity quiet \
+            "$root/tools/capped.sh" nice -n 15 dotnet build "$file" --nologo --verbosity quiet \
                 --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0
         done ;;
     settings) [[ $# == 1 ]] || usage; run_method PrintSettings 'settings:' ;;
