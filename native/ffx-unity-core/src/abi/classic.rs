@@ -230,6 +230,13 @@ pub unsafe extern "C" fn ffxu_decode_text(
 text_call!(ffxu_kernel_name(id: i64); language; u16::try_from(id).ok().and_then(|id| classic().kernel_name(language, id)).unwrap_or_default());
 text_call!(ffxu_grid_node_name(kind: i64); language; u16::try_from(kind).ok().and_then(|id| classic().grid_node_name(language, id)).unwrap_or_default());
 text_call!(ffxu_place_name(index: i64); language; u16::try_from(index).ok().and_then(|id| classic().place_name(language, id)).unwrap_or_default());
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_save_picture(place: u32, x: f32, y: f32, z: f32, japanese: i32, out: *mut Buf) -> i32 {
+    boundary(0, || unsafe {
+        archive_bytes(out, classic().save_picture(place, [x, y, z], japanese != 0).unwrap_or_default())
+    })
+}
 text_call!(ffxu_loc_text(index: i64); language; u32::try_from(index).ok().and_then(|id| classic().loc_text(language, id)).unwrap_or_default());
 text_call!(ffxu_loc_text_utf8(index: i64); language; u32::try_from(index).ok().and_then(|id| classic().loc_text_utf8(language, id)).unwrap_or_default());
 text_call!(ffxu_weapon_name(record: i64); language; {

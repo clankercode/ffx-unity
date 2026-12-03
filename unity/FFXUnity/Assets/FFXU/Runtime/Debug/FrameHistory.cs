@@ -19,6 +19,20 @@ namespace FFXU.Runtime
             _next = (_next + 1) % Capacity;
         }
 
+        /// <summary>Inverse mean duration of the latest frames covering the requested window.</summary>
+        public float FpsOver(float seconds)
+        {
+            double ms = 0;
+            double windowMs = seconds * 1000.0;
+            int count = 0;
+            for (int i = Stats.Count - 1; i >= 0 && ms < windowMs; i--)
+            {
+                ms += this[i];
+                count++;
+            }
+            return count == 0 ? 0 : (float)(1000.0 * count / ms);
+        }
+
         public float this[int i] => (uint)i < (uint)Stats.Count
             ? _samples[(Capacity + _next - Stats.Count + i) % Capacity]
             : throw new ArgumentOutOfRangeException(nameof(i));

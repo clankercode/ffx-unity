@@ -9,7 +9,7 @@ namespace FFXU.Runtime
         // A player ignores the Editor's -quit and would run on. For the headless boot check
         // (-batchmode -quit) it quits after a couple of frames, unless the native game started
         // or a self-check runs: those (self-tests, benchmarks, shots) end with their own exit code.
-        private static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
+        internal static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
 
         internal static bool QuitAfterBoot()
         {
@@ -65,7 +65,7 @@ namespace FFXU.Runtime
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = Color.black;
             }
-            Debug.Log("FFXU boot ok");
+            Debug.Log(BuildFlavor.IsRelease ? "FFXU boot ok (release)" : "FFXU boot ok (dev)");
         }
 
         private Transform Spawn(PrimitiveType kind, Vector3 position)

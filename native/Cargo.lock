@@ -1046,8 +1046,11 @@ dependencies = [
  "ffx-bridge",
  "ffx-host",
  "ffx-import",
+ "ffx-kernel",
  "ffx-state",
+ "ffx-system",
  "ffx-text",
+ "flate2",
  "serde_json",
 ]
 

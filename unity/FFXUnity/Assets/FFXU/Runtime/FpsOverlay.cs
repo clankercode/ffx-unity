@@ -8,6 +8,8 @@ namespace FFXU.Runtime
     public sealed class FpsOverlay : MonoBehaviour
     {
         private readonly FrameHistory _history = new FrameHistory();
+        internal FrameHistory History => _history;
+        internal bool IsShowing => _visible;
         private PanelSettings? _settings;
         private VisualElement? _card, _plot;
         private Label? _readout;
@@ -18,7 +20,9 @@ namespace FFXU.Runtime
         private static void Install()
         {
             if (GameHost.Instance is not { } host || GameSettings.Arg("shot") != null || GameSettings.Arg("bench") != null) return;
-            host.gameObject.AddComponent<FpsOverlay>()._live = true;
+            var overlay = host.gameObject.AddComponent<FpsOverlay>();
+            overlay._live = true;
+            FpsHud.Install(overlay);
         }
 
         private void Update()

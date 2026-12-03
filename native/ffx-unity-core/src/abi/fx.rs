@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane R1, fx-remaster): the C ABI of `crate::fxevents`.
+//
+// Header block: native/include/ffx_unity_fx.h.
+
+//! Game events for recreated effects (footsteps, deaths) and the owners of
+//! the effect draws they replace.
+use super::{Buf, with_game};
+use crate::{fxevents, game::Game};
+
+unsafe fn held(g: &mut Game, out: *mut Buf, bytes: Vec<u8>) -> i32 {
+    g.held = bytes;
+    // SAFETY: the caller passes a writable ffxu_buf or null.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    *out = Buf::from_slice(&g.held);
+    i32::from(!out.ptr.is_null())
+}
+
+/// The hooks installed, as bits (1 step sound, 2 walk effect, 4 walk unit,
+/// 8 death effect); 0 before the game's start.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_fx_hooks() -> u32 {
+    fxevents::hooks()
+}
+
+/// The events since the last successful call: 48 bytes each. A call without
+/// `out` drains nothing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_fx_events(g: *mut Game, out: *mut Buf) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    unsafe { with_game(g, |g| held(g, out, fxevents::take_events())) }
+}
+
+/// The recreated effects' owners of update `update`'s effect draws.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_fx_draw_owners(g: *mut Game, update: i64, out: *mut Buf) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            let bytes = u32::try_from(update)
+                .ok()
+                .and_then(fxevents::owners)
+                .map(|o| fxevents::encode_owners(&o))
+                .unwrap_or_default();
+            held(g, out, bytes)
+        })
+    }
+}

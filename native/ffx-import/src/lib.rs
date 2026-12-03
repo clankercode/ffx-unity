@@ -56,7 +56,8 @@ pub mod sounds;
 /// a vertex number attribute, [`add_cloth`]). 6: stable part IDs
 /// ([`ids`], [`add_ids`]): `ffx_id` on the nodes, meshes and primitives,
 /// `ffx_texture_ids` on the materials, `asset.extras.ffx_model`.
-pub const FORMAT: u64 = 6;
+/// 7: contiguous UV attributes so glTFast reads the packed morph and cloth data.
+pub const FORMAT: u64 = 7;
 
 /// The game places a 3D map's instances at the file's node worlds times
 /// this (`PhyreScene_doOnFieldMapAssetLoaded`; ffx-rust's
@@ -743,6 +744,7 @@ impl Importer {
             add_color_morph_streams(&model, doc, bin);
             add_model_ids(&model_ids, doc);
             add_cloth(&cloth, doc, bin);
+            fill_texcoord_gaps(doc);
             add_ids(&model, &part_ids, doc);
         })
         .ok_or_else(|| Error::Model(format!("{path}: bad glTF from the export")))
@@ -1133,6 +1135,44 @@ fn align_texcoords(attrs: &mut serde_json::Map<String, Value>, material: &Value,
         };
         attrs.insert(format!("TEXCOORD_{k}"), acc);
         k += 1;
+    }
+}
+
+/// glTFast stops at the first missing UV set. Fill gaps after adding the
+/// packed colour and cloth streams, keeping the real accessor indices intact.
+/// Alias an existing accessor: the padding needs no additional vertex data.
+fn fill_texcoord_gaps(doc: &mut Value) {
+    const SETS: [&str; 8] = [
+        "TEXCOORD_0",
+        "TEXCOORD_1",
+        "TEXCOORD_2",
+        "TEXCOORD_3",
+        "TEXCOORD_4",
+        "TEXCOORD_5",
+        "TEXCOORD_6",
+        "TEXCOORD_7",
+    ];
+    let Some(meshes) = doc["meshes"].as_array_mut() else {
+        return;
+    };
+    for mesh in meshes {
+        let Some(primitives) = mesh["primitives"].as_array_mut() else {
+            continue;
+        };
+        for primitive in primitives {
+            let Some(attrs) = primitive["attributes"].as_object_mut() else {
+                continue;
+            };
+            let Some(last) = SETS.iter().rposition(|key| attrs.contains_key(*key)) else {
+                continue;
+            };
+            let padding = attrs.get(SETS[0]).unwrap_or(&attrs[SETS[last]]).clone();
+            for &key in &SETS[..last] {
+                if !attrs.contains_key(key) {
+                    attrs.insert(key.to_owned(), padding.clone());
+                }
+            }
+        }
     }
 }
 
@@ -2116,6 +2156,32 @@ mod tests {
         assert!(cache_directory(&Path::new(&dir).join("cache"), Path::new(&dir)).is_err());
     }
 
+    /// Every primitive that carries the packed channel `TEXCOORD_<last>` also
+    /// has every lower set, so glTFast reads up to it.
+    fn assert_no_uv_gaps(files: &[(&std::path::PathBuf, usize)]) {
+        for &(p, last) in files {
+            let doc = glb_json(&std::fs::read(p).unwrap());
+            let channel = format!("TEXCOORD_{last}");
+            let payloads: Vec<_> = doc["meshes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|m| m["primitives"].as_array().unwrap())
+                .filter_map(|p| p.get("attributes").filter(|a| a.get(&channel).is_some()))
+                .collect();
+            assert!(!payloads.is_empty(), "no payloads for {}", p.display());
+            for attributes in payloads {
+                for i in 0..last {
+                    assert!(
+                        attributes.get(format!("TEXCOORD_{i}")).is_some(),
+                        "UV gap before the packed channel in {}",
+                        p.display()
+                    );
+                }
+            }
+        }
+    }
+
     /// On the player's game (skips without `FFX_GAME_DIR`): the opening's
     /// map and Tidus import.
     #[test]
@@ -2223,6 +2289,8 @@ mod tests {
         assert_eq!(sea["extras"]["ffx_texcoords"]["TEXCOORD6"], 0);
         assert_eq!(sea["extras"]["ffx_texcoords"]["TEXCOORD7"], 1);
         let chr = imp.import_character("c001", &cache).unwrap();
+        let tint = imp.import_map("/map/klyt/klyt05/", &cache).unwrap();
+        assert_no_uv_gaps(&[(&chr, 2), (&tint, 3)]);
         for p in [&map, &chr, &layers] {
             let b = std::fs::read(p).unwrap();
             assert_eq!(&b[0..4], b"glTF", "{}", p.display());

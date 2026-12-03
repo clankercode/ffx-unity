@@ -16,6 +16,15 @@ preferences to `ui-settings.json` in `--data-dir`. The intro preference is
 available to the movie lane as `OptionsPanel.SkipIntro`. The startup notice
 is drawn by Unity; no game or Unity logos play.
 
+Script dialogue and battle help use the live window's native macro resolver
+before snapshot publication. `UiText.Message` retains TO formatting tokens
+for `MessageView.Layout`; `UiText.Raw` and `UiText.BattleHelp` return plain
+label text. Unity renders the text and choices, not the game's packets; it
+maps pen colors and positions to rich text and does not replay timing or
+button-icon packets. The field Configuration music row uses `UiText.TkLoc`
+(GameCode); Flash and its former menu strings use UTF-8. These are distinct
+source encodings even when a GameCode line happens to be valid UTF-8.
+
 From the repository root, build with `tools/unity.sh build linux64`. Run the
 player on a private display and under `timeout`, with `FFX_NO_STEAM=1` and an
 isolated `--data-dir` under `.scratch/`. Player checks:

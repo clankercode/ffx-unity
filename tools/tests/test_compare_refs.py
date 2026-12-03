@@ -11,6 +11,19 @@ SCRIPT = Path(__file__).resolve().parents[1] / "compare-refs.py"
 
 
 class CompareRefsTest(unittest.TestCase):
+    def test_missing_input_reports_path_without_traceback_or_diff(self):
+        for missing_actual in (True, False):
+            with self.subTest(missing_actual=missing_actual), tempfile.TemporaryDirectory() as directory:
+                actual, ref, diff = (Path(directory) / f"{name}.png" for name in ("actual", "ref", "diff"))
+                missing, existing = (actual, ref) if missing_actual else (ref, actual)
+                Image.new("RGB", (1, 1)).save(existing)
+                result = subprocess.run([sys.executable, "-I", str(SCRIPT), str(actual), str(ref),
+                                         "--diff", str(diff)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(str(missing), result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertFalse(diff.exists())
+
     def test_resizes_and_reports_channel_deltas_on_tolerance_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             actual, ref, diff = (Path(directory) / f"{name}.png" for name in ("actual", "ref", "diff"))

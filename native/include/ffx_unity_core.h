@@ -59,14 +59,34 @@ int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t 
  * subsequently queued battle. Completion appears in ffxu_request_results. */
 int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
-/* May return 0 and set last_error when safe map transitions are unavailable. */
+/* Opt into front-end ownership before entering a stock save/load screen. */
+int32_t ffxu_set_owned_save_screen(ffxu_game *g, int32_t on);
+/* 0 closed, 1 game-requested load, 2 game-requested save. */
+int32_t ffxu_save_screen(ffxu_game *g);
+/* Queue the stock close sequence for the owned screen. */
+int32_t ffxu_close_save_screen(ffxu_game *g);
+/* Cached at a game boundary: 0 unknown, 1 free field, 2 blocked, 3 battle. */
+int32_t ffxu_save_availability(ffxu_game *g);
+/* Request one pack on the game thread; free field control is rechecked there. */
+int32_t ffxu_request_save_pack(ffxu_game *g);
+/* 0 not ready, 1 packed (capacity >= 0x6900, metadata is UTF-8 JSON),
+ * -1 game rejection (metadata is UTF-8 error), -2 undersized (retains result). */
+int32_t ffxu_take_save_pack(ffxu_game *g, uint8_t *bytes, uint32_t capacity,
+                            char *metadata, uint32_t metadata_capacity);
+/* Active book: 0 Classic, 1 Anywhere. A load copies bytes before returning. */
+int32_t ffxu_save_book(ffxu_game *g);
+int32_t ffxu_request_load_pack(ffxu_game *g, const uint8_t *bytes, uint32_t len, int32_t book);
+/* 0 not ready, 1 queued scene jump, -1 rejected, -2 undersized (retains result). */
+int32_t ffxu_take_save_load(ffxu_game *g, char *message, uint32_t capacity);
+/* Unsupported: always returns 0 and sets last_error (native/README.md). */
 int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
  * probe/undersized buffer does not consume results. */
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
-/* Requests an update-boundary park or resumes it; game wall time still runs.
+/* Requests an update-boundary park or resumes it; game wall time still runs,
+ * but the parked time is kept out of the frame pacing (no catch-up after).
  * Returns 1 if accepted. Poll is_paused for the boundary acknowledgement. */
 int32_t ffxu_set_paused(ffxu_game *g, int32_t on);
 /* 1 only when parked; may be 0 while a step or a boundary job runs. */

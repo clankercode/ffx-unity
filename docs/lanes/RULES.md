@@ -89,6 +89,11 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   `.build/cargo-target` (`tools/native.sh` sets both, from any worktree; cargo serialises with its
   own lock).
   The game folder is `FFX_GAME_DIR` (see "The game folder" above; never hard-code it).
+- **Headless players run through `tools/headless-env.sh`** (from 2026-12-04):
+  `tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a <player> ...`. Without it, Unity's
+  engine audio can reach the machine owner's desktop audio session, or hang at start-up (see
+  `docs/building.md`). GPU benchmarks through the isolation script are the one exception: that script
+  has its own private session.
 - **Players always run under `timeout`** (`timeout 300 tools/capped.sh nice -n 10 .build/player/...`).
   `-quit` is an editor flag: a player ignores it and runs until killed. Check afterwards that no
   player of yours is left (`pgrep -af FFXUnity.x86_64`) and stop yours by exact PID.
@@ -97,6 +102,16 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   tails the log. Exit codes and `error CS` lines in the log are the compile verdict.
 - **Evidence before claims.** A report says what was run and what it printed. A step that was
   not run is marked "not run". Never claim a check passed without its output.
+- **Clean up as you go (the owner, 2026-12-04).** The disk is shared and fills fast: a player copy
+  is about 160 MB, a Unity mirror about 2.5 GB.
+  - Build into one player folder per purpose and reuse it; don't keep a copy per attempt.
+  - Delete your temporary players, data folders and logs once you've read them.
+  - Keep only the pictures and logs your report cites, in `.scratch/<lane>/`.
+  - Never delete what another lane or the lead owns, or what a running process uses.
+  - Your final report lists what you left in `.scratch/` and why.
+  - The lead removes a finished lane's worktree with `tools/wt.sh rm <lane>` (it refuses while
+    anything is uncommitted or unlanded), and runs `tools/clean.sh` (dry run first) for the main
+    tree after each progress build.
 
 ## Definition of done (a lane's deliverable)
 
@@ -109,3 +124,5 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
    results, what is known not to work, and what the next lane needs to know.
 6. A review follows every lane: an independent reviewer checks the work against the brief and the
    design; findings are fixed before the lane is called done.
+7. Its leftovers are cleaned up: no player of yours still running, no temporary players or data
+   folders left, and only the cited evidence kept in `.scratch/<lane>/`.
