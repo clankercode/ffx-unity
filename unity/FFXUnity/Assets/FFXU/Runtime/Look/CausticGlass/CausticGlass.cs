@@ -35,6 +35,49 @@ namespace FFXU.Runtime.Looks
             }
         }
 
+        /// <summary>
+        /// The look with every value inside the range the parts accept (a hand-edited or damaged settings file);
+        /// a value that is not a number takes the default's. The default itself comes back unchanged.
+        /// </summary>
+        public CausticGlassLook Clamped()
+        {
+            var l = this;
+            var d = Default;
+            l.Caustics.Scale = In(l.Caustics.Scale, .1f, 16f, d.Caustics.Scale);
+            l.Caustics.Speed = In(l.Caustics.Speed, 0f, 8f, d.Caustics.Speed);
+            l.Caustics.Sharpness = In(l.Caustics.Sharpness, 0f, 1f, d.Caustics.Sharpness);
+            l.Caustics.Brightness = In(l.Caustics.Brightness, 0f, 8f, d.Caustics.Brightness);
+            l.Caustics.Contrast = In(l.Caustics.Contrast, .1f, 8f, d.Caustics.Contrast);
+            l.Caustics.Distortion = In(l.Caustics.Distortion, 0f, 4f, d.Caustics.Distortion);
+            l.Caustics.Focus = In(l.Caustics.Focus, 0f, 4f, d.Caustics.Focus);
+            l.Caustics.Layer1Angle = In(l.Caustics.Layer1Angle, -3600f, 3600f, d.Caustics.Layer1Angle);
+            l.Caustics.Layer1Drift = In(l.Caustics.Layer1Drift, -1f, 1f, d.Caustics.Layer1Drift);
+            l.Caustics.Layer2Scale = In(l.Caustics.Layer2Scale, .1f, 8f, d.Caustics.Layer2Scale);
+            l.Caustics.Layer2Weight = In(l.Caustics.Layer2Weight, 0f, 4f, d.Caustics.Layer2Weight);
+            l.Caustics.Layer2Angle = In(l.Caustics.Layer2Angle, -3600f, 3600f, d.Caustics.Layer2Angle);
+            l.Caustics.Layer2Drift = In(l.Caustics.Layer2Drift, -1f, 1f, d.Caustics.Layer2Drift);
+            l.Caustics.Aspect = In(l.Caustics.Aspect, .1f, 10f, d.Caustics.Aspect);
+            l.Blur.MinRadius = In(l.Blur.MinRadius, 0f, MaskedBlur.MaxRadius, d.Blur.MinRadius);
+            l.Blur.MaxRadius = In(l.Blur.MaxRadius, 0f, MaskedBlur.MaxRadius, d.Blur.MaxRadius);
+            l.Blur.MaskContrast = In(l.Blur.MaskContrast, 0f, 16f, d.Blur.MaskContrast);
+            l.Blur.MaskBias = In(l.Blur.MaskBias, -1f, 1f, d.Blur.MaskBias);
+            if (l.Blur.Polarity != MaskPolarity.BrightIsSharp && l.Blur.Polarity != MaskPolarity.BrightIsBlurred) l.Blur.Polarity = d.Blur.Polarity;
+            l.Blur.Brightness = In(l.Blur.Brightness, 0f, 4f, d.Blur.Brightness);
+            l.Blur.Saturation = In(l.Blur.Saturation, 0f, 4f, d.Blur.Saturation);
+            l.Blur.Refraction = In(l.Blur.Refraction, -64f, 64f, d.Blur.Refraction);
+            l.Blur.Chromatic = In(l.Blur.Chromatic, -16f, 16f, d.Blur.Chromatic);
+            l.Blur.Tint = In(l.Blur.Tint, 4f, d.Blur.Tint);
+            l.Blur.Light = In(l.Blur.Light, 1f, d.Blur.Light);
+            l.MaskHeight = Mathf.Clamp(l.MaskHeight, 16, 2160);
+            return l;
+        }
+
+        private static float In(float value, float min, float max, float fallback) =>
+            float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Clamp(value, min, max);
+
+        private static Color In(Color value, float max, Color fallback) =>
+            new Color(In(value.r, 0f, max, fallback.r), In(value.g, 0f, max, fallback.g), In(value.b, 0f, max, fallback.b), 1f);
+
         [Serializable]
         private sealed class Holder { public CausticGlassLook Look; }
 
