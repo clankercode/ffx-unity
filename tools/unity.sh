@@ -80,6 +80,8 @@ mkdir -p "$scratch" "$shared/.scratch"
 # this, another lane's sync could replace the sources between this sync and this editor's
 # start. The lock is the main tree's from every worktree too: one heavy Unity job at a
 # time on the machine (each worktree has its own mirror and Library).
+# The machine-wide build lock first (one heavy FFXU build at a time, tools/shared.sh), then the Unity lock.
+take_build_lock
 exec 9>"$shared/.scratch/unity.lock"
 if ! flock --exclusive --nonblock 9; then
     printf 'Waiting for another Unity job (%s/.scratch/unity.lock)...\n' "$shared" >&2
