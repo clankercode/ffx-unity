@@ -16,7 +16,7 @@ namespace FFXU.Interop
     /// <summary>Main-thread face of the native game. Only AudioPull may run on the audio thread.</summary>
     public sealed partial class FfxGame : IDisposable
     {
-        public const uint ExpectedAbi = 1;
+        public const uint ExpectedAbi = 2;
         private IntPtr _game;
         private readonly object _audioGate = new();
         private string _startError = "";
@@ -84,23 +84,24 @@ namespace FFXU.Interop
             finally { ArrayPool<byte>.Shared.Return(error); }
         }
 
-        /// <summary>Stops the game; false means the still-owned handle must be stopped again.</summary>
-        public bool Stop(double timeout = 6.0)
+        /// <summary>Consumes the handle; false means the native thread was detached on timeout.</summary>
+        public bool Stop(double timeout = 2.0)
         {
             lock (_audioGate)
             {
                 if (_game == IntPtr.Zero) return true;
-                if (ffxu_stop(_game, timeout) == 0) return false;
+                int result = ffxu_stop(_game, timeout);
                 _game = IntPtr.Zero;
-                return true;
+                return result == 1;
             }
         }
 
         public void Dispose()
         {
             if (_disposed) return;
-            if (!Stop()) throw new TimeoutException("ffx_unity_core did not stop; retry Stop on the same game.");
+            bool stopped = Stop();
             _disposed = true;
+            if (!stopped) throw new TimeoutException("ffx_unity_core timed out; a native thread may remain until process exit.");
         }
 
         public bool IsRunning => _game != IntPtr.Zero && ffxu_is_running(_game) != 0;
@@ -148,6 +149,11 @@ namespace FFXU.Interop
         public void SetPollPads(bool on) => ffxu_set_poll_pads(_game, Bit(on));
         public void PadState(int index, in PadState state) => ffxu_pad_state(_game, index, state);
         public void PadRemoved(int index) => ffxu_pad_removed(_game, index);
+        public PadVibration GetPadVibration(int index)
+        {
+            ffxu_pad_vibration(_game, index, out var vibration);
+            return vibration;
+        }
 
         /// <summary>Pulls interleaved 48 kHz stereo; returns frames copied, zero-filling the tail.</summary>
         public int AudioPull(float[] stereo, int frames)

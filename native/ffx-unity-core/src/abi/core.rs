@@ -39,7 +39,7 @@ pub struct PadState {
 // requirements in ffx_unity.h. Rust panics on the main thread are caught at the ABI.
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_abi_version() -> u32 {
-    1
+    2
 }
 
 #[unsafe(no_mangle)]
@@ -82,12 +82,11 @@ pub unsafe extern "C" fn ffxu_stop(g: *mut Game, timeout: f64) -> i32 {
     if g.is_null() {
         return 0;
     }
-    if unsafe { with_game(g, |g| g.stop(timeout)) } {
-        drop(unsafe { Box::from_raw(g) });
-        1
-    } else {
-        0
-    }
+    let stopped = unsafe { with_game(g, |g| g.stop(timeout)) };
+    // The execution thread retains its own Arcs. On timeout, dropping its
+    // JoinHandle detaches it; guest state is not freed under live threads.
+    drop(unsafe { Box::from_raw(g) });
+    if stopped { 1 } else { -1 }
 }
 
 #[unsafe(no_mangle)]
@@ -342,6 +341,40 @@ pub unsafe extern "C" fn ffxu_pad_removed(g: *mut Game, index: i32) {
         })
     }
 }
+#[repr(C)]
+#[derive(Default)]
+pub struct PadVibration {
+    pub low_frequency: u16,
+    pub high_frequency: u16,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_pad_vibration(
+    g: *mut Game,
+    index: i32,
+    out: *mut PadVibration,
+) -> i32 {
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    *out = PadVibration::default();
+    unsafe {
+        with_game(g, |g| {
+            let Some([low_frequency, high_frequency]) = usize::try_from(index)
+                .ok()
+                .and_then(|i| g.bridge.pad_vibration(i))
+            else {
+                return 0;
+            };
+            *out = PadVibration {
+                low_frequency,
+                high_frequency,
+            };
+            1
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_audio_pull(g: *mut Game, dst: *mut f32, frames: i32) -> i32 {
     // Never dereference Game here; it may be mutably borrowed on Unity's main thread.
