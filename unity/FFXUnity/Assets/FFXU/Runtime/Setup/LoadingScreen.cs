@@ -18,7 +18,8 @@ namespace FFXU.Runtime.Setup
     /// <c>--loading-check=DIR --devsave=N --loading-next=M</c> (pictures in DIR, with an explicit <c>--data-dir</c> under
     /// .scratch): from developer save N, once its room shows, loads developer save M (a room not imported yet: the
     /// screen with its list and, after the first room's weapon, a showcase), then N again (a quick change back, with
-    /// no screen). It logs the waits and ends the player with <c>ffx loading: PASS</c> or <c>FAIL</c>. With
+    /// no screen), then M again (a revisit: its import cached, its model read again). It logs the waits and ends the
+    /// player with <c>ffx loading: PASS</c> or <c>FAIL</c>. With
     /// <c>--no-loading-screen</c> or <c>--no-showcase</c> it measures the same waits without the screen or its showcase.
     /// </summary>
     [DefaultExecutionOrder(210)]
@@ -84,6 +85,9 @@ namespace FFXU.Runtime.Setup
                 && MovieView.Instance is not { PictureVisible: true };
             if (_view == null) { if (!waiting) return; Build(); }
             _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory);
+            // While it shows, the screen holds the input: Escape opens no PC menu behind it (the menu draws below,
+            // at sort order 10) and held keys are let go, so nothing moves unseen (PcMenuRouting: screenCaptured).
+            if (_view.Visible != Shown) host.Capture(this, _view.Visible);
             Shown = _view.Visible;
         }
 
@@ -161,12 +165,23 @@ namespace FFXU.Runtime.Setup
             backWait.Tick(this);
             yield return Shot(dir, "4-quick-change-after");
             Debug.Log($"ffx loading: back to {host.View.Current?.World.Level}: the wait took {backWait.Seconds:F2}s, the screen up {backWait.Up:F2}s");
+            // 4. the second room again: its import is cached now, its model was dropped (a revisit)
+            while (!Late() && !InControl(host, world!)) yield return null;
+            for (double until = Time.realtimeSinceStartupAsDouble + 1; Time.realtimeSinceStartupAsDouble < until;) yield return null;
+            if (!host.Game.RequestDevSave(next)) { Finish(false, $"developer save {next}: {host.Game.LastError}"); yield break; }
+            string backLevel = host.View.Current?.World.Level ?? "";
+            while (!Late() && host.View.Current?.World.Level == backLevel) yield return null;
+            var againWait = new Wait();
+            while (!Late() && world!.MapLevel != host.View.Current?.World.Level) { againWait.Tick(this); yield return null; }
+            againWait.Tick(this);
+            Debug.Log($"ffx loading: room 2 again {host.View.Current?.World.Level}: the wait took {againWait.Seconds:F2}s, the screen up {againWait.Up:F2}s");
             bool quick = backWait.Seconds >= LoadingView.Delay || backWait.Up == 0;
             // without the screen (--no-loading-screen, the timing's baseline) only the waits are measured
             bool screen = !GameSettings.Flag("no-loading-screen");
             bool ok = !Late() && quick && (!screen || secondWait.Up > 0 && secondWait.MostListed >= 3 && listShot);
             Finish(ok, $"first visit {secondWait.Seconds:F2}s with the screen up {secondWait.Up:F2}s and {secondWait.MostListed} files listed; "
-                + $"showcase '{secondWait.Showcase}' (remembered: {remembered}); the change back {backWait.Seconds:F2}s, screen up {backWait.Up:F2}s");
+                + $"showcase '{secondWait.Showcase}' (remembered: {remembered}); the change back {backWait.Seconds:F2}s, screen up {backWait.Up:F2}s; "
+                + $"the revisit {againWait.Seconds:F2}s, screen up {againWait.Up:F2}s");
         }
 
         private static bool InControl(GameHost host, StateView3D world) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
@@ -240,6 +255,7 @@ namespace FFXU.Runtime.Setup
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
+            if (Shown && GameHost.Instance is { } host) host.Capture(this, false);
             _view?.Dispose();
             if (_settings != null) Destroy(_settings);
         }

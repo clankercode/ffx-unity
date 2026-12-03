@@ -44,7 +44,11 @@ namespace FFXU.Runtime
             {
                 var key = (d.kind, d.name);
                 _pending.Remove(key);
-                if (!string.IsNullOrEmpty(d.path)) _paths[key] = d.path;
+                if (!string.IsNullOrEmpty(d.path))
+                {
+                    _paths[key] = d.path;
+                    if (d.kind == "map") Debug.Log($"ffx: classic map {d.name} imported at {Time.realtimeSinceStartupAsDouble:F2}s");
+                }
                 else
                 {
                     _errors.Add(key);
@@ -96,6 +100,7 @@ namespace FFXU.Runtime
             string?[] names = Array.Empty<string?>();
             // the screen lists Unity's read of the model too (its glTF and pictures), after the native import
             Log.Note(kind, name, "running");
+            double began = Time.realtimeSinceStartupAsDouble;
             try
             {
                 var extras = await Task.Run(() => GltfExtras.Read(path), cancel);
@@ -121,6 +126,8 @@ namespace FFXU.Runtime
                     if (i % 8 == 7) await Awaitable.NextFrameAsync(cancel);
                 }
                 Log.Note(kind, name, "done");
+                if (kind == "map")
+                    Debug.Log($"ffx: classic map {name} read in {Time.realtimeSinceStartupAsDouble - began:F2}s ({asset.Textures.Count} textures) at {Time.realtimeSinceStartupAsDouble:F2}s");
                 return asset;
             }
             catch (Exception e)
