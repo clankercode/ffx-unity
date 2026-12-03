@@ -51,6 +51,24 @@ public sealed class EffectsWireTests
     }
 
     [Test]
+    public void FxdrGlowOrderDoesNotLeakAcrossFrames()
+    {
+        var bytes = new byte[40]; // Header and empty distortion record, FXDR v5.
+        bytes[0] = (byte)'F'; bytes[1] = (byte)'X'; bytes[2] = (byte)'D'; bytes[3] = (byte)'R';
+        bytes[4] = 5;
+        bytes[6] = 1;
+        var frame = new EffectDrawView.Frame();
+        Assert.That(frame.Decode(bytes, bytes.Length), Is.True);
+        Assert.That(frame.GlowAfterMain, Is.True);
+        bytes[6] = 0;
+        Assert.That(frame.Decode(bytes, bytes.Length), Is.True);
+        Assert.That(frame.GlowAfterMain, Is.False);
+        bytes[6] = 1;
+        Assert.That(frame.Decode(bytes, 25), Is.False);
+        Assert.That(frame.GlowAfterMain, Is.False);
+    }
+
+    [Test]
     public void FxdrReadsDrawsAndRejectsTruncatedKeptBuffer()
     {
         using var stream = new MemoryStream();

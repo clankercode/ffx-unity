@@ -4,7 +4,7 @@
 int ffxu_c_smoke(void) {
     char buf[512];
     const int32_t n = ffxu_version(NULL, 0);
-    if (ffxu_abi_version() != 2 || n < 1 || n >= (int32_t)sizeof buf) return 1;
+    if (ffxu_abi_version() != 3 || n < 1 || n >= (int32_t)sizeof buf) return 1;
     if (ffxu_version(buf, sizeof buf) != n || strlen(buf) != (size_t)n) return 2;
     if (!strstr(buf, "state_api_version")) return 3;
     if (ffxu_start(NULL, NULL, buf, sizeof buf) != NULL || !*buf) return 4;
