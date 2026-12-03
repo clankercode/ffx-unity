@@ -14,7 +14,9 @@ not replace existing FFX Unity saves. Setup remembers the folder and language in
 as requested. Switching installs while playing saves the new folder for the next launch.
 
 For testing use `--selftest-firstrun` or `--selftest-firstrun=bad --game-dir=DIR` in a
-private GUI sandbox. Pass `FFX_NO_STEAM=1`, `FFXU_DATA_DIR`, `FFXU_STEAM_ROOT` and
+private GUI sandbox. Use `--selftest-firstrun=missing-runtime` with a fixture missing
+`msvcr110.dll`, or `--selftest-firstrun=boot-error` with a valid fixture to simulate
+the folder disappearing after validation. Pass `--data-dir` under `.scratch` and pass `FFX_NO_STEAM=1`, `FFXU_DATA_DIR`, `FFXU_STEAM_ROOT` and
 `FFXU_STEAM_SAVES_DIR` explicitly via the sandbox's `--env` flags. The fake app manifest
 can point at a symlink or a tree of read-only symlinks to the local copy (the embedded game
 may read loose files beyond the two required by discovery). Never use the owner's save folder.

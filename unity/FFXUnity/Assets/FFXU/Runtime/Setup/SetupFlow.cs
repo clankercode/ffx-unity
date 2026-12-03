@@ -15,7 +15,7 @@ using Debug = UnityEngine.Debug;
 namespace FFXU.Runtime.Setup
 {
     [DefaultExecutionOrder(200)]
-    internal sealed class SetupFlow : MonoBehaviour
+    public sealed class SetupFlow : MonoBehaviour
     {
         internal static SetupFlow? Instance { get; private set; }
         private static readonly string[] Languages = { "Japanese", "English", "French", "German", "Italian", "Spanish", "Korean", "Chinese" };
@@ -31,10 +31,11 @@ namespace FFXU.Runtime.Setup
         private SetupChoice? _saved;
         private SetupDiscovery.Candidate? _candidate;
         private IReadOnlyList<SetupDiscovery.Candidate> _candidates = Array.Empty<SetupDiscovery.Candidate>();
-        private bool _selfTest, _badTest, _changing, _loading, _preferredInvalid, _mapVisible;
+        private bool _selfTest, _badTest, _missingRuntimeTest, _bootErrorTest, _changing, _loading, _preferredInvalid, _mapVisible;
         private bool _firstFrame, _active, _finished;
+        private int _welcomeFrames;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
-        private double _accept, _welcome, _testDeadline, _nextMapProgress;
+        private double _accept, _welcome, _testDeadline, _nextMapProgress, _bootDeadline;
         private string _data = "", _cache = "", _documents = "";
 
         internal static void Begin(GameHost host)
@@ -45,7 +46,7 @@ namespace FFXU.Runtime.Setup
             ui.AddComponent<SetupFlow>().Initialize(host);
         }
 
-        internal static void ChangeGameFolder()
+        public static void RequestChangeFolder()
         {
             if (GameHost.Instance is not { Started: true } host) return;
             if (Instance == null) Begin(host);
@@ -61,9 +62,17 @@ namespace FFXU.Runtime.Setup
             Instance = this;
             _host = host;
             (_data, _cache, _documents) = (Paths.Data, Paths.Classic, Paths.Documents);
-            _selfTest = GameSettings.Flag("selftest-firstrun") || GameSettings.Arg("selftest-firstrun") == "bad";
+            _missingRuntimeTest = GameSettings.Arg("selftest-firstrun") == "missing-runtime";
+            _bootErrorTest = GameSettings.Arg("selftest-firstrun") == "boot-error";
+            _selfTest = GameSettings.Flag("selftest-firstrun") || _missingRuntimeTest || _bootErrorTest || GameSettings.Arg("selftest-firstrun") == "bad";
             _badTest = GameSettings.Arg("selftest-firstrun") == "bad";
             _testDeadline = Time.realtimeSinceStartupAsDouble + 100;
+            if (_selfTest && !IsolatedTestData(_data))
+            {
+                Debug.LogError("FFXU first-run selftest requires an explicit --data-dir under .scratch, outside the default player data.");
+                FinishTest(false);
+                return;
+            }
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = new Vector2Int(1280, 720);
@@ -95,7 +104,25 @@ namespace FFXU.Runtime.Setup
             Ui.Show(_card, false);
             if (host.Started) return;
             Show();
+            Ui.Show(_card, false);
             Discover();
+        }
+
+        private static bool IsolatedTestData(string data)
+        {
+            var explicitData = GameSettings.Arg("data-dir");
+            if (string.IsNullOrWhiteSpace(explicitData)) return false;
+            var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            string Trim(string p) => Path.GetFullPath(p).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var path = Trim(data);
+            var defaultPath = Trim(Application.persistentDataPath);
+            if (path.Equals(defaultPath, comparison) || path.StartsWith(defaultPath + Path.DirectorySeparatorChar, comparison)) return false;
+            var parts = path.Split(Path.DirectorySeparatorChar);
+            var scratch = Array.IndexOf(parts, ".scratch");
+            if (scratch < 0 || scratch == parts.Length - 1) return false;
+            for (var dir = new DirectoryInfo(path); dir != null; dir = dir.Parent)
+                if (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            return true;
         }
 
         private static Label Label(VisualElement parent, string style, string text = "")
@@ -120,7 +147,7 @@ namespace FFXU.Runtime.Setup
             if (_seaTexture == null)
             {
                 // Low-frequency scenery, full-resolution UI. Its aspect is independent of this texture.
-                _seaTexture = new RenderTexture(960, 540, 0, RenderTextureFormat.ARGB32);
+                _seaTexture = new RenderTexture(640, 360, 0, RenderTextureFormat.ARGB32);
                 _horizon.style.backgroundImage = Background.FromRenderTexture(_seaTexture);
             }
             _sea.SetFloat("_Aspect", UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height));
@@ -164,18 +191,30 @@ namespace FFXU.Runtime.Setup
                 });
                 if (this == null) return;
                 (_saved, _candidates) = result;
+                Ui.Show(_card, true);
+                _card.style.opacity = 0;
+                _card.schedule.Execute(() => _card.style.opacity = 1).StartingIn(1);
                 _candidate = _candidates.FirstOrDefault();
                 _preferredInvalid = _candidate?.Missing != null;
                 if (_candidate == null) { Picker("Steam did not report an installation of the game."); return; }
                 if (_candidate.Missing is { } missing) { Picker($"{missing} is missing from the {_candidate.Source.ToLowerInvariant()} folder.", _candidate.Path); return; }
                 bool returning = !_selfTest && _saved?.gameDirectory == _candidate.Path;
                 if (returning) { Validate(_candidate.Path, true); return; }
-                Screen("Game found.", "Pick the copy you want to use. FFX Unity reads the original files without changing them.");
+                int copies = _candidates.Count(copy => copy.Missing == null);
+                Screen("Game found.", copies == 1 ? (_candidate.Source == "Steam" ? "Found your copy in Steam." : "Found your copy of the game.")
+                    : "Pick the copy you want to use.");
                 Debug.Log("FFXU setup: found");
                 foreach (var candidate in _candidates)
                 {
                     if (candidate.Missing != null) continue;
-                    Button($"{candidate.Source}: {candidate.Path}", () => Validate(candidate.Path), candidate == _candidate);
+                    var choice = Button("", () => Validate(candidate.Path), candidate == _candidate);
+                    choice.AddToClassList("setup-candidate");
+                    choice.tooltip = candidate.Path;
+                    Label(choice, "setup-candidate-title", "FINAL FANTASY X/X-2 HD Remaster · " + candidate.Source);
+                    var path = Label(choice, "setup-candidate-path", candidate.Path.Length <= 54 ? candidate.Path : candidate.Path.Substring(0, 12) + "…" + candidate.Path.Substring(candidate.Path.Length - 39));
+                    choice.RegisterCallback<FocusInEvent>(_ => path.tooltip = candidate.Path);
+                    if (copies == 1) Label(choice, "setup-candidate-action", "Continue");
+                    if (candidate == _candidate) choice.schedule.Execute(choice.Focus);
                 }
                 Button("Choose another folder", () => Picker("Choose the folder that contains FFX.exe.", _candidate.Path));
                 if (_selfTest) Validate(_candidate.Path);
@@ -207,15 +246,15 @@ namespace FFXU.Runtime.Setup
             foreach (var candidate in _candidates)
                 if (candidate.Missing == null && candidate.Path != entry.value)
                     Button($"Use {candidate.Source.ToLowerInvariant()} copy", () => Validate(candidate.Path));
-            if (_changing) Button("Cancel", () => { _changing = false; Hide(); });
+            if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); });
             var folders = new VisualElement(); _body.Add(folders);
             entry.RegisterValueChangedCallback(_ => ListFolders());
             entry.RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == KeyCode.Return && use.enabledSelf) Validate(entry.value); });
             ListFolders();
-            if (_badTest)
+            if (_badTest || _missingRuntimeTest)
             {
                 await Task.Yield();
-                FinishTest(_preferredInvalid && reason.Contains("FFX") && !use.enabledSelf);
+                FinishTest((_missingRuntimeTest ? reason.Contains("msvcr110.dll") && reason.Contains("Verify integrity") : _preferredInvalid && reason.Contains("FFX")) && !use.enabledSelf && !_host.Started);
             }
 
             async void ListFolders()
@@ -227,7 +266,7 @@ namespace FFXU.Runtime.Setup
                 {
                     var result = await Task.Run(() => {
                         string dir = Path.GetFullPath(typed.Trim());
-                        var missing = SetupDiscovery.MissingFile(dir);
+                        var missing = SetupDiscovery.MissingFile(dir) ?? (File.Exists(Path.Combine(dir, "msvcr110.dll")) ? null : "msvcr110.dll");
                         var entries = Directory.Exists(dir)
                             ? Directory.EnumerateDirectories(dir).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Take(400).ToArray()
                             : Array.Empty<string>();
@@ -279,7 +318,7 @@ namespace FFXU.Runtime.Setup
 
         private static string FirstError(FfxGame.SetupCheck check)
         {
-            foreach (string message in new[] { check.archiveError, check.executableError, check.cacheError })
+            foreach (string message in new[] { check.archiveError, check.executableError, check.startupError, check.cacheError })
                 if (!string.IsNullOrEmpty(message)) return message;
             return check.onDemand ? "" : $"Not enough space for the cache. FFX Unity needs 128 MiB; {check.availableBytes / 1048576:N0} MiB is free on {check.cacheVolume}.";
         }
@@ -293,7 +332,9 @@ namespace FFXU.Runtime.Setup
                     try {
                         var previous = await Task.Run(() => SetupChoice.Load(_data));
                         await Task.Run(() => new SetupChoice { gameDirectory = game, language = previous?.language ?? "en", cacheFormat = check.cacheFormat }.Save(_data));
-                        _changing = false; Hide();
+                        if (this == null) return;
+                        Screen("Game folder saved.", "Takes effect the next time you start FFX Unity.");
+                        Button("OK", () => { _changing = false; if (_host.Error.Length == 0 && _host.Started) Hide(); else Screen("Welcome back.", "Close and reopen FFX Unity to start with your new folder."); }, true).Focus();
                     }
                     catch (Exception e) { Failed(e.Message); }
                 }, true);
@@ -340,7 +381,10 @@ namespace FFXU.Runtime.Setup
                 _status.text = "Starting the game…";
                 await Task.Yield();
                 if (this == null) return;
-                if (!_host.StartPrepared(game)) { Failed(_host.Error, false); return; }
+                _bootDeadline = Time.realtimeSinceStartupAsDouble + 45;
+                // Exercise the real late-start failure path: simulate the validated folder vanishing.
+                var launchDirectory = _bootErrorTest ? Path.Combine(game, ".ffxu-selftest-unavailable") : game;
+                if (!_host.StartPrepared(launchDirectory)) { Failed(_host.Error, false); return; }
             }
             catch (Exception e) { if (this != null) Failed("The game could not be prepared. " + e.Message); }
         }
@@ -373,11 +417,18 @@ namespace FFXU.Runtime.Setup
 
         private void Failed(string error, bool allowRetry = true)
         {
-            if (_selfTest) { Debug.LogError("FFXU setup: " + error); FinishTest(false); return; }
+            if (_selfTest && !_bootErrorTest) { Debug.LogError("FFXU setup: " + error); FinishTest(false); return; }
             _loading = false;
-            Screen("Could not start.", error);
-            if (allowRetry) Button("Choose game folder", () => Picker("Choose a Steam copy of the game.", _candidate?.Path), true);
-            if (_changing) Button("Cancel", () => { _changing = false; Hide(); });
+            Ui.Show(_card, true);
+            _card.style.opacity = 1;
+            Screen("Welcome back.", allowRetry ? error : "The game did not start. " + error + " Choose a folder and restart FFX Unity to try again.");
+            Button("Choose game folder", () => {
+                if (!allowRetry) _changing = true; // The pinned core installs process-global state once.
+                Picker(allowRetry ? "Choose a Steam copy of the game." : "Choose a copy to use the next time FFX Unity starts.", _candidate?.Path);
+            }, true);
+            if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); });
+            Debug.Log("FFXU setup: returned to welcome: " + error);
+            if (_bootErrorTest) FinishTest(!allowRetry && _body.Q<Button>() is { text: "Choose game folder" });
         }
 
         private void LateUpdate()
@@ -388,10 +439,16 @@ namespace FFXU.Runtime.Setup
                 _firstFrame = true; _welcome = Time.realtimeSinceStartupAsDouble;
                 Debug.Log($"FFXU setup: welcome first frame at {_welcome:F3}s");
             }
+            if (_active && _welcomeFrames >= 0 && ++_welcomeFrames > 1 && Time.realtimeSinceStartupAsDouble - _welcome >= 3)
+            {
+                Debug.Log($"FFXU setup: welcome {_welcomeFrames / (Time.realtimeSinceStartupAsDouble - _welcome):F1} fps");
+                _welcomeFrames = -1;
+            }
             if (_selfTest && !_finished && Time.realtimeSinceStartupAsDouble > _testDeadline) FinishTest(false);
             if (_loading && _host.Started && _host.Game is { } game)
             {
                 if (_host.Error.Length != 0) { Failed(_host.Error, false); return; }
+                if (Time.realtimeSinceStartupAsDouble >= _bootDeadline) { Failed("The game did not respond while starting.", false); return; }
                 var opening = game.OpeningState();
                 if (opening.Waiting || ((opening.Ended || !_host.NativeOpening) && _host.View.Current != null))
                 {

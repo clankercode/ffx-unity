@@ -175,6 +175,9 @@ fn doctor(game: &Path, cache: Option<&Path>) -> Result<(), Box<dyn std::error::E
     if !check.executable?.supported {
         return Err("FFX.exe does not match the pinned core's supported build".into());
     }
+    if let Some(error) = check.startup_error {
+        return Err(error.into());
+    }
     if check.cache?.is_some_and(|space| !space.enough(false)) {
         return Err("cache has less than the estimated space for starting on demand".into());
     }

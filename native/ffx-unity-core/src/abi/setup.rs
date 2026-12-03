@@ -63,7 +63,7 @@ pub unsafe extern "C" fn ffxu_game_check(
         };
         let result = json!({
             "archiveEntries": archive_entries, "archiveError": archive_error,
-            "sha256": sha256, "executableError": executable_error,
+            "sha256": sha256, "executableError": executable_error, "startupError": check.startup_error.unwrap_or_default(),
             "availableBytes": available, "cacheVolume": volume, "cacheError": cache_error,
             "onDemandBytes": ON_DEMAND_START_BYTES, "fullBytes": FULL_CACHE_BYTES,
             "onDemand": on_demand, "full": full, "cacheFormat": ffx_import::FORMAT,

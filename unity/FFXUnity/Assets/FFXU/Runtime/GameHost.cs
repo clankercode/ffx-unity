@@ -77,13 +77,15 @@ namespace FFXU.Runtime
             }
             // Tooling and the headless scaffold retain the direct boot path. A normal launch owns
             // setup on a separate panel and calls StartPrepared once it has checked the folder.
-            if (Boot.QuitAfterBoot() || IsToolRun())
+            if (!UsesSetup)
             {
                 if (Paths.ExplicitGame != null || _selfTest != null) Start(null);
                 return;
             }
             Setup.SetupFlow.Begin(this);
         }
+
+        internal static bool UsesSetup => !Boot.QuitAfterBoot() && !IsToolRun() && !GameSettings.Flag("no-game");
 
         private static bool IsToolRun()
         {
@@ -102,7 +104,7 @@ namespace FFXU.Runtime
 
         private bool StartGame(string? gameDir, int devsave, bool prepared)
         {
-            if (Started) return true;
+            if (Started) { UI.Ui.Install(); return true; }
             try
             {
                 Error = "";
@@ -143,6 +145,7 @@ namespace FFXU.Runtime
 #endif
                 }
                 var game = Game!;
+                UI.Ui.Install();
                 Started = true;
                 _devsave = reattached ? 0 : devsave > 0 ? devsave : GameSettings.Int("devsave", 0);
                 BootsToDevSave = _devsave > 0;
