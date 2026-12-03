@@ -1,0 +1,162 @@
+// Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/SaveTest.cs and LoadTest.cs.
+// Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: two player boots, UI Toolkit's Flash state and private test paths.
+#nullable enable
+using System;
+using System.IO;
+using FFXU.Api;
+using FFXU.Interop;
+using FFXU.Runtime.UI;
+using UnityEngine;
+
+namespace FFXU.Runtime
+{
+    [DefaultExecutionOrder(1100)]
+    internal sealed class SaveTest : MonoBehaviour
+    {
+        private enum Phase { Boot, Choice, List, Question, Saved, Title, LoadList, LoadQuestion, Loaded }
+        private const int Confirm = 0x1c, StartButton = 0x30;
+        private const int Besaid = 70, Title = 0x17, Campfire = 0x15d;
+        private bool _load, _done;
+        private string _folder = "";
+        private double _started, _at, _keyUntil;
+        private int _key;
+        private Phase _phase;
+        private FfxGame? _game;
+        private GameHost? _host;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            string? mode = GameSettings.Arg("selftest-saves");
+            if (!GameSettings.Flag("selftest-saves") && mode == null) return;
+            var runner = new GameObject("Save round-trip check").AddComponent<SaveTest>();
+            runner.Prepare(mode);
+        }
+
+        private void Prepare(string? mode)
+        {
+            _load = mode == "load";
+            if (mode != null && !_load) { Finish(false, "use --selftest-saves or --selftest-saves=load"); return; }
+            // Never automate the owner's save folder, including an existing Unity data directory.
+            if (GameSettings.Arg("data-dir") == null) { Finish(false, "an explicit fresh --data-dir under .scratch is required"); return; }
+            var data = Paths.Data;
+            var directory = new DirectoryInfo(data);
+            bool scratch = false;
+            for (DirectoryInfo? p = directory; p != null; p = p.Parent)
+            {
+                if (p.Exists && p.Attributes.HasFlag(FileAttributes.ReparsePoint)) { Finish(false, "test data must not be symlinked"); return; }
+                if (p.Name == ".scratch" && p != directory) scratch = true;
+            }
+            if (!scratch) { Finish(false, "test data must be under .scratch"); return; }
+            var marker = Path.Combine(data, ".save-selftest");
+            try
+            {
+                _folder = Path.Combine(Paths.Documents, "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X");
+                if (_load)
+                {
+                    if (!File.Exists(marker) || !HasManualSave()) { Finish(false, "run the save phase on this fresh data folder first"); return; }
+                }
+                else
+                {
+                    if (Directory.Exists(data) && Directory.GetFileSystemEntries(data).Length > 0)
+                    { Finish(false, "save phase requires an empty data folder"); return; }
+                    Directory.CreateDirectory(data);
+                    using var stamp = File.Open(marker, FileMode.CreateNew);
+                }
+                _host = GameHost.Instance;
+                if (_host == null || !_host.Start(null, _load ? 0 : 7)) { Finish(false, _host?.Error ?? "no game host"); return; }
+                _host.Capture(this, true);
+                _game = _host.Game;
+                _started = _at = Time.realtimeSinceStartupAsDouble;
+            }
+            catch (Exception e) { Finish(false, e.Message); }
+        }
+
+        private void LateUpdate()
+        {
+            if (_done || _host == null || _game == null) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (_key != 0 && now >= _keyUntil) Release();
+            if (now - _started > 85 || _host.Error.Length != 0)
+            { Finish(false, $"{_phase}: {_host.View.Current?.World.Level} {_host.Error}"); return; }
+            if (_host.View.Current is not { } s || Ui.Instance?.Flash is not { } flash) return;
+            double elapsed = now - _at;
+            bool list = s.Menus.SaveState is not (0 or 0xa) && flash.Items.Count > 0 && flash.Message == null;
+            try
+            {
+                switch (_phase)
+                {
+                    case Phase.Boot when _load && s.World.Map == Title:
+                        Next(Phase.Title); break;
+                    case Phase.Boot when _load && s.World.Map == Campfire && s.World.Event.Length > 0 && elapsed > 3:
+                        Press(StartButton); Next(Phase.Title); break;
+                    case Phase.Boot when !_load && s.World.Map == Besaid && s.World.PlayerControl
+                        && StateView3D.Instance?.MapLevel == s.World.Level:
+                        Press(Confirm); Next(Phase.Choice); break;
+                    case Phase.Choice when elapsed > .8 && HasFirstChoice(s):
+                        Press(Confirm); Next(Phase.List); break;
+                    case Phase.List when elapsed > 1 && list:
+                        Press(Confirm); Next(Phase.Question); break;
+                    case Phase.Question when elapsed > .5 && flash.Question != null && flash.Button == 0:
+                        Press(Confirm); Next(Phase.Saved); break;
+                    case Phase.Saved when elapsed > 1 && HasManualSave():
+                        Finish(true, "created a manual save in the private documents folder"); break;
+                    case Phase.Title when s.World.Map == Title && elapsed > 6:
+                        Press(Confirm); Next(Phase.LoadList); break;
+                    case Phase.Title when s.World.Map == Campfire && elapsed > 8:
+                        Press(StartButton); _at = now; break;
+                    case Phase.LoadList when elapsed > 1 && list:
+                        // The fresh sandbox has only this manual save, plus the possible autosave.
+                        if (flash.Items.Count > 1 && flash.Focus == 0) { Press(0xd0); _at = now; break; }
+                        if (flash.Focus < 0 || !flash.Items.ContainsKey(flash.Focus)) break;
+                        Press(Confirm); Next(Phase.LoadQuestion); break;
+                    case Phase.LoadQuestion when elapsed > .5 && flash.Question != null && flash.Button == 0:
+                        Press(Confirm); Next(Phase.Loaded); break;
+                    case Phase.Loaded when elapsed > 3 && s.World.Map == Besaid && s.World.PlayerControl
+                        && StateView3D.Instance?.MapLevel == s.World.Level:
+                        Finish(true, $"loaded the manual save: map {s.World.Map} ({s.World.Level}) shown"); break;
+                }
+            }
+            catch (Exception e) { Finish(false, e.Message); }
+        }
+
+        private bool HasManualSave()
+        {
+            if (!Directory.Exists(_folder)) return false;
+            for (int slot = 1; slot <= 199; slot++)
+                if (new FileInfo(Path.Combine(_folder, $"ffx_{slot:000}")) is { Exists: true, Length: 0x6900 }) return true;
+            return false;
+        }
+
+        private static bool HasFirstChoice(Snapshot snapshot)
+        {
+            foreach (var m in snapshot.Messages)
+                if (m.State != 0 && (m.Flags >> 8) > 0 && m.Choice == 0) return true;
+            return false;
+        }
+
+        private void Press(int scan)
+        {
+            Release();
+            _game!.ScanInput(_key = scan, true);
+            _keyUntil = Time.realtimeSinceStartupAsDouble + .25;
+        }
+        private void Release() { if (_key != 0) { _game?.ScanInput(_key, false); _key = 0; } }
+
+        private void Next(Phase phase)
+        {
+            Debug.Log($"ffx selftest: saves {_phase} -> {phase}");
+            _phase = phase;
+            _at = Time.realtimeSinceStartupAsDouble;
+        }
+        private void Finish(bool success, string note)
+        {
+            _done = true;
+            Release();
+            _host?.Capture(this, false);
+            Debug.Log($"ffx selftest: {(success ? "PASS" : "FAIL")} (saves {(_load ? "load" : "write")}: {note})");
+            Application.Quit(success ? 0 : 1);
+        }
+    }
+}
