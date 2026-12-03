@@ -128,6 +128,66 @@ struct Audio {
     pending: bool,
     /// The game's own volume for the music playing (0..127; iMusicVolume*).
     music_volume: u32,
+    /// The player's own levels (FFXU's settings, 0..100) by [`LEVEL_COMMANDS`]
+    /// kind: master, music, voice, sound effects; `None` keeps the game's
+    /// settings (`ffxu_set_audio_volume`).
+    levels: [Option<u32>; 4],
+    /// A level changed: pushed at the next update.
+    levels_pending: bool,
+}
+
+/// The game's settings commands per level kind (0 master, 1 music, 2 voice,
+/// 3 sound effects): `iSoundSetMasterVolume` 0x42, `iSoundSetMusicVolume`
+/// 0x43, `iSoundSetVoiceVolume` 0x44, `iSoundSetSfxVolume` 0x45, each one
+/// percent word (ffx-sound's ffxfmod.rs `sound_set_volume`).
+pub const LEVEL_COMMANDS: [u32; 4] = [0x42, 0x43, 0x44, 0x45];
+
+/// Sets the player's own level of `kind` (0 master, 1 music, 2 voice, 3
+/// sound effects) to `level` (0..100); false (nothing changed) for any other
+/// kind or level. Applied at the next update through the game's own settings
+/// command; a replacement's hold (music, voice at 0) stays on top of it.
+pub fn set_volume(kind: i32, level: i32) -> bool {
+    let (Ok(k), Ok(v)) = (usize::try_from(kind), u32::try_from(level)) else {
+        return false;
+    };
+    if k >= LEVEL_COMMANDS.len() || v > 100 {
+        return false;
+    }
+    let Ok(mut a) = audio().lock() else {
+        return false;
+    };
+    a.levels[k] = Some(v);
+    a.levels_pending = true;
+    true
+}
+
+/// The player's own levels (master, music, voice, sound effects; `None`:
+/// the game's settings).
+#[must_use]
+pub fn levels() -> [Option<u32>; 4] {
+    audio().lock().map(|a| a.levels).unwrap_or_default()
+}
+
+/// The level kind of settings command `cmd` (0x42..=0x45).
+fn level_kind(cmd: u32) -> Option<usize> {
+    LEVEL_COMMANDS.iter().position(|&c| c == cmd)
+}
+
+/// The settings command's value with the player's level and the holds on
+/// top: the player's level of its kind (else `game`, the game's own
+/// value), 0 while a replacement holds the music or voice.
+fn level_value(
+    levels: &[Option<u32>; 4],
+    held: (bool, bool),
+    cmd: u32,
+    game: impl FnOnce() -> u32,
+) -> u32 {
+    if (cmd == MUSIC_VOLUME.0 && held.0) || (cmd == VOICE_VOLUME.0 && held.1) {
+        return 0;
+    }
+    level_kind(cmd)
+        .and_then(|k| levels[k])
+        .unwrap_or_else(game)
 }
 
 fn audio() -> &'static Mutex<Audio> {
@@ -272,6 +332,21 @@ fn setting(e: &Exec, off: u32) -> u32 {
 const MUSIC_VOLUME: (u32, u32) = (0x43, 0x1c);
 const VOICE_VOLUME: (u32, u32) = (0x44, 0x18);
 
+/// The music or voice volume (`cmd`) once its hold ends: the player's own
+/// level, else the game's settings.
+fn unheld(e: &Exec, levels: &[Option<u32>; 4], cmd: u32) -> u32 {
+    level_value(levels, (false, false), cmd, || {
+        setting(
+            e,
+            if cmd == MUSIC_VOLUME.0 {
+                MUSIC_VOLUME.1
+            } else {
+                VOICE_VOLUME.1
+            },
+        )
+    })
+}
+
 // one match over the commands; a, b, c as the commands' arguments
 #[allow(clippy::too_many_lines, clippy::many_single_char_names)]
 fn push_command(e: &mut Exec, args: &Args) -> Ret {
@@ -283,7 +358,9 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
     let mut event: Option<AudioEvent> = None;
     let mut before: Vec<(u32, u32)> = Vec::new();
     let mut after: Vec<(u32, u32)> = Vec::new();
+    let mut levels = [None; 4];
     if let Ok(mut s) = audio().lock() {
+        levels = s.levels;
         let ev = |kind, action, id, args3: [u32; 3], replaced| AudioEvent {
             kind,
             action,
@@ -444,13 +521,10 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
                 let id = s.voice.unwrap_or(u32::MAX);
                 event = Some(ev(VOICE, OTHER, id, [a, b, c], s.replaced[2].contains(&id)));
             }
-            // the settings' volumes: master (also the movies'), music, voice, sound effects
+            // the settings' volumes: master (also the movies'), music, voice, sound
+            // effects; the player's own level replaces the game's, a hold stays on top
             0x42..=0x45 => {
-                if (cmd == MUSIC_VOLUME.0 && s.music_muted)
-                    || (cmd == VOICE_VOLUME.0 && s.voice_muted)
-                {
-                    call.stack[1] = 0;
-                }
+                call.stack[1] = level_value(&s.levels, (s.music_muted, s.voice_muted), cmd, || a);
                 event = Some(ev(SETTINGS_KIND, VOLUME, cmd, [a, 0, 0], false));
             }
             _ => {}
@@ -477,12 +551,7 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
         if v != u32::MAX {
             return v;
         }
-        let off = if cmd == MUSIC_VOLUME.0 {
-            MUSIC_VOLUME.1
-        } else {
-            VOICE_VOLUME.1
-        };
-        setting(e, off)
+        unheld(e, &levels, cmd)
     };
     for hold in before {
         let v = resolve(e, hold);
@@ -510,23 +579,37 @@ fn main_loop(e: &mut Exec, args: &Args) -> Ret {
     apply_movie_skip(e);
     let mut holds: Vec<(u32, u32)> = Vec::new();
     let mut track: Option<(u32, u32)> = None;
-    if let Ok(mut s) = audio().lock()
-        && s.pending
-    {
-        s.pending = false;
-        let music = s.music.is_some_and(|m| s.replaced[0].contains(&m));
-        if music != s.music_muted {
-            holds.push((MUSIC_VOLUME.0, if music { 0 } else { u32::MAX }));
-            s.music_muted = music;
-            // the track's own volume: 0, or the game's again
-            if let Some(m) = s.music {
-                track = Some((m, if music { 0 } else { s.music_volume }));
+    let mut levels = [None; 4];
+    if let Ok(mut s) = audio().lock() {
+        levels = s.levels;
+        let mgr_up = e.mem().read::<u32>(FMOD_MANAGER) != 0;
+        if s.pending {
+            s.pending = false;
+            let music = s.music.is_some_and(|m| s.replaced[0].contains(&m));
+            if music != s.music_muted {
+                holds.push((MUSIC_VOLUME.0, if music { 0 } else { u32::MAX }));
+                s.music_muted = music;
+                // the track's own volume: 0, or the game's again
+                if let Some(m) = s.music {
+                    track = Some((m, if music { 0 } else { s.music_volume }));
+                }
+            }
+            let voice = s.voice.is_some_and(|v| s.replaced[2].contains(&v));
+            if voice != s.voice_muted {
+                holds.push((VOICE_VOLUME.0, if voice { 0 } else { u32::MAX }));
+                s.voice_muted = voice;
             }
         }
-        let voice = s.voice.is_some_and(|v| s.replaced[2].contains(&v));
-        if voice != s.voice_muted {
-            holds.push((VOICE_VOLUME.0, if voice { 0 } else { u32::MAX }));
-            s.voice_muted = voice;
+        // the player's levels, once the FMOD manager is up to take them
+        if s.levels_pending && mgr_up {
+            s.levels_pending = false;
+            let held = (s.music_muted, s.voice_muted);
+            for (k, level) in s.levels.iter().enumerate() {
+                if level.is_some() && !holds.iter().any(|h| h.0 == LEVEL_COMMANDS[k]) {
+                    let cmd = LEVEL_COMMANDS[k];
+                    holds.push((cmd, level_value(&s.levels, held, cmd, || 0)));
+                }
+            }
         }
     }
     if !holds.is_empty() {
@@ -534,14 +617,7 @@ fn main_loop(e: &mut Exec, args: &Args) -> Ret {
         if mgr != 0 {
             for (cmd, v) in holds {
                 let v = if v == u32::MAX {
-                    setting(
-                        e,
-                        if cmd == MUSIC_VOLUME.0 {
-                            MUSIC_VOLUME.1
-                        } else {
-                            VOICE_VOLUME.1
-                        },
-                    )
+                    unheld(e, &levels, cmd)
                 } else {
                     v
                 };
@@ -854,6 +930,28 @@ mod tests {
             0x1038,
             0x1000
         ));
+    }
+
+    #[test]
+    fn player_levels_replace_the_game_settings_and_holds_stay_on_top() {
+        let levels = [Some(80), Some(40), None, Some(0)];
+        let free = (false, false);
+        // the player's level replaces the game's value of its kind
+        assert_eq!(level_value(&levels, free, 0x42, || 100), 80);
+        assert_eq!(level_value(&levels, free, 0x43, || 100), 40);
+        assert_eq!(level_value(&levels, free, 0x45, || 100), 0);
+        // no level of its own: the game's settings
+        assert_eq!(level_value(&levels, free, 0x44, || 70), 70);
+        // a held music or voice stays silent whatever the level
+        assert_eq!(level_value(&levels, (true, false), 0x43, || 100), 0);
+        assert_eq!(level_value(&levels, (false, true), 0x44, || 100), 0);
+        // the hold of one kind leaves the others alone
+        assert_eq!(level_value(&levels, (true, true), 0x42, || 100), 80);
+        // out of range: refused
+        assert!(!set_volume(4, 50));
+        assert!(!set_volume(-1, 50));
+        assert!(!set_volume(0, 101));
+        assert!(!set_volume(0, -1));
     }
 
     #[test]

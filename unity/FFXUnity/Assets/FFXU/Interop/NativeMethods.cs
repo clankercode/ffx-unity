@@ -231,6 +231,12 @@ namespace FFXU.Interop
         internal static extern int ffxu_weapon_name(IntPtr g, long record, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_message_text(IntPtr g, uint update, uint window, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_localized_text(IntPtr g, uint index, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, uint encoding, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_loc_text(IntPtr g, long index, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -268,6 +274,9 @@ namespace FFXU.Interop
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_parameters_enabled(IntPtr g);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_set_audio_volume(IntPtr g, int kind, int level);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern long ffxu_parameters_request(IntPtr g, int action);

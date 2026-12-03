@@ -33,6 +33,7 @@ namespace FFXU.Runtime.UI
         private Action<int, bool> _local;
         internal VisualElement Root { get; }
         internal int Cursor => _cursor;
+        internal bool RichText { get; set; }
 
         internal MenuList(VisualElement parent, string name, bool horizontal)
         {
@@ -52,6 +53,7 @@ namespace FFXU.Runtime.UI
             {
                 int i = _rows.Count;
                 var row = new Row(Root, i);
+                row.Text.enableRichText = RichText;
                 row.Element.RegisterCallback<PointerEnterEvent>(e =>
                 {
                     if (e.pointerType == PointerType.mouse && e.target == row.Element) Select(i, false);

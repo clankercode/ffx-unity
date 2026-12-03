@@ -211,8 +211,9 @@ namespace FFXU.Runtime.UI
     {
         internal FfxGame Game { get; private set; }
         internal string Language { get; private set; }
-        private readonly Dictionary<string, string> _raw = new();
-        private readonly Dictionary<int, string> _kernel = new(), _loc = new(), _grid = new();
+        private readonly Dictionary<string, string> _raw = new(), _decoded = new();
+        private readonly Dictionary<(int, bool), string> _loc = new();
+        private readonly Dictionary<int, string> _kernel = new(), _grid = new();
         private readonly Dictionary<long, string> _gear = new();
 
         internal void Bind(FfxGame game, byte language)
@@ -220,16 +221,20 @@ namespace FFXU.Runtime.UI
             var code = MessageView.LanguageCode(language);
             if (ReferenceEquals(Game, game) && Language == code) return;
             Game = game; Language = code;
-            _raw.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
+            _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
         }
 
-        internal string Raw(byte[] bytes)
+        internal string Raw(byte[] bytes) => Cached(bytes, _raw, true);
+        internal string Decoded(byte[] bytes) => Cached(bytes, _decoded, false);
+
+        private string Cached(byte[] bytes, Dictionary<string, string> cache, bool plain)
         {
             if (bytes.Length == 0) return "";
             string key = Convert.ToBase64String(bytes);
-            if (_raw.TryGetValue(key, out var value)) return value;
-            if (_raw.Count >= 512) _raw.Clear();
-            return _raw[key] = MessageView.Clean(Game.DecodeText(bytes, Language));
+            if (cache.TryGetValue(key, out var value)) return value;
+            if (cache.Count >= 512) cache.Clear();
+            value = Game.DecodeText(bytes, Language);
+            return cache[key] = plain ? MessageView.Clean(value) : value;
         }
 
         internal string Kernel(int id)
@@ -238,9 +243,29 @@ namespace FFXU.Runtime.UI
             return value.Length == 0 ? $"0x{id:x4}" : value;
         }
 
-        internal string Loc(int id, string fallback)
+        internal string Message(Snapshot snapshot, Message message)
         {
-            if (!_loc.TryGetValue(id, out var value)) _loc[id] = value = MessageView.Clean(Game.LocTextUtf8(id, Language).Replace("@el@", "\n"));
+            var result = Game.MessageText(snapshot.Update, message.Window, Language);
+            return result.Length > 0 ? result : Decoded(message.Text);
+        }
+
+        internal string BattleHelp(Snapshot snapshot) =>
+            MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue, Language));
+
+        // All current non-Tk kit calls belong to the old Flash Esc pages. Keep
+        // their encoding explicit and do not interpret literal UTF-8 as TO markup.
+        internal string Loc(int id, string fallback) => Loc(id, fallback, true);
+        internal string TkLoc(int id, string fallback) => Loc(id, fallback, false);
+
+        private string Loc(int id, string fallback, bool flash)
+        {
+            if (id < 0) return fallback;
+            var key = (id, flash);
+            if (!_loc.TryGetValue(key, out var value))
+            {
+                value = Game.LocalizedText((uint)id, Language, flash);
+                _loc[key] = value = flash ? value.Replace("@el@", "\n").Trim() : MessageView.Clean(value);
+            }
             return value.Length == 0 ? fallback : value;
         }
 
