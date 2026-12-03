@@ -1,1 +1,332 @@
-//! Port pending.
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Adapted from gd-ffx; see THIRD-PARTY-NOTICES.md.
+
+//! Game lifecycle and frame-boundary requests. Only the owner thread accesses Game.
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use ffx_host::exec::{Shared, Stop};
+use ffx_host::requests::Request;
+use serde_json::{Value, json};
+
+use crate::platform::{Bridge, UnityPlatform};
+use crate::snapshots::Encoded;
+
+pub(crate) static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
+
+pub(crate) struct Game {
+    pub(crate) bridge: Arc<Bridge>,
+    pub(crate) error: String,
+    pub(crate) held: Vec<u8>,
+    pub(crate) fx: Vec<u8>,
+    pub(crate) cloth: Vec<u8>,
+    pub(crate) snapshots: Option<Encoded>,
+    pub(crate) results: Arc<Mutex<Vec<String>>>,
+    shared: Arc<Mutex<Option<Arc<Shared>>>>,
+    boot_speed: Arc<Mutex<f64>>,
+    outcome: Arc<Mutex<Option<String>>>,
+    thread: Option<JoinHandle<()>>,
+    started: Instant,
+}
+
+impl Game {
+    pub(crate) fn start(game_dir: &str, documents: &str) -> Result<Self, String> {
+        if BRIDGE.get().is_some() {
+            return Err("the game core was already started in this process".into());
+        }
+        if game_dir.is_empty() || documents.is_empty() {
+            return Err("the game and documents directories must be specified".into());
+        }
+        let game_dir = Path::new(game_dir)
+            .canonicalize()
+            .map_err(|e| format!("game folder: {e}"))?;
+        let exe = game_dir.join("FFX.exe");
+        if !exe.is_file() {
+            return Err("no FFX.exe in the game folder".into());
+        }
+        let documents = Path::new(documents);
+        // Resolve existing ancestors before creating directories, including symlinks.
+        let absolute = std::path::absolute(documents).map_err(|e| e.to_string())?;
+        if absolute
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+        {
+            return Err("documents folder must not contain '..'".into());
+        }
+        let ancestor = absolute
+            .ancestors()
+            .find(|p| p.exists())
+            .ok_or("documents path has no existing ancestor")?;
+        let resolved = ancestor
+            .canonicalize()
+            .map_err(|e| e.to_string())?
+            .join(absolute.strip_prefix(ancestor).map_err(|e| e.to_string())?);
+        if resolved.starts_with(&game_dir)
+            || game_dir.starts_with(&resolved)
+            || resolved.components().any(|c| {
+                c.as_os_str().eq_ignore_ascii_case("steamapps")
+                    || c.as_os_str().eq_ignore_ascii_case("compatdata")
+            })
+        {
+            return Err("documents must be isolated from the game folder and Steam library".into());
+        }
+        std::fs::create_dir_all(&resolved).map_err(|e| format!("documents folder: {e}"))?;
+        let bridge = Arc::new(Bridge::default());
+        // The host owns process-lifetime state and has no uninstall/reset operation.
+        ffx_host::platform::install(Box::new(
+            UnityPlatform::new(Arc::clone(&bridge)).with_documents(resolved.clone()),
+        ))
+        .map_err(|_| "another native platform is already installed")?;
+        let _ = BRIDGE.set(Arc::clone(&bridge));
+        let shared = Arc::new(Mutex::new(None));
+        let outcome = Arc::new(Mutex::new(None));
+        let (shared_thread, outcome_thread, bridge_thread) = (
+            Arc::clone(&shared),
+            Arc::clone(&outcome),
+            Arc::clone(&bridge),
+        );
+        let boot_speed = Arc::new(Mutex::new(1.0));
+        let speed_thread = Arc::clone(&boot_speed);
+        let native_opening = crate::abi::native_opening();
+        let thread = thread::Builder::new()
+            .name("ffx-game".into())
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_game(exe, resolved, native_opening, &shared_thread, &speed_thread)
+                }))
+                .unwrap_or_else(|_| "error: the game thread panicked".into());
+                if let Some(s) = shared_thread.lock().ok().and_then(|s| s.clone()) {
+                    s.stop_all(Stop::Milestone("the game's main thread ended".into()));
+                    while s.running_threads() != 0 {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                bridge_thread.audio.stop();
+                if let Ok(mut o) = outcome_thread.lock() {
+                    *o = Some(result);
+                }
+            })
+            .map_err(|e| format!("game thread: {e}"))?;
+        Ok(Self {
+            bridge,
+            shared,
+            outcome,
+            thread: Some(thread),
+            started: Instant::now(),
+            boot_speed,
+            error: String::new(),
+            held: Vec::new(),
+            fx: Vec::new(),
+            cloth: Vec::new(),
+            snapshots: None,
+            results: Arc::default(),
+        })
+    }
+
+    pub(crate) fn shared(&self) -> Option<Arc<Shared>> {
+        self.shared.lock().ok().and_then(|s| s.clone())
+    }
+
+    pub(crate) fn sample(&self) {
+        if let Some(s) = self.shared() {
+            crate::flash::sample(&s.iggy);
+        }
+    }
+
+    pub(crate) fn running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    pub(crate) fn stop(&mut self, seconds: f64) -> bool {
+        let Some(t) = &self.thread else { return true };
+        let seconds = if seconds.is_nan() {
+            0.0
+        } else {
+            seconds.clamp(0.0, 3600.0)
+        };
+        let limit = Duration::from_secs_f64(seconds);
+        let start = Instant::now();
+        self.bridge.close();
+        self.bridge.audio.stop();
+        let mut asked = false;
+        while !t.is_finished() {
+            let elapsed = start.elapsed();
+            if !asked
+                && elapsed >= limit / 2
+                && let Some(s) = self.shared()
+            {
+                s.stop_all(Stop::Milestone("stopped by the Unity frontend".into()));
+                asked = true;
+            }
+            if elapsed >= limit {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5).min(limit.saturating_sub(elapsed)));
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        true
+    }
+
+    pub(crate) fn last_error(&self) -> String {
+        if !self.error.is_empty() {
+            return self.error.clone();
+        }
+        self.outcome
+            .lock()
+            .ok()
+            .and_then(|s| s.clone())
+            .filter(|s| s.starts_with("boot:") || s.starts_with("error:"))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn fail(&mut self, message: &str) -> bool {
+        self.error = message.into();
+        false
+    }
+
+    pub(crate) fn state(&self) -> Value {
+        let shared = self.shared();
+        let a = self.bridge.audio.stats();
+        let (queued_ms, mean_ms) = crate::audio::latency(a.queued, a.mean_queued);
+        let mut d = json!({
+            "running": self.running(), "booted": shared.is_some(), "error": self.last_error(),
+            "outcome": self.outcome.lock().ok().and_then(|s| s.clone()).unwrap_or_default(),
+            "seconds": self.started.elapsed().as_secs_f64(), "focused": self.bridge.focused(),
+            "audio_running": a.running, "audio_queued": a.queued, "audio_underruns": a.underruns,
+            "audio_mean_queued": a.mean_queued, "audio_pulled": a.pulled, "audio_dropped": a.dropped,
+            "audio_queued_ms": queued_ms, "audio_mean_queued_ms": mean_ms,
+            "audio_output_latency_ms": 0.0, "audio_latency_ms": mean_ms,
+            "keys": self.bridge.keys_down(), "message_boxes": self.bridge.message_boxes()
+                .into_iter().map(|(t, m)| format!("{t}: {m}")).collect::<Vec<_>>(),
+        });
+        if let Some(s) = shared {
+            let snap = crate::state::snapshot(&s);
+            d["updates"] = json!(snap.updates);
+            d["flips"] = json!(snap.flips);
+            d["game_time"] = json!(snap.game_time);
+            d["map"] = json!(snap.map);
+            d["previous_map"] = json!(snap.previous_map);
+            d["entrance"] = json!(snap.entrance);
+            d["story"] = json!(snap.story);
+            d["event_frame"] = json!(snap.event_frame);
+            if let Some(stop) = s.stopped() {
+                d["stopped"] = json!(stop.to_string());
+            }
+        }
+        d
+    }
+
+    pub(crate) fn snapshot_timestamp_usec(&self, age: f64, valid: bool) -> u64 {
+        if !valid {
+            return 0;
+        }
+        self.started
+            .elapsed()
+            .saturating_sub(Duration::from_secs_f64(age))
+            .as_micros()
+            .try_into()
+            .unwrap_or(u64::MAX)
+    }
+
+    pub(crate) fn speed(&self) -> f64 {
+        self.shared().map_or_else(
+            || {
+                *self
+                    .boot_speed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            },
+            |s| s.clock.speed(),
+        )
+    }
+
+    pub(crate) fn set_speed(&mut self, speed: f64) -> f64 {
+        let range = ffx_host::clock::SPEEDS;
+        let speed = if speed.is_nan() {
+            1.0
+        } else {
+            speed.clamp(*range.start(), *range.end())
+        };
+        let mut pending = self
+            .boot_speed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *pending = speed;
+        if let Some(s) = self.shared() {
+            s.clock.set_speed(speed);
+            s.clock.speed()
+        } else {
+            speed
+        }
+    }
+
+    pub(crate) fn request(&mut self, request: Request) -> bool {
+        let Some(s) = self.shared().filter(|_| self.running()) else {
+            return self.fail("game is not running or has not booted");
+        };
+        let results = Arc::clone(&self.results);
+        s.requests.push(
+            request,
+            Box::new(move |r| {
+                if let Ok(mut v) = results.lock() {
+                    v.push(r.unwrap_or_else(|e| format!("err {e}")));
+                }
+            }),
+        );
+        true
+    }
+}
+
+fn run_game(
+    exe: PathBuf,
+    documents: PathBuf,
+    native_opening: bool,
+    shared: &Mutex<Option<Arc<Shared>>>,
+    boot_speed: &Mutex<f64>,
+) -> String {
+    let opts = ffx_host::Options {
+        documents: Some(documents),
+        gfx: ffx_host::gfx::Config {
+            no_record: true,
+            ..Default::default()
+        },
+        real_clock: true,
+        skip_opening: !native_opening,
+        ..Default::default()
+    };
+    let mut table = ffx_host::ports::table();
+    crate::esc::register(&mut table);
+    crate::flash::register(&mut table);
+    crate::media::register(&mut table);
+    let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
+        Ok(e) => e,
+        Err(e) => return format!("boot: {e}"),
+    };
+    let s = exec.shared();
+    crate::snapshots::observe(s);
+    if std::env::var_os("FFX_NO_VFX").is_none() {
+        s.vfx.set_enabled(true);
+        crate::fxowner::observe(s);
+    }
+    if std::env::var_os("FFX_NO_CLOTH").is_none() {
+        s.cloth.set_enabled(true);
+    }
+    {
+        let speed = boot_speed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.clock.set_speed(*speed);
+        if let Ok(mut slot) = shared.lock() {
+            *slot = Some(Arc::clone(s));
+        }
+    }
+    match exec.run_entry() {
+        Ok(stop) => stop.to_string(),
+        Err(e) => format!("error: {e}"),
+    }
+}

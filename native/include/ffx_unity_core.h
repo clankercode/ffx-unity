@@ -13,6 +13,7 @@ typedef struct ffxu_pad {
 enum { FFXU_MOUSE_MOTION = 0, FFXU_MOUSE_BUTTON = 1, FFXU_MOUSE_WHEEL = 2 };
 enum { FFXU_MOUSE_LEFT = 1, FFXU_MOUSE_RIGHT = 2, FFXU_MOUSE_MIDDLE = 3,
        FFXU_MOUSE_X1 = 4, FFXU_MOUSE_X2 = 5 };
+/* For a wheel event dy is in 120 units/notch; positive scrolls up. */
 typedef struct ffxu_mouse {
     int32_t kind, button, dx, dy, x, y, pressed;
 } ffxu_mouse;
@@ -20,20 +21,23 @@ typedef struct ffxu_mouse {
 uint32_t ffxu_abi_version(void);
 /* JSON: ffx_rust_commit, state_api_version, library_version. */
 int32_t ffxu_version(char *buf, uint32_t cap);
-/* Returns NULL with error text on failure. Input directories must differ. */
+/* Registers the host platform for the process; a second start is not
+ * supported, even after stop. Returns NULL with error text on immediate
+ * failure. Pass the game directory and a separate private save directory. */
 ffxu_game *ffxu_start(const char *game_dir, const char *documents, char *error, uint32_t cap);
 /* Returns 1 and destroys g, or 0 on timeout; then retry stop on the same g. */
 int32_t ffxu_stop(ffxu_game *g, double timeout);
 int32_t ffxu_is_running(ffxu_game *g);
 int32_t ffxu_last_error(ffxu_game *g, char *buf, uint32_t cap);
 
-/* JSON: running, booted, error, audio_running, audio_queued, audio_underruns,
- * audio_mean_queued, audio_pulled, audio_queued_ms, audio_mean_queued_ms,
+/* JSON: running, booted, error, outcome, seconds, focused, audio_running, audio_queued, audio_underruns,
+ * audio_mean_queued, audio_pulled, audio_dropped, audio_queued_ms, audio_mean_queued_ms,
  * audio_output_latency_ms, audio_latency_ms, updates, flips, game_time, map,
  * previous_map, entrance, story, event_frame, stopped, keys, message_boxes. */
 int32_t ffxu_state(ffxu_game *g, char *buf, uint32_t cap);
 /* Both forms return the same held state API packet pair; absent packets have
- * NULL ptr and zero len. Metadata JSON: update, prev_update, timestamp_usec.
+ * NULL ptr and zero len. Metadata JSON: update, previous_update (alias prev_update), age and
+ * interval (seconds), timestamp_usec (since start, zero when absent).
  * On a sizing probe copy only after a call with sufficient cap. */
 int32_t ffxu_snapshots(ffxu_game *g, ffxu_buf *prev, ffxu_buf *curr, char *buf, uint32_t cap);
 int32_t ffxu_snapshots_held(ffxu_game *g, ffxu_buf *prev, ffxu_buf *curr, char *buf, uint32_t cap);

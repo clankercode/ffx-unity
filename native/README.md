@@ -1,5 +1,79 @@
 # FFX Unity native library
 
-The C API is declared in [`include/ffx_unity.h`](include/ffx_unity.h).
-Run `tools/native.sh build linux` from the repository root to build the Unity plugin.
-The game files are supplied separately at run time and never bundled.
+Unity embeds the pinned ffx-rust host as `ffx_unity_core`. The host supplies the
+logic and runs on its own threads; Unity feeds input and draws from game-state
+packets. No game data is bundled. Give the library a read-only Steam HD Remaster
+installation containing `FFX.exe` and `data/FFX_Data.vbf`, and a separate,
+frontend-private documents folder for settings and saves. The Unity platform
+has no Steam backend. No Unicorn or Ruffle features are enabled.
+
+## Build and test
+
+Run from the repo root with the upstream submodules checked out. The native
+workspace pins the same Rust toolchain as ffx-rust. Windows builds from Linux
+need `cargo-xwin`, `clang-cl`, and the Rust `x86_64-pc-windows-msvc` target.
+
+```sh
+tools/native.sh build linux
+tools/native.sh build windows
+tools/native.sh install-unity linux
+tools/native.sh install-unity windows
+tools/native.sh clippy
+env -u FFX_GAME_DIR tools/native.sh test
+FFX_GAME_DIR=/path/to/game tools/native.sh test
+```
+
+The build sets `FFX_RUST_DIR`, uses `.build/cargo-target` and runs Cargo through
+the shared cap. `install-unity` copies a previously built library into the
+Unity project's `Assets/FFXU/Plugins/{Linux,Windows}/x86_64/`. The C smoke runs
+without game data; the headless test uses its own `.scratch/native/` documents
+subfolder and tests both real-clock pacing and the Besaid beach developer save.
+
+## Using the ABI
+
+[`include/ffx_unity.h`](include/ffx_unity.h) includes all area headers. Those
+headers are the reference for each function and its JSON fields.
+
+- `ffxu_abi_version` identifies the C contract, not the wire protocol used in
+  snapshots; `ffxu_version` reports the library, state API and upstream commit.
+- `ffxu_start` returns a handle when the game thread has been launched, not
+  when a playable scene is ready. Poll `ffxu_state` for `booted` and `outcome`;
+  `ffxu_last_error` reports startup or rejected-request details. The upstream
+  platform and other state are process-lifetime: restart the process to start
+  another game. Call `ffxu_set_native_opening(NULL, 1)` before boot to opt into
+  native opening instead of skipping it.
+- `ffxu_stop` requests shutdown. A timeout returns 0 without destroying the
+  handle, so the caller may retry. Returning 1 consumes the handle. Do not
+  unload the plugin with outstanding game threads or audio callbacks.
+- `ffxu_snapshots` and `ffxu_snapshots_held` return the newest pair of encoded
+  FFXS state API packets and JSON timing metadata. `ffxu_snapshot_update` is a
+  cheap poll for a changed update. The effect/cloth functions expose the wire
+  packets in upstream `docs/state-api.md`; effects may fall back to the latest
+  frame, cloth never does. `*_address` returns the last encoded packet again.
+- `ffxu_scan_input` accepts DirectInput scan codes (not OS virtual keys).
+  `ffxu_mouse_input` accepts pixel deltas or buttons and `dy` wheel units (120
+  per notch). Call `ffxu_mouse_exited`, `ffxu_set_focus` and `ffxu_set_window`
+  with frontend events; the game only consumes foreground keyboard/mouse input.
+  Unity owns pad polling; pass XInput-shaped states for slots 0–3 and remove
+  disconnected pads. `ffxu_set_poll_pads` is a compatibility no-op.
+- `ffxu_audio_pull` is the only audio-thread function. Provide `2 * frames`
+  floats at 48 kHz; the remainder beyond the returned frame count is silent.
+  It does not allocate or wait for the producer lock. Unity must quiesce the
+  callback before destroying the handle. Unity's own hardware/mixer latency
+  is not measured by the native state.
+- `ffxu_request_battle` and `ffxu_request_devsave` queue a game-thread request;
+  `ffxu_request_results` drains completion strings. `ffxu_set_battle_party`
+  writes eight party slots before a debug battle; an empty slot is `0xff`.
+  `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×.
+- `ffxu_request_map_jump` returns an error. The pinned host has no map-jump
+  request at the main-thread frame boundary. Its script-native transition
+  assumes an active event/worker and managed transition state. Exposing it
+  directly would bypass those requirements. A host request should validate
+  the destination, entrance and current event/battle state before scheduling
+  the normal transition.
+
+Except for audio pull, call from Unity's main thread. Keep every held result
+read-only and copy it **before the next ABI call**. Strings are UTF-8; output
+lengths exclude the terminator. Use a null buffer to query the required size,
+allocate one extra byte, and retry if a changing result outgrows the buffer.
+A negative return means the buffer contains an error string if it fitted.

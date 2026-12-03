@@ -6,3 +6,14 @@ license.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ffx-bridge.workspace = true
+ffx-host.workspace = true
+ffx-state.workspace = true
+ffx-text.workspace = true
+ffx-import = { path = "../ffx-import" }
+serde_json.workspace = true
+
+[build-dependencies]
+cc = "1"

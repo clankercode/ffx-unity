@@ -11,8 +11,8 @@ command="${1:-}"
 platform="${2:-linux}"
 target=x86_64-pc-windows-msvc
 case "$platform" in
-    linux) plugin=libffx_unity_core.so; artifact="$CARGO_TARGET_DIR/release/$plugin" ;;
-    windows) plugin=ffx_unity_core.dll; artifact="$CARGO_TARGET_DIR/$target/release/$plugin" ;;
+    linux) unity_os=Linux; plugin=libffx_unity_core.so; artifact="$CARGO_TARGET_DIR/release/$plugin" ;;
+    windows) unity_os=Windows; plugin=ffx_unity_core.dll; artifact="$CARGO_TARGET_DIR/$target/release/$plugin" ;;
     *) printf 'Unknown platform: %s\n' "$platform" >&2; exit 2 ;;
 esac
 case "$command" in
@@ -26,10 +26,10 @@ case "$command" in
         fi
         printf 'Built %s\n' "$artifact"
         ;;
-    test) "${cap[@]}" cargo test -j 6 -p ffx-unity-core ;;
+    test) "${cap[@]}" cargo test -j 6 --release -p ffx-unity-core ;;
     clippy) "${cap[@]}" cargo clippy -j 6 -p ffx-unity-core --all-targets -- -D warnings ;;
     install-unity)
-        dest="$repo/unity/FFXUnity/Assets/FFXU/Plugins/$platform"
+        dest="$repo/unity/FFXUnity/Assets/FFXU/Plugins/$unity_os/x86_64"
         install -Dm755 -- "$artifact" "$dest/$plugin"
         ;;
     *) printf 'Usage: tools/native.sh {build [linux|windows]|test|clippy|install-unity [linux|windows]}\n' >&2; exit 2 ;;
