@@ -175,6 +175,33 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheFieldSaysHowFarItsPatternHasMoved()
+        {
+            var settings = CausticsSettings.Default;
+            var field = new CausticsField(settings);
+            int version = field.Version;
+            Assert.That(field.Pace, NUnit.Framework.Is.InRange(.05f, 2f), "field heights a second of its clock");
+            field.SetClock(10);
+            Assert.That(field.MovedSince(10), NUnit.Framework.Is.EqualTo(0f));
+            Assert.That(field.MovedSince(9), NUnit.Framework.Is.EqualTo(field.Pace).Within(1e-5f));
+            Assert.That(field.MovedSince(11), NUnit.Framework.Is.EqualTo(field.Pace).Within(1e-5f));
+            // across the clock's wrap, the short way round
+            field.SetClock(.5);
+            Assert.That(field.MovedSince(CausticsField.ClockPeriod - .5), NUnit.Framework.Is.EqualTo(field.Pace).Within(1e-4f));
+            // the clock already carries the settings' speed: a slower field moves less in the same real time
+            settings.Speed = .5f;
+            var slow = new CausticsField(settings);
+            slow.Advance(2); field.SetClock(0); field.Advance(2);
+            Assert.That(slow.MovedSince(0), NUnit.Framework.Is.EqualTo(.5f * field.MovedSince(0)).Within(1e-5f));
+            // a change of settings is a new version (the texture redraws); the same settings are not
+            field.Settings = field.Settings;
+            Assert.That(field.Version, NUnit.Framework.Is.EqualTo(version));
+            settings.Scale += 1f;
+            field.Settings = settings;
+            Assert.That(field.Version, NUnit.Framework.Is.EqualTo(version + 1));
+        }
+
+        [Test]
         public void TheDefaultLookIsTheOwnersFirstAsk()
         {
             var look = CausticGlassLook.Default;
@@ -188,8 +215,11 @@ namespace FFXU.Tests
         [TestCase(1f, 1)]
         [TestCase(1.5f, 1)]
         [TestCase(2f, 2)]
-        [TestCase(3.1f, 3)]
-        [TestCase(12f, 5)]
+        [TestCase(1.73f, 1)]
+        [TestCase(3.1f, 2)]
+        [TestCase(6f, 3)]
+        [TestCase(12f, 4)]
+        [TestCase(13f, 5)]
         [TestCase(96f, 7)]
         public void ThePyramidIsAsDeepAsTheLargestRadiusNeeds(float sigma, int levels)
         {

@@ -36,6 +36,24 @@ namespace FFXU.Runtime.Looks
         private bool _built;
         private double _clock;
         private int _tickedFrame = -1;
+        private float _pace;
+
+        /// <summary>Goes up each time the settings change the field (its users redraw).</summary>
+        public int Version { get; private set; }
+
+        /// <summary>
+        /// How fast the pattern moves: field units (the field's height is 1) per second of the field's clock. It is
+        /// the fastest wave's own speed across the field plus the warp's, a fair measure of the filaments' pace
+        /// and not a hard limit on it.
+        /// </summary>
+        public float Pace => _pace;
+
+        /// <summary>How far the pattern has moved, in field units, since the clock read <paramref name="clock"/>.</summary>
+        public float MovedSince(double clock)
+        {
+            double d = Math.Abs(_clock - Wrap(clock));
+            return (float)(Math.Min(d, ClockPeriod - d) * _pace);
+        }
 
         public CausticsField() : this(CausticsSettings.Default) { }
         public CausticsField(in CausticsSettings settings) { Settings = settings; }
@@ -183,6 +201,7 @@ namespace FFXU.Runtime.Looks
             float scale = Mathf.Max(1e-3f, s.Scale), aspect = Mathf.Max(1e-3f, s.Aspect);
             var rng = new Rng(s.Seed);
             float weight = Mathf.Sqrt(2f / WaveCount);
+            float pace = 0;
             // Six orientations spread evenly over the half circle (a wave and its reverse draw the same lines):
             // 30 degrees apart with a jitter of 2.5 either way, so no two waves lie within 25 degrees of each other,
             // no direction dominates, and the field reads as a crossed net and never as streaks. The layers
@@ -208,6 +227,7 @@ namespace FFXU.Runtime.Looks
                 for (int i = 0; i < n; i++)
                     if (Mathf.Abs(Mathf.Abs(_waves[i].w) - Mathf.Abs(omega)) < .5f * ClockStep) { omega += omega < 0 ? -ClockStep : ClockStep; i = -1; }
                 _waves[n] = new Vector4(k.x, k.y, phase, omega);
+                pace = Mathf.Max(pace, Mathf.Abs(omega) / length);
                 _dirs[n] = new Vector4(k.x / length, k.y / length, layerWeight * weight * s.Focus, 0);
             }
             // The slow warp that bends the net: two waves on each axis, at about a third of the net's scale.
@@ -218,7 +238,11 @@ namespace FFXU.Runtime.Looks
             _warp[3] = Warp(WaveVector(warp * 1.9f * Mathf.Sqrt(2f), -Mathf.PI / 4, aspect), rng.Next() * Tau, .19f);
             _shape = new Vector4(.07f / scale * s.Distortion, WidthOf(s.Sharpness), aspect, 0);
             _tone = new Vector4(s.Brightness, Mathf.Max(1e-3f, s.Contrast), 0, (float)_clock);
+            // (the warp slides the net about by its amount times its waves' speeds)
+            _pace = pace + Mathf.Abs(_shape.x) * Mathf.Max(Mathf.Abs(_warp[0].w) + .5f * Mathf.Abs(_warp[1].w),
+                Mathf.Abs(_warp[2].w) + .5f * Mathf.Abs(_warp[3].w));
             _built = true;
+            Version++;
         }
 
         private static Vector4 Warp(Vector2 k, float phase, float omega) => new Vector4(k.x, k.y, phase, Quantise(omega));
