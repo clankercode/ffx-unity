@@ -1,7 +1,8 @@
 #nullable enable
 using System;
-using System.Collections.Generic;
-using FFXU.Api;
+using System.Collections;
+using System.IO;
+using FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -11,7 +12,14 @@ namespace FFXU.Runtime.Setup
     /// <summary>
     /// Hosts <see cref="LoadingView"/> on a panel of its own above the game's UI, for every run with a game: while the
     /// shown area is not the game's current one (the next map imports), the view lists the files and turns a showcase.
-    /// Automated runs (self-tests, the sweep's and bench's pictures) never show it, unless <c>--loading-shots</c> asks.
+    /// Automated runs (self-tests, the sweep's and bench's pictures) never show it, except its own check
+    /// (<c>--loading-check</c>); <c>--no-loading-screen</c> turns it off.
+    ///
+    /// <c>--loading-check=DIR --devsave=N --loading-next=M</c> (pictures in DIR, with an explicit <c>--data-dir</c> under
+    /// .scratch): from developer save N, once its room shows, loads developer save M (a room not imported yet: the
+    /// screen with its list and, after the first room's weapon, a showcase), then N again (a quick change back, with
+    /// no screen). It logs the waits and ends the player with <c>ffx loading: PASS</c> or <c>FAIL</c>. With
+    /// <c>--no-loading-screen</c> or <c>--no-showcase</c> it measures the same waits without the screen or its showcase.
     /// </summary>
     [DefaultExecutionOrder(210)]
     public sealed class LoadingScreen : MonoBehaviour
@@ -19,13 +27,11 @@ namespace FFXU.Runtime.Setup
         internal static LoadingScreen? Instance { get; private set; }
         private LoadingView? _view;
         private PanelSettings? _settings;
-        private readonly List<Actor> _actors = new();
-        private bool _automated;
-        private Snapshot? _snapshot;
-        // Made once: Tick runs every frame and must not allocate.
-        private Func<IReadOnlyList<Actor>>? _actorsOf;
+        private readonly ShowcaseMemory _memory = new();
+        private bool _off;
+        private int _nextNote;
         private Func<int, string>? _weaponOf;
-        /// <summary>True while the screen is up (or fading); the self-test and the timing read it.</summary>
+        /// <summary>True while the screen is up (or fading); the check and the timing read it.</summary>
         internal bool Shown { get; private set; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -38,9 +44,9 @@ namespace FFXU.Runtime.Setup
         private void Awake()
         {
             Instance = this;
-            _automated = FpsHud.IsAutomated(Environment.GetCommandLineArgs()) && !GameSettings.Flag("loading-shots")
-                && GameSettings.Arg("loading-shots") == null && !GameSettings.Flag("selftest-firstrun") && GameSettings.Arg("selftest-firstrun") == null;
-            if (GameSettings.Flag("no-loading-screen")) _automated = true;
+            bool check = GameSettings.Arg("loading-check") != null;
+            _off = GameSettings.Flag("no-loading-screen") || FpsHud.IsAutomated(Environment.GetCommandLineArgs()) && !check;
+            if (check) StartCoroutine(Check(GameSettings.Arg("loading-check")!));
         }
 
         private void Build()
@@ -63,33 +69,171 @@ namespace FFXU.Runtime.Setup
 
         private void LateUpdate()
         {
-            if (_automated || GameHost.Instance is not { Started: true } host) return;
-            var snapshot = host.View.Current;
+            if (_off || GameHost.Instance is not { Started: true } host || host.View.Current is not { } snapshot) return;
             var world = StateView3D.Instance;
-            bool waiting = snapshot != null && world != null && SetupFlow.Instance is not { Covering: true }
-                && MapPrefetch.IsMapLevel(snapshot.World.Level) && world.MapLevel != snapshot.World.Level;
+            if (world == null) return;
+            string level = snapshot.World.Level;
+            bool shown = world.MapLevel == level;
+            // what the showcase may turn: the shown room's weapons and objects, looked at now and then
+            if (shown && Time.frameCount >= _nextNote)
+            {
+                _nextNote = Time.frameCount + 30;
+                _memory.Note(snapshot.Actors, _weaponOf ??= Weapon);
+            }
+            bool waiting = !shown && MapPrefetch.IsMapLevel(level) && SetupFlow.Instance is not { Covering: true }
+                && MovieView.Instance is not { PictureVisible: true };
             if (_view == null) { if (!waiting) return; Build(); }
-            _snapshot = snapshot;
-            _actorsOf ??= Actors;
-            _weaponOf ??= Weapon;
-            _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, _actorsOf, _weaponOf, world?.Library);
+            _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory);
             Shown = _view.Visible;
         }
 
-        private IReadOnlyList<Actor> Actors()
-        {
-            _actors.Clear();
-            if (_snapshot != null) _actors.AddRange(_snapshot.Actors);
-            return _actors;
-        }
-
-        // The member's weapon in the game's text: asked once per showcase, never per frame.
+        // The member's weapon in the game's text: asked now and then, never per frame.
         private static string Weapon(int member)
         {
             var host = GameHost.Instance;
             if (host?.Game is not { } game || host.View.Current is not { } s || member < 0 || member >= s.Save.Members.Count) return "";
             var gear = s.Save.Members[member].WeaponGear;
             return gear.Used ? MessageView.Clean(game.WeaponName(Interop.FfxGame.GearRecord(gear), MessageView.LanguageCode(s.World.Language))) : "";
+        }
+
+        // ---- the check -------------------------------------------------------------------------------------------
+
+        private IEnumerator Check(string dir)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
+            int first = GameSettings.Int("devsave", 0), next = GameSettings.Int("loading-next", 0);
+            var data = GameSettings.Arg("data-dir");
+            if (first <= 0 || next <= 0 || data == null || !data.Replace('\\', '/').Contains("/.scratch/"))
+            { Finish(false, "use --loading-check=DIR --devsave=N --loading-next=M with a --data-dir under .scratch"); yield break; }
+            dir = Path.GetFullPath(dir);
+            Directory.CreateDirectory(dir);
+            GameHost? host = null;
+            StateView3D? world = null;
+            // 1. the first room (a cold data folder: its own wait is the first visit)
+            var firstWait = new Wait();
+            while (!Late() && ((host = GameHost.Instance) is not { Started: true } || (world = StateView3D.Instance) == null)) yield return null;
+            if (Late()) { Finish(false, "the game never started"); yield break; }
+            while (!Late() && !InControl(host!, world!)) { firstWait.Tick(this); yield return null; }
+            if (Late()) { Finish(false, "the first room never showed"); yield break; }
+            string firstLevel = host!.View.Current!.World.Level;
+            Debug.Log($"ffx loading: room 1 {firstLevel} shown; the screen was up {firstWait.Up:F2}s of the wait, files listed {firstWait.MostListed}");
+            // let the room's people and their weapons arrive, so the memory holds a weapon
+            for (double until = Time.realtimeSinceStartupAsDouble + 4; Time.realtimeSinceStartupAsDouble < until;) yield return null;
+            string remembered = string.Join(", ", Remembered());
+            Debug.Log($"ffx loading: the showcase may turn: {remembered}; weapons held: {Holders(host.View.Current!)}");
+            // 2. a room not visited: the screen, its list, a showcase
+            if (!host.Game!.RequestDevSave(next)) { Finish(false, $"developer save {next}: {host.Game.LastError}"); yield break; }
+            bool listShot = false, showcaseShot = false;
+            while (!Late() && host.View.Current?.World.Level == firstLevel) yield return null;
+            var secondWait = new Wait();
+            string secondLevel = host.View.Current?.World.Level ?? "";
+            while (!Late() && world!.MapLevel != host.View.Current?.World.Level)
+            {
+                secondWait.Tick(this);
+                if (_view is { FullyShown: true } view)
+                {
+                    var l = view.Listed;
+                    if (!listShot && (l.Loading + l.Loaded >= 12 || l.Loading + l.Loaded >= 3 && Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 1.2))
+                    { listShot = true; yield return Shot(dir, "1-first-visit-list"); }
+                    if (!showcaseShot && view.ShowcaseShown.Length > 0 && Time.realtimeSinceStartupAsDouble - secondWait.UpAt > 1.5)
+                    { showcaseShot = true; yield return Shot(dir, "2-showcase"); }
+                }
+                yield return null;
+            }
+            secondLevel = host.View.Current?.World.Level ?? secondLevel;
+            Debug.Log($"ffx loading: room 2 {secondLevel}: the wait took {secondWait.Seconds:F2}s, the screen up {secondWait.Up:F2}s, "
+                + $"files listed {secondWait.MostListed}, showcase {(secondWait.Showcase.Length > 0 ? secondWait.Showcase : "none")}");
+            // 3. back to the first room (kept parked: a quick change); pictures through the change prove no flash
+            while (!Late() && !InControl(host, world!)) yield return null;
+            for (double until = Time.realtimeSinceStartupAsDouble + 1; Time.realtimeSinceStartupAsDouble < until;) yield return null;
+            if (!host.Game.RequestDevSave(first)) { Finish(false, $"developer save {first}: {host.Game.LastError}"); yield break; }
+            int frame = 0;
+            while (!Late() && host.View.Current?.World.Level == secondLevel) yield return null;
+            var backWait = new Wait();
+            while (!Late() && world!.MapLevel != host.View.Current?.World.Level)
+            {
+                backWait.Tick(this);
+                if (frame++ == 2) yield return Shot(dir, "3-quick-change-during");
+                yield return null;
+            }
+            backWait.Tick(this);
+            yield return Shot(dir, "4-quick-change-after");
+            Debug.Log($"ffx loading: back to {host.View.Current?.World.Level}: the wait took {backWait.Seconds:F2}s, the screen up {backWait.Up:F2}s");
+            bool quick = backWait.Seconds >= LoadingView.Delay || backWait.Up == 0;
+            // without the screen (--no-loading-screen, the timing's baseline) only the waits are measured
+            bool screen = !GameSettings.Flag("no-loading-screen");
+            bool ok = !Late() && quick && (!screen || secondWait.Up > 0 && secondWait.MostListed >= 3 && listShot);
+            Finish(ok, $"first visit {secondWait.Seconds:F2}s with the screen up {secondWait.Up:F2}s and {secondWait.MostListed} files listed; "
+                + $"showcase '{secondWait.Showcase}' (remembered: {remembered}); the change back {backWait.Seconds:F2}s, screen up {backWait.Up:F2}s");
+        }
+
+        private static bool InControl(GameHost host, StateView3D world) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
+            && MapPrefetch.IsMapLevel(s.World.Level) && world.MapLevel == s.World.Level;
+
+        // each weapon actor, the slot it is bound to and that actor's model (why a name is there or not)
+        private static string Holders(Api.Snapshot s)
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (var a in s.Actors)
+            {
+                if (a.Model.Length == 0 || a.Model[0] != 'w') continue;
+                string holder = "none";
+                foreach (var b in s.Actors) if (b.Slot == a.Parent) { holder = b.Model; break; }
+                text.Append($"{a.Model}@{a.Slot}->{a.Parent} ({holder}, member {ShowcaseMemory.Owner(a, s.Actors)}); ");
+            }
+            return text.Length == 0 ? "none" : text.ToString();
+        }
+
+        private System.Collections.Generic.IEnumerable<string> Remembered()
+        {
+            foreach (var e in _memory.Entries) yield return e.Name.Length > 0 ? $"{e.Model} ({e.Name})" : e.Model;
+        }
+
+        /// <summary>One wait as the check saw it: how long, how long the screen was up, what it listed and turned.</summary>
+        private sealed class Wait
+        {
+            private readonly double _start = Time.realtimeSinceStartupAsDouble;
+            private double _last;
+            public double Up, UpAt;
+            public int MostListed;
+            public string Showcase = "";
+            public double Seconds => _last - _start;
+            public void Tick(LoadingScreen screen)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (screen.Shown) { if (Up == 0) UpAt = now; Up += now - Math.Max(_last, _start); }
+                _last = now;
+                if (screen._view is { } view)
+                {
+                    var l = view.Listed;
+                    MostListed = Math.Max(MostListed, l.Loading + l.MoreLoading + l.Loaded + l.MoreLoaded);
+                    if (view.ShowcaseShown.Length > 0) Showcase = view.ShowcaseShown;
+                }
+            }
+        }
+
+        private static IEnumerator Shot(string dir, string name)
+        {
+            yield return new WaitForEndOfFrame();
+            var file = Path.Combine(dir, $"{name}-{UnityEngine.Screen.width}x{UnityEngine.Screen.height}.png");
+            var texture = ScreenCapture.CaptureScreenshotAsTexture();
+            File.WriteAllBytes(file, texture.EncodeToPNG());
+            Destroy(texture);
+            Debug.Log($"ffx loading: picture {file}");
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            Debug.Log($"ffx loading: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
         }
 
         private void OnDestroy()

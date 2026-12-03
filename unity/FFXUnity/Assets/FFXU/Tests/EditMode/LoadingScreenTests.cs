@@ -39,6 +39,23 @@ namespace FFXU.Tests
             Assert.That(lists.MoreLoaded, Is.EqualTo(200 - 14));
         }
 
+        [Test]
+        public void TheLoadLogListsAFileAskedAgainAnewAndAWaitStartsAtItsFirstUnfinishedFile()
+        {
+            var log = new LoadLog();
+            log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "asked");
+            log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "done");
+            Assert.That(LoadingList.Since(log.Rows), Is.EqualTo(2), "all finished: the next wait starts after them");
+            log.Note("texture", "PS3Data/map/bsil/bsil06/tex/b.dds", "asked");
+            log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "asked"); // shared with the next map
+            Assert.That(log.Rows.Select(r => (r.seq, r.state)), Is.EqualTo(new[] { (2L, "asked"), (3L, "asked") }));
+            Assert.That(LoadingList.Since(log.Rows), Is.EqualTo(2));
+            Assert.That(log.Unfinished("texture", "PS3Data/map/bsil/bsil00/tex/a.dds"), Is.True);
+            log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "done");
+            Assert.That(log.Rows[1].Path, Is.EqualTo("map/bsil/bsil00/tex/a"));
+            Assert.That(log.Rows[1].KindLabel, Is.EqualTo("texture"));
+        }
+
         [TestCase("map", "/map/bsil/bsil02/", "map", "map/bsil/bsil02")]
         [TestCase("map2d", "/map/kami/kami01/", "map layers", "map/kami/kami01")]
         [TestCase("chr", "w041", "weapon", "chr/w041")]
@@ -54,15 +71,27 @@ namespace FFXU.Tests
         private static Actor Actor(ushort slot, string model, short parent = -1) => new Actor { Slot = slot, Model = model, Parent = parent };
 
         [Test]
-        public void ShowcasePicksAHeldWeaponThenAnObjectAndNamesTheOwnersWeapon()
+        public void ShowcaseRemembersWeaponsAndObjectsAndPrefersANamedHeldWeapon()
         {
-            var actors = new[] { Actor(0, "c001"), Actor(1, "m334"), Actor(2, "f002"), Actor(3, "w041", 0), Actor(4, "w042", 1) };
-            var weapon = ShowcasePicker.Pick(actors, model => model != "w042");
-            Assert.That(weapon!.Model, Is.EqualTo("w041"));
-            Assert.That(ShowcasePicker.Owner(weapon, actors), Is.EqualTo(0));
-            Assert.That(ShowcasePicker.Owner(actors[4], actors), Is.EqualTo(-1), "bound to a monster: no name");
-            Assert.That(ShowcasePicker.Pick(actors, model => model == "f002")!.Model, Is.EqualTo("f002"));
-            Assert.That(ShowcasePicker.Pick(actors, model => model == "c001" || model == "m334"), Is.Null, "people and monsters are not shown");
+            var memory = new ShowcaseMemory();
+            var room = new[] { Actor(0, "c001"), Actor(1, "m334"), Actor(2, "f002"), Actor(3, "w041", 0), Actor(4, "w042", 1) };
+            memory.Note(room, member => member == 0 ? "Brotherhood" : "");
+            Assert.That(memory.Entries.Select(e => e.Model), Is.EquivalentTo(new[] { "f002", "w041", "w042" }), "people and monsters are not kept");
+            Assert.That(memory.Pick(_ => true)!.Name, Is.EqualTo("Brotherhood"), "a named weapon first");
+            Assert.That(memory.Pick(model => model != "w041")!.Model, Is.EqualTo("w042"), "then a weapon the library holds");
+            Assert.That(memory.Pick(model => model == "f002")!.Model, Is.EqualTo("f002"), "then an object");
+            Assert.That(memory.Pick(_ => false), Is.Null, "nothing held: the list alone");
+            Assert.That(ShowcaseMemory.Owner(room[4], room), Is.EqualTo(-1), "bound to a monster: no name");
+        }
+
+        [Test]
+        public void ShowcaseMemoryIsBoundedAndKeepsTheLatestSeen()
+        {
+            var memory = new ShowcaseMemory();
+            for (int i = 0; i < ShowcaseMemory.Kept + 5; i++) memory.Note(new[] { Actor(0, $"f{i:000}") }, _ => "");
+            Assert.That(memory.Entries.Count, Is.EqualTo(ShowcaseMemory.Kept));
+            Assert.That(memory.Entries.Any(e => e.Model == "f000"), Is.False, "the oldest seen dropped off");
+            Assert.That(memory.Pick(_ => true)!.Model, Is.EqualTo($"f{ShowcaseMemory.Kept + 4:000}"), "the latest seen first");
         }
     }
 }

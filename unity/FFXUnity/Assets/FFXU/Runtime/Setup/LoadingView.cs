@@ -2,14 +2,12 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using FFXU.Api;
-using Camera = UnityEngine.Camera;
-using Light = UnityEngine.Light;
+using System.Threading.Tasks;
 using FFXU.Interop;
 using FFXU.Runtime.UI;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.Setup
@@ -19,33 +17,64 @@ namespace FFXU.Runtime.Setup
     /// (smaller, grey, newest first), and a showcase of a model the library already holds turning slowly. It appears
     /// only once a wait passes <see cref="Delay"/> (a quick room change never flashes), fades in and out, and is
     /// FFXU's own screen: the Classic look does not change it, and automated pictures never show it.
+    ///
+    /// The showcase is drawn as the battle portraits are: the model's renderers with their own materials under a
+    /// studio camera's matrices, into a texture, with a soft key light and no room fog. Its instance sits on a layer
+    /// the world's camera skips. It is redrawn at most <see cref="ShowcaseFps"/> times a second, with no allocation.
     /// </summary>
     internal sealed class LoadingView
     {
-        internal const double Delay = 0.5, Fade = 0.25, ListEvery = 0.2, TurnSeconds = 24;
+        internal const double Delay = 0.5, Fade = 0.25, ListEvery = 0.2, ListAtLeast = 0.6, TurnSeconds = 24;
+        /// <summary><c>--no-showcase</c>: the list alone (the load-time check's baseline).</summary>
+        private static readonly bool NoShowcase = GameSettings.Flag("no-showcase");
         private const int ShowcaseLayer = 31, LoadingRoom = 8, LoadedRoom = 14;
-        private const float ShowcaseFps = 30;
+        private const float ShowcaseFps = 30, Fov = 24, Tilt = 22;
 
         private readonly VisualElement _screen, _art, _list, _loading, _loaded;
         private readonly Label _title, _name, _moreLoading, _moreLoaded;
         private readonly List<Label> _loadingRows = new(), _loadedRows = new();
-        private double _since = -1, _nextList, _nextFrame, _shownAt;
-        private long _firstSeq = long.MaxValue;
+        private double _since = -1, _nextList, _listedAt, _nextFrame, _shownAt, _stagedAt;
+        // where this wait begins in the native ring and in the library's own log
+        private long _nativeSince, _logSince;
+        private ulong _asked = ulong.MaxValue, _finished = ulong.MaxValue;
+        private long _logVersion = -1;
+        private readonly List<RecentImport> _rows = new();
         private float _alpha;
         private bool _waiting;
         /// <summary>The screen is (at least partly) up.</summary>
         internal bool Visible => _alpha > 0;
+        /// <summary>The screen is fully up (for the check's pictures).</summary>
+        internal bool FullyShown => _alpha >= 1;
+        /// <summary>The showcase's model, once it has been drawn this wait; empty before.</summary>
+        internal string ShowcaseShown { get; private set; } = "";
+        /// <summary>The rows listed now: loading and loaded, and the "and N more" counts (for the check's log).</summary>
+        internal (int Loading, int MoreLoading, int Loaded, int MoreLoaded) Listed { get; private set; }
 
-        // The showcase: its own camera, light and root on a layer no other camera draws, rendered into a texture.
-        private Camera? _camera;
-        private Light? _light;
+        // The showcase: its instance under a stage on its own layer, drawn by a command buffer into a texture.
         private GameObject? _stage;
+        private Transform? _pivot;
         private RenderTexture? _target;
+        private CommandBuffer? _commands;
         private ClassicLibrary.Instance? _model;
-        private string _modelName = "";
-        private System.Threading.Tasks.Task<ClassicLibrary.Instance?>? _instancing;
+        private string _modelName = "", _modelLabel = "";
+        private Task<ClassicLibrary.Instance?>? _instancing;
         private CancellationTokenSource _cancel = new();
-        private Bounds _bounds;
+        private bool _chosen;
+        private Matrix4x4 _view, _projection;
+        private readonly List<(Renderer Renderer, Material Material, int Submesh, int Pass)> _draws = new();
+        private readonly List<Material> _materials = new();
+        private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
+        private readonly Vector4[] _studioDirs = new Vector4[3];
+
+        private static readonly int LinearOut = Shader.PropertyToID("_ffx_linear_out"), FogId = Shader.PropertyToID("_ffx_fog"),
+            AmbientId = Shader.PropertyToID("_ffx_ambient"), LightDirs = Shader.PropertyToID("_ffx_light_dirs"),
+            LightColours = Shader.PropertyToID("_ffx_light_colours"), ColourScale = Shader.PropertyToID("_ffx_colour_scale");
+        private static readonly Vector4 NoFog = new(65536, 65537, 1, 0);
+        // As the battle portraits: a soft key light over the camera's shoulder, a dim rim from behind, an even ambient.
+        private static readonly Vector4 StudioAmbient = new(.46f, .46f, .48f, 0);
+        private static readonly Vector4[] StudioColours = { new(.80f, .76f, .68f, 0), new(.24f, .28f, .34f, 0), Vector4.zero };
+        /// <summary>The screen's own background (.loading-screen, #05090c), as the texture's linear clear.</summary>
+        private static readonly Color Backdrop = new Color32(5, 9, 12, 255);
 
         internal LoadingView(VisualElement root)
         {
@@ -70,6 +99,7 @@ namespace FFXU.Runtime.Setup
             for (int i = 0; i < LoadedRoom; i++) _loadedRows.Add(Text(_loaded, "loading-row loading-row-done", ""));
             _screen.style.opacity = 0;
             Ui.Show(_screen, false);
+            Ui.Show(_name, false);
         }
 
         private static Label Text(VisualElement parent, string classes, string text)
@@ -81,9 +111,9 @@ namespace FFXU.Runtime.Setup
         }
 
         /// <summary>Called every frame: <paramref name="waiting"/> is true while the next area is not drawn yet.</summary>
-        internal void Tick(bool waiting, double now, Func<IReadOnlyList<Actor>> actors, Func<int, string> weaponName, ClassicLibrary? library)
+        internal void Tick(bool waiting, double now, ClassicLibrary? library, ShowcaseMemory memory)
         {
-            if (waiting && !_waiting) { _since = now; _firstSeq = long.MaxValue; _nextList = 0; }
+            if (waiting && !_waiting) Begin(now, library);
             _waiting = waiting;
             bool show = waiting && now - _since >= Delay;
             float target = show ? 1 : 0;
@@ -96,25 +126,41 @@ namespace FFXU.Runtime.Setup
                 if (_alpha == 0) { _shownAt = 0; Release(); }
             }
             if (_alpha <= 0) return;
-            if (now >= _nextList) { _nextList = now + ListEvery; Refresh(); }
-            if (show && _model == null && _instancing == null && library != null) Choose(actors(), weaponName, library);
-            if (_instancing is { IsCompleted: true } done) { _instancing = null; Stage(done.IsCompletedSuccessfully ? done.Result : null); }
-            if (_model != null && now >= _nextFrame) Render(now);
+            if (now >= _nextList) { _nextList = now + ListEvery; Refresh(now, library); }
+            if (show && !_chosen && library != null && !NoShowcase) Choose(library, memory, now);
+            if (_instancing is { IsCompleted: true } done) { _instancing = null; Stage(done.IsCompletedSuccessfully ? done.Result : null, now); }
+            if (_model != null && now >= _nextFrame && now - _stagedAt >= 0.15) Render(now);
         }
 
-        private void Refresh()
+        // A wait's files: the imports not finished when it began, and every one asked since (both sources).
+        private void Begin(double now, ClassicLibrary? library)
         {
-            var rows = JsonUtility.FromJson<RecentImports>("{\"rows\":" + FfxGame.ClassicRecentJson() + "}").rows;
-            // The wait's imports are those not finished when it began, and every one asked since.
-            if (_firstSeq == long.MaxValue)
-            {
-                _firstSeq = rows.Length == 0 ? 0 : rows[rows.Length - 1].seq + 1;
-                foreach (var row in rows) if (!row.Finished && row.seq < _firstSeq) { _firstSeq = row.seq; break; }
-            }
-            var lists = LoadingList.Split(rows, _firstSeq, LoadingRoom, LoadedRoom);
+            _since = now; _nextList = 0;
+            _asked = _finished = ulong.MaxValue; _logVersion = -1;
+            _nativeSince = LoadingList.Since(NativeRows());
+            _logSince = library == null ? 0 : LoadingList.Since(library.Log.Rows);
+            Listed = default;
+        }
+
+        private static RecentImport[] NativeRows() => JsonUtility.FromJson<RecentImports>("{\"rows\":" + FfxGame.ClassicRecentJson() + "}").rows;
+
+        private void Refresh(double now, ClassicLibrary? library)
+        {
+            // The rows change when a file is asked or ends; read them then (and now and then for the running ones).
+            var (asked, finished, _) = FfxGame.ClassicProgress();
+            long version = library?.Log.Version ?? 0;
+            if (asked == _asked && finished == _finished && version == _logVersion && now - _listedAt < ListAtLeast) return;
+            (_asked, _finished, _logVersion, _listedAt) = (asked, finished, version, now);
+            // the models (native imports) first, then the textures read in Unity: the newest of both at the top
+            _rows.Clear();
+            foreach (var row in NativeRows()) if (row.seq >= _nativeSince) _rows.Add(row);
+            if (library != null) foreach (var row in library.Log.Rows) if (row.seq >= _logSince) _rows.Add(row);
+            var lists = LoadingList.Split(_rows, long.MinValue, LoadingRoom, LoadedRoom);
             Fill(_loadingRows, lists.Loading, _moreLoading, lists.MoreLoading);
             Fill(_loadedRows, lists.Loaded, _moreLoaded, lists.MoreLoaded);
+            Ui.Show(_loaded, lists.Loaded.Count > 0);
             _title.text = lists.Loading.Count > 0 ? "Preparing the next area…" : "Almost there…";
+            Listed = (lists.Loading.Count, lists.MoreLoading, lists.Loaded.Count, lists.MoreLoaded);
         }
 
         private static void Fill(List<Label> labels, IReadOnlyList<RecentImport> rows, Label more, int extra)
@@ -136,14 +182,13 @@ namespace FFXU.Runtime.Setup
 
         // ---- the showcase -----------------------------------------------------------------------------------------
 
-        private void Choose(IReadOnlyList<Actor> actors, Func<int, string> weaponName, ClassicLibrary library)
+        private void Choose(ClassicLibrary library, ShowcaseMemory memory, double now)
         {
+            _chosen = true;
             // Only what the library already holds: the showcase never adds to the load it waits for.
-            var pick = ShowcasePicker.Pick(actors, model => library.Held("chr", model) != null);
-            var asset = pick == null ? null : library.Held("chr", pick.Model);
-            if (pick == null || asset == null) { _instancing = System.Threading.Tasks.Task.FromResult<ClassicLibrary.Instance?>(null); return; }
-            int owner = ShowcasePicker.Owner(pick, actors);
-            _modelName = owner >= 0 ? weaponName(owner) : "";
+            if (memory.Pick(model => library.Held("chr", model) != null) is not { } pick) return;
+            if (library.Held("chr", pick.Model) is not { } asset) return;
+            (_modelName, _modelLabel) = (pick.Model, pick.Name);
             EnsureStage();
             _instancing = asset.Instantiate(_stage!.transform, _cancel.Token);
         }
@@ -152,71 +197,142 @@ namespace FFXU.Runtime.Setup
         {
             if (_stage != null) return;
             _stage = new GameObject("FFXU loading showcase") { layer = ShowcaseLayer };
-            _stage.transform.position = new Vector3(0, -10000, 0);
-            var cameraObject = new GameObject("Showcase camera") { layer = ShowcaseLayer };
-            cameraObject.transform.SetParent(_stage.transform, false);
-            _camera = cameraObject.AddComponent<Camera>();
-            _camera.enabled = false; // rendered on demand, at most ShowcaseFps
-            _camera.cullingMask = 1 << ShowcaseLayer;
-            _camera.clearFlags = CameraClearFlags.SolidColor;
-            _camera.backgroundColor = new Color(0, 0, 0, 0);
-            _camera.fieldOfView = 24;
-            var data = _camera.GetUniversalAdditionalCameraData();
-            data.renderPostProcessing = false;
-            data.renderShadows = false;
-            var lightObject = new GameObject("Showcase key light") { layer = ShowcaseLayer };
-            lightObject.transform.SetParent(_stage.transform, false);
-            lightObject.transform.rotation = Quaternion.Euler(28, -38, 0);
-            _light = lightObject.AddComponent<Light>();
-            _light.type = LightType.Directional;
-            _light.color = new Color(1f, 0.93f, 0.82f);
-            _light.intensity = 1.25f;
-            _light.cullingMask = 1 << ShowcaseLayer;
-            _light.shadows = LightShadows.None;
+            _commands = new CommandBuffer { name = "FFXU loading showcase" };
         }
 
-        private void Stage(ClassicLibrary.Instance? model)
+        private void Stage(ClassicLibrary.Instance? model, double now)
         {
             if (model == null) return;
             _model = model;
+            _stagedAt = now;
+            var root = model.Root.transform;
             foreach (var t in model.Root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = ShowcaseLayer;
-            model.Root.transform.localRotation = Quaternion.Euler(0, 0, 180); // the exporter's FlipXY, as StateView3D
+            root.localPosition = Vector3.zero;
+            root.localRotation = Quaternion.Euler(0, 0, 180); // the exporter's FlipXY, as StateView3D
+            // A long model (a sword, a staff) stands up, leaning a little, as on a stand.
+            var bounds = Bounds(model);
+            var size = bounds.size;
+            int longest = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+            float second = longest == 0 ? Mathf.Max(size.y, size.z) : longest == 1 ? Mathf.Max(size.x, size.z) : Mathf.Max(size.x, size.y);
+            if (size[longest] > 1.6f * second)
+            {
+                var axis = longest == 0 ? Vector3.right : longest == 1 ? Vector3.up : Vector3.forward;
+                root.localRotation = Quaternion.FromToRotation(axis, Quaternion.Euler(0, 0, -Tilt) * Vector3.up) * root.localRotation;
+                bounds = Bounds(model);
+            }
+            // Turn about the model's centre: a pivot there, the model under it.
+            var pivot = new GameObject("Showcase pivot") { layer = ShowcaseLayer }.transform;
+            pivot.SetParent(_stage!.transform, false);
+            pivot.localPosition = bounds.center;
+            root.SetParent(pivot, true);
+            _pivot = pivot;
+            // Frame the sphere the turning model sweeps, from a little above.
+            var e = bounds.extents;
+            float radius = Mathf.Max(0.01f, Mathf.Sqrt(e.x * e.x + e.z * e.z + e.y * e.y));
+            float distance = radius / Mathf.Sin(Fov * 0.5f * Mathf.Deg2Rad) * 1.04f;
+            var direction = new Vector3(0, .16f, -1).normalized;
+            var centre = _stage.transform.TransformPoint(bounds.center);
+            var eye = centre + direction * distance;
+            _view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
+            _view.SetRow(2, -_view.GetRow(2)); // a camera looks along -z
+            _projection = Matrix4x4.Perspective(Fov, 1, Mathf.Max(0.01f, distance - radius * 1.5f), distance + radius * 1.5f);
+            var right = Vector3.Cross(Vector3.up, direction).normalized;
+            _studioDirs[0] = (direction + .55f * Vector3.up + .45f * right).normalized;
+            _studioDirs[1] = (-direction + .30f * Vector3.up - .60f * right).normalized;
+            _studioDirs[2] = Vector4.zero;
+            // the draws, once: each part's sub-meshes with their own materials
+            _draws.Clear();
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer == null || part.Mesh == null) continue;
+                part.Renderer.GetSharedMaterials(_materials);
+                int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
+                for (int i = 0; i < count; i++)
+                {
+                    if (_materials[i] is not { } material) continue;
+                    int pass = material.FindPass("UniversalForward");
+                    _draws.Add((part.Renderer, material, i, pass < 0 ? 0 : pass));
+                }
+            }
+            _materials.Clear();
             model.Root.SetActive(true);
-            _bounds = new Bounds(model.Root.transform.position, Vector3.zero);
+        }
+
+        /// <summary>The model's meshes as they rest, in the stage's space.</summary>
+        private Bounds Bounds(ClassicLibrary.Instance model)
+        {
+            var toStage = _stage!.transform.worldToLocalMatrix;
+            var bounds = new Bounds();
             bool any = false;
             foreach (var part in model.Parts)
             {
-                if (!any) { _bounds = part.Renderer.bounds; any = true; } else _bounds.Encapsulate(part.Renderer.bounds);
+                if (part.Renderer == null || part.Mesh == null) continue;
+                var m = toStage * part.Renderer.transform.localToWorldMatrix;
+                var b = part.Mesh.bounds;
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    var p = m.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents, new Vector3((corner & 1) == 0 ? -1 : 1, (corner & 2) == 0 ? -1 : 1, (corner & 4) == 0 ? -1 : 1)));
+                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; } else bounds.Encapsulate(p);
+                }
             }
-            // Turn about the model's centre: re-centre it on the stage's pivot.
-            var pivot = new GameObject("Showcase pivot") { layer = ShowcaseLayer };
-            pivot.transform.SetParent(_stage!.transform, false);
-            pivot.transform.position = _bounds.center;
-            model.Root.transform.SetParent(pivot.transform, true);
-            float radius = Mathf.Max(0.01f, _bounds.extents.magnitude);
-            float distance = radius / Mathf.Sin(_camera!.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.1f;
-            _camera.transform.position = _bounds.center + new Vector3(0, radius * 0.18f, -distance);
-            _camera.transform.LookAt(_bounds.center);
-            _camera.nearClipPlane = Mathf.Max(0.01f, distance - radius * 2);
-            _camera.farClipPlane = distance + radius * 2;
-            _name.text = _modelName;
-            Ui.Show(_name, _modelName.Length > 0);
+            return bounds;
         }
 
         private void Render(double now)
         {
             _nextFrame = now + 1 / ShowcaseFps;
-            int h = Mathf.Clamp(Mathf.RoundToInt(UnityEngine.Screen.height * 0.6f), 256, 1440), w = h;
-            if (_target == null || _target.height != h)
+            int size = Mathf.Clamp(Mathf.RoundToInt(UnityEngine.Screen.height * 0.62f), 256, 1440);
+            if (_target == null || _target.height != size)
             {
                 if (_target != null) { _target.Release(); UnityEngine.Object.Destroy(_target); }
-                _target = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4, name = "FFXU showcase" };
+                // no alpha: the texture's clear is the screen's own background
+                _target = new RenderTexture(size, size, 24, GraphicsFormat.B10G11R11_UFloatPack32)
+                { name = "FFXU loading showcase", antiAliasing = 4, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+                _target.Create();
                 _art.style.backgroundImage = Background.FromRenderTexture(_target);
             }
-            if (_model!.Root.transform.parent is { } pivot)
-                pivot.localRotation = Quaternion.Euler(0, (float)((now - _shownAt) * 360 / TurnSeconds), 0);
-            _camera!.targetTexture = _target;
-            _camera.Render();
+            _pivot!.localRotation = Quaternion.Euler(0, (float)((now - _shownAt) * 360 / TurnSeconds), 0);
+            if (StateView3D.ClassicCamera is { } world) world.cullingMask &= ~(1 << ShowcaseLayer);
+            var cmd = _commands!;
+            cmd.Clear();
+            cmd.SetRenderTarget(_target, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.StoreAndResolve,
+                RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
+            cmd.ClearRenderTarget(true, true, Backdrop.linear);
+            cmd.SetViewProjectionMatrices(_view, _projection);
+            // the classic shaders write linear values here (the UI reads the texture as any picture), unfogged and
+            // studio-lit; the room's values come back after the draws
+            var fog = Shader.GetGlobalVector(FogId);
+            var ambient = Shader.GetGlobalVector(AmbientId);
+            var scale = Shader.GetGlobalVector(ColourScale);
+            Shader.GetGlobalVectorArray(LightDirs, _roomDirs);
+            Shader.GetGlobalVectorArray(LightColours, _roomColours);
+            cmd.SetGlobalFloat(LinearOut, 1);
+            cmd.SetGlobalVector(FogId, NoFog);
+            cmd.SetGlobalVector(AmbientId, StudioAmbient);
+            cmd.SetGlobalVector(ColourScale, Vector4.one);
+            cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
+            cmd.SetGlobalVectorArray(LightColours, StudioColours);
+            for (int i = 0; i < _draws.Count; i++)
+            {
+                var d = _draws[i];
+                if (d.Renderer != null && d.Renderer.enabled && d.Renderer.gameObject.activeInHierarchy)
+                    cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
+            }
+            cmd.SetGlobalFloat(LinearOut, 0);
+            cmd.SetGlobalVector(FogId, fog);
+            cmd.SetGlobalVector(AmbientId, ambient);
+            cmd.SetGlobalVector(ColourScale, scale);
+            if (_roomDirs.Count > 0) cmd.SetGlobalVectorArray(LightDirs, _roomDirs);
+            if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
+            var active = RenderTexture.active;
+            Graphics.ExecuteCommandBuffer(cmd);
+            RenderTexture.active = active;
+            if (ShowcaseShown.Length == 0)
+            {
+                ShowcaseShown = _modelName;
+                _name.text = _modelLabel;
+                Ui.Show(_name, _modelLabel.Length > 0);
+            }
         }
 
         private void Release()
@@ -224,8 +340,14 @@ namespace FFXU.Runtime.Setup
             _cancel.Cancel();
             _cancel.Dispose();
             _cancel = new CancellationTokenSource();
-            if (_model != null) { _model.DisposeCloth(); if (_model.Root.transform.parent is { } p) UnityEngine.Object.Destroy(p.gameObject); }
-            _model = null; _instancing = null; _modelName = "";
+            // an instance that finished as the wait ended is dropped when it arrives
+            _instancing?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); UnityEngine.Object.Destroy(late.Root); } },
+                TaskScheduler.FromCurrentSynchronizationContext());
+            if (_model != null) _model.DisposeCloth();
+            if (_pivot != null) UnityEngine.Object.Destroy(_pivot.gameObject);
+            _model = null; _pivot = null; _instancing = null; _chosen = false;
+            _modelName = _modelLabel = ""; ShowcaseShown = "";
+            _draws.Clear();
             Ui.Show(_name, false);
             _art.style.backgroundImage = StyleKeyword.None;
             if (_target != null) { _target.Release(); UnityEngine.Object.Destroy(_target); _target = null; }
@@ -234,6 +356,7 @@ namespace FFXU.Runtime.Setup
         internal void Dispose()
         {
             Release();
+            _commands?.Release(); _commands = null;
             if (_stage != null) UnityEngine.Object.Destroy(_stage);
         }
     }

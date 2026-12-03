@@ -24,6 +24,8 @@ namespace FFXU.Runtime
         private readonly CancellationTokenSource _cancel = new();
         private readonly TextureFetcher _textures;
         internal TextureFetcher TextureRequests => _textures;
+        /// <summary>The textures this library reads as it loads a model (B8's loading screen lists them). Main thread.</summary>
+        internal Setup.LoadLog Log { get; } = new();
         public bool Open { get; }
         public (int Ready, int Failed, int Waiting) Counts => (_paths.Count, _errors.Count, _pending.Count);
 
@@ -91,9 +93,12 @@ namespace FFXU.Runtime
         {
             GltfImport? import = null;
             Asset? asset = null;
+            string?[] names = Array.Empty<string?>();
             try
             {
                 var extras = await Task.Run(() => GltfExtras.Read(path), cancel);
+                names = TextureNames(extras, kind, name);
+                foreach (var n in names) if (n != null) Log.Note("texture", n, "asked");
                 import = new GltfImport();
                 if (!await import.Load(new Uri(path), new ImportSettings { NodeNameMethod = NameImportMethod.Original }, cancel))
                     throw new InvalidDataException("glTFast could not load the model");
@@ -102,9 +107,10 @@ namespace FFXU.Runtime
                 for (int i = 0; i < extras.TextureImages.Length; i++)
                 {
                     var image = extras.TextureImages[i];
-                    if (image < 0 || image >= extras.Images.Length || extras.ImageBytes(file, image) is not { } png) continue;
+                    if (image < 0 || image >= extras.Images.Length || extras.ImageBytes(file, image) is not { } png) { Note(names, i, "failed"); continue; }
                     var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true, true);
-                    if (!ImageConversion.LoadImage(tex, png, true)) { UnityEngine.Object.Destroy(tex); continue; }
+                    if (!ImageConversion.LoadImage(tex, png, true)) { UnityEngine.Object.Destroy(tex); Note(names, i, "failed"); continue; }
+                    Note(names, i, "done");
                     var source = import.GetTexture(i);
                     if (source != null) { tex.wrapModeU = source.wrapModeU; tex.wrapModeV = source.wrapModeV; tex.filterMode = source.filterMode; }
                     tex.anisoLevel = 4;
@@ -115,10 +121,34 @@ namespace FFXU.Runtime
             }
             catch (Exception e)
             {
+                // the textures not read are not coming
+                for (int i = 0; i < names.Length; i++) if (names[i] is { } n && Log.Unfinished("texture", n)) Log.Note("texture", n, "failed");
                 if (asset != null) asset.Dispose(); else import?.Dispose();
                 if (e is not OperationCanceledException) Debug.LogError($"ffx: cannot load classic {kind} {name}: {e.Message}");
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Each glTF texture's game path for the loading screen: a material's base texture path (its first
+        /// <c>ffx_textures</c> entry), else the model's name and the texture's number.
+        /// </summary>
+        private static string?[] TextureNames(GltfExtras extras, string kind, string name)
+        {
+            var names = new string?[extras.TextureImages.Length];
+            for (int m = 0; m < extras.Materials.Length && m < extras.BaseTextures.Length; m++)
+            {
+                int t = extras.BaseTextures[m];
+                if (t < 0 || t >= names.Length || names[t] != null) continue;
+                foreach (var texture in extras.Materials[m].Textures.Values) { names[t] = texture; break; }
+            }
+            for (int t = 0; t < names.Length; t++) names[t] ??= $"{(kind == "chr" ? "chr/" : "")}{name.Trim('/')}/texture {t}";
+            return names;
+        }
+
+        private void Note(string?[] names, int index, string state)
+        {
+            if (index < names.Length && names[index] is { } n) Log.Note("texture", n, state);
         }
 
         internal sealed class Asset : IDisposable
