@@ -37,6 +37,27 @@ namespace FFXU.Runtime.UI
         internal string SaveNotice { get; private set; } = "";
         internal int SaveNoticeSeq { get; private set; }
         internal AutosaveKeeper Autosaves => _autosaves;
+        /// <summary>Slots found empty or short in this run: restored from their backups, or left damaged (each
+        /// damaged slot once).</summary>
+        internal IReadOnlyList<SaveRepair> Repairs => _repairs;
+        private readonly List<SaveRepair> _repairs = new();
+        private readonly HashSet<int> _damagedSeen = new();
+        /// <summary>The game's own save writes in this run (autosaves, and the game's save menu when it is used): how
+        /// many, and the latest.</summary>
+        internal int GameSaves { get; private set; }
+        internal GameSaveEvent LastGameSave { get; private set; }
+        /// <summary>The save notice over the game (top right, about 5 s): what the F12 panel's status also shows.</summary>
+        private Label _saveNoticeLabel;
+        private double _saveNoticeUntil;
+        private const double SaveNoticeSeconds = 5, RepairNoticeSeconds = 10;
+        // a notice from before the game's first picture (the start-up repair) waits for the boot curtain to lift:
+        // the curtain covers everything until then
+        private string _heldNotice;
+        private double _heldSeconds;
+        private VisualElement _bootCurtain;
+        /// <summary>The boot curtain (OpeningView's "opening" layer) is gone: the game's picture is on screen.</summary>
+        private bool PictureUp => _bootCurtain == null || _bootCurtain.style.display.value == DisplayStyle.None;
+        internal bool SaveNoticeShown => _saveNoticeUntil > 0;
         /// <summary>A save, a load or their file work is in progress.</summary>
         internal bool SaveBusy => _saveController.Busy;
         internal SaveLibrary SaveLibrary => _saveController.Library;
@@ -133,6 +154,14 @@ namespace FFXU.Runtime.UI
                 if (GameSettings.Flag("selftest-saves") || GameSettings.Arg("selftest-saves") != null)
                     Debug.Log($"ffx selftest: save operation: {message}");
             };
+            _bootCurtain = root.Q<VisualElement>("opening");
+            _saveNoticeLabel = Label(root, "save-notice");
+            Show(_saveNoticeLabel, false);
+            _saveController.Repaired += OnRepaired;
+            _saveController.GameSaved += e => { GameSaves++; LastGameSave = e; };
+            _saves.Repaired += OnRepaired;
+            // a slot left empty by a stop between the game's open and its write gets its last good copy back
+            _saveController.Repair();
             _saveController.LoadQueued += CloseOwnedSave;
             _saveController.NumberedSaved += CloseOwnedSave;
             _saves.Closed += CloseOwnedSave;
@@ -177,6 +206,11 @@ namespace FFXU.Runtime.UI
 
         private void LateUpdate()
         {
+            if (_saveNoticeUntil > 0 && (Time.realtimeSinceStartupAsDouble >= _saveNoticeUntil || _saveScreen != 0))
+            {
+                _saveNoticeUntil = 0;
+                Show(_saveNoticeLabel, false);
+            }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
             try
             {
@@ -187,6 +221,7 @@ namespace FFXU.Runtime.UI
                     _ownSaves = !GameSettings.Flag("selftest-legacy-save-screen") && game.OwnSaveScreen();
                 }
                 double now = Time.realtimeSinceStartupAsDouble;
+                _saveController.TickGuard(game);
                 if (!Pause.Blocking)
                 {
                     Flash.Poll(game, now);
@@ -194,6 +229,11 @@ namespace FFXU.Runtime.UI
                 }
                 Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
                 if (host.StartupPackPending || host.View.Current is not { } s) return;
+                if (_heldNotice != null && PictureUp)
+                {
+                    ShowSaveNotice(_heldNotice, _heldSeconds);
+                    _heldNotice = null;
+                }
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
                 if (_decoded != host.View.Decoded)
@@ -323,10 +363,35 @@ namespace FFXU.Runtime.UI
             return _saveController.Busy ? "Saving…" : (game.LastError.Length != 0 ? game.LastError : "Could not start the save.");
         }
 
-        private void SetSaveNotice(string message)
+        private void SetSaveNotice(string message) => SetSaveNotice(message, SaveNoticeSeconds);
+        private void SetSaveNotice(string message, double seconds)
         {
             SaveNotice = message;
             SaveNoticeSeq++;
+            // FFXU's save screen shows the same message in its own status line
+            if (_saveScreen != 0 || string.IsNullOrEmpty(message)) return;
+            if (PictureUp) ShowSaveNotice(message, seconds);
+            else { _heldNotice = message; _heldSeconds = seconds; }
+        }
+
+        private void ShowSaveNotice(string message, double seconds)
+        {
+            Text(_saveNoticeLabel, message);
+            Show(_saveNoticeLabel, true);
+            _saveNoticeUntil = Time.realtimeSinceStartupAsDouble + seconds;
+        }
+
+        private void OnRepaired(IReadOnlyList<SaveRepair> repairs)
+        {
+            // a damaged slot is found again each time the list is read: say it once
+            var fresh = new List<SaveRepair>();
+            foreach (var repair in repairs)
+                if (repair.Restored || _damagedSeen.Add((repair.Classic ? 1 << 20 : 0) | repair.Slot)) fresh.Add(repair);
+            if (fresh.Count == 0) return;
+            _repairs.AddRange(fresh);
+            string text = SaveRepair.Describe(fresh);
+            Debug.Log($"ffx: saves: {text}");
+            SetSaveNotice(text, RepairNoticeSeconds);
         }
 
         private void OnDestroy()

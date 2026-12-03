@@ -7,9 +7,27 @@ using UnityEngine;
 
 namespace FFXU.Runtime.Saves
 {
+    /// <summary>One write of the game's own save writers, as the native guard reports it.</summary>
+    [Serializable]
+    internal sealed class GameSaveEvent
+    {
+        public int book, slot, playSeconds;
+        public string kind = "";
+        public bool Classic => book == 0;
+    }
+
     /// <summary>Poll on the main thread, including while the pause menu is closed.</summary>
     internal sealed class SaveController
     {
+        [Serializable]
+        private sealed class GameSaveEvents { public GameSaveEvent[] items = Array.Empty<GameSaveEvent>(); }
+        private byte[] _guardText = new byte[4096];
+        private Task<List<SaveRepair>>? _repair;
+        /// <summary>Slots found empty or short at start-up, restored from their backups or left damaged.</summary>
+        internal event Action<IReadOnlyList<SaveRepair>>? Repaired;
+        /// <summary>The game wrote (or failed to write) one of its saves.</summary>
+        internal event Action<GameSaveEvent>? GameSaved;
+
         private readonly SaveLibrary _library;
         private readonly byte[] _text = new byte[2048];
         private byte[]? _packed;
@@ -28,6 +46,48 @@ namespace FFXU.Runtime.Saves
         internal Task<List<SaveEntry>> Read() => Task.Run(_library.Read);
         internal Task Delete(SaveEntry entry) => Task.Run(() => _library.Delete(entry));
         internal Task Keep(SaveEntry entry) => Task.Run(() => _library.Keep(entry, entry.Label));
+
+        /// <summary>Restores empty or short slots from their backups on a worker (start-up; the list repairs again
+        /// whenever it is read). The results arrive through <see cref="Repaired"/> from <see cref="TickGuard"/>.</summary>
+        internal void Repair() => _repair ??= Task.Run(() => _library.Repair());
+
+        /// <summary>What to tell the player about one write of the game's: nothing for a write that worked.</summary>
+        internal static string? GuardNotice(GameSaveEvent e)
+        {
+            string name = e.slot == 0 ? "the autosave" : "save " + e.slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return e.kind switch
+            {
+                "kept" => $"The game could not write {name}. The previous one was kept.",
+                "failed" => $"The game could not write {name}, and there was no earlier copy to keep.",
+                _ => null,
+            };
+        }
+
+        internal static GameSaveEvent[] ParseGuard(string json)
+        {
+            try { return JsonUtility.FromJson<GameSaveEvents>("{\"items\":" + json + "}")?.items ?? Array.Empty<GameSaveEvent>(); }
+            catch (ArgumentException) { return Array.Empty<GameSaveEvent>(); }
+        }
+
+        /// <summary>Every frame the game runs, whichever save screen is in use: the game's own writes and the
+        /// start-up repair.</summary>
+        internal void TickGuard(FfxGame game)
+        {
+            if (_repair is { IsCompleted: true } repair)
+            {
+                _repair = null;
+                if (repair.IsCompletedSuccessfully) { if (repair.Result.Count > 0) Repaired?.Invoke(repair.Result); }
+                else Debug.LogWarning($"ffx: saves: the save folders could not be checked ({repair.Exception?.GetBaseException().GetType().Name})");
+            }
+            int n = game.TakeSaveGuard(_guardText);
+            if (n == -2) { if (_guardText.Length < 1 << 20) _guardText = new byte[_guardText.Length * 2]; return; }
+            if (n <= 0) return;
+            foreach (var e in ParseGuard(FfxGame.SaveResponseText(_guardText)))
+            {
+                GameSaved?.Invoke(e);
+                if (GuardNotice(e) is { } notice) Notice?.Invoke(notice);
+            }
+        }
 
         internal void SaveNumbered(FfxGame game, SaveEntry? overwrite, Task<byte[]?>? thumbnail = null)
         {

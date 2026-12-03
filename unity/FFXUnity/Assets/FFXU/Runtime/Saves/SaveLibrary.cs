@@ -71,6 +71,8 @@ namespace FFXU.Runtime.Saves
         public string id = "", label = "", saved = "", metadata = "";
         public bool kept;
         [NonSerialized] public bool Classic, Stock;
+        /// <summary>A numbered slot whose file is empty or cut short and has no backup: listed, never loaded.</summary>
+        [NonSerialized] public bool Damaged;
         [NonSerialized] public string File = "", Thumbnail = "";
         public string Id => id;
         public string Label => label;
@@ -78,11 +80,51 @@ namespace FFXU.Runtime.Saves
         public SaveHeader? Header { get; internal set; }
     }
 
-    /// <summary>File operations only. Call from a worker, and serialize writes per library.</summary>
+    /// <summary>What <see cref="SaveLibrary.Repair"/> found in one numbered slot.</summary>
+    public sealed class SaveRepair
+    {
+        public bool Classic { get; }
+        public int Slot { get; }
+        /// <summary>The size the slot's file had (0: empty).</summary>
+        public long Length { get; }
+        /// <summary>The slot has its last good copy back; false: there was none, and the slot stays damaged.</summary>
+        public bool Restored { get; }
+        internal SaveRepair(bool classic, int slot, long length, bool restored)
+        { Classic = classic; Slot = slot; Length = length; Restored = restored; }
+
+        public string Describe()
+        {
+            string name = $"{(Classic ? "Classic" : "Anywhere")} {(Slot == 0 ? "autosave" : "save " + Slot.ToString(CultureInfo.InvariantCulture))}";
+            string what = Length == 0 ? "empty" : "cut short";
+            return Restored ? $"{name} was {what}: its last good copy was restored."
+                : $"{name} is damaged ({what}), and there is no backup of it.";
+        }
+
+        /// <summary>One notice for everything a check found.</summary>
+        public static string Describe(IReadOnlyList<SaveRepair> repairs)
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (var repair in repairs) text.Append(text.Length == 0 ? "" : " ").Append(repair.Describe());
+            return text.ToString();
+        }
+    }
+
+    /// <summary>
+    /// File operations only. Call from a worker, and serialize writes per library.
+    ///
+    /// Every write of FFXU's own goes to a temporary file (or folder) beside its target, is flushed to the disk, and
+    /// is renamed into place, so a stop at any moment leaves the save from before or the new one, never a partial
+    /// file. The game's own writers empty the file first (ffx-host opens it with truncation); the native guard
+    /// (native <c>abi/saves/guard.rs</c>) keeps each slot's last good copy as <c>ffx_NNN.bak</c> before they run, and
+    /// <see cref="Repair"/> puts it back when a slot is found empty or short.
+    /// </summary>
     public sealed class SaveLibrary
     {
         private const string FileName = "ffx_001";
         public const int SaveSize = 0x6900;
+        /// <summary>A slot written less than this long ago may be a write in progress: <see cref="Repair"/> leaves it.</summary>
+        public const double RepairAgeSeconds = 2;
+        private const string BackupSuffix = ".bak";
         private readonly string _root, _quick;
         private readonly object _gate = new();
         public SaveLibrary(string data)
@@ -109,6 +151,79 @@ namespace FFXU.Runtime.Saves
             if (!IsPlain(path, true)) throw new IOException("Save folder must not be a link.");
         }
 
+        /// <summary>Writes a new file and flushes it to the disk, so that the rename that follows never publishes a
+        /// name whose bytes are still only in memory.</summary>
+        private static void WriteDurable(string path, byte[] bytes)
+        {
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(true);
+        }
+
+        /// <summary>
+        /// Restores every numbered slot of both books that is empty or not <see cref="SaveSize"/> bytes long from its
+        /// <c>.bak</c> (the last good copy, kept by the native guard before the game's writer ran). A slot without a
+        /// usable backup is reported with <see cref="SaveRepair.Restored"/> false and stays as it is: the list shows
+        /// it as damaged. Slots written less than <paramref name="minAgeSeconds"/> ago are left alone (the game may
+        /// be between its open and its write). Called at start-up and whenever the list is read.
+        /// </summary>
+        public List<SaveRepair> Repair(double minAgeSeconds = RepairAgeSeconds)
+        {
+            var results = new List<SaveRepair>();
+            lock (_gate)
+            {
+                foreach (bool classic in new[] { true, false })
+                {
+                    if (StockDirectory(classic) is not { } directory) continue;
+                    foreach (int slot in SlotNumbers(directory))
+                    {
+                        string file = SlotPath(directory, slot);
+                        long length;
+                        try
+                        {
+                            if (!IsPlain(file, false)) continue;
+                            var info = new FileInfo(file);
+                            length = info.Length;
+                            if (length == SaveSize) continue;
+                            double age = (DateTime.UtcNow - info.LastWriteTimeUtc).TotalSeconds;
+                            if (age >= 0 && age < minAgeSeconds) continue;
+                        }
+                        catch (IOException) { continue; }
+                        catch (UnauthorizedAccessException) { continue; }
+                        bool restored = false;
+                        try { restored = RestoreBackup(directory, file); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                        results.Add(new SaveRepair(classic, slot, length, restored));
+                    }
+                }
+            }
+            return results;
+        }
+
+        private static bool RestoreBackup(string directory, string file)
+        {
+            string backup = file + BackupSuffix;
+            if (!IsPlain(backup, false) || new FileInfo(backup).Length != SaveSize) return false;
+            var bytes = System.IO.File.ReadAllBytes(backup);
+            if (bytes.Length != SaveSize) return false;
+            string staged = Path.Combine(directory, ".restore-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WriteDurable(staged, bytes);
+                System.IO.File.Replace(staged, file, null);
+            }
+            finally { if (System.IO.File.Exists(staged)) System.IO.File.Delete(staged); }
+            return true;
+        }
+
+        /// <summary>A slot that is new must not inherit a backup left by a save that once had its number.</summary>
+        private static void DropStaleBackup(string target)
+        {
+            string backup = target + BackupSuffix;
+            if (IsPlain(backup, false)) System.IO.File.Delete(backup);
+        }
+
         public SaveEntry Save(byte[] bytes, string metadata, byte[]? thumbnail, string label, bool kept)
         {
             if (bytes.Length != SaveSize) throw new InvalidDataException("Not an FFX PC save.");
@@ -124,9 +239,9 @@ namespace FFXU.Runtime.Saves
                 Directory.CreateDirectory(pending);
                 try
                 {
-                    System.IO.File.WriteAllBytes(Path.Combine(pending, FileName), bytes);
-                    if (thumbnail != null) System.IO.File.WriteAllBytes(Path.Combine(pending, "preview.png"), thumbnail);
-                    System.IO.File.WriteAllText(Path.Combine(pending, "save.json"), JsonUtility.ToJson(entry));
+                    WriteDurable(Path.Combine(pending, FileName), bytes);
+                    if (thumbnail != null) WriteDurable(Path.Combine(pending, "preview.png"), thumbnail);
+                    WriteDurable(Path.Combine(pending, "save.json"), System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(entry)));
                     Directory.Move(pending, final);
                 }
                 finally { if (Directory.Exists(pending)) Directory.Delete(pending, true); }
@@ -150,7 +265,7 @@ namespace FFXU.Runtime.Saves
                 var temp = Path.Combine(dir, ".edit-" + Guid.NewGuid().ToString("N"));
                 try
                 {
-                    System.IO.File.WriteAllText(temp, JsonUtility.ToJson(edited));
+                    WriteDurable(temp, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(edited)));
                     System.IO.File.Replace(temp, sidecar, null);
                 }
                 finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
@@ -193,6 +308,8 @@ namespace FFXU.Runtime.Saves
                 else file = Path.Combine(EntryDirectory(entry), FileName);
                 if (!IsPlain(file, false)) throw new IOException("Missing save file or unsafe path.");
                 using var stream = System.IO.File.OpenRead(file);
+                if (entry.Stock && stream.Length != SaveSize)
+                    throw new InvalidDataException("This save is damaged (its file is empty or cut short) and has no backup.");
                 if (stream.Length != SaveSize) throw new InvalidDataException("Not an FFX PC save.");
                 using var reader = new BinaryReader(stream);
                 var bytes = reader.ReadBytes(SaveSize);
@@ -315,8 +432,10 @@ namespace FFXU.Runtime.Saves
             foreach (var slot in SlotNumbers(directory))
             {
                 var file = SlotPath(directory, slot);
-                if (!IsPlain(file, false) || new FileInfo(file).Length != SaveSize) continue;
-                list.Add(NumberedEntry(file, slot, classic));
+                if (!IsPlain(file, false)) continue;
+                var entry = NumberedEntry(file, slot, classic);
+                entry.Damaged = new FileInfo(file).Length != SaveSize;
+                list.Add(entry);
             }
         }
 
@@ -401,10 +520,11 @@ namespace FFXU.Runtime.Saves
         {
             if (!IsPlain(file, false)) return null;
             using var reader = new BinaryReader(System.IO.File.OpenRead(file));
-            if (reader.BaseStream.Length != SaveSize) return null;
-            var bytes = reader.ReadBytes(0x40);
-            if (bytes.Length != 0x40) return null;
             var entry = NumberedEntry(file, slot, classic);
+            // empty or cut short with no backup (Repair ran when the list was read): shown, never loaded
+            if (reader.BaseStream.Length != SaveSize) { entry.Damaged = true; return entry; }
+            var bytes = reader.ReadBytes(0x40);
+            if (bytes.Length != 0x40) { entry.Damaged = true; return entry; }
             entry.Header = new SaveHeader(bytes);
             var json = file + ".json";
             if (IsPlain(json, false) && new FileInfo(json).Length <= 65536)
@@ -467,12 +587,12 @@ namespace FFXU.Runtime.Saves
                 bool committed = false;
                 try
                 {
-                    System.IO.File.WriteAllBytes(staged, bytes);
+                    WriteDurable(staged, bytes);
                     foreach (var (suffix, payload) in sidecars)
                     {
                         if (overwrite != null && SidecarExists(target + suffix) && !IsPlain(target + suffix, false))
                             throw new IOException("Save sidecar must be a regular file.");
-                        if (payload != null) System.IO.File.WriteAllBytes(staged + suffix, payload);
+                        if (payload != null) WriteDurable(staged + suffix, payload);
                     }
                     foreach (var (suffix, payload) in sidecars)
                     {
@@ -485,7 +605,11 @@ namespace FFXU.Runtime.Saves
                         else if (payload != null) System.IO.File.Move(temp, path);
                         ++published;
                     }
-                    if (overwrite == null) System.IO.File.Move(staged, target);
+                    if (overwrite == null) { DropStaleBackup(target); System.IO.File.Move(staged, target); }
+                    // the save that was there becomes the slot's backup (a damaged one never replaces a good backup)
+                    else if (new FileInfo(target).Length == SaveSize
+                        && (!SidecarExists(target + BackupSuffix) || IsPlain(target + BackupSuffix, false)))
+                        System.IO.File.Replace(staged, target, target + BackupSuffix);
                     else System.IO.File.Replace(staged, target, null);
                     committed = true;
                 }
@@ -548,7 +672,7 @@ namespace FFXU.Runtime.Saves
                 var published = new List<string>();
                 try
                 {
-                    System.IO.File.WriteAllBytes(staged, bytes);
+                    WriteDurable(staged, bytes);
                     foreach (var (suffix, maxBytes) in new[] { (".json", 65536), (".png", 1024 * 1024) })
                     {
                         var from = source + suffix;
@@ -558,6 +682,7 @@ namespace FFXU.Runtime.Saves
                         System.IO.File.Move(staged + suffix, to);
                         published.Add(to);
                     }
+                    DropStaleBackup(target);
                     System.IO.File.Move(staged, target);
                 }
                 catch

@@ -10,11 +10,13 @@ use serde_json::json;
 use super::{with_game, write_error, write_text};
 use crate::game::Game;
 
+mod guard;
 mod load;
 mod screen;
 pub(crate) fn register(table: &mut ffx_host::table::Table, classic: &std::path::Path) {
     load::register(table, classic);
     screen::register(table);
+    guard::register(table);
     #[cfg(test)]
     assert!(table.chain(
         0x0064_84d0,
@@ -243,13 +245,45 @@ fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     result
 }
 
-/// Self-checks only. Action 1: back to the title the way a game over goes
-/// (`AtelJumpGameOver`), from free control in the field. The result arrives
-/// in `ffxu_request_results`.
+/// The game's own save writes since the last call (`guard::take`): a JSON
+/// array. 0 when nothing happened, the text's length when some did, -2 when
+/// the buffer is too small (the events are kept).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_take_save_guard(g: *mut Game, text: *mut c_char, capacity: u32) -> i32 {
+    unsafe {
+        with_game(g, |_| {
+            let events = guard::take();
+            if events == "[]" {
+                return 0;
+            }
+            if text.is_null() || capacity as usize <= events.len() {
+                guard::put_back(&events);
+                return -2;
+            }
+            write_text(text, capacity, &events)
+        })
+    }
+}
+
+/// Self-checks only. The result of action 1 arrives in `ffxu_request_results`.
+/// - Action 1: back to the title the way a game over goes
+///   (`AtelJumpGameOver`), from free control in the field.
+/// - Action 2: the next save the game writes stops the game between its open
+///   (the file is emptied) and its write.
+/// - Action 3: the next save the game writes fails as an open that emptied
+///   the file and gave no `FILE` does; the game goes on.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_saves_test_hook(g: *mut Game, action: i32) -> i32 {
     unsafe {
         with_game(g, |g| match action {
+            2 => {
+                guard::stop_at_next_write();
+                1
+            }
+            3 => {
+                guard::fail_next_write();
+                1
+            }
             1 => i32::from(g.enqueue_boundary_job(|exec| {
                 if eligibility(exec)? != 1 {
                     return Err("the title jump needs free control in the field".into());

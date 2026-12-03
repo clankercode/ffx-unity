@@ -13,6 +13,7 @@ ffx-bridge = { path = "../upstream/ffx-rust/crates/ffx-bridge", default-features
 ffx-battle = { path = "../upstream/ffx-rust/crates/ffx-battle", default-features = false }
 ffx-kernel = { path = "../upstream/ffx-rust/crates/ffx-kernel", default-features = false }
 ffx-system = { path = "../upstream/ffx-rust/crates/ffx-system", default-features = false }
+ffx-menu = { path = "../upstream/ffx-rust/crates/ffx-menu", default-features = false }
 ffx-script = { path = "../upstream/ffx-rust/crates/ffx-script", default-features = false }
 ffx-graphic = { path = "../upstream/ffx-rust/crates/ffx-graphic", default-features = false }
 ffx-pcui = { path = "../upstream/ffx-rust/crates/ffx-pcui", default-features = false }

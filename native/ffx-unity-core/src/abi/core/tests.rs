@@ -605,6 +605,101 @@ fn headless_real_clock_and_besaid_devsave() {
         std::fs::read(anywhere.join("ffx_000")).unwrap(),
         anywhere_auto
     );
+    // The empty-save guard (the owner's 0-byte autosave, 2026-12-04): every
+    // write of the game's own is reported, and the slot's last good copy is
+    // kept beside it before the writer's open empties the file. Both books.
+    use crate::abi::saves::ffxu_take_save_guard;
+    let guard_events = || -> Vec<serde_json::Value> {
+        let mut events = [0; 4096];
+        match unsafe { ffxu_take_save_guard(g, events.as_mut_ptr(), 4096) } {
+            0 => Vec::new(),
+            n => {
+                assert!(n > 0, "save guard: {n}");
+                serde_json::from_slice(unsafe { CStr::from_ptr(events.as_ptr()) }.to_bytes())
+                    .unwrap()
+            }
+        }
+    };
+    let so_far = guard_events();
+    for book in [0, 1] {
+        assert!(
+            so_far
+                .iter()
+                .any(|e| e["book"] == book && e["slot"] == 0 && e["kind"] == "saved"),
+            "no autosave of book {book} reported: {so_far:?}"
+        );
+    }
+    assert!(so_far.iter().all(|e| e["kind"] == "saved"), "{so_far:?}");
+    assert_eq!(unsafe { ffxu_take_save_guard(g, std::ptr::null_mut(), 0) }, 0);
+    for (book, auto) in [(0, &classic_auto), (1, &anywhere_auto_path)] {
+        let before = std::fs::read(auto).unwrap();
+        assert_eq!(
+            unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, book) },
+            1
+        );
+        wait_for(g, || {
+            load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+            load_code != 0
+        });
+        assert_eq!(load_code, 1);
+        let mut written = Vec::new();
+        wait_for(g, || {
+            written.extend(guard_events());
+            !written.is_empty()
+        });
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["book"], book);
+        assert_eq!(written[0]["slot"], 0);
+        assert_eq!(written[0]["kind"], "saved");
+        assert!(written[0]["playSeconds"].as_u64().is_some());
+        let backup = auto.with_file_name("ffx_000.bak");
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            before,
+            "book {book}: the backup is the autosave as it was before this write"
+        );
+        assert_eq!(std::fs::metadata(auto).unwrap().len(), 0x6900);
+        assert!(!auto.with_file_name("ffx_000.bak.tmp").exists());
+        eprintln!(
+            "save guard: book {book}: ffx_000.bak holds the previous autosave ({} bytes), event {}",
+            before.len(),
+            written[0]
+        );
+    }
+    // A write that fails after its open emptied the slot (action 3): the
+    // slot gets its last good copy back and the event says so.
+    {
+        let before = std::fs::read(&anywhere_auto_path).unwrap();
+        assert_eq!(unsafe { ffxu_saves_test_hook(g, 3) }, 1);
+        assert_eq!(
+            unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, 1) },
+            1
+        );
+        wait_for(g, || {
+            load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+            load_code != 0
+        });
+        assert_eq!(load_code, 1);
+        let mut written = Vec::new();
+        wait_for(g, || {
+            written.extend(guard_events());
+            !written.is_empty()
+        });
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["kind"], "kept", "{written:?}");
+        assert_eq!(written[0]["book"], 1);
+        assert_eq!(written[0]["slot"], 0);
+        assert_eq!(
+            std::fs::read(&anywhere_auto_path).unwrap(),
+            before,
+            "the autosave from before the failed write is back"
+        );
+        eprintln!("save guard: a failed write kept the previous autosave: {}", written[0]);
+        wait_for(g, || {
+            let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
+            s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+        });
+    }
     // The owner's bug (2026-12-04): Load refused on a title reached again
     // after play. The way back (a game over's: the title's first visit, the
     // logo, the opening, Start) leaves the title's previous map at the
