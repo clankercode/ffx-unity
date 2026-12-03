@@ -161,7 +161,7 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx: request: {result}");
                         _requestOpen = false;
                     }
-                _input.Poll(game, _focused, _captors.Count != 0);
+                _input.Poll(game, _focused, _captors.Count != 0, View.Current?.Update ?? -1L);
                 _selfTest?.Tick(this);
             }
             catch (Exception e) { Fail(e.Message); }
@@ -200,6 +200,12 @@ namespace FFXU.Runtime
             else _captors.Remove(who);
         }
         public void Tap(int scan, double hold = 0.1) => _input.Tap(scan, Time.realtimeSinceStartupAsDouble + hold);
+        /// <summary>
+        /// One press of a DirectInput scan code held for <paramref name="updates"/> of the game's updates and released
+        /// for at least two before the key's next queued press (paced by the snapshots' update numbers, not wall time).
+        /// Presses queue: two calls make two distinct presses. Cleared when the window loses focus or a view captures.
+        /// </summary>
+        public void TapUpdates(int scan, int updates = 2) => _input.TapUpdates(scan, updates);
 
         private bool Fail(string why)
         {
