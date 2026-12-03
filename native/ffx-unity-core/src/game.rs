@@ -98,11 +98,19 @@ impl Boundary {
 /// `Sg_FrameSync` turns into up to 9 world ticks). The step is the app's
 /// time less its paused time (`app +0x28`, `f32`), which is where the game
 /// keeps its own holds; the absolute clocks (`GetTime`, `g_AppStartTime`,
-/// `graphicGetTimeInMicroseconds`) are left alone, so the threads that run
-/// on during the hold (FMOD, the loader) never see time go back.
+/// `graphicGetTimeInMicroseconds`) are left alone, so FMOD and the loader,
+/// which run on during the hold, never see time go back.
+///
+/// App time (`getAppTime`, `graphicGetTime`) does step back by the hold. Its
+/// one reader off the main thread is the vsync thread's play-time count
+/// (`Atel_PlayTimeUpdate_0086ca20`), which counts the hold as it happens and
+/// would then wait until app time passed its stamp again: its stamp
+/// (`g_AtelPlayTimeLast`) steps back too, so a park counts as play time and
+/// the count goes on at once, as after the original's Esc menu.
 fn discount_hold(shared: &Shared, held: f64) {
     const LIMITER_LAST: u32 = 0x00cc_9d00;
     const APP_PAUSED: u32 = 0x28;
+    const PLAY_TIME_LAST: u32 = 0x0132_5b84;
     let mut mem = ffx_host::arena::ArenaMem {
         arena: Arc::clone(shared.arena()),
     };
@@ -111,8 +119,12 @@ fn discount_hold(shared: &Shared, held: f64) {
     let app = shared.clock.app.load(std::sync::atomic::Ordering::Acquire);
     if app != 0 {
         let paused: f32 = mem.read(app + APP_PAUSED);
-        #[allow(clippy::cast_possible_truncation)] // the game's own f32
-        mem.write(app + APP_PAUSED, (f64::from(paused) + held) as f32);
+        #[allow(clippy::cast_possible_truncation)] // the game's own f32s
+        {
+            mem.write(app + APP_PAUSED, (f64::from(paused) + held) as f32);
+            let stamp: f32 = mem.read(PLAY_TIME_LAST);
+            mem.write(PLAY_TIME_LAST, (f64::from(stamp) - held) as f32);
+        }
     }
 }
 
