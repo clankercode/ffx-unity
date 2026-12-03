@@ -15,18 +15,18 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(1000)]
     internal sealed class PcMenuBench : MonoBehaviour
     {
-        private const int Settle = 120, Window = 300, Baseline = 60;
+        private const int Settle = 120, Window = 300, Baseline = 60, AfterOpen = 30;
         private const double OpenGateMs = 1.0;
-        private enum Step { WaitField, Settle, OpenCold, IdleCold, Navigate, Close1, Settle2, OpenWarm, IdleWarm, Close2, Done }
+        private enum Step { WaitField, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome, Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, Done }
         private Step _step;
         private int _frames, _pressFrame = -1, _nav;
-        private double _start, _baseline;
+        private double _start, _baseline, _open0, _panel0;
         private readonly double[] _recent = new double[Baseline];
         private int _recentCount;
         private Keyboard _keys;
         private bool _pass = true;
         // Made once: KeyboardState(params Key[]) allocates its array on every call.
-        private KeyboardState _none, _escape, _down, _up, _right, _left, _enter;
+        private KeyboardState _none, _escape, _down, _up, _right, _left, _enter, _f12;
         private PcMenuMeasurements.Window _w;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -48,6 +48,7 @@ namespace FFXU.Runtime
             _right = new KeyboardState(Key.RightArrow);
             _left = new KeyboardState(Key.LeftArrow);
             _enter = new KeyboardState(Key.Enter);
+            _f12 = new KeyboardState(Key.F12);
             Debug.Log($"ffx pc-menu bench: {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), {Screen.width}x{Screen.height}");
         }
 
@@ -70,11 +71,30 @@ namespace FFXU.Runtime
             {
                 case Step.WaitField:
                     if (s.World.Map == 70 && s.World.PlayerControl && ui.Pause.Warm && StateView3D.Instance is { Posed: { Models: > 0 } })
-                    { Next(Step.Settle); QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1; }
+                    {
+                        QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1;
+                        _keys = _keys ?? AddKeyboard(); // added well before the press: adding a device is not the menu's cost
+                        // A reference first: the world paused the way the menu pauses it, with the menu shut. Not gated;
+                        // it separates what the paused frame allocates anyway from what the open menu adds.
+                        host.HoldPause(this, true);
+                        Next(Step.Reference);
+                    }
+                    break;
+                case Step.Reference:
+                    // One press of a key the game does not bind (F12) warms the new device's event path, as a keyboard
+                    // in use already is; the first Escape then measures the menu, not the device's first event.
+                    if (_frames == 2) InputSystem.QueueStateEvent(_keys, _f12);
+                    if (_frames == 4) InputSystem.QueueStateEvent(_keys, _none);
+                    if (_frames == 60) { m.BeginWindow(); break; }
+                    if (_frames < 60 + Window) break;
+                    Debug.Log(m.EndWindow("closed_paused").Format("closed_paused") + " gate=reference");
+                    host.HoldPause(this, false);
+                    Next(Step.Settle);
                     break;
                 case Step.Settle:
                 case Step.Settle2:
                     if (_frames < Settle) break;
+                    m.LogSlowSystems(_step == Step.Settle ? "before_cold" : "before_warm");
                     _baseline = Mean();
                     _keys = _keys ?? AddKeyboard();
                     InputSystem.QueueStateEvent(_keys, _escape);
@@ -89,26 +109,59 @@ namespace FFXU.Runtime
                         if (Time.frameCount - _pressFrame > 2) { Finish(false, "Escape did not open the menu"); return; }
                         break;
                     }
+                    // One frame after the open, LastFrameMs is the open frame itself (+0); one more, its first redraw (+1).
+                    if (Time.frameCount - ui.Pause.OpenedAt == 1)
+                    {
+                        _open0 = m.LastFrameMs; _panel0 = m.LastPanelMs;
+                        m.LogSlowSystems(_step == Step.OpenCold ? "open_cold_frame0" : "open_warm_frame0");
+                    }
                     if (Time.frameCount - ui.Pause.OpenedAt < 2) break;
+                    m.LogSlowSystems(_step == Step.OpenCold ? "open_cold_frame1" : "open_warm_frame1");
                     InputSystem.QueueStateEvent(_keys, _none);
                     ReportOpen(_step == Step.OpenCold ? "open_cold" : "open_warm", ui, m);
                     m.BeginWindow();
-                    Next(_step == Step.OpenCold ? Step.IdleCold : Step.IdleWarm);
+                    Next(_step == Step.OpenCold ? Step.AfterOpenCold : Step.AfterOpenWarm);
+                    break;
+                case Step.AfterOpenCold:
+                case Step.AfterOpenWarm:
+                    // The open's own follow-up (the backdrop capture, B14's pre-menu save thumbnail readback): reported, not
+                    // a steady state; the gated windows start after it.
+                    if (_frames < AfterOpen) break;
+                    string after = _step == Step.AfterOpenCold ? "after_open_cold" : "after_open_warm";
+                    Debug.Log(m.EndWindow(after).Format(after) + " gate=reference");
+                    m.BeginWindow();
+                    Next(_step == Step.AfterOpenCold ? Step.IdleCold : Step.IdleWarm);
                     break;
                 case Step.IdleCold:
                 case Step.IdleWarm:
                     if (_frames < Window) break;
-                    Gate(_step == Step.IdleCold ? "idle_cold" : "idle_warm", m.EndWindow());
-                    if (_step == Step.IdleCold) { m.BeginWindow(); Next(Step.Navigate); }
+                    Gate(_step == Step.IdleCold ? "idle_cold" : "idle_warm", m.EndWindow(_step == Step.IdleCold ? "idle_cold" : "idle_warm"));
+                    if (_step == Step.IdleCold) { m.BeginWindow(); Next(Step.NavigateHome); }
                     else { InputSystem.QueueStateEvent(_keys, _escape); Next(Step.Close2); }
+                    break;
+                case Step.NavigateHome:
+                    // Up and down on Home only: the cursor moving, no page change.
+                    if (_frames % 2 == 1) { InputSystem.QueueStateEvent(_keys, _none); break; }
+                    InputSystem.QueueStateEvent(_keys, (_frames / 2) % 6 < 3 ? _down : _up);
+                    if (_frames < Window) break;
+                    InputSystem.QueueStateEvent(_keys, _none);
+                    Gate("navigate_home", m.EndWindow("navigate_home"));
+                    // Start the Settings cycle from Home's first row.
+                    for (int i = 0; i < 8 && ui.Pause.Cursor != 0; i++) ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true });
+                    m.BeginWindow();
+                    Next(Step.Navigate);
                     break;
                 case Step.Navigate:
                     // Every other frame a press, the frames between its release: Settings, categories, rows, back to Home.
                     if (_frames % 2 == 1) { InputSystem.QueueStateEvent(_keys, _none); break; }
+                    // Each cycle starts on Home's first row, whatever row Back returned to (so Enter opens Settings).
+                    if (_nav % 24 == 0)
+                        for (int i = 0; i < 8 && ui.Pause.Cursor != 0; i++) ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true });
+                    if (!ui.Pause.Blocking) { Finish(false, "the navigation cycle closed the menu"); return; }
                     InputSystem.QueueStateEvent(_keys, NavigationKey(_nav++));
                     if (_frames < Window) break;
                     InputSystem.QueueStateEvent(_keys, _none);
-                    Gate("navigate", m.EndWindow());
+                    Gate("navigate_settings", m.EndWindow("navigate_settings"));
                     Next(Step.Close1);
                     break;
                 case Step.Close1:
@@ -147,22 +200,24 @@ namespace FFXU.Runtime
                 case 16: return _down;
                 case 17: return _escape;
                 case 18: return _escape;         // back to Home
-                case 19: case 20: return _down;
+                case 19: case 20: return _down;  // Home rows (net zero; each cycle also starts from Home's first row)
                 case 21: return _up;
                 case 22: return _up;
-                default: return _up;
+                default: return _none;           // a rest frame
             }
         }
 
         private void ReportOpen(string name, Ui ui, PcMenuMeasurements m)
         {
-            // Frame +0 is the open frame (the press read, the tree shown); frame +1 its first full repaint.
-            double frame = m.LastFrameMs, panel = m.LastPanelMs;
+            // Frame +0 is the open frame (the press read, the tree shown); frame +1 its first full repaint. Both count.
+            double frame1 = m.LastFrameMs, panel1 = m.LastPanelMs;
+            double worst = System.Math.Max(_open0, frame1);
             var c = CultureInfo.InvariantCulture;
-            bool ok = frame - _baseline <= OpenGateMs;
+            bool ok = _open0 > 0 && worst - _baseline <= OpenGateMs;
             _pass &= ok;
-            Debug.Log(string.Format(c, "ffx pc-menu {0}: frame_ms={1:F3} baseline_ms={2:F3} delta_ms={3:F3} panel_ms={4:F3} gate={5}",
-                name, frame, _baseline, frame - _baseline, panel, ok ? "pass" : "fail"));
+            Debug.Log(string.Format(c, "ffx pc-menu {0}: frame0_ms={1:F3} frame1_ms={2:F3} baseline_ms={3:F3} delta_ms={4:F3} panel0_ms={5:F3} panel1_ms={6:F3} gate={7}",
+                name, _open0, frame1, _baseline, worst - _baseline, _panel0, panel1, ok ? "pass" : "fail"));
+            _open0 = _panel0 = 0;
         }
 
         private void Gate(string name, PcMenuMeasurements.Window w)

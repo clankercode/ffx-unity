@@ -66,17 +66,28 @@ drawn by Unity.
   decode is bit-identical to the classic one.
 - **Warm-up.** `PauseView.WarmUp` runs from the first `Ui` frame after the game
   starts, whether Ui was built at scene load or deferred after setup. It shows
-  each page at opacity 0 for a frame, adds the menu's glyphs to the font atlas,
+  each page at opacity 0.01 for a frame (an opacity-0 tree is skipped by the
+  renderer, so it would warm nothing), adds the menu's glyphs to the font atlas,
   and runs one hidden backdrop capture. Escape opens the menu only once it is warm.
+- **Showing and hiding.** The menu's layers (the dim, the box, the cutscene
+  pause) stay in the tree, displayed, and move on or off screen with a
+  translate on `DynamicTransform` elements. `display:none` throws away a
+  subtree's render data, which is rebuilt (and allocates) when shown, and
+  `visibility` is inherited, so it restyles the whole subtree.
 - **Measuring.** `--pc-menu-metrics` logs the first two frames' panel phase
   after each open. `--selftest-pc-menu-bench --devsave=7` (on the real GPU, at
-  1920×1080) opens the menu cold and warm, idles and navigates for 300 frames
-  each, and logs one `ffx pc-menu ...` line per phase. Each line has the open
-  frame against the pre-open mean, the panel phase, the Mono heap growth with
-  the GC disabled for the window, Boehm's allocated bytes (Linux), the UI
-  Toolkit time and the GPU time. It exits 1 if a gate fails.
-  `GC.GetAllocatedBytesForCurrentThread()` reads 0 on the players' Mono, so it
-  is not used.
+  1920×1080) logs one `ffx pc-menu ...` line per phase and exits 1 if a gate
+  fails. It first measures a reference window, `closed_paused`: the game paused
+  the way the menu pauses it, with the menu shut. Then it opens the menu cold
+  (gate: frames +0 and +1 within 1 ms of the pre-open mean), waits 30 frames
+  (`after_open`, reported, not gated: B14's one-time pre-menu save thumbnail
+  readback lands there), idles 300 frames, moves on Home 300 frames, cycles
+  through Settings 300 frames, then opens warm and idles again. Each window has
+  the Mono heap growth with the GC disabled, Boehm's allocated bytes (Linux),
+  the UI Toolkit and GPU times, and the growth per phase. The allocation gate
+  is 0 growth. `GC.GetAllocatedBytesForCurrentThread()` reads 0 on the players'
+  Mono, so it is not used. `--pc-menu-alloc-trace` adds per-system growth and
+  the slow systems around each open, to find allocators.
 
 Script dialogue and battle help use the live window's native macro resolver
 before snapshot publication. `UiText.Message` retains TO formatting tokens

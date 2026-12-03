@@ -82,6 +82,12 @@ namespace FFXU.Runtime.UI
             var loop = _original;
             if (!Instrument(ref loop)) return;
             _gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+            if (_trace)
+            {
+                _beginContext = BeginContext; _endContext = EndContext;
+                UnityEngine.Rendering.RenderPipelineManager.beginContextRendering += _beginContext;
+                UnityEngine.Rendering.RenderPipelineManager.endContextRendering += _endContext;
+            }
             PlayerLoop.SetPlayerLoop(loop);
             _installed = true;
             Current = this;
@@ -124,20 +130,90 @@ namespace FFXU.Runtime.UI
             var children = system.subSystemList;
             if (children == null) return;
             int extra = 0;
-            foreach (var child in children) if (Array.IndexOf(PhaseTypes, child.type) >= 0) extra += 2;
+            foreach (var child in children) if (Array.IndexOf(PhaseTypes, child.type) >= 0 || _trace) extra += 2;
             var result = new PlayerLoopSystem[children.Length + extra];
             int at = 0;
             foreach (var raw in children)
             {
                 var child = raw;
-                Wrap(ref child);
                 int phase = Array.IndexOf(PhaseTypes, child.type);
-                if (phase < 0) { result[at++] = child; continue; }
-                result[at++] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = Begin(phase) };
+                int slot = phase < 0 && _trace ? TraceSlot(child.type) : -1;
+                Wrap(ref child);
+                if (phase >= 0) result[at++] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = Begin(phase) };
+                else if (slot >= 0) result[at++] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = TraceBegin(slot) };
                 result[at++] = child;
-                result[at++] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = End(phase) };
+                if (phase >= 0) result[at++] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = End(phase) };
+                else if (slot >= 0) result[at++] = new PlayerLoopSystem { type = typeof(PcMenuMeasurements), updateDelegate = TraceEnd(slot) };
             }
             system.subSystemList = result;
+        }
+
+        // --pc-menu-alloc-trace: every other loop system bracketed too, its heap growth summed per window and logged
+        // by name (a diagnostic for finding allocators; off by default, and nothing here allocates per frame).
+        private readonly bool _trace = GameSettings.Flag("pc-menu-alloc-trace");
+        private readonly System.Collections.Generic.List<string> _traceNames = new System.Collections.Generic.List<string>();
+        private long[] _traceGrowth = Array.Empty<long>(), _traceHeapStart = Array.Empty<long>();
+        private long[] _traceStart = Array.Empty<long>(), _traceTicks = Array.Empty<long>();
+        private Action<UnityEngine.Rendering.ScriptableRenderContext, System.Collections.Generic.List<Camera>> _beginContext, _endContext;
+        private int TraceSlot(Type type)
+        {
+            _traceNames.Add(type == null ? "?" : type.DeclaringType != null ? type.DeclaringType.Name + "." + type.Name : type.Name);
+            Array.Resize(ref _traceGrowth, _traceNames.Count);
+            Array.Resize(ref _traceHeapStart, _traceNames.Count);
+            Array.Resize(ref _traceStart, _traceNames.Count);
+            Array.Resize(ref _traceTicks, _traceNames.Count);
+            return _traceNames.Count - 1;
+        }
+        private PlayerLoopSystem.UpdateFunction TraceBegin(int slot) => () =>
+        {
+            _traceHeapStart[slot] = Profiler.GetMonoUsedSizeLong();
+            _traceStart[slot] = Stopwatch.GetTimestamp();
+        };
+        private PlayerLoopSystem.UpdateFunction TraceEnd(int slot) => () =>
+        {
+            _traceTicks[slot] = Stopwatch.GetTimestamp() - _traceStart[slot];
+            long growth = Profiler.GetMonoUsedSizeLong() - _traceHeapStart[slot];
+            if (_window && growth > 0) _traceGrowth[slot] += growth;
+        };
+        /// <summary>With the trace on: the loop systems that took over 0.5 ms in the latest run of each (report time only).</summary>
+        internal void LogSlowSystems(string name)
+        {
+            if (!_trace) return;
+            var line = new System.Text.StringBuilder("ffx pc-menu slow: ").Append(name);
+            double tick = 1000d / Stopwatch.Frequency;
+            for (int i = 0; i < _traceLastFrame.Length; i++)
+                if (_traceLastFrame[i] * tick > 0.5)
+                    line.Append(' ').Append(_traceNames[i]).Append('=').Append((_traceLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
+            for (int i = 0; i < _phaseLastFrame.Length; i++)
+                if (_phaseLastFrame[i] * tick > 0.5)
+                    line.Append(" [").Append(PhaseNames[i].Replace(' ', '_')).Append("]=").Append((_phaseLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
+            if (_renderLastFrame * tick > 0.5) line.Append(" (srp_render)=").Append((_renderLastFrame * tick).ToString("F2", CultureInfo.InvariantCulture));
+            Debug.Log(line.ToString());
+        }
+        // The previous whole frame's per-system and per-phase times, copied at each frame start.
+        private long[] _traceLastFrame = Array.Empty<long>();
+        private readonly long[] _phaseLastFrame = new long[PhaseNames.Length];
+        private long _renderLastFrame, _renderTicks, _renderStart, _renderHeapStart, _renderGrowth;
+        // The render pipeline's own managed work (URP's Render for every camera), inside the Render phase.
+        private void BeginContext(UnityEngine.Rendering.ScriptableRenderContext context, System.Collections.Generic.List<Camera> cameras)
+        {
+            _renderHeapStart = Profiler.GetMonoUsedSizeLong();
+            _renderStart = Stopwatch.GetTimestamp();
+        }
+        private void EndContext(UnityEngine.Rendering.ScriptableRenderContext context, System.Collections.Generic.List<Camera> cameras)
+        {
+            _renderTicks += Stopwatch.GetTimestamp() - _renderStart;
+            long growth = Profiler.GetMonoUsedSizeLong() - _renderHeapStart;
+            if (_window && growth > 0) _renderGrowth += growth;
+        }
+        private void LogTrace(string name)
+        {
+            if (!_trace) return;
+            var line = new System.Text.StringBuilder("ffx pc-menu trace: ").Append(name);
+            for (int i = 0; i < _traceGrowth.Length; i++)
+                if (_traceGrowth[i] > 0) line.Append(' ').Append(_traceNames[i]).Append('=').Append(_traceGrowth[i]);
+            if (_renderGrowth > 0) line.Append(" (srp_render)=").Append(_renderGrowth);
+            Debug.Log(line.ToString());
         }
 
         // One delegate per phase, made once at install.
@@ -175,6 +251,14 @@ namespace FFXU.Runtime.UI
             _frameStart = now;
             _frameHeapStart = heap;
             ++_frame;
+            if (_trace)
+            {
+                if (_traceLastFrame.Length != _traceTicks.Length) _traceLastFrame = new long[_traceTicks.Length];
+                Array.Copy(_traceTicks, _traceLastFrame, _traceTicks.Length);
+                Array.Clear(_traceTicks, 0, _traceTicks.Length);
+                Array.Copy(_phaseTicks, _phaseLastFrame, _phaseTicks.Length);
+                _renderLastFrame = _renderTicks; _renderTicks = 0;
+            }
         }
 
         /// <summary>Starts a window: the collector off (when the platform allows it), the heap and GC count noted.</summary>
@@ -191,16 +275,19 @@ namespace FFXU.Runtime.UI
             _windowFrames = _gpuSamples = 0;
             _uiTicks = _uiMax = _gpuNs = _frameTicks = _frameMax = _betweenGrowth = 0;
             Array.Clear(_phaseGrowth, 0, _phaseGrowth.Length);
+            Array.Clear(_traceGrowth, 0, _traceGrowth.Length);
+            _renderGrowth = 0;
             _gcAtStart = GC.CollectionCount(0);
             _allocatedAtStart = Allocated();
             _heapAtStart = Profiler.GetMonoUsedSizeLong();
         }
 
         /// <summary>The window's numbers. Restores the collector's mode.</summary>
-        internal Window EndWindow()
+        internal Window EndWindow(string traceName = null)
         {
             var w = new Window();
             if (!_window) return w;
+            if (traceName != null) LogTrace(traceName);
             w.Frames = _windowFrames;
             w.HeapGrowth = Profiler.GetMonoUsedSizeLong() - _heapAtStart;
             w.Allocated = _boehm ? Allocated() - _allocatedAtStart : -1;
@@ -252,6 +339,8 @@ namespace FFXU.Runtime.UI
             if (!_installed) return;
             if (_window) EndWindow();
             PlayerLoop.SetPlayerLoop(_original);
+            if (_beginContext != null) UnityEngine.Rendering.RenderPipelineManager.beginContextRendering -= _beginContext;
+            if (_endContext != null) UnityEngine.Rendering.RenderPipelineManager.endContextRendering -= _endContext;
             _gpu.Dispose();
             _installed = false;
             if (Current == this) Current = null;
