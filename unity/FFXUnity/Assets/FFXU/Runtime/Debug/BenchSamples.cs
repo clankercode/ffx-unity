@@ -7,10 +7,21 @@ namespace FFXU.Runtime
     {
         public string scene = "", gpu = "", graphics_api = "", level = "";
         public int width, height, frames, over_6_25_ms, over_10_ms, over_16_7_ms;
+        public int logical_cpus;
+        public double load_1m_start = -1, load_1m_end = -1;
+        public BenchCost[] main_thread_costs = Array.Empty<BenchCost>();
         public int gc_gen0, gc_gen1, gc_gen2;
         public float fps, mean_ms, p50_ms, p99_ms, max_ms;
         // Negative means unavailable; a missing profiler counter is not a zero cost.
         public double main_thread_ms = -1, draw_calls = -1, gpu_ms = -1, seconds;
+    }
+
+    [Serializable]
+    public sealed class BenchCost
+    {
+        public string marker = "";
+        public double ms_per_frame;
+        public int sampled_frames;
     }
 
     public sealed class BenchSamples
