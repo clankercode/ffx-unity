@@ -21,16 +21,16 @@ esac
 case "$command" in
     build)
         if [[ "$platform" == linux ]]; then
-            "${cap[@]}" cargo build -j 6 --release -p ffx-unity-core
+            "${cap[@]}" cargo build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core
         else
             export PATH="$FFX_RUST_DIR/tools/shims:$PATH"
             eval "$("$FFX_RUST_DIR/tools/xwin-env.sh" "$target")"
-            "${cap[@]}" cargo xwin build -j 6 --release -p ffx-unity-core --target "$target"
+            "${cap[@]}" cargo xwin build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core --target "$target"
         fi
         printf 'Built %s\n' "$artifact"
         ;;
-    test) "${cap[@]}" cargo test -j 6 --release -p ffx-unity-core ;;
-    clippy) "${cap[@]}" cargo clippy -j 6 -p ffx-unity-core --all-targets -- -D warnings ;;
+    test) "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core ;;
+    clippy) "${cap[@]}" cargo clippy -j "${CARGO_BUILD_JOBS:-4}" -p ffx-unity-core --all-targets -- -D warnings ;;
     install-unity)
         dest="$repo/unity/FFXUnity/Assets/FFXU/Plugins/$unity_os/x86_64"
         install -Dm755 -- "$artifact" "$dest/$plugin"

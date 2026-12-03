@@ -8,6 +8,9 @@ namespace FFXU.Runtime.Effects
     internal sealed class EffectsRuntime : MonoBehaviour
     {
         internal static EffectsRuntime Instance { get; private set; }
+        // The Classic checkpoint samples this after rendering. When effect replacements are added,
+        // report the registry's effective state here rather than the command-line request.
+        internal bool HasActiveReplacement => false;
         internal EffectDrawView Draw { get; private set; }
         internal ClothView Cloth { get; private set; }
         internal DistortionView Distortion { get; private set; }

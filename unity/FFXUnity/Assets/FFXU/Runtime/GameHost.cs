@@ -35,6 +35,14 @@ namespace FFXU.Runtime
         private BootSelfTest? _selfTest;
         private bool _focused, _assumeFocus, _requestOpen;
         private int _devsave;
+        private byte[]? _startupPack;
+        private bool _startupPackClassic;
+        private byte[]? _startupPackResult;
+        private const double StartupPackTimeout = 15;
+        private double _startupPackDeadline, _startupPackNextStart;
+        private bool _startupPackSawTitle, _startupPackTrace;
+        private (int Map, int PreviousMap, bool MapChange, uint EventFrame)? _startupPackLastWorld;
+        internal bool StartupPackPending => _startupPack != null || _startupPackResult != null;
         private Vector2Int _sizeSent, _screenSent, _originSent;
 
         private void Awake() => BindSceneHost();
@@ -75,14 +83,37 @@ namespace FFXU.Runtime
                 Fail("use --selftest-devsave --devsave=7");
                 return;
             }
-            if (Paths.Game == null && _selfTest == null) return; // Keep scaffold boot usable without game data.
-            Start(null);
+            // Tooling and the headless scaffold retain the direct boot path. A normal launch owns
+            // setup on a separate panel and calls StartPrepared once it has checked the folder.
+            if (!UsesSetup)
+            {
+                if (Paths.ExplicitGame != null || _selfTest != null || GameSettings.Arg("loadpack") != null) Start(null);
+                return;
+            }
+            Setup.SetupFlow.Begin(this);
         }
 
-        /// <summary>Launches the native game. The core may start only once per process.</summary>
-        public bool Start(string? gameDir, int devsave = 0)
+        internal static bool UsesSetup => !Boot.QuitAfterBoot() && !IsToolRun() && !GameSettings.Flag("no-game");
+
+        private static bool IsToolRun()
         {
-            if (Started) return true;
+            foreach (var arg in Environment.GetCommandLineArgs())
+                if (!arg.StartsWith("--selftest-firstrun", StringComparison.Ordinal)
+                    && (arg.StartsWith("--selftest", StringComparison.Ordinal) || arg.StartsWith("--bench", StringComparison.Ordinal)
+                        || arg.StartsWith("--shot", StringComparison.Ordinal) || arg.StartsWith("--ux-shots", StringComparison.Ordinal)
+                        || arg.StartsWith("--world-frame-times", StringComparison.Ordinal))) return true;
+            return GameSettings.Int("devsave", 0) != 0 || GameSettings.Flag("skip-opening")
+                || GameSettings.Arg("loadpack") != null;
+        }
+
+        internal bool StartPrepared(string gameDir) => StartGame(gameDir, 0, true);
+
+        /// <summary>Launches the native game. The core may start only once per process.</summary>
+        public bool Start(string? gameDir, int devsave = 0) => StartGame(gameDir, devsave, false);
+
+        private bool StartGame(string? gameDir, int devsave, bool prepared)
+        {
+            if (Started) { UI.Ui.Install(); return true; }
             try
             {
                 Error = "";
@@ -103,18 +134,36 @@ namespace FFXU.Runtime
                     gameDir = Path.GetFullPath(gameDir);
                     if (!File.Exists(Path.Combine(gameDir, "FFX.exe")) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
                         return Fail("game folder must contain FFX.exe and data/FFX_Data.vbf");
+                    if (GameSettings.Arg("loadpack") is { } packPath)
+                    {
+                        if (devsave > 0 || GameSettings.Int("devsave", 0) > 0)
+                            return Fail("Use either --loadpack or --devsave, not both.");
+                        var book = GameSettings.Arg("loadpack-book") ?? "anywhere";
+                        if (book != "classic" && book != "anywhere")
+                            return Fail("--loadpack-book must be classic or anywhere.");
+                        using var input = File.OpenRead(packPath);
+                        if (input.Length != Saves.SaveLibrary.SaveSize)
+                            return Fail("--loadpack requires a 0x6900-byte FFX save.");
+                        using var reader = new BinaryReader(input);
+                        _startupPack = reader.ReadBytes(Saves.SaveLibrary.SaveSize);
+                        if (_startupPack.Length != Saves.SaveLibrary.SaveSize)
+                            return Fail("--loadpack input was truncated.");
+                        _startupPackClassic = book == "classic";
+                        _startupPackTrace = Debug.isDebugBuild || GameSettings.Flag("loadpack-trace");
+                        _startupPackDeadline = Time.realtimeSinceStartupAsDouble + 60;
+                    }
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
-                    if (GameSettings.Arg("language") is { Length: > 0 } language
+                    if (!prepared && GameSettings.Arg("language") is { Length: > 0 } language
                         && GameSettings.SetGameLanguage(Paths.Documents, language) is { } languageError)
                         Debug.LogError($"ffx: --language={language}: {languageError}");
                     Game = new FfxGame();
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
                     // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first
                     // frame. The core reads it in Start.
-                    NativeOpening = devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
-                        && (WantNativeOpening?.Invoke() ?? false);
+                    NativeOpening = _startupPack == null && devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
+                        && (GameSettings.Flag("selftest-firstrun") || (WantNativeOpening?.Invoke() ?? false));
                     Game.SetNativeOpening(NativeOpening);
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
                     GameDirectory = gameDir;
@@ -123,11 +172,12 @@ namespace FFXU.Runtime
 #endif
                 }
                 var game = Game!;
+                UI.Ui.Install();
                 Started = true;
                 _devsave = reattached ? 0 : devsave > 0 ? devsave : GameSettings.Int("devsave", 0);
                 BootsToDevSave = _devsave > 0;
                 if (!reattached && UserSettings.Current.Speed != 1) game.SetSpeed(UserSettings.Current.Speed);
-                game.SetFocus(_focused);
+                game.SetFocus(_focused || StartupPackPending);
                 SendWindow(game);
                 if (!GameSettings.Flag("mute"))
                 {
@@ -152,6 +202,7 @@ namespace FFXU.Runtime
                 View.Refresh(game);
                 if (!game.IsRunning) { Fail(game.LastError is { Length: > 0 } why ? why : "native game stopped"); return; }
                 if (View.Error.Length != 0) { Fail(View.Error); return; }
+                if (StartupPackPending && !TickStartupPack(game)) return;
                 if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)
                 {
                     if (!game.RequestDevSave(_devsave)) { Fail($"developer save {_devsave}: {game.LastError}"); return; }
@@ -165,10 +216,82 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx: request: {result}");
                         _requestOpen = false;
                     }
-                _input.Poll(game, _focused, _captors.Count != 0, View.Current?.Update ?? -1L);
-                _selfTest?.Tick(this);
+                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L);
+                if (!StartupPackPending) _selfTest?.Tick(this);
             }
             catch (Exception e) { Fail(e.Message); }
+        }
+
+        private bool TickStartupPack(FfxGame game)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            try
+            {
+                if (_startupPack is { } pack && View.Current?.World is { } world)
+                {
+                    var sample = (world.Map, world.PreviousMap, world.MapChange, world.EventFrame);
+                    if (_startupPackTrace && _startupPackLastWorld != sample)
+                        Debug.Log($"ffx: --loadpack title: map={sample.Map} previous={sample.PreviousMap} changing={sample.MapChange} eventFrame={sample.EventFrame} event={world.Event}");
+                    _startupPackLastWorld = sample;
+                    // Skip the project logo with the game's Start action. Do not depend on a UI
+                    // document or window focus: private screenshot runs may have neither.
+                    if (world is { Map: UI.OpeningView.ProjectLogoMap, MapChange: false } && now >= _startupPackNextStart)
+                    {
+                        TapUpdates(0x30, 3);
+                        _startupPackNextStart = now + 0.6;
+                    }
+                    // The first test20 visit immediately jumps to memochek. Only the return visit can load.
+                    if (world is { Map: 0x17, PreviousMap: 0x15c, MapChange: false })
+                    {
+                        if (!_startupPackSawTitle)
+                        {
+                            _startupPackSawTitle = true;
+                            _startupPackDeadline = now + StartupPackTimeout;
+                            // Do not leak the logo's Start pulse into the title menu.
+                            _input.ReleaseHeld(game);
+                        }
+                        if (world.EventFrame > 30)
+                        {
+                            Debug.Log("ffx: --loadpack: requesting load from the settled title");
+                            if (!game.RequestSaveLoad(pack, _startupPackClassic))
+                                return FailStartupPack(game.LastError);
+                            _startupPackResult = new byte[2048];
+                            _startupPack = null;
+                            _startupPackDeadline = now + StartupPackTimeout;
+                        }
+                    }
+                }
+                if (_startupPackResult is { } result)
+                {
+                    int code = game.TakeSaveLoad(result);
+                    if (code != 0)
+                    {
+                        string message = FfxGame.SaveResponseText(result);
+                        if (code != 1) return FailStartupPack(message);
+                        _startupPackResult = null;
+                        game.SetFocus(_focused);
+                        Debug.Log($"ffx: --loadpack: {message}");
+                        return true;
+                    }
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return FailStartupPack("the native plugin lacks the save-load ABI; rebuild and install it before building the player.");
+            }
+            if (now >= _startupPackDeadline)
+                return FailStartupPack(_startupPackResult != null ? $"no native load result within {StartupPackTimeout}s."
+                    : $"timed out waiting to request the load ({(_startupPackSawTitle ? "title did not settle" : "title not reached")}; last world: {_startupPackLastWorld}).");
+            return true;
+        }
+
+        private bool FailStartupPack(string why)
+        {
+            Fail($"--loadpack: {why}");
+#if !UNITY_EDITOR
+            Application.Quit(1);
+#endif
+            return false;
         }
 
         private void SendWindow(FfxGame game)
@@ -192,8 +315,8 @@ namespace FFXU.Runtime
             if (_assumeFocus) focused = true;
             _focused = focused;
             if (!Started || Game == null) return;
-            if (!focused) _input.ReleaseHeld(Game);
-            Game.SetFocus(focused);
+            if (!focused && !StartupPackPending) _input.ReleaseHeld(Game);
+            Game.SetFocus(focused || StartupPackPending);
         }
 
         /// <summary>

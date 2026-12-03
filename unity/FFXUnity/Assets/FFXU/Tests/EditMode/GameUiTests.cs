@@ -1,6 +1,7 @@
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests
 {
@@ -13,6 +14,26 @@ namespace FFXU.Tests
             Assert.That(view.Body, Is.EqualTo("Received Potion!"));
             Assert.That(view.Options, Is.EqualTo(new[] { "Save", "Leave" }));
             Assert.That(view.Cursor, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DialogueUsesChoiceMarkersAndClosesColorAtRowBoundaries()
+        {
+            var view = MessageView.Layout("{0a:32}Prompt{10:30}Yes{10:31}No{0a:31}", 2, 1);
+            Assert.That(view.Body, Does.Match("^<color=#[0-9a-fA-F]{6}>Prompt</color>$"));
+            Assert.That(view.Options, Has.Length.EqualTo(2));
+            Assert.That(view.Options[0], Does.EndWith("Yes</color>"));
+            Assert.That(view.Options[1], Does.EndWith("No</color>"));
+            Assert.That(view.Cursor, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void LiteralBracesSurviveAndUnknownCodesAreReportedOnce()
+        {
+            LogAssert.Expect(LogType.Warning, "FFXU: unhandled game text code {raw:fe}");
+            const string decoded = "{{literal}} {raw:fe}text{raw:fe}";
+            Assert.That(MessageView.Clean(decoded), Is.EqualTo("{literal} text"));
+            Assert.That(MessageView.Clean(decoded), Is.EqualTo("{literal} text"));
         }
 
         [TestCase(1280, 720)]

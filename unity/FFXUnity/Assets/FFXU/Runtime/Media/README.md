@@ -12,6 +12,16 @@ on the main thread; dispose the returned token before unloading its assets.
 Newer registrations take precedence for the same key. A movie replacement
 can keep the native soundtrack. End requests the game's native movie skip.
 
+Volumes: `FfxGame.SetAudioVolume(AudioVolume kind, int level)` sets the
+player's own level (master, music, voice, sound effects; 0..100) through the
+game's settings commands at the next native update (`ffxu_set_audio_volume`).
+`AudioVolume` is numbered as the native call (0 master, 1 music, 2 voice, 3
+sound effects); `AudioKind` (no master) stays the replacement registry's key.
+A replacement's hold (music or voice at 0) stays on top of the level, and a
+level change while held does not unmute it. `AudioHolds().levels` reads the
+levels back (-1 where the game's own settings rule). `MovieView.Volume`
+(0..1) scales a replacement movie's own soundtrack, times the game's master.
+
 Original WebM is extracted on demand to the classic cache of the player, not
 shipped. A fresh Luca extract was 33,946,139 bytes and took 0.32 s on the
 development machine. Unity 6.3 on Linux decoded its VP8 picture directly

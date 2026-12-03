@@ -29,7 +29,7 @@ namespace FFXU.Interop
     // ABI v2, native/include/ffx_unity.h and its area headers.
     internal static class NativeMethods
     {
-        const string Library = "ffx_unity_core";
+        internal const string Library = "ffx_unity_core";
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Buffer { public IntPtr Ptr; public uint Length; }
@@ -231,6 +231,12 @@ namespace FFXU.Interop
         internal static extern int ffxu_weapon_name(IntPtr g, long record, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_message_text(IntPtr g, uint update, uint window, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_localized_text(IntPtr g, uint index, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, uint encoding, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_loc_text(IntPtr g, long index, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -265,6 +271,9 @@ namespace FFXU.Interop
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void ffxu_set_movie_muted(IntPtr g, int on);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_set_audio_volume(IntPtr g, int kind, int level);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_esc_button(IntPtr g, long page, long index);

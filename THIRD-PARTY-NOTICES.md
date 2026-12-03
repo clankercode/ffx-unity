@@ -5,7 +5,13 @@ ported from [gd-ffx](https://github.com/yutamago/gd-ffx), available under either
 the [MIT](upstream/gd-ffx/LICENSE-MIT) or [Apache-2.0](upstream/gd-ffx/LICENSE-APACHE)
 license. The game core links to [ffx-rust](https://github.com/yutamago/ffx-rust),
 also available under either the [MIT](upstream/ffx-rust/LICENSE-MIT) or
-[Apache-2.0](upstream/ffx-rust/LICENSE-APACHE) license.
+[Apache-2.0](upstream/ffx-rust/LICENSE-APACHE) license. The native Anywhere
+loader adapts `ffx-host/src/harness.rs` from the pinned ffx-rust submodule
+under those same licences; copyright (c) 2026 the ffx-rust contributors.
+
+The live text adapter uses the ffx-rust `ffx-system`, `ffx-battle`,
+`ffx-kernel`, and `ffx-text` ports for macro and character handling under
+those same terms. No dictionary or character-table data is bundled.
 
 The classic importer (`native/ffx-import`), game-state C# generator
 (`native/ffx-state-cs`), `StateReader.cs`, and the native classic, encounter,
@@ -76,5 +82,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The `ffxu doctor` cache space probe uses `rustix` (MIT OR Apache-2.0)
-on Unix and `windows-sys` (MIT OR Apache-2.0) on Windows.
+The `ffxu doctor` cache space probe uses `rustix` (Apache-2.0 WITH
+LLVM-exception OR Apache-2.0 OR MIT) on Unix and `windows-sys` (MIT OR
+Apache-2.0) on Windows.

@@ -6,7 +6,6 @@ using System;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using FFXU.Api;
 using UnityEngine;
 using static FFXU.Interop.NativeMethods;
@@ -24,9 +23,12 @@ namespace FFXU.Interop
         public string WeaponName(long record, string language) => ReadText((b, n) => ffxu_weapon_name(_game, record, language, b, n));
         public string LocText(int index, string language) => ReadText((b, n) => ffxu_loc_text(_game, index, language, b, n));
         public string LocTextUtf8(int index, string language) => ReadText((b, n) => ffxu_loc_text_utf8(_game, index, language, b, n));
-        private static string Clean(string text) => Regex.Replace(text, @"\{[^}]*\}", "").Trim('\n', ' ');
-        public string FlashText(int index, string language) => Clean(LocTextUtf8(index, language).Replace("@el@", " ").Replace('\n', ' '));
-        public string FlashLines(int index, string language) => string.Join("\n", LocTextUtf8(index, language).Replace("\n", "@el@").Split("@el@").Select(Clean));
+        public string LocalizedText(uint index, string language, bool flash) =>
+            ReadText((b, n) => ffxu_localized_text(_game, index, language, flash ? 1u : 0u, b, n));
+        public string MessageText(uint update, uint window, string language) =>
+            ReadText((b, n) => Math.Max(0, ffxu_message_text(_game, update, window, language, b, n)));
+        public string FlashText(int index, string language) => FlashLines(index, language).Replace('\n', ' ');
+        public string FlashLines(int index, string language) => string.Join("\n", LocalizedText((uint)index, language, true).Replace("\n", "@el@").Split("@el@").Select(s => s.Trim()));
         public string GridNodeName(int kind, string language) => ReadText((b, n) => ffxu_grid_node_name(_game, kind, language, b, n));
         public string PlaceName(int index, string language) => ReadText((b, n) => ffxu_place_name(_game, index, language, b, n));
         public byte[] ClassicTexture(string path, int face) => Bytes(ffxu_classic_texture(_game, path, face, out var b), b);
@@ -90,6 +92,9 @@ namespace FFXU.Interop
         public double AudioMixLevel() => ffxu_audio_mix_level(_game);
         public AudioHoldState AudioHolds() => Parse<AudioHoldState>(ReadText((b, n) => ffxu_audio_holds(_game, b, n)));
         public void SetMovieMuted(bool on) => ffxu_set_movie_muted(_game, Bit(on));
+        /// <summary>The player's own level (0..100) for one volume, applied at the next native update through the
+        /// game's settings commands; replacement holds stay on top. False for a kind or level out of range.</summary>
+        public bool SetAudioVolume(AudioVolume kind, int level) => ffxu_set_audio_volume(_game, (int)kind, level) != 0;
         public bool EscButton(int page, int index) => ffxu_esc_button(_game, page, index) != 0;
         public bool EscPopUpAnswer(bool yes) => ffxu_esc_popup_answer(_game, Bit(yes)) != 0;
         public EscMenuState EscState() => Parse<EscMenuState>(ReadText((b, n) => ffxu_esc_state(_game, b, n)));
@@ -150,7 +155,16 @@ namespace FFXU.Interop
     [Serializable] public sealed class SoundInfo { public bool found; public int rate, channels, loop_begin, loop_end; }
     [Serializable] public sealed class MovieEvent { public bool opened, looping; public string name = "", path = ""; public uint player; }
     [Serializable] public sealed class MoviePlayback { public bool playing, paused, ended; public long frame; public uint player; public uint id; }
-    [Serializable] public sealed class AudioHoldState { public double master, music, voice, sfx; public bool music_held, voice_held; }
+    [Serializable] public sealed class AudioHoldState
+    {
+        public double master, music, voice, sfx;
+        public bool music_held, voice_held;
+        /// <summary>The player's levels by <see cref="AudioVolume"/> (0..100); -1 where the game's settings rule.</summary>
+        public int[] levels = Array.Empty<int>();
+    }
+    /// <summary>The volumes <see cref="FfxGame.SetAudioVolume"/> sets; numbered as the native call takes them
+    /// (not as FFXU.Runtime.Media.AudioKind, which has no master).</summary>
+    public enum AudioVolume { Master = 0, Music = 1, Voice = 2, Sfx = 3 }
     [Serializable] public sealed class EscMenuState
     {
         [SerializeField] private bool seen, open, parameters, popup, failed;

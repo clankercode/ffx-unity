@@ -6,14 +6,12 @@ namespace FFXU.Runtime
     {
         [SerializeField] private Material litMaterial = null;
 
-#if !UNITY_EDITOR
         // A player ignores the Editor's -quit and would run on. For the headless boot check
         // (-batchmode -quit) it quits after a couple of frames, unless the native game started
         // or a self-check runs: those (self-tests, benchmarks, shots) end with their own exit code.
-        private static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
-        private int framesBeforeQuit = 2;
+        internal static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
 
-        private static bool QuitAfterBoot()
+        internal static bool QuitAfterBoot()
         {
             if (!Application.isBatchMode) return false;
             string[] args = System.Environment.GetCommandLineArgs();
@@ -24,11 +22,13 @@ namespace FFXU.Runtime
             return true;
         }
 
+#if !UNITY_EDITOR
+        private int framesBeforeQuit = 2;
         private void Update()
         {
             if (!QuitAfterBoot())
             {
-                enabled = false;
+                if (!GameSettings.Flag("boot-first-frame")) enabled = false;
                 return;
             }
             if (GameHost.Instance is { Started: true } || --framesBeforeQuit > 0)
@@ -41,9 +41,17 @@ namespace FFXU.Runtime
         }
 #endif
 
+        private bool _loggedFirstFrame;
+        private void LateUpdate()
+        {
+            if (_loggedFirstFrame || !GameSettings.Flag("boot-first-frame") || !GameSettings.Flag("no-game")) return;
+            _loggedFirstFrame = true;
+            Debug.Log($"FFXU boot: no-game first frame at {Time.realtimeSinceStartupAsDouble:F3}s");
+        }
+
         private void Awake()
         {
-            if (Paths.Game == null || GameSettings.Flag("no-game"))
+            if (QuitAfterBoot() && (Paths.ExplicitGame == null || GameSettings.Flag("no-game")))
             {
                 if (Camera.main is Camera camera)
                     camera.transform.LookAt(new Vector3(0, 0.65f, 0));
@@ -57,7 +65,7 @@ namespace FFXU.Runtime
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = Color.black;
             }
-            Debug.Log("FFXU boot ok");
+            Debug.Log(BuildFlavor.IsRelease ? "FFXU boot ok (release)" : "FFXU boot ok (dev)");
         }
 
         private Transform Spawn(PrimitiveType kind, Vector3 position)

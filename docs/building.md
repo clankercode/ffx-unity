@@ -15,6 +15,13 @@ tools/unity.sh settings      # effective PlayerSettings and graphics API default
 
 Tests write NUnit XML reports to `.scratch/`. Editor runs are serialized by `.scratch/unity.lock` and use the shared memory cap. Logs and built players are local-only. Standalone uses Mono and .NET Standard 2.1, with default graphics APIs and both input backends (for IMGUI compatibility). The Unity splash screen is disabled in PlayerSettings; Unity 6000.3.29f1 with a Personal licence preserved that setting in both standalone players.
 
+Builds are dev by default (including progress builds), with the compact FPS HUD on.
+Use `FFXU_RELEASE=1 tools/unity.sh build linux64` (or `win64`) to compile a
+release-flavor player with the HUD off by default. This does not change project
+settings or Unity's Development Build setting. While playing, `-` toggles the HUD;
+`--fps` and `--no-fps` override the default for one run. F9's detailed frame panel
+supersedes the compact HUD. Automated and reference screenshot runs never show it.
+
 The headless boot check needs no game files:
 
 ```sh
@@ -68,13 +75,21 @@ tools/native.sh build linux && tools/native.sh install-unity linux
 tools/unity.sh build linux64
 export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
 mkdir -p .scratch/b1
-FFX_NO_STEAM=1 xvfb-run -a tools/capped.sh nice -n 10 \
+FFX_NO_STEAM=1 tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a \
   .build/player/linux64/FFXUnity.x86_64 -batchmode -logFile "$PWD/.scratch/b1/selftest.log" \
-  --data-dir="$PWD/.scratch/b1/selftest-data" --selftest
-FFX_NO_STEAM=1 xvfb-run -a tools/capped.sh nice -n 10 \
+  --data-dir="$PWD/.scratch/b1/selftest-data" --mute --selftest
+FFX_NO_STEAM=1 tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a \
   .build/player/linux64/FFXUnity.x86_64 -batchmode -logFile "$PWD/.scratch/b1/devsave.log" \
-  --data-dir="$PWD/.scratch/b1/devsave-data" --selftest-devsave --devsave=7
+  --data-dir="$PWD/.scratch/b1/devsave-data" --mute --selftest-devsave --devsave=7
 ```
+
+**Every automated player run goes through `tools/headless-env.sh`.** Unity's own engine audio (FMOD)
+starts before any of FFXU's code runs, so FFXU's mute flag can't stop it opening a device. With no
+PulseAudio it falls back to ALSA, which probes every sound card and, through the desktop's runtime
+folder, can reach the machine owner's live PipeWire session. It has also hung a player at start-up. The
+script gives the run a private, empty runtime folder and points PulseAudio, PipeWire, Wayland and D-Bus at
+nothing. It also makes ALSA's default device a null sink (`tools/null-alsa.conf`). A traced boot with it
+touches nothing under `/run/user` and opens `/dev/snd` 8 times, not about 8,000.
 
 `--devsave=N` requests a developer save once an event starts. F12 shows the
 developer overlay, F9 the frame times, F10 the options; F1-F4 always reach
