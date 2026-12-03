@@ -35,8 +35,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 6. **The machine is shared and short on memory.** Every heavy command (cargo, the Unity editor, a
    player, Godot, the game core) runs through `tools/capped.sh` (the shared 18 GB cap, no swap) with
    `nice -n 15` (`tools/unity.sh` and `tools/native.sh` do both; other projects' live tests stop when the
-   machine's load passes 30, 2026-12-04). At most two heavy jobs per lane at once. Never kill a process
-   you did not start, and kill yours by exact PID.
+   machine's load passes 30, 2026-12-04). **One FFXU build on the machine at a time:** cargo and Unity
+   wait for the main tree's `.scratch/build.lock` (`tools/native.sh`, `tools/unity.sh` and
+   `tools/capped.sh cargo|unity` take it; "Waiting for another FFXU build" means another lane's build is
+   running). Never bypass it. Never kill a process you did not start, and kill yours by exact PID.
 7. **The Unity editor only through the CLI.** Start it with `unity run`, `unity open`, `unity build`,
    `unity test` (never `Editor/Unity` directly: the licence lives in the CLI's sign-in). One editor
    at a time per project folder: take `flock` on `.scratch/unity.lock` around each editor run.
