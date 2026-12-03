@@ -56,6 +56,13 @@ namespace FFXU.Runtime.UI
         /// <summary>The fade one frame on: all the way in <see cref="FadeSeconds"/>, whatever the frame rate.</summary>
         internal static float Step(float fade, float target, float seconds) => Mathf.MoveTowards(fade, target, seconds / FadeSeconds);
         internal static float Ease(float t) => t * t * (3 - 2 * t);
+        /// <summary>
+        /// Where the glass is heading: fully on only behind a menu that was really opened (<see cref="Start"/>; the
+        /// warm-up's dry run of the open code is not one), in Glass mode, and not on a live page, where the picture
+        /// itself is what is being set.
+        /// </summary>
+        internal static float FadeTarget(MenuBackground mode, bool started, bool live) =>
+            started && mode == MenuBackground.Glass && !live ? 1 : 0;
 
         private readonly VisualElement _parent;
         private readonly UnityEngine.Events.UnityAction _beforeRender;
@@ -67,6 +74,7 @@ namespace FFXU.Runtime.UI
         internal MenuBackground Mode => _mode;
         /// <summary>0 (no glass) to 1 (the glass in full), before easing.</summary>
         internal float GlassFade => _fade;
+        internal float GlassTarget => _fadeTarget;
 
         // Each frame, before anything is drawn (also after the menu has closed, while the glass eases out).
         private void BeforeRender()
@@ -207,12 +215,16 @@ namespace FFXU.Runtime.UI
                 return;
             }
             if (!open) return;
-            var mode = Resolve(Settings.Mode, CausticGlass.Supported);
-            if (mode != _mode) SetMode(mode);
-            _live = live;
-            // On a live page the picture itself is what is being set: the glass steps aside.
-            _fadeTarget = mode == MenuBackground.Glass && !live ? 1 : 0;
-            if (mode != MenuBackground.Blur) return;
+            // (the warm-up's dry run comes here without Start: it walks the still's path below, as it always did)
+            bool started = Current == this;
+            if (started)
+            {
+                var mode = Resolve(Settings.Mode, CausticGlass.Supported);
+                if (mode != _mode) SetMode(mode);
+                _live = live;
+            }
+            _fadeTarget = FadeTarget(_mode, started, live);
+            if (started && _mode != MenuBackground.Blur) return;
             if (_capturedAt < 0)
             {
                 // The camera draws straight to the back buffer (no intermediate texture): no capture; keep the dim.
