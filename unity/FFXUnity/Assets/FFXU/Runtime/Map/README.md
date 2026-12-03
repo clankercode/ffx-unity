@@ -171,7 +171,9 @@ thing the player stands on (its middle within half the arrow's radius) is not mo
 Known: because people are never moved, a person's dot can sit half under a chest or an exit beside it.
 
 **Under the room map's frame.** A marker under the legend bar, the title, the badge or the compass is not drawn
-(`MapView.UnderChrome`): the frame would be drawn over it. The player's arrow always is.
+(`MapView.UnderChrome`): the frame would be drawn over it. The player's arrow always is, and the compass fades back
+while the arrow is under it. The title and the compass sit on dark backings, so they stay readable when the room is
+zoomed or slid under them.
 
 **Labels.** In the room map `MapLabels.Place` puts each exit's label above, below, right or left of its marker, near
 or further off, on the side with the most room, and joins the two with a line from the marker's edge. Neither the
