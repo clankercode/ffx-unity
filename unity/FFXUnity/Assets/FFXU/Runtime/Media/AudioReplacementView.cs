@@ -150,6 +150,7 @@ namespace FFXU.Runtime.Media
                 var source = gameObject.AddComponent<AudioSource>();
                 source.playOnAwake = false;
                 source.spatialBlend = 0;
+                source.mute = AudioPolicy.Muted; // plays on (its cue's state and timing kept), heard by nobody
                 c = new Channel(source);
                 _channels.Add(c);
             }

@@ -119,7 +119,49 @@ case ${1:-} in
         [[ $# -le 2 && ( $mode == EditMode || $mode == PlayMode ) ]] || usage
         results=$(mktemp --suffix=.xml "$scratch/unity-$mode.XXXXXXXX")
         printf '%s results: %s\n' "$mode" "$results"
-        editor test "$project" --mode "$mode" --output "$results" -- -nographics ;;
+        # Unity sometimes writes its results and then hangs in shutdown, holding the machine-wide
+        # lock (2026-12-04: nine minutes, every lane queued behind it). Once the results file
+        # stops growing, give the editor FFXU_UNITY_EXIT_GRACE seconds (default 120) to exit,
+        # then end it. Only the editor whose command line names this run's results file.
+        (
+            grace=${FFXU_UNITY_EXIT_GRACE:-120} size=-1 still=0
+            ours() {  # the Unity editor processes whose command line names this run's results file
+                local pid
+                for pid in $(pgrep -x Unity || true); do
+                    tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$results" && printf '%s ' "$pid"
+                done
+            }
+            while sleep 10; do
+                pids=$(ours)
+                now=$(stat -c %s -- "$results" 2>/dev/null || echo 0)
+                if [[ $now -gt 0 && $now == "$size" ]]; then still=$((still + 10)); else still=0; fi
+                size=$now
+                if [[ $now -eq 0 ]] || ! grep -q '</test-run>' -- "$results" 2>/dev/null; then
+                    [[ -z $pids && $now -gt 0 ]] && break
+                    continue
+                fi
+                [[ -z $pids ]] && break
+                if [[ $still -ge $grace ]]; then
+                    printf 'tools/unity.sh: the editor wrote %s but has not exited after %ss; ending it (PID %s)\n' \
+                        "$results" "$grace" "$pids" >&2
+                    kill $pids 2>/dev/null || true; sleep 10
+                    pids=$(ours)
+                    [[ -n $pids ]] && kill -9 $pids 2>/dev/null || true
+                    break
+                fi
+            done
+        ) &
+        watchdog=$!
+        status=0
+        editor test "$project" --mode "$mode" --output "$results" -- -nographics || status=$?
+        kill "$watchdog" 2>/dev/null || true
+        wait "$watchdog" 2>/dev/null || true
+        # A finished run whose editor had to be ended still has its results: judge by the file.
+        if [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
+            failed=$(grep -o '<test-run [^>]*' -- "$results" | grep -o 'failed="[0-9]*"' | grep -o '[0-9]*' || echo 1)
+            [[ ${failed:-1} == 0 ]] && status=0
+        fi
+        exit "$status" ;;
     csproj) [[ $# == 1 ]] || usage; run_method GenerateProjectFiles 'generated project files' ;;
     quickbuild)
         [[ $# == 1 ]] || usage
