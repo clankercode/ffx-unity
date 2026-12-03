@@ -3,12 +3,14 @@
 
 //! Game lifecycle and frame-boundary requests. Only the owner thread accesses Game.
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ffx_host::exec::{Shared, Stop};
+use ffx_bridge::Mem as _;
+use ffx_host::exec::{Exec, Next, Shared, Stop};
 use ffx_host::requests::Request;
+use ffx_host::table::{Args, Link, Ret};
 use serde_json::{Value, json};
 
 use crate::platform::{Bridge, UnityPlatform};
@@ -22,6 +24,102 @@ enum Job {
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
+type Results = Arc<Mutex<Vec<String>>>;
+
+type BoundaryJob = Box<dyn FnOnce(&mut Exec) -> Result<String, String> + Send>;
+
+#[derive(Default)]
+struct ParkState {
+    requested: bool,
+    parked: bool,
+    stopping: bool,
+    steps: u32,
+    pending: Vec<BoundaryJob>,
+    ready: Vec<BoundaryJob>,
+}
+
+#[derive(Default)]
+struct Boundary {
+    state: Mutex<ParkState>,
+    wake: Condvar,
+}
+
+// The core runs once per process; install the executor hook's context once.
+static FRAME_JOBS: OnceLock<(Arc<Boundary>, Results)> = OnceLock::new();
+
+impl Boundary {
+    fn state(&self) -> std::sync::MutexGuard<'_, ParkState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn stop(&self) {
+        let mut state = self.state();
+        state.stopping = true;
+        self.wake.notify_all();
+    }
+
+    fn wait_at_frame(&self, shared: &Shared) {
+        let mut state = self.state();
+        let mut held_at = None;
+        while state.requested && !state.stopping && state.steps == 0 && state.pending.is_empty() {
+            state.parked = true;
+            held_at.get_or_insert_with(|| shared.clock.now());
+            // Host-level cancellation can happen without going through Game::stop.
+            state = self
+                .wake
+                .wait_timeout(state, Duration::from_millis(100))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+            if shared.sync.stopping() {
+                state.stopping = true;
+            }
+        }
+        state.parked = false;
+        if !state.stopping {
+            // A job batch gets one update of its own only if no explicit step
+            // already permits this update. Jobs arriving later wait for the next boundary.
+            state.steps = state.steps.saturating_sub(1);
+            state.ready = std::mem::take(&mut state.pending);
+            if let Some(since) = held_at.filter(|_| shared.clock.is_real()) {
+                // Game_Main set `last` before entering animate. Remove just the
+                // parked duration from its scheduling debt, not from game time.
+                const LIMITER_LAST: u32 = 0x00cc_9d00;
+                let mut mem = ffx_host::arena::ArenaMem {
+                    arena: Arc::clone(shared.arena()),
+                };
+                let last: f64 = mem.read(LIMITER_LAST);
+                mem.write(LIMITER_LAST, last + (shared.clock.now() - since));
+            }
+        }
+    }
+}
+
+// TrophyGetError is the first unconditional call inside the original animate
+// body, after the host has published the snapshot, parked and serviced requests.
+fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
+    if exec.is_main()
+        && let Some((boundary, results)) = FRAME_JOBS.get()
+    {
+        let jobs = {
+            let mut state = boundary.state();
+            if state.stopping {
+                Vec::new()
+            } else {
+                std::mem::take(&mut state.ready)
+            }
+        };
+        for job in jobs {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
+                .unwrap_or_else(|_| Err("boundary job panicked".into()));
+            if let Ok(mut results) = results.lock() {
+                results.push(outcome.unwrap_or_else(|e| format!("err {e}")));
+            }
+        }
+    }
+    next.call(exec, args)
+}
 
 pub(crate) struct Game {
     pub(crate) bridge: Arc<Bridge>,
@@ -33,6 +131,7 @@ pub(crate) struct Game {
     pub(crate) results: Arc<Mutex<Vec<String>>>,
     shared: Arc<Mutex<Option<Arc<Shared>>>>,
     inbox: Inbox,
+    boundary: Arc<Boundary>,
     boot_speed: Arc<Mutex<f64>>,
     outcome: Arc<Mutex<Option<String>>>,
     thread: Option<JoinHandle<()>>,
@@ -133,6 +232,9 @@ impl Game {
         let speed_thread = Arc::clone(&boot_speed);
         let inbox: Inbox = Arc::default();
         let results = Arc::new(Mutex::new(Vec::new()));
+        let boundary = Arc::new(Boundary::default());
+        let _ = FRAME_JOBS.set((Arc::clone(&boundary), Arc::clone(&results)));
+        let boundary_thread = Arc::clone(&boundary);
         let dispatcher = (Arc::clone(&inbox), Arc::clone(&results));
         let native_opening = crate::abi::native_opening();
         let thread = thread::Builder::new()
@@ -147,6 +249,7 @@ impl Game {
                         &shared_thread,
                         &speed_thread,
                         dispatcher,
+                        boundary_thread,
                     )
                 }))
                 .unwrap_or_else(|_| "error: the game thread panicked".into());
@@ -175,6 +278,7 @@ impl Game {
             cloth: Vec::new(),
             snapshots: None,
             inbox,
+            boundary,
             results,
         })
     }
@@ -203,6 +307,7 @@ impl Game {
         let limit = Duration::from_secs_f64(seconds);
         let start = Instant::now();
         self.bridge.close();
+        self.boundary.stop();
         self.bridge.audio.stop();
         let mut asked = false;
         while !t.is_finished() {
@@ -321,6 +426,60 @@ impl Game {
         true
     }
 
+    pub(crate) fn set_paused(&mut self, on: bool) -> bool {
+        if !self.running() {
+            return self.fail("game is not running");
+        }
+        let mut state = self.boundary.state();
+        state.requested = on;
+        if !on {
+            state.steps = 0;
+            state.parked = false;
+            self.boundary.wake.notify_one();
+        }
+        true
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.running() && self.boundary.state().parked
+    }
+
+    pub(crate) fn step(&mut self, n: u32) -> bool {
+        if !self.running() {
+            return self.fail("game is not running");
+        }
+        {
+            let mut state = self.boundary.state();
+            if state.requested
+                && n != 0
+                && let Some(total) = state.steps.checked_add(n)
+            {
+                state.steps = total;
+                state.parked = false;
+                self.boundary.wake.notify_one();
+                return true;
+            }
+        }
+        self.fail("step requires pause and a positive in-range update count")
+    }
+
+    /// Run a job on the game thread at the next permitted update. A pending
+    /// job wakes a paused boundary for one update without resuming the game.
+    #[allow(dead_code)] // Used by the PC-menu ABI when that lane lands.
+    pub(crate) fn enqueue_boundary_job(
+        &mut self,
+        job: impl FnOnce(&mut Exec) -> Result<String, String> + Send + 'static,
+    ) -> bool {
+        if self.shared().is_none() || !self.running() {
+            return self.fail("game is not running or has not booted");
+        }
+        let mut state = self.boundary.state();
+        state.pending.push(Box::new(job));
+        state.parked = false;
+        self.boundary.wake.notify_one();
+        true
+    }
+
     fn enqueue(&mut self, job: Job) -> bool {
         if self.shared().is_none() || !self.running() {
             return self.fail("game is not running or has not booted");
@@ -394,6 +553,7 @@ fn run_game(
     shared: &Mutex<Option<Arc<Shared>>>,
     boot_speed: &Mutex<f64>,
     dispatcher: (Inbox, Arc<Mutex<Vec<String>>>),
+    boundary: Arc<Boundary>,
 ) -> String {
     let opts = ffx_host::Options {
         documents: Some(documents),
@@ -406,6 +566,7 @@ fn run_game(
         ..Default::default()
     };
     let mut table = ffx_host::ports::table();
+    assert!(table.chain(0x0064_8ff0, Link::Rust(run_frame_jobs)));
     crate::esc::register(&mut table);
     crate::flash::register(&mut table);
     crate::media::register(&mut table);
@@ -414,7 +575,6 @@ fn run_game(
         Err(e) => return format!("boot: {e}"),
     };
     let s = exec.shared();
-    install_dispatcher(s, dispatcher.0, dispatcher.1);
     crate::snapshots::observe(s);
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
@@ -423,6 +583,13 @@ fn run_game(
     if std::env::var_os("FFX_NO_CLOTH").is_none() {
         s.cloth.set_enabled(true);
     }
+    let weak = Arc::downgrade(s);
+    s.observers.add(Arc::new(move |_| {
+        if let Some(s) = weak.upgrade() {
+            boundary.wait_at_frame(&s);
+        }
+    }));
+    install_dispatcher(s, dispatcher.0, dispatcher.1);
     {
         let speed = boot_speed
             .lock()
@@ -462,6 +629,7 @@ mod tests {
             cloth: Vec::new(),
             snapshots: None,
             inbox: Arc::default(),
+            boundary: Arc::default(),
             results: Arc::default(),
         });
         // Release even if a regression blocks stop indefinitely, so the test fails instead of hanging.

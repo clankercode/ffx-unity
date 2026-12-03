@@ -11,6 +11,12 @@ audio but retains the native game. The next Play resumes the live game and
 keeps its original game and documents directories; restart the editor for a
 fresh boot or to change directories. Editor shutdown stops the game.
 
+`SetPaused` parks at a published native frame boundary; `IsPaused` acknowledges
+that the park has been reached. `Step(n)` permits exactly `n` updates, then the
+game parks again. Real time and native workers keep running during the park;
+the frontend owns menu audio ducking. A queued debugger menu job can permit one
+update without releasing the pause.
+
 `SetFast` uncaps native updates and mutes audio without stopping snapshot publication.
 Use it behind a skipping screen: Unity decides whether to present the snapshots.
 
