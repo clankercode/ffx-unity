@@ -53,10 +53,11 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// gd-ffx's own keys, never the game's: F7 (RemasterKey), F8 (Replacements.Key), F9 (FpsKey),
-        /// F10 (OptionsKey), F11 (FullscreenKey), F12 (DebugKey). F1 to F4 are the game's boosters.
+        /// FFXU's own keys, never the game's: Escape (the PC menu, or back), Minus (the FPS HUD), and gd-ffx's
+        /// F7 (RemasterKey), F8 (Replacements.Key), F9 (FpsKey), F10 (OptionsKey), F11 (FullscreenKey),
+        /// F12 (DebugKey). F1 to F4 are the game's boosters. The game binds nothing to Minus by default.
         /// </summary>
-        public static bool OwnKey(Key key) => key is Key.Escape or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12;
+        public static bool OwnKey(Key key) => key is Key.Escape or Key.Minus or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12;
 
         private static readonly int[] PadBits = { 1, 2, 4, 8, 16, 64, 128, 256, 512, 4096, 8192, 16384, 32768 };
         private static readonly string[] PadNames = { "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Start", "Left stick", "Right stick", "L1", "R1", "South", "East", "West", "North" };
