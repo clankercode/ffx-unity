@@ -96,6 +96,13 @@ entry, move it into that lane's brief and delete it here.
   values). Brief: `briefs/R3-caustic-glass.md`. Next lane when fewer than 8 agents are running; the menu wiring
   waits for B7 to land.
 
+- **KO'd fighters ragdoll** (owner, 2026-12-04: "when they're KO'd we should just let them ragdoll"). Drawing
+  only: a KO'd party member falls as a physics body and stays down instead of getting up to run off for an aeon. An
+  aeon's arrival and big hits push bodies, monsters and the aeon shove them, and on revive the body gets up where it
+  lies and runs back to its spot before the game needs it. Remastered only, with a setting to turn it off; the game's
+  outcomes and timing are unchanged. Brief: `briefs/R5-ragdolls.md`. Next lane when fewer than 8 agents are running,
+  after battle-ui's slice 2 (it shares the target marker).
+
 ## Design
 
 - **A full UI design pass** (owner, 2026-12-03): today's menus, subtitles, HUD and screens are functional first
