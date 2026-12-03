@@ -66,6 +66,7 @@ namespace FFXU.Runtime
             if (scaffold != null) scaffold.gameObject.SetActive(false);
             _camera = Camera.main;
             if (_camera == null) _camera = new GameObject("Classic Camera").AddComponent<Camera>();
+            if (_test == null || GameSettings.Flag("world-frame-times")) gameObject.AddComponent<ClassicFrameTimes>();
             _camera.clearFlags = CameraClearFlags.SolidColor;
             _camera.backgroundColor = Color.black;
             _camera.allowHDR = false;
