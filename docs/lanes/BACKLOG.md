@@ -20,3 +20,11 @@ entry, move it into that lane's brief and delete it here.
   cheap correct fix now. Recreating it waits for the underwater remaster.
 - **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
   (review-audio-movies), wired into B7's Audio page.
+
+## Design
+
+- **A full UI design pass** (owner, 2026-12-03): today's menus, subtitles, HUD and screens are functional first
+  versions; "we'll definitely need to redo them at some point later". One visual language across the welcome,
+  the Esc menu, the field menu, messages and subtitles, the battle UI, saves, the map and the overlays: type,
+  colour, motion, sound and controller focus. Starts after the functional lanes (B7, B8, B10, B12, B13, B14) land,
+  as its own lane with a written design and mock-ups for the owner first. Lane B11's safe area is its frame.

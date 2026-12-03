@@ -134,3 +134,41 @@ Report problems you find in other lanes' files instead of fixing them there.
 
 Commit in your worktree, `lane(first-run): ...`. When a slice is green, ask the lead to land it. Report at most 400
 words: what was built, the measured times, and what is known not to work.
+
+## The owner's feedback on the first version (2026-12-03)
+
+A follow-up slice, after the review's fixes. The owner: "a good start", but:
+
+1. **"Make it yours"** is worded strangely and doesn't say what the choice is. The screen is about preparing the
+   game's assets, so say that:
+   - Title: "Prepare the game".
+   - One line: FFX Unity builds its own copies of the game's models, textures and sounds from your install, and
+     never changes the install.
+   - The import choice is two clear options (radio buttons or a segmented control, not a toggle):
+     - "As needed": a fast start, about 128 MiB now;
+     - "Everything now": up to 9.7 GiB, about 5 minutes.
+
+     Each option states its size and time, and the free space is shown beside them.
+   - Language and the Steam-saves copy stay on this screen.
+2. **Say which folder.** This screen shows the chosen game folder as its own row: the source (Steam, the command
+   line, or the one you picked last time), the full path (wrapped or middle-ellipsised, with the full path on hover
+   or focus), and a "Change" action on that row. Never a bare "Change folder" with no folder shown.
+3. **"Find your game" starts with what was found.** Every detected game copy, and every Steam library even where no
+   copy was found, is a quick link at the top of the screen:
+   - a copy: its path and "Use this copy";
+   - a library: a row that opens the browser there.
+
+   The manual path entry and the browser come below them.
+4. **A better folder browser.** Replace the text field and "Parent folder" buttons with a real in-app browser:
+   - a breadcrumb path, with the typed path kept and completing as you type;
+   - a list of subfolders, navigable with keyboard, mouse, touch and pad;
+   - quick places: the Steam libraries, drives or mounts, home;
+   - live validation of the folder in view: a check mark when `FFX.exe` and `data/FFX_Data.vbf` are there, and
+     otherwise what's missing.
+
+   The system picker stays as an extra where it works.
+5. **The "Use this folder" button names its folder**, for example "Use ‘FINAL FANTASY FFX&FFX-2 HD Remaster’", and
+   the full path is visible next to it. It's enabled only when the folder in view checks out.
+
+Checks: screenshots of each changed screen in `.scratch/b8/`, at 16:9 and 21:9, with a long path. The
+`visual-review-and-fix` skill until both of its reviews pass. The self-tests still pass.
