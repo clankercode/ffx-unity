@@ -35,6 +35,12 @@ pub unsafe extern "C" fn ffxu_fx_events(g: *mut Game, out: *mut Buf) -> i32 {
     unsafe { with_game(g, |g| held(g, out, fxevents::take_events())) }
 }
 
+/// The newest update whose draw owners are stored, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_fx_owned_update() -> i64 {
+    fxevents::owned_update().map_or(-1, i64::from)
+}
+
 /// The recreated effects' owners of update `update`'s effect draws.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_fx_draw_owners(g: *mut Game, update: i64, out: *mut Buf) -> i32 {

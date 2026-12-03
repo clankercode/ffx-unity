@@ -203,6 +203,25 @@ namespace FFXU.Runtime
             catch (Exception e) { return Fail(e.Message); }
         }
 
+        /// <summary>Why the native game stopped, logged in full (the owner's build 010 ended with only "native game
+        /// stopped", 2026-12-04): the core's outcome (what <c>run_game</c> returned, or a panic), the run's stop
+        /// reason (<c>Stop</c>: a failed thread with its address, a hang, a milestone), the last error, and where the
+        /// game was. Returns the most specific of them for the failure message.</summary>
+        private static string StopReason(FfxGame game)
+        {
+            string error = game.LastError;
+            try
+            {
+                var state = game.State;
+                Debug.LogError($"ffx: native game stopped: outcome '{state.Outcome}', stop '{state.Stopped}', error '{state.Error}', " +
+                    $"map {state.Map} (previous {state.PreviousMap}), entrance {state.Entrance}, story {state.Story}");
+                foreach (var why in new[] { error, state.Stopped, state.Outcome })
+                    if (!string.IsNullOrEmpty(why)) return $"native game stopped: {why}";
+            }
+            catch (Exception e) { Debug.LogError($"ffx: native game stopped; its state is unreadable ({e.Message})"); }
+            return error.Length > 0 ? error : "native game stopped (no reason given)";
+        }
+
         private void Update()
         {
             if (!Started || Game is not { } game || Error.Length != 0) return;
@@ -210,7 +229,7 @@ namespace FFXU.Runtime
             {
                 SendWindow(game);
                 View.Refresh(game);
-                if (!game.IsRunning) { Fail(game.LastError is { Length: > 0 } why ? why : "native game stopped"); return; }
+                if (!game.IsRunning) { Fail(StopReason(game)); return; }
                 if (View.Error.Length != 0) { Fail(View.Error); return; }
                 if (StartupPackPending && !TickStartupPack(game)) return;
                 if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)
