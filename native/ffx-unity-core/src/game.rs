@@ -110,6 +110,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
                 std::mem::take(&mut state.ready)
             }
         };
+        crate::abi::saves::observe(exec);
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));
@@ -556,7 +557,7 @@ fn run_game(
     boundary: Arc<Boundary>,
 ) -> String {
     let opts = ffx_host::Options {
-        documents: Some(documents),
+        documents: Some(documents.clone()),
         gfx: ffx_host::gfx::Config {
             no_record: true,
             ..Default::default()
@@ -570,6 +571,7 @@ fn run_game(
     crate::esc::register(&mut table);
     crate::flash::register(&mut table);
     crate::media::register(&mut table);
+    crate::abi::saves::register(&mut table, &documents);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),

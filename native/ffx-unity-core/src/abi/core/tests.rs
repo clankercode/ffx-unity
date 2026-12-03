@@ -64,7 +64,8 @@ fn headless_real_clock_and_besaid_devsave() {
         .unwrap()
         .parent()
         .unwrap();
-    let docs = root.join(".scratch/native").join(docs.file_name().unwrap());
+    let data = root.join(".scratch/native").join(docs.file_name().unwrap());
+    let docs = data.join("documents");
     let dir = CString::new(dir).unwrap();
     let path = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
@@ -101,11 +102,29 @@ fn headless_real_clock_and_besaid_devsave() {
         json["update"],
         u32::from_le_bytes(packet[8..12].try_into().unwrap())
     );
+    use crate::abi::saves::{ffxu_request_save_pack, ffxu_take_save_pack};
+    let mut packed = [0_u8; 0x6900];
+    let mut metadata = [0; 1024];
+    let mut take_pack = || unsafe {
+        ffxu_take_save_pack(
+            g,
+            packed.as_mut_ptr(),
+            packed.len() as u32,
+            metadata.as_mut_ptr(),
+            metadata.len() as u32,
+        )
+    };
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    wait_for(g, || match take_pack() {
+        0 => false,
+        -1 => true,
+        other => panic!("title unexpectedly packed a field save: {other}"),
+    });
     assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
     let mut reply = String::new();
     wait_for(g, || {
         reply = text(g, ffxu_request_results);
-        reply != "[]"
+        reply.contains("developer save 7") || reply.contains("err ")
     });
     eprintln!("DevSave(7): {reply}");
     assert!(!reply.contains("err "));
@@ -113,6 +132,21 @@ fn headless_real_clock_and_besaid_devsave() {
         let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
         s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
     });
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    wait_for(g, || match take_pack() {
+        0 => false,
+        1 => true,
+        other => panic!("Besaid did not pack a save: {other}"),
+    });
+    assert_eq!(u16::from_le_bytes([packed[0xfa], packed[0xfb]]), 0x46);
+    assert_eq!(
+        u16::from_le_bytes([packed[0xf8], packed[0xf9]]),
+        u16::from(packed[0x4c])
+    );
+    assert_eq!(&packed[0x1a..0x1c], &packed[0x64f4..0x64f6]);
+    let summary: serde_json::Value =
+        serde_json::from_slice(unsafe { CStr::from_ptr(metadata.as_ptr()) }.to_bytes()).unwrap();
+    assert_eq!(summary["map"], 0x46);
     // A setter is accepted synchronously, but completion is reported by the
     // game-thread observer at the next frame boundary.
     let party = [0, 1, 2, 3, 4, 5, 6, 0xff];
@@ -164,6 +198,101 @@ fn headless_real_clock_and_besaid_devsave() {
     let resumed = update() - held - 6;
     eprintln!("resumed after hold/step: {resumed} updates in one second");
     assert!((10..=36).contains(&resumed));
+
+    use crate::abi::saves::{ffxu_request_load_pack, ffxu_save_book, ffxu_take_save_load};
+    let anywhere = data.join("anywhere");
+    assert_eq!(unsafe { ffxu_save_book(g) }, 0);
+    assert_eq!(
+        unsafe { ffxu_request_load_pack(g, packed.as_ptr(), 12, 1) },
+        0
+    );
+    let fingerprint = || {
+        fn walk(path: &Path, files: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+            for child in std::fs::read_dir(path).unwrap() {
+                let path = child.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, files);
+                } else {
+                    files.push((path.clone(), std::fs::read(path).unwrap()));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&docs, &mut files);
+        files.sort();
+        files
+    };
+    let classic_before = fingerprint();
+    let mut broken = packed;
+    broken[0x200] ^= 1;
+    assert_eq!(
+        unsafe { ffxu_request_load_pack(g, broken.as_ptr(), broken.len() as u32, 1) },
+        1
+    );
+    let mut load_code = 0;
+    let mut reply = [0; 1024];
+    let mut take_load = || {
+        load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+        load_code != 0
+    };
+    wait_for(g, &mut take_load);
+    assert_eq!(load_code, -1);
+    assert_eq!(unsafe { ffxu_save_book(g) }, 0);
+    let result = unsafe { CStr::from_ptr(reply.as_ptr()) }.to_string_lossy();
+    assert!(result.contains("CRC"), "{result}");
+    assert_eq!(
+        unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, 1) },
+        1
+    );
+    wait_for(g, || {
+        load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+        load_code != 0
+    });
+    let result = unsafe { CStr::from_ptr(reply.as_ptr()) }.to_string_lossy();
+    assert_eq!(load_code, 1, "{result}");
+    assert_eq!(unsafe { ffxu_save_book(g) }, 1);
+    wait_for(g, || anywhere.join("ffx_000").is_file());
+    assert_eq!(fingerprint(), classic_before);
+    let anywhere_auto = std::fs::read(anywhere.join("ffx_000")).unwrap();
+    assert_eq!(anywhere_auto.len(), 0x6900);
+    assert_eq!(
+        u16::from_le_bytes([anywhere_auto[0xfa], anywhere_auto[0xfb]]),
+        70
+    );
+    assert_eq!(
+        u16::from_le_bytes([anywhere_auto[0xf8], anywhere_auto[0xf9]]),
+        2
+    );
+    assert_eq!(&anywhere_auto[0x14..0x18], &packed[0x14..0x18], "gil");
+    assert_eq!(&anywhere_auto[5..12], &packed[5..12], "party");
+    assert_eq!(
+        &anywhere_auto[0x58..0x60],
+        &packed[0x58..0x60],
+        "event flags"
+    );
+    eprintln!(
+        "B14 book switch: anywhere/ffx_000 exists at map 70 entrance 2, all classic files byte-identical"
+    );
+    let classic_auto =
+        docs.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster/FINAL FANTASY X/ffx_000");
+    assert_eq!(
+        unsafe { ffxu_request_load_pack(g, packed.as_ptr(), packed.len() as u32, 0) },
+        1
+    );
+    wait_for(g, || {
+        load_code = unsafe { ffxu_take_save_load(g, reply.as_mut_ptr(), reply.len() as u32) };
+        load_code != 0
+    });
+    let result = unsafe { CStr::from_ptr(reply.as_ptr()) }.to_string_lossy();
+    assert_eq!(load_code, 1, "{result}");
+    assert_eq!(unsafe { ffxu_save_book(g) }, 0);
+    wait_for(g, || {
+        std::fs::metadata(&classic_auto).is_ok_and(|m| m.len() == 0x6900)
+    });
+    assert_eq!(
+        std::fs::read(anywhere.join("ffx_000")).unwrap(),
+        anywhere_auto
+    );
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, parked);
     let stopping = Instant::now();
