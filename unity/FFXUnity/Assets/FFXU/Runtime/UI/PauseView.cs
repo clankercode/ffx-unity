@@ -44,7 +44,7 @@ namespace FFXU.Runtime.UI
             _title = Ui.Label(_box, "ui-title"); _menu = ui.Menu(_box, "pc-rows"); _help = Ui.Label(_box);
             _pause = Ui.Panel(_dim, "pause", 290); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
             Ui.Label(_pause, "ui-title", "Pause");
-            ui.Menu(_pause, "resume").Present(_resume, 0, local: (_, click) => { if (click) _host.Tap(0x30); });
+            ui.Menu(_pause, "resume").Present(_resume, 0, local: (_, click) => { if (click) _host.TapUpdates(0x30); });
             _options = new OptionsPanel(_dim, ui);
             Ui.Show(_dim, false); Ui.Show(_pause, false);
         }
@@ -59,7 +59,7 @@ namespace FFXU.Runtime.UI
             if (hotkey && !_open && !_optionsOnly)
             {
                 _wantOptions = true; _wantOptionsUntil = now + 0.75;
-                host.Tap(0x01);
+                host.TapUpdates(0x01);
             }
             if (!wasOpen && _open)
             {
@@ -74,7 +74,7 @@ namespace FFXU.Runtime.UI
             if (wasOpen && !_open)
             {
                 host.Capture(this, false); _leaving = false;
-                if (_booster != 0) { host.Tap(_booster); _booster = 0; }
+                if (_booster != 0) { host.TapUpdates(_booster); _booster = 0; }
             }
             bool paused = !_open && !_optionsOnly && s.World.Paused;
             Ui.Show(_dim, Blocking || paused); Ui.Show(_pause, paused);
@@ -200,7 +200,7 @@ namespace FFXU.Runtime.UI
         {
             _leaving = true;
             _host.Capture(this, false);
-            _host.Tap(0x01);
+            _host.TapUpdates(0x01);
         }
     }
 }
