@@ -1,6 +1,7 @@
 using System;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -28,6 +29,71 @@ namespace FFXU.Tests
             Assert.That(pages.Length, Is.EqualTo(3), "the list given is not changed");
             Assert.That(DeveloperPage.Available, Is.EqualTo(BuildFlavor.IsDev));
             Assert.That(DeveloperPage.Available, Is.EqualTo(!BuildFlavor.IsRelease));
+        }
+
+        [Test]
+        public void TheOptionsShowTheDeveloperPageOnlyInDevBuilds()
+        {
+            string[] pages = OptionsPanel.Categories;
+            Assert.That(Array.IndexOf(pages, "Interface"), Is.EqualTo(OptionsPanel.InterfacePage));
+            if (BuildFlavor.IsDev)
+            {
+                Assert.That(pages.Length, Is.EqualTo(7));
+                Assert.That(pages[OptionsPanel.DeveloperPageIndex], Is.EqualTo("Developer"));
+                Assert.That(OptionsPanel.DeveloperPageIndex, Is.EqualTo(6), "last, after the player's pages");
+            }
+            else
+            {
+                Assert.That(pages.Length, Is.EqualTo(6));
+                Assert.That(OptionsPanel.DeveloperPageIndex, Is.EqualTo(-1));
+                Assert.That(pages, Has.No.Member("Developer"));
+            }
+        }
+
+        [Test]
+        public void TheMenuBackgroundIsSavedWithTheUsersSettings()
+        {
+            string dir = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                Assert.That(UserSettings.Load(dir).MenuBackground.Mode, Is.EqualTo(MenuBackground.Glass), "no file yet: glass, bright = sharp");
+                Assert.That(UserSettings.Load(dir).MenuBackground.Glass.Blur.Polarity, Is.EqualTo(MaskPolarity.BrightIsSharp));
+                var settings = UserSettings.Load(dir);
+                settings.MenuBackground.Mode = MenuBackground.Dim;
+                var look = CausticGlassLook.Default;
+                look.Blur.Polarity = MaskPolarity.BrightIsBlurred; look.Blur.MaxRadius = 20f; look.Caustics.Speed = .5f;
+                settings.MenuBackground.Glass = look;
+                settings.Save(dir);
+                var back = UserSettings.Load(dir);
+                Assert.That(back.MenuBackground.Mode, Is.EqualTo(MenuBackground.Dim));
+                Assert.That(back.MenuBackground.Glass, Is.EqualTo(look));
+                // a run's command line wins for the run and is not what is saved
+                var run = back.WithOverrides(n => n == "menu-background" ? "blur" : null, _ => false);
+                Assert.That(run.MenuBackground.Mode, Is.EqualTo(MenuBackground.Blur));
+                Assert.That(back.MenuBackground.Mode, Is.EqualTo(MenuBackground.Dim));
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
+        }
+
+        [Test]
+        public void TheBackdropFadesInAFifthOfASecondAndFallsBackToBlur()
+        {
+            Assert.That(PcMenuBackdrop.FadeSeconds, Is.EqualTo(.2f));
+            foreach (float rate in new[] { 30f, 60f, 240f })
+            {
+                float fade = 0; int frames = 0;
+                while (fade < 1 && frames < 1000) { fade = PcMenuBackdrop.Step(fade, 1, 1 / rate); frames++; }
+                Assert.That(frames / rate, Is.EqualTo(.2f).Within(1.01f / rate), $"opening at {rate} frames a second");
+                while (fade > 0 && frames < 2000) { fade = PcMenuBackdrop.Step(fade, 0, 1 / rate); frames++; }
+                Assert.That(frames / rate, Is.EqualTo(.4f).Within(2.02f / rate), "and closing");
+            }
+            Assert.That(PcMenuBackdrop.Ease(0), Is.EqualTo(0f));
+            Assert.That(PcMenuBackdrop.Ease(1), Is.EqualTo(1f));
+            Assert.That(PcMenuBackdrop.Ease(.5f), Is.EqualTo(.5f));
+            Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Glass, true), Is.EqualTo(MenuBackground.Glass));
+            Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Glass, false), Is.EqualTo(MenuBackground.Blur), "a device without the glass keeps the still");
+            Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Dim, false), Is.EqualTo(MenuBackground.Dim));
+            Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Blur, true), Is.EqualTo(MenuBackground.Blur));
         }
 
         [Test]
