@@ -130,11 +130,21 @@ namespace FFXU.Runtime.UI
                 case 4 when choice == null && s.World.PlayerControl && now - _entered > 0.5:
                     if (!_picked) { Finish(false, "the touch click did not pick option 1"); break; }
                     Debug.Log("ffx selftest: ok   the confirm picks option 1 (picked seen: True); the choice closed");
-                    Tap(host, 0x01); Next(now); break;
-                case 5 when ui.Pause.Screen == "Home" && now - _entered > 0.4:
-                    Shot("esc-menu"); _eventFrame = s.World.EventFrame; Next(now); break;
+                    var keyboard = UnityEngine.InputSystem.Keyboard.current;
+                    if (keyboard == null) { Finish(false, "ESC check requires an Input System keyboard"); break; }
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape));
+                    _eventFrame = (uint)Time.frameCount;
+                    Next(now); break;
+                case 5:
+                    if (ui.Pause.Screen != "Home" || s.Menus.EscMenu || Time.frameCount - _eventFrame > 1)
+                    { Finish(false, "Escape did not open the Unity menu on the next frame without the game's menu"); break; }
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(UnityEngine.InputSystem.Keyboard.current, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                    Debug.Log($"ffx selftest: PC menu display requested after {Time.frameCount - _eventFrame} frame(s)");
+                    Shot("esc-menu"); Next(now); break;
                 case 6 when now - _entered > 0.5:
-                    if (s.World.EventFrame != _eventFrame) { Finish(false, "event frame moved under ESC menu"); break; }
+                    if (s.Menus.EscMenu) { Finish(false, "the game's menu opened under Unity's menu"); break; }
+                    _eventFrame = s.Update;
+                    Debug.Log($"ffx selftest: PC menu held at update {_eventFrame}");
                     ui.Pause.SelectRow(1); Next(now); break;
                 case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.25:
                     Shot("options"); Next(now); break;

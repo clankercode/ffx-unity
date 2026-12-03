@@ -1,3 +1,4 @@
+using System;
 using FFXU.Api;
 using FFXU.Interop;
 using UnityEngine;
@@ -6,201 +7,247 @@ using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
 {
-    internal sealed class PauseView
+    internal sealed class PauseView : IDisposable
     {
         private enum Page { Home, Options, Features, Parameters, Confirm, Quit }
-        private static readonly string[] Home = { "Resume", "System setting", "Special features", "Change parameters", "Quit" };
-        private static readonly int[] HomeIds = { 0x217, 0x219, 0x21b, 0x21d, 0x21f };
-        private static readonly string[] Parameters = { "Get all items", "Unlock all skills", "MAX gil" };
+        private static readonly string[] Home = { "Resume", "Settings", "Special features", "Change parameters", "Quit to desktop" };
+        private static readonly string[] Parameters = { "Get all items", "Unlock all skills", "Maximum gil" };
         private static readonly int[] ParamIds = { 0x2b6, 0x2bd, 0x2c4 };
-        private readonly VisualElement _dim, _box, _pause;
-        private readonly Label _title, _help;
-        private readonly MenuList _menu;
+        private static readonly string[] ResumeLabel = { "Resume" };
+        private static readonly string[] KeyboardHelp = { "[Esc] Close    [↑↓] Select    [Enter] Confirm", "[Esc] Back    [↑↓] Select    [←→] Change    [Enter] Confirm" };
+        private static readonly string[] PadHelp = { "[View] Close    [D-pad] Select    [A] Confirm", "[B] Back    [D-pad] Select or change    [A] Confirm" };
+        private readonly VisualElement _dim, _box, _rail, _pause;
+        private readonly Label _title, _help, _noteLabel;
+        private readonly MenuList _menu, _categories;
         private readonly OptionsPanel _options;
-        private readonly string[][] _rows = { new string[5], null, new string[4], new string[3], new string[2], new string[2] };
-        private readonly bool[] _homeEnabled = { true, true, true, true, true };
+        private readonly string[][] _rows = { Home, null, new string[4], new string[3], new string[2], new[] { "Keep playing", "Quit to desktop" } };
+        private readonly bool[] _homeEnabled = { true, true, true, false, true };
+        private readonly Action<int, bool> _select, _category;
         private Page _page;
-        private int _cursor, _param, _booster;
-        private double _polled, _deadline;
-        private long _pending = -1;
-        private EscMenuState _esc;
+        private int _cursor, _param;
         private GameHost _host;
         private FfxGame _game;
-        private bool _open, _leaving, _wantOptions, _optionsOnly;
-        private double _wantOptionsUntil;
+        private Snapshot _snapshot;
+        private UiText _text;
+        private bool _open, _dirty, _pad, _warnedIggy, _direct;
+        private int _openedAt;
+        private double _deadline;
+        private long _pending;
         private string _note = "";
-        private readonly string[] _resume = { "Resume" };
-        internal bool Blocking => _open || _optionsOnly;
+        internal bool Blocking => _open;
         internal string Screen => _open ? _page.ToString() : _pause.style.display.value == DisplayStyle.Flex ? "Pause" : "";
         internal int Cursor => _cursor;
+        internal int SettingsCategory => _options.Category;
         internal void SelectRow(int row) => Select(row, true);
         internal void BackForTest() => Back();
+        internal void SetCategoryForTest(int index) => _options.SetCategory(index);
+        internal void ChangeSettingForTest() => _options.ChangeForTest();
 
         internal PauseView(VisualElement root, Ui ui)
         {
+            _select = Select;
+            _category = SetCategory;
+            var style = Resources.Load<StyleSheet>("pc-menu");
             _dim = new VisualElement { name = "pause-layer", pickingMode = PickingMode.Ignore };
+            if (style != null) _dim.styleSheets.Add(style);
             _dim.AddToClassList("ui-dimmer"); root.Add(_dim);
-            _box = Ui.Panel(_dim, "pc-menu", 560); Ui.Center(_box);
-            _title = Ui.Label(_box, "ui-title"); _menu = ui.Menu(_box, "pc-rows"); _help = Ui.Label(_box);
-            _pause = Ui.Panel(_dim, "pause", 290); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
-            Ui.Label(_pause, "ui-title", "Pause");
-            ui.Menu(_pause, "resume").Present(_resume, 0, local: (_, click) => { if (click) _host.Tap(0x30, 0.22); });
-            _options = new OptionsPanel(_dim, ui);
+            _dim.RegisterCallback<PointerUpEvent>(e =>
+            {
+                if (_open && e.target == _dim && e.button == 0) { Resume(); e.StopPropagation(); }
+            });
+            _box = Ui.Panel(_dim, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
+            var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
+            _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
+            Ui.Label(_rail, "pc-wordmark", "FFX Unity");
+            _categories = ui.Menu(_rail, "pc-categories");
+            _categories.Present(OptionsPanel.Categories, 0, local: _category);
+            var content = new VisualElement(); content.AddToClassList("pc-content"); body.Add(content);
+            _title = Ui.Label(content, "pc-heading", "Paused");
+            _menu = ui.Menu(content, "pc-rows");
+            _menu.Present(Home, 0, local: _select);
+            _options = new OptionsPanel(content, ui);
+            _noteLabel = Ui.Label(content, "ui-copy");
+            _help = Ui.Label(_box, "pc-help", KeyboardHelp[0]);
+            _pause = Ui.Panel(_dim, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
+            Ui.Label(_pause, "pc-heading", "Cutscene paused");
+            ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
             Ui.Show(_dim, false); Ui.Show(_pause, false);
         }
 
-        internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text, FlashScreens flash, double now)
+        // GameHost calls before forwarding physical input. A native freeze never gates drawing the UI.
+        internal void ReadOpenInput(GameHost host, FfxGame game)
         {
-            _host = host; _game = game;
-            bool wasOpen = _open;
-            _open = s.Menus.EscMenu;
+            if (!host.Focused) return;
             var k = Keyboard.current;
-            bool hotkey = k?.f10Key.wasPressedThisFrame == true;
-            if (hotkey && !_open && !_optionsOnly)
-            {
-                _wantOptions = true; _wantOptionsUntil = now + 0.75;
-                host.TapUpdates(0x01);
-            }
-            if (!wasOpen && _open)
-            {
-                _page = _wantOptions || _optionsOnly ? Page.Options : Page.Home;
-                _wantOptions = _optionsOnly = false;
-                _cursor = 0; _leaving = false; _pending = -1; _polled = 0;
-            }
-            if (_wantOptions && now > _wantOptionsUntil)
-            {
-                _wantOptions = false; _optionsOnly = true; _page = Page.Options;
-            }
-            if (wasOpen && !_open)
-            {
-                host.Capture(this, false); _leaving = false;
-                if (_booster != 0) { host.TapUpdates(_booster); _booster = 0; }
-            }
-            bool paused = !_open && !_optionsOnly && s.World.Paused;
-            Ui.Show(_dim, Blocking || paused); Ui.Show(_pause, paused);
-            Ui.Show(_box, _open && _page != Page.Options);
-            if (!Blocking) { _options.Tick(false, game, null, false, false, false, false, false); return; }
-            if (!_leaving) host.Capture(this, true);
-            if (now >= _polled)
-            {
-                _esc = game.EscState(); _polled = now + (_pending < 0 ? 0.12 : 0.04);
-                if (_pending >= 0 && (_esc.Done >= _pending || now > _deadline))
-                {
-                    bool answered = _esc.Done >= _pending && !_esc.Failed;
-                    _pending = -1;
-                    if (_page == Page.Parameters && answered && _esc.PopUp && _esc.Row == _param) { _page = Page.Confirm; _cursor = 1; }
-                    else if (_page == Page.Confirm) { _page = Page.Parameters; _cursor = _param; }
-                    else _note = answered ? flash.EscMessage ?? "Not available now." : "The game did not accept the request.";
-                }
-            }
             var p = Gamepad.current;
-            bool up = k?.upArrowKey.wasPressedThisFrame == true || p?.dpad.up.wasPressedThisFrame == true;
-            bool down = k?.downArrowKey.wasPressedThisFrame == true || p?.dpad.down.wasPressedThisFrame == true;
-            bool left = k?.leftArrowKey.wasPressedThisFrame == true || p?.dpad.left.wasPressedThisFrame == true;
-            bool right = k?.rightArrowKey.wasPressedThisFrame == true || p?.dpad.right.wasPressedThisFrame == true;
-            bool confirm = k?.enterKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || p?.buttonSouth.wasPressedThisFrame == true;
-            bool back = k?.escapeKey.wasPressedThisFrame == true || k?.xKey.wasPressedThisFrame == true || p?.buttonEast.wasPressedThisFrame == true;
-            if (!wasOpen) back = false;
-            bool wasOptions = _page == Page.Options;
-            if (hotkey && _open && !wasOptions) _page = Page.Options;
-            if (_page == Page.Options)
+            bool escape = k?.escapeKey.wasPressedThisFrame == true;
+            bool view = p?.selectButton.wasPressedThisFrame == true;
+            bool settings = k?.f10Key.wasPressedThisFrame == true;
+            if (!_open)
             {
-                if (back || hotkey && wasOptions) Back();
-                _options.Tick(Blocking && _page == Page.Options, game, Back, up, down, left, right, confirm);
+                if (!(escape || view || settings)) return;
+                _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = view;
+                _openedAt = Time.frameCount; _cursor = 0; _note = "";
+                host.CapturePcMenu(true);
+                PcMenuCore.Pause(game, true);
+                if (settings) { _page = Page.Options; _options.Show(game); }
+                else _page = Page.Home;
+                _dim.pickingMode = PickingMode.Position;
+                Ui.Show(_dim, true); Ui.Show(_box, true); Ui.Show(_pause, false);
                 return;
             }
-            _options.Tick(false, game, null, false, false, false, false, false);
-            if (_leaving) return;
-            if (back) Back();
-            else
+            if (_openedAt == Time.frameCount) return;
+            if (_options.Editing)
+            {
+                int scan = 0;
+                if (k != null)
+                    foreach (var key in k.allKeys)
+                        if (key.wasPressedThisFrame && !GameInput.OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int code)
+                        { scan = code; break; }
+                _options.CaptureBinding(escape || view, scan, GameInput.PressedPad(p));
+                return;
+            }
+            int pad = GameInput.PressedPad(p);
+            bool wasPad = _pad;
+            if (view || pad != 0) _pad = true;
+            else if (escape || settings || k?.anyKey.wasPressedThisFrame == true) _pad = false;
+            _dirty |= _pad != wasPad;
+            if (view || settings && _page == Page.Options) { Resume(); return; }
+            if (settings) { ShowOptions(); return; }
+            if (escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true) { Back(); return; }
+            bool up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true;
+            bool down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true;
+            bool left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true;
+            bool right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true;
+            bool confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true;
+            if (_page == Page.Options) { _options.Navigate(up, down, left, right, confirm); _dirty |= up || down; return; }
+            if (up || down)
             {
                 int n = _rows[(int)_page].Length;
-                if (up || left) _cursor = (_cursor + n - 1) % n;
-                if (down || right) _cursor = (_cursor + 1) % n;
-                if (confirm) Select(_cursor, true);
+                _cursor = (_cursor + (up ? n - 1 : 1)) % n; _dirty = true;
             }
-            if (_page == Page.Options) return;
-            Render(s, text);
+            if (confirm) Select(_cursor, true);
         }
 
-        private void Render(Snapshot s, UiText t)
+        internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
         {
+            _host = host; _game = game; _snapshot = s; _text = text;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (s.Menus.EscMenu && !_warnedIggy)
+            {
+                _warnedIggy = true;
+                Debug.LogWarning("ffx: the game's PC menu opened unexpectedly; closing it");
+                PcMenuCore.CloseUnexpected(game);
+            }
+            else if (!s.Menus.EscMenu) _warnedIggy = false;
+            _options.Tick(_open, now);
+            if (!_open)
+            {
+                Ui.Show(_dim, s.World.Paused || s.Menus.EscMenu);
+                Ui.Show(_pause, s.World.Paused && !s.Menus.EscMenu);
+                return;
+            }
+            bool available = PcMenuCore.ParametersEnabled(game);
+            if (_homeEnabled[3] != available) { _homeEnabled[3] = available; _dirty = true; }
+            if (_pending != 0)
+            {
+                int result = PcMenuCore.Result(game, _pending);
+                if (result != 0 || now >= _deadline)
+                {
+                    _pending = 0; _note = result > 0 ? "Applied." : "Could not apply the change."; _dirty = true;
+                }
+            }
+            if (!_dirty) return;
+            _dirty = false;
+            bool options = _page == Page.Options;
+            Ui.Show(_menu.Root, !options);
+            Ui.Show(_categories.Root, options);
+            Ui.Text(_help, (_pad ? PadHelp : KeyboardHelp)[_page == Page.Home ? 0 : 1]);
+            Ui.Text(_noteLabel, _note); Ui.Show(_noteLabel, _note.Length != 0);
+            if (options)
+            {
+                Ui.Text(_title, OptionsPanel.Categories[_options.Category]);
+                _categories.Present(OptionsPanel.Categories, _options.Category, local: _category);
+                return;
+            }
             var rows = _rows[(int)_page];
-            string title = "PC menu", help = "";
+            string title = "Paused";
             switch (_page)
             {
-                case Page.Home:
-                    for (int i = 0; i < Home.Length; i++) rows[i] = t.Loc(HomeIds[i], Home[i]);
-                    _homeEnabled[3] = _esc?.Parameters == true;
-                    break;
                 case Page.Features:
                     title = "Special features";
                     var b = s.Boosters;
-                    rows[0] = "F1 Turbo    " + (b.SpeedLevel == 0 ? "Normal" : b.SpeedLevel == 1 ? "×2" : "×4");
-                    rows[1] = "F2 Supercharge    " + (b.Powerup ? "On" : "Off");
-                    rows[2] = "F3 Enemy encounters    " + (b.Encounters == 0 ? "None" : b.Encounters == 2 ? "Frequent" : "Normal");
-                    rows[3] = "F4 Auto battle    " + (b.AutoBattle ? "On" : "Off");
-                    help = "Confirm to resume with the next mode."; break;
+                    rows[0] = b.SpeedLevel == 0 ? "Speed    Normal" : b.SpeedLevel == 1 ? "Speed    ×2" : "Speed    ×4";
+                    rows[1] = b.Powerup ? "Supercharge    On" : "Supercharge    Off";
+                    rows[2] = b.Encounters == 0 ? "Encounters    None" : b.Encounters == 2 ? "Encounters    Frequent" : "Encounters    Normal";
+                    rows[3] = b.AutoBattle ? "Auto battle    On" : "Auto battle    Off";
+                    break;
                 case Page.Parameters:
-                    title = t.Loc(0x21d, "Change parameters");
-                    for (int i = 0; i < Parameters.Length; i++) rows[i] = t.Loc(ParamIds[i], Parameters[i]) + "    " + t.Loc(0x2c8, "Get");
-                    help = _note.Length != 0 ? _note : t.Loc(ParamIds[_cursor] + 1, ""); break;
+                    title = "Change parameters";
+                    for (int i = 0; i < Parameters.Length; i++) rows[i] = _text.Loc(ParamIds[i], Parameters[i]);
+                    break;
                 case Page.Confirm:
-                    title = t.Loc(0x2c9, "This operation is irreversible.\nDo you want to use this function?");
-                    rows[0] = t.Loc(0x2ca, "Yes"); rows[1] = t.Loc(0x2cb, "No"); break;
-                case Page.Quit:
-                    title = "Quit the game?"; help = "Unsaved progress will be lost.";
-                    rows[0] = t.Loc(0x215, "Cancel"); rows[1] = t.Loc(0x21f, "Quit"); break;
+                    title = _text.Loc(0x2c9, "This can't be undone. Continue?");
+                    rows[0] = _text.Loc(0x2ca, "Yes"); rows[1] = _text.Loc(0x2cb, "No"); break;
+                case Page.Quit: title = "Unsaved progress will be lost."; break;
             }
-            Ui.Text(_title, title); Ui.Text(_help, help); Ui.Show(_help, help.Length > 0);
-            _menu.Present(rows, _cursor, (int)_page, _page == Page.Home ? _homeEnabled : null, Select);
+            Ui.Text(_title, title);
+            _menu.Present(rows, _cursor, (int)_page, _page == Page.Home ? _homeEnabled : null, _select);
         }
 
+        private void SetCategory(int row, bool confirm) { if (confirm) { _options.SetCategory(row); _dirty = true; } }
+        private void ShowOptions() { _options.Show(_game); _page = Page.Options; _note = ""; _dirty = true; }
         private void Back()
         {
+            _dirty = true; _note = "";
             switch (_page)
             {
                 case Page.Home: Resume(); break;
                 case Page.Options:
-                    _page = Page.Home; _cursor = 1;
-                    if (_optionsOnly) { _optionsOnly = false; _host.Capture(this, false); }
-                    break;
-                case Page.Confirm: Select(1, true); break;
+                    if (_options.Back()) return;
+                    _options.Hide();
+                    if (_direct) { Resume(); break; }
+                    _page = Page.Home; _cursor = 1; break;
+                case Page.Confirm: _page = Page.Parameters; _cursor = _param; break;
                 default: _page = Page.Home; _cursor = 0; break;
             }
         }
-
         private void Select(int row, bool confirm)
         {
-            _cursor = row;
-            if (!confirm || _pending >= 0 || _leaving) return;
+            _cursor = row; _dirty = true;
+            if (!confirm || !_open || _pending != 0) return;
+            _note = "";
             switch (_page)
             {
                 case Page.Home:
                     if (row == 0) Resume();
-                    else if (row == 1) { _page = Page.Options; _cursor = 0; }
+                    else if (row == 1) ShowOptions();
                     else if (row == 2) { _page = Page.Features; _cursor = 0; }
-                    else if (row == 3 && _esc?.Parameters == true) { _page = Page.Parameters; _cursor = 0; _note = ""; }
+                    else if (row == 3 && _homeEnabled[3]) { _page = Page.Parameters; _cursor = 0; }
                     else if (row == 4) { _page = Page.Quit; _cursor = 0; }
                     break;
-                case Page.Features: _booster = 0x3b + row; Resume(); break;
-                case Page.Parameters:
-                    _param = row; _note = "";
-                    if (_game.EscButton(13, row)) { WaitForGame(); Debug.Log($"ffx: ESC menu: Change parameters row {row} (EscMenuButtonClick [13, {row}])"); }
-                    break;
+                case Page.Features: Resume(); _host.TapUpdates(0x3b + row); break;
+                case Page.Parameters: _param = row; _page = Page.Confirm; _cursor = 1; break;
                 case Page.Confirm:
-                    if (_game.EscPopUpAnswer(row == 0)) { WaitForGame(); Debug.Log($"ffx: ESC menu: Change parameters row {_param}: {(row == 0 ? "yes" : "no")} (EscMenuPopUpConfirmed {(row == 0 ? 1 : 0)})"); }
+                    _page = Page.Parameters; _cursor = _param;
+                    if (row == 0)
+                    {
+                        _pending = PcMenuCore.Request(_game, _param);
+                        _deadline = Time.realtimeSinceStartupAsDouble + 2;
+                        _note = _pending == 0 ? "Not available now." : "Applying…";
+                    }
                     break;
                 case Page.Quit: if (row == 1) Application.Quit(); else Back(); break;
             }
         }
-
-        private void WaitForGame() { _pending = (_esc?.Done ?? 0) + 1; _deadline = Time.realtimeSinceStartupAsDouble + 2; }
         private void Resume()
         {
-            _leaving = true;
-            _host.Capture(this, false);
-            _host.TapUpdates(0x01);
+            if (!_open) return;
+            _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
+            Ui.Show(_box, false); Ui.Show(_dim, false);
+            _host.CapturePcMenu(false);
+            PcMenuCore.Pause(_game, false);
         }
+        public void Dispose() => Resume();
     }
 }

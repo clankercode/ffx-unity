@@ -9,6 +9,10 @@ namespace FFXU.Runtime
     internal sealed class GameInput
     {
         private readonly bool[] _sentKeys = new bool[256];
+        private readonly bool[] _blockedKeys = new bool[256];
+        private readonly bool[] _blockedMouse = new bool[5];
+        private readonly PadState[] _blockedPads = new PadState[4];
+        private bool _pcCaptured;
         private readonly double[] _taps = new double[256];
         private readonly bool[] _mouseButtons = new bool[5];
         private readonly Gamepad[] _pads = new Gamepad[4];
@@ -31,7 +35,7 @@ namespace FFXU.Runtime
 
         public void Tap(int scan, double until)
         {
-            if ((uint)scan > 255 || scan == 0) return;
+            if ((uint)scan > 255 || scan <= 1 || _pcCaptured) return;
             _taps[scan] = Math.Max(until, _taps[scan]);
         }
 
@@ -42,7 +46,7 @@ namespace FFXU.Runtime
         /// </summary>
         public void TapUpdates(int scan, int updates)
         {
-            if ((uint)scan > 255 || scan == 0) return;
+            if ((uint)scan > 255 || scan <= 1 || _pcCaptured) return;
             _queued[scan]++;
             _queuedHold[scan] = Math.Max(1, updates);
         }
@@ -51,23 +55,85 @@ namespace FFXU.Runtime
         /// gd-ffx's own keys, never the game's: F7 (RemasterKey), F8 (Replacements.Key), F9 (FpsKey),
         /// F10 (OptionsKey), F11 (FullscreenKey), F12 (DebugKey). F1 to F4 are the game's boosters.
         /// </summary>
-        public static bool OwnKey(Key key) => key is Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12;
+        public static bool OwnKey(Key key) => key is Key.Escape or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12;
+
+        private static readonly int[] PadBits = { 1, 2, 4, 8, 16, 64, 128, 256, 512, 4096, 8192, 16384, 32768 };
+        private static readonly string[] PadNames = { "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Start", "Left stick", "Right stick", "L1", "R1", "South", "East", "West", "North" };
+        internal static int PressedPad(Gamepad pad)
+        {
+            if (pad == null) return 0;
+            if (pad.dpad.up.wasPressedThisFrame) return 1;
+            if (pad.dpad.down.wasPressedThisFrame) return 2;
+            if (pad.dpad.left.wasPressedThisFrame) return 4;
+            if (pad.dpad.right.wasPressedThisFrame) return 8;
+            if (pad.startButton.wasPressedThisFrame) return 16;
+            if (pad.leftStickButton.wasPressedThisFrame) return 64;
+            if (pad.rightStickButton.wasPressedThisFrame) return 128;
+            if (pad.leftShoulder.wasPressedThisFrame) return 256;
+            if (pad.rightShoulder.wasPressedThisFrame) return 512;
+            if (pad.buttonSouth.wasPressedThisFrame) return 4096;
+            if (pad.buttonEast.wasPressedThisFrame) return 8192;
+            if (pad.buttonWest.wasPressedThisFrame) return 16384;
+            return pad.buttonNorth.wasPressedThisFrame ? 32768 : 0;
+        }
+        internal static void Bind(int action, int control, bool pad)
+        {
+            var prefs = UserSettings.Current;
+            var table = pad ? prefs.PadButtons : prefs.Keys;
+            Array.Resize(ref table, pad ? 16 : 256);
+            for (int i = 0; i < table.Length; i++)
+                if (table[i] == action) table[i] = 0;
+            int source = pad ? PadIndex(action) : action;
+            int destination = pad ? PadIndex(control) : control;
+            table[source] = action == control ? 0 : -1;
+            if (action != control) table[destination] = action;
+            if (pad) prefs.PadButtons = table; else prefs.Keys = table;
+        }
+        private static int PadIndex(int bit) { int i = 0; while ((bit >>= 1) != 0) i++; return i; }
+        internal static string BindingName(int action, bool pad)
+        {
+            var table = pad ? UserSettings.Current.PadButtons : UserSettings.Current.Keys;
+            for (int i = 0; i < table.Length && (!pad || i < 16); i++)
+                if (table[i] == action) return ControlName(pad ? 1 << i : i, pad);
+            int defaultIndex = pad ? PadIndex(action) : action;
+            return defaultIndex < table.Length && table[defaultIndex] != 0 ? "Unbound" : ControlName(action, pad);
+        }
+        private static string ControlName(int control, bool pad)
+        {
+            if (pad)
+            {
+                int index = Array.IndexOf(PadBits, control);
+                return index < 0 ? "Unbound" : PadNames[index];
+            }
+            if (Keyboard.current is { } k)
+                foreach (var key in k.allKeys)
+                    if (ScanCode.Of(key.keyCode) == control) return key.displayName;
+            return $"Scan {control:X2}";
+        }
 
         public void Poll(FfxGame game, bool focused, bool captured, long update)
         {
-            var keyboard = focused && !captured ? Keyboard.current : null;
-            bool canSend = focused && !captured;
+            var keyboard = Keyboard.current;
+            bool canSend = focused && !captured && !_pcCaptured;
             double now = Time.realtimeSinceStartupAsDouble;
             // Track the union of real and synthetic downs, and release on device removal.
             Span<bool> down = stackalloc bool[256];
             down.Clear();
             if (keyboard != null)
                 foreach (var key in keyboard.allKeys)
-                    if (key.isPressed && !OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int scan) down[scan] = true;
+                    if (!OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int source)
+                    {
+                        _blockedKeys[source] &= key.isPressed;
+                        if (canSend && key.isPressed && !_blockedKeys[source])
+                        {
+                            var bindings = UserSettings.Current.Keys;
+                            int scan = source < bindings.Length ? bindings[source] : 0;
+                            down[scan == -1 ? 0 : scan is > 1 and < 256 ? scan : source] = true;
+                        }
+                    }
             for (int i = 1; i < down.Length; i++)
             {
-                // A capturing view (the ESC menu, the options) takes the player's keys, not its own taps:
-                // gd-ffx's GameHost.Tap reaches the game while captured (PauseView's Resume taps Esc).
+                // Gameplay views may send their own taps while capturing. The PC menu clears them.
                 bool paced = false;
                 if (_holdUntil[i] != 0)
                 {
@@ -99,6 +165,25 @@ namespace FFXU.Runtime
         public void ReleaseForCapture(FfxGame game, bool focused, long update) => Poll(game, focused, true, update);
 
         /// <summary>Lets go of everything, the taps included (focus loss, leaving Play).</summary>
+        public void SetPcCapture(FfxGame game, bool on)
+        {
+            if (_pcCaptured == on) return;
+            _pcCaptured = on;
+            if (on) { ReleaseHeld(game); return; }
+            Array.Clear(_blockedKeys, 0, _blockedKeys.Length);
+            if (Keyboard.current is { } k)
+                foreach (var key in k.allKeys)
+                    if (key.isPressed && ScanCode.Of(key.keyCode) is int scan) _blockedKeys[scan] = true;
+            var m = Mouse.current;
+            _blockedMouse[0] = m?.leftButton.isPressed == true;
+            _blockedMouse[1] = m?.rightButton.isPressed == true;
+            _blockedMouse[2] = m?.middleButton.isPressed == true;
+            _blockedMouse[3] = m?.backButton.isPressed == true;
+            _blockedMouse[4] = m?.forwardButton.isPressed == true;
+            for (int i = 0; i < _pads.Length; i++)
+                _blockedPads[i] = _pads[i] != null ? ReadPad(_pads[i]) : default;
+        }
+
         public void ReleaseHeld(FfxGame game)
         {
             Array.Clear(_taps, 0, _taps.Length);
@@ -130,16 +215,19 @@ namespace FFXU.Runtime
             }
             else if (_mouseInside) game.MouseExited();
             _mouseInside = inside;
-            Button(game, 0, inside ? mouse.leftButton : null);
-            Button(game, 1, inside ? mouse.rightButton : null);
-            Button(game, 2, inside ? mouse.middleButton : null);
-            Button(game, 3, inside ? mouse.backButton : null);
-            Button(game, 4, inside ? mouse.forwardButton : null);
+            var physical = Mouse.current;
+            Button(game, 0, physical?.leftButton, inside);
+            Button(game, 1, physical?.rightButton, inside);
+            Button(game, 2, physical?.middleButton, inside);
+            Button(game, 3, physical?.backButton, inside);
+            Button(game, 4, physical?.forwardButton, inside);
         }
 
-        private void Button(FfxGame game, int index, ButtonControl button)
+        private void Button(FfxGame game, int index, ButtonControl button, bool active)
         {
-            bool down = button != null && button.isPressed;
+            bool pressed = button != null && button.isPressed;
+            _blockedMouse[index] &= pressed;
+            bool down = active && pressed && !_blockedMouse[index];
             if (_mouseButtons[index] == down) return;
             _mouseButtons[index] = down;
             game.MouseInput(new MouseEvent { Kind = MouseEvent.Button, ButtonId = index + 1, Pressed = down ? 1 : 0 });
@@ -153,6 +241,7 @@ namespace FFXU.Runtime
                     game.PadRemoved(i);
                     _pads[i] = null;
                     _sentPads[i] = default;
+                    _blockedPads[i] = default;
                 }
             foreach (var pad in Gamepad.all)
             {
@@ -166,7 +255,7 @@ namespace FFXU.Runtime
             for (int i = 0; i < _pads.Length; i++)
             {
                 if (_pads[i] == null) continue;
-                var next = active ? ReadPad(_pads[i]) : default;
+                var next = active ? FilterPad(ReadPad(_pads[i]), ref _blockedPads[i]) : default;
                 var old = _sentPads[i];
                 if (next.Buttons == old.Buttons && next.LeftTrigger == old.LeftTrigger && next.RightTrigger == old.RightTrigger
                     && next.ThumbLX == old.ThumbLX && next.ThumbLY == old.ThumbLY && next.ThumbRX == old.ThumbRX && next.ThumbRY == old.ThumbRY) continue;
@@ -174,6 +263,36 @@ namespace FFXU.Runtime
                 game.PadState(i, next);
                 _sentPads[i] = next;
             }
+        }
+
+        private static PadState FilterPad(PadState state, ref PadState barrier)
+        {
+            barrier.Buttons &= state.Buttons;
+            state.Buttons &= (ushort)~barrier.Buttons;
+            var binds = UserSettings.Current.PadButtons;
+            int buttons = state.Buttons;
+            for (int bit = 0; bit < binds.Length && bit < 16; ++bit)
+            {
+                int source = 1 << bit, target = binds[bit];
+                if (target == 0 || (state.Buttons & source) == 0) continue;
+                buttons &= ~source;
+            }
+            for (int bit = 0; bit < binds.Length && bit < 16; ++bit)
+                if (binds[bit] is > 0 and <= 32768 && (state.Buttons & (1 << bit)) != 0) buttons |= binds[bit];
+            state.Buttons = (ushort)buttons;
+            if (state.LeftTrigger <= 20) barrier.LeftTrigger = 0;
+            if (state.RightTrigger <= 20) barrier.RightTrigger = 0;
+            if (barrier.LeftTrigger > 20) state.LeftTrigger = 0;
+            if (barrier.RightTrigger > 20) state.RightTrigger = 0;
+            HoldStick(ref state.ThumbLX, ref state.ThumbLY, ref barrier.ThumbLX, ref barrier.ThumbLY);
+            HoldStick(ref state.ThumbRX, ref state.ThumbRY, ref barrier.ThumbRX, ref barrier.ThumbRY);
+            return state;
+        }
+
+        private static void HoldStick(ref short x, ref short y, ref short bx, ref short by)
+        {
+            if (Math.Abs((int)x) <= 6000 && Math.Abs((int)y) <= 6000) bx = by = 0;
+            if (Math.Abs((int)bx) > 6000 || Math.Abs((int)by) > 6000) x = y = 0;
         }
 
         private static PadState ReadPad(Gamepad p)
@@ -186,7 +305,7 @@ namespace FFXU.Runtime
             return new PadState
             {
                 Buttons = (ushort)(Mask(p.dpad.up, 1) | Mask(p.dpad.down, 2) | Mask(p.dpad.left, 4) | Mask(p.dpad.right, 8)
-                    | Mask(p.startButton, 0x10) | Mask(p.selectButton, 0x20) | Mask(p.leftStickButton, 0x40) | Mask(p.rightStickButton, 0x80)
+                    | Mask(p.startButton, 0x10) | Mask(p.leftStickButton, 0x40) | Mask(p.rightStickButton, 0x80)
                     | Mask(p.leftShoulder, 0x100) | Mask(p.rightShoulder, 0x200)
                     | Mask(p.buttonSouth, 0x1000) | Mask(p.buttonEast, 0x2000) | Mask(p.buttonWest, 0x4000) | Mask(p.buttonNorth, 0x8000)),
                 LeftTrigger = Trigger(p.leftTrigger), RightTrigger = Trigger(p.rightTrigger),
