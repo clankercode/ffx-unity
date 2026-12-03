@@ -265,9 +265,24 @@ namespace FFXU.Runtime.Looks
             Pass($"{count} picture(s)");
         }
 
+        // Mono's GetAllocatedBytesForCurrentThread reads 0 in the players, and the profiler's per-frame GC counter
+        // is not there either. Boehm's running total of bytes allocated (every thread, never decreases) is exact
+        // where the player's Mono exports it (the Linux player does); -1 elsewhere.
+        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
+        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
+        private static extern UIntPtr BoehmTotalBytes();
+        private static long Allocated()
+        {
+            if (!_boehm) return -1;
+            try { return (long)BoehmTotalBytes(); }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
+        }
+
         private sealed class Phase
         {
             public string Name = "";
+            /// <summary>The glass is on, but its caustics texture is not redrawn (the cost of the update alone shows).</summary>
+            public bool StillMask;
             public bool Glass;
             public int Repeat = 1, Draws;
             public double FrameMs, MedianMs, GpuMs, GcBytes;
@@ -284,6 +299,7 @@ namespace FFXU.Runtime.Looks
             {
                 new Phase { Name = "off" },
                 new Phase { Name = "glass", Glass = true },
+                new Phase { Name = "glass-still-mask", Glass = true, StillMask = true },
                 new Phase { Name = "glass-blur-x9", Glass = true, Repeat = 9 },
                 new Phase { Name = "glass-blur-x17", Glass = true, Repeat = 17 },
                 new Phase { Name = "caustics512-x1", Draws = 1 },
@@ -291,13 +307,12 @@ namespace FFXU.Runtime.Looks
                 new Phase { Name = "caustics512-x513", Draws = 513 },
             };
             _benchTexture = new CausticsTexture(new CausticsField(_look.Caustics), 512, 512, mips: false);
-            ProfilerRecorder gpu = default, gc = default;
+            ProfilerRecorder gpu = default;
             try { gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time"); }
             catch (ArgumentException) { }
-            try { gc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame"); }
-            catch (ArgumentException) { }
+            bool gcMeasured = Allocated() >= 0;
             var samples = new float[1 << 17];
-            const int rounds = 2;
+            const int rounds = 3;
             for (int round = 0; round < rounds; round++)
             {
                 foreach (var phase in phases)
@@ -305,31 +320,32 @@ namespace FFXU.Runtime.Looks
                     _view = phase.Glass ? View.Glass : View.Off;
                     _glass.Pass.Repeat = phase.Repeat;
                     SetBenchDraws(phase.Draws);
+                    if (_glass.Texture != null) _glass.Texture.UpdateRate = phase.StillMask ? 1e-4f : 0f;
                     QualitySettings.vSyncCount = 0;
                     Application.targetFrameRate = -1;
                     yield return new WaitForSecondsRealtime(1f);
                     int n = 0, gpuFrames = 0;
-                    double sum = 0, gpuSum = 0, gcSum = 0, until = Time.realtimeSinceStartupAsDouble + _benchSeconds;
+                    double sum = 0, gpuSum = 0, until = Time.realtimeSinceStartupAsDouble + _benchSeconds;
+                    long allocatedAtStart = Allocated();
                     while (Time.realtimeSinceStartupAsDouble < until && n < samples.Length)
                     {
                         yield return null;
                         float ms = Time.unscaledDeltaTime * 1000f;
                         samples[n++] = ms; sum += ms;
                         if (gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0) { gpuSum += gpu.LastValue * 1e-6; gpuFrames++; }
-                        if (gc.Valid && gc.Count > 0) gcSum += gc.LastValue;
                     }
                     if (QualitySettings.vSyncCount != 0 || Application.targetFrameRate > 0) { Fail("the frame rate was capped during the benchmark"); yield break; }
                     Array.Sort(samples, 0, n);
                     phase.FrameMs += sum / Math.Max(1, n) / rounds;
                     phase.MedianMs += (n > 0 ? samples[n / 2] : 0) / rounds;
                     if (gpuFrames > 0) phase.GpuMs += gpuSum / gpuFrames / rounds;
-                    phase.GcBytes += gcSum / Math.Max(1, n) / rounds;
+                    // (the window's own loop allocates nothing: the samples array is made before it)
+                    if (gcMeasured) phase.GcBytes += (Allocated() - allocatedAtStart) / (double)Math.Max(1, n) / rounds;
                     phase.Frames += n; phase.GpuFrames += gpuFrames;
                 }
             }
             if (gpu.Valid) gpu.Dispose();
-            bool gcMeasured = gc.Valid;
-            if (gc.Valid) gc.Dispose();
+            if (_glass.Texture != null) _glass.Texture.UpdateRate = 0f;
             SetBenchDraws(0);
             var text = new StringBuilder();
             text.Append("{\n");
