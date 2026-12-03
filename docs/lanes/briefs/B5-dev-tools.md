@@ -7,14 +7,14 @@ Read, in order: `docs/lanes/RULES.md` (follow it throughout; note rule 8 on GPU 
 
 ## Goal
 
-The tools every later lane uses to see, measure and check the game: a developer overlay, the F3 frame-time view,
+The tools every later lane uses to see, measure and check the game: a developer overlay, the F9 frame-time view,
 a benchmark mode that runs on the real GPU, the developer-save sweep with picture comparison against the reference
 oracle, and the first numbers against the owner's targets (160 fps on the development machine with the game's
 current graphics; design 2a).
 
 ## Scope
 
-- **F3 frame view**: replace the scaffold's placeholder `FpsOverlay` (you own it now) with a view over B2's
+- **F9 frame view** (F1-F4 are the game's boosters; design section 10): replace the scaffold's placeholder `FpsOverlay` (you own it now) with a view over B2's
   `FFXU.Runtime.FrameStats`: fps, mean, p50, p99, worst over the window, a graph of the last 240 frame times with
   lines at 6.25 ms (160 fps) and 10 ms (100 fps). UI Toolkit; no allocations per frame.
 - **Developer overlay** (F12; design 10.1), from gd-ffx's `DebugView.cs` as the reference: the game's state (map,
