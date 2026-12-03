@@ -15,6 +15,26 @@ namespace FFXU.Runtime.Saves
         public float[] position = Array.Empty<float>();
     }
 
+    public sealed class SaveHeader
+    {
+        public uint PlaySeconds { get; }
+        public uint Gil { get; }
+        public int Place { get; }
+        public byte[] Party { get; }
+
+        internal SaveHeader(byte[] bytes)
+        {
+            PlaySeconds = U32(bytes, 0x10);
+            Gil = U32(bytes, 0x14);
+            Place = bytes[0x18] | bytes[0x19] << 8;
+            Party = new byte[7];
+            Array.Copy(bytes, 5, Party, 0, Party.Length);
+        }
+
+        private static uint U32(byte[] data, int i) => (uint)data[i] | (uint)data[i + 1] << 8
+            | (uint)data[i + 2] << 16 | (uint)data[i + 3] << 24;
+    }
+
     [Serializable]
     public sealed class SaveEntry
     {
@@ -26,6 +46,7 @@ namespace FFXU.Runtime.Saves
         public string Id => id;
         public string Label => label;
         public bool Kept => kept;
+        public SaveHeader? Header { get; internal set; }
     }
 
     /// <summary>File operations only. Call from a worker, and serialize writes per library.</summary>
@@ -136,9 +157,9 @@ namespace FFXU.Runtime.Saves
                 if (entry.Stock)
                 {
                     var stock = StockDirectory(entry.Classic);
-                    if (stock == null || !int.TryParse(entry.id, out var slot) || slot < 0 || slot > 199)
+                    if (stock == null || !int.TryParse(entry.id, NumberStyles.None, CultureInfo.InvariantCulture, out var slot))
                         throw new IOException("Invalid stock save slot.");
-                    file = Path.Combine(stock, $"ffx_{slot:D3}");
+                    file = SlotPath(stock, slot);
                 }
                 else file = Path.Combine(EntryDirectory(entry), FileName);
                 if (!IsPlain(file, false)) throw new IOException("Missing save file or unsafe path.");
@@ -213,13 +234,142 @@ namespace FFXU.Runtime.Saves
         {
             var directory = StockDirectory(classic);
             if (directory == null) return;
-            for (int slot = 0; slot < 200; slot++)
+            foreach (var slot in SlotNumbers(directory))
             {
-                var file = Path.Combine(directory, $"ffx_{slot:D3}");
+                var file = SlotPath(directory, slot);
                 if (!IsPlain(file, false) || new FileInfo(file).Length != SaveSize) continue;
-                list.Add(new SaveEntry { Stock = true, Classic = classic, File = file,
-                    id = slot.ToString(CultureInfo.InvariantCulture), label = slot == 0 ? "Autosave" : $"Save {slot}",
-                    saved = System.IO.File.GetLastWriteTimeUtc(file).ToString("O", CultureInfo.InvariantCulture) });
+                list.Add(NumberedEntry(file, slot, classic));
+            }
+        }
+
+        private static string SlotPath(string directory, int slot) =>
+            Path.Combine(directory, "ffx_" + slot.ToString("D3", CultureInfo.InvariantCulture));
+
+        private static List<int> SlotNumbers(string directory)
+        {
+            var slots = new List<int>();
+            foreach (var path in Directory.EnumerateFileSystemEntries(directory, "ffx_*"))
+            {
+                var name = Path.GetFileName(path);
+                if (name.StartsWith("ffx_", StringComparison.Ordinal)
+                    && int.TryParse(name.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out var slot)
+                    && name == Path.GetFileName(SlotPath(directory, slot))) slots.Add(slot);
+            }
+            slots.Sort();
+            return slots;
+        }
+
+        // Indexing touches names only. The view can schedule a single page's
+        // file reads on a worker when its rows first scroll into view.
+        public List<int> IndexSlots(bool classic)
+        {
+            lock (_gate) return StockDirectory(classic) is { } directory ? SlotNumbers(directory) : new List<int>();
+        }
+
+        public List<SaveEntry> ReadSlotPage(bool classic, IReadOnlyList<int> slots, int start, int count)
+        {
+            if (start < 0 || count < 0 || start > slots.Count) throw new ArgumentOutOfRangeException();
+            lock (_gate)
+            {
+                var result = new List<SaveEntry>();
+                var directory = StockDirectory(classic);
+                if (directory == null) return result;
+                int end = start + Math.Min(count, slots.Count - start);
+                for (int i = start; i < end; ++i)
+                {
+                    var slot = slots[i];
+                    if (slot < 0) continue;
+                    try
+                    {
+                        var entry = ReadNumberedEntry(SlotPath(directory, slot), slot, classic);
+                        if (entry != null) result.Add(entry);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                return result;
+            }
+        }
+
+        private static SaveEntry NumberedEntry(string file, int slot, bool classic) => new()
+        {
+            Stock = true, Classic = classic, File = file,
+            id = slot.ToString(CultureInfo.InvariantCulture), label = slot == 0 ? "Autosave" : $"Save {slot}",
+            saved = System.IO.File.GetLastWriteTimeUtc(file).ToString("O", CultureInfo.InvariantCulture)
+        };
+
+        private static SaveEntry? ReadNumberedEntry(string file, int slot, bool classic)
+        {
+            if (!IsPlain(file, false)) return null;
+            using var reader = new BinaryReader(System.IO.File.OpenRead(file));
+            if (reader.BaseStream.Length != SaveSize) return null;
+            var bytes = reader.ReadBytes(0x40);
+            if (bytes.Length != 0x40) return null;
+            var entry = NumberedEntry(file, slot, classic);
+            entry.Header = new SaveHeader(bytes);
+            var json = file + ".json";
+            if (IsPlain(json, false) && new FileInfo(json).Length <= 65536)
+            {
+                try
+                {
+                    var sidecar = JsonUtility.FromJson<SaveEntry>(System.IO.File.ReadAllText(json));
+                    if (sidecar?.version == 1)
+                    {
+                        entry.metadata = sidecar.metadata;
+                        if (IsPlain(file + ".png", false)) entry.Thumbnail = file + ".png";
+                    }
+                }
+                catch (ArgumentException) { }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return entry;
+        }
+
+        public SaveEntry CopyAutosave(bool classic)
+        {
+            lock (_gate)
+            {
+                var directory = StockDirectory(classic) ?? throw new IOException("No autosave in this book.");
+                var source = SlotPath(directory, 0);
+                var bytes = Load(new SaveEntry { id = "0", Stock = true, Classic = classic });
+                var occupied = new HashSet<int>(SlotNumbers(directory));
+                int slot = 1;
+                string target;
+                for (;; slot = checked(slot + 1))
+                {
+                    target = SlotPath(directory, slot);
+                    if (!occupied.Contains(slot) && !System.IO.File.Exists(target + ".json")
+                        && !Directory.Exists(target + ".json") && !System.IO.File.Exists(target + ".png")
+                        && !Directory.Exists(target + ".png")) break;
+                }
+                var staged = Path.Combine(directory, ".copy-" + Guid.NewGuid().ToString("N"));
+                var published = new List<string>();
+                try
+                {
+                    System.IO.File.WriteAllBytes(staged, bytes);
+                    foreach (var (suffix, maxBytes) in new[] { (".json", 65536), (".png", 1024 * 1024) })
+                    {
+                        var from = source + suffix;
+                        if (!IsPlain(from, false) || new FileInfo(from).Length > maxBytes) continue;
+                        var to = target + suffix;
+                        System.IO.File.Copy(from, staged + suffix);
+                        System.IO.File.Move(staged + suffix, to);
+                        published.Add(to);
+                    }
+                    System.IO.File.Move(staged, target);
+                }
+                catch
+                {
+                    foreach (var path in published) System.IO.File.Delete(path);
+                    throw;
+                }
+                finally
+                {
+                    foreach (var suffix in new[] { "", ".json", ".png" })
+                        if (System.IO.File.Exists(staged + suffix)) System.IO.File.Delete(staged + suffix);
+                }
+                return ReadNumberedEntry(target, slot, classic) ?? throw new IOException("Copied save is unavailable.");
             }
         }
     }
