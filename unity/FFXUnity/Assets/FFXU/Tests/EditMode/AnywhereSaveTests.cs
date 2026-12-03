@@ -57,6 +57,22 @@ namespace FFXU.Tests.EditMode
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         }
 
+        [Test]
+        public void NewNumberedSavePublishesIntoAnEmptyBook()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-new-slot-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var library = new SaveLibrary(root);
+                var data = new byte[SaveLibrary.SaveSize];
+                library.WriteNumbered(true, null, data, "new");
+                var entry = library.ReadSlotPage(true, new[] { 1 }, 0, 1)[0];
+                Assert.That(entry.metadata, Is.EqualTo("new"));
+                Assert.That(library.Load(entry), Is.EqualTo(data));
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
         [TestCase(false, false)]
         [TestCase(true, true)]
         [TestCase(true, false)]
