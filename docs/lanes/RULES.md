@@ -94,9 +94,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   engine audio can reach the machine owner's desktop audio session, or hang at start-up (see
   `docs/building.md`). GPU benchmarks through the isolation script are the one exception: that script
   has its own private session.
-- **CPU limits** (the owner, 2026-12-04: three test players drove the load past 150 on 32 cores).
-  - **Per run:** every command run through `tools/capped.sh` gets four cores at most, and all of FFXU together
-    gets 12 (`tools/ffxu.slice`). For unattended runs, `tools/capped.sh --runtime-max=N` sets a
+- **CPU limits** (the owner, 2026-12-04: three test players drove the load past 150 on 32 cores; later the same
+  day, other projects' gates needed more room).
+  - **Per run:** every command run through `tools/capped.sh` gets three cores at most, and all of FFXU together
+    gets eight (`tools/ffxu.slice`). For unattended runs, `tools/capped.sh --runtime-max=N` sets a
     scope-wide deadline in seconds to clean up descendants that escape the inner player timeout.
   - **Under Xvfb:** `tools/headless-env.sh` limits the software renderer to two threads (`LP_NUM_THREADS`).
   - **Players at once:** run at most two players at the same time.
