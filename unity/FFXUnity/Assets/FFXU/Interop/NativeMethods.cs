@@ -273,6 +273,9 @@ namespace FFXU.Interop
         internal static extern void ffxu_set_movie_muted(IntPtr g, int on);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_set_audio_volume(IntPtr g, int kind, int level);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_esc_button(IntPtr g, long page, long index);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
