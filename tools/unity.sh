@@ -13,6 +13,9 @@ editor() {
     # the script holds .scratch/unity.lock (fd 9) from before the mirror sync to the end
     "$root/tools/capped.sh" nice -n 15 unity "$@"
 }
+# A batch editor starts a job worker per core whatever its CPU quota: about 30 runnable threads on this machine, which
+# other projects' load gates count (2026-12-04, load 56). Batch runs need few: two by default.
+jobs_args=(-job-worker-count "${FFXU_UNITY_JOB_WORKERS:-2}")
 # The project folder may be open in someone's interactive editor (Unity refuses a
 # second editor on one project). Then, or with FFXU_UNITY_MIRROR=1, editor runs use a
 # mirror under .scratch/: the sources are copied in before each run (Library/ and the
@@ -60,7 +63,7 @@ run_method() {
     # from deleting the previous invocation's log while waiting for the lock.
     log=$(mktemp "$log.XXXXXXXX")
     printf 'Unity Editor log: %s\n' "$log"
-    editor run "$project" --log-file "$log" --no-tail -- -nographics \
+    editor run "$project" --log-file "$log" --no-tail -- -nographics "${jobs_args[@]}" \
         -executeMethod "FFXU.Editor.BuildChecks.$1" || status=$?
     grep -E 'FFXU (compile|build|generated|settings|graphics)|error CS[0-9]+' "$log" || true
     if grep -qE 'error CS[0-9]+' "$log"; then
@@ -155,7 +158,7 @@ case ${1:-} in
         ) &
         watchdog=$!
         status=0
-        editor test "$project" --mode "$mode" --output "$results" -- -nographics || status=$?
+        editor test "$project" --mode "$mode" --output "$results" -- -nographics "${jobs_args[@]}" || status=$?
         kill "$watchdog" 2>/dev/null || true
         wait "$watchdog" 2>/dev/null || true
         # A finished run whose editor had to be ended still has its results: judge by the file.
