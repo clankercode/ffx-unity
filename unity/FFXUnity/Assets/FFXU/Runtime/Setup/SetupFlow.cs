@@ -520,9 +520,9 @@ namespace FFXU.Runtime.Setup
             Label(_body, "setup-section", "Prepare");
             string fullNeed = Size(check.fullBytes), free = Size(check.availableBytes);
             var mode = new RadioButtonGroup(null, new List<string> {
-                $"As needed — fast start, about {Size(check.onDemandBytes)} now; the rest as you play",
-                check.full ? $"Everything now — up to {fullNeed}, about 5 minutes"
-                    : $"Everything now — needs {fullNeed}; only {free} free",
+                $"As needed: a fast start, about {Size(check.onDemandBytes)} now",
+                check.full ? $"Everything now: up to {fullNeed}, about 5 minutes"
+                    : $"Everything now: needs {fullNeed}, only {free} free",
             }) { value = 0 };
             mode.AddToClassList("setup-modes");
             _body.Add(mode);
