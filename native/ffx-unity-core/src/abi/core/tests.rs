@@ -253,8 +253,23 @@ fn headless_real_clock_and_besaid_devsave() {
     assert_eq!(unsafe { ffxu_save_book(g) }, 1);
     wait_for(g, || anywhere.join("ffx_000").is_file());
     assert_eq!(fingerprint(), classic_before);
-    let anywhere_auto = std::fs::read(anywhere.join("ffx_000")).unwrap();
+    let anywhere_auto_path = anywhere.join("ffx_000");
+    let anywhere_auto = std::fs::read(&anywhere_auto_path).unwrap();
     assert_eq!(anywhere_auto.len(), 0x6900);
+    let fresh_pack = crate::abi::saves::BESAID_PACK_AT_AUTOSAVE
+        .lock()
+        .unwrap()
+        .take()
+        .expect("pack at the stock autosave boundary")
+        .unwrap();
+    let differing: Vec<_> = (4..0x6900)
+        .filter(|&i| fresh_pack[i] != anywhere_auto[i])
+        .collect();
+    assert!(
+        differing.is_empty(),
+        "fresh map pack differs from stock autosave at {differing:x?}"
+    );
+    assert_eq!(std::fs::read(&anywhere_auto_path).unwrap(), anywhere_auto);
     assert_eq!(
         u16::from_le_bytes([anywhere_auto[0xfa], anywhere_auto[0xfb]]),
         70
