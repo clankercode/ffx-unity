@@ -1,4 +1,4 @@
-# Known issue: the scene stalls after a movie's natural end (voice never served)
+# Fixed: the scene stalled after a movie's natural end
 
 Found in the B6 `audio-movies` review (2026-12-03). N2 reproduced it on `b2b7a03`: both players in an overlapping pair stalled, with `0x10` queued but no voice bank access. The Unity movie view and the Unity audio queue were not the cause.
 
