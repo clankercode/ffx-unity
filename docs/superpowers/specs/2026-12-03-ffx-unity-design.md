@@ -304,6 +304,23 @@ Effect geometry (FXDR from `ffx_host::vfx`) drawn with the game's blend states (
 cloth from `ffx_host::cloth`, screen fades, filters and distortion as gd-ffx's
 `EffectDrawView`/`ScreenEffects`. In the remastered path effects get HDR and bloom.
 
+**Recreated effects** (the owner, 2026-12-03). Glitchy or dated effects are recreated as FFXU's own, rather than
+repaired, so they can look their best and run smoothly at any frame rate. The first two are the pyreflies that
+rise from fallen fiends and the footsteps in sand.
+
+A registry maps a game effect (its stable id: map-scoped `level-fpN`, `magic-xxxx`, or a game event such as a
+footstep or a death) to an FFXU replacement:
+- a VFX Graph or GPU-particle prefab;
+- its own anchoring: the effect's or actor's world matrix from the snapshot;
+- its own timing: real time with the game's time scale, so it doesn't step at 30 Hz.
+
+When a replacement is registered and enabled, the classic FXDR draws for that id are skipped. The game still
+runs the effect's logic, sound and timing. Every replacement has a setting (Classic or Remastered effects, and
+per effect where it matters). The classic draw stays the fallback.
+
+The same registry is the seam Lua mods and content packs (section 11) use to add their own. Lane R1
+(`docs/lanes/briefs/R1-fx-remaster.md`).
+
 ### 7.4 2D rooms in 3D (R10)
 
 146 maps are painted 2D rooms (layered pictures over a walk mesh, fixed camera). gd-ffx's R7b
