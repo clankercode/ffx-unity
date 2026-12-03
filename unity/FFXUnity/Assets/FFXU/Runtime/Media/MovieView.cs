@@ -24,6 +24,12 @@ namespace FFXU.Runtime.Media
         /// of the game's master volume. The stock movie's sound is the game's mix and follows the native levels.</summary>
         public float Volume { get => _volume; set => _volume = float.IsNaN(value) ? 1 : Mathf.Clamp01(value); }
         private float _volume = 1;
+        /// <summary>The game's opening story movie (movie list row 0, <c>OPN_us</c>/<c>OPN_jp</c>; it plays in
+        /// room 371, znkd1300). "Skip the intro" skips it.</summary>
+        public const uint OpeningMovieId = 0;
+        /// <summary>The Unity frame of the last skip press, and of the frame the picture went (the same frame).</summary>
+        public int SkipPressFrame { get; private set; } = -1;
+        public int SkipPictureFrame { get; private set; } = -1;
         private FfxGame? _game;
         private MovieEvent? _active;
         private VideoPlayer _video = null!;
@@ -31,14 +37,21 @@ namespace FFXU.Runtime.Media
         private PanelSettings _settings = null!;
         private VisualElement _back = null!, _fade = null!;
         private Image _image = null!;
-        private Task<string?>? _stock;
+        private Task<string>? _stock;
         private AudioReplacements.Movie? _replacement;
-        private bool _visible, _failed, _skipQueued, _requested, _muted;
+        private bool _visible, _failed, _requested, _muted;
+        /// <summary>A skip was asked for this open: the picture stays black and the movie muted until Close.</summary>
+        private bool _skipping;
+        private bool _ahead;
         private int _revision = -1;
         private double _nextSeek;
-        private double _skipDeadline;
         private double _prepareDeadline;
         private double _traceAt;
+        private double _latencyAt;
+        private double _endedAt;
+        /// <summary>What lies between the game's movie frame and what is heard: the native queue's mean plus Unity's
+        /// DSP buffer, in seconds. The picture is shown that much later so it meets its sound.</summary>
+        private double _soundDelay;
         private float _master = 1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -91,13 +104,18 @@ namespace FFXU.Runtime.Media
             _image.style.height = Mathf.Max(0, w * (9f / 16));
         }
 
+        /// <summary>Asks the game to skip the movie playing. The picture goes (black until the game ends the movie) and
+        /// its sound with it, in this frame: the native side stops reading the movie's sound and drops the mixed sound not
+        /// yet played; only what Unity's own DSP buffer already holds still plays out. False when the movie cannot be
+        /// skipped (none, over, or forbidden here).</summary>
         public bool Skip()
         {
-            if (_game == null || _skipQueued || _active == null || _active.player != Playback.player || !Playback.playing || Playback.ended) return false;
-            if (!_game.RequestMovieSkip(Playback.player)) return false;
-            _skipQueued = true;
-            _skipDeadline = Time.realtimeSinceStartupAsDouble + 1;
-            ClearPicture();
+            if (_game == null || _active == null || _skipping || _active.player != Playback.player
+                || _active.seq != Playback.seq || !Playback.playing || Playback.ended) return false;
+            if (!_game.RequestMovieSkip(_active.player, _active.seq)) return false;
+            _skipping = true;
+            SkipPressFrame = SkipPictureFrame = Time.frameCount;
+            Black();
             return true;
         }
 
@@ -118,7 +136,7 @@ namespace FFXU.Runtime.Media
                     Close();
                     _active = e;
                     _revision = -1;
-                    Debug.Log($"ffx: movies: opened {e.name}");
+                    Debug.Log($"ffx: movies: opened {e.name} (open {e.seq})");
                 }
                 else if (!e.opened && e.player == _active?.player) Close();
             }
@@ -128,23 +146,36 @@ namespace FFXU.Runtime.Media
             if (GameSettings.Flag("selftest-movie") && Time.realtimeSinceStartupAsDouble > _traceAt)
             {
                 _traceAt = Time.realtimeSinceStartupAsDouble + 2;
-                Debug.Log($"ffx: movie trace: native player={state.player:x}/{_active.player:x} frame={state.frame} playing={state.playing} paused={state.paused} ended={state.ended} unity prepared={_video.isPrepared} frame={_video.frame} playing={_video.isPlaying} visible={_visible}");
+                Debug.Log($"ffx: movie trace: native player={state.player:x}/{_active.player:x} open={state.seq}/{_active.seq} id={state.id} frame={state.frame} playing={state.playing} paused={state.paused} ended={state.ended} skip pending={state.skip_pending} applied={state.skip_applied} unity prepared={_video.isPrepared} frame={_video.frame} playing={_video.isPlaying} visible={_visible} delay={_soundDelay * 1000:F0}ms");
             }
-            if (state.player != _active.player) return;
-            if (state.ended || (!state.playing && _visible)) { Close(); return; }
-            if (state.playing && !_skipQueued && (Keyboard.current?.endKey.wasPressedThisFrame == true
-                || (UI.OptionsPanel.SkipIntro && state.id == 0 && host?.View.Current?.World.Map == 132))) Skip();
-            if (_skipQueued)
+            if (state.player != _active.player || state.seq != _active.seq) return;
+            if (_skipping && (state.ended || !state.playing))
             {
-                if (Time.realtimeSinceStartupAsDouble < _skipDeadline) return;
-                // The native thread can reject a stale request after it was queued.
-                _skipQueued = false;
-                _revision = -1;
-                _requested = false;
+                // Skipped: black until the script terminates the player (its event closes the view above), at most 2 s.
+                if (_endedAt == 0) _endedAt = Time.realtimeSinceStartupAsDouble;
+                else if (Time.realtimeSinceStartupAsDouble - _endedAt > 2) Close();
+                return;
             }
+            if (state.ended || (!state.playing && _visible)) { Close(); return; }
+            if (_skipping)
+            {
+                // The native side refused the request it had accepted (the movie forbids skips): picture and sound back.
+                if (state.skip_rejected && !state.skip_pending && !state.skip_applied)
+                {
+                    Debug.LogWarning($"ffx: movies: the skip of {MovieName} was refused; playing on");
+                    _skipping = false;
+                    _back.style.display = DisplayStyle.None;
+                    _revision = -1;
+                    _requested = false;
+                }
+                else return;
+            }
+            if (state.playing && (Keyboard.current?.endKey.wasPressedThisFrame == true
+                || (UI.OptionsPanel.SkipIntro && state.id == OpeningMovieId)) && Skip()) return;
             if (_failed)
             {
-                if (state.playing && !_skipQueued && _skipDeadline == 0) Skip();
+                // No picture to show: end the movie as soon as the game allows (retried each frame until it does).
+                if (state.playing) Skip();
                 return;
             }
 
@@ -165,13 +196,14 @@ namespace FFXU.Runtime.Media
             if (_stock != null && _stock.IsCompleted)
             {
                 string? path = _stock.IsCompletedSuccessfully ? _stock.Result : null;
+                string why = _stock.Exception?.GetBaseException().Message ?? "the cache has no file";
                 _stock = null;
                 if (_replacement == null)
                 {
                     if (path != null && File.Exists(path)) Prepare(null, path, false);
                     else
                     {
-                        Debug.LogWarning($"ffx: movies: {MovieName} is unavailable in the local cache; ending the movie");
+                        Debug.LogWarning($"ffx: movies: {MovieName} is unavailable in the local cache ({why}); ending the movie");
                         _failed = true;
                     }
                 }
@@ -179,10 +211,19 @@ namespace FFXU.Runtime.Media
             if (!_video.isPrepared && _prepareDeadline > 0 && Time.realtimeSinceStartupAsDouble >= _prepareDeadline)
                 OnError(_video, "decoder did not prepare within 10 seconds");
             if (_failed || !_video.isPrepared || !state.playing) return;
-            bool paused = state.paused || host?.View.Current?.World.Paused == true;
-            double time = Math.Max(0, state.frame) * 1001.0 / 30000;
+            bool paused = state.paused || host?.View.Current?.World.Paused == true || game.IsPaused;
+            if (Time.realtimeSinceStartupAsDouble >= _latencyAt)
+            {
+                _latencyAt = Time.realtimeSinceStartupAsDouble + .5;
+                _soundDelay = SoundDelay(game);
+            }
+            // The stock movie's sound comes through the game's mix (its queue and Unity's DSP buffer); the picture
+            // is shown that much behind the game's frame so the two meet. A replacement's own sound is Unity's.
+            double delay = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0 ? 0 : _soundDelay;
+            double time = Math.Max(0, Math.Max(0, state.frame) * 1001.0 / 30000 - delay);
+            double last = _video.length > 0 ? Math.Max(0, _video.length - 1 / Math.Max(1, _video.frameRate)) : 0;
             if (_active.looping && _video.length > 0) time %= _video.length;
-            else if (_video.length > 0) time = Math.Min(time, Math.Max(0, _video.length - 1 / Math.Max(1, _video.frameRate)));
+            else if (_video.length > 0) time = Math.Min(time, last);
             // Start decoding before seeking. On Linux, setting time before the first frame
             // can leave the player prepared/playing indefinitely with frame == -1.
             double now = Time.realtimeSinceStartupAsDouble;
@@ -191,7 +232,12 @@ namespace FFXU.Runtime.Media
                 _video.time = time;
                 _nextSeek = now + .5;
             }
-            if (paused) { if (_video.isPlaying) _video.Pause(); }
+            // A movie that does not loop holds its last frame: a VideoPlayer past its end would start over.
+            bool atEnd = !_active.looping && _video.frameCount > 0 && _video.frame >= (long)_video.frameCount - 1;
+            // Ahead of its (delayed) time by about three frames: hold the frame until the time catches up.
+            double lead = _video.frame >= 0 ? _video.time - time : 0;
+            _ahead = _ahead ? lead > .02 && lead < 1 : lead > .1 && lead < 1;
+            if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)
             {
@@ -207,6 +253,17 @@ namespace FFXU.Runtime.Media
                 if (Effects.EffectsRuntime.Instance?.Fade is { } fade)
                     _fade.style.backgroundColor = fade.Colour;
             }
+        }
+
+        /// <summary>The native queue's mean delay plus Unity's DSP buffer, in seconds (capped at half a second).</summary>
+        private static double SoundDelay(FfxGame game)
+        {
+            AudioSettings.GetDSPBufferSize(out int frames, out int buffers);
+            double dsp = (double)frames * buffers / Math.Max(1, AudioSettings.outputSampleRate);
+            double queue = 0;
+            try { queue = game.State.AudioMeanQueuedMs / 1000; }
+            catch (InvalidOperationException) { }
+            return Math.Clamp(queue + dsp, 0, .5);
         }
 
         private void ImportStock()
@@ -232,6 +289,7 @@ namespace FFXU.Runtime.Media
         private void OnError(VideoPlayer player, string error)
         {
             Debug.LogWarning($"ffx: movies: could not decode {MovieName}: {error}");
+            if (_skipping) { _failed = true; return; } // already black and silent until the native end
             ClearPicture();
             if (_replacement != null) { _replacement = null; ImportStock(); }
             else _failed = true;
@@ -244,15 +302,24 @@ namespace FFXU.Runtime.Media
             if (_game?.IsRunning == true) _game.SetMovieMuted(value);
         }
 
-        private void ClearPicture()
+        /// <summary>The movie's frame gone, the black backdrop kept (no stale world behind a skipped movie), and the
+        /// replacement's own sound stopped with the player. A muted stock sound stays muted.</summary>
+        private void Black()
         {
             _video.Stop();
             _prepareDeadline = 0;
             _image.image = null;
-            _back.style.display = DisplayStyle.None;
+            _back.style.display = DisplayStyle.Flex;
             _fade.style.backgroundColor = Color.clear;
             _visible = false;
             _nextSeek = 0;
+            _ahead = false;
+        }
+
+        private void ClearPicture()
+        {
+            Black();
+            _back.style.display = DisplayStyle.None;
             Mute(false);
         }
 
@@ -262,8 +329,8 @@ namespace FFXU.Runtime.Media
             _active = null;
             _stock = null;
             _replacement = null;
-            _failed = _requested = _skipQueued = false;
-            _skipDeadline = 0;
+            _failed = _requested = _skipping = false;
+            _endedAt = 0;
             Playback = new MoviePlayback();
         }
 

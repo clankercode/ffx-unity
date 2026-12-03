@@ -10,7 +10,12 @@ with `AudioReplacements.Register`, or a movie by basename (`lci`, or a specific
 language such as `lci_us`) with `RegisterMovie` / `RegisterMovieFile`. Register
 on the main thread; dispose the returned token before unloading its assets.
 Newer registrations take precedence for the same key. A movie replacement
-can keep the native soundtrack. End requests the game's native movie skip.
+can keep the native soundtrack. `RegisterMovieFile` takes only a full local
+path (no drive-relative `C:file`, no UNC share, no `\\?\` or `\\.\` device path) to an existing `.webm`,
+`.mp4`, `.m4v` or `.mov` file; a pack confines it to its own folder with the
+`root` argument or `AudioReplacements.AllowedRoots`. End requests the game's
+native movie skip; with "Skip the intro" on, the opening movie (movie id 0,
+`OPN_us`/`OPN_jp`, room 371) is skipped as soon as the game allows it.
 
 Volumes: `FfxGame.SetAudioVolume(AudioVolume kind, int level)` sets the
 player's own level (master, music, voice, sound effects; 0..100) through the
@@ -27,9 +32,28 @@ shipped. A fresh Luca extract was 33,946,139 bytes and took 0.32 s on the
 development machine. Unity 6.3 on Linux decoded its VP8 picture directly
 (1280 × 720 at 30000/1001 fps); Windows playback was not verified.
 The Unity video player draws it without playing its audio: audio
-continues in the game mix. Movie state owns pause, seek and lifetime. The
-native skip asks the decoder to seek to EOF and tells the game scripts that
-the movie ended. The scripts still own teardown.
+continues in the game mix. Movie state owns pause, seek and lifetime; the
+picture also pauses while the native updates are parked (F12's developer
+panel, `FfxGame.IsPaused`), and a movie that does not loop holds its last
+frame. The stock picture is shown behind the game's movie frame by the
+native queue's mean delay plus Unity's DSP buffer (about 200 ms, capped at
+0.5 s), so it meets its sound; it holds a frame when it runs ahead. The offset
+was not measured against a real output device.
+
+The skip (End, or "Skip the intro"): in the press frame the picture goes
+(black until the game ends the movie), the movie's read callback delivers
+only silence from then on, and the mixed sound not yet handed to Unity is
+dropped (the output queue held silent). At the next game update the movie
+channel's volume is set to 0 (`PVideoPlaybackWin32_setVolume`) and the queue
+flushed again. Once the movie has shown frame 2 (`+0x6e4` set; the same writes
+at frame 0 hung the game thread in ff33's live test), and unless the game
+forbids skips there (`+0x74e`), the game's own armed-skip writes follow
+(`PhyFMVPlayerManager_handleInput`: frame 0xfffe, `g_FMVSkipped`, finished,
+playing cleared). ffx-rust's `PVideoPlaybackWin32_seek` is a stub, so nothing
+seeks: the scripts see the end and tear the player down. What can still be
+heard after the press is what Unity's own DSP buffer already holds (up to
+1024 x 4 frames, 85 ms at 48 kHz). A request names the movie's open
+(`seq`), so it never applies to a later movie on the same player.
 
 Player checks (use the isolated launch, fresh data directory and Steam-off
 settings from `docs/building.md`):
@@ -38,12 +62,30 @@ settings from `docs/building.md`):
   Add `--media-seconds=120` for the Besaid sample, or `--media-battle` for
   a battle sample. The verdict reports native mix queue delay separately
   from Unity's DSP buffer capacity; neither measures hardware latency.
-- `--selftest-movie --devsave=22` checks the movie picture and skip; add
-  `--movie-natural` to let it end normally. `--movie-screenshot=PATH`
-  requests a local screenshot before the end. Never commit it.
+- `--selftest-movie --devsave=22` checks the movie picture and skip. Its
+  `ffx: movie skip trace:` lines cover the ten Unity frames after the press:
+  the press frame and the frame the picture went (the same), the mix and
+  output levels, the movie's reads after the press (their peak RMS must be
+  0), and in game updates when the channel was silenced, the skip applied
+  and the player terminated. Add `--movie-natural` to let it end normally
+  (up to 300 s). After a natural end the scene must reach a new map within
+  120 s; otherwise it fails with "no map change within 120 s after the
+  movie's natural end", the known stall in
+  `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it shows
+  under load). That failure is known and does not block this lane. `--movie-screenshot=PATH` requests a local screenshot
+  before the end. Never commit it. Both exit on their own after the verdict
+  (a 15 s fallback exit covers a stalled quit).
 
-A startup `FMOD Error! Fail to create SFX project` for the JP `0001.fev`
-SFX bank also occurs in the reference player. The supported archive has
-`0000.fev` but no `0001.fev`; the native event system reports file not found
-and the game clears only that bank. Other projects load. This is not a
-Unity output-device error.
+Latency: the audio selftest measured a native mean queue of 112.5 ms plus
+Unity's DSP buffer capacity of 85.3 ms (1024 x 4 at 48 kHz). The brief's
+target of under 120 ms in total is **not met: about 200 ms before the
+device**. The DSP buffer is the project's `ProjectSettings/AudioManager.asset`
+setting, which this lane does not own.
+
+A startup `FMOD Error! Fail to create SFX project` names the run
+language's `SFX/<US|JP>/0001.fev` (US in this lane's runs). The original game
+asks for that bank too and FMOD answers file not found: the game folder has
+no `0001.fev` (ffx-rust's docs/host.md, "6 projects loaded ... 0001.fev is
+missing in the game folder"; docs/formats/audio-platform.md). The other
+projects load and no sound is lost. The warning is explained here, not
+silenced; it is not a Unity output-device error.
