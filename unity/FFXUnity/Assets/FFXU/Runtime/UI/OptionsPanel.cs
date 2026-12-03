@@ -20,7 +20,6 @@ namespace FFXU.Runtime.UI
         private static readonly int Glow = Shader.PropertyToID("_ffx_glow");
         private static readonly FullScreenMode[] Modes = { FullScreenMode.FullScreenWindow, FullScreenMode.Windowed, FullScreenMode.ExclusiveFullScreen };
         private static readonly string[] ModeNames = { "Borderless", "Windowed", "Fullscreen" };
-        private static readonly double[] Speeds = { 0.25, 0.5, 1, 2, 4, 8 };
         internal static readonly string[] Categories = { "Display", "Graphics", "Audio", "Game", "Controls", "Interface" };
         /// <summary>Pages whose settings change the picture: the live scene shows behind them, not the still.</summary>
         private static readonly bool[] LivePreview = { true, true, false, false, false, false };
@@ -123,7 +122,12 @@ namespace FFXU.Runtime.UI
             Audio("Voice", () => _prefs.Voice, () => _prefs.MuteVoice, (v, m) => { _prefs.Voice = v; _prefs.MuteVoice = m; });
             Audio("Movies", () => _prefs.Movies, () => _prefs.MuteMovies, (v, m) => { _prefs.Movies = v; _prefs.MuteMovies = m; });
             Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; });
-            Choice(3, "Game speed", () => $"×{_prefs.Speed:0.##}", d => { _prefs.Speed = Speeds[Cycle(Array.IndexOf(Speeds, _prefs.Speed), d, Speeds.Length)]; _game?.SetSpeed(Run().Speed); }, "speed");
+            Choice(3, "Game speed", () => $"×{_prefs.Speed:0.##}", d =>
+            {
+                var speeds = UserSettings.Speeds;
+                _prefs.Speed = speeds[Cycle(UserSettings.SpeedIndex(_prefs.Speed), d, speeds.Length)];
+                _game?.SetSpeed(Run().Speed);
+            }, "speed");
             Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
             Choice(3, "Text language · restart", () => _prefs.TextLanguage.Length == 0 ? "Game default" : _prefs.TextLanguage.ToUpperInvariant(), d =>
             {
@@ -338,6 +342,17 @@ namespace FFXU.Runtime.UI
                 if (rows[i].Audio != null) rows[i].Audio.Select(selected);
                 else rows[i].Element.EnableInClassList("ui-row-selected", selected);
             }
+        }
+
+        /// <summary>
+        /// A speed hotkey's step: stored like choosing it on the Game page (saved, the row shows it), applied by the
+        /// caller. A press, not a frame: the row's label is rebuilt here.
+        /// </summary>
+        internal void SetSpeed(double speed)
+        {
+            _prefs.Speed = speed;
+            Persist(false);
+            Refresh(GamePage, false);
         }
 
         private void Persist(bool now)

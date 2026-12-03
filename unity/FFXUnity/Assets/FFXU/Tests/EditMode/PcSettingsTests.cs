@@ -66,6 +66,32 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void SpeedHotkeysStepThroughTheListAndStopAtTheEnds()
+        {
+            Assert.That(UserSettings.Speeds, Is.EqualTo(new[] { 0.25, 0.5, 1, 1.5, 2, 4, 8 }));
+            Assert.That(UserSettings.SpeedNotices.Length, Is.EqualTo(UserSettings.Speeds.Length));
+            Assert.That(UserSettings.SpeedNotices[UserSettings.SpeedIndex(1.5)], Is.EqualTo("Game speed ×1.5"));
+            double Step(double from, int direction) => UserSettings.Speeds[UserSettings.StepSpeed(from, direction)];
+            Assert.That(Step(1, 1), Is.EqualTo(1.5), "x1.5 sits between x1 and x2");
+            Assert.That(Step(1.5, 1), Is.EqualTo(2));
+            Assert.That(Step(2, -1), Is.EqualTo(1.5));
+            Assert.That(Step(1.5, -1), Is.EqualTo(1));
+            Assert.That(Step(8, 1), Is.EqualTo(8), "the fast end stays put");
+            Assert.That(Step(0.25, -1), Is.EqualTo(0.25), "the slow end stays put");
+            // A value not in the list (a hand-edited file, --speed=3) snaps to the nearest before stepping.
+            Assert.That(UserSettings.SpeedIndex(3), Is.EqualTo(Array.IndexOf(UserSettings.Speeds, 2.0)));
+            Assert.That(UserSettings.SpeedIndex(1.2), Is.EqualTo(Array.IndexOf(UserSettings.Speeds, 1.0)));
+            Assert.That(UserSettings.SpeedIndex(100), Is.EqualTo(UserSettings.Speeds.Length - 1));
+            Assert.That(UserSettings.SpeedIndex(0), Is.EqualTo(0));
+            Assert.That(Step(3, 1), Is.EqualTo(4));
+            // A saved x1.5 survives the clamp and the reload.
+            var settings = UserSettings.Load(_dir);
+            settings.Speed = 1.5;
+            settings.Save(_dir);
+            Assert.That(UserSettings.Load(_dir).Speed, Is.EqualTo(1.5));
+        }
+
+        [Test]
         public void RunOverridesNeverReplaceSavedPreferences()
         {
             var settings = UserSettings.Load(_dir);
