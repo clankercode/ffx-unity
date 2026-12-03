@@ -46,6 +46,16 @@ The owner, 2026-12-03:
 
 ## Design
 
+**The owner's rules for the save file (2026-12-03), above everything below:**
+- **Never change the game's save file.** Its format and contents are exactly what the game writes and reads.
+- **Extra data lives beside it.** Use an auxiliary file next to it, or one container (a `.zip`, for example) that
+  holds the untouched game file plus FFXU's own auxiliary file. FFXU controls and versions that file.
+  - Choose one of the two. A sidecar next to `ffx_NNN` keeps the game file directly usable.
+  - Whichever you choose, FFXU detects and loads plain game saves too: any `ffx_NNN` with no auxiliary data, and the
+    player's imported Steam saves.
+- **This version loads back into the same room, at its entrance.** Exact placement is not in this version: no
+  position restore code. Record the position in the auxiliary file only if it's free, for later.
+
 1. **What a save is.** A game-format save file (0x6900 bytes, packed the way the game packs one: header, CRC,
    tail), plus a sidecar (`.json`):
    - the exact position, facing and walk-mesh triangle;
