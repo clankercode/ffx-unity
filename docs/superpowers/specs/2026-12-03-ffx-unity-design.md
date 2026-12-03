@@ -1,8 +1,8 @@
 # FFX Unity (FFXU): design
 
-Date: 2026-12-03. Status: working design, written while the owner is away (the goal's directive is
-to proceed without pausing; the open questions are in `REQUIREMENTS.md`, "Open questions for Max",
-each with the default this design takes until answered).
+Date: 2026-12-03. Status: working design. The owner answered the open questions and added
+"Further details" in `REQUIREMENTS.md` (2026-12-03 evening); section 2a records the decisions
+and what they change. Where an older section disagrees with section 2a, section 2a wins.
 
 ## 1. What we are building
 
@@ -17,13 +17,13 @@ Success, from `REQUIREMENTS.md`:
 
 | # | Requirement | Measured by |
 |---|---|---|
-| R1 | more than 100 fps | the bench mode (section 12) on the reference scenes, 1920x1080, remastered path, on the target hardware (open question 2; default: a mid-range desktop GPU of 2021-2023, e.g. RTX 3060 / RX 6600, and this machine's Radeon 8050S) |
+| R1 | more than 100 fps | the bench mode (section 12) on the reference scenes at 1920x1080 on the development machine (Radeon 8050S): **160 fps with the game's current graphics** (the classic path and early remastered), **100 fps with the upgraded environments, models, lighting and effects**; a mid-range desktop GPU (RTX 3060 / RX 6600 class) as the second target |
 | R2 | modernised graphics, polished look | the remastered path (section 7) on every map; side-by-side pictures against the classic path and the reference oracle |
 | R3 | easily distributed exe using the player's Steam copy, autodetected | the package (section 13); first run on a clean Windows user finds the game without help |
 | R4 | "polished beta" | the sweep of all developer saves, the self-checks, the beta checklist (section 14) |
-| R5 | pluggable architecture (Fahrenheit-like platforms) | the plugin API and a sample plugin (section 11) |
-| R6 | skip logos; option to skip the intro | settings + check (section 9) |
-| R7 | every cutscene skippable | section 9 |
+| R5 | pluggable architecture (mods; Fahrenheit itself is not a goal) | the mod API with live-reloaded Lua mods, content packs, a sample mod (section 11) |
+| R6 | skip logos; option to skip the intro | settings + check (section 9); intro skip defaults on in development builds, off in release |
+| R7 | every cutscene skippable, near-instantly | section 9 |
 | R8 | rich debug/dev interface incl. a 3D navigable room graph with warp and lock state | section 10 |
 | R9 | assets extracted from the player's files at first run; tools bundled or fetched | section 5 |
 | R10 | non-3D rooms converted to 3D; old geometry recreated | sections 7.4, 7.5 |
@@ -66,6 +66,79 @@ game's behaviour lives in 1.4M lines of ported functions and 17M script instruct
 `FFX.exe` and drawing over it (Fahrenheit-style; it cannot modernise the renderer or the UI, and
 needs the 32-bit executable); (c) a Unity renderer over ffx-rust's draw stream (pixel-faithful
 D3D11 replay; modern lighting and replacement assets are much harder than with a scene graph).
+
+## 2a. The owner's decisions (2026-12-03) and what they change
+
+**Recreate, not port.** "Port" is too strong: FFXU is a reimplementation. gd-ffx and ffx-rust get
+us up to speed; FFXU's own layers replace them over time:
+
+- **Our own UI and state layers, on Unity's ECS** (Entities). The views ported from gd-ffx are the
+  first version, not the end state.
+- **C# libraries that run the game**: the state, Atel scripts (events, story), battles, menus'
+  logic, and save reading and writing. Then the game no longer needs ffx-rust's native core.
+- **Unity versions of the models we use directly**, and Blender sources plus Unity models for
+  what we create or recreate.
+
+How we get there without breaking the game (the alternative (a) above, rejected as a first step,
+becomes the destination, reached piece by piece):
+
+1. **Now (M1-M4):** ffx-rust runs the game behind the C ABI; Unity draws it. This gives a playable
+   game early and, above all, a **reference implementation running in the same process**.
+2. **The C# libraries grow beside it** (`FFXU.Game.*`, plain C# on .NET Standard 2.1, no
+   UnityEngine in the core logic so it is testable outside Unity): first the readers (archive,
+   kernel tables, text, saves), then the Atel virtual machine, then subsystems. Each one runs
+   **in shadow** against ffx-rust: same inputs, compare outputs every update (a state diff on the
+   game-state API's fields), until it matches on the sweep of developer saves and recorded play.
+3. **Switch subsystem by subsystem** when a shadow run matches; the native core keeps the parts
+   not yet replaced. The ECS state is the C# state's home once it owns a subsystem.
+4. **Atel#** (`ffx-atel-sharp`, MIT, Yutamago; in `<projects>/ff33/references/`) already ports
+   ffx-rust's VBF and script layers to C# with a byte-exact decompiler and compiler; it is the
+   starting point for the C# Atel and archive layers (retargeted to .NET Standard 2.1 for Unity).
+
+**Frame rate.** 160 fps on the development machine with the game's current graphics; 100 fps
+once environments, models, lighting and effects are upgraded (R1).
+
+**Platforms and builds.** Windows and Linux primary; macOS optional. IL2CPP release builds are
+made on the owner's Windows machines when they are available; development stays Mono.
+
+**Intro.** Logos always skipped; "skip the intro" defaults **on** in development builds and
+**off** in release builds.
+
+**Cutscenes skip near-instantly** (section 9 changes): the fast-forward-behind-a-card approach is a
+fallback, not the goal. The goal is a skip that lands at the end of a scene at once: run the
+scene's scripts to completion without presenting frames (no rendering, no audio, no waiting on
+timers or fades: the core's speed control uncapped, plus jumping over waits the scripts make),
+stopping at choices. The ff33 research on skips (`<projects>/ff33/research/ffx/*skip*`,
+`*cutscene*`, `*fmv*`) has the game's own skip paths and their pitfalls.
+
+**Texture upscaling on by default** (section 7.6): an AI upscaler (Real-ESRGAN-ncnn-vulkan or
+similar, MIT or BSD) downloaded on demand at first run, run on the player's machine; the
+originals stay available.
+
+**Recreated characters and landmarks.** Out of the main package, as planned, but wanted for the
+owner's own build: the question "how good can this game look?" is a goal. Local content packs
+(section 11.2) with remade characters, monsters, landmarks and environments, as far as quality
+can go, for the showcase.
+
+**Mods, not Fahrenheit.** Fahrenheit compatibility is not a goal (it cannot be: its mods patch
+`FFX.exe`'s machine code, which FFXU does not have). Mods in general are: **Lua mods with live
+reload** (MoonSharp or NLua under Mono; a sandboxed API over the game's state, events, requests,
+UI and content registration), plus content packs. Section 11's .NET plugins and native hooks
+become secondary.
+
+**Editors' order** as proposed: Atel scripts with live debugging first, then enemies and
+formations, kernel tables and text, story and plot.
+
+**Distribution** as proposed (a zip, first-run game finder); **saves** as proposed (own saves,
+import from Steam, never written back); **languages** as proposed; **FFX-2** after FFX is done;
+**the repository** stays local.
+
+**Later goals** (recorded, not scheduled): blitzball rebuilt to be fun and challenging;
+multiplayer seams (blitzball against friends, co-op) that wait for `ffx-multiplayer` to be stable
+and then integrate with it, not a second incompatible system; richer modding (custom character
+models, NPCs, world, levels, placements of items, enemies and NPCs); possibly a new story and
+battle system as an alternative to Atel, with a two-way converter (features Atel lacks warn and
+drop on the way back to Atel), researched before it is planned.
 
 Licences: ffx-rust and gd-ffx are MIT OR Apache-2.0; we keep their notices
 (`THIRD-PARTY-NOTICES.md`). Unicorn (GPL, development-only) and Ruffle are never built in.
@@ -249,9 +322,11 @@ import, everything else stays classic. What ships and what does not:
 
 ### 7.6 Textures
 
-Classic textures are imported at their native size. Optional: an upscale pass at import on the
-player's machine (open question 6; default: off, offered in settings with a download of the
-upscaler), never shipped.
+Classic textures are imported at their native size, then upscaled on the player's machine by
+default (section 2a): an AI upscaler (Real-ESRGAN-ncnn-vulkan class, permissive licence)
+downloaded on demand at first run (checksum pinned), run in the background after the first maps
+are ready, the results cached beside the originals; a setting turns it off and the classic path
+can always show the originals. Never shipped: the upscaled textures are derived from the game.
 
 ## 8. UI and interaction
 
@@ -294,16 +369,20 @@ free orbit (where the map allows) on right-drag or two-finger drag.
 - **Logos** at start are skipped always (the native opening's logo stage ends at once;
   Unity's splash screen is off).
 - **The intro** (the opening movie and the Zanarkand prologue's first movie) is skipped by a
-  setting, default off (open question 4).
-- **Movies**: any movie can be skipped (a hold-to-skip prompt): the game's movie state is ended
-  through the same path the game's own end of a movie takes.
-- **In-engine cutscenes** (scripted events): the game has no skip. FFXU's skip runs the event at
-  high speed under cover: the screen fades to a card ("Skipping..."), the game core runs at its
-  maximum speed (ffx-rust's speed control), messages advance automatically, audio is muted, and
-  the cover lifts when the player has control again (the snapshot's control state). The story's
-  state is exactly what playing the scene would make it, because the scene did play. Choices in
-  a skipped scene stop the skip and are shown. A per-scene "fast" mode (2x, 4x) is the lighter
-  option.
+  setting: default **on** in development builds, **off** in release builds (section 2a).
+- **Movies**: any movie can be skipped at once: the game's movie state is ended through the same
+  path the game's own end of a movie takes.
+- **In-engine cutscenes** (scripted events) skip **near-instantly** (section 2a). The game has no
+  skip, so FFXU makes one that keeps the story state exact by running the scene, not jumping it:
+  the core runs the scene's updates without presenting them (no frames drawn, audio muted, the
+  speed control uncapped, message boxes and timed waits completed at once, fades ended), until the
+  player has control again (the snapshot's control state); a choice inside the scene stops the
+  skip and is shown. Target: a typical scene in well under a second. Where running is too slow (a
+  long scene), the skip jumps over waits the scene's scripts make (the Atel VM's wait opcodes),
+  which the C# Atel (C2) makes direct. The ff33 skip research lists the game's own skip paths
+  and their crash pitfalls (FMV force-skip, Yunalesca's scene, aeon intros, battle intros).
+  Fallback while the fast path is built: the same run at the core's top speed behind a
+  "Skipping..." card.
 
 ## 10. Developer interface (R8, R13)
 
@@ -359,7 +438,19 @@ path>`), never into the game folder; the game reads them from the next map load 
 
 ## 11. Plugins and content (R5)
 
-### 11.1 Code plugins
+### 11.0 Lua mods (the main mod API; section 2a)
+
+A mod is a folder in `mods/` (data folder) with `mod.toml` (id, name, version, API version,
+entry script, enabled) and Lua scripts, run by an embedded Lua (MoonSharp, pure C#, MIT, works
+under Mono and IL2CPP) with a sandboxed API: the game's state (read), events (update, frame, map
+loaded, battle start and end, menu opened), requests (devsave, battle, map jump, speed), UI
+(overlay panels, menu entries, console commands), settings (TOML with hints), content
+registration (11.2). **Live reload**: a changed script reloads at the next frame without
+restarting the game; a mod's errors are shown in the overlay and disable only that mod. When the
+C# game (C-track) owns a subsystem, its state and hooks become available to Lua too. Fahrenheit
+compatibility is not a goal.
+
+### 11.1 Code plugins (secondary)
 
 A plugin is a folder in `plugins/` (data folder) with `plugin.toml` (id, name, version, API
 version, assembly, enabled) and its .NET assembly, loaded at start in its own load context
@@ -374,10 +465,8 @@ version, assembly, enabled) and its .NET assembly, loaded at start in its own lo
   `Next()` calls the original, arguments and results, calling game functions, game memory),
   exposed through the C ABI (`ffxu_hook_*`) with the calls on the game's threads.
 
-That hook surface is what an external platform binds to: a Fahrenheit-style platform (a module
-per mod, hook chains, calling the original) maps onto it, and ffx-rust's own mods
-(`mods/<id>`, file mods and .NET code mods) load through the core's mod loader. A sample plugin
-ships with the API docs.
+ffx-rust's own mods (`mods/<id>`, file mods and .NET code mods) load through the core's mod
+loader while the native core runs the game. A sample plugin ships with the API docs.
 
 ### 11.2 Content packs
 
@@ -440,8 +529,19 @@ built-in pack.
 | M7 | skips, settings, launcher, first run and Steam detection, packages | R3, R6, R7 |
 | M8 | developer interface: overlay, inspectors, room graph, warp, console | R8 |
 | M9 | editors: scripts, story, enemies, tables, text | R13 |
-| M10 | plugin API, content packs, hook surface, sample plugin | R5 |
-| M11 | polish and showcase: dressing and looks for the showcase list, beta checklist, video | R2, R4 |
+| M10 | mod API: live-reloaded Lua mods, content packs, a sample mod | R5 |
+| M11 | polish and showcase: dressing and looks for the showcase list, local remade content packs, beta checklist, video | R2, R4 |
+
+A second track runs beside M3-M11 (section 2a): **the C# game (C-track)**.
+
+| C | Content |
+|---|---|
+| C0 | `FFXU.Game` solution (.NET Standard 2.1, no UnityEngine in the core); Atel#'s bytecode and archive layers brought in and retargeted; readers for kernel tables, text, saves; tests against ffx-rust's readers on the player's archive |
+| C1 | the shadow harness: C# subsystems fed the same inputs as the native core each update, their state diffed against the snapshot; a report per developer save |
+| C2 | the Atel VM in C# (events, then battle AI), in shadow until it matches the sweep |
+| C3 | saves read and written in C# (round trip byte-exact against the game's) |
+| C4 | battles, menus' logic, field movement in C#, each switched over when its shadow run matches |
+| C5 | the game state on ECS; ffx-rust's core no longer needed at run time |
 
 Lanes (parallel, file-owned, each with an independent review and fix stage) are planned per
 milestone in `docs/superpowers/plans/`.
