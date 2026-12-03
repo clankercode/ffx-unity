@@ -38,9 +38,7 @@ namespace FFXU.Runtime.Effects
         private readonly HashSet<string> _shownIds = new(), _shownTextures = new();
         private readonly Shader _shader = Resources.Load<Shader>("ClassicEffect");
         private readonly Mesh _mesh = new Mesh { name = "FFX FXDR" };
-        private Vertex[] _vertices = new Vertex[8192];
         private int[] _indices = new int[16384];
-        private int _vertCapacity, _indexCapacity, _submeshCapacity;
         private long _seen = -1;
         private string _level;
         private bool _pending;
@@ -78,7 +76,7 @@ namespace FFXU.Runtime.Effects
         {
             _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); NeedsCopy = _pending = false;
             int used = 0, drawn = 0, textured = 0;
-            Grow(ref _vertices, Capture.VertexCount); Grow(ref _indices, Capture.IndexCount);
+            Grow(ref _indices, Capture.IndexCount);
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
@@ -111,24 +109,20 @@ namespace FFXU.Runtime.Effects
             }
             Shown = (drawn, textured, update);
             if (used == 0) return;
-            for (int i = 0; i < Capture.VertexCount; i++) _vertices[i] = new Vertex(ValidPoint(Capture.Positions[i]) ? Capture.Positions[i] : Vector3.zero, Capture.Colours[i], Capture.Uvs[i]);
-            if (_vertCapacity < Capture.VertexCount || _indexCapacity < used || _submeshCapacity < _parts.Count)
-            {
-                _vertCapacity = _vertices.Length; _indexCapacity = _indices.Length;
-                _submeshCapacity = Math.Max(_parts.Count, Math.Max(256, _submeshCapacity * 2));
-                // Index buffer allocation resets the mesh's submesh count to one.
-                // Only increase that count after allocating, never shrink it on a frame.
-                _mesh.SetVertexBufferParams(_vertCapacity, Vertex.Layout);
-                _mesh.SetIndexBufferParams(_indexCapacity, IndexFormat.UInt32);
-                _mesh.subMeshCount = _submeshCapacity;
-            }
-            _mesh.SetVertexBufferData(_vertices, 0, 0, Capture.VertexCount, 0, UploadFlags);
-            _mesh.SetIndexBufferData(_indices, 0, 0, used, UploadFlags);
+            for (int i = 0; i < Capture.VertexCount; i++)
+                if (!ValidPoint(Capture.Positions[i])) Capture.Positions[i] = Vector3.zero;
+            // Use Unity's sized channel uploads so there are no uninitialized tail vertices.
+            _mesh.SetVertices(Capture.Positions, 0, Capture.VertexCount, UploadFlags);
+            _mesh.SetColors(Capture.Colours, 0, Capture.VertexCount, UploadFlags);
+            _mesh.SetUVs(0, Capture.Uvs, 0, Capture.VertexCount, UploadFlags);
+            _mesh.indexFormat = IndexFormat.UInt32;
+            _mesh.subMeshCount = _parts.Count;
             for (int i = 0; i < _parts.Count; i++)
             {
                 var part = _parts[i];
-                _mesh.SetSubMesh(i, new SubMeshDescriptor(part.First, part.Count) { vertexCount = Capture.VertexCount }, UploadFlags);
+                _mesh.SetIndices(_indices, part.First, part.Count, MeshTopology.Triangles, i, false);
             }
+            _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 40000f);
         }
 
         private static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
