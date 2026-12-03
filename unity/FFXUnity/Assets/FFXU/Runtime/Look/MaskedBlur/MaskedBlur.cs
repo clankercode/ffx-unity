@@ -8,10 +8,13 @@ namespace FFXU.Runtime.Looks
     /// <summary>
     /// Blur-from-mask: blurs a source texture by an amount that varies per pixel with a mask texture.
     /// <code>MaskedBlur.Record(graph, source, mask, settings, destination);</code>
-    /// The source is halved into a pyramid once (dual Kawase, up to <see cref="MaxLevels"/> small textures); the
-    /// last pass reads, for each pixel, the two levels around the radius its mask value asks for, each through a
-    /// smooth (bicubic) filter, and mixes them. The radius therefore changes continuously across the picture:
-    /// no banding between levels and no halo where the mask changes.
+    /// The source is halved into a pyramid once (dual Kawase, up to <see cref="MaxLevels"/> small textures). A
+    /// half-size pass then reads, for each of its pixels, the two levels around the radius the mask asks for there,
+    /// each through a smooth (bicubic) filter, and mixes them; the last pass shows that picture at full size, and
+    /// the source itself where the radius is under about 1.7 pixels. The radius therefore changes continuously
+    /// across the picture: no banding between levels and no halo where the mask changes. The blurred picture is
+    /// made at half size because it holds nothing a half-size picture can't (its smallest blur is 1.7 pixels), and
+    /// that is where the cost was: a quarter of the pixels do the eight-tap work.
     /// <para>Records only raster passes with pooled pass data: nothing is allocated per frame.</para>
     /// </summary>
     public static class MaskedBlur
@@ -26,11 +29,17 @@ namespace FFXU.Runtime.Looks
         public const float ReferenceHeight = 1080f;
         /// <summary>Sigma, in source pixels, of pyramid level 1 read through the smooth filter; level k is 2^(k-1) times it.</summary>
         public const float Level1Sigma = 1.5f;
+        /// <summary>
+        /// The variance (source pixels squared) that showing the half-size blurred picture at full size adds to
+        /// every level. The shader takes it off the radius asked for, so sizes stay as the settings give them.
+        /// </summary>
+        public const float HalfVariance = .75f;
         /// <summary>The mask's slope (for the refraction) is the difference over this many reference pixels either way.</summary>
         public const float GradientStep = 3f;
 
         private static readonly int SourceId = Shader.PropertyToID("_MbSource");
         private static readonly int SourceTexelId = Shader.PropertyToID("_MbSourceTexel");
+        private static readonly int HalfId = Shader.PropertyToID("_MbHalf");
         private static readonly int MaskId = Shader.PropertyToID("_MbMask");
         private static readonly int LevelSizeId = Shader.PropertyToID("_MbLevelSize");
         private static readonly int MaskStId = Shader.PropertyToID("_MbMaskST");
@@ -81,12 +90,15 @@ namespace FFXU.Runtime.Looks
 
         /// <summary>
         /// Pyramid levels needed for a largest sigma (source pixels) on a source of this size: enough that the
-        /// sigma lies between two levels, and none smaller than four pixels.
+        /// sigma lies between two levels (as the shader's half-size pass picks them), and none smaller than four
+        /// pixels.
         /// </summary>
         public static int LevelsFor(float maxSigma, int width, int height)
         {
             if (maxSigma <= 0) return 0;
-            int wanted = maxSigma <= Level1Sigma ? 1 : 2 + Mathf.FloorToInt(Mathf.Log(maxSigma / Level1Sigma, 2f));
+            // the level whose own variance is the one asked for, less what the full-size read adds
+            float level = .5f * Mathf.Log((maxSigma * maxSigma - HalfVariance) / (Level1Sigma * Level1Sigma), 2f);
+            int wanted = maxSigma * maxSigma <= Level1Sigma * Level1Sigma + HalfVariance ? 1 : 1 + Mathf.CeilToInt(level - 1e-4f);
             int possible = 0;
             for (int w = width, h = height; possible < MaxLevels && w >= 8 && h >= 8; w /= 2, h /= 2) possible++;
             return Mathf.Clamp(wanted, 0, possible);
@@ -128,21 +140,42 @@ namespace FFXU.Runtime.Looks
             public Vector4 SourceTexel;
         }
 
-        private sealed class CompositeData
+        private sealed class HalfData
         {
             public Material Material;
             public MaterialPropertyBlock Block;
-            public TextureHandle Source, Mask;
+            public TextureHandle Mask;
             public readonly TextureHandle[] Levels = new TextureHandle[MaxLevels];
             public readonly Vector4[] LevelSize = new Vector4[MaxLevels + 1];
             public int LevelCount;
             public Uniforms Uniforms;
         }
 
+        private sealed class CompositeData
+        {
+            public Material Material;
+            public MaterialPropertyBlock Block;
+            public TextureHandle Source, Half, Mask;
+            public Uniforms Uniforms;
+        }
+
+        private static void Set(MaterialPropertyBlock b, in Uniforms u)
+        {
+            b.SetVector(MaskStId, u.MaskSt);
+            b.SetVector(MaskChannelId, u.MaskChannel);
+            b.SetVector(MaskToneId, u.MaskTone);
+            b.SetVector(MaskStepId, u.MaskStep);
+            b.SetVector(BlurId, u.Blur);
+            b.SetVector(OpticsId, u.Optics);
+            b.SetVector(TintId, u.Tint);
+            b.SetVector(LightId, u.Light);
+            b.SetVector(DitherId, u.Dither);
+        }
+
         /// <summary>
         /// Records the blur of <paramref name="source"/> into <paramref name="destination"/> (a different texture;
         /// any size). <paramref name="mask"/> may be <see cref="TextureHandle.nullHandle"/>: the whole picture then
-        /// takes the maximum radius. The destination keeps the source's alpha. Does nothing when
+        /// takes the maximum radius. Alpha is blurred as the colour is. Does nothing when
         /// <see cref="Supported"/> is false.
         /// </summary>
         public static void Record(RenderGraph graph, TextureHandle source, TextureHandle mask, in MaskedBlurSettings settings,
@@ -198,37 +231,56 @@ namespace FFXU.Runtime.Looks
                 ScratchSize[i + 1] = new Vector4(w, h, 1f / w, 1f / h);
             }
 
+            // The blurred picture, at the size of level 1.
+            var half = TextureHandle.nullHandle;
+            if (levels > 0)
+            {
+                half = graph.CreateTexture(new TextureDesc((int)ScratchSize[1].x, (int)ScratchSize[1].y)
+                {
+                    colorFormat = sourceInfo.format, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp,
+                    name = "Masked blur half",
+                });
+                using var blurred = graph.AddRasterRenderPass<HalfData>("Masked blur half", out var hd);
+                hd.Material = material;
+                hd.Block ??= new MaterialPropertyBlock();
+                hd.Mask = mask; hd.LevelCount = levels; hd.Uniforms = uniforms;
+                for (int i = 0; i < MaxLevels; i++)
+                {
+                    // a level the radius never reaches still needs a texture bound: the deepest one stands in
+                    hd.Levels[i] = ScratchLevels[Mathf.Min(i, levels - 1)];
+                    if (i < levels) blurred.UseTexture(ScratchLevels[i]);
+                }
+                for (int i = 0; i <= MaxLevels; i++) hd.LevelSize[i] = ScratchSize[Mathf.Min(i, levels)];
+                if (hasMask) blurred.UseTexture(mask);
+                blurred.SetRenderAttachment(half, 0, AccessFlags.WriteAll);
+                blurred.SetRenderFunc(static (HalfData p, RasterGraphContext ctx) =>
+                {
+                    var b = p.Block;
+                    for (int i = 0; i < MaxLevels; i++) b.SetTexture(LevelIds[i], p.Levels[i]);
+                    b.SetTexture(MaskId, p.Mask.IsValid() ? p.Mask : p.Levels[0]);
+                    b.SetVectorArray(LevelSizeId, p.LevelSize);
+                    Set(b, p.Uniforms);
+                    ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, 1, MeshTopology.Triangles, 3, 1, b);
+                });
+            }
+
             using var builder = graph.AddRasterRenderPass<CompositeData>("Masked blur composite", out var data);
             data.Material = material;
             data.Block ??= new MaterialPropertyBlock();
-            data.Source = source; data.Mask = mask; data.LevelCount = levels; data.Uniforms = uniforms;
-            for (int i = 0; i < MaxLevels; i++)
-            {
-                data.Levels[i] = i < levels ? ScratchLevels[i] : TextureHandle.nullHandle;
-                if (i < levels) builder.UseTexture(ScratchLevels[i]);
-            }
-            for (int i = 0; i <= MaxLevels; i++) data.LevelSize[i] = ScratchSize[Mathf.Min(i, levels)];
+            data.Source = source; data.Half = half; data.Mask = mask; data.Uniforms = uniforms;
             builder.UseTexture(source);
+            if (half.IsValid()) builder.UseTexture(half);
             if (hasMask) builder.UseTexture(mask);
             builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll);
             builder.SetRenderFunc(static (CompositeData p, RasterGraphContext ctx) =>
             {
                 var b = p.Block;
                 b.SetTexture(SourceId, p.Source);
-                // A level the radius never reaches still needs a texture bound: the source stands in.
-                for (int i = 0; i < MaxLevels; i++) b.SetTexture(LevelIds[i], i < p.LevelCount ? p.Levels[i] : p.Source);
+                // (with nothing blurred, the source stands in for the textures the shader then never reads)
+                b.SetTexture(HalfId, p.Half.IsValid() ? p.Half : p.Source);
                 b.SetTexture(MaskId, p.Mask.IsValid() ? p.Mask : p.Source);
-                b.SetVectorArray(LevelSizeId, p.LevelSize);
-                b.SetVector(MaskStId, p.Uniforms.MaskSt);
-                b.SetVector(MaskChannelId, p.Uniforms.MaskChannel);
-                b.SetVector(MaskToneId, p.Uniforms.MaskTone);
-                b.SetVector(MaskStepId, p.Uniforms.MaskStep);
-                b.SetVector(BlurId, p.Uniforms.Blur);
-                b.SetVector(OpticsId, p.Uniforms.Optics);
-                b.SetVector(TintId, p.Uniforms.Tint);
-                b.SetVector(LightId, p.Uniforms.Light);
-                b.SetVector(DitherId, p.Uniforms.Dither);
-                ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, 1, MeshTopology.Triangles, 3, 1, p.Block);
+                Set(b, p.Uniforms);
+                ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, 2, MeshTopology.Triangles, 3, 1, b);
             });
         }
 

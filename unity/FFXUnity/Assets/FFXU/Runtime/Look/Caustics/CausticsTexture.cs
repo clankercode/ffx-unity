@@ -8,7 +8,8 @@ namespace FFXU.Runtime.Looks
     /// <summary>
     /// A <see cref="CausticsField"/> drawn into a single-channel texture, at the size and rate its user picks.
     /// Call <see cref="Update"/> once a frame (from Update or LateUpdate, outside the render pipeline); it draws
-    /// when an update is due and allocates nothing.
+    /// when an update is due and allocates nothing. Two limits say when one is due: <see cref="UpdateRate"/> (so
+    /// many a second) and <see cref="MinStep"/> (only once the pattern has moved so far).
     /// </summary>
     public sealed class CausticsTexture : IDisposable
     {
@@ -35,10 +36,18 @@ namespace FFXU.Runtime.Looks
         private readonly TextureWrapMode _wrap;
         private RTHandle _texture;
         private double _drawnAt = double.NegativeInfinity;
+        private double _drawnClock;
+        private int _drawnVersion = -1;
 
         public CausticsField Field { get; }
         /// <summary>Updates a second; 0 draws on every <see cref="Update"/> (no stepping at any frame rate).</summary>
         public float UpdateRate { get; set; }
+        /// <summary>
+        /// The pattern is redrawn only once it has moved this many of the texture's pixels (by the field's
+        /// <see cref="CausticsField.Pace"/>) or its settings have changed; 0 redraws on every <see cref="Update"/>.
+        /// A slow field on a fast display then skips the frames in which nothing would visibly change.
+        /// </summary>
+        public float MinStep { get; set; }
         public RTHandle Texture => _texture;
         public int Width => _texture != null ? _texture.rt.width : 0;
         public int Height => _texture != null ? _texture.rt.height : 0;
@@ -75,6 +84,7 @@ namespace FFXU.Runtime.Looks
             _texture = RTHandles.Alloc(width, height, colorFormat: FormatFor(_highPrecision), filterMode: FilterMode.Trilinear,
                 wrapMode: _wrap, useMipMap: _mips, autoGenerateMips: false, name: "Caustics");
             _drawnAt = double.NegativeInfinity;
+            _drawnVersion = -1;
         }
 
         /// <summary>
@@ -86,6 +96,8 @@ namespace FFXU.Runtime.Looks
             if (_texture == null || Material == null) return false;
             double now = Time.unscaledTimeAsDouble;
             if (!force && UpdateRate > 0 && now - _drawnAt < 1.0 / UpdateRate) return false;
+            if (!force && MinStep > 0 && _drawnVersion == Field.Version
+                && Field.MovedSince(_drawnClock) * _texture.rt.height < MinStep) return false;
             _drawnAt = now;
             Draw();
             return true;
@@ -101,6 +113,7 @@ namespace FFXU.Runtime.Looks
             _cmd.DrawProcedural(Matrix4x4.identity, Material, 0, MeshTopology.Triangles, 3, 1, _block);
             if (_mips) _cmd.GenerateMips(_texture.rt);
             Graphics.ExecuteCommandBuffer(_cmd);
+            _drawnClock = Field.Clock; _drawnVersion = Field.Version;
             Draws++;
         }
 

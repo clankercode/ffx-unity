@@ -85,6 +85,8 @@ namespace FFXU.Runtime.Looks
             int columns = Mathf.Max(16, Mathf.RoundToInt(lines * caustics.Aspect));
             if (Texture == null) Texture = new CausticsTexture(Field, columns, lines, mips: false, wrap: TextureWrapMode.Mirror);
             else Texture.Resize(columns, lines);
+            // no redraw until the pattern has moved a pixel of the picture: it is slow, and the display may be fast
+            Texture.MinStep = (float)lines / height;
             if (animate) Texture.Update();
             else Texture.Draw();
             Pass.Settings = Look.Blur.Faded(Strength);

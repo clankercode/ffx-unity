@@ -287,8 +287,8 @@ namespace FFXU.Runtime.Looks
             public bool StillMask;
             public bool Glass;
             public int Repeat = 1, Draws;
-            public double FrameMs, MedianMs, GpuMs, GcBytes;
-            public int Frames, GpuFrames;
+            public double FrameMs, MedianMs, GpuMs, MainMs, RenderMs, WaitMs, GcBytes;
+            public int Frames, GpuFrames, MaskDraws;
         }
 
         /// <summary>
@@ -309,9 +309,9 @@ namespace FFXU.Runtime.Looks
                 new Phase { Name = "caustics512-x513", Draws = 513 },
             };
             _benchTexture = new CausticsTexture(new CausticsField(_look.Caustics), 512, 512, mips: false);
-            ProfilerRecorder gpu = default;
-            try { gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time"); }
-            catch (ArgumentException) { }
+            // (the frame is often bound by the CPU: the two threads' times say where a pass's cost on the frame goes)
+            ProfilerRecorder gpu = Recorder("GPU Frame Time"), main = Recorder("CPU Main Thread Frame Time"),
+                render = Recorder("CPU Render Thread Frame Time"), wait = Recorder("CPU Main Thread Present Wait Time");
             bool gcMeasured = Allocated() >= 0;
             var samples = new float[1 << 17];
             const int rounds = 3;
@@ -326,27 +326,38 @@ namespace FFXU.Runtime.Looks
                     QualitySettings.vSyncCount = 0;
                     Application.targetFrameRate = -1;
                     yield return new WaitForSecondsRealtime(1f);
-                    int n = 0, gpuFrames = 0;
-                    double sum = 0, gpuSum = 0, until = Time.realtimeSinceStartupAsDouble + _benchSeconds;
+                    int n = 0, gpuFrames = 0, mainFrames = 0, renderFrames = 0, waitFrames = 0;
+                    double sum = 0, gpuSum = 0, mainSum = 0, renderSum = 0, waitSum = 0, until = Time.realtimeSinceStartupAsDouble + _benchSeconds;
                     long allocatedAtStart = Allocated();
+                    int drawsAtStart = _glass.Texture?.Draws ?? 0;
                     while (Time.realtimeSinceStartupAsDouble < until && n < samples.Length)
                     {
                         yield return null;
                         float ms = Time.unscaledDeltaTime * 1000f;
                         samples[n++] = ms; sum += ms;
                         if (gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0) { gpuSum += gpu.LastValue * 1e-6; gpuFrames++; }
+                        if (main.Valid && main.Count > 0 && main.LastValue > 0) { mainSum += main.LastValue * 1e-6; mainFrames++; }
+                        if (render.Valid && render.Count > 0 && render.LastValue > 0) { renderSum += render.LastValue * 1e-6; renderFrames++; }
+                        if (wait.Valid && wait.Count > 0) { waitSum += wait.LastValue * 1e-6; waitFrames++; }
                     }
                     if (QualitySettings.vSyncCount != 0 || Application.targetFrameRate > 0) { Fail("the frame rate was capped during the benchmark"); yield break; }
                     Array.Sort(samples, 0, n);
                     phase.FrameMs += sum / Math.Max(1, n) / rounds;
                     phase.MedianMs += (n > 0 ? samples[n / 2] : 0) / rounds;
                     if (gpuFrames > 0) phase.GpuMs += gpuSum / gpuFrames / rounds;
+                    if (mainFrames > 0) phase.MainMs += mainSum / mainFrames / rounds;
+                    if (renderFrames > 0) phase.RenderMs += renderSum / renderFrames / rounds;
+                    if (waitFrames > 0) phase.WaitMs += waitSum / waitFrames / rounds;
                     // (the window's own loop allocates nothing: the samples array is made before it)
                     if (gcMeasured) phase.GcBytes += (Allocated() - allocatedAtStart) / (double)Math.Max(1, n) / rounds;
                     phase.Frames += n; phase.GpuFrames += gpuFrames;
+                    phase.MaskDraws += (_glass.Texture?.Draws ?? 0) - drawsAtStart;
                 }
             }
             if (gpu.Valid) gpu.Dispose();
+            if (main.Valid) main.Dispose();
+            if (render.Valid) render.Dispose();
+            if (wait.Valid) wait.Dispose();
             if (_glass.Texture != null) _glass.Texture.UpdateRate = 0f;
             SetBenchDraws(0);
             var text = new StringBuilder();
@@ -358,8 +369,8 @@ namespace FFXU.Runtime.Looks
             {
                 var p = phases[i];
                 text.Append($"    {{ \"name\": \"{p.Name}\", \"frame_ms\": {F(p.FrameMs)}, \"median_ms\": {F(p.MedianMs)}, \"fps\": {F(p.FrameMs > 0 ? 1000 / p.FrameMs : 0)}, "
-                    + $"\"gpu_ms\": {F(p.GpuMs)}, \"gc_bytes_per_frame\": {(gcMeasured ? F(p.GcBytes) : "null")}, \"frames\": {p.Frames}, \"gpu_frames\": {p.GpuFrames} }}{(i + 1 < phases.Count ? "," : "")}\n");
-                Debug.Log($"ffx look-test: bench {p.Name}: {F(p.FrameMs)} ms mean, {F(p.MedianMs)} ms median, gpu {F(p.GpuMs)} ms, gc {(gcMeasured ? F(p.GcBytes) : "n/a")} bytes a frame ({p.Frames} frames)");
+                    + $"\"gpu_ms\": {F(p.GpuMs)}, \"cpu_main_ms\": {F(p.MainMs)}, \"cpu_render_ms\": {F(p.RenderMs)}, \"present_wait_ms\": {F(p.WaitMs)}, \"gc_bytes_per_frame\": {(gcMeasured ? F(p.GcBytes) : "null")}, \"frames\": {p.Frames}, \"gpu_frames\": {p.GpuFrames}, \"mask_draws\": {p.MaskDraws} }}{(i + 1 < phases.Count ? "," : "")}\n");
+                Debug.Log($"ffx look-test: bench {p.Name}: {F(p.FrameMs)} ms mean, {F(p.MedianMs)} ms median, gpu {F(p.GpuMs)} ms, main {F(p.MainMs)} ms, render {F(p.RenderMs)} ms, present wait {F(p.WaitMs)} ms, gc {(gcMeasured ? F(p.GcBytes) : "n/a")} bytes a frame ({p.Frames} frames, {p.MaskDraws} mask draws)");
             }
             text.Append("  ]\n}\n");
             try
@@ -370,6 +381,12 @@ namespace FFXU.Runtime.Looks
                 Pass($"benchmark written to {path}");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Fail(e.Message); }
+        }
+
+        private static ProfilerRecorder Recorder(string counter)
+        {
+            try { return ProfilerRecorder.StartNew(ProfilerCategory.Render, counter); }
+            catch (ArgumentException) { return default; }
         }
 
         /// <summary>A file the run names: as given when absolute, otherwise below the run's data folder.</summary>
