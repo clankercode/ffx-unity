@@ -5,7 +5,8 @@
 .setup-title { font-size: 36px; margin-bottom: 8px; -unity-font-style: bold; white-space: normal; }
 .setup-copy { font-size: 18px; white-space: normal; color: #d5e0d9; margin-bottom: 12px; }
 .setup-status, .setup-detail { white-space: normal; font-size: 15px; color: #acd3bf; margin-top: 6px; margin-bottom: 6px; }
-.setup-body { flex-shrink: 1; min-height: 120px; max-height: 470px; }
+.setup-body { flex-shrink: 1; max-height: 470px; }
+.setup-body-filled { min-height: 120px; }
 .setup-body .unity-scroll-view__content-container { padding-right: 8px; }
 .setup-body .unity-scroller--vertical { width: 8px; margin-left: 4px; border-width: 0; background-color: rgba(0, 0, 0, 0); }
 .setup-body .unity-scroller__low-button, .setup-body .unity-scroller__high-button { display: none; }
@@ -78,6 +79,8 @@
 .setup-field .unity-base-popup-field__input { background-color: #0d2a33; color: #f5f1da; border-color: #34636a; font-size: 15px; min-height: 30px; }
 .setup-start { margin-top: 4px; }
 .setup-modes .unity-radio-button__checkmark-background { background-color: #0d2a33; border-color: #a8d0ba; }
+.setup-modes .unity-radio-button__checkmark { background-image: none; width: 8px; height: 8px; border-radius: 4px; background-color: rgba(0, 0, 0, 0); }
+.setup-modes .unity-radio-button:checked .unity-radio-button__checkmark { background-color: #ffdda0; }
 
 
 .setup-map { position: absolute; right: 25px; top: 25px; background-color: #143943; color: #e7efdc; font-size: 16px; padding: 8px 13px; }

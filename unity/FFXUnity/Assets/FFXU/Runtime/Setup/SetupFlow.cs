@@ -631,6 +631,12 @@ namespace FFXU.Runtime.Setup
         {
             if (_finished) return;
             DrawSea();
+            if (_root != null)
+            {
+                // Only a screen with a footer action shows the footer rule; an empty body takes no room.
+                Ui.Show(_footer, _footer.childCount > 0);
+                _body.EnableInClassList("setup-body-filled", _body.contentContainer.childCount > 0);
+            }
             if (_active && !_firstFrame)
             {
                 _firstFrame = true; _welcome = Time.realtimeSinceStartupAsDouble;
