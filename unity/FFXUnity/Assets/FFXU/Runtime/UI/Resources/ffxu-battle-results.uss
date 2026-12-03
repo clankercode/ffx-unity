@@ -121,6 +121,10 @@
 #spoils-gear Label, #spoils-held Label { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #spoils-gear .ui-row > Label, #spoils-held .ui-row > Label { flex-shrink: 1; }
 #spoils-gear .ui-cursor, #spoils-held .ui-cursor { flex-shrink: 0; }
+/* the gear won has no cursor until the exchange: its names start where the items' do (a row's left border is 3) */
+#spoils-gear .ui-cursor { display: none; }
+.br-exchange #spoils-gear .ui-cursor { display: flex; }
+.br-item { padding-left: 7px; }
 /* how much more of the gear held there is above and below the six rows; a click scrolls */
 .br-more-rows { height: 24px; flex-shrink: 0; margin: 0; font-size: 14px; color: #9fbfb8; padding: 0 6px; -unity-text-align: middle-center; border-radius: 3px; }
 .br-more-rows:hover { background-color: #27535b; color: #ffe1aa; }
