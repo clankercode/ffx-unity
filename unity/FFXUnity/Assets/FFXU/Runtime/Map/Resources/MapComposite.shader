@@ -1,6 +1,7 @@
 // The map's picture from the restyled room: ink lines where the depth breaks or the surface turns (pass 0),
 // then, after the floor and the markers are drawn over it, the frame: a vignette and a ring (pass 1) and the
 // frame's shape in the alpha channel (pass 2): a circle for the minimap, a rounded panel for the room map.
+// Pass 3 carries the room's picture into the frame's view; pass 4 copies one mip of a texture (the tone probe).
 Shader "Hidden/FFXU/Map/Composite"
 {
     SubShader
@@ -102,6 +103,27 @@ Shader "Hidden/FFXU/Map/Composite"
                 float3 col = SAMPLE_TEXTURE2D_LOD(_MapBaseTex, sampler_LinearClamp, .5 + b * _MapBaseUv.xy, 0).rgb;
                 return float4(lerp(MapLinear(_MapBack.rgb), col, inside), 1);
             }
+            ENDHLSL
+        }
+        Pass
+        {
+            // A texture's tone: one of its mips copied whole into a small target, which MapRenderer reads back
+            // once per texture to tell a flat film (a shadow, a glow) from a painted surface.
+            Cull Off ZTest Always ZWrite Off
+            HLSLPROGRAM
+            #pragma vertex VertProbe
+            #pragma fragment FragProbe
+            TEXTURE2D(_MapProbeTex);
+            float _MapProbeLod;
+            struct Probe { float4 clip : SV_POSITION; float2 uv : TEXCOORD0; };
+            Probe VertProbe(uint id : SV_VertexID)
+            {
+                Probe o;
+                o.clip = MapFullscreen(id);
+                o.uv = o.clip.xy * .5 + .5;
+                return o;
+            }
+            float4 FragProbe(Probe i) : SV_Target { return SAMPLE_TEXTURE2D_LOD(_MapProbeTex, sampler_LinearClamp, i.uv, _MapProbeLod); }
             ENDHLSL
         }
     }
