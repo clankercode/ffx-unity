@@ -36,6 +36,7 @@ pub mod gamedata;
 pub mod ids;
 pub mod maps;
 pub mod morph;
+pub mod setup;
 pub mod sounds;
 
 /// The version of what the importer writes into a `.glb`

@@ -27,6 +27,14 @@ flate2 = "1.1.11"
 # their JPEG bitmaps (MIT OR Apache-2.0)
 jpeg-decoder = { version = "0.3.2", default-features = false }
 
+sha2 = "0.10.9"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+
 [lints]
 rust.unsafe_op_in_unsafe_fn = "deny"
 clippy.pedantic = { level = "warn", priority = -1 }
