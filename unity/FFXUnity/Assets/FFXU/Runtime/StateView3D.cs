@@ -57,7 +57,7 @@ namespace FFXU.Runtime
         {
             Instance = this;
             HideCharacters = GameSettings.Flag("hide-actors");
-            _test = BesaidTest.Create(this);
+            _test = GameSettings.Flag("selftest-effects-battle") ? null : BesaidTest.Create(this);
         }
         private void StartCamera()
         {
@@ -66,7 +66,7 @@ namespace FFXU.Runtime
             if (scaffold != null) scaffold.gameObject.SetActive(false);
             _camera = Camera.main;
             if (_camera == null) _camera = new GameObject("Classic Camera").AddComponent<Camera>();
-            if (BesaidTest.WantsShot)
+            if (BesaidTest.WantsShot && !GameSettings.Flag("selftest-effects-battle"))
             {
                 foreach (var overlay in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
                 foreach (var overlay in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
@@ -349,7 +349,7 @@ namespace FFXU.Runtime
             if (n.Instance == null) { Destroy(n.Root); return; }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             _actorPool.Add((n.Model,n));
-            if (_actorPool.Count > 16) { Destroy(_actorPool[0].Node.Root); _actorPool.RemoveAt(0); }
+            if (_actorPool.Count > 16) { _actorPool[0].Node.Instance?.DisposeCloth(); Destroy(_actorPool[0].Node.Root); _actorPool.RemoveAt(0); }
         }
         private ActorNode Rent(string model, ushort id)
         {
@@ -451,10 +451,13 @@ namespace FFXU.Runtime
         }
         private void OnDestroy()
         {
+            foreach (var actor in _actors.Values) actor.Instance?.DisposeCloth();
+            foreach (var actor in _actorPool) actor.Node.Instance?.DisposeCloth();
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;
         }
         // Phase C: plug remastered materials, rebuilt rooms and overrides in at ShowMap / actor attachment.
-        // B3: effects and cloth can use ActorRoot and the classic camera; they are not driven here.
+        internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
+        internal TextureFetcher? TextureRequests => _library?.TextureRequests;
     }
 }

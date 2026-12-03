@@ -15,9 +15,12 @@ namespace FFXU.Runtime
         private Material _material;
         private BeginPass _begin;
         private DecodePass _decode;
+        private Effects.EffectRenderPasses _effects;
         public override void Create()
         {
             CoreUtils.Destroy(_material);
+            _effects?.Dispose();
+            _effects = new Effects.EffectRenderPasses();
             var shader = Resources.Load<Shader>("ClassicPost");
             _material = shader != null ? CoreUtils.CreateEngineMaterial(shader) : null;
             _begin = new BeginPass();
@@ -28,8 +31,9 @@ namespace FFXU.Runtime
             if (_material == null || data.cameraData.camera != StateView3D.ClassicCamera) return;
             renderer.EnqueuePass(_begin);
             renderer.EnqueuePass(_decode);
+            _effects.Enqueue(renderer);
         }
-        protected override void Dispose(bool disposing) => CoreUtils.Destroy(_material);
+        protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); _effects?.Dispose(); }
 
         private sealed class BeginPass : ScriptableRenderPass
         {

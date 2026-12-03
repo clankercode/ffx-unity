@@ -1,0 +1,7 @@
+# Classic effects and cloth
+
+The classic camera draws the FXDR main and DTT streams after transparent world geometry into the gamma target. DTT can sample a copy without reading its own attachment. ClassicPost then adds glow and decodes the image; after-post effects, capture fades, the distortion grid and filter slots run in that order before presentation/UI. As in gd-ffx's default path the grid samples the current image (no temporal smear), and the cross-fade and motion blur filter slots requiring frame history are not drawn.
+
+FXDR reuses one ordered mesh and its staging buffers; CLTH reuses two capture frames and a float-texture atlas. The glTF primitive numbers select cloth vertices after skinning, and neighboring snapshots supply their world positions and weights. `FFX_NO_CLOTH=1` disables cloth; `FFX_CLOTH_DEBUG=1` tints vertices by their cloth displacement. F3 shows rolling effects and cloth CPU time and the most recent tick's managed allocation total (not total player or renderer allocations).
+
+Use the Linux player with `FFX_NO_STEAM=1`, an isolated display and `--documents` under `.scratch/`; see [the reference runner](../../../../../../docs/reference-oracle.md). `--selftest-effects --devsave=7` checks the owned save-sphere draw and moving, matched cloth. `--selftest-effects-battle --devsave=7 --shot=.scratch/battle-fx.png --shots=3` requests formation (3,0,0) and captures drawn effects during the fight. Use the usual `--shot ... --hold-shot --hold-update=...` for field pictures (use `--shot=PATH` syntax).

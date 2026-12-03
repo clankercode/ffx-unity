@@ -1,0 +1,268 @@
+// Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/ClothView.cs.
+// Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: GLTFast primitive mapping and URP world-space skin override.
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using FFXU.Interop;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+using static FFXU.Runtime.Effects.EffectDrawView;
+
+namespace FFXU.Runtime.Effects
+{
+    public sealed class ClothView : IDisposable
+    {
+        public static readonly bool Enabled = Environment.GetEnvironmentVariable("FFX_NO_CLOTH") == null;
+        private static readonly bool DebugCloth = Environment.GetEnvironmentVariable("FFX_CLOTH_DEBUG") == "1";
+        private const int Width = 512;
+        private static readonly int AtlasId = Shader.PropertyToID("_ffx_cloth"), AlphaId = Shader.PropertyToID("_ffx_cloth_alpha"),
+            DebugId = Shader.PropertyToID("_ffx_cloth_debug"), BaseId = Shader.PropertyToID("_ClothBase");
+        private static Shader _shader;
+
+        public readonly struct Segment
+        {
+            public readonly int Actor, Instance, Model, Piece, Count, PosAt, WeightAt;
+            internal Segment(int actor, int instance, int model, int piece, int count, int at)
+            { Actor = actor; Instance = instance; Model = model; Piece = piece; Count = count; PosAt = at + 16 * count; WeightAt = at + 28 * count; }
+        }
+
+        public sealed class Frame
+        {
+            public byte[] Bytes = new byte[65536];
+            public uint Update;
+            public bool Valid;
+            public readonly List<Segment> Segments = new List<Segment>(64);
+            public bool Index(int length)
+            {
+                Segments.Clear();
+                Valid = length >= 16 && length <= Bytes.Length && Read(Bytes.AsSpan(0, length));
+                if (!Valid) Segments.Clear();
+                return Valid;
+            }
+            private bool Read(ReadOnlySpan<byte> b)
+            {
+                if (U32(b, 0) != 0x48544c43 || U16(b, 4) != 1) return false;
+                Update = U32(b, 8);
+                int at = 16;
+                for (uint c = U32(b, 12); c > 0; --c)
+                {
+                    if (b.Length - at < 8) return false;
+                    int actor = (short)U16(b, at), count = U16(b, at + 6);
+                    at += 8;
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (b.Length - at < 80) return false;
+                        uint n = U32(b, at + 12);
+                        if (n * 32L > b.Length - at - 80) return false;
+                        Segments.Add(new Segment(actor, U16(b, at), U16(b, at + 4), U16(b, at + 6), (int)n, at + 80));
+                        at += 80 + 32 * (int)n;
+                    }
+                }
+                return at == b.Length;
+            }
+            public Vector3 Position(Segment seg, int index) => Gd.Space.Point(MemoryMarshal.Read<Vector3>(Bytes.AsSpan(seg.PosAt + 12 * index, 12)));
+            public float Weight(Segment seg, int index) => BitConverter.ToSingle(Bytes, seg.WeightAt + 4 * index);
+            internal int Find(int slot, int instance, Surface s)
+            {
+                for (int i = 0; i < Segments.Count; i++)
+                {
+                    var x = Segments[i];
+                    if (x.Actor == slot && (instance < 0 || x.Instance == instance) && x.Model == s.Model && x.Piece == s.Piece && x.Count == s.Count)
+                        return i;
+                }
+                return -1;
+            }
+        }
+
+        internal readonly struct Surface
+        {
+            public readonly int Model, Piece, First, Count, UV;
+            public Surface(int model, int piece, int first, int count, int uv)
+            { Model = model; Piece = piece; First = first; Count = count; UV = uv; }
+        }
+
+        internal static Surface[] ReadSurfaces(JToken mesh)
+        {
+            if (mesh?["primitives"] is not JArray primitives) return Array.Empty<Surface>();
+            Surface[] surfaces = null;
+            for (int i = 0; i < primitives.Count; i++)
+                if (primitives[i]?["extras"]?["ffx_cloth"] is JArray c && c.Count >= 5 &&
+                    (int)c[4] >= 2 && (int)c[4] < 8)
+                {
+                    surfaces ??= new Surface[primitives.Count];
+                    surfaces[i] = new Surface((int)c[0], (int)c[1], (int)c[2], (int)c[3], (int)c[4]);
+                }
+            return surfaces ?? Array.Empty<Surface>();
+        }
+
+        internal sealed class Binding
+        {
+            public Renderer Renderer;
+            public int Submesh, Instance, Base = int.MinValue;
+            public Surface Surface;
+            public Material Material;
+        }
+
+        internal static void Bind(ClassicLibrary.Instance model, Renderer renderer, MeshExtras meta, Material[] materials, Surface[] surfaces, int[] primitives)
+        {
+            if (!Enabled || surfaces.Length == 0) return;
+            if (!_shader) _shader = Resources.Load<Shader>("ClassicCloth");
+            if (!_shader) return;
+            for (int i = 0; i < primitives.Length; i++)
+            {
+                var s = surfaces[primitives[i]];
+                if (s.Count <= 0) continue;
+                var m = new Material(materials[i]);
+                int queue = m.renderQueue;
+                m.shader = _shader;
+                m.renderQueue = queue;
+                m.SetFloat("_ClothUV", s.UV);
+                materials[i] = m;
+                model.Cloth.Add(new Binding { Renderer = renderer, Submesh = i, Instance = (int)(meta.Instance ?? -1), Surface = s, Material = m });
+            }
+            if (model.Cloth.Count != 0) renderer.sharedMaterials = materials;
+        }
+
+        internal static void Unbind(List<Binding> bindings)
+        {
+            foreach (var item in bindings) UnityEngine.Object.Destroy(item.Material);
+            bindings.Clear();
+        }
+
+        private readonly Frame[] _frames = { new Frame(), new Frame() };
+        private readonly MaterialPropertyBlock _block = new();
+        private readonly HashSet<(string model, int instance, int piece, int ps2, int count)> _unmatched = new();
+        private Texture2D _texture;
+        private Vector4[] _texels = new Vector4[Width * 8];
+        private bool[] _matched = new bool[64];
+        private long _decoded = -1;
+        private string _level;
+        private bool _retry;
+        private uint _lastTidus = uint.MaxValue;
+        public int Updates { get; private set; }
+        public int Late { get; private set; }
+        public int MovingUpdates { get; private set; }
+        public int TidusMovingUpdates { get; private set; }
+        public (int Characters, int Segments, int Vertices, int Weighted, int Moving, float MostMoved, int Unmatched) Shown { get; private set; }
+
+        private Frame Ensure(FfxGame game, uint update, uint keep)
+        {
+            foreach (var f in _frames) if (f.Valid && f.Update == update) return f;
+            var dst = _frames[0].Valid && _frames[0].Update == keep ? _frames[1] : _frames[0];
+            return dst.Index(game.ClothInto(update, ref dst.Bytes)) && dst.Update == update ? dst : null;
+        }
+
+        internal void Tick(FfxGame game, GameStateView view, StateView3D world, bool rebuild)
+        {
+            if (!Enabled) return;
+            var now = view.Current;
+            if (now == null || world.MapLevel != now.World.Level) return;
+            Shader.SetGlobalFloat(AlphaId, view.Cut ? 1 : view.Alpha);
+            bool fresh = view.Decoded != _decoded;
+            if (!fresh && !rebuild && !_retry) return;
+            _decoded = view.Decoded;
+            if (_level != world.MapLevel)
+            {
+                foreach (var f in _frames) f.Valid = false;
+                _level = world.MapLevel;
+            }
+            uint priorUpdate = !view.Cut ? view.Previous?.Update ?? now.Update : now.Update;
+            var cur = Ensure(game, now.Update, priorUpdate);
+            var prev = priorUpdate != now.Update ? Ensure(game, priorUpdate, now.Update) : null;
+            _retry = cur == null;
+            if (fresh) { Updates++; if (cur == null) Late++; }
+            if (cur == null) { cur = prev; prev = null; }
+            int next = 0, characters = 0, segments = 0, vertices = 0, weighted = 0, moving = 0, unmatched = 0;
+            float most = 0;
+            bool tidus = false;
+            if (cur != null)
+            {
+                Grow(ref _matched, cur.Segments.Count);
+                Array.Clear(_matched, 0, cur.Segments.Count);
+            }
+            foreach (var f in view.Actors())
+            {
+                var a = f.Actor;
+                var model = world.ActorModel(a.Slot);
+                if (model == null || !f.Shown) continue;
+                bool any = false;
+                if (model.Cloth.Count == 0 && cur == null) continue;
+                Matrix4x4 inverse = GameStateView.FieldTransform(a.World).Matrix.inverse;
+                Matrix4x4 beforeInverse = f.Previous != null ? GameStateView.FieldTransform(f.Previous.World).Matrix.inverse : inverse;
+                if (f.Previous == null || !view.Interpolates(f.Previous, a)) beforeInverse = inverse;
+                foreach (var item in model.Cloth)
+                {
+                    var s = item.Surface;
+                    int ci = cur?.Find(a.Slot, item.Instance, s) ?? -1;
+                    // Capture and exporter use the same model and piece. When an instance was not
+                    // preserved by the export, match those keys and the vertex count alone.
+                    int offset = int.MinValue;
+                    if (ci >= 0)
+                    {
+                        _matched[ci] = true;
+                        int pi = f.Previous != null && view.Interpolates(f.Previous, a) ? prev?.Find(a.Slot, item.Instance, s) ?? -1 : -1;
+                        var c = cur.Segments[ci];
+                        var p = pi >= 0 ? prev.Segments[pi] : c;
+                        offset = next - s.First;
+                        Grow(ref _texels, 2 * (next + c.Count));
+                        for (int i = 0; i < c.Count; i++, next++)
+                        {
+                            Vector3 q = cur.Position(c, i), old = (pi >= 0 ? prev : cur).Position(p, i);
+                            float w = cur.Weight(c, i), wb = (pi >= 0 ? prev : cur).Weight(p, i);
+                            _texels[2 * next] = Texel(old, wb);
+                            _texels[2 * next + 1] = Texel(q, w);
+                            if (w <= 0 || !Finite(q)) continue;
+                            weighted++;
+                            if (pi < 0 || wb <= 0 || !Finite(old)) continue;
+                            float distance = Vector3.Distance(inverse.MultiplyPoint3x4(q), beforeInverse.MultiplyPoint3x4(old));
+                            most = Mathf.Max(most, distance);
+                            if (distance > .0001f) { moving++; tidus |= a.Model == "c001"; }
+                        }
+                        any = true; segments++; vertices += c.Count;
+                    }
+                    if (item.Base != offset)
+                    {
+                        item.Base = offset;
+                        item.Renderer.GetPropertyBlock(_block, item.Submesh);
+                        // One extra flag distinguishes a disabled surface from a negative base (First > next).
+                        _block.SetVector(BaseId, new Vector4(ci >= 0 ? offset : 0, ci >= 0 ? 1 : 0, 0, 0));
+                        item.Renderer.SetPropertyBlock(_block, item.Submesh);
+                    }
+                }
+                if (any) characters++;
+                if (cur == null) continue;
+                for (int i = 0; i < cur.Segments.Count; i++)
+                {
+                    var s = cur.Segments[i];
+                    if (s.Actor != a.Slot || _matched[i]) continue;
+                    unmatched++;
+                    if (_unmatched.Add((a.Model, s.Instance, s.Piece, s.Model, s.Count)))
+                        UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
+                }
+            }
+            if (next != 0)
+            {
+                int rows = (2 * next + Width - 1) / Width;
+                if (!_texture || _texture.height < rows)
+                {
+                    int height = Mathf.NextPowerOfTwo(Mathf.Max(8, rows));
+                    Grow(ref _texels, Width * height);
+                    if (_texture) UnityEngine.Object.Destroy(_texture);
+                    _texture = new Texture2D(Width, height, TextureFormat.RGBAFloat, false, true);
+                }
+                _texture.SetPixelData(_texels, 0);
+                _texture.Apply(false, false);
+                Shader.SetGlobalTexture(AtlasId, _texture);
+                Shader.SetGlobalFloat(DebugId, DebugCloth ? 1 : 0);
+            }
+            if (fresh && moving > 0) MovingUpdates++;
+            if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
+            Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
+        }
+
+        private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
+        private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);
+        public void Dispose() { if (_texture) UnityEngine.Object.Destroy(_texture); }
+    }
+}

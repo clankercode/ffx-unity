@@ -15,12 +15,28 @@ float4 _UVSets, _ScrollTex0, _ScrollTex1, _ScrollN1, _ScrollN2, _SpecularColour;
 float4 _SceneTan, _LayerRect, _LayerUV;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
+#if FFX_CLOTH
+float4 _ClothBase;
+float _ClothUV;
+#endif
 CBUFFER_END
+#if FFX_CLOTH
+TEXTURE2D(_ffx_cloth);
+float _ffx_cloth_alpha, _ffx_cloth_debug;
+#endif
 float3 _ffx_colour_scale, _ffx_fog_colour, _ffx_ambient;
 float4 _ffx_fog, _ffx_light_dirs[3], _ffx_light_colours[3], _ffx_layer_window;
 float _ffx_time, _ffx_linear_out, _ffx_layer_far;
-struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR; };
-struct Varyings { float4 clip:SV_POSITION; float4 uv:TEXCOORD0; float3 world:TEXCOORD1; float3 normal:TEXCOORD2; float3 tangent:TEXCOORD3; float4 colour:COLOR; };
+struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
+#if FFX_CLOTH
+    float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5; float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;
+#endif
+};
+struct Varyings { float4 clip:SV_POSITION; float4 uv:TEXCOORD0; float3 world:TEXCOORD1; float3 normal:TEXCOORD2; float3 tangent:TEXCOORD3; float4 colour:COLOR;
+#if FFX_CLOTH
+    float2 cloth:TEXCOORD4;
+#endif
+};
 float3 Curve(float3 x) { return min(x,.4)*2.1 + clamp(x,.4,.58)*1.08 - .47; }
 float3 OutputColour(float3 c) { return _ffx_linear_out < .5 ? c : SRGBToLinear(saturate(c)); }
 float3 Fog(float3 c, float depth) {
@@ -30,7 +46,20 @@ float3 Fog(float3 c, float depth) {
 float2 Scroll(float2 v) { return frac(v * _ffx_time); }
 Varyings Vert(Attributes i) {
     Varyings o;
-    o.world=TransformObjectToWorld(i.p); o.clip=TransformWorldToHClip(o.world);
+    o.world=TransformObjectToWorld(i.p);
+#if FFX_CLOTH
+    o.cloth=0;
+    if (_ClothBase.y > .5) {
+        float k=_ClothUV<2.5 ? i.colourRG.x : _ClothUV<3.5 ? i.colourBA.x : _ClothUV<4.5 ? i.uv4.x : _ClothUV<5.5 ? i.uv5.x : _ClothUV<6.5 ? i.uv6.x : i.uv7.x;
+        int n=2*(int)(_ClothBase.x + round(k));
+        float4 a=LOAD_TEXTURE2D(_ffx_cloth,int2(n%512,n/512));
+        float4 b=LOAD_TEXTURE2D(_ffx_cloth,int2((n+1)%512,(n+1)/512));
+        float4 c=lerp(a,b,_ffx_cloth_alpha);
+        o.cloth=float2(saturate(c.w),length(o.world-c.xyz)*saturate(c.w));
+        o.world=lerp(o.world,c.xyz,o.cloth.x);
+    }
+#endif
+    o.clip=TransformWorldToHClip(o.world);
     o.normal=TransformObjectToWorldNormal(i.n); o.tangent=TransformObjectToWorldDir(i.tangent.xyz);
     o.uv=float4(i.uv,i.uv1); o.colour=i.colour;
 #if FFX_LAYER
@@ -74,7 +103,11 @@ float4 Frag(Varyings i):SV_Target {
 #if FFX_CHARACTER
     float3 n=normalize(i.normal), light=_ffx_ambient;
     for(int k=0;k<3;k++) {float h=dot(_ffx_light_dirs[k].xyz,n)*.5+.5; light+=_ffx_light_colours[k].xyz*h*h;}
-    return float4(OutputColour(Fog(min((c*_VertexColour*_MaterialColour).rgb*light,1),depth)),1);
+    float3 lit=Fog(min((c*_VertexColour*_MaterialColour).rgb*light,1),depth);
+    #if FFX_CLOTH
+    if (_ffx_cloth_debug>.5) lit=lerp(lit,lerp(float3(0,1,0),float3(1,0,0),saturate((i.cloth.y-.25)/1.75)),i.cloth.x);
+    #endif
+    return float4(OutputColour(lit),1);
 #elif FFX_LAYER || FFX_PROJECTEDLAYER
     c*=_MaterialColour;
     #if FFX_LAYER

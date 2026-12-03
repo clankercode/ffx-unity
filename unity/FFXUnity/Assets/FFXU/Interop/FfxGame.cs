@@ -123,6 +123,7 @@ namespace FFXU.Interop
         public byte[] EffectDraws(uint update) => Bytes(ffxu_effect_draws(_game, update, out var b), b);
         public int EffectDrawsInto(uint update, ref byte[] buffer) => CopyInto(ffxu_effect_draws_held(_game, update, out var b), b, ref buffer);
         public int ClothInto(uint update, ref byte[] buffer) => CopyInto(ffxu_cloth_held(_game, update, out var b), b, ref buffer);
+        public int EffectDrawOwnersInto(uint update, ref byte[] buffer) => CopyInto(ffxu_effect_draw_owners(_game, update, out var b), b, ref buffer);
         public int[] EffectDrawOwners(uint update) => Words(Bytes(ffxu_effect_draw_owners(_game, update, out var b), b));
 
         public bool RequestBattle(int field, int group, int formation) => ffxu_request_battle(_game, field, group, formation) != 0;
