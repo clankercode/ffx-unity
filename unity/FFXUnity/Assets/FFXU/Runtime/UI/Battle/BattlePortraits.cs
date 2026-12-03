@@ -85,6 +85,9 @@ namespace FFXU.Runtime.UI.Battle
         internal int Version { get; private set; }
         /// <summary>Cells drawn since the start (for the checks).</summary>
         internal long Drawn { get; private set; }
+        /// <summary>For the cost check: the time spent handing the draws to the graphics device.</summary>
+        internal static bool Measure;
+        internal static long ExecuteTicks;
 
         internal BattlePortraits()
         {
@@ -381,7 +384,9 @@ namespace FFXU.Runtime.UI.Battle
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
             if (!any) return;
             var active = RenderTexture.active;
+            long at = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             Graphics.ExecuteCommandBuffer(cmd);
+            if (Measure) ExecuteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - at;
             RenderTexture.active = active;
         }
 

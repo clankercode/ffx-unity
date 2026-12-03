@@ -32,6 +32,8 @@ namespace FFXU.Runtime.UI
         internal bool BarEnabled = true;
         internal static bool Measure;
         internal static long MeasuredTicks, MeasuredBytes;
+        /// <summary>The same time by part: the bar's rows per update, its motion per frame, the avatars.</summary>
+        internal static long RenderTicks, TickTicks, PortraitTicks;
 
         internal BattleHudView(VisualElement root)
         {
@@ -76,7 +78,8 @@ namespace FFXU.Runtime.UI
             _bar.Render(s, text, data, battle && BarEnabled, room);
             if (Measure)
             {
-                MeasuredTicks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+                long took = System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+                MeasuredTicks += took; RenderTicks += took;
                 MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
             if (_battle && !s.World.Battle) _portraits.Clear();
@@ -102,11 +105,13 @@ namespace FFXU.Runtime.UI
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
             _bar.Tick(Time.unscaledDeltaTime);
+            long mid = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (_bar.Rows > 0 && GameHost.Instance?.View.Current is { } s)
                 _portraits.Render(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
             if (Measure)
             {
-                MeasuredTicks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+                long end = System.Diagnostics.Stopwatch.GetTimestamp();
+                MeasuredTicks += end - ticks; TickTicks += mid - ticks; PortraitTicks += end - mid;
                 MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
             if (_popCount == 0 || Ui.Camera == null) return;
