@@ -59,8 +59,8 @@ namespace FFXU.Runtime
         /// </summary>
         public static bool OwnKey(Key key) => key is Key.Escape or Key.Minus or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12;
 
-        private static readonly int[] PadBits = { 1, 2, 4, 8, 16, 64, 128, 256, 512, 4096, 8192, 16384, 32768 };
-        private static readonly string[] PadNames = { "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Start", "Left stick", "Right stick", "L1", "R1", "South", "East", "West", "North" };
+        private static readonly int[] PadBits = { 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 4096, 8192, 16384, 32768 };
+        private static readonly string[] PadNames = { "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Start", "Select", "Left stick", "Right stick", "L1", "R1", "South", "East", "West", "North" };
         internal static int PressedPad(Gamepad pad)
         {
             if (pad == null) return 0;
@@ -69,6 +69,7 @@ namespace FFXU.Runtime
             if (pad.dpad.left.wasPressedThisFrame) return 4;
             if (pad.dpad.right.wasPressedThisFrame) return 8;
             if (pad.startButton.wasPressedThisFrame) return 16;
+            if (pad.selectButton.wasPressedThisFrame) return 32;
             if (pad.leftStickButton.wasPressedThisFrame) return 64;
             if (pad.rightStickButton.wasPressedThisFrame) return 128;
             if (pad.leftShoulder.wasPressedThisFrame) return 256;
@@ -78,28 +79,69 @@ namespace FFXU.Runtime
             if (pad.buttonWest.wasPressedThisFrame) return 16384;
             return pad.buttonNorth.wasPressedThisFrame ? 32768 : 0;
         }
-        internal static void Bind(int action, int control, bool pad)
+
+        // Bindings. The settings keep, per physical control (a scan code, or a pad bit's index), the action it sends:
+        // 0 its own default, -1 nothing, else the action's control. Bind keeps one control per action: an action moved
+        // onto a control that another action held swaps them, so no action is ever left without its control.
+        private const int KeyCount = 256, PadCount = 16;
+        private static int Index(int control, bool pad) { if (!pad) return control; int i = 0; while ((control >>= 1) != 0) i++; return i; }
+        private static int ControlAt(int index, bool pad) => pad ? 1 << index : index;
+        private static int[] Table(UserSettings prefs, bool pad)
         {
-            var prefs = UserSettings.Current;
             var table = pad ? prefs.PadButtons : prefs.Keys;
-            Array.Resize(ref table, pad ? 16 : 256);
-            for (int i = 0; i < table.Length; i++)
-                if (table[i] == action) table[i] = 0;
-            int source = pad ? PadIndex(action) : action;
-            int destination = pad ? PadIndex(control) : control;
-            table[source] = action == control ? 0 : -1;
-            if (action != control) table[destination] = action;
-            if (pad) prefs.PadButtons = table; else prefs.Keys = table;
+            int size = pad ? PadCount : KeyCount;
+            if (table.Length != size)
+            {
+                Array.Resize(ref table, size);
+                if (pad) prefs.PadButtons = table; else prefs.Keys = table;
+            }
+            return table;
         }
-        private static int PadIndex(int bit) { int i = 0; while ((bit >>= 1) != 0) i++; return i; }
-        internal static string BindingName(int action, bool pad)
+        /// <summary>The action a physical control sends with these settings (0: nothing).</summary>
+        internal static int ActionOf(UserSettings prefs, int control, bool pad)
         {
-            var table = pad ? UserSettings.Current.PadButtons : UserSettings.Current.Keys;
-            for (int i = 0; i < table.Length && (!pad || i < 16); i++)
-                if (table[i] == action) return ControlName(pad ? 1 << i : i, pad);
-            int defaultIndex = pad ? PadIndex(action) : action;
-            return defaultIndex < table.Length && table[defaultIndex] != 0 ? "Unbound" : ControlName(action, pad);
+            var table = pad ? prefs.PadButtons : prefs.Keys;
+            int index = Index(control, pad);
+            int value = index < table.Length ? table[index] : 0;
+            return value == 0 ? control : value < 0 ? 0 : value;
         }
+        /// <summary>The control that sends <paramref name="action"/> (0: none).</summary>
+        internal static int ControlOf(UserSettings prefs, int action, bool pad)
+        {
+            var table = pad ? prefs.PadButtons : prefs.Keys;
+            for (int i = 0; i < table.Length; i++) if (table[i] == action) return ControlAt(i, pad);
+            int own = Index(action, pad);
+            return own < table.Length && table[own] != 0 ? 0 : action;
+        }
+        internal static void Bind(int action, int control, bool pad) => Bind(UserSettings.Current, action, control, pad);
+        /// <summary>
+        /// Makes <paramref name="control"/> send <paramref name="action"/>. The action that control sent before takes
+        /// the action's old control (a swap); with no old control it is left unbound.
+        /// </summary>
+        internal static void Bind(UserSettings prefs, int action, int control, bool pad)
+        {
+            if (action <= 0 || control <= 0) return;
+            var table = Table(prefs, pad);
+            int from = ControlOf(prefs, action, pad);
+            int displaced = ActionOf(prefs, control, pad);
+            if (from == control) return;
+            Set(table, control, action, pad);
+            if (from != 0) Set(table, from, displaced, pad);
+        }
+        private static void Set(int[] table, int control, int action, bool pad)
+        {
+            int index = Index(control, pad);
+            if (index >= table.Length) return;
+            table[index] = action == control ? 0 : action == 0 ? -1 : action;
+        }
+        internal static void ResetBindings() { var prefs = UserSettings.Current; prefs.Keys = Array.Empty<int>(); prefs.PadButtons = Array.Empty<int>(); }
+        internal static string BindingName(int action, bool pad) => BindingName(UserSettings.Current, action, pad);
+        internal static string BindingName(UserSettings prefs, int action, bool pad)
+        {
+            int control = ControlOf(prefs, action, pad);
+            return control == 0 ? "Unbound" : ControlName(control, pad);
+        }
+        private static readonly System.Collections.Generic.Dictionary<int, string> KeyNames = new();
         private static string ControlName(int control, bool pad)
         {
             if (pad)
@@ -107,10 +149,12 @@ namespace FFXU.Runtime
                 int index = Array.IndexOf(PadBits, control);
                 return index < 0 ? "Unbound" : PadNames[index];
             }
+            if (KeyNames.TryGetValue(control, out var name)) return name;
+            name = $"Scan {control:X2}";
             if (Keyboard.current is { } k)
                 foreach (var key in k.allKeys)
-                    if (ScanCode.Of(key.keyCode) == control) return key.displayName;
-            return $"Scan {control:X2}";
+                    if (ScanCode.Of(key.keyCode) == control) { name = key.displayName; break; }
+            return KeyNames[control] = name;
         }
 
         public void Poll(FfxGame game, bool focused, bool captured, long update)
@@ -128,9 +172,8 @@ namespace FFXU.Runtime
                         _blockedKeys[source] &= key.isPressed;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
-                            var bindings = UserSettings.Current.Keys;
-                            int scan = source < bindings.Length ? bindings[source] : 0;
-                            down[scan == -1 ? 0 : scan is > 1 and < 256 ? scan : source] = true;
+                            int scan = ActionOf(UserSettings.Current, source, false);
+                            if (scan is > 1 and < 256) down[scan] = true;
                         }
                     }
             for (int i = 1; i < down.Length; i++)
@@ -279,21 +322,21 @@ namespace FFXU.Runtime
         {
             barrier.Buttons &= state.Buttons;
             state.Buttons &= (ushort)~barrier.Buttons;
-            var binds = UserSettings.Current.PadButtons;
-            int buttons = state.Buttons;
-            for (int bit = 0; bit < binds.Length && bit < 16; ++bit)
+            var prefs = UserSettings.Current;
+            int buttons = 0;
+            for (int bit = 0; bit < PadCount; ++bit)
             {
-                int source = 1 << bit, target = binds[bit];
-                if (target == 0 || (state.Buttons & source) == 0) continue;
-                buttons &= ~source;
+                int source = 1 << bit;
+                if ((state.Buttons & source) == 0) continue;
+                int target = ActionOf(prefs, source, true);
+                if (target is > 0 and <= 32768) buttons |= target;
             }
-            for (int bit = 0; bit < binds.Length && bit < 16; ++bit)
-                if (binds[bit] is > 0 and <= 32768 && (state.Buttons & (1 << bit)) != 0) buttons |= binds[bit];
             state.Buttons = (ushort)buttons;
-            if (state.LeftTrigger <= 20) barrier.LeftTrigger = 0;
-            if (state.RightTrigger <= 20) barrier.RightTrigger = 0;
-            if (barrier.LeftTrigger > 20) state.LeftTrigger = 0;
-            if (barrier.RightTrigger > 20) state.RightTrigger = 0;
+            // The game reads any non-zero trigger as L2/R2: a held trigger stays at 0 until it is fully released.
+            if (state.LeftTrigger == 0) barrier.LeftTrigger = 0;
+            if (state.RightTrigger == 0) barrier.RightTrigger = 0;
+            if (barrier.LeftTrigger != 0) state.LeftTrigger = 0;
+            if (barrier.RightTrigger != 0) state.RightTrigger = 0;
             HoldStick(ref state.ThumbLX, ref state.ThumbLY, ref barrier.ThumbLX, ref barrier.ThumbLY);
             HoldStick(ref state.ThumbRX, ref state.ThumbRY, ref barrier.ThumbRX, ref barrier.ThumbRY);
             return state;
@@ -315,7 +358,7 @@ namespace FFXU.Runtime
             return new PadState
             {
                 Buttons = (ushort)(Mask(p.dpad.up, 1) | Mask(p.dpad.down, 2) | Mask(p.dpad.left, 4) | Mask(p.dpad.right, 8)
-                    | Mask(p.startButton, 0x10) | Mask(p.leftStickButton, 0x40) | Mask(p.rightStickButton, 0x80)
+                    | Mask(p.startButton, 0x10) | Mask(p.selectButton, 0x20) | Mask(p.leftStickButton, 0x40) | Mask(p.rightStickButton, 0x80)
                     | Mask(p.leftShoulder, 0x100) | Mask(p.rightShoulder, 0x200)
                     | Mask(p.buttonSouth, 0x1000) | Mask(p.buttonEast, 0x2000) | Mask(p.buttonWest, 0x4000) | Mask(p.buttonNorth, 0x8000)),
                 LeftTrigger = Trigger(p.leftTrigger), RightTrigger = Trigger(p.rightTrigger),
