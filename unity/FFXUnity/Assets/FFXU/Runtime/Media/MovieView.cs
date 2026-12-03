@@ -49,6 +49,10 @@ namespace FFXU.Runtime.Media
         private double _traceAt;
         private double _latencyAt;
         private double _endedAt;
+        private const double SecondsPerFrame = 1001.0 / 30000;
+        private double _rateAt, _observedRate = 1;
+        private long _rateFrame;
+        private bool _rateReady;
         /// <summary>What lies between the game's movie frame and what is heard: the native queue's mean plus Unity's
         /// DSP buffer, in seconds. The picture is shown that much later so it meets its sound.</summary>
         private double _soundDelay;
@@ -221,27 +225,34 @@ namespace FFXU.Runtime.Media
             // The stock movie's sound comes through the game's mix (its queue and Unity's DSP buffer); the picture
             // is shown that much behind the game's frame so the two meet. A replacement's own sound is Unity's.
             double speed = game.Speed;
-            if (_video.canSetPlaybackSpeed && _video.playbackSpeed != (float)speed)
-                _video.playbackSpeed = (float)speed;
+            double now = Time.realtimeSinceStartupAsDouble;
+            double rate = ObserveRate(state.frame, now, paused, speed);
+            bool follow = speed != 1 && _video.canSetPlaybackSpeed;
             double delay = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0 ? 0 : _soundDelay;
             // Delay is measured in wall seconds; the playhead is in movie seconds.
-            double time = Math.Max(0, Math.Max(0, state.frame) * 1001.0 / 30000 - delay * speed);
+            double time = Math.Max(0, Math.Max(0, state.frame) * SecondsPerFrame - delay * rate);
             double last = _video.length > 0 ? Math.Max(0, _video.length - 1 / Math.Max(1, _video.frameRate)) : 0;
             if (_active.looping && _video.length > 0) time %= _video.length;
             else if (_video.length > 0) time = Math.Min(time, last);
             // Start decoding before seeking. On Linux, setting time before the first frame
             // can leave the player prepared/playing indefinitely with frame == -1.
-            double now = Time.realtimeSinceStartupAsDouble;
-            if (_video.frame >= 0 && _video.canSetTime && now >= _nextSeek && Math.Abs(_video.time - time) > (paused ? .045 : .25))
+            double lead = _video.frame >= 0 ? _video.time - time : 0;
+            if (follow && _active.looping && _video.length > 0)
+                lead -= Math.Round(lead / _video.length) * _video.length;
+            if (!follow && _video.frame >= 0 && _video.canSetTime && now >= _nextSeek && Math.Abs(lead) > (paused ? .045 : .25))
             {
                 _video.time = time;
                 _nextSeek = now + .5;
+                lead = _video.time - time;
             }
+            // Trim rather than seek at nonstandard rates: a render hitch on the native side
+            // should not turn a smoothly running decoder into a visible jump.
+            float playbackSpeed = (float)(follow ? rate * (1 - Math.Clamp(lead * .4, -.08, .08)) : 1);
+            if (_video.canSetPlaybackSpeed && Math.Abs(_video.playbackSpeed - playbackSpeed) > .002f)
+                _video.playbackSpeed = playbackSpeed;
             // A movie that does not loop holds its last frame: a VideoPlayer past its end would start over.
             bool atEnd = !_active.looping && _video.frameCount > 0 && _video.frame >= (long)_video.frameCount - 1;
-            // Ahead of its (delayed) time by about three frames: hold the frame until the time catches up.
-            double lead = _video.frame >= 0 ? _video.time - time : 0;
-            _ahead = _ahead ? lead > .02 && lead < 1 : lead > .1 && lead < 1;
+            _ahead = follow ? lead > (_ahead ? .12 : .32) : _ahead ? lead > .02 && lead < 1 : lead > .1 && lead < 1;
             if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)
@@ -258,6 +269,28 @@ namespace FFXU.Runtime.Media
                 if (Effects.EffectsRuntime.Instance?.Fade is { } fade)
                     _fade.style.backgroundColor = fade.Colour;
             }
+        }
+
+        // Measure over multiple native frames: consecutive Unity updates usually see the same
+        // frame, and using their instantaneous derivative makes the decoder pulse or stop.
+        private double ObserveRate(long frame, double now, bool paused, double requested)
+        {
+            if (!_rateReady || paused || frame < _rateFrame)
+            {
+                _rateReady = !paused;
+                _rateAt = now;
+                _rateFrame = frame;
+                _observedRate = Math.Min(1, requested);
+            }
+            double elapsed = now - _rateAt;
+            if (elapsed >= .25)
+            {
+                double sample = (frame - _rateFrame) * SecondsPerFrame / elapsed;
+                _observedRate += .5 * (Math.Clamp(sample, .125, 8) - _observedRate);
+                _rateAt = now;
+                _rateFrame = frame;
+            }
+            return requested == 1 ? 1 : _observedRate;
         }
 
         /// <summary>The native queue's mean delay plus Unity's DSP buffer, in seconds (capped at half a second).</summary>
@@ -319,6 +352,7 @@ namespace FFXU.Runtime.Media
             _visible = false;
             _nextSeek = 0;
             _ahead = false;
+            _rateReady = false;
         }
 
         private void ClearPicture()
