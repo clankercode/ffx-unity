@@ -9,6 +9,8 @@ namespace FFXU.Runtime.UI.Battle
     {
         public const int FirstMonster = 20, NameBytes = 40;
         public int Index, Flags, IconType, IconNumber, Id, Slot = -1, Ctb, Tick;
+        /// <summary>Its model (the snapshot actor's id, <c>kind &lt;&lt; 12 | number</c>), -1 unknown: set by the views.</summary>
+        public int Model = -1;
         public readonly byte[] Name = new byte[NameBytes];
         public int NameLength;
         public bool InOrder => (Flags & 1) != 0;
@@ -18,7 +20,7 @@ namespace FFXU.Runtime.UI.Battle
         public bool Shown => (Flags & 0x10) != 0;
         public bool Monster => Index >= FirstMonster;
         /// <summary>What a cached picture of it is shared by: monsters of one kind share theirs.</summary>
-        public int PortraitKey => Monster ? 0x10000 | Id : Index;
+        public int PortraitKey => Monster ? Model >= 0 ? 0x20000 | Model : 0x10000 | Id : Index;
     }
 
     public struct TurnInfo
@@ -140,6 +142,8 @@ namespace FFXU.Runtime.UI.Battle
             public bool Landing;
             /// <summary>The command being chosen aims at this actor.</summary>
             public bool Target;
+            /// <summary>The turn being taken now: its command runs (the game's list has already moved on).</summary>
+            public bool Acting;
             public int Key => Actor << 8 | Occurrence;
         }
 
@@ -163,13 +167,25 @@ namespace FFXU.Runtime.UI.Battle
             if (!v.InBattle) return;
             Array.Clear(_seen, 0, _seen.Length);
             var shown = v.Shown;
-            int limit = Math.Min(Math.Min(rows, MaxRows), v.TurnCount);
-            for (int k = 0; k < limit && shown[k].Actor != BattleView.NoActor; k++)
+            int limit = Math.Min(rows, MaxRows);
+            // While a command runs its user has already paid for it: the game's list starts at the next turn.
+            // The turn being taken stays on top, as the same row it was while the command was chosen.
+            bool running = v.ActingActor != BattleView.NoActor && v.TurnCount > 0
+                && !(shown[0].Actor == v.ActingActor && shown[0].Ticks == 0);
+            if (running && limit > 0)
+            {
+                ref var row = ref Rows[Count++];
+                row = default;
+                row.Actor = v.ActingActor; row.Occurrence = _seen[v.ActingActor]++;
+                row.Current = row.Acting = true;
+            }
+            for (int k = 0; k < v.TurnCount && Count < limit && shown[k].Actor != BattleView.NoActor; k++)
             {
                 int actor = shown[k].Actor, occurrence = _seen[actor]++;
                 ref var row = ref Rows[Count++];
                 row.Actor = actor; row.Occurrence = occurrence; row.Ticks = shown[k].Ticks;
-                row.Current = k == 0 || occurrence == 0 && actor == v.ActingActor;
+                row.Acting = false;
+                row.Current = !running && k == 0;
                 row.Landing = Previewing && actor == Chooser && occurrence == 1;
                 row.Target = actor < 32 && (targets & 1u << actor) != 0;
                 row.Moved = row.TicksChanged = 0;

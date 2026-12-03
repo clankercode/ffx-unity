@@ -47,6 +47,11 @@ namespace FFXU.Runtime.UI.Battle
                 for (int i = 0; i < View.BattlerCount; i++)
                 {
                     var b = View.Battlers[i];
+                    // its model, for the avatars: fiends of one model share a still
+                    b.Model = -1;
+                    if (b.Slot >= 0)
+                        foreach (var a in s.Actors)
+                            if (a.Slot == b.Slot) { b.Model = a.Id; break; }
                     if (b.Index >= BattleView.MaxBattlers || Same(b)) continue;
                     var raw = new byte[b.NameLength];
                     Array.Copy(b.Name, raw, b.NameLength);

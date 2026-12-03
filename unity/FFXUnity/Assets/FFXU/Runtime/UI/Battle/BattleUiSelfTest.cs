@@ -75,8 +75,8 @@ namespace FFXU.Runtime.UI.Battle
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle"); break; }
                     Next(now); break;
                 // the command window is open: the bar shows the order with the chooser on top
-                case 1 when s.World.Battle && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
-                    && now - _entered > 1.5 && (hud.Portraits.Pending == 0 || now - _entered > 8):
+                case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
+                    && now - _entered > 1.5 && (hud.Portraits.Pending + hud.Portraits.Settling == 0 || now - _entered > 25):
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     Shot("bar-choosing");
                     if (_cost) { StartCost(); _phase = 10; _entered = now; break; }
@@ -85,7 +85,7 @@ namespace FFXU.Runtime.UI.Battle
                 case 11 when now - _entered > 0.5: Tap(host, now); _phase = 2; _entered = now; break;
                 // the target is being chosen: its row is marked and its avatar live
                 case 2 when s.Menus.BattleTarget.Open && ui.Battle.TargetOpen && hud.Bar.Animating == 0 && now - _entered > 0.8
-                    && (hud.Portraits.Pending == 0 || now - _entered > 6):
+                    && (hud.Portraits.Pending == 0 || now - _entered > 10):
                     int aimed = 0;
                     for (int k = 0; k < hud.Bar.Model.Count; k++) if (hud.Bar.Model.Rows[k].Target) aimed++;
                     if (aimed == 0) { Finish(false, $"no row is marked as the target ({ui.Battle.Target})"); break; }
@@ -97,7 +97,10 @@ namespace FFXU.Runtime.UI.Battle
                 case 2 when s.World.Battle && !s.Menus.BattleTarget.Open && now >= _nextTap && now - _entered > 3:
                     Tap(host, now); break;
                 // the action runs: the actor stays on top
-                case 3 when data.View.ActingActor != BattleView.NoActor && ui.DamageNumbers > 0:
+                case 3 when data.View.ActingActor != BattleView.NoActor && ui.DamageNumbers > 0 && hud.Bar.Animating == 0:
+                    if (hud.Bar.Model.Count == 0 || !hud.Bar.Model.Rows[0].Acting || hud.Bar.Model.Rows[0].Actor != data.View.ActingActor)
+                    { Finish(false, "the turn being taken is not the bar's first row"); break; }
+                    if (ui.Battle.PanelOpen) { Finish(false, "the command window is open while a command runs"); break; }
                     Debug.Log($"ffx battle-ui: acting {data.Name(s, Text(ui), data.View.ActingActor)} on 0x{data.View.ActingTargets:x}");
                     Shot("bar-acting"); Next(now); break;
                 case 3 when end.Open: Next(now); break;
@@ -172,6 +175,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_portraitsSeen == 0) { why = "no avatar was drawn"; return false; }
             Debug.Log($"ffx battle-ui: order {line}; avatars {_portraitsSeen} drawn, {hud.Portraits.Pending} pending; texture {hud.Portraits.Width}x{hud.Portraits.Height}");
             Debug.Log($"ffx battle-ui: avatars: {hud.Portraits.Describe()}");
+            Debug.Log($"ffx battle-ui: acting {v.ActingActor}, preview {v.HasPreview} by {v.PreviewActor}, command window for {s.Menus.BattleCharacter}");
             return true;
         }
 
@@ -261,11 +265,13 @@ namespace FFXU.Runtime.UI.Battle
 
         private bool FieldReady(Snapshot s, double now)
         {
-            bool ready = s.World.PlayerControl && !s.World.Battle && StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
+            bool ready = s.World.PlayerControl && !s.World.Battle && WorldReady(s);
             if (!ready) { _readySince = -1; return false; }
             if (_readySince < 0) _readySince = now;
             return now - _readySince > 1.4;
         }
+
+        private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
         private void Tap(GameHost host, double now)
         {

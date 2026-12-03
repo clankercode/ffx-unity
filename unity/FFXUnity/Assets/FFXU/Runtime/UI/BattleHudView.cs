@@ -88,7 +88,10 @@ namespace FFXU.Runtime.UI
                 {
                     if (n.Age < 1 || n.Age >= n.Life || ActorOf(s, n.Battler) is not { } a) continue;
                     if (_popCount == _pops.Count) _pops.Add(new Pop(Ui.Label(_root, "ui-pop")));
-                    _pops[_popCount++].Update(a, n);
+                    // several over one battler (the damage and "Overkill") stack instead of covering each other
+                    int above = 0;
+                    for (int i = 0; i < _popCount; i++) if (_pops[i].Battler == n.Battler) above++;
+                    _pops[_popCount++].Update(a, n, above);
                 }
             for (int i = _popCount; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
         }
@@ -199,10 +202,12 @@ namespace FFXU.Runtime.UI
             internal readonly Label Label;
             internal Vector3 At;
             internal float Rise;
+            internal int Battler;
             private int _value = int.MinValue, _word = -1, _digits = -1;
             internal Pop(Label label) => Label = label;
-            internal void Update(Actor a, BattleNumber n)
+            internal void Update(Actor a, BattleNumber n, int above)
             {
+                Battler = n.Battler;
                 if (n.Value != _value || n.Word != _word || n.Digits != _digits)
                 {
                     _value = n.Value; _word = n.Word; _digits = n.Digits;
@@ -210,7 +215,7 @@ namespace FFXU.Runtime.UI
                     Label.text = n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}";
                 }
                 At = GameStateView.FieldPoint(a.Position) + 14f * Vector3.up;
-                Rise = n.Age * 1.2f;
+                Rise = n.Age * 1.2f + above * 36;
                 Label.style.opacity = Mathf.Clamp01((n.Life - n.Age) / 5f);
                 Label.style.color = n.Colour == 1 ? new Color(.64f, 1f, .69f) : new Color(1f, .93f, .80f);
             }
