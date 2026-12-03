@@ -1,7 +1,9 @@
 // The room's real geometry, restyled for the minimap and the room map: the map's own textures and baked
 // vertex light reduced to a two-tone ramp with a little of their hue, faded out away from the walkable floor.
 // Writes the colour and, to a second target, the normal, depth and ink strength the composite draws lines from.
-// Single-sided parts keep the game's culling, so a room opens up when seen from above its ceiling.
+// Single-sided parts keep the game's culling, so a room opens up when seen from above its ceiling. Two-sided
+// parts are cut above head height where they hang over the walkable floor (a ceiling, an awning over the path),
+// and kept beside it (the roof of a hut one cannot enter).
 // Pass 0 draws the solid parts. Pass 1 draws the surfaces the game blends over them (ground mixes, planks,
 // decals), in the game's order and with its depth test: each pixel covers what is below it by its alpha, cut
 // under _Layer.x and full from _Layer.y (_Layer.z marks a layer's material), so a faint overlay (a light shaft, a shadow) draws nothing. The second
@@ -57,7 +59,7 @@ Shader "Hidden/FFXU/Map/Surface"
             float4 c = SAMPLE_TEXTURE2D_BIAS(_Tex, sampler_Tex, i.uv, 1.5) * i.colour * _Tint;
             float2 field = MapField(i.world);
             float away = field.x, height = i.world.y - field.y;
-            bool gone = away > _MapFade.x || height > _MapFade.z || (_TwoSided > .5 && height > _MapFade.w) || (_Cut > 0 && c.a < _Cut);
+            bool gone = away > _MapFade.x || height > _MapFade.z || (_TwoSided > .5 && height > _MapFade.w && away < _MapParams.y) || (_Cut > 0 && c.a < _Cut);
             float cover = 1;
             if (_Layer.z > .5)
             {

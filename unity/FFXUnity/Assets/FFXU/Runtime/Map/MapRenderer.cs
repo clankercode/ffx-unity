@@ -76,6 +76,16 @@ namespace FFXU.Runtime.RoomMap
         public static bool Film(float light, float range, float alphaRange) =>
             range <= FlatRange && (light < ShadowLight || alphaRange > ShapedAlpha);
 
+        /// <summary>
+        /// Two-sided parts above head height are cut only within this distance of the walkable floor (the shader's
+        /// rule, <see cref="Opened"/>): a ceiling or an awning over the floor would hide the room, the roof of a
+        /// hut beside the path is part of the picture.
+        /// </summary>
+        public const float OpenMargin = 4;
+
+        /// <summary>Whether a two-sided part's pixel is cut: above <paramref name="cutHeight"/> and over the floor (or within the margin of it).</summary>
+        public static bool Opened(float height, float away, float cutHeight, float margin = OpenMargin) => height > cutHeight && away < margin;
+
         /// <summary>How much of what is below a layer's pixel it covers, from its alpha (the shader's rule).</summary>
         public static float Cover(float alpha) => Mathf.Clamp01((alpha - LayerCut) / (LayerFull - LayerCut));
     }
@@ -143,7 +153,7 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The room's renderers the map draws, and how many blended surfaces are among their materials.</summary>
         public int RoomParts { get; private set; }
         public int RoomLayers => _layers.Count;
-        /// <summary>For the checks' before-and-after pictures: draw the room without its blended layers.</summary>
+        /// <summary>For the checks' before-and-after pictures: draw the room as the first version did, without its blended layers and with every two-sided part cut above head height.</summary>
         internal static bool SkipLayers { get; set; }
         /// <summary>The bounds of the room's geometry that the map draws (null without any).</summary>
         public Bounds? RoomShell { get; private set; }
@@ -327,7 +337,9 @@ namespace FFXU.Runtime.RoomMap
                 _fieldRect = new Vector4(g.FieldRect.x, g.FieldRect.y, 1 / g.FieldRect.z, 1 / g.FieldRect.w);
                 _hasField = true;
                 // beyond the floor's reach nothing is drawn; above it the room fades from 2.5 m and is gone by 7 m
-                _fade = new Vector4(WalkGeometry.Reach(g.Bounds), 25, 70, 22);
+                float reach = WalkGeometry.Reach(g.Bounds);
+                if (RoomShell is { } shell) reach = WalkGeometry.ReachWithin(reach, g.Bounds, shell);
+                _fade = new Vector4(reach, 25, 70, 22);
             }
         }
 
@@ -404,7 +416,8 @@ namespace FFXU.Runtime.RoomMap
             cmd.SetGlobalVector(Fade, _fade);
             cmd.SetGlobalVector(FieldRect, _fieldRect);
             if (_field != null) cmd.SetGlobalTexture(FieldTex, _field);
-            cmd.SetGlobalVector(Params, new Vector4(2 * tan / h, 0, Time.unscaledTime, _hasField ? 1 : 0));
+            // without a floor field every point counts as over the floor; with the layers off (the checks' "before") the first version's rule
+            cmd.SetGlobalVector(Params, new Vector4(2 * tan / h, SkipLayers ? 1e6f : MapSurfaces.OpenMargin, Time.unscaledTime, _hasField ? 1 : 0));
             cmd.SetGlobalVector(Viewport, new Vector4(viewport.x, viewport.y, viewport.width, viewport.height));
             cmd.SetGlobalVector(Eye, f.Pose.Eye);
 

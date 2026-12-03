@@ -625,18 +625,22 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void ASmallRoomsReachStopsAtItsWalls()
+        public void AnInteriorsReachStopsHalfWayToItsGeometrysEdge()
         {
-            // the Crusaders Lodge's floor is about 70 by 155 units; its window's forest backdrop stands 33 and more
-            // beyond the floor and was drawn as a quad floating beside the room
-            float lodge = WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(70, 10, 155)));
-            Assert.That(lodge, Is.LessThan(33));
-            Assert.That(lodge, Is.GreaterThanOrEqualTo(24), "its walls, a few units outside the floor, are still drawn");
-            // a large room is as before: three tenths of its longer side, at most 170
-            Assert.That(WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(600, 10, 1140))), Is.EqualTo(170));
-            Assert.That(WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(300, 10, 400))), Is.EqualTo(120).Within(1e-3f));
-            for (float s = 20; s < 700; s += 10)
-                Assert.That(WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(s + 10, 1, 5))), Is.GreaterThanOrEqualTo(WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(s, 1, 5)))), $"no step at {s}");
+            // the Crusaders Lodge: its floor (with the porch) about 80 by 245 units; its geometry ends 28 beyond the
+            // floor at the sides and 63 at the back, where the window's forest backdrop stands 33 and more from the floor
+            var floor = new Bounds(new Vector3(0, 0, -20), new Vector3(80, 10, 245));
+            var shell = new Bounds(new Vector3(0, 20, 4), new Vector3(136, 76, 288));
+            float reach = WalkGeometry.ReachWithin(WalkGeometry.Reach(floor), floor, shell);
+            Assert.That(WalkGeometry.Reach(floor), Is.GreaterThan(60), "by the floor's size alone the backdrop was in reach");
+            Assert.That(reach, Is.LessThan(33), "the backdrop is out of reach");
+            Assert.That(reach, Is.GreaterThanOrEqualTo(24), "the walls, a few units outside the floor, are well inside it");
+            // outdoors the geometry runs far past the floor: nothing changes
+            var village = new Bounds(Vector3.zero, new Vector3(600, 80, 1140));
+            var sea = new Bounds(Vector3.zero, new Vector3(4300, 300, 4300));
+            Assert.That(WalkGeometry.ReachWithin(WalkGeometry.Reach(village), village, sea), Is.EqualTo(WalkGeometry.Reach(village)));
+            // geometry that ends at the floor's own bounds: the least reach
+            Assert.That(WalkGeometry.ReachWithin(120, floor, floor), Is.EqualTo(24));
         }
 
         private static Rect Screen(MapPose pose, Vector3[] points, float aspect)
@@ -950,6 +954,20 @@ namespace FFXU.Tests.EditMode
             Assert.That(MapSurfaces.Cover(.9f), Is.EqualTo(1), "nearly opaque is drawn whole: no ground showing through a surface");
             Assert.That(MapSurfaces.Cover(.7f), Is.EqualTo(.5f).Within(1e-4f), "the edge of a ground mix stays soft");
             for (float a = 0; a < 1; a += .05f) Assert.That(MapSurfaces.Cover(a + .05f), Is.GreaterThanOrEqualTo(MapSurfaces.Cover(a)));
+        }
+
+        [Test]
+        public void ATwoSidedRoofIsCutOverTheFloorAndKeptBesideIt()
+        {
+            // the huts of Besaid Village: two-sided roof panels 3 to 5.5 m up, 1 m and more from the path
+            Assert.That(MapSurfaces.Opened(40, 10, 22), Is.False, "a hut's roof beside the path stays whole");
+            Assert.That(MapSurfaces.Opened(55, 60, 22), Is.False);
+            // the lodge's hangings and anything else over the walkable floor are cut above head height, as before
+            Assert.That(MapSurfaces.Opened(40, 0, 22), Is.True, "over the floor");
+            Assert.That(MapSurfaces.Opened(40, 3, 22), Is.True, "over its very edge");
+            Assert.That(MapSurfaces.Opened(15, 0, 22), Is.False, "below head height nothing is cut");
+            // a room without a floor field has no distance (0 everywhere): the cut applies to all of it
+            Assert.That(MapSurfaces.Opened(40, 0, 22, MapSurfaces.OpenMargin), Is.True);
         }
 
         [Test]

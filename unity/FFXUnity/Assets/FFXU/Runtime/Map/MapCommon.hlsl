@@ -9,7 +9,7 @@ float3 _MapEye;
 float4 _MapFieldRect;
 // reach beyond the floor, height where the fade begins and ends, height two-sided parts are cut at
 float4 _MapFade;
-// x: world units per pixel at clip w 1; z: time; w: 1 with a floor field
+// x: world units per pixel at clip w 1; y: how near the floor a two-sided part is cut above head height; z: time; w: 1 with a floor field
 float4 _MapParams;
 // the viewport in the target: corner and size, in pixels
 float4 _MapViewport;

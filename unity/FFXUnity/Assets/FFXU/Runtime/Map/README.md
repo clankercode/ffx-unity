@@ -82,6 +82,14 @@ what a material does:
 | A layer whose texture is one flat colour that is dark, or shaped only by its alpha | Left out: a shadow or a blob of light (`MapSurfaces.Film`; 7 materials in the whole game). |
 | The 2D rooms' painted layers | Left out. |
 
+Two-sided parts (cloth, thatch, leaves) are cut above head height only where they hang over the walkable floor,
+within 4 units of it: there they would hide the room (a ceiling, an awning over the path). Beside the floor they
+are kept. The first version cut them everywhere, which left a patchwork of holes in the roofs of Besaid Village's
+huts (their domes are part single-sided, part two-sided).
+
+An interior's reach beyond its floor stops half way to its geometry's furthest side (`WalkGeometry.ReachWithin`):
+its walls stand at the floor's edge, and what lies further out is the view through a door or a window.
+
 The alpha cut is what keeps the shafts out: the lodge's light shaft reaches alpha 0.31 and its window light on the
 floor 0.47, while a surface reaches 1. Leaving every blended material out, as the first version did, left holes in
 the ground and the huts of Besaid Village. A film's texture is not readable, so its tone is read once per texture
@@ -175,7 +183,7 @@ Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a priv
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-shots=<dir>
 # another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
 # or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP
-# the room without its blended layers, for a before-and-after pair: --map-layers=off
+# the room as the first version drew it (no blended layers, two-sided parts cut everywhere), for a before-and-after pair: --map-layers=off
 # a name shown in place of the place's (a long one, to see that it fits): --map-name=TEXT
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
 # walking, the room map, each beside a baseline without the map
