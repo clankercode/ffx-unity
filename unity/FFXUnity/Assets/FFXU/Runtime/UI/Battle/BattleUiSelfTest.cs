@@ -14,8 +14,8 @@ namespace FFXU.Runtime.UI.Battle
     /// The battle UI's player check: <c>--selftest-battle-ui --devsave=7 [--battle=F,G,N]</c> fights a battle to its
     /// end through the game's own input and checks the turn order bar, the names and the results on the way.
     /// <c>--battle-ui-shots=DIR</c> saves a picture of each stage; <c>--battle-ui-cost</c> measures what the bar and
-    /// its avatars cost per frame at 60 frames a second (the frame's GPU and main-thread time with the bar against
-    /// without it, and the time and the allocations of the bar's own code) before the fight goes on.
+    /// its avatars cost per frame at 60 frames a second while a target is chosen (the frame's GPU and main-thread
+    /// time with the bar against without it, and the time and the allocations of the bar's own code).
     /// </summary>
     internal sealed class BattleUiSelfTest : MonoBehaviour
     {
@@ -79,10 +79,10 @@ namespace FFXU.Runtime.UI.Battle
                     && now - _entered > 1.5 && (hud.Portraits.Pending + hud.Portraits.Settling == 0 || now - _entered > 25):
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     Shot("bar-choosing");
-                    if (_cost) { StartCost(); _phase = 10; _entered = now; break; }
                     Tap(host, now); Next(now); break;
+                // the cost is measured while a target is chosen: both live avatars are drawn then
                 case 10: Cost(hud, now); break;
-                case 11 when now - _entered > 0.5: Tap(host, now); _phase = 2; _entered = now; break;
+                case 11 when now - _entered > 0.5 && hud.Bar.Animating == 0: Tap(host, now); _phase = 3; _entered = now; break;
                 // the target is being chosen: its row is marked and its avatar live
                 case 2 when s.Menus.BattleTarget.Open && ui.Battle.TargetOpen && hud.Bar.Animating == 0 && now - _entered > 0.8
                     && (hud.Portraits.Pending == 0 || now - _entered > 10):
@@ -93,7 +93,9 @@ namespace FFXU.Runtime.UI.Battle
                     Debug.Log($"ffx battle-ui: target {ui.Battle.Target}; {aimed} row(s) marked; previewing {hud.Bar.Model.Previewing}");
                     Debug.Log($"ffx battle-ui: avatars: {hud.Portraits.Describe()}");
                     if (_shotDir != null) { Directory.CreateDirectory(_shotDir); hud.Portraits.Save(Path.Combine(_shotDir, "avatars.png")); }
-                    Shot("bar-target"); Tap(host, now); Next(now); break;
+                    Shot("bar-target");
+                    if (_cost) { StartCost(); _phase = 10; _entered = now; break; }
+                    Tap(host, now); Next(now); break;
                 case 2 when s.World.Battle && !s.Menus.BattleTarget.Open && now >= _nextTap && now - _entered > 3:
                     Tap(host, now); break;
                 // the action runs: the actor stays on top
