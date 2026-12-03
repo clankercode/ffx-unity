@@ -53,9 +53,22 @@ namespace FFXU.Runtime.UI
                 {
                     if (e.pointerType == PointerType.mouse && e.target == row.Element) Select(i, false);
                 });
+                row.Element.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.isPrimary && e.pointerType == PointerType.touch) row.Touch = e.pointerId;
+                });
+                row.Element.RegisterCallback<PointerCancelEvent>(_ => row.Touch = -1);
+                row.Element.RegisterCallback<PointerLeaveEvent>(e => { if (row.Touch == e.pointerId) row.Touch = -1; });
+                row.Element.RegisterCallback<PointerUpEvent>(e =>
+                {
+                    if (row.Touch < 0 || e.pointerId != row.Touch) return;
+                    row.Touch = -1;
+                    Select(i, true);
+                    e.StopPropagation();
+                });
                 row.Element.RegisterCallback<ClickEvent>(e =>
                 {
-                    if (e.button == 0) { Select(i, true); e.StopPropagation(); }
+                    if (e.pointerType == PointerType.mouse && e.button == 0) { Select(i, true); e.StopPropagation(); }
                 });
                 _rows.Add(row);
             }
@@ -93,8 +106,8 @@ namespace FFXU.Runtime.UI
             int scan = _intent.Next(_cursor, _horizontal);
             if (scan == 0) return;
             _attempts++;
-            host.Tap(scan, 0.07);
-            _next = now + 0.15;
+            host.Tap(scan, 0.12);
+            _next = now + 0.24;
         }
 
         private sealed class Row
@@ -102,6 +115,7 @@ namespace FFXU.Runtime.UI
             internal readonly VisualElement Element;
             internal readonly Label Mark, Text;
             internal bool Active;
+            internal int Touch = -1;
             internal Row(VisualElement parent, int index)
             {
                 Element = new VisualElement { name = "row-" + index };

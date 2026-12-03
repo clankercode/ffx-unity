@@ -165,9 +165,12 @@ namespace FFXU.Runtime.UI
             {
                 if (pointerType == UnityEngine.UIElements.PointerType.touch)
                 {
-                    var touch = new Touch { fingerId = 0, phase = TouchPhase.Ended, tapCount = 1 };
-                    using var evt = ClickEvent.GetPooled(touch, default(EventModifiers));
-                    evt.target = element; element.SendEvent(evt);
+                    var touch = new Touch { fingerId = 0, phase = TouchPhase.Began, tapCount = 1 };
+                    using var down = PointerDownEvent.GetPooled(touch, default(EventModifiers));
+                    down.target = element; element.SendEvent(down);
+                    touch.phase = TouchPhase.Ended;
+                    using var up = PointerUpEvent.GetPooled(touch, default(EventModifiers));
+                    up.target = element; element.SendEvent(up);
                 }
                 else
                 {
