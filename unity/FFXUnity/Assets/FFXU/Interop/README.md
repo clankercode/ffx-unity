@@ -13,8 +13,10 @@ fresh boot or to change directories. Editor shutdown stops the game.
 
 Only `AudioPull` may be called on the audio thread. `GameAudio` detaches the
 source before the host disposes the game, and the wrapper excludes an in-flight
-pull from native stop without blocking a callback. Unity's DSP is configured
-for 48 kHz stereo; the game mix is not resampled.
+pull from native stop without blocking a callback. Unity's DSP asks for
+48 kHz stereo, but the output device's rate and layout win on the desktop:
+`GameAudio` then resamples the mix (`AudioResampler`, linear, no allocation
+on the audio thread) and puts it on the front pair.
 
 `NativeMethods` imports `ffx_unity_core` with C calling conventions and
 explicit UTF-8 inputs. Unity loads `libffx_unity_core.so` on Linux and
