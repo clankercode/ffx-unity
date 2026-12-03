@@ -150,8 +150,18 @@ namespace FFXU.Runtime.RoomMap
         /// thing on the ground that one can stand on (an exit's line), which alone can be left there.
         /// </summary>
         public const byte Drawn = 1, OnRim = 2, Thing = 4, Held = 8, Ground = 16;
-        /// <summary>How far past its radius a shape reaches with its outline (the arrow's point, a save sphere's ring).</summary>
-        private const float Reach = 1.3f;
+        /// <summary>How far past its radius a shape reaches when its extents are not given (<see cref="Spread"/>).</summary>
+        private const float PlainReach = 1.3f;
+
+        /// <summary>
+        /// How far a shape reaches with its outline, in its own radii (MapMarkers.shader): the arrow's point at 1.2
+        /// and a save sphere's ring at 1.31, each with an outline of .26 and its soft edge; a diamond's corners at
+        /// 1.1; a chest's box at 1.02 by .8.
+        /// </summary>
+        public static float Reach(MarkerKind kind) => kind switch
+        {
+            MarkerKind.Player => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest => 1.4f, _ => 1.3f
+        };
 
         /// <summary>
         /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another.
@@ -162,9 +172,11 @@ namespace FFXU.Runtime.RoomMap
         /// clear of the arrow: the player stands beside those, and the map must not hide them. People stay where
         /// they stand. Things on the same spot part in
         /// a fixed direction, so the picture does not flicker. <paramref name="clear"/> is working space of the
-        /// same length. Allocates nothing.
+        /// same length. <paramref name="extent"/> is how far each shape really reaches (its radius times
+        /// <see cref="Reach(MarkerKind)"/>): with it the shapes keep <paramref name="gap"/> between their outlines.
+        /// Allocates nothing.
         /// </summary>
-        public static void Spread(Vector2[] at, float[] radius, byte[] how, float[] clear, int count, int keep, float gap)
+        public static void Spread(Vector2[] at, float[] radius, byte[] how, float[] clear, int count, int keep, float gap, float[]? extent = null)
         {
             const byte thing = Drawn | Thing;
             bool kept = keep >= 0 && keep < count && (how[keep] & Drawn) != 0;
@@ -176,7 +188,7 @@ namespace FFXU.Runtime.RoomMap
                 float near = (how[i] & Ground) == 0 ? 1
                     : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(radius[keep] * .5f, radius[keep], Vector2.Distance(at[i], at[keep])));
                 if (near <= 0) how[i] |= Held;
-                else clear[i] = ((radius[i] + radius[keep]) * Reach + gap) * near;
+                else clear[i] = ((extent != null ? extent[i] + extent[keep] : (radius[i] + radius[keep]) * PlainReach) + gap) * near;
             }
             for (int round = 0; round < 6; round++)
             {
@@ -185,7 +197,7 @@ namespace FFXU.Runtime.RoomMap
                     if (i == keep || (how[i] & (thing | Held)) != thing) continue;
                     for (int j = i + 1; j < count; j++)
                         if (j != keep && (how[j] & (thing | Held)) == thing)
-                            Part(ref at[i], ref at[j], radius[i] + radius[j] + gap, .5f, i * 7 + j);
+                            Part(ref at[i], ref at[j], (extent != null ? extent[i] + extent[j] : radius[i] + radius[j]) + gap, .5f, i * 7 + j);
                 }
                 if (!kept) continue;
                 for (int i = 0; i < count; i++)
@@ -237,16 +249,20 @@ namespace FFXU.Runtime.RoomMap
             public Rect Label;
             /// <summary>The line from the group's edge to the label: straight up, down or across, as a thin rectangle.</summary>
             public Rect Leader;
-            /// <summary>False when no side was free and the label was put above regardless.</summary>
+            /// <summary>False when no place was free: the label is then not shown (it would cover something).</summary>
             public bool Fits;
         }
 
         /// <summary>A label this far from everything else is far enough: beyond it the nearer side wins.</summary>
         private const float Comfort = 40;
 
+        /// <summary>How many places <see cref="Place"/> tries.</summary>
+        public const int Places = 20;
+
         /// <summary>
-        /// Tries above, below, right and left of <paramref name="own"/>, near then far, and takes the side with
-        /// the most room around it. A place is free when the label and its line stay inside
+        /// Tries above, below, right and left of <paramref name="own"/>, near, far and twice as far, then above and
+        /// below with the label shifted to either side, and takes the place with the most room around it (the
+        /// earlier ones first when equal). A place is free when the label and its line stay inside
         /// <paramref name="bounds"/> and touch none of <paramref name="taken"/> (the player's arrow, its tag, other
         /// markers, labels and lines placed before), except what lies inside <paramref name="own"/> itself. The
         /// line starts on the edge of <paramref name="own"/>, so it never runs through the group it belongs to.
@@ -255,9 +271,12 @@ namespace FFXU.Runtime.RoomMap
         {
             var best = default(Placed);
             float bestScore = float.MinValue;
-            for (int k = 0; k < 8; k++)
+            for (int k = 0; k < Places; k++)
             {
-                var c = Candidate(own, size, k & 3, k < 4 ? near : far, thickness);
+                // a later place scores at most Comfort - 3k: once that cannot beat the best one, the search is over
+                if (bestScore >= Comfort - k * 3) break;
+                var c = k < 12 ? Candidate(own, size, k & 3, k < 4 ? near : k < 8 ? far : far * 2, thickness)
+                    : Shifted(own, size, k & 1, (k & 2) != 0 ? 1 : -1, k < 16 ? near : far, thickness);
                 if (!Within(bounds, c.Label)) continue;
                 bool free = true;
                 float clearance = Comfort;
@@ -278,6 +297,32 @@ namespace FFXU.Runtime.RoomMap
             return best;
         }
 
+        /// <summary>Above (0) or below (1), the label's end over the group and the rest of it to one side.</summary>
+        private static Placed Shifted(Rect own, Vector2 size, int side, int towards, float lift, float thickness)
+        {
+            var c = Candidate(own, size, side, lift, thickness);
+            c.Label.x = towards > 0 ? own.center.x - 14 : own.center.x + 14 - size.x;
+            return c;
+        }
+
+        /// <summary>
+        /// Which side of the player's arrow its tag goes: 1 below, -1 above, 2 right, -2 left, 0 nowhere (hidden).
+        /// Below unless a marker is there or the tag would leave <paramref name="bounds"/>, then above, right, left;
+        /// the side it is on stays while it is free.
+        /// </summary>
+        public static int TagSide(Rect below, Rect above, Rect right, Rect left, Rect[] spots, int from, int count, Rect bounds, int current)
+        {
+            bool Free(Rect tag)
+            {
+                if (!Within(bounds, tag)) return false;
+                for (int i = from; i < count; i++)
+                    if (tag.Overlaps(spots[i])) return false;
+                return true;
+            }
+            if (current == 1 && Free(below) || current == -1 && Free(above) || current == 2 && Free(right) || current == -2 && Free(left)) return current;
+            return Free(below) ? 1 : Free(above) ? -1 : Free(right) ? 2 : Free(left) ? -2 : 0;
+        }
+
         private static Placed Candidate(Rect own, Vector2 size, int side, float lift, float thickness)
         {
             float cx = own.center.x, cy = own.center.y, half = thickness * .5f;
@@ -289,6 +334,9 @@ namespace FFXU.Runtime.RoomMap
                 _ => new Placed { Label = new Rect(own.xMin - lift - size.x, cy - size.y * .5f, size.x, size.y), Leader = new Rect(own.xMin - lift, cy - half, lift, thickness) }
             };
         }
+
+        /// <summary>A rectangle with <paramref name="by"/> added on every side.</summary>
+        public static Rect Grown(Rect r, float by) => new Rect(r.x - by, r.y - by, r.width + by * 2, r.height + by * 2);
 
         public static bool Within(Rect outer, Rect inner) =>
             inner.xMin >= outer.xMin - 1e-3f && inner.xMax <= outer.xMax + 1e-3f && inner.yMin >= outer.yMin - 1e-3f && inner.yMax <= outer.yMax + 1e-3f;

@@ -43,8 +43,13 @@ yet.
 
 ## 2026-12-04 update
 
-- **The relay's WebSocket transport is designed, not built:** `notes/mp-ws/design.md` in ff33's notes. It's for
-  the browser client. Desktop and native clients keep raw TCP on port 33333, unchanged.
+- **The relay's WebSocket transport is merged** (relay main `6e09755`; it was only designed when this section was
+  first written): the same binary protocol, v1 and protocol 2 with resume, over RFC 6455 binary frames on the same
+  port, where the first bytes `GET ` select WebSocket. Spec: the relay's `docs/protocol.md` §1.1; conformance:
+  `docs/ws-conformance.md`. A session resumes across transports (TCP to WebSocket and back), and that's tested. The
+  production URL `wss://relay.ffx.xk.io/ffxmp` is not live yet (no tunnel). FFXU needs nothing new: desktop and
+  native clients keep raw TCP on port 33333, unchanged; WebSocket only if FFXU ever targets WebGL or must pass a
+  proxy. The design: `notes/mp-ws/design.md` in ff33's notes.
   - **If FFXU ever targets WebGL:** `wss://<relay-host>/ffxmp`, subprotocol `ffxmp.v1` or `ffxmp.v2`, and one binary
     message per frame body. Section 2 of that design has the rules.
   - **Also, from the exe-wasm-conversion session's relay of the same design:** TLS at Caddy on port 443, while
@@ -251,6 +256,9 @@ send the marker.
   dormant foundation there: the capability bit and the Start activation stay off until the native hold and release
   and the no-input Overdrive result are proven. ffx-wasm's browser replays them (test-only, all passing); they are the
   shared conformance set for any client that implements G5b.
+- **Review round 2 passed** (2026-12-04, `701e22e` on `away-takeover`; approve, nothing to fix), not merged yet. The
+  wire is unchanged. Two rules were added: an ordered MemberLeft stays in force across a rejoin with the same id, and
+  the reducer is bound to its battle id. The spec is ffx-multiplayer's `docs/design.md`, around lines 440-460.
 
 ## 2026-12-04: minimap blips and MapMark (designed, implementation starting)
 
@@ -287,3 +295,15 @@ marks, using B12's existing marker placement. Nothing changes now.
     draws on the game's own minimap. FFXU draws its own (B12), so it wouldn't need them.
 - **The browser's MapMark v1 is merged** (ffx-wasm, `merge-perf1` at `5cc847d`, opt-in), on the same wire and
   fairness rules. Its review notes are a reference for a future FFXU implementation (ffx-wasm's `mapmark-review`).
+
+## 2026-12-04: world indicators (merged)
+
+ffx-multiplayer merged its world indicators on its main branch (`dcfc436`, after five review rounds). The spec is its
+`docs/indicators-spec.md`, and kind 6 is in its `docs/design.md` near line 414.
+- **Kind 6, the AI fiend's chase target,** comes from the host: on chase start, on a target change, on a roster or
+  link change, about every 300 ms, and when a guest enters the host's room. A receiver holds the target for 500 ms
+  after each refresh. AI fiends never target the Hunt hunter. Kind 1 is unchanged.
+- **Display rules every client matches:** the hunter is never shown to prey; with no depth there are no ground marks
+  in real-time 3D rooms; a friend who leaves the room gets an exit lantern at their last in-room pose.
+- **For a future FFXU client:** the kind-6 refresh and hold, and the hunter exclusions. The look is FFXU's own.
+  Nothing changes now.

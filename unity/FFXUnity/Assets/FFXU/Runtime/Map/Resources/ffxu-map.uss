@@ -8,14 +8,15 @@
     flex-direction: row; align-items: center; padding: 2px 10px 3px 6px; border-radius: 11px;
     background-color: rgba(7, 24, 31, 0.78); border-width: 1px; border-color: rgba(132, 200, 186, 0.35);
 }
-.map-caption-text { color: #dcefe8; font-size: 13px; margin: 0; padding: 0; -unity-text-align: middle-left; }
+.map-caption-text { color: #dcefe8; font-size: 13px; margin: 0; padding: 0; -unity-text-align: middle-left; white-space: nowrap; }
 .map-key {
     color: #f3c787; font-size: 11px; -unity-font-style: bold; margin: 0 7px 0 0; padding: 0 5px 1px 5px;
     border-radius: 4px; border-width: 1px; border-color: rgba(243, 199, 135, 0.6); background-color: rgba(243, 199, 135, 0.1);
     -unity-text-align: middle-center;
 }
 .map-chrome { position: absolute; overflow: hidden; }
-.map-head { position: absolute; left: 28px; top: 20px; }
+/* on a backing like the badge's, which shows only once the room lies under the title (zoomed in or slid) */
+.map-head { position: absolute; left: 18px; top: 14px; padding: 6px 12px 7px 10px; border-radius: 10px; background-color: rgba(7, 24, 31, 0.6); }
 .map-kicker { color: #84c8ba; font-size: 12px; letter-spacing: 3px; -unity-font-style: bold; margin: 0; padding: 0; }
 .map-title { color: #f6f7ee; font-size: 30px; -unity-font-style: bold; margin: 2px 0 0 0; padding: 0; text-shadow: 0 2px 6px rgba(2, 12, 16, 0.9); }
 .map-badge {
@@ -23,7 +24,11 @@
     padding: 3px 12px 4px 12px; border-radius: 12px; border-width: 1px; border-color: rgba(243, 199, 135, 0.55);
     background-color: rgba(7, 24, 31, 0.72);
 }
-.map-compass { position: absolute; right: 28px; top: 58px; align-items: center; }
+/* on a backing like the badge's: the room can lie under it once the map is slid or zoomed */
+.map-compass {
+    position: absolute; right: 22px; top: 54px; align-items: center; padding: 4px 6px 4px 6px; border-radius: 10px;
+    background-color: rgba(7, 24, 31, 0.72);
+}
 .map-needle { width: 40px; height: 40px; }
 .map-compass-text { color: #84c8ba; font-size: 9px; letter-spacing: 2px; -unity-font-style: bold; margin: 3px 0 0 0; padding: 0; }
 .map-foot {
