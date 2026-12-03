@@ -25,11 +25,13 @@ const MAX_OUTPUT: usize = 4096;
 const MAX_DEPTH: u8 = 8;
 const MAX_MACROS: u16 = 256;
 
+type ReadDependencies = BTreeMap<(u32, usize), Option<Vec<u8>>>;
+
 struct Overlay<'a> {
     reader: &'a dyn Reader,
     writes: BTreeMap<u32, u8>,
     language: u8,
-    reads: RefCell<BTreeMap<(u32, usize), Option<Vec<u8>>>>,
+    reads: RefCell<ReadDependencies>,
     tracking: bool,
 }
 
