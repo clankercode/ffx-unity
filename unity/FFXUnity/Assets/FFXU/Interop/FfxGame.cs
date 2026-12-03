@@ -67,6 +67,9 @@ namespace FFXU.Interop
         }
 #endif
 
+        /// <summary>Requests an Atel wait report if scripts stop progressing after boot.</summary>
+        public static void EnableAtelStallCheck() => ffxu_enable_atel_stall_check();
+
         /// <summary>Launches the process's only game, with a private documents directory.</summary>
         public bool Start(string gameDir, string documentsDir)
         {

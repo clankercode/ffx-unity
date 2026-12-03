@@ -1,6 +1,6 @@
-# Known issue: the scene stalls after a movie's natural end (voice never served)
+# Fixed: the scene stalled after a movie's natural end
 
-Found in the B6 `audio-movies` review (2026-12-03). Not caused by the Unity movie view, and not fixed. A native lane owns it.
+Found in the B6 `audio-movies` review (2026-12-03). N2 reproduced it on `b2b7a03`: both players in an overlapping pair stalled, with `0x10` queued but no voice bank access. The Unity movie view and the Unity audio queue were not the cause.
 
 ## Symptom
 
@@ -89,8 +89,12 @@ What the table shows:
 2. **The FMOD manager thread on the real clock.** ffx-unity runs `real_clock: true`, so `FmodManager_tick` calls the original. Check whether the command queue (`Fmod_PushCommand` 0x006fa300 → queue run 0x006fa7e0) stops serving 0x10/0x0f after the stream release under load. Upstream `ffx-host/src/clock.rs` `fmod_tick`.
 3. **Our `Fmod_PushCommand` wrapper** (`native/ffx-unity-core/src/media.rs` `push_command`). It pushes no extra commands here, because nothing is replaced (`before`/`after` are empty), so it is the least likely. Rule it out with a run without the wrapper.
 
-## Next steps (the native lane)
+## Cause and fix (N2)
 
-- Trace the FMOD manager thread around the end: the queue head and tail, `serve_sync`, the 0x10 handler, the voice stream's open state.
-- Run 10 natural ends at the machine's own load, and the same on upstream `ffx-rust` with `FFX_HARNESS` and `devsave 22`.
-- A small dev-only seam would pay for itself on any later script hang: a log line with each Atel worker's wait state when there has been no script progress for 10 s.
+With the workaround, five overlapping pairs reached map 377: **10/10 continued**, against **0/2** on `b2b7a03`. Both instrumented before runs stalled; after the fix, both traced runs reached 377 and the first `0x10` handler returned a voice event. Local evidence: `.scratch/voice-stall/{baseline-summary,trace-summary,fixedtrace-summary,player-gate}.txt` and the trace excerpts.
+
+The demuxer closes the movie's audio packet ring at EOF. `AudioRead` exits its inner packet loop when `CDataFrameQueue_Front` returns null, but enters it again while PCM samples are still requested. Its outer loop only stops on `player+0xd8 == 1`, which neither EOF nor teardown set. This traps the FMOD manager inside `EventSystem::update`, even after another thread releases the movie stream. Neither `0x10` nor `0x0f` can reach a handler. The stream need not run dry in the mixer: both exact-baseline failures still had unplayed frames at release.
+
+`native/ffx-unity-core/src/movie_eof.rs` sets the decoder's stop flag when the active PCM read sees null from its own ring, preserving partial PCM and leaving the unread part silent. It resets the flag at audio init. Teardown wakes the queue and waits for the in-flight PCM call before freeing the decoder. No timeouts or retries. See the [upstream write-up](../../upstream/ffx-host-movie-audio-eof.md).
+
+To inspect the path, set `FFXU_FMOD_TRACE=1` together with `FFX_HOST_NOTES=1`. The first logs queue head/tail and synchronous slot, voice read/start and event state, and PCM entry/exit; the second logs frames read and played at stream release. Neither adds trace hooks when off. For unrelated hangs, dev builds accept `--atel-stall`: one line per worker (entry, opcode/operand, wait state) after ten seconds of unchanged worker state during updates. It is off unless requested and ignored by release players.
