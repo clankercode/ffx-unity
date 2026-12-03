@@ -220,8 +220,12 @@ namespace FFXU.Runtime.Media
             }
             // The stock movie's sound comes through the game's mix (its queue and Unity's DSP buffer); the picture
             // is shown that much behind the game's frame so the two meet. A replacement's own sound is Unity's.
+            double speed = game.Speed;
+            if (_video.canSetPlaybackSpeed && _video.playbackSpeed != (float)speed)
+                _video.playbackSpeed = (float)speed;
             double delay = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0 ? 0 : _soundDelay;
-            double time = Math.Max(0, Math.Max(0, state.frame) * 1001.0 / 30000 - delay);
+            // Delay is measured in wall seconds; the playhead is in movie seconds.
+            double time = Math.Max(0, Math.Max(0, state.frame) * 1001.0 / 30000 - delay * speed);
             double last = _video.length > 0 ? Math.Max(0, _video.length - 1 / Math.Max(1, _video.frameRate)) : 0;
             if (_active.looping && _video.length > 0) time %= _video.length;
             else if (_video.length > 0) time = Math.Min(time, last);
