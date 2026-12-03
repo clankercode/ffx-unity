@@ -12,9 +12,10 @@
 [Uu]ser[Ss]ettings/
 [Mm]emoryCaptures/
 [Rr]ecordings/
-*.csproj
-*.sln
-*.slnx
+# Unity's generated project files only; the standalone game/ projects are source and tracked
+/unity/**/*.csproj
+/unity/**/*.sln
+/unity/**/*.slnx
 *.user
 *.pidb
 *.booproj
