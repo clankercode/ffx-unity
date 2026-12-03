@@ -25,6 +25,8 @@ namespace FFXU.Runtime.Setup
         private Label _title = null!, _copy = null!, _status = null!, _map = null!;
         private ProgressBar _progress = null!;
         private ScrollView _body = null!;
+        // Below the scrolling body: the screen's main action and its check, always in view.
+        private VisualElement _footer = null!;
         private Material? _sea;
         private RenderTexture? _seaTexture;
         private Texture2D? _seaStill;
@@ -115,6 +117,9 @@ namespace FFXU.Runtime.Setup
             _title = Label(_card, "setup-title");
             _copy = Label(_card, "setup-copy");
             _body = new ScrollView(ScrollViewMode.Vertical); _body.AddToClassList("setup-body"); _card.Add(_body);
+            // Keyboard and pad focus scrolls the focused control into view.
+            _body.RegisterCallback<FocusInEvent>(e => { if (e.target is VisualElement focused && focused != _body) _body.ScrollTo(focused); });
+            _footer = new VisualElement(); _footer.AddToClassList("setup-footer"); _card.Add(_footer);
             _status = Label(_card, "setup-status");
             _progress = new ProgressBar(); _card.Add(_progress);
             // Esc, or the pad's East button, goes back a screen (UI Toolkit sends both as a navigation cancel).
@@ -186,16 +191,16 @@ namespace FFXU.Runtime.Setup
         {
             _title.text = title; _copy.text = copy; _status.text = status;
             _back = null;
-            _body.Clear(); _body.scrollOffset = Vector2.zero;
+            _body.Clear(); _body.scrollOffset = Vector2.zero; _footer.Clear();
             Ui.Show(_progress, false);
         }
 
-        private Button Button(string text, Action action, bool primary = false)
+        private Button Button(string text, Action action, bool primary = false, bool footer = false)
         {
             var button = new Button(action) { text = text, enableRichText = false };
             button.AddToClassList("setup-button");
             if (primary) button.AddToClassList("setup-primary");
-            _body.Add(button);
+            (footer ? _footer : _body).Add(button);
             return button;
         }
 
@@ -290,7 +295,8 @@ namespace FFXU.Runtime.Setup
         {
             ++_folderVersion;
             _loading = false;
-            Screen("Find your game.", "Choose the folder with FFX.exe. In Steam: Properties → Installed Files → Browse.", reason);
+            bool prompt = reason.StartsWith("Choose ", StringComparison.Ordinal);
+            Screen("Find your game.", "Choose the folder with FFX.exe. In Steam: Properties → Installed Files → Browse.", prompt ? "" : reason);
             Debug.Log("FFXU setup: picker " + reason);
             // Automated runs browse only their own data folder, never the machine owner's home.
             string home = SetupDiscovery.AutomatedRun(Environment.GetCommandLineArgs()) ? _data
@@ -302,14 +308,14 @@ namespace FFXU.Runtime.Setup
             var entry = new TextField("Folder") { value = current, isDelayed = false };
             entry.AddToClassList("setup-path"); _body.Add(entry);
             var completions = new VisualElement(); completions.AddToClassList("setup-completions"); _body.Add(completions);
-            var verdict = new VisualElement(); verdict.AddToClassList("setup-verdict"); _body.Add(verdict);
+            var verdict = new VisualElement(); verdict.AddToClassList("setup-verdict"); _footer.Add(verdict);
             var badge = new VisualElement { pickingMode = PickingMode.Ignore }; badge.AddToClassList("setup-badge"); verdict.Add(badge);
             var verdictText = Label(verdict, "setup-verdict-text");
             var use = new Button(() => { if (_inView is { } folder) Validate(folder); }) { enableRichText = false };
             use.AddToClassList("setup-button"); use.AddToClassList("setup-primary"); use.AddToClassList("setup-use");
             var useName = Label(use, "setup-use-name");
             var usePath = Label(use, "setup-use-path");
-            _body.Add(use);
+            _footer.Add(use);
             var places = new VisualElement(); places.AddToClassList("setup-places"); _body.Add(places);
             var folders = new VisualElement(); folders.AddToClassList("setup-folders"); _body.Add(folders);
             if (SetupFolderDialog.Available) Button("Open system folder picker", async () => {
@@ -405,11 +411,21 @@ namespace FFXU.Runtime.Setup
                     }
                     _inView = view.Path;
                     ShowUse(view.Path, view.Missing);
-                    _status.text = view.Missing == null ? "" : reason;
+                    _status.text = view.Missing == null || prompt ? "" : reason;
                     crumbs.Clear();
+                    // Root, "…" for the folders between, and the last three: one or two lines even for deep paths.
                     var parts = SetupBrowser.Crumbs(view.Path);
                     for (int i = 0; i < parts.Count; i++)
                     {
+                        if (parts.Count > 5 && i > 0 && i < parts.Count - 3)
+                        {
+                            if (i != 1) continue;
+                            var hidden = parts[parts.Count - 4].Path;
+                            Label(crumbs, "setup-crumb-gap", "›");
+                            var more = new Button(() => Open(hidden)) { text = "…", enableRichText = false };
+                            more.AddToClassList("setup-crumb"); crumbs.Add(more);
+                            continue;
+                        }
                         var (label, target) = parts[i];
                         if (i > 0) Label(crumbs, "setup-crumb-gap", "›");
                         var crumb = new Button(() => Open(target)) { text = label, enableRichText = false };
@@ -492,8 +508,8 @@ namespace FFXU.Runtime.Setup
                         Button("OK", () => { _changing = false; if (_host.Error.Length == 0 && _host.Started) Hide(); else Screen("Welcome back.", "Close and reopen FFX Unity to start with your new folder."); }, true).Focus();
                     }
                     catch (Exception e) { Failed(e.Message); }
-                }, true).Focus();
-                Button("Cancel", () => { _changing = false; Hide(); });
+                }, true, footer: true).Focus();
+                Button("Cancel", () => { _changing = false; Hide(); }, footer: true);
                 _back = () => { _changing = false; Hide(); };
                 return;
             }
@@ -512,7 +528,7 @@ namespace FFXU.Runtime.Setup
             _body.Add(mode);
             if (!check.full)
                 mode.schedule.Execute(() => { if (mode.Query<RadioButton>().ToList() is { Count: 2 } radios) radios[1].SetEnabled(false); });
-            Label(_body, "setup-detail", $"{free} free on {check.cacheVolume}.");
+            Label(_body, "setup-detail", $"Free space for FFX Unity's cache: {free}.");
 
             Label(_body, "setup-section", "Language");
             int lang = Array.IndexOf(GameSettings.GameLanguages, GameSettings.Arg("language") ?? _saved?.language ?? "en");
@@ -526,7 +542,7 @@ namespace FFXU.Runtime.Setup
                 import.AddToClassList("setup-field"); _body.Add(import);
             }
             _back = () => Picker("Choose a different copy of the game.", game);
-            var start = Button("Start game", Start, true);
+            var start = Button("Start game", Start, true, footer: true);
             start.AddToClassList("setup-start");
             start.Focus();
             if (_selfTest && !_shotsTest) Start();
