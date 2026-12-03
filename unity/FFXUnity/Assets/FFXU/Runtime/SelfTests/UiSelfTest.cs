@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Api;
+using FFXU.Interop;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI
+{
+    [DefaultExecutionOrder(200)]
+    internal sealed class UiSelfTest : MonoBehaviour
+    {
+        private enum Check { None, Menu, Battle, Ux }
+        private Check _check;
+        private int _phase, _frame;
+        private double _entered, _started;
+        private string _shotDir;
+        private readonly HashSet<string> _shots = new();
+        private bool _picked, _finish;
+        private uint _gil, _eventFrame;
+        private byte _encounters;
+
+        private void Awake()
+        {
+            _shotDir = GameSettings.Arg("ux-shots") ?? GameSettings.Arg("shot-dir");
+            _check = GameSettings.Flag("selftest-menu") ? Check.Menu : GameSettings.Flag("selftest-battle") ? Check.Battle
+                : GameSettings.Flag("selftest-ux") ? Check.Ux : Check.None;
+            _started = Time.realtimeSinceStartupAsDouble;
+            enabled = _check != Check.None || _shotDir != null;
+        }
+
+        private void LateUpdate()
+        {
+            if (_finish || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
+            if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (_check != Check.None && now - _started > GameSettings.Int("selftest-timeout", 100))
+            {
+                var s = host.View.Current;
+                Finish(false, $"{_check} timed out in phase {_phase} on map {s?.World.Map:x}, menu mask {s?.Menus.MainMask:x}, choice {ui.Messages.Choices?.Cursor}");
+                return;
+            }
+            if (host.Game == null || host.View.Current is not { } snap) return;
+            _frame++;
+            if (_check == Check.None) { Passive(ui, snap, now); return; }
+            switch (_check)
+            {
+                case Check.Menu: Menu(ui, host, snap, now); break;
+                case Check.Battle: Battle(ui, host, snap, now); break;
+                case Check.Ux: Ux(ui, host, snap, now); break;
+            }
+            Passive(ui, snap, now);
+        }
+
+        private void Passive(Ui ui, Snapshot s, double now)
+        {
+            if (_shotDir == null) return;
+            if (s.SphereGrid.Open) Shot("sphere-grid");
+            if (s.Menus.BattleEnd.Open) Shot("battle-end");
+            if (now < ui.Flash.AutosaveUntil) Shot("autosave");
+            if (s.Menus.SaveState is 0 or 0xa || ui.Flash.Shown == 0) return;
+            bool load = s.Menus.SaveState is >= 0xb and <= 0x11;
+            string root = load ? "load" : "save";
+            string round = ui.Flash.Shown > 1 ? "-2" : "-1";
+            if (ui.Flash.Question.HasValue) Shot(root + "-question" + (load ? "" : round));
+            else if (ui.Flash.Message != null) Shot(root + "-saving");
+            else if (ui.Flash.Items.Count > 0) Shot(root + "-list" + (load ? "" : round));
+        }
+
+        private void Menu(Ui ui, GameHost host, Snapshot s, double now)
+        {
+            switch (_phase)
+            {
+                case 0 when s.World.Map == 0x13 && s.World.PlayerControl && _frame > 30:
+                    host.Tap(0x2f); Next(now); break;
+                case 1 when (s.Menus.MainMask & 2) != 0 && ui.Field.Choices.Cursor >= 0 && now - _entered > 0.45:
+                    Shot("field-menu"); host.Tap(0xd0); Next(now); break;
+                case 2 when ui.Field.Choices.Cursor == 1 && now - _entered > 0.3:
+                    host.Tap(0x1c); Next(now); break;
+                case 3 when (s.Menus.MainMask & 8) != 0 && s.Save.Items.Count > 0 && now - _entered > 0.35:
+                    Shot("items"); Finish(true, $"the menu and the party; the item screen: {s.Save.Items.Count} item(s)"); break;
+            }
+        }
+
+        private void Battle(Ui ui, GameHost host, Snapshot s, double now)
+        {
+            switch (_phase)
+            {
+                case 0 when s.World.Map == 0x13 && s.World.PlayerControl && _frame > 30:
+                    string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
+                    if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
+                    { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
+                    if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue battle"); break; }
+                    Debug.Log($"ffx: battle {field},{group},{formation} asked"); Next(now); break;
+                case 1 when s.World.Battle && s.Menus.BattleIds.Length >= 2 && ui.Battle.Commands.Cursor >= 0 && now - _entered > 0.5:
+                    Shot("battle"); host.Tap(0x1c); Next(now); break;
+                case 2 when ui.Battle.TargetOpen && now - _entered > 0.45:
+                    Debug.Log($"ffx selftest: ok   the target selection: {ui.Battle.Target}");
+                    Shot("battle-target"); host.Tap(0x1c); Next(now); break;
+                case 3 when ui.DamageNumbers > 0:
+                    Shot("battle-damage"); Finish(true, $"battle {s.World.Level}: the command menu, HUD, target selection, and {ui.DamageNumbers} damage number(s)"); break;
+            }
+        }
+
+        private void Ux(Ui ui, GameHost host, Snapshot s, double now)
+        {
+            var choice = ui.Messages.Choices;
+            foreach (var m in s.Messages) if (_phase == 4 && m.Picked == 1) _picked = true;
+            switch (_phase)
+            {
+                case 0 when s.World.Map == 0x13 && s.World.PlayerControl && _frame > 45:
+                    host.Tap(0x1c); Next(now); break;
+                case 1 when choice?.Cursor == 0 && now - _entered > 0.55:
+                    Shot("choice-0"); Pointer(choice, 1, false, UnityEngine.UIElements.PointerType.mouse); Next(now); break;
+                case 2 when choice?.Cursor == 1 && now - _entered > 0.22:
+                    Shot("choice-1"); Pointer(choice, 0, false, UnityEngine.UIElements.PointerType.mouse); Next(now); break;
+                case 3 when choice?.Cursor == 0 && now - _entered > 0.22:
+                    Pointer(choice, 1, true, UnityEngine.UIElements.PointerType.touch); Next(now); break;
+                case 4 when choice == null && s.World.PlayerControl && now - _entered > 0.5:
+                    if (!_picked) { Finish(false, "the touch click did not pick option 1"); break; }
+                    Debug.Log("ffx selftest: ok   the confirm picks option 1 (picked seen: True); the choice closed");
+                    host.Tap(0x01); Next(now); break;
+                case 5 when ui.Pause.Screen == "Home" && now - _entered > 0.4:
+                    Shot("esc-menu"); _eventFrame = s.World.EventFrame; Next(now); break;
+                case 6 when now - _entered > 0.5:
+                    if (s.World.EventFrame != _eventFrame) { Finish(false, "event frame moved under ESC menu"); break; }
+                    ui.Pause.SelectRow(1); Next(now); break;
+                case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.25:
+                    Shot("options"); Next(now); break;
+                case 8 when now - _entered > 0.4:
+                    Shot("options-focus"); ui.Pause.BackForTest(); Next(now); break;
+                case 9 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
+                    _gil = s.Save.Gil; ui.Pause.SelectRow(3); Next(now); break;
+                case 10 when ui.Pause.Screen == "Parameters" && now - _entered > 0.3:
+                    Shot("parameters"); ui.Pause.SelectRow(2); Next(now); break;
+                case 11 when ui.Pause.Screen == "Confirm" && now - _entered > 0.45:
+                    Shot("parameters-confirm"); ui.Pause.SelectRow(1); Next(now); break;
+                case 12 when ui.Pause.Screen == "Parameters" && now - _entered > 0.35:
+                    if (s.Save.Gil != _gil) { Finish(false, "No changed gil"); break; }
+                    ui.Pause.SelectRow(2); Next(now); break;
+                case 13 when ui.Pause.Screen == "Confirm" && now - _entered > 0.3:
+                    ui.Pause.SelectRow(0); Next(now); break;
+                case 14 when ui.Pause.Screen == "Parameters" && s.Save.Gil == 999999999:
+                    ui.Pause.BackForTest(); Next(now); break;
+                case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
+                    ui.Pause.SelectRow(0); Next(now); break;
+                case 16 when !s.Menus.EscMenu && s.World.PlayerControl && now - _entered > 0.25:
+                    _encounters = s.Boosters.Encounters; host.Tap(0x3d); Next(now); break;
+                case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
+                    Shot("booster"); host.Tap(0x30); Next(now); break;
+                case 18 when s.World.Paused && now - _entered > 0.35:
+                    Shot("pause"); host.Tap(0x30); Next(now); break;
+                case 19 when !s.World.Paused && now - _entered > 0.35:
+                    Finish(true, "mouse hover and touch pick through the game's cursor, ESC menu and options, parameter confirmations, booster and pause"); break;
+            }
+        }
+
+        private static void Pointer(MenuList list, int row, bool click, string pointerType)
+        {
+            var element = list.Root.Q("row-" + row);
+            if (element == null) return;
+            var systemEvent = new Event { type = click ? EventType.MouseUp : EventType.MouseMove, button = 0 };
+            if (click)
+            {
+                if (pointerType == UnityEngine.UIElements.PointerType.touch)
+                {
+                    var touch = new Touch { fingerId = 0, phase = TouchPhase.Ended, tapCount = 1 };
+                    using var evt = ClickEvent.GetPooled(touch, default(EventModifiers));
+                    evt.target = element; element.SendEvent(evt);
+                }
+                else
+                {
+                    using var evt = ClickEvent.GetPooled(systemEvent);
+                    evt.target = element; element.SendEvent(evt);
+                }
+            }
+            else
+            {
+                using var evt = PointerEnterEvent.GetPooled(systemEvent);
+                evt.target = element; element.SendEvent(evt);
+            }
+        }
+
+        private void Next(double now) { _phase++; _entered = now; }
+        private void Shot(string name)
+        {
+            if (_shotDir == null || !_shots.Add(name)) return;
+            Directory.CreateDirectory(_shotDir);
+            string file = Path.Combine(_shotDir, name + ".png");
+            ScreenCapture.CaptureScreenshot(file);
+            Debug.Log($"ffx selftest: picture {file}");
+        }
+        private void Finish(bool pass, string why)
+        {
+            _finish = true;
+            Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+        private static System.Collections.IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

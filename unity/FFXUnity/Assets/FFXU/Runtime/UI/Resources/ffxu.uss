@@ -1,0 +1,24 @@
+.ui-game { color: #f4f5ec; font-size: 22px; }
+.ui-panel {
+    position: absolute; max-width: 92%; padding: 12px 20px 14px 20px;
+    background-color: rgba(13, 36, 45, 0.96);
+    border-width: 1px; border-color: #426a70; border-top-width: 3px; border-top-color: #84c8ba;
+    border-radius: 4px 4px 12px 4px;
+}
+.ui-title { color: #b1dccc; font-size: 19px; margin-bottom: 8px; -unity-font-style: bold; }
+.ui-copy { white-space: normal; margin-top: 3px; margin-bottom: 5px; }
+.ui-row {
+    flex-direction: row; align-items: center; min-height: 40px; flex-shrink: 0;
+    padding-left: 10px; padding-right: 12px; border-left-width: 3px;
+    border-left-color: rgba(0,0,0,0); border-bottom-width: 1px; border-bottom-color: #345960;
+}
+.ui-row:hover { background-color: #27535b; }
+.ui-row:active { background-color: #37636a; }
+.ui-row:focus, .ui-row-selected { border-left-color: #f3c787; background-color: #21464d; }
+.ui-row-selected > Label { color: #ffe1aa; }
+.ui-row-disabled { opacity: 0.55; }
+.ui-cursor { min-width: 22px; }
+.ui-dimmer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6,21,28,0.68); }
+.ui-pop { position: absolute; color: #f8e2ac; font-size: 30px; -unity-font-style: bold; -unity-text-outline-width: 1.5px; -unity-text-outline-color: #14272a; }
+.ui-gauge { height: 4px; margin-top: 2px; margin-bottom: 7px; background-color: #345960; }
+.ui-gauge-fill { height: 4px; background-color: #84c8ba; }
