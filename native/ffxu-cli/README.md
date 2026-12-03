@@ -36,3 +36,7 @@ Linux machine, cold cache): **270 s, 9.7 GiB** (10,136,432 KiB), peak memory
 bytes across `map/` are 3.7 GiB of its 5.2 GiB). Models with no drawable mesh
 (4 battle maps, 15 skeleton-only characters, 29 empty 2D layers) are skipped,
 not failed. A Besaid map (`bsil00`, 3D and 2D) imports in 2.8 s to 24 MiB.
+
+Stock movies are opt-in: `ffxu import --game-dir "$FFX_GAME_DIR" --cache DIR
+--movie lci_us` extracts one named WebM to `DIR/movies/`. Movies are not
+part of `--all`; the Unity player uses the same importer on demand.

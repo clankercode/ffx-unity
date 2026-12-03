@@ -31,7 +31,10 @@ namespace FFXU.Runtime.Media
         private AudioReplacements.Movie? _replacement;
         private bool _visible, _failed, _skipQueued, _requested, _muted;
         private int _revision = -1;
-        private bool _preparedStarted;
+        private double _nextSeek;
+        private double _skipDeadline;
+        private double _prepareDeadline;
+        private double _traceAt;
         private float _master = 1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -89,6 +92,7 @@ namespace FFXU.Runtime.Media
             if (_game == null || _skipQueued || _active == null || _active.player != Playback.player || !Playback.playing || Playback.ended) return false;
             if (!_game.RequestMovieSkip(Playback.player)) return false;
             _skipQueued = true;
+            _skipDeadline = Time.realtimeSinceStartupAsDouble + 1;
             ClearPicture();
             return true;
         }
@@ -117,11 +121,28 @@ namespace FFXU.Runtime.Media
             if (_active == null) return;
             Playback = game.MovieState();
             var state = Playback;
+            if (GameSettings.Flag("selftest-movie") && Time.realtimeSinceStartupAsDouble > _traceAt)
+            {
+                _traceAt = Time.realtimeSinceStartupAsDouble + 2;
+                Debug.Log($"ffx: movie trace: native player={state.player:x}/{_active.player:x} frame={state.frame} playing={state.playing} paused={state.paused} ended={state.ended} unity prepared={_video.isPrepared} frame={_video.frame} playing={_video.isPlaying} visible={_visible}");
+            }
             if (state.player != _active.player) return;
             if (state.ended || (!state.playing && _visible)) { Close(); return; }
             if (state.playing && !_skipQueued && (Keyboard.current?.endKey.wasPressedThisFrame == true
                 || (UI.OptionsPanel.SkipIntro && state.id == 0 && host?.View.Current?.World.Map == 132))) Skip();
-            if (_skipQueued) return;
+            if (_skipQueued)
+            {
+                if (Time.realtimeSinceStartupAsDouble < _skipDeadline) return;
+                // The native thread can reject a stale request after it was queued.
+                _skipQueued = false;
+                _revision = -1;
+                _requested = false;
+            }
+            if (_failed)
+            {
+                if (state.playing && !_skipQueued && _skipDeadline == 0) Skip();
+                return;
+            }
 
             if (_revision != AudioReplacements.Revision)
             {
@@ -141,16 +162,31 @@ namespace FFXU.Runtime.Media
             {
                 string? path = _stock.IsCompletedSuccessfully ? _stock.Result : null;
                 _stock = null;
-                if (_replacement == null && path != null) Prepare(null, path, false);
+                if (_replacement == null)
+                {
+                    if (path != null && File.Exists(path)) Prepare(null, path, false);
+                    else
+                    {
+                        Debug.LogWarning($"ffx: movies: {MovieName} is unavailable in the local cache; ending the movie");
+                        _failed = true;
+                    }
+                }
             }
+            if (!_video.isPrepared && _prepareDeadline > 0 && Time.realtimeSinceStartupAsDouble >= _prepareDeadline)
+                OnError(_video, "decoder did not prepare within 10 seconds");
             if (_failed || !_video.isPrepared || !state.playing) return;
             bool paused = state.paused || host?.View.Current?.World.Paused == true;
             double time = Math.Max(0, state.frame) * 1001.0 / 30000;
             if (_active.looping && _video.length > 0) time %= _video.length;
             else if (_video.length > 0) time = Math.Min(time, Math.Max(0, _video.length - 1 / Math.Max(1, _video.frameRate)));
-            if (!_preparedStarted || Math.Abs(_video.time - time) > (paused ? .045 : .20))
-                if (_video.canSetTime) _video.time = time;
-            _preparedStarted = true;
+            // Start decoding before seeking. On Linux, setting time before the first frame
+            // can leave the player prepared/playing indefinitely with frame == -1.
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (_video.frame >= 0 && _video.canSetTime && now >= _nextSeek && Math.Abs(_video.time - time) > (paused ? .045 : .25))
+            {
+                _video.time = time;
+                _nextSeek = now + .5;
+            }
             if (paused) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)
@@ -185,6 +221,7 @@ namespace FFXU.Runtime.Media
             _video.controlledAudioTrackCount = (ushort)(sound ? 1 : 0);
             if (sound) _video.SetTargetAudioSource(0, _sound);
             _video.isLooping = _active?.looping == true;
+            _prepareDeadline = Time.realtimeSinceStartupAsDouble + 10;
             _video.Prepare();
         }
 
@@ -206,10 +243,12 @@ namespace FFXU.Runtime.Media
         private void ClearPicture()
         {
             _video.Stop();
+            _prepareDeadline = 0;
             _image.image = null;
             _back.style.display = DisplayStyle.None;
             _fade.style.backgroundColor = Color.clear;
-            _visible = _preparedStarted = false;
+            _visible = false;
+            _nextSeek = 0;
             Mute(false);
         }
 
@@ -220,6 +259,7 @@ namespace FFXU.Runtime.Media
             _stock = null;
             _replacement = null;
             _failed = _requested = _skipQueued = false;
+            _skipDeadline = 0;
             Playback = new MoviePlayback();
         }
 

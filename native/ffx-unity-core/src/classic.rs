@@ -226,43 +226,8 @@ impl Classic {
 
     /// An original movie copied to the local classic cache; the game archive is read only.
     pub fn import_movie(&self, name: &str) -> Option<PathBuf> {
-        let name = name.to_ascii_lowercase();
-        let stem = name.strip_suffix(".webm")?;
-        if stem.is_empty()
-            || stem.len() > 64
-            || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
-            return None;
-        }
         let open = lock(&self.open).clone()?;
-        let dir = open.cache.join("movies");
-        let out = dir.join(&name);
-        if out.is_file() {
-            return Some(out);
-        }
-        let bytes = open
-            .importer
-            .read(&format!("ffx_data/gamedata/ps3data/video/{name}"))
-            .ok()?;
-        std::fs::create_dir_all(&dir).ok()?;
-        use std::{
-            io::Write as _,
-            sync::atomic::{AtomicU64, Ordering},
-        };
-        static TEMP: AtomicU64 = AtomicU64::new(0);
-        let tmp = dir.join(format!(
-            ".{name}.{}.{}.part",
-            std::process::id(),
-            TEMP.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut f = std::fs::File::create_new(&tmp).ok()?;
-        let written = f.write_all(&bytes);
-        drop(f);
-        let result = written.and_then(|()| std::fs::rename(&tmp, &out));
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        out.is_file().then_some(out)
+        open.importer.import_movie(name, &open.cache).ok()
     }
 
     /// The game's sounds of kind `kind` (`music`, `sfx`, `voice`) by id, with

@@ -13,7 +13,10 @@ Newer registrations take precedence for the same key. A movie replacement
 can keep the native soundtrack. End requests the game's native movie skip.
 
 Original WebM is extracted on demand to the classic cache of the player, not
-shipped. The Unity video player draws it without playing its audio: audio
+shipped. A fresh Luca extract was 33,946,139 bytes and took 0.32 s on the
+development machine. Unity 6.3 on Linux decoded its VP8 picture directly
+(1280 × 720 at 30000/1001 fps); Windows playback was not verified.
+The Unity video player draws it without playing its audio: audio
 continues in the game mix. Movie state owns pause, seek and lifetime. The
 native skip asks the decoder to seek to EOF and tells the game scripts that
 the movie ended. The scripts still own teardown.
