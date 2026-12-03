@@ -70,6 +70,12 @@ namespace FFXU.Interop
         /// <summary>Requests an Atel wait report if scripts stop progressing after boot.</summary>
         public static void EnableAtelStallCheck() => ffxu_enable_atel_stall_check();
 
+        /// <summary>
+        /// Development only: what the host has used of the game's memory, as JSON (the heap's high-water mark and
+        /// the address space; native/include/ffx_unity_diagnostics.h). Empty before the game runs.
+        /// </summary>
+        public string HostMemory => _game == IntPtr.Zero ? "" : ReadText((b, n) => ffxu_host_memory(_game, b, n));
+
         /// <summary>Launches the process's only game, with a private documents directory.</summary>
         public bool Start(string gameDir, string documentsDir)
         {
