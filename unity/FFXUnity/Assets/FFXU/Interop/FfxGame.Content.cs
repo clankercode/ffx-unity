@@ -90,6 +90,9 @@ namespace FFXU.Interop
         public double AudioMixLevel() => ffxu_audio_mix_level(_game);
         public AudioHoldState AudioHolds() => Parse<AudioHoldState>(ReadText((b, n) => ffxu_audio_holds(_game, b, n)));
         public void SetMovieMuted(bool on) => ffxu_set_movie_muted(_game, Bit(on));
+        /// <summary>The player's own level (0..100) for one volume, applied at the next native update through the
+        /// game's settings commands; replacement holds stay on top. False for a kind or level out of range.</summary>
+        public bool SetAudioVolume(AudioVolume kind, int level) => ffxu_set_audio_volume(_game, (int)kind, level) != 0;
         public bool EscButton(int page, int index) => ffxu_esc_button(_game, page, index) != 0;
         public bool EscPopUpAnswer(bool yes) => ffxu_esc_popup_answer(_game, Bit(yes)) != 0;
         public EscMenuState EscState() => Parse<EscMenuState>(ReadText((b, n) => ffxu_esc_state(_game, b, n)));
@@ -150,7 +153,16 @@ namespace FFXU.Interop
     [Serializable] public sealed class SoundInfo { public bool found; public int rate, channels, loop_begin, loop_end; }
     [Serializable] public sealed class MovieEvent { public bool opened, looping; public string name = "", path = ""; public uint player; }
     [Serializable] public sealed class MoviePlayback { public bool playing, paused, ended; public long frame; public uint player; public uint id; }
-    [Serializable] public sealed class AudioHoldState { public double master, music, voice, sfx; public bool music_held, voice_held; }
+    [Serializable] public sealed class AudioHoldState
+    {
+        public double master, music, voice, sfx;
+        public bool music_held, voice_held;
+        /// <summary>The player's levels by <see cref="AudioVolume"/> (0..100); -1 where the game's settings rule.</summary>
+        public int[] levels = Array.Empty<int>();
+    }
+    /// <summary>The volumes <see cref="FfxGame.SetAudioVolume"/> sets; numbered as the native call takes them
+    /// (not as FFXU.Runtime.Media.AudioKind, which has no master).</summary>
+    public enum AudioVolume { Master = 0, Music = 1, Voice = 2, Sfx = 3 }
     [Serializable] public sealed class EscMenuState
     {
         [SerializeField] private bool seen, open, parameters, popup, failed;
