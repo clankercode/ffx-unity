@@ -14,7 +14,7 @@ namespace FFXU.Runtime.UI
         private enum Check { None, Menu, Battle, Ux }
         private Check _check;
         private int _phase, _frame;
-        private double _entered, _started, _readySince = -1;
+        private double _entered, _started, _readySince = -1, _nextBattleInput;
         private string _shotDir;
         private readonly HashSet<string> _shots = new();
         private bool _picked, _finish;
@@ -94,13 +94,23 @@ namespace FFXU.Runtime.UI
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue battle"); break; }
                     Debug.Log($"ffx: battle {field},{group},{formation} asked"); Next(now); break;
                 case 1 when s.World.Battle && WorldReady(s) && s.Menus.BattleIds.Length >= 2 && ui.Battle.Commands.Cursor >= 0 && now - _entered > 0.5:
-                    Shot("battle"); Tap(host, 0x1c); Next(now); break;
-                case 2 when ui.Battle.TargetOpen && now - _entered > 0.45:
+                    Shot("battle"); TapBattle(host, now); Next(now); break;
+                case 2 when s.Menus.BattleTarget.Open && ui.Battle.TargetOpen:
                     Debug.Log($"ffx selftest: ok   the target selection: {ui.Battle.Target}");
-                    Shot("battle-target"); Tap(host, 0x1c); Next(now); break;
-                case 3 when ui.DamageNumbers > 0:
+                    Shot("battle-target"); Next(now); break;
+                case 2 when s.World.Battle && now >= _nextBattleInput:
+                    TapBattle(host, now); break;
+                case 3 when !s.Menus.BattleTarget.Open && ui.DamageNumbers > 0:
                     Shot("battle-damage"); Finish(true, $"battle {s.World.Level}: the command menu, HUD, target selection, and {ui.DamageNumbers} damage number(s)"); break;
+                case 3 when s.World.Battle && now >= _nextBattleInput:
+                    TapBattle(host, now); break;
             }
+        }
+
+        private void TapBattle(GameHost host, double now)
+        {
+            Tap(host, 0x1c);
+            _nextBattleInput = now + 0.58;
         }
 
         private void Ux(Ui ui, GameHost host, Snapshot s, double now)
