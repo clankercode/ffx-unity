@@ -5,7 +5,11 @@ and its area headers for argument and wire-format definitions. `GameHost`
 owns the instance; other Unity code calls `GameHost.Instance?.Game` from the
 main thread. The constructor checks ABI v1 and reads the library version. The
 platform can boot only once per process. A successful `Stop` consumes the
-handle; on timeout, retry on the same instance.
+handle; on timeout, retry on the same instance. In the Unity editor,
+leaving Play mode or reloading assemblies releases input and disconnects
+audio but retains the native game. The next Play resumes the live game and
+keeps its original game and documents directories; restart the editor for a
+fresh boot or to change directories. Editor shutdown stops the game.
 
 Only `AudioPull` may be called on the audio thread. `GameAudio` detaches the
 source before the host disposes the game, and the wrapper excludes an in-flight
