@@ -77,11 +77,18 @@ export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
 mkdir -p .scratch/b1
 FFX_NO_STEAM=1 tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a \
   .build/player/linux64/FFXUnity.x86_64 -batchmode -logFile "$PWD/.scratch/b1/selftest.log" \
-  --data-dir="$PWD/.scratch/b1/selftest-data" --mute --selftest
+  --data-dir="$PWD/.scratch/b1/selftest-data" --selftest
 FFX_NO_STEAM=1 tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a \
   .build/player/linux64/FFXUnity.x86_64 -batchmode -logFile "$PWD/.scratch/b1/devsave.log" \
-  --data-dir="$PWD/.scratch/b1/devsave-data" --mute --selftest-devsave --devsave=7
+  --data-dir="$PWD/.scratch/b1/devsave-data" --selftest-devsave --devsave=7
 ```
+
+**Sound in automated runs.** A headless run (`-batchmode`, a null graphics device, or a self-ending flag such
+as `--selftest*`) is muted by default: the game's mix still runs at its normal pace and Unity is handed
+silence. The log says `FFXU audio: muted (headless)`. `--audio` (or `--unmute`) turns sound on for such a run.
+`--mute` goes further: the game's audio is never attached and the core paces itself by the wall clock. The
+sweep and the benchmarks use it. Checks that need the mix (`--selftest`, `--selftest-audio`) fail under it, so
+don't pass `--mute` to them.
 
 **Every automated player run goes through `tools/headless-env.sh`.** Unity's own engine audio (FMOD)
 starts before any of FFXU's code runs, so FFXU's mute flag can't stop it opening a device. With no
