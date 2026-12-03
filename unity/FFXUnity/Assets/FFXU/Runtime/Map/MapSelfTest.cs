@@ -107,7 +107,7 @@ namespace FFXU.Runtime.RoomMap
             for (int k = 0; k < 3; k++) yield return null;
             long after = host.View.Current!.Update;
             bool ok = paused && claimed && still == held && after > still && !host.Game.IsPaused && shut;
-            Finish(ok, $"{minimap}; opened at update {before}; held {held} -> {still} (parked {paused}, the map's own pause {claimed}); "
+            Finish(ok, $"{minimap}; opened at update {before}, turned {map.Turned:F0} deg; held {held} -> {still} (parked {paused}, the map's own pause {claimed}); "
                 + $"shut {shut} after {frames} frame(s) and ran on to {after} (parked {host.Game.IsPaused})");
         }
 

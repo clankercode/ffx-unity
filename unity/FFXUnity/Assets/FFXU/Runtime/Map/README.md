@@ -18,8 +18,10 @@ own shader.
 - **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
   of a second while its camera pulls out to frame the whole room in the part of the panel that the title and the
   legend leave free: the floor and the walls the map draws around it, but the floor never fills less than about
-  70% of that area (walls beyond that run off the panel's edge). The game is held while it is open. Each exit is
-  labelled with the place it leads to.
+  70% of that area (walls beyond that run off the panel's edge). The view also turns, as little as it takes, so
+  that the room's long side lies across the panel (`MapPose.YawToFill`; not when that gains under 8%). A compass
+  under the "game held" badge shows where the minimap's up is, also while the map is dragged round. The game is
+  held while it is open. Each exit is labelled with the place it leads to.
   - Orbit: drag with the left button, the pad's right stick, or the arrow keys.
   - Zoom: the wheel, the pad's triggers, or a pinch.
   - Pan: drag with the right button, the pad's left stick, or two fingers.
