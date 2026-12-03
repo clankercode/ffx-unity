@@ -273,3 +273,15 @@ marks, using B12's existing marker placement. Nothing changes now.
   none; 1 is a fiend id, which the host decides and every client agrees on; 2 is a script worker index, defined per
   room. If a snap doesn't resolve, the receiver falls back to the mark's xyz. The vectors will have encode and
   decode samples for each kind, including one that doesn't resolve.
+- **Spec update** (ffx-multiplayer, 2026-12-04; their lane, branch `minimap`, has just started and they'll resend at
+  merge):
+  - **Receiving:** for a set or clear waypoint, the newest seq wins. A snap target that is missing, hidden or not
+    visible to the receiver also falls back to the transmitted xyz.
+  - **Conformance profile** (section 4.6):
+    - Required: the wire, the receive rules, and every fairness drop in section 6. A client never shows more than
+      section 6 allows.
+    - Optional: the Hunt heartbeat, door pips, rooms-away hints, snap tracking and labels.
+  - **Vectors:** `mapmark-vectors.json` next to the design, with 7 wire cases and 5 resolution cases (sha1
+    `d68a8289`).
+  - **Native hooks:** H1–H3 guide-pass hooks, in ff33's `notes/mp-common/hook-inventory.md`, are for a port that
+    draws on the game's own minimap. FFXU draws its own (B12), so it wouldn't need them.
