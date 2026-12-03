@@ -75,12 +75,32 @@ namespace FFXU.Runtime
                 Fail("use --selftest-devsave --devsave=7");
                 return;
             }
-            if (Paths.Game == null && _selfTest == null) return; // Keep scaffold boot usable without game data.
-            Start(null);
+            // Tooling and the headless scaffold retain the direct boot path. A normal launch owns
+            // setup on a separate panel and calls StartPrepared once it has checked the folder.
+            if (Boot.QuitAfterBoot() || IsToolRun())
+            {
+                if (Paths.ExplicitGame != null || _selfTest != null) Start(null);
+                return;
+            }
+            Setup.SetupFlow.Begin(this);
         }
 
+        private static bool IsToolRun()
+        {
+            foreach (var arg in Environment.GetCommandLineArgs())
+                if (!arg.StartsWith("--selftest-firstrun", StringComparison.Ordinal)
+                    && (arg.StartsWith("--selftest", StringComparison.Ordinal) || arg.StartsWith("--bench", StringComparison.Ordinal)
+                        || arg.StartsWith("--shot", StringComparison.Ordinal) || arg.StartsWith("--ux-shots", StringComparison.Ordinal)
+                        || arg.StartsWith("--world-frame-times", StringComparison.Ordinal))) return true;
+            return GameSettings.Int("devsave", 0) != 0 || GameSettings.Flag("skip-opening");
+        }
+
+        internal bool StartPrepared(string gameDir) => StartGame(gameDir, 0, true);
+
         /// <summary>Launches the native game. The core may start only once per process.</summary>
-        public bool Start(string? gameDir, int devsave = 0)
+        public bool Start(string? gameDir, int devsave = 0) => StartGame(gameDir, devsave, false);
+
+        private bool StartGame(string? gameDir, int devsave, bool prepared)
         {
             if (Started) return true;
             try
@@ -106,7 +126,7 @@ namespace FFXU.Runtime
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
-                    if (GameSettings.Arg("language") is { Length: > 0 } language
+                    if (!prepared && GameSettings.Arg("language") is { Length: > 0 } language
                         && GameSettings.SetGameLanguage(Paths.Documents, language) is { } languageError)
                         Debug.LogError($"ffx: --language={language}: {languageError}");
                     Game = new FfxGame();
@@ -114,7 +134,7 @@ namespace FFXU.Runtime
                     // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first
                     // frame. The core reads it in Start.
                     NativeOpening = devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
-                        && (WantNativeOpening?.Invoke() ?? false);
+                        && (GameSettings.Flag("selftest-firstrun") || (WantNativeOpening?.Invoke() ?? false));
                     Game.SetNativeOpening(NativeOpening);
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
                     GameDirectory = gameDir;

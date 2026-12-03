@@ -5,6 +5,7 @@ mod core;
 pub(crate) use core::ffxu_stop;
 mod flash;
 mod media;
+mod setup;
 
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicBool, Ordering};

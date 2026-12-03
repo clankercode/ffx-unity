@@ -69,3 +69,5 @@ full it returns `false` immediately and does not produce a finished result.
 map jump only after a save has armed the destination and the title script
 holds Atel control. That does not establish a safe transition from arbitrary
 field, battle, or cutscene states.
+
+Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker.
