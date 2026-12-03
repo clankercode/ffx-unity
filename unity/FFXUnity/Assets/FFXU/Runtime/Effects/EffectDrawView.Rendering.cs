@@ -31,6 +31,10 @@ namespace FFXU.Runtime.Effects
         internal readonly Frame Capture = new();
         private byte[] _bytes = new byte[512 * 1024];
         private readonly EffectOwners _owners = new();
+        // Lane R1: the recreated effects' owner word of each draw (ffxu_fx_draw_owners).
+        private byte[] _fxOwners = new byte[1024];
+        private int _fxOwnersLength;
+        private uint FxOwner(int draw) => _fxOwnersLength >= 8 + 4 * draw && U32(_fxOwners, 0) == Capture.Draws.Count ? U32(_fxOwners, 4 + 4 * draw) : 0;
         private readonly Dictionary<string, Texture2D> _textures = new();
         private readonly Dictionary<string, (Task<TextureResult> Work, int Attempts, uint Retry)> _loads = new();
         private readonly Dictionary<(string Texture, Look State, bool Linear), Material> _materials = new();
@@ -67,6 +71,8 @@ namespace FFXU.Runtime.Effects
                 // Owners must always be fetched for the update actually decoded.
                 if (!valid || Capture.Update < state.Update) _seen = -1;
                 _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
+                _fxOwnersLength = valid ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
+                Remaster.EffectReplacements.BeginCapture();
                 Revision++;
             }
             else if (!_pending) return;
@@ -82,6 +88,13 @@ namespace FFXU.Runtime.Effects
             {
                 var d = Capture.Draws[i];
                 if (d.Pass > PassAfterPost || d.Vertices == 0 || d.IndexCount < 3) continue;
+                // Lane R1: a recreated effect stands in for this draw's effect (its id, or its game event).
+                string id = _owners.IdAt(i, _level);
+                if (Remaster.EffectReplacements.Skips(id, FxOwner(i)))
+                {
+                    Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
+                    continue;
+                }
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
                 int first = used;
@@ -104,7 +117,7 @@ namespace FFXU.Runtime.Effects
                 if (!material) { used = first; continue; }
                 if (fb) NeedsCopy[d.Pass] = true;
                 if (state.Textured && textureKey.Length != 0) { textured++; _shownTextures.Add(textureKey); }
-                if (_owners.IdAt(i, _level) is string id) _shownIds.Add(id);
+                if (id != null) _shownIds.Add(id);
                 drawn++;
                 int last = _parts.Count - 1;
                 if (last >= 0 && _parts[last] is var p && p.Material == material && p.Pass == d.Pass)

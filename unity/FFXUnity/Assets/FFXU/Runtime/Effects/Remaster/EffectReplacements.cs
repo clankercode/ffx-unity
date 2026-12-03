@@ -1,0 +1,243 @@
+// FFXU (lane R1, fx-remaster): the registry of recreated effects.
+using System;
+using System.Collections.Generic;
+using FFXU.Api;
+using UnityEngine;
+using Camera = UnityEngine.Camera;
+
+namespace FFXU.Runtime.Effects.Remaster
+{
+    /// <summary>What a replacement gets each time it is called.</summary>
+    public readonly struct EffectContext
+    {
+        /// <summary>Seconds since the last frame on the game's clock (<see cref="EffectClock"/>): 0 while the game is paused or held.</summary>
+        public readonly float Dt;
+        /// <summary>The game's clock, seconds.</summary>
+        public readonly double Time;
+        /// <summary>The snapshot the frame interpolates to.</summary>
+        public readonly Snapshot State;
+        /// <summary>The camera that draws the world.</summary>
+        public readonly Camera Camera;
+        /// <summary>The camera's target holds display (gamma) values, as the classic path's does; false in linear HDR.</summary>
+        public readonly bool Gamma;
+        /// <summary>The event's character this frame (interpolated as the characters are), or null.</summary>
+        public readonly Transform Actor;
+        /// <summary>The effect's place this frame: the event's position, or the centre of the classic effect's draws (interpolated).</summary>
+        public readonly Matrix4x4 Anchor;
+        public EffectContext(float dt, double time, Snapshot state, Camera camera, bool gamma, Transform actor, Matrix4x4 anchor)
+        { Dt = dt; Time = time; State = state; Camera = camera; Gamma = gamma; Actor = actor; Anchor = anchor; }
+        public EffectContext With(Transform actor, Matrix4x4 anchor) => new(Dt, Time, State, Camera, Gamma, actor, anchor);
+    }
+
+    /// <summary>
+    /// A recreated effect: FFXU's own version of one of the game's effects, registered under the effect's key
+    /// (<see cref="EffectReplacements"/>). One object serves every instance of its effect and pools what it shows.
+    /// It must not allocate per frame in steady state.
+    /// </summary>
+    public abstract class EffectReplacement : IDisposable
+    {
+        /// <summary>
+        /// Asked as soon as the game makes the event: whether this replacement takes it. When it does, the classic
+        /// draws of the event's own effect are skipped. No side effects: <see cref="OnEvent"/> follows.
+        /// </summary>
+        public virtual bool Accepts(in FxEvent e) => true;
+        /// <summary>The event it accepted, when the frames reach it (the views run one update behind the game).</summary>
+        public virtual void OnEvent(in FxEvent e, in EffectContext c) { }
+        /// <summary>The classic effect of id <paramref name="id"/> started being drawn (its draws are skipped from now).</summary>
+        public virtual void OnStart(string id, in EffectContext c) { }
+        /// <summary>The classic effect is no longer drawn: let what is showing end in its own time.</summary>
+        public virtual void OnStop(string id, in EffectContext c) { }
+        /// <summary>Every frame. For an effect id that is being drawn, <paramref name="id"/> and its anchor; else id is null.</summary>
+        public virtual void Tick(string id, in EffectContext c) { }
+        /// <summary>Everything off now (a map change, the setting switched off).</summary>
+        public virtual void Kill() { }
+        public virtual void Dispose() { }
+        /// <summary>Instances started since the start, and those showing now (for the checks and the debug views).</summary>
+        public virtual int Started => 0;
+        public virtual int Showing => 0;
+        /// <summary>One line on what it is showing.</summary>
+        public virtual string Describe() => "";
+    }
+
+    /// <summary>
+    /// The seam between the game's effects and FFXU's own. A replacement is registered under a key:
+    /// <list type="bullet">
+    /// <item>an effect's stable id as <c>EffectView</c> gives it: <c>bsil00-fp15</c> (a map's field program) or
+    /// <c>magic-01e1</c> (a spell);</item>
+    /// <item>a game event: <see cref="DeathKey"/>, or <see cref="FootstepKey"/> for a surface (<see cref="FootSurfaces"/>).</item>
+    /// </list>
+    /// While a replacement is registered and switched on, <c>EffectDrawView</c> skips the classic draws of that id or
+    /// event; the game still runs the effect's logic, sound and timing. Each registration names a setting
+    /// (<see cref="SetEnabled"/>); <see cref="Master"/> is the "Effects: Classic / Remastered" switch.
+    /// </summary>
+    public static class EffectReplacements
+    {
+        public const string DeathKey = "event-death", FootstepPrefix = "event-footstep-";
+        public static string FootstepKey(string surface) => FootstepPrefix + surface;
+
+        private sealed class Entry
+        {
+            public string Key, Setting;
+            public EffectReplacement Handler;
+            public bool Event, Drawn, Active;
+            public Vector3 Sum, Centre, PreviousCentre;
+            public int Points;
+        }
+
+        private static readonly Dictionary<string, Entry> Entries = new();
+        private static readonly List<Entry> Ordered = new();
+        private static readonly Dictionary<string, bool> Settings = new();
+        private static readonly Dictionary<string, string> FootstepKeys = new();
+        // the events whose classic draws are skipped: owner keys, the newest RememberedEvents of them
+        private const int RememberedEvents = 256;
+        private static readonly HashSet<uint> Taken = new();
+        private static readonly Queue<uint> TakenOrder = new(RememberedEvents);
+
+        /// <summary>"Effects: Classic / Remastered": false draws every effect the classic way.</summary>
+        public static bool Master { get; set; } = true;
+        /// <summary>Classic draws skipped since the start (for the checks).</summary>
+        public static long SkippedDraws { get; private set; }
+
+        /// <summary>
+        /// Registers <paramref name="handler"/> for <paramref name="key"/>, replacing (and disposing) an earlier one.
+        /// <paramref name="setting"/> names its own switch (on unless <see cref="SetEnabled"/> says otherwise).
+        /// </summary>
+        public static void Register(string key, EffectReplacement handler, string setting = null)
+        {
+            if (string.IsNullOrEmpty(key)) throw new ArgumentException("an effect key is needed", nameof(key));
+            if (handler == null) throw new ArgumentNullException(nameof(handler));
+            Unregister(key);
+            var entry = new Entry { Key = key, Handler = handler, Setting = setting ?? key, Event = key.StartsWith("event-", StringComparison.Ordinal) };
+            Entries.Add(key, entry); Ordered.Add(entry);
+        }
+
+        public static bool Unregister(string key)
+        {
+            if (key == null || !Entries.TryGetValue(key, out var entry)) return false;
+            Entries.Remove(key); Ordered.Remove(entry);
+            entry.Handler.Kill();
+            bool shared = false;
+            foreach (var other in Ordered) shared |= ReferenceEquals(other.Handler, entry.Handler);
+            if (!shared) entry.Handler.Dispose();
+            return true;
+        }
+
+        /// <summary>Switches the replacements registered with <paramref name="setting"/> on or off.</summary>
+        public static void SetEnabled(string setting, bool on)
+        {
+            Settings[setting] = on;
+            if (on) return;
+            foreach (var entry in Ordered) if (entry.Setting == setting) { entry.Handler.Kill(); entry.Active = false; }
+        }
+        public static bool IsEnabled(string setting) => !Settings.TryGetValue(setting, out bool on) || on;
+        public static bool IsRegistered(string key) => key != null && Entries.ContainsKey(key);
+        /// <summary>The replacement registered under <paramref name="key"/>, or null.</summary>
+        public static EffectReplacement Find(string key) => key != null && Entries.TryGetValue(key, out var entry) ? entry.Handler : null;
+        private static bool On(Entry entry) => Master && IsEnabled(entry.Setting);
+
+        /// <summary>Removes everything (the game's end; the tests).</summary>
+        public static void Reset()
+        {
+            foreach (var entry in Ordered) { entry.Handler.Kill(); entry.Handler.Dispose(); }
+            Entries.Clear(); Ordered.Clear(); Settings.Clear(); Taken.Clear(); TakenOrder.Clear(); FootstepKeys.Clear();
+            Master = true; SkippedDraws = 0;
+        }
+
+        /// <summary>The key a game event is registered under, or null (a footstep on a surface without a name).</summary>
+        public static string KeyOf(in FxEvent e, string level)
+        {
+            if (e.Kind == FxEvent.Death) return DeathKey;
+            if (e.Kind != FxEvent.Footstep || FootSurfaces.Of(e, level) is not string surface) return null;
+            if (!FootstepKeys.TryGetValue(surface, out var key)) FootstepKeys.Add(surface, key = FootstepKey(surface));
+            return key;
+        }
+
+        /// <summary>
+        /// The game made <paramref name="e"/>: the replacement that takes it, or null (then the classic effect is
+        /// drawn). A taken event's classic draws are skipped from now on.
+        /// </summary>
+        public static EffectReplacement Take(in FxEvent e, string level)
+        {
+            if (KeyOf(e, level) is not string key || !Entries.TryGetValue(key, out var entry) || !On(entry) || !entry.Handler.Accepts(e))
+                return null;
+            if (Taken.Add(e.OwnerKey))
+            {
+                if (TakenOrder.Count >= RememberedEvents) Taken.Remove(TakenOrder.Dequeue());
+                TakenOrder.Enqueue(e.OwnerKey);
+            }
+            return entry.Handler;
+        }
+
+        /// <summary>
+        /// Whether a classic draw is skipped: <paramref name="id"/> is its effect's stable id (null: none),
+        /// <paramref name="owner"/> its recreated-effect owner word (0: none). <c>EffectDrawView</c> asks per draw.
+        /// </summary>
+        public static bool Skips(string id, uint owner)
+        {
+            bool skip = owner != 0 ? Taken.Contains(FxEvent.OwnerKeyOfWord(owner))
+                : id != null && Entries.TryGetValue(id, out var entry) && !entry.Event && On(entry);
+            if (skip) SkippedDraws++;
+            return skip;
+        }
+
+        /// <summary>The host's call (EffectDrawView): a new capture's draws are about to be gone through.</summary>
+        public static void BeginCapture()
+        {
+            foreach (var entry in Ordered)
+            {
+                if (entry.Event) continue;
+                entry.PreviousCentre = entry.Centre;
+                entry.Drawn = false; entry.Sum = Vector3.zero; entry.Points = 0;
+            }
+        }
+
+        /// <summary>The host's call: a skipped draw of effect <paramref name="id"/>; its vertices place the replacement.</summary>
+        public static void NoteSkipped(string id, Vector3[] positions, int first, int count)
+        {
+            if (id == null || !Entries.TryGetValue(id, out var entry)) return;
+            entry.Drawn = true;
+            for (int i = first; i < first + count; i++) entry.Sum += positions[i];
+            entry.Points += count;
+            if (entry.Points > 0) entry.Centre = entry.Sum / entry.Points;
+        }
+
+        /// <summary>
+        /// The host's call, once a frame after the classic draws were gone through: starts and stops the id-keyed
+        /// replacements and ticks every replacement. <paramref name="alpha"/> is the frame's place between the last
+        /// two captures.
+        /// </summary>
+        public static void Tick(in EffectContext c, float alpha)
+        {
+            EffectReplacement last = null;
+            foreach (var entry in Ordered)
+            {
+                bool on = On(entry);
+                if (!entry.Event)
+                {
+                    bool drawn = entry.Drawn && on;
+                    var at = entry.Active ? Vector3.Lerp(entry.PreviousCentre, entry.Centre, alpha) : entry.Centre;
+                    var here = c.With(null, Matrix4x4.Translate(at));
+                    if (drawn && !entry.Active) { entry.Active = true; entry.PreviousCentre = entry.Centre; entry.Handler.OnStart(entry.Key, here); }
+                    else if (!drawn && entry.Active) { entry.Active = false; entry.Handler.OnStop(entry.Key, here); }
+                    if (entry.Active) { entry.Handler.Tick(entry.Key, here); continue; }
+                }
+                // a handler registered under several keys ticks once
+                if (ReferenceEquals(entry.Handler, last)) continue;
+                bool earlier = false;
+                foreach (var other in Ordered)
+                {
+                    if (ReferenceEquals(other, entry)) break;
+                    earlier |= ReferenceEquals(other.Handler, entry.Handler);
+                }
+                if (!earlier) entry.Handler.Tick(null, c);
+                last = entry.Handler;
+            }
+        }
+
+        /// <summary>Everything showing off now (a map change).</summary>
+        public static void KillAll()
+        {
+            foreach (var entry in Ordered) { entry.Handler.Kill(); entry.Active = false; }
+        }
+    }
+}

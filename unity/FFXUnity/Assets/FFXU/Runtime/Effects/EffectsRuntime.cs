@@ -17,6 +17,7 @@ namespace FFXU.Runtime.Effects
         internal readonly FrameStats EffectCpu = new(), ClothCpu = new();
         internal long AllocatedBytes { get; private set; }
         private EffectsTest _test;
+        private Remaster.RemasterRuntime _remaster; // lane R1: recreated effects
         private long _decoded = -1;
         private int _capture = -1, _pending = -1, _models = -1;
 
@@ -31,6 +32,7 @@ namespace FFXU.Runtime.Effects
             Instance = this;
             Draw = new EffectDrawView(); Cloth = new ClothView(); Distortion = new DistortionView();
             _test = EffectsTest.Create(this);
+            _remaster = new Remaster.RemasterRuntime(transform);
         }
         private void LateUpdate()
         {
@@ -41,7 +43,9 @@ namespace FFXU.Runtime.Effects
             if (host?.Game == null || world == null || s == null || world.MapLevel != s.World.Level) return;
             long alloc = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
+            _remaster.Poll(host.Game, s); // first: a taken event's classic draws are skipped
             Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests);
+            _remaster.Tick(host, world, s);
             if (_capture != Draw.Revision)
             {
                 _capture = Draw.Revision;
@@ -64,7 +68,7 @@ namespace FFXU.Runtime.Effects
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
-            Draw.Dispose(); Cloth.Dispose(); Distortion.Dispose();
+            Draw.Dispose(); Cloth.Dispose(); Distortion.Dispose(); _remaster?.Dispose();
         }
     }
 }
