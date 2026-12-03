@@ -281,3 +281,8 @@ Do this after the owner bug above, in the same round. Most of it reuses what thi
 **Already built by the lead (2026-12-04), for this round to reuse:** the F12 developer panel's "Save now" and
 "Copy every new autosave to a new slot" (see `Runtime/Saves/AutosaveKeeper.cs`). The Saves page's "Keep as a save"
 uses the same copy.
+
+**Game controls on the save screen** (the owner, 2026-12-04: "I would like to be able to press 'c' (confirm) to
+select the create new save option"). Built by the lead in `dev-saves`: `AnywhereLoadView.Navigate` with arrows
+or the pad's d-pad and stick to move, C or pad South to choose, Left and Right for the book and for Cancel and
+Confirm in a confirmation, X and Esc for Back. The Saves page in addendum 2 uses the same controls.
