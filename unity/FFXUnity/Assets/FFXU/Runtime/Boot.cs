@@ -65,7 +65,7 @@ namespace FFXU.Runtime
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = Color.black;
             }
-            Debug.Log("FFXU boot ok");
+            Debug.Log(BuildFlavor.IsRelease ? "FFXU boot ok (release)" : "FFXU boot ok (dev)");
         }
 
         private Transform Spawn(PrimitiveType kind, Vector3 position)
