@@ -31,6 +31,24 @@ namespace FFXU.Runtime.Effects
         internal readonly Frame Capture = new();
         private byte[] _bytes = new byte[512 * 1024];
         private readonly EffectOwners _owners = new();
+        // Lane R1: the recreated effects' owner word of each draw (ffxu_fx_draw_owners).
+        private byte[] _fxOwners = new byte[1024];
+        private int _fxOwnersLength;
+        private bool FxOwned => _fxOwnersLength >= 4 && U32(_fxOwners, 0) == Capture.Draws.Count;
+        /// <summary>Lane R1, for the checks: the stable effect id of a draw of the capture, or null.</summary>
+        internal string IdOf(int draw) => _owners.IdAt(draw, _level);
+        internal uint FxOwner(int draw) => _fxOwnersLength >= 8 + 4 * draw && U32(_fxOwners, 0) == Capture.Draws.Count ? U32(_fxOwners, 4 + 4 * draw) : 0;
+        /// <summary>
+        /// Lane R1: called once the capture to show is chosen, before its draws are gone through. The game's events
+        /// are taken again here: every event whose effect is in this capture has fired by now, while the poll at the
+        /// frame's start may have come before it (the game runs on beside the frame).
+        /// </summary>
+        internal Action<FfxGame, Snapshot> CaptureChosen;
+        /// <summary>Lane R1, for the checks: draws shown of a footstep or death the replacements had not been offered yet (always 0: the events are polled when the capture is chosen).</summary>
+        internal long FxEarlyDraws { get; private set; }
+        /// <summary>Lane R1, for the checks: captures exchanged for the newest one with owners, and captures shown without owners.</summary>
+        internal int FxOwnerRetakes { get; private set; }
+        internal int FxOwnerMisses { get; private set; }
         private readonly Dictionary<string, Texture2D> _textures = new();
         private readonly Dictionary<string, (Task<TextureResult> Work, int Attempts, uint Retry)> _loads = new();
         private readonly Dictionary<(string Texture, Look State, bool Linear), Material> _materials = new();
@@ -67,6 +85,25 @@ namespace FFXU.Runtime.Effects
                 // Owners must always be fetched for the update actually decoded.
                 if (!valid || Capture.Update < state.Update) _seen = -1;
                 _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
+                _fxOwnersLength = valid && Remaster.EffectReplacements.AnyOn ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
+                // Lane R1: when the update asked for is no longer kept, the game hands out its newest capture,
+                // which is drawn after the last boundary and has no owners yet. While a replacement needs them, take
+                // the newest capture that has (one update older at most) instead. Never under the Classic look.
+                if (valid && Capture.Draws.Count != 0 && Remaster.EffectReplacements.NeedsOwners(Capture.Update) && !FxOwned)
+                {
+                    long owned = game.FxOwnedUpdate;
+                    if (owned >= 0 && owned != Capture.Update)
+                    {
+                        valid = Capture.Decode(_bytes, game.EffectDrawsInto((uint)owned, ref _bytes));
+                        if (!valid || Capture.Update < state.Update) _seen = -1;
+                        _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
+                        _fxOwnersLength = valid ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
+                        FxOwnerRetakes++;
+                    }
+                    if (valid && Capture.Draws.Count != 0 && !FxOwned) FxOwnerMisses++;
+                }
+                CaptureChosen?.Invoke(game, state);
+                Remaster.EffectReplacements.BeginCapture();
                 Revision++;
             }
             else if (!_pending) return;
@@ -82,6 +119,15 @@ namespace FFXU.Runtime.Effects
             {
                 var d = Capture.Draws[i];
                 if (d.Pass > PassAfterPost || d.Vertices == 0 || d.IndexCount < 3) continue;
+                // Lane R1: a recreated effect stands in for this draw's effect (its id, or its game event).
+                string id = _owners.IdAt(i, _level);
+                uint fxOwner = FxOwner(i);
+                if (Remaster.EffectReplacements.Skips(id, fxOwner))
+                {
+                    Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
+                    continue;
+                }
+                if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
                 int first = used;
@@ -104,7 +150,7 @@ namespace FFXU.Runtime.Effects
                 if (!material) { used = first; continue; }
                 if (fb) NeedsCopy[d.Pass] = true;
                 if (state.Textured && textureKey.Length != 0) { textured++; _shownTextures.Add(textureKey); }
-                if (_owners.IdAt(i, _level) is string id) _shownIds.Add(id);
+                if (id != null) _shownIds.Add(id);
                 drawn++;
                 int last = _parts.Count - 1;
                 if (last >= 0 && _parts[last] is var p && p.Material == material && p.Pass == d.Pass)
@@ -115,18 +161,29 @@ namespace FFXU.Runtime.Effects
             if (used == 0) return;
             for (int i = 0; i < Capture.VertexCount; i++)
                 if (!ValidPoint(Capture.Positions[i])) Capture.Positions[i] = Vector3.zero;
+            Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
+        }
+
+        /// <summary>
+        /// Puts one capture's vertices and its parts' triangles in <paramref name="mesh"/>, replacing the last
+        /// capture's whole. The arrays may be longer than what is used.
+        /// </summary>
+        public static void Upload(Mesh mesh, Vector3[] positions, Color[] colours, Vector2[] uvs, int vertices, int[] indices,
+            List<(Material Material, int Pass, int First, int Count)> parts)
+        {
+            // The last capture goes first, triangles and all: Unity refuses a vertex upload that is smaller than
+            // what the mesh's triangles still name, and the mesh then keeps the old vertices under the new parts
+            // (flat squares where an effect's quads were some updates ago).
+            mesh.Clear(true);
             // Use Unity's sized channel uploads so there are no uninitialized tail vertices.
-            _mesh.SetVertices(Capture.Positions, 0, Capture.VertexCount, UploadFlags);
-            _mesh.SetColors(Capture.Colours, 0, Capture.VertexCount, UploadFlags);
-            _mesh.SetUVs(0, Capture.Uvs, 0, Capture.VertexCount, UploadFlags);
-            _mesh.indexFormat = IndexFormat.UInt32;
-            _mesh.subMeshCount = _parts.Count;
-            for (int i = 0; i < _parts.Count; i++)
-            {
-                var part = _parts[i];
-                _mesh.SetIndices(_indices, part.First, part.Count, MeshTopology.Triangles, i, false);
-            }
-            _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 40000f);
+            mesh.SetVertices(positions, 0, vertices, UploadFlags);
+            mesh.SetColors(colours, 0, vertices, UploadFlags);
+            mesh.SetUVs(0, uvs, 0, vertices, UploadFlags);
+            mesh.indexFormat = IndexFormat.UInt32;
+            mesh.subMeshCount = parts.Count;
+            for (int i = 0; i < parts.Count; i++)
+                mesh.SetIndices(indices, parts[i].First, parts[i].Count, MeshTopology.Triangles, i, false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 40000f);
         }
 
         private static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
