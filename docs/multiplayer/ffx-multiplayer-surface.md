@@ -192,3 +192,17 @@ to main:
   and Welcome v2 with A1, resume, links, away) and the lists of counted frames.
 
 A future FFXU client's codec tests check against that file at the merged commit. The chief sends the merge commit.
+
+## 2026-12-04: protocol 2 merged; battle start amendment A3
+
+ffx-multiplayer reports:
+- **Protocol 2 (resume after a drop) is merged** to the relay's main (`ad99e02`). The spec is the netlab spec's
+  section 3 (ff33's `notes/mp-netlab/spec.md`); the golden vectors are the relay's `docs/proto2-vectors.json` at
+  that commit.
+- **Amendment A3** (netlab spec section 4.4), for joining shared battles. There's no wire change:
+  - Before the host's `Go`, a guest whose own no-Go timeout fires sends `Dropped` but stays attached.
+  - The relay's order decides: if a `Go` is ordered before that `Dropped`, the `Dropped` is void.
+  - A guest that has committed to a solo fallback answers a late `Start` with an ordered `Dropped`.
+
+Nothing changes now: FFXU has no multiplayer lane yet. A future client's battle-start state machine follows A3 and
+checks the protocol 2 vectors at `ad99e02`.
