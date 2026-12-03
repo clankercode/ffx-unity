@@ -22,6 +22,7 @@ namespace FFXU.Runtime.UI
         private byte _encounters;
         private int _settingsPage;
         private bool _cursorSetting;
+        private double _speed;
         private UnityEngine.InputSystem.Keyboard _uxKeyboard;
         private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
         private int _parameterStep;
@@ -245,7 +246,27 @@ namespace FFXU.Runtime.UI
                     { Finish(false, "resume did not advance cleanly, B leaked, or gil did not persist"); break; }
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     UnityEngine.InputSystem.InputSystem.RemoveDevice(_uxKeyboard); _uxKeyboard = null;
-                    _encounters = s.Boosters.Encounters; Tap(host, 0x3d); Next(now); break;
+                    // The speed hotkeys' step (] here; the keys are off in self-ending runs): x1 -> x1.5, applied, saved, shown.
+                    _speed = host.Game.Speed;
+                    ui.Pause.StepSpeedForTest(host.Game, 1); _phase = 20; _entered = now; break;
+                case 20 when now - _entered > 0.2:
+                    if (PageShot("speed-notice")) break;
+                    int next = UserSettings.StepSpeed(_speed, 1);
+                    if (Math.Abs(host.Game.Speed - UserSettings.Speeds[next]) > 1e-9 || UserSettings.Current.Speed != UserSettings.Speeds[next]
+                        || !ui.Pause.SpeedNoticeShown || ui.Pause.SpeedNotice != UserSettings.SpeedNotices[next])
+                    { Finish(false, $"the speed step from x{_speed} gave x{host.Game.Speed} (stored x{UserSettings.Current.Speed}, notice '{ui.Pause.SpeedNotice}')"); break; }
+                    _phase = 21; _entered = now; break;
+                case 21 when now - _entered > 1.0:
+                    // Saved like the Game page's row (written 0.5 s after the change).
+                    if (UserSettings.Load(Paths.Data).Speed != UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)])
+                    { Finish(false, "the speed step was not saved"); break; }
+                    ui.Pause.StepSpeedForTest(host.Game, -1);
+                    _phase = 22; _entered = now; break;
+                case 22 when now - _entered > 1.7:
+                    if (ui.Pause.SpeedNoticeShown || Math.Abs(host.Game.Speed - _speed) > 1e-9)
+                    { Finish(false, "the speed notice did not hide after 1.5 s, or the step back did not restore the speed"); break; }
+                    Debug.Log($"ffx selftest: ok   the speed step: x{UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)]} applied, saved and shown, back to x{_speed}, the notice hid");
+                    _encounters = s.Boosters.Encounters; Tap(host, 0x3d); _phase = 17; _entered = now; break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
                     Shot("booster"); Tap(host, 0x30); Next(now); break;
                 case 18 when s.World.Paused && now - _entered > 0.5:

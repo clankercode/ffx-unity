@@ -10,6 +10,8 @@
 .pc-content { flex-grow: 1; flex-basis: 0; padding: 22px 28px; min-height: 0; }
 .pc-heading { font-size: 32px; color: #f1e9cd; margin-bottom: 16px; white-space: normal; -unity-font-style: bold; }
 .pc-help { padding: 11px 24px; margin: 0; border-top-width: 1px; border-top-color: #4c777a; font-size: 16px; color: #ace0d4; background-color: #143944; }
+/* The speed hotkeys' notice, top right over the game, about 1.5 s. */
+.pc-speed-notice { position: absolute; top: 24px; right: 24px; padding: 8px 16px; font-size: 20px; color: #f1e9cd; background-color: rgba(20, 57, 68, 0.85); border-width: 1px; border-color: #4c777a; border-radius: 4px; }
 .pc-settings-scroll { flex-grow: 1; min-height: 0; }
 /* Home's rows and the settings pages share one area, stacked and switched by translate (no display changes). */
 .pc-page-host { flex-grow: 1; flex-basis: 0; min-height: 0; position: relative; }

@@ -27,6 +27,22 @@ namespace FFXU.Runtime
         private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
         private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
 
+        /// <summary>The game speeds the Game page and the speed hotkeys step through (the owner added ×1.5, 2026-12-04).</summary>
+        internal static readonly double[] Speeds = { 0.25, 0.5, 1, 1.5, 2, 4, 8 };
+        /// <summary>The hotkeys' notice for each speed, made once (no formatting on a key press).</summary>
+        internal static readonly string[] SpeedNotices = { "Game speed ×0.25", "Game speed ×0.5", "Game speed ×1", "Game speed ×1.5", "Game speed ×2", "Game speed ×4", "Game speed ×8" };
+        /// <summary>The index of the speed nearest <paramref name="speed"/> (a stored 3 snaps to ×2 or ×4, never -1).</summary>
+        internal static int SpeedIndex(double speed)
+        {
+            int best = 0;
+            for (int i = 1; i < Speeds.Length; i++)
+                if (Math.Abs(Speeds[i] - speed) < Math.Abs(Speeds[best] - speed)) best = i;
+            return best;
+        }
+        /// <summary>One step slower (-1) or faster (+1) from the nearest listed speed; stays at either end.</summary>
+        internal static int StepSpeed(double speed, int direction) =>
+            Math.Max(0, Math.Min(Speeds.Length - 1, SpeedIndex(speed) + Math.Sign(direction)));
+
         // Render scale 1, no upscaler and no AA by default: the classic picture as the reference sweep draws it.
         public int FrameLimit = 160, Width, Height, WindowMode = -1, Monitor = -1, Upscaler = 2, AntiAliasing;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;

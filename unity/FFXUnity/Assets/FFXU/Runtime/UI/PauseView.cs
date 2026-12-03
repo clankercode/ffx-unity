@@ -43,6 +43,10 @@ namespace FFXU.Runtime.UI
         private Page _page;
         private int _cursor, _param, _warmStep = -1, _cameraWait, _restStep, _closedAt;
         private bool _presentHome;
+        private readonly Label _speedNotice;
+        private double _speedNoticeUntil;
+        private const double SpeedNoticeSeconds = 1.5;
+        private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
         private GameHost _host;
         private FfxGame _game;
         private UiText _text;
@@ -65,6 +69,10 @@ namespace FFXU.Runtime.UI
         internal void BackForTest() => Back();
         internal void SetCategoryForTest(int index) => SetCategory(index, true);
         internal void ToggleCursorForTest() => _options.ToggleCursorForTest();
+        /// <summary>The speed hotkeys' step (the keys themselves are off in self-ending runs).</summary>
+        internal void StepSpeedForTest(FfxGame game, int step) => StepSpeed(game, step);
+        internal bool SpeedNoticeShown => IsShown(_speedNotice);
+        internal string SpeedNotice => _speedNotice.text;
 
         internal PauseView(VisualElement root, Ui ui)
         {
@@ -118,6 +126,12 @@ namespace FFXU.Runtime.UI
             ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
             // DynamicColor too: the warm-up's opacity 0.01 -> 1 is then a colour-table update, not a render-chain rebuild.
             _dim.usageHints = _box.usageHints = _pause.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor;
+            // The speed hotkeys' notice: one label, its text one of the prebuilt UserSettings.SpeedNotices, shown for
+            // about 1.5 s by moving it on screen (no allocation outside a key press).
+            _speedNotice = Ui.Label(root, "pc-speed-notice", UserSettings.SpeedNotices[2]);
+            if (style != null) _speedNotice.styleSheets.Add(style);
+            _speedNotice.usageHints = UsageHints.DynamicTransform;
+            Shown(_speedNotice, false);
             Shown(_dim, false); Shown(_box, false); Shown(_pause, false);
         }
 
@@ -275,6 +289,7 @@ namespace FFXU.Runtime.UI
             bool settings = k?.f10Key.wasPressedThisFrame == true;
             if (!_open)
             {
+                if (k != null && !SelfEnding) SpeedHotkeys(host, game, k);
                 if (!(escape || view || settings) || !_warm) return;
                 if (settings && PcMenuRouting.Claimed) return; // the claiming screen still reads its keys
                 var route = settings ? EscapeRoute.OpenSettings : PcMenuRouting.Route(host.View.Current, host.Captured);
@@ -311,6 +326,34 @@ namespace FFXU.Runtime.UI
             Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
             AnyKey = k?.anyKey.wasPressedThisFrame == true,
         };
+
+        /// <summary>
+        /// [ / ] and Ctrl+Shift+Down / Up step the game speed through <see cref="UserSettings.Speeds"/>. Not while the
+        /// PC menu is open (its Game page has the row), while another FFXU screen holds the input (the developer panel
+        /// and its text fields, the setup flow), on the game's name entry, or in self-ending runs.
+        /// </summary>
+        private void SpeedHotkeys(GameHost host, FfxGame game, Keyboard k)
+        {
+            bool chord = GameInput.SpeedChord(k);
+            int step = k.leftBracketKey.wasPressedThisFrame || chord && k.downArrowKey.wasPressedThisFrame ? -1
+                : k.rightBracketKey.wasPressedThisFrame || chord && k.upArrowKey.wasPressedThisFrame ? 1 : 0;
+            if (step == 0 || host.Captured || game == null || PcMenuRouting.Claimed) return;
+            if (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0) return;
+            StepSpeed(game, step);
+        }
+        /// <summary>One step from the game's live speed: applied, saved like the Game page's row, and shown.</summary>
+        private void StepSpeed(FfxGame game, int step)
+        {
+            int index = UserSettings.StepSpeed(game.Speed, step);
+            double speed = UserSettings.Speeds[index];
+            game.SetSpeed(speed);
+            _options.SetSpeed(speed);
+            Ui.Text(_speedNotice, UserSettings.SpeedNotices[index]);
+            Shown(_speedNotice, true);
+            _speedNoticeUntil = Time.realtimeSinceStartupAsDouble + SpeedNoticeSeconds;
+        }
+        /// <summary>The game's name entry (menu slot 0xe): its keys are letters, not FFXU's.</summary>
+        private const uint NameEntryMask = 0x4000;
 
         /// <summary>The open menu's response to one frame's presses (no device or game access: testable).</summary>
         internal void HandleOpenInput(in MenuKeys i)
@@ -393,6 +436,7 @@ namespace FFXU.Runtime.UI
             }
             else if (!s.Menus.EscMenu) _warnedIggy = false;
             _options.Tick(_open, now);
+            if (_speedNoticeUntil > 0 && (now >= _speedNoticeUntil || _open)) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
             if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
             if (!_open)
             {

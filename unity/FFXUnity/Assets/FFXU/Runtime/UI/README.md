@@ -22,7 +22,9 @@ are run overrides, not saved preferences; their rows say "(command line)". The
 intro preference is exposed as `OptionsPanel.SkipIntro`; the startup notice is
 drawn by Unity. The opening plays by default in every build; a saved Skip
 intro still wins. Self-ending runs (`Boot.IsSelfEnding`) and `--devsave` skip
-it unless `--skip-intro=off`, a run override that is never saved.
+it unless `--skip-intro=off`, a run override that is never saved. `[` / `]`
+and Ctrl+Shift+Down / Up step the game speed (saved like the Game page's row)
+and show it for about 1.5 s.
 
 ### The PC menu (lane B7)
 
