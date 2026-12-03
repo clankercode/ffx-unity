@@ -567,6 +567,38 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheRoomMapTurnsALongRoomAcrossThePanel()
+        {
+            // a room three times as deep as it is wide, seen along its length
+            var deep = new[] { new Vector3(0, 0, 0), new Vector3(300, 0, 0), new Vector3(300, 0, 900), new Vector3(0, 0, 900) };
+            const float aspect = 2f;
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, 20), Is.EqualTo(90).Within(2.1f), "turned the short way: a quarter turn to the right from 20");
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, -30), Is.EqualTo(-90).Within(2.1f), "and to the left from -30");
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, 200), Is.EqualTo(270).Within(2.1f), "the nearer of the two ways round, whatever the heading");
+            foreach (float near in new[] { 20f, -30f, 200f, 5f })
+            {
+                float yaw = MapPose.YawToFill(deep, 52, aspect, near);
+                Assert.That(Mathf.Abs(Mathf.DeltaAngle(near, yaw)), Is.LessThanOrEqualTo(92f), $"from {near}: never more than a quarter turn");
+                var window = new Rect(-.9f, -.8f, 1.8f, 1.5f);
+                float turned = MapPose.Frame(deep, Vector3.zero, yaw, 52, 30, aspect, window).Distance, straight = MapPose.Frame(deep, Vector3.zero, near, 52, 30, aspect, window).Distance;
+                Assert.That(turned, Is.LessThan(straight * .75f), $"from {near}: the room is shown much larger");
+            }
+            // already across the panel, or nearly square: the minimap's heading is kept
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, 90), Is.EqualTo(90));
+            Assert.That(MapPose.YawToFill(deep, 52, aspect, 84), Is.EqualTo(84), "a few degrees off gain too little to turn for");
+            var wide = new[] { new Vector3(0, 0, 0), new Vector3(900, 0, 0), new Vector3(900, 0, 300), new Vector3(0, 0, 300) };
+            Assert.That(MapPose.YawToFill(wide, 52, aspect, 0), Is.EqualTo(0));
+            Assert.That(MapPose.YawToFill(wide, 52, aspect, 180), Is.EqualTo(180));
+            Assert.That(MapPose.YawToFill(new[] { Vector3.zero, Vector3.right }, 52, aspect, 33), Is.EqualTo(33), "nothing to frame: no turn");
+            // a room that lies at a slant is turned to its own long side, not to the map's axes
+            var slant = new Vector3[4];
+            for (int i = 0; i < 4; i++) slant[i] = Quaternion.Euler(0, 35, 0) * deep[i];
+            float found = MapPose.YawToFill(slant, 52, aspect, 0);
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(found, 35 + 90)) < 3 || Mathf.Abs(Mathf.DeltaAngle(found, 35 - 90)) < 3, Is.True, $"turned to {found}");
+            Assert.That(found, Is.EqualTo(-55).Within(3f), "the nearer way from 0");
+        }
+
+        [Test]
         public void TheRoomMapFramesTheWallsAroundTheFloor()
         {
             var hull = new[] { new Vector3(0, 0, 0), new Vector3(400, 0, 0), new Vector3(400, 10, 300), new Vector3(0, 0, 300) };

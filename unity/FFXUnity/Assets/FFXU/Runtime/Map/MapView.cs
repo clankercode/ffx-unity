@@ -36,6 +36,8 @@ namespace FFXU.Runtime.RoomMap
         private const float Margin = 22, MiniPitch = 56, RoomPitch = 52, Fov = 30, RoomCorner = 18;
         private const int MaxLabels = 24;
         private const float NearLift = 9, FarLift = 34;
+        // the title is 88 units deep and the legend 44: the room keeps more than the arrow's size clear of both and of the sides
+        private const float FreeSide = 48, FreeTop = 112, FreeBottom = 70;
         private static readonly MarkerKind[] LegendKinds = { MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.Exit };
         private static readonly string[] LegendNames = { "You", "Party", "People", "Save sphere", "Treasure", "Exit" };
 
@@ -78,7 +80,9 @@ namespace FFXU.Runtime.RoomMap
         private readonly float[] _radius = new float[MarkerMesh.Capacity], _alpha = new float[MarkerMesh.Capacity], _clear = new float[MarkerMesh.Capacity];
         private readonly byte[] _how = new byte[MarkerMesh.Capacity];
         private int _playerMarker = -1;
-        private readonly Rect[] _taken = new Rect[MarkerMesh.Capacity + MaxLabels * 2 + 2];
+        private readonly Rect[] _taken = new Rect[MarkerMesh.Capacity + MaxLabels * 2 + 3];
+        private VisualElement? _needle;
+        private float _needleAngle = float.NaN;
         private readonly Rect[] _labelAt = new Rect[MaxLabels], _stemAt = new Rect[MaxLabels];
         private readonly VisualElement[] _stems = new VisualElement[MaxLabels];
         // what the room map frames: the floor's outline with the walls around it
@@ -117,6 +121,8 @@ namespace FFXU.Runtime.RoomMap
             $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
             + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s)";
+        /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
+        internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -181,8 +187,10 @@ namespace FFXU.Runtime.RoomMap
             else _state.Advance(dt);
             if (_state.Active && !_wasActive)
             {
-                // the room map starts from the minimap's own heading, framed on the whole room
-                _openYaw = _yaw; _userYaw = 0; _userPitch = RoomPitch; _zoom = _zoomTarget = 1; _pan = Vector3.zero;
+                // the room map frames the whole room, turned from the minimap's heading (as little as it takes) when
+                // that lays the room's long side across the panel; the compass shows where the minimap's up went
+                _openYaw = _walk is { Hull: { Length: >= 3 } floor } ? MapPose.YawToFill(floor, RoomPitch, FreeAspect(), _yaw) : _yaw;
+                _userYaw = 0; _userPitch = RoomPitch; _zoom = _zoomTarget = 1; _pan = Vector3.zero;
             }
             _wasActive = _state.Active;
             Hold(game, menu);
@@ -203,8 +211,7 @@ namespace FFXU.Runtime.RoomMap
             var mini = float.IsNaN(corner.width) || corner.width <= 0
                 ? new Rect(w - Margin - settings.Size, Margin, settings.Size, settings.Size)
                 : new Rect(corner.x - origin.x, corner.y - origin.y, corner.width, corner.height);
-            float roomH = h - 88, roomW = Mathf.Min(w - 112, roomH * 1.72f);
-            var room = new Rect((w - roomW) * .5f, (h - roomH) * .5f, roomW, roomH);
+            var room = RoomRect(w, h);
             var rect = new Rect(Mathf.Lerp(mini.x, room.x, e), Mathf.Lerp(mini.y, room.y, e), Mathf.Lerp(mini.width, room.width, e), Mathf.Lerp(mini.height, room.height, e));
             int pw = Even(rect.width * scale), ph = Even(rect.height * scale);
             rect.width = pw / scale; rect.height = ph / scale;
@@ -261,8 +268,24 @@ namespace FFXU.Runtime.RoomMap
             }
             _picture!.Set(_renderer.Picture, _renderer.PictureUv(pw, ph), rect);
             _pictureRect = rect;
-            Chrome(rect, e, scale); // the title and legend ride the growing frame, never outside it
+            Chrome(rect, e, scale, pose.Yaw); // the title and legend ride the growing frame, never outside it
             Show(_shown, e, settings);
+        }
+
+        /// <summary>The room map's panel on a root of that size.</summary>
+        private static Rect RoomRect(float w, float h)
+        {
+            float roomH = h - 88, roomW = Mathf.Min(w - 112, roomH * 1.72f);
+            return new Rect((w - roomW) * .5f, (h - roomH) * .5f, roomW, roomH);
+        }
+
+        /// <summary>The width over the height of the part of the panel that the title and the legend leave free.</summary>
+        private float FreeAspect()
+        {
+            float w = _root?.resolvedStyle.width ?? float.NaN, h = _root?.resolvedStyle.height ?? float.NaN;
+            if (float.IsNaN(w) || float.IsNaN(h) || h < 300) return 2;
+            var room = RoomRect(w, h);
+            return Mathf.Max((room.width - 2 * FreeSide) / Mathf.Max(room.height - FreeTop - FreeBottom, 1), .2f);
         }
 
         private static int Even(float v) => Mathf.Max(2, Mathf.RoundToInt(v * .5f) * 2);
@@ -439,8 +462,7 @@ namespace FFXU.Runtime.RoomMap
         private MapPose RoomPose(float width, float height)
         {
             float yaw = _openYaw + _userYaw, aspect = width / height;
-            // the title is 88 units deep and the legend 44; the room keeps more than the arrow's size clear of both and of the sides
-            float side = 2 * 48 / width, top = 2 * 112 / height, bottom = 2 * 70 / height;
+            float side = 2 * FreeSide / width, top = 2 * FreeTop / height, bottom = 2 * FreeBottom / height;
             MapPose fit;
             if (_outline.Length >= 3)
                 fit = MapPose.FrameRoom(_walk!.Hull, _outline, _bounds.center, yaw, _userPitch, Fov, aspect, new Rect(-1 + side, -1 + bottom, 2 - 2 * side, 2 - top - bottom));
@@ -691,6 +713,11 @@ namespace FFXU.Runtime.RoomMap
             Text(head, "map-kicker", "ROOM MAP");
             _title = Text(head, "map-title", "");
             Text(_chrome, "map-badge", "GAME HELD");
+            var compass = Element(_chrome, "map-compass");
+            _needle = new Needle();
+            _needle.AddToClassList("map-needle");
+            compass.Add(_needle);
+            Text(compass, "map-compass-text", "MINIMAP UP");
             _pins = Element(_chrome, "map-pins");
             _pins.style.position = Position.Absolute;
             _pins.style.left = _pins.style.top = _pins.style.right = _pins.style.bottom = 0;
@@ -744,9 +771,16 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>The room map's frame, title, legend and the exits' names, placed over the picture.</summary>
-        private void Chrome(Rect room, float e, float scale)
+        private void Chrome(Rect room, float e, float scale, float yaw)
         {
             if (e <= 0 || _chrome == null) return;
+            // the compass: its bright end is the minimap's up, wherever the room map was turned or dragged to
+            float up = Mathf.DeltaAngle(yaw, _yaw);
+            if (float.IsNaN(_needleAngle) || Mathf.Abs(Mathf.DeltaAngle(up, _needleAngle)) > .1f)
+            {
+                _needleAngle = up;
+                _needle!.style.rotate = new Rotate(new Angle(up, AngleUnit.Degree));
+            }
             if (room != _chromeRect)
             {
                 _chromeRect = room;
@@ -769,6 +803,9 @@ namespace FFXU.Runtime.RoomMap
             }
             for (int i = 0; i < _list.Count && taken < MarkerMesh.Capacity; i++)
                 if (i != _playerMarker && _how[i] != 0) _taken[taken++] = Spot(i, scale);
+            if (taken >= _taken.Length - MaxLabels * 2) taken = _taken.Length - MaxLabels * 2 - 1;
+            // the compass, in the panel's top right corner under the badge
+            _taken[taken++] = new Rect(room.width * .5f - 28 - 84, -room.height * .5f + 56, 84, 62);
             // the labels may use the panel between the title and the legend
             var free = Rect.MinMaxRect(-room.width * .5f + 14, -room.height * .5f + 84, room.width * .5f - 14, room.height * .5f - 52);
             int used = 0;
@@ -859,6 +896,32 @@ namespace FFXU.Runtime.RoomMap
             if (current < 0 || current <= 0 != value <= 0) element.style.display = value <= 0 ? DisplayStyle.None : DisplayStyle.Flex;
             current = value;
             element.style.opacity = value;
+        }
+
+        /// <summary>The compass: a ring and a needle whose bright end points up; the element is turned as a whole.</summary>
+        private sealed class Needle : VisualElement
+        {
+            public Needle()
+            {
+                pickingMode = PickingMode.Ignore;
+                generateVisualContent += Draw;
+            }
+
+            private static void Draw(MeshGenerationContext context)
+            {
+                var r = context.visualElement.contentRect;
+                float unit = Mathf.Min(r.width, r.height) / 40;
+                if (unit <= 0 || float.IsNaN(unit)) return;
+                var c = r.center;
+                var p = context.painter2D;
+                p.lineWidth = 1.5f * unit;
+                p.strokeColor = new Color(.52f, .78f, .73f, .75f);
+                p.BeginPath(); p.Arc(c, 18 * unit, 0, 360); p.Stroke();
+                p.fillColor = new Color(.96f, .97f, .93f, 1);
+                p.BeginPath(); p.MoveTo(c + new Vector2(0, -15) * unit); p.LineTo(c + new Vector2(5.5f, 1) * unit); p.LineTo(c + new Vector2(-5.5f, 1) * unit); p.ClosePath(); p.Fill();
+                p.fillColor = new Color(.52f, .78f, .73f, .5f);
+                p.BeginPath(); p.MoveTo(c + new Vector2(0, 12) * unit); p.LineTo(c + new Vector2(5.5f, 1) * unit); p.LineTo(c + new Vector2(-5.5f, 1) * unit); p.ClosePath(); p.Fill();
+            }
         }
 
         /// <summary>The map's picture: a part of its render texture, drawn as one quad.</summary>

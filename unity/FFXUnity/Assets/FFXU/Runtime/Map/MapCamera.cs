@@ -118,6 +118,41 @@ namespace FFXU.Runtime.RoomMap
             return new MapPose(Vector3.Lerp(whole.Target, close.Target, over), yaw, pitch, close.Distance, fov);
         }
 
+        /// <summary>
+        /// The yaw the room map opens at: <paramref name="near"/> (the minimap's own) unless turning the view lays
+        /// the room's long side across the picture and so shows it at least <paramref name="gain"/> times larger.
+        /// Of the two ways round that do, the one nearer <paramref name="near"/>, so the turn is small.
+        /// <paramref name="aspect"/> is the free area's width over its height; the tilt shortens the room's depth
+        /// on the screen, which is counted.
+        /// </summary>
+        public static float YawToFill(Vector3[] points, float pitch, float aspect, float near, float gain = 1.08f)
+        {
+            if (points.Length < 3) return near;
+            float squash = Mathf.Sin(pitch * Mathf.Deg2Rad);
+            float Need(float yaw)
+            {
+                float sin = Mathf.Sin(yaw * Mathf.Deg2Rad), cos = Mathf.Cos(yaw * Mathf.Deg2Rad);
+                float left = float.MaxValue, right = float.MinValue, back = float.MaxValue, front = float.MinValue;
+                for (int i = 0; i < points.Length; i++)
+                {
+                    float across = points[i].x * cos - points[i].z * sin, along = points[i].x * sin + points[i].z * cos;
+                    left = Mathf.Min(left, across); right = Mathf.Max(right, across); back = Mathf.Min(back, along); front = Mathf.Max(front, along);
+                }
+                // how far back the camera must be: the wider of the two, in the free area's heights
+                return Mathf.Max((right - left) / aspect, (front - back) * squash);
+            }
+            float best = near, least = Need(near), now = least;
+            for (float yaw = 0; yaw < 180; yaw += 2)
+            {
+                float need = Need(yaw);
+                if (need < least - 1e-4f) { least = need; best = yaw; }
+            }
+            if (now <= least * gain) return near;
+            // the same view from the other side fills the picture as well: take the nearer
+            float turn = Mathf.DeltaAngle(near, best), other = Mathf.DeltaAngle(near, best + 180);
+            return near + (Mathf.Abs(turn) <= Mathf.Abs(other) ? turn : other);
+        }
+
         /// <summary>The heading (the yaw that puts it up on the screen) of a direction on the ground.</summary>
         public static float Heading(Vector3 forward, float fallback)
         {
