@@ -136,6 +136,23 @@ client implements:
   - `names`: 27 `[macrodic section, index]` pairs. Each client reads the names from its own install, so no game
     text is in the file.
 
+  **Update (2026-12-04):** branch `chat` at `44be225`, sha1 `0eaf5b6db85608e9c016fc05b20b898d83e9732d` (replaces
+  the one above). One look-alike key changed: ϲ (U+03F2) now folds to ς (U+03C2), because NFKD runs first. There's
+  a new `every_lookalike_letter` skeleton vector. Nothing else changed.
+
+  **ffx-wasm's browser chat** is merged (`merge-perf1` at `3a6ab2b`) and byte-exact against these vectors; its live
+  relay smoke waits for the WebSocket relay with resume. Their parity list for a second client:
+  - frames 0x12–0x16 and 0x95–0x9A;
+  - the section 6.6 text policy, with the NFKD look-alike skeleton;
+  - regions by place id only, with names from the client's own text;
+  - ListRooms and Who are counted, Admin is not, and Admin is never resent after a resume;
+  - `grace_ms` 0 means a fresh Hello.
+
+  **Presence Pose vectors** (channel 1): relay `proto2-contract` at `60db22e`, `docs/presence-vectors.json` (sha1
+  begins `9ee09a90`). Six encode cases (the 29-byte base and the 35-byte avatar tail) and nine reader-rule cases
+  (a partial tail, the gait cap at 200, NaN and range rejects). The browser seat implements this layout first
+  (Wander mode is presence only).
+
   The chief sends the merge commit.
 
 **What this means for FFXU:**
