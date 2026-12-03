@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -6,9 +7,9 @@ namespace FFXU.Runtime
     public sealed class FpsOverlay : MonoBehaviour
     {
         private readonly float[] frameTimesMs = new float[120];
-        private int next, count, fpsFrames;
-        private float fpsSeconds;
-        private float fps;
+        private readonly Queue<double> recentFrames = new Queue<double>(256);
+        private int next, count;
+        private double sampleStart;
         private string text = "Measuring frame times…";
         private bool visible = true;
 
@@ -22,14 +23,12 @@ namespace FFXU.Runtime
             frameTimesMs[next] = ms;
             next = (next + 1) % frameTimesMs.Length;
             count = Mathf.Min(count + 1, frameTimesMs.Length);
-            fpsFrames++;
-            fpsSeconds += seconds;
-            if (fpsSeconds >= 1)
-            {
-                fps = fpsFrames / fpsSeconds;
-                fpsFrames = 0;
-                fpsSeconds = 0;
-            }
+            double now = Time.unscaledTimeAsDouble;
+            if (recentFrames.Count == 0)
+                sampleStart = now;
+            recentFrames.Enqueue(now);
+            while (recentFrames.Peek() <= now - 1.0)
+                recentFrames.Dequeue();
 
             if (!visible)
                 return;
@@ -41,7 +40,7 @@ namespace FFXU.Runtime
                 max = Mathf.Max(max, frame);
                 sum += frame;
             }
-            string fpsLabel = fps > 0 ? $"{fps:F1} FPS" : "Measuring FPS…";
+            string fpsLabel = now - sampleStart >= 1.0 ? $"{recentFrames.Count} FPS" : "Measuring FPS…";
             text = $"{fpsLabel}\n{ms:F2} last / {sum / count:F2} avg / {min:F2} min / {max:F2} max ms ({count} frames)";
         }
 

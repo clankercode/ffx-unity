@@ -4,7 +4,7 @@ namespace FFXU.Runtime
 {
     public sealed class Boot : MonoBehaviour
     {
-        [SerializeField] private Material litMaterial;
+        [SerializeField] private Material litMaterial = null;
 
         private void Awake()
         {

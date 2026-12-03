@@ -13,7 +13,7 @@ tools/unity.sh build linux64 # .build/player/linux64/FFXUnity.x86_64
 tools/unity.sh settings      # effective PlayerSettings and graphics API defaults
 ```
 
-Tests write NUnit XML reports to `.scratch/`. Editor runs are serialized by `.scratch/unity.lock` and use the shared memory cap. Logs and built players are local-only.
+Tests write NUnit XML reports to `.scratch/`. Editor runs are serialized by `.scratch/unity.lock` and use the shared memory cap. Logs and built players are local-only. Standalone uses Mono and .NET Standard 2.1, with default graphics APIs and both input backends (for IMGUI compatibility). The Unity splash screen is disabled in PlayerSettings; Unity 6000.3.29f1 with a Personal licence preserved that setting in both standalone players.
 
 ## Fast iteration
 
@@ -23,7 +23,7 @@ tools/unity.sh quickbuild # fast .NET check against Unity-generated project file
 tools/check-all.sh        # quickbuild, Unity compile, EditMode tests, privacy check
 ```
 
-`quickbuild` does not import Unity assets, update project references or replace the Unity compile/test. The generated projects, solution and build products are ignored. Use `check` or `test` before handing off a change.
+`quickbuild` compiles with C# 9, matching this Unity version. It does not import Unity assets, update project references or replace the Unity compile/test. The generated `.csproj`, `.sln` and `.slnx` files and build products are ignored. Use `check` or `test` before handing off a change.
 
 To keep a batch Editor open for CLI commands, run `tools/unity.sh open` in a separate terminal. It holds the Editor lock until closed; do not run another Editor command that starts a process while it is open. From a second terminal:
 
@@ -38,7 +38,7 @@ These live commands require the Unity Pipeline package already declared by the p
 
 ## Native plug-ins
 
-The boot smoke test does not require game files or native binaries. For running native game code, `tools/native.sh install-unity` installs platform artifacts below `unity/FFXUnity/Assets/FFXU/Plugins/`. The binary files are ignored and must not be committed. On first import, verify each binary's **Plugin Import Settings** in Unity:
+The boot smoke test does not require game files or native binaries. For running native game code, `tools/native.sh install-unity linux` and `tools/native.sh install-unity windows` install platform artifacts below `unity/FFXUnity/Assets/FFXU/Plugins/`. The binary files are ignored and must not be committed. On first import, verify each binary's **Plugin Import Settings** in Unity:
 
 | Asset path below `Plugins/` | Any Platform | Editor | Standalone |
 | --- | --- | --- | --- |
