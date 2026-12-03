@@ -23,17 +23,29 @@
 //! - **The walk effect's draws.** Inside `op_et_bindeff2_walk` the game makes
 //!   one unit with `opus_osu_set_0080b520` (`0x0080b520`); that unit and the
 //!   units it makes (their parent index, `u16 +0x1c`) are the walk effect.
-//! - **A death.** `MsDeathEffectStart(i, kind)` (`0x0079e3d0`) starts actor
-//!   `i`'s death effect with `op_et_eff(.., id)`, `id = MsGetEffID(+0xe1e,
-//!   group, i)` (ffx-rust's `ffx_battle::death`). Every unit of that effect
-//!   carries the index of its `g_EtEff` record (`u16 +0x14`), whose first
-//!   word is the id.
+//! - **A death.** `MsDeathEffectStart(i, kind)` starts actor `i`'s death
+//!   effect with `op_et_eff(owner, 0, part, id)` (`0x007fc2e0`), `id =
+//!   MsGetEffID(+0xe1e, group, i)` and part 0x29-0x2c or 0x39 (ffx-rust's
+//!   `ffx_battle::death`). ffx-rust's `MsSetDeath` calls its own port of
+//!   `MsDeathEffectStart` directly, so the hook is on `op_et_eff`, the call
+//!   that goes back into the game, and the death is told by its arguments
+//!   ([`death_of`]). Every unit of the effect carries the index of its
+//!   `g_EtEff` record (`u16 +0x14`), whose first word is the id.
 //!
-//! An op-system draw's instance key is `(0, unit)` (effects-draw.md,
-//! "Instance keys and makers"): the unit is one of the 0x100-byte parts of
-//! `g_OpusBattle` (`[+0x20]`, `u16 +0x34` of them).
+//! **Which draws.** The units are the 0x100-byte parts of `g_OpusBattle`
+//! (`[+0x20]`, `u16 +0x34` of them). An op-system draw's instance key is
+//! `(0, hi)` (effects-draw.md, "Instance keys and makers"): `hi` is a unit,
+//! or a 0x50-byte draw record whose `+0x4c` is its unit's index. A unit with
+//! particles runs a ppp part (`op_part_init`: `unit +0xbc`), and a particle
+//! draw's key is `(program, object)` with the object in that part's list.
+//!
+//! Seen on the Steam build (2026-12-04, developer save 7 and battle
+//! (3, 0, 0), `FFXU_FX_TRACE=1`): each step on Besaid's beach makes one walk
+//! unit whose records draw 4-vertex additive quads for about 20 updates; a
+//! fiend's death (kind 3, part 0x2a) owns about 65 additive particle draws
+//! an update for about 4 seconds.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -47,8 +59,13 @@ const SND_KICK_FOOT: u32 = 0x0088_66b0;
 const OP_ET_BINDEFF2_WALK: u32 = 0x007f_b740;
 /// `opus_osu_set_0080b520(set, src, ptr, list, _)`: the new unit in `eax`.
 const OPUS_OSU_SET: u32 = 0x0080_b520;
-/// `MsDeathEffectStart(i, kind)`: 1 in `eax` when the effect started.
-const MS_DEATH_EFFECT_START: u32 = 0x0079_e3d0;
+/// `op_et_eff(oef, group, part, id)`: starts an effect unit. The ported
+/// `MsDeathEffectStart` (`0x0079e3d0`) is called by ffx-rust's own
+/// `MsSetDeath` without going through the function table, so the death is
+/// taken from the call it makes into the game.
+const OP_ET_EFF: u32 = 0x007f_c2e0;
+/// The battle's effect object (`MsDeathEffectStart`'s `oef`).
+const BTL_EFFECT_OWNER: u32 = 0x0112_a95c;
 
 /// `g_TkSndFootKickStay`: nonzero selects the "kick stay" sound tables.
 const FOOT_KICK_STAY: u32 = 0x0132_ff4c;
@@ -72,6 +89,14 @@ const BTL_ACTOR_SIZE: u32 = 0xf90;
 /// `g_OpusBattle`: `+0x20` its units (0x100 bytes each), `u16 +0x34` how many.
 const OPUS_BATTLE: u32 = 0x012a_40c0;
 const UNIT_SIZE: u32 = 0x100;
+/// An op draw record's unit index (seen: Besaid's walk dust, records at
+/// `0x0113fe30` on, `+0x4c` 0x12 for the walk's unit 0x12).
+const RECORD_UNIT: u32 = 0x4c;
+/// A unit's ppp part (`op_part_init`), and those parts: 257 of 0x80 bytes.
+const UNIT_PART: u32 = 0xbc;
+const OP_PARTS: u32 = 0x012e_a070;
+const OP_PART_COUNT: u32 = 0x100;
+const OP_PART_SIZE: u32 = 0x80;
 /// `g_EtEff`: 512 records of 0x20 bytes, the effect's id first.
 const ET_EFF: u32 = 0x012a_4100;
 const ET_EFFS: u32 = 512;
@@ -114,13 +139,16 @@ pub struct Event {
     pub d: u32,
     /// Foot: the foot's position. Death: the character's. Field space.
     pub position: [f32; 3],
+    /// The event's number since the boot, from 1: the low 16 bits are in
+    /// the owner words of the draws the event's effect makes ([`owner`]).
+    pub serial: u32,
 }
 
 impl Event {
     /// Bytes of one event.
     pub const SIZE: usize = 48;
 
-    /// Twelve little-endian words: the eight fields, x, y, z and 0.
+    /// Twelve little-endian words: the eight fields, x, y, z and the serial.
     pub fn encode(&self, out: &mut Vec<u8>) {
         for w in [
             self.kind,
@@ -134,7 +162,7 @@ impl Event {
             self.position[0].to_bits(),
             self.position[1].to_bits(),
             self.position[2].to_bits(),
-            0,
+            self.serial,
         ] {
             out.extend_from_slice(&w.to_le_bytes());
         }
@@ -194,16 +222,36 @@ pub const fn foot_slot(kind: u32, party: i32, kick: i32) -> u32 {
 
 /// `MsGetEffID(group, a, b)`: `group & 0xfff` in the high half, then the low
 /// bytes of `a` and `b`.
+#[cfg(test)]
 #[must_use]
 pub const fn eff_id(group: u32, a: u32, b: u32) -> u32 {
     ((group & 0xfff) << 16) | ((a & 0xff) << 8) | (b & 0xff)
 }
 
-/// An owner word: the kind in bits 24..32, the character's slot or the
-/// battle actor below.
+/// Whether `op_et_eff(oef, group, part, id)` is a death effect
+/// (`MsDeathEffectStart`): the battle's effect object, group 0, an id of
+/// `MsGetEffID(count, 4 or 0xf, actor)` and one of the death parts. Gives
+/// the battle actor and the death kind (2-5 the four fades, parts
+/// 0x29-0x2c; 7 shattering, part 0x39; kind 8 shares part 0x2c with 5).
 #[must_use]
-pub const fn owner(kind: u32, n: u32) -> u32 {
-    (kind << 24) | (n & 0x00ff_ffff)
+pub fn death_of(owner: u32, oef: u32, group: u32, part: u32, id: u32) -> Option<(u32, u32)> {
+    let (actor, id_group) = (id & 0xff, (id >> 8) & 0xff);
+    if owner == 0 || oef != owner || group != 0 || id >> 28 != 0 || actor >= BTL_ACTORS {
+        return None;
+    }
+    match (part, id_group) {
+        (0x29..=0x2c, 4) => Some((actor, part - 0x27)),
+        (0x39, 0xf) => Some((actor, 7)),
+        _ => None,
+    }
+}
+
+/// An owner word: the kind in bits 24..32, the low 16 bits of the event's
+/// serial in bits 8..24, and the character's slot (a walk) or the battle
+/// actor (a death) in the low byte.
+#[must_use]
+pub const fn owner(kind: u32, serial: u32, n: u32) -> u32 {
+    (kind << 24) | ((serial & 0xffff) << 8) | (n & 0xff)
 }
 
 /// The game's memory, read where it is mapped (0 elsewhere).
@@ -288,6 +336,8 @@ pub struct WalkUnit {
     pub unit: u32,
     pub serial: u16,
     pub slot: i32,
+    /// The footstep event's serial.
+    pub event: u32,
 }
 
 /// A death effect started.
@@ -296,6 +346,8 @@ pub struct Death {
     pub update: u32,
     pub effect: u32,
     pub actor: u32,
+    /// The death event's serial.
+    pub event: u32,
 }
 
 /// What the hooks have seen and not yet forgotten.
@@ -327,6 +379,8 @@ impl Seen {
 #[derive(Default)]
 struct State {
     events: VecDeque<Event>,
+    /// Events made so far.
+    serial: u32,
     kick: Option<Kick>,
     seen: Seen,
     owners: VecDeque<Arc<Owners>>,
@@ -345,8 +399,10 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 }
 
 static HOOKS: AtomicU32 = AtomicU32::new(0);
-/// The character whose walk effect `op_et_bindeff2_walk` is making (0 none).
+/// The character whose walk effect `op_et_bindeff2_walk` is making (0 none)
+/// and its footstep event's serial.
 static WALKING: AtomicU32 = AtomicU32::new(0);
+static WALKING_EVENT: AtomicU32 = AtomicU32::new(0);
 
 /// The hooks installed, as bits ([`HOOK_KICK`]...): all four after a boot.
 #[must_use]
@@ -354,11 +410,18 @@ pub fn hooks() -> u32 {
     HOOKS.load(Ordering::Acquire)
 }
 
-fn push(s: &mut State, e: Event) {
+/// Numbers `e` and keeps it; its serial.
+fn push(s: &mut State, mut e: Event) -> u32 {
+    s.serial = s.serial.wrapping_add(1).max(1);
+    e.serial = s.serial;
+    if trace() {
+        eprintln!("fx-trace event {e:?}");
+    }
     if s.events.len() >= MAX_EVENTS {
         s.events.pop_front();
     }
     s.events.push_back(e);
+    e.serial
 }
 
 /// The events since the last call, encoded ([`Event::encode`]).
@@ -425,11 +488,10 @@ fn on_walk(e: &mut Exec, args: &Args, next: Next) -> Ret {
                     ((k.kick & 0xff) << 8) | ((k.variation & 0xff) << 16) | ((k.party & 0xff) << 24)
                 }),
             position: [m.f32(foot), m.f32(foot + 4), m.f32(foot + 8)],
+            serial: 0,
         };
-        if trace() {
-            eprintln!("fx-trace foot {event:?}");
-        }
-        push(&mut s, event);
+        let serial = push(&mut s, event);
+        WALKING_EVENT.store(serial, Ordering::Release);
     }
     WALKING.store(chr, Ordering::Release);
     let ret = next.call(e, args);
@@ -451,28 +513,23 @@ fn on_unit(e: &mut Exec, args: &Args, next: Next) -> Ret {
             unit: ret.eax,
             serial: m.u16(ret.eax + 0x1a),
             slot: slot_of(&m, chr),
+            event: WALKING_EVENT.load(Ordering::Acquire),
         });
     }
     ret
 }
 
 fn on_death(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    let (i, kind) = (arg(args, 0), arg(args, 1));
+    let (oef, group, part, id) = (arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3));
     let arena = Arc::clone(e.arena());
-    let before = (i < BTL_ACTORS).then(|| {
+    let death = {
         let m = Live(&arena);
-        let actor = m.u32(BTL_CHR_TOP).wrapping_add(i * BTL_ACTOR_SIZE);
-        (actor, m.u16(actor + 0xe1e), m.u8(actor + 0x701))
-    });
+        death_of(m.u32(BTL_EFFECT_OWNER), oef, group, part, id)
+    };
     let ret = next.call(e, args);
-    if let Some((actor, count, state_701)) = before
-        && ret.eax == 1
-    {
+    if let Some((i, kind)) = death {
         let m = Live(&arena);
-        let kind = if state_701 == 3 { 1 } else { kind };
-        let group = if kind == 7 { 0xf } else { 4 };
-        let effect = eff_id(u32::from(count), group, i);
-        let chr = m.u32(actor);
+        let chr = m.u32(m.u32(BTL_CHR_TOP).wrapping_add(i * BTL_ACTOR_SIZE));
         let update = e.shared().clock.frame();
         let event = Event {
             kind: EVENT_DEATH,
@@ -481,25 +538,24 @@ fn on_death(e: &mut Exec, args: &Args, next: Next) -> Ret {
             id: u32::from(m.u16(chr)),
             a: i,
             b: kind,
-            c: effect,
-            d: 0,
+            c: id,
+            d: part,
             position: [
                 m.f32(chr + CHR_POS),
                 m.f32(chr + CHR_POS + 4),
                 m.f32(chr + CHR_POS + 8),
             ],
+            serial: 0,
         };
-        if trace() {
-            eprintln!("fx-trace death {event:?}");
-        }
         let mut s = state();
         s.seen.forget(update);
+        let serial = push(&mut s, event);
         s.seen.deaths.push_back(Death {
             update,
-            effect,
+            effect: id,
             actor: i,
+            event: serial,
         });
-        push(&mut s, event);
     }
     ret
 }
@@ -512,7 +568,7 @@ pub fn register(table: &mut Table) {
         (SND_KICK_FOOT, Link::Rust(on_kick_foot), HOOK_KICK),
         (OP_ET_BINDEFF2_WALK, Link::Rust(on_walk), HOOK_WALK),
         (OPUS_OSU_SET, Link::Rust(on_unit), HOOK_UNIT),
-        (MS_DEATH_EFFECT_START, Link::Rust(on_death), HOOK_DEATH),
+        (OP_ET_EFF, Link::Rust(on_death), HOOK_DEATH),
     ] {
         if table.chain(addr, link) {
             bits |= bit;
@@ -530,18 +586,17 @@ pub struct Owners {
     pub draws: Vec<u32>,
 }
 
-/// The owner of the op-system draw whose key's high word is `hi` (its low
-/// word is 0), 0 when it is none of the effects in `seen`.
-#[must_use]
-pub fn owner_of(m: &impl Read, seen: &Seen, hi: u32) -> u32 {
+/// The battle effect object's units: their address and how many.
+fn units(m: &impl Read) -> Option<(u32, u32)> {
     let battle = m.u32(OPUS_BATTLE);
     let units = m.u32(battle.wrapping_add(0x20));
     let count = u32::from(m.u16(battle.wrapping_add(0x34)));
-    if battle == 0 || units == 0 || hi < units || hi - units >= count * UNIT_SIZE {
-        return 0;
-    }
-    let index = (hi - units) / UNIT_SIZE;
-    // the unit itself, then its makers (the parent index, `u16 +0x1c`)
+    (battle != 0 && units != 0 && count != 0).then_some((units, count))
+}
+
+/// The owner of unit `index`: a walk effect's unit or one it made (the
+/// parent index, `u16 +0x1c`), or a unit of a death effect's record.
+fn owner_of_unit(m: &impl Read, seen: &Seen, units: u32, count: u32, index: u32) -> u32 {
     let mut at = index;
     for _ in 0..8 {
         let unit = units + at * UNIT_SIZE;
@@ -551,7 +606,7 @@ pub fn owner_of(m: &impl Read, seen: &Seen, hi: u32) -> u32 {
             .rev()
             .find(|w| w.unit == unit && w.serial == m.u16(unit + 0x1a))
         {
-            return owner(KIND_WALK, w.slot.cast_unsigned());
+            return owner(KIND_WALK, w.event, w.slot.cast_unsigned());
         }
         let parent = u32::from(m.u16(unit + 0x1c));
         if parent == at || parent >= count {
@@ -568,7 +623,84 @@ pub fn owner_of(m: &impl Read, seen: &Seen, hi: u32) -> u32 {
         .iter()
         .rev()
         .find(|d| d.effect == effect)
-        .map_or(0, |d| owner(KIND_DEATH, d.actor))
+        .map_or(0, |d| owner(KIND_DEATH, d.event, d.actor))
+}
+
+/// The owner of the op-system draw whose key's high word is `hi` (its low
+/// word is 0), 0 when it is none of the effects in `seen`. The key names a
+/// unit, or one of the op system's 0x50-byte draw records, which carries
+/// its unit's index (`+0x4c`).
+#[must_use]
+pub fn owner_of(m: &impl Read, seen: &Seen, hi: u32) -> u32 {
+    let Some((units, count)) = units(m) else {
+        return 0;
+    };
+    let index = if hi >= units && hi - units < count * UNIT_SIZE {
+        (hi - units) / UNIT_SIZE
+    } else {
+        let i = m.u32(hi.wrapping_add(RECORD_UNIT));
+        if i == 0 || i >= count {
+            return 0;
+        }
+        i
+    };
+    owner_of_unit(m, seen, units, count, index)
+}
+
+/// The ppp objects of the op system's particle parts, each with the unit
+/// that runs its part. A unit with particles (`op_part_init`) takes one of
+/// the 257 ppp parts at `0x012ea070` (0x80 bytes each; `unit +0xbc`), and
+/// the part lists its objects from `+0x30`, each linked by its first word
+/// (as the field programs' parts are, `fxowner`). A particle draw's key is
+/// `(program, object)`.
+#[derive(Debug, Default)]
+pub struct PartObjects {
+    units: u32,
+    count: u32,
+    /// object address -> unit index
+    objects: HashMap<u32, u32>,
+}
+
+impl PartObjects {
+    #[must_use]
+    pub fn read(m: &impl Read) -> Self {
+        let Some((units, count)) = units(m) else {
+            return Self::default();
+        };
+        let mut objects = HashMap::new();
+        for index in 0..count {
+            let unit = units + index * UNIT_SIZE;
+            let part = m.u32(unit + UNIT_PART);
+            if m.u32(unit) == 0
+                || !(OP_PARTS..=OP_PARTS + OP_PART_COUNT * OP_PART_SIZE).contains(&part)
+                || !(part - OP_PARTS).is_multiple_of(OP_PART_SIZE)
+            {
+                continue;
+            }
+            let mut obj = m.u32(part + 0x30);
+            let mut n = 0;
+            while obj != 0 && n < 4096 {
+                if objects.insert(obj, index).is_some() {
+                    break; // a loop, or a part two units name
+                }
+                obj = m.u32(obj);
+                n += 1;
+            }
+        }
+        Self {
+            units,
+            count,
+            objects,
+        }
+    }
+
+    /// The owner of the particle draw whose key's high word is `hi`.
+    #[must_use]
+    pub fn owner_of(&self, m: &impl Read, seen: &Seen, hi: u32) -> u32 {
+        self.objects.get(&hi).map_or(0, |&index| {
+            owner_of_unit(m, seen, self.units, self.count, index)
+        })
+    }
 }
 
 /// The owners of the frame that drew update `update`, if still kept.
@@ -611,21 +743,29 @@ pub fn observe(shared: &Arc<Shared>) {
         let mut s = state();
         s.seen.forget(snap.update);
         let any = !s.seen.walks.is_empty() || !s.seen.deaths.is_empty();
+        let parts = if any {
+            PartObjects::read(&m)
+        } else {
+            PartObjects::default()
+        };
         let draws: Vec<u32> = frame
             .draws
             .iter()
             .map(|d| {
                 #[allow(clippy::cast_possible_truncation)] // the two words
                 let (lo, hi) = (d.key as u32, (d.key >> 32) as u32);
-                if any && lo == 0 && hi != 0 {
+                if !any || hi == 0 {
+                    0
+                } else if lo == 0 {
                     owner_of(&m, &s.seen, hi)
                 } else {
-                    0
+                    parts.owner_of(&m, &s.seen, hi)
                 }
             })
             .collect();
         if trace() && any {
             for (i, (d, w)) in frame.draws.iter().zip(&draws).enumerate() {
+                #[allow(clippy::cast_possible_truncation)] // the high word
                 let hi = (d.key >> 32) as u32;
                 let battle = m.u32(OPUS_BATTLE);
                 let units = m.u32(battle.wrapping_add(0x20));
@@ -659,7 +799,6 @@ pub fn observe(shared: &Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[derive(Default)]
     struct Fake(HashMap<u32, u8>);
@@ -697,6 +836,7 @@ mod tests {
             c: 0xfffe_0200,
             d: 0x0102_0304,
             position: [1.5, -2.0, 3.25],
+            serial: 0x1_0002,
         };
         let mut out = Vec::new();
         e.encode(&mut out);
@@ -705,7 +845,7 @@ mod tests {
         assert_eq!((w(0), w(1), w(2), w(3)), (1, 7, u32::MAX, 0x1001));
         assert_eq!((w(5), w(6), w(7)), (0x8000_0123, 0xfffe_0200, 0x0102_0304));
         assert_eq!(f32::from_bits(w(9)), -2.0);
-        assert_eq!(w(11), 0);
+        assert_eq!(w(11), 0x1_0002);
     }
 
     #[test]
@@ -720,7 +860,32 @@ mod tests {
         // MsGetEffID(counter, group, actor)
         assert_eq!(eff_id(3, 4, 0x15), 0x0003_0415);
         assert_eq!(eff_id(0x1234, 0xf, 0x114), 0x0234_0f14);
-        assert_eq!(owner(KIND_DEATH, 0x15), 0x0400_0015);
+        assert_eq!(owner(KIND_DEATH, 0x1_0002, 0x15), 0x0400_0215);
+        assert_eq!(owner(KIND_WALK, 3, 0x104), 0x0300_0304);
+    }
+
+    #[test]
+    fn a_death_is_the_battles_effect_with_a_death_id() {
+        let owner = 0x0345_0000;
+        // MsGetEffID(count 2, group 4, actor 0x14) with the four fades' parts
+        assert_eq!(
+            death_of(owner, owner, 0, 0x29, 0x0002_0414),
+            Some((0x14, 2))
+        );
+        assert_eq!(
+            death_of(owner, owner, 0, 0x2c, 0x0002_0415),
+            Some((0x15, 5))
+        );
+        assert_eq!(
+            death_of(owner, owner, 0, 0x39, 0x0000_0f16),
+            Some((0x16, 7))
+        );
+        // a status effect (group 3), a bind effect, another object, a part of another kind
+        assert_eq!(death_of(owner, owner, 0, 0x29, 0x0002_0314), None);
+        assert_eq!(death_of(owner, owner, 0, 4, 0x4000_0403), None);
+        assert_eq!(death_of(owner, owner + 0x10, 0, 0x29, 0x0002_0414), None);
+        assert_eq!(death_of(owner, owner, 0, 0x39, 0x0002_0414), None);
+        assert_eq!(death_of(0, 0, 0, 0x29, 0x0002_0414), None);
     }
 
     #[test]
@@ -758,19 +923,27 @@ mod tests {
             unit: units + 5 * UNIT_SIZE,
             serial: 0x8003,
             slot: 4,
+            event: 7,
         });
         assert_eq!(
             owner_of(&m, &seen, units + 5 * UNIT_SIZE),
-            owner(KIND_WALK, 4)
+            owner(KIND_WALK, 7, 4)
         );
         assert_eq!(
             owner_of(&m, &seen, units + 9 * UNIT_SIZE),
-            owner(KIND_WALK, 4)
+            owner(KIND_WALK, 7, 4)
         );
         assert_eq!(owner_of(&m, &seen, units + 2 * UNIT_SIZE), 0);
         // outside the units, and a unit the game has reused since
         assert_eq!(owner_of(&m, &seen, units + 16 * UNIT_SIZE), 0);
         assert_eq!(owner_of(&m, &seen, units - 4), 0);
+        // a draw record outside the units names its unit
+        m.put(0x0113_fe30 + RECORD_UNIT, &9u32.to_le_bytes());
+        m.put(0x0113_fe80 + RECORD_UNIT, &2u32.to_le_bytes());
+        m.put(0x0113_fed0 + RECORD_UNIT, &999u32.to_le_bytes());
+        assert_eq!(owner_of(&m, &seen, 0x0113_fe30), owner(KIND_WALK, 7, 4));
+        assert_eq!(owner_of(&m, &seen, 0x0113_fe80), 0);
+        assert_eq!(owner_of(&m, &seen, 0x0113_fed0), 0);
         m.put(units + 5 * UNIT_SIZE + 0x1a, &0x8004u16.to_le_bytes());
         assert_eq!(owner_of(&m, &seen, units + 5 * UNIT_SIZE), 0);
     }
@@ -795,25 +968,67 @@ mod tests {
             update: 1,
             effect,
             actor: 0x14,
+            event: 9,
         });
         assert_eq!(
             owner_of(&m, &seen, units + 3 * UNIT_SIZE),
-            owner(KIND_DEATH, 0x14)
+            owner(KIND_DEATH, 9, 0x14)
         );
         assert_eq!(
             owner_of(&m, &seen, units + 3 * UNIT_SIZE + 0x40),
-            owner(KIND_DEATH, 0x14)
+            owner(KIND_DEATH, 9, 0x14)
         );
         assert_eq!(owner_of(&m, &seen, units + 4 * UNIT_SIZE), 0);
         assert_eq!(owner_of(&m, &seen, units + 6 * UNIT_SIZE), 0);
         let o = Owners {
             update: 9,
-            draws: vec![0, owner(KIND_DEATH, 0x14)],
+            draws: vec![0, owner(KIND_DEATH, 9, 0x14)],
         };
         let bytes = encode_owners(&o);
         assert_eq!(bytes.len(), 12);
         assert_eq!(bytes[..4], 2u32.to_le_bytes());
-        assert_eq!(bytes[8..], 0x0400_0014u32.to_le_bytes());
+        assert_eq!(bytes[8..], 0x0400_0914u32.to_le_bytes());
+    }
+
+    #[test]
+    fn a_death_effects_particles_are_its_units_parts_objects() {
+        let mut m = Fake::default();
+        let units = 0x0400_0000;
+        battle(&mut m, units, 16);
+        let effect = eff_id(1, 4, 0x14);
+        m.put(ET_EFF + 5 * 0x20, &effect.to_le_bytes());
+        // unit 3 (the death effect's) runs ppp part 2 with two objects;
+        // unit 4 (another effect's) part 7 with one; unit 6 is free
+        let part = |i: u32| OP_PARTS + i * OP_PART_SIZE;
+        for (unit, record, p, first) in [(3u32, 5u16, 2u32, 0x0500_0000u32), (4, 9, 7, 0x0500_2000)]
+        {
+            let at = units + unit * UNIT_SIZE;
+            m.put(at, &1u32.to_le_bytes());
+            m.put(at + 0x14, &record.to_le_bytes());
+            m.put(at + 0x1c, &u16::try_from(unit).unwrap().to_le_bytes());
+            m.put(at + UNIT_PART, &part(p).to_le_bytes());
+            m.put(part(p) + 0x30, &first.to_le_bytes());
+        }
+        m.put(0x0500_0000, &0x0500_1000u32.to_le_bytes());
+        m.put(units + 6 * UNIT_SIZE + UNIT_PART, &part(2).to_le_bytes());
+        let mut seen = Seen::default();
+        seen.deaths.push_back(Death {
+            update: 1,
+            effect,
+            actor: 0x14,
+            event: 3,
+        });
+        let parts = PartObjects::read(&m);
+        assert_eq!(
+            parts.owner_of(&m, &seen, 0x0500_0000),
+            owner(KIND_DEATH, 3, 0x14)
+        );
+        assert_eq!(
+            parts.owner_of(&m, &seen, 0x0500_1000),
+            owner(KIND_DEATH, 3, 0x14)
+        );
+        assert_eq!(parts.owner_of(&m, &seen, 0x0500_2000), 0);
+        assert_eq!(parts.owner_of(&m, &seen, 0x0500_3000), 0);
     }
 
     #[test]
@@ -824,11 +1039,13 @@ mod tests {
             unit: 1,
             serial: 1,
             slot: 0,
+            event: 1,
         });
         seen.deaths.push_back(Death {
             update: 10,
             effect: 1,
             actor: 0x14,
+            event: 2,
         });
         seen.forget(10 + Seen::WALK_UPDATES);
         assert_eq!((seen.walks.len(), seen.deaths.len()), (1, 1));

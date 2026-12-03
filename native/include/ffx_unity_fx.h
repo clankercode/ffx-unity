@@ -12,7 +12,9 @@
 uint32_t ffxu_fx_hooks(void);
 
 /* Events since the last successful call, twelve LE32 words each:
- *   kind (1 footstep, 2 death), update, slot, id, a, b, c, d, x, y, z, 0.
+ *   kind (1 footstep, 2 death), update, slot, id, a, b, c, d, x, y, z, serial.
+ * serial: the event's number since the start, from 1; its low 16 bits are in
+ * the owner words of the draws its effect makes (ffxu_fx_draw_owners).
  * update: the game update the event happened in; the snapshot showing its
  * result has update + 1. slot and id: the character's, as a snapshot's
  * Actor (slot -1 when it is none). x, y, z: float32 bits, field space.
@@ -22,17 +24,19 @@ uint32_t ffxu_fx_hooks(void);
  * (the ground under it: bits 0-6 map id, 9-10 effect, 13-14 water, 15-16
  * sound), d = Ch_IdGetEffectTable | kick << 8 | variation << 16 |
  * party << 24.
- * Death: the character's position; a the battle actor (0x14..0x1b the
- * monsters), b the death kind (2-5 the four fades, 7 shattering, 8 a fade
- * without sound), c the effect's id, d 0.
+ * Death (the battle starts an actor's death effect): the character's
+ * position; a the battle actor (0x14..0x1b the monsters), b the death kind
+ * (2-5 the four fades, 7 shattering), c the effect's id, d its part
+ * (0x29-0x2c, 0x39).
  * At most 256 events are kept between calls (the oldest are dropped). */
 int32_t ffxu_fx_events(ffxu_game *g, ffxu_buf *out);
 
 /* The owners of update's effect draws: an LE32 draw count, then one LE32
  * word per draw in the order of ffxu_effect_draws: 0 none, else
- * kind << 24 | n with kind 3 a walk effect (n the character's slot) and
- * kind 4 a death effect (n the battle actor). Empty when the update is no
- * longer kept (the last six are). */
+ * kind << 24 | (serial & 0xffff) << 8 | n, with kind 3 a footstep's walk
+ * effect (n the character's slot) and kind 4 a death effect (n the battle
+ * actor); serial is the event's. Empty when the update is no longer kept
+ * (the last six are). */
 int32_t ffxu_fx_draw_owners(ffxu_game *g, int64_t update, ffxu_buf *out);
 
 #endif
