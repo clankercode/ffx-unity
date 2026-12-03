@@ -3,6 +3,11 @@
 // (see THIRD-PARTY-NOTICES.md). Changes for Unity: half-resolution raster URP blits.
 Shader "Hidden/FFXU/Classic/Post"
 {
+    Properties
+    {
+        // The PC menu's brightness; 1 leaves the decode unchanged (ClassicPost sets it on every decode pass too).
+        [HideInInspector] _PcBrightness ("PC brightness", Float) = 1
+    }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" }
@@ -12,6 +17,7 @@ Shader "Hidden/FFXU/Classic/Post"
         #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
         TEXTURE2D_X(_ffx_glow_texture);
         float4 _ffx_glow;
+        float _PcBrightness;
         float3 Glow(float3 c)
         {
             c=saturate(c);
@@ -48,7 +54,7 @@ Shader "Hidden/FFXU/Classic/Post"
         float4 Decode(Varyings i):SV_Target
         {
             float4 c=SAMPLE_TEXTURE2D_X(_BlitTexture,sampler_PointClamp,i.texcoord);
-            return float4(SRGBToLinear(saturate(c.rgb)),c.a);
+            return float4(SRGBToLinear(saturate(c.rgb*_PcBrightness)),c.a);
         }
         ENDHLSL
         Pass

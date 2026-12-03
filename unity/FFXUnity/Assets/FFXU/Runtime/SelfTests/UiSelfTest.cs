@@ -11,7 +11,7 @@ namespace FFXU.Runtime.UI
     [DefaultExecutionOrder(200)]
     internal sealed class UiSelfTest : MonoBehaviour
     {
-        private enum Check { None, Menu, Battle, Ux, Title }
+        private enum Check { None, Menu, Battle, Ux, Title, Speed }
         private Check _check;
         private int _phase, _frame;
         private double _entered, _started, _readySince = -1, _nextBattleInput;
@@ -20,6 +20,13 @@ namespace FFXU.Runtime.UI
         private bool _picked, _finish;
         private uint _gil, _eventFrame;
         private byte _encounters;
+        private int _settingsPage;
+        private bool _cursorSetting;
+        private double _speed;
+        private UnityEngine.InputSystem.Keyboard _uxKeyboard;
+        private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
+        private int _parameterStep;
+        private bool _pageShot;
 
         private void Awake()
         {
@@ -27,7 +34,8 @@ namespace FFXU.Runtime.UI
             // ScreenCapture resolves a relative path under the player's data folder, not the working directory
             if (_shotDir != null) _shotDir = Path.GetFullPath(_shotDir);
             _check = GameSettings.Flag("selftest-menu") ? Check.Menu : GameSettings.Flag("selftest-battle") ? Check.Battle
-                : GameSettings.Flag("selftest-ux") ? Check.Ux : GameSettings.Flag("selftest-title") ? Check.Title : Check.None;
+                : GameSettings.Flag("selftest-ux") ? Check.Ux : GameSettings.Flag("selftest-title") ? Check.Title
+                : GameSettings.Flag("selftest-speed") ? Check.Speed : Check.None;
             _started = Time.realtimeSinceStartupAsDouble;
             enabled = _check != Check.None || _shotDir != null;
         }
@@ -55,6 +63,7 @@ namespace FFXU.Runtime.UI
                 case Check.Battle: Battle(ui, host, snap, now); break;
                 case Check.Ux: Ux(ui, host, snap, now); break;
                 case Check.Title: Title(ui, snap, now); break;
+                case Check.Speed: Speed(ui, host, snap, now); break;
             }
             Passive(ui, snap, now);
         }
@@ -148,36 +157,103 @@ namespace FFXU.Runtime.UI
                     Shot("choice-1"); Pointer(choice, 0, false, UnityEngine.UIElements.PointerType.mouse); Next(now); break;
                 case 3 when choice?.Cursor == 0 && now - _entered > 0.22:
                     Pointer(choice, 1, true, UnityEngine.UIElements.PointerType.touch); Next(now); break;
-                case 4 when choice == null && s.World.PlayerControl && now - _entered > 0.5:
+                // ---- The PC menu (lane B7's steps 4-16) ----
+                case 4 when choice == null && s.World.PlayerControl && ui.Pause.Warm && now - _entered > 0.5:
                     if (!_picked) { Finish(false, "the touch click did not pick option 1"); break; }
                     Debug.Log("ffx selftest: ok   the confirm picks option 1 (picked seen: True); the choice closed");
-                    Tap(host, 0x01); Next(now); break;
-                case 5 when ui.Pause.Screen == "Home" && now - _entered > 0.4:
-                    Shot("esc-menu"); _eventFrame = s.World.EventFrame; Next(now); break;
+                    _uxKeyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+                    _uxKeyboard.MakeCurrent();
+                    _keysNone = new UnityEngine.InputSystem.LowLevel.KeyboardState();
+                    _keysEscape = new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape);
+                    _keysB = new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.B);
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysEscape);
+                    _eventFrame = (uint)Time.frameCount;
+                    Next(now); break;
+                case 5:
+                    if (ui.Pause.Screen != "Home" || s.Menus.EscMenu || Time.frameCount - _eventFrame > 1)
+                    { Finish(false, "Escape did not open the Unity menu on the next frame without the game's menu"); break; }
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
+                    Debug.Log($"ffx selftest: PC menu display requested after {Time.frameCount - _eventFrame} frame(s)");
+                    Shot("esc-menu"); Next(now); break;
                 case 6 when now - _entered > 0.5:
-                    if (s.World.EventFrame != _eventFrame) { Finish(false, "event frame moved under ESC menu"); break; }
-                    ui.Pause.SelectRow(1); Next(now); break;
-                case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.25:
-                    Shot("options"); Next(now); break;
-                case 8 when now - _entered > 0.4:
-                    Shot("options-focus"); ui.Pause.BackForTest(); Next(now); break;
-                case 9 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
-                    _gil = s.Save.Gil; ui.Pause.SelectRow(3); Next(now); break;
-                case 10 when ui.Pause.Screen == "Parameters" && now - _entered > 0.3:
-                    Shot("parameters"); ui.Pause.SelectRow(2); Next(now); break;
-                case 11 when ui.Pause.Screen == "Confirm" && now - _entered > 0.45:
-                    Shot("parameters-confirm"); ui.Pause.SelectRow(1); Next(now); break;
-                case 12 when ui.Pause.Screen == "Parameters" && now - _entered > 0.35:
-                    if (s.Save.Gil != _gil) { Finish(false, "No changed gil"); break; }
-                    ui.Pause.SelectRow(2); Next(now); break;
-                case 13 when ui.Pause.Screen == "Confirm" && now - _entered > 0.3:
-                    ui.Pause.SelectRow(0); Next(now); break;
-                case 14 when ui.Pause.Screen == "Parameters" && s.Save.Gil == 999999999:
+                    if (s.Menus.EscMenu) { Finish(false, "the game's menu opened under Unity's menu"); break; }
+                    _eventFrame = s.Update;
+                    Debug.Log($"ffx selftest: PC menu held at update {_eventFrame}");
+                    ui.Pause.SelectHome(PauseView.HomeRow.Settings); Next(now); break;
+                case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.12:
+                    if (s.Update != _eventFrame) { Finish(false, $"game advanced from {_eventFrame} to {s.Update} while held"); break; }
+                    // CaptureScreenshot writes this frame's end: shoot, and change the category on a later frame.
+                    if (PageShot("settings-" + OptionsPanel.Categories[_settingsPage].ToLowerInvariant())) break;
+                    if (++_settingsPage < OptionsPanel.Categories.Length)
+                    {
+                        ui.Pause.SetCategoryForTest(_settingsPage); _entered = now; break;
+                    }
                     ui.Pause.BackForTest(); Next(now); break;
+                case 8 when ui.Pause.Screen == "Home":
+                    // Change a setting, close the menu, reopen it with Escape, and see the change kept.
+                    _cursorSetting = UserSettings.Current.AutoHideCursor;
+                    ui.Pause.SelectHome(PauseView.HomeRow.Settings); ui.Pause.SetCategoryForTest(OptionsPanel.InterfacePage);
+                    ui.Pause.ToggleCursorForTest();
+                    ui.Pause.BackForTest(); ui.Pause.BackForTest(); ui.Pause.Resume();
+                    if (ui.Pause.Blocking) { Finish(false, "the PC menu did not close"); break; }
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysEscape);
+                    Next(now); break;
+                case 9 when ui.Pause.Screen == "Home":
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
+                    if (UserSettings.Current.AutoHideCursor == _cursorSetting ||
+                        UserSettings.Load(Paths.Data).AutoHideCursor == _cursorSetting)
+                    { Finish(false, "PC menu setting was not persisted across closing and reopening"); break; }
+                    Debug.Log("ffx selftest: ok   a setting changed, the menu closed and reopened, the setting kept");
+                    // Put it back (an isolated data folder holds it anyway).
+                    ui.Pause.SelectHome(PauseView.HomeRow.Settings); ui.Pause.SetCategoryForTest(OptionsPanel.InterfacePage);
+                    ui.Pause.ToggleCursorForTest(); ui.Pause.BackForTest(); // Settings -> Home (a second Back would resume)
+                    _eventFrame = s.Update;
+                    ui.Pause.SelectHome(PauseView.HomeRow.Features); Next(now); break;
+                case 10 when ui.Pause.Screen == "Features" && now - _entered > 0.2:
+                    if (PageShot("features")) break;
+                    ui.Pause.BackForTest(); ui.Pause.SelectHome(PauseView.HomeRow.Quit); Next(now); break;
+                case 11 when ui.Pause.Screen == "Quit" && now - _entered > 0.2:
+                    if (PageShot("quit")) break;
+                    ui.Pause.SelectRow(0); Next(now); break; // "Keep playing"
+                case 12 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
+                    _gil = s.Save.Gil; ui.Pause.SelectHome(PauseView.HomeRow.Parameters); _entered = now; _phase = 13; break;
+                case 12 when now - _entered > 3:
+                    Finish(false, "Quit's Keep playing did not return Home"); break;
+                case 13 when ui.Pause.Screen == "Parameters" && now - _entered > 0.3:
+                    if (_parameterStep == 0) { if (PageShot("parameters")) break; ui.Pause.SelectRow(2); _parameterStep = 1; _entered = now; break; }
+                    if (_parameterStep == 2)
+                    {
+                        if (s.Save.Gil != _gil) { Finish(false, "No changed gil"); break; }
+                        ui.Pause.SelectRow(2); _parameterStep = 3; _entered = now; break;
+                    }
+                    break;
+                case 13 when ui.Pause.Screen == "Confirm" && now - _entered > 0.35:
+                    if (_parameterStep == 1) { if (PageShot("parameters-confirm")) break; ui.Pause.SelectRow(1); _parameterStep = 2; _entered = now; break; }
+                    if (_parameterStep == 3) { ui.Pause.SelectRow(0); Next(now); }
+                    break;
+                case 13 when now - _entered > 5:
+                    Finish(false, $"Change parameters stalled at step {_parameterStep} on {ui.Pause.Screen}"); break;
+                case 14 when ui.Pause.Screen == "Parameters" && ui.Pause.AppliedGil == 999999999:
+                    if (_gil == ui.Pause.AppliedGil || unchecked(s.Update - _eventFrame) > 1)
+                    { Finish(false, "gil did not change in one boundary job"); break; }
+                    Debug.Log($"ffx selftest: gil changed from {_gil} to {ui.Pause.AppliedGil} in the boundary job");
+                    ui.Pause.BackForTest(); Next(now); break;
+                case 14 when now - _entered > 5:
+                    Finish(false, $"the gil request did not resolve within 5 s (applied {ui.Pause.AppliedGil})"); break;
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
-                    ui.Pause.SelectRow(0); Next(now); break;
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysB);
+                    Next(now); break;
+                case 16 when ui.Pause.Blocking && now - _entered > 0.05:
+                    ui.Pause.SelectHome(PauseView.HomeRow.Resume); break;
                 case 16 when !s.Menus.EscMenu && !ui.Pause.Blocking && now - _entered > 0.5:
-                    _encounters = s.Boosters.Encounters; Tap(host, 0x3d); Next(now); break;
+                    if (s.Update == _eventFrame || s.World.Paused || s.Save.Gil != 999999999)
+                    { Finish(false, "resume did not advance cleanly, B leaked, or gil did not persist"); break; }
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
+                    UnityEngine.InputSystem.InputSystem.RemoveDevice(_uxKeyboard); _uxKeyboard = null;
+                    _speed = -1; _phase = 20; _entered = now; break;
+                case >= 20 and < 23:
+                    if (SpeedStep(ui, host, now)) { _encounters = s.Boosters.Encounters; Tap(host, 0x3d); _phase = 17; _entered = now; }
+                    break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
                     Shot("booster"); Tap(host, 0x30); Next(now); break;
                 case 18 when s.World.Paused && now - _entered > 0.5:
@@ -230,6 +306,63 @@ namespace FFXU.Runtime.UI
         private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
         private void Next(double now) { _phase++; _entered = now; }
+        /// <summary>
+        /// The speed hotkeys' step (the keys are off in self-ending runs, so it calls the hotkeys' own step): one step
+        /// up from the live speed, applied, saved and shown (the speed-notice picture), then one back, and the notice
+        /// gone after 1.5 s. Phases 20-22; true when done.
+        /// </summary>
+        private bool SpeedStep(Ui ui, GameHost host, double now)
+        {
+            switch (_phase)
+            {
+                case 20 when _speed < 0:
+                    _speed = host.Game.Speed;
+                    ui.Pause.StepSpeedForTest(host.Game, 1); _entered = now; break;
+                case 20 when now - _entered > 0.2:
+                    // Checked on the frame the picture is taken: a capture frame can outlast the notice's 1.5 s on llvmpipe.
+                    int next = UserSettings.StepSpeed(_speed, 1);
+                    if (!_pageShot && (Math.Abs(host.Game.Speed - UserSettings.Speeds[next]) > 1e-9 || UserSettings.Current.Speed != UserSettings.Speeds[next]
+                        || !ui.Pause.SpeedNoticeShown || ui.Pause.SpeedNotice != UserSettings.SpeedNotices[next]))
+                    { Finish(false, $"the speed step from x{_speed} gave x{host.Game.Speed} (stored x{UserSettings.Current.Speed}, notice '{ui.Pause.SpeedNotice}', shown {ui.Pause.SpeedNoticeShown})"); break; }
+                    if (PageShot("speed-notice")) break;
+                    _phase = 21; _entered = now; break;
+                case 21 when now - _entered > 1.0:
+                    // Saved like the Game page's row (written 0.5 s after the change).
+                    if (UserSettings.Load(Paths.Data).Speed != UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)])
+                    { Finish(false, "the speed step was not saved"); break; }
+                    ui.Pause.StepSpeedForTest(host.Game, -1);
+                    _phase = 22; _entered = now; break;
+                case 22 when now - _entered > 1.7:
+                    if (ui.Pause.SpeedNoticeShown || Math.Abs(host.Game.Speed - _speed) > 1e-9)
+                    { Finish(false, "the speed notice did not hide after 1.5 s, or the step back did not restore the speed"); break; }
+                    Debug.Log($"ffx selftest: ok   the speed step: x{UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)]} applied, saved and shown, back to x{_speed}, the notice hid");
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary><c>--selftest-speed --devsave=7</c>: the speed step alone, in the field once the PC menu is warm.</summary>
+        private void Speed(Ui ui, GameHost host, Snapshot s, double now)
+        {
+            if (_phase < 20)
+            {
+                if (!FieldReady(s, now) || !ui.Pause.Warm) return;
+                _speed = -1; _phase = 20; _entered = now;
+            }
+            if (SpeedStep(ui, host, now)) Finish(true, "the speed step applied, saved, named and hid its notice");
+        }
+
+        /// <summary>
+        /// A PC menu page's picture. CaptureScreenshot writes the end of this frame, so the step that shoots must not
+        /// change the page in the same frame: true on the frame it shoots (the caller returns), false on the next.
+        /// Without --ux-shots it never holds a step.
+        /// </summary>
+        private bool PageShot(string name)
+        {
+            if (_shotDir == null || _pageShot) { _pageShot = false; return false; }
+            Shot(name); _pageShot = true; return true;
+        }
+
         private void Shot(string name)
         {
             if (_shotDir == null || !_shots.Add(name)) return;
