@@ -5,15 +5,16 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
-    /// A round avatar: one cell of the portraits' texture drawn as a disc (a triangle fan, so no mask or stencil is
-    /// needed and the bar's avatars batch together). Draws nothing until the cell has a picture.
+    /// A round avatar: one slot of the portraits' texture drawn as a disc (a triangle fan, so no mask or stencil is
+    /// needed and the bar's avatars batch together). Draws nothing until the slot has a picture. The picture itself
+    /// changes every frame in the texture; the disc is built again only when its slot or the picture's size changes.
     /// </summary>
     internal sealed class PortraitElement : VisualElement
     {
         private const int Segments = 28;
         private static readonly Vector2[] Rim = MakeRim();
         private readonly BattlePortraits _portraits;
-        private int _cell = -1;
+        private int _cell = -1, _size;
         private bool _ready;
 
         private static Vector2[] MakeRim()
@@ -39,8 +40,9 @@ namespace FFXU.Runtime.UI.Battle
         internal bool Show(int cell)
         {
             bool ready = _portraits.Ready(cell);
-            if (cell == _cell && ready == _ready) return ready;
-            _cell = cell; _ready = ready;
+            int size = _portraits.Size(cell);
+            if (cell == _cell && ready == _ready && size == _size) return ready;
+            _cell = cell; _ready = ready; _size = size;
             MarkDirtyRepaint();
             return ready;
         }

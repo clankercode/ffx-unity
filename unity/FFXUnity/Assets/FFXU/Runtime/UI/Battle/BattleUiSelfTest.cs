@@ -31,9 +31,9 @@ namespace FFXU.Runtime.UI.Battle
         private const double Segment = 4;
         private const int Segments = 10;
         private int _phase, _frame, _taps, _shots, _resultState = -1;
-        private double _entered, _started, _readySince = -1, _nextTap, _segmentAt;
+        private double _entered, _started, _readySince = -1, _nextTap, _segmentAt, _doneAt = -1;
         private string? _shotDir;
-        private bool _finish, _cost, _sequence, _hover, _sawCount, _sawLetters, _sawTarget;
+        private bool _finish, _cost, _sequence, _hover, _sawCount, _sawGil, _sawLetters, _sawTarget;
         private string _summary = "";
         // the cost measurement
         private int _segment = -1, _n;
@@ -55,6 +55,8 @@ namespace FFXU.Runtime.UI.Battle
         private void Awake()
         {
             _shotDir = GameSettings.Arg("battle-ui-shots");
+            // ScreenCapture resolves a relative path under the player's data folder, not the working directory
+            if (_shotDir != null) _shotDir = Path.GetFullPath(_shotDir);
             _cost = GameSettings.Flag("battle-ui-cost");
             _sequence = GameSettings.Flag("battle-ui-sequence");
             _hover = GameSettings.Flag("battle-ui-hover");
@@ -78,7 +80,7 @@ namespace FFXU.Runtime.UI.Battle
             _frame++;
             var end = s.Menus.BattleEnd;
             if (_sequence && _shotDir != null && !_sheetDone && (_sheet != null || _phase == 3 && data.View.ActingActor != BattleView.NoActor))
-                Sequence(hud);
+                Sequence(hud, data.View);
             switch (_phase)
             {
                 case 0 when FieldReady(s, now) && _frame > 30:
@@ -89,7 +91,7 @@ namespace FFXU.Runtime.UI.Battle
                     Next(now); break;
                 // the command window is open: the bar shows the order with the chooser on top
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
-                    && now - _entered > 1.5 && (hud.Portraits.Pending + hud.Portraits.Settling == 0 || now - _entered > 25):
+                    && now - _entered > 1.5 && (hud.Portraits.Pending == 0 || now - _entered > 25):
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     Shot("bar-choosing");
                     if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
@@ -97,10 +99,10 @@ namespace FFXU.Runtime.UI.Battle
                 case 20:
                     if (Hover(s, ui, hud, data, host, now)) { Tap(host, now); _phase = 2; _entered = now; }
                     break;
-                // the cost is measured while a target is chosen: both live avatars are drawn then
+                // the cost is measured while a target is chosen: the bar is full and two of its avatars are large
                 case 10: Cost(hud, now); break;
                 case 11 when now - _entered > 0.5 && hud.Bar.Animating == 0: Tap(host, now); _phase = 3; _entered = now; break;
-                // the target is being chosen: its row is marked and its avatar live
+                // the target is being chosen: its row is marked and its avatar large
                 case 2 when s.Menus.BattleTarget.Open && ui.Battle.TargetOpen && hud.Bar.Animating == 0 && now - _entered > 0.8
                     && (hud.Portraits.Pending == 0 || now - _entered > 10):
                     int aimed = 0;
@@ -138,9 +140,17 @@ namespace FFXU.Runtime.UI.Battle
                         Debug.Log($"ffx battle-ui: results counting (state {end.State}): {Describe(r)}");
                         Shot("results-count");
                     }
+                    // the gil count under way, when a frame of it is seen: the sweep across "+N gil"
+                    if (!_sawGil && r.ApDone && r.GilLeft > 0 && r.GilLeft < r.GilWon && _frame > _shotFrame + 1)
+                    {
+                        _sawGil = true;
+                        Shot("results-gil-count");
+                    }
                     // the game waits for Confirm between its counts, as a player would give it
                     if (!r.Done && now - _entered > 2 && now >= _nextTap) { Tap(host, now); _nextTap = now + 1.5; }
-                    if (r.Done && now - _entered > 1.2)
+                    // the picture of the end waits for the count's last sweep, its pop and the section marks to settle
+                    if (r.Done && _doneAt < 0) _doneAt = now;
+                    if (r.Done && now - _entered > 1.2 && now - _doneAt > 0.6)
                     {
                         if (r.Count == 0) { Finish(false, "the results have no rows"); break; }
                         Debug.Log($"ffx battle-ui: results counted: {Describe(r)}");
@@ -453,7 +463,7 @@ namespace FFXU.Runtime.UI.Battle
                     Debug.Log($"ffx battle-ui: cost segment {_segment} (bar {(on == 1 ? "on" : "off")}): {_n} frames, GPU {_gpuSum / _n:F3} ms, main thread {_mainSum / _n:F3} ms"
                         + (on == 1 ? $", the bar's own code {(double)_ownTicks / Stopwatch.Frequency * 1000 / _n:F4} ms and {(double)_ownAlloc / _n:F1} B a frame"
                             + $" (rows {Ms(BattleHudView.RenderTicks, _n)}, motion {Ms(BattleHudView.TickTicks, _n)}, avatars {Ms(BattlePortraits.Ticks, _n)} of which the draw hand-over {Ms(BattlePortraits.ExecuteTicks, _n)};"
-                            + $" {hud.Portraits.Drawn - _drawnAt} cell(s) drawn)" : ""));
+                            + $" {(hud.Portraits.Drawn - _drawnAt) / (double)_n:F2} avatar(s) drawn a frame for {hud.Bar.Rows} rows, texture {hud.Portraits.Width}x{hud.Portraits.Height})" : ""));
                 }
                 _segment++;
                 if (_segment == Segments)
@@ -497,37 +507,46 @@ namespace FFXU.Runtime.UI.Battle
         private const int SheetColumns = 12, SheetRows = 4;
         private Texture2D? _sheet;
         private bool _sheetDone;
-        private int _sheetFrame, _sheetRate, _sheetSync;
+        private int _sheetFrame, _sheetRate, _sheetSync, _sheetActor = -1, _sheetSide, _sheetAll, _sheetAvatars;
         private double _sheetDrawn, _sheetMs;
         private readonly System.Text.StringBuilder _sheetLog = new();
 
-        private void Sequence(BattleHudView hud)
+        private void Sequence(BattleHudView hud, BattleView v)
         {
             var portraits = hud.Portraits;
             if (portraits.Texture == null) return;
-            var px = portraits.Pixels(0);
+            int cell = portraits.CellOf(_sheet == null ? v.ActingActor : _sheetActor);
             if (_sheet == null)
             {
-                _sheet = new Texture2D(SheetColumns * px.width, SheetRows * px.height, TextureFormat.RGBAFloat, false, true);
+                if (cell < 0 || !portraits.Ready(cell)) return;
+                _sheetActor = v.ActingActor; _sheetSide = portraits.Size(cell);
+                _sheet = new Texture2D(SheetColumns * _sheetSide, SheetRows * _sheetSide, TextureFormat.RGBAFloat, false, true);
                 // a steady 60 frames a second: each cell of the sheet is one frame, 1/60 s after the last
                 _sheetRate = Application.targetFrameRate; _sheetSync = QualitySettings.vSyncCount;
                 QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60;
-                _sheetDrawn = portraits.DrawnAt(0);
+                _sheetDrawn = portraits.DrawnAt(cell);
                 return;
             }
-            if (px.width * SheetColumns != _sheet.width) { _sheetDone = true; return; }
-            var active = RenderTexture.active;
-            RenderTexture.active = portraits.Texture;
-            _sheet.ReadPixels(new Rect(px.x, px.y, px.width, px.height), _sheetFrame % SheetColumns * px.width,
-                (SheetRows - 1 - _sheetFrame / SheetColumns) * px.height, false);
-            RenderTexture.active = active;
-            double drawn = portraits.DrawnAt(0);
-            _sheetLog.Append(drawn != _sheetDrawn ? '1' : '0');
-            _sheetDrawn = drawn;
-            _sheetMs += Time.unscaledDeltaTime * 1000;
-            if (++_sheetFrame < SheetColumns * SheetRows) return;
+            // its turn is over (the avatar is small again, or gone): the sheet ends here
+            if (cell >= 0 && portraits.Size(cell) == _sheetSide)
+            {
+                var px = portraits.Slot(cell);
+                var active = RenderTexture.active;
+                RenderTexture.active = portraits.Texture;
+                _sheet.ReadPixels(new Rect(px.x, px.y, _sheetSide, _sheetSide), _sheetFrame % SheetColumns * _sheetSide,
+                    (SheetRows - 1 - _sheetFrame / SheetColumns) * _sheetSide, false);
+                RenderTexture.active = active;
+                double drawn = portraits.DrawnAt(cell);
+                _sheetLog.Append(drawn != _sheetDrawn ? '1' : '0');
+                _sheetDrawn = drawn;
+                _sheetMs += Time.unscaledDeltaTime * 1000;
+                if (portraits.InUseCount > 0 && portraits.DrawnLast == portraits.InUseCount) _sheetAll++;
+                _sheetAvatars += portraits.DrawnLast;
+                if (++_sheetFrame < SheetColumns * SheetRows) return;
+            }
             _sheetDone = true;
             Application.targetFrameRate = _sheetRate; QualitySettings.vSyncCount = _sheetSync;
+            if (_sheetFrame == 0) { Destroy(_sheet); return; }
             var pixels = _sheet.GetPixels();
             for (int i = 0; i < pixels.Length; i++) { pixels[i] = pixels[i].gamma; pixels[i].a = 1; }
             _sheet.SetPixels(pixels);
@@ -537,8 +556,10 @@ namespace FFXU.Runtime.UI.Battle
             Destroy(_sheet);
             int redrawn = 0;
             for (int i = 0; i < _sheetLog.Length; i++) if (_sheetLog[i] == '1') redrawn++;
-            Debug.Log($"ffx battle-ui: the acting avatar over {_sheetFrame} frames of {_sheetMs / _sheetFrame:F1} ms: redrawn in {redrawn} ({_sheetLog}); "
-                + $"{redrawn / (_sheetMs / 1000):F1} pictures a second; sheet {file} ({SheetColumns} frames a row, in reading order)");
+            Debug.Log($"ffx battle-ui: the acting avatar ({_sheetSide} px) over {_sheetFrame} frames of {_sheetMs / _sheetFrame:F1} ms: redrawn in {redrawn} ({_sheetLog}); "
+                + $"{redrawn / (_sheetMs / 1000):F1} pictures a second; every avatar in use redrawn in {_sheetAll} of {_sheetFrame} frames "
+                + $"({_sheetAvatars / (double)_sheetFrame:F1} a frame); sheet {file} ({SheetColumns} frames a row, in reading order)");
+            if (redrawn < _sheetFrame) Finish(false, $"the acting avatar was redrawn in {redrawn} of {_sheetFrame} frames");
         }
 
         private long _drawnAt;
