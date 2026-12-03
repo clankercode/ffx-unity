@@ -34,6 +34,11 @@ drawn by Unity.
   Settings; the title also shows a Settings choice. F10 opens Settings
   everywhere. Pad View/Back opens the menu only during play; elsewhere it stays
   the game's Select (name entry uses it).
+- **A screen that closes on Escape itself** (B12's room map) sets
+  `PcMenuRouting.EscapeClaimed` (a `Func<bool>`, for example from
+  `MapView.Active`). While it returns true, Escape and pad View route to that
+  screen and F10 does nothing, so one press never closes the screen and opens
+  the menu too.
 - **Why withholding Escape is safe.** Per the lane's review search, the game reads
   scan 0x01 in only two places: `FFEscMenu_update` and the pad map's pair 40
   (bit 0x1000000, which harness.md notes as the pad word's Esc echo). So

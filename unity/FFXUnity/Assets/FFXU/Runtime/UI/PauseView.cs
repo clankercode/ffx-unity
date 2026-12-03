@@ -199,6 +199,7 @@ namespace FFXU.Runtime.UI
             if (!_open)
             {
                 if (!(escape || view || settings) || !_warm) return;
+                if (settings && PcMenuRouting.Claimed) return; // the claiming screen still reads its keys
                 var route = settings ? EscapeRoute.OpenSettings : PcMenuRouting.Route(host.View.Current, host.Captured);
                 if (escape && route == EscapeRoute.GameBack) { host.TapUpdates(PcMenuRouting.CancelScan, 2); return; }
                 if (route is not (EscapeRoute.OpenMenu or EscapeRoute.OpenSettings)) return;

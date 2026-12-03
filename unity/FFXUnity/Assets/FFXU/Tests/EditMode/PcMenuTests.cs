@@ -73,6 +73,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AScreenThatClaimsEscapeKeepsTheMenuShut()
+        {
+            bool active = true;
+            PcMenuRouting.EscapeClaimed = () => active;
+            try
+            {
+                Assert.That(PcMenuRouting.Route(Field(), false), NUnit.Framework.Is.EqualTo(EscapeRoute.Screen));
+                Assert.That(PcMenuRouting.Route(Field(PcMenuRouting.TitleMap), false), NUnit.Framework.Is.EqualTo(EscapeRoute.Screen));
+                active = false;
+                Assert.That(PcMenuRouting.Route(Field(), false), NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
+            }
+            finally { PcMenuRouting.EscapeClaimed = null; }
+        }
+
+        [Test]
         public void IdleSaveMachineIsPlay()
         {
             var s = Field(); s.Menus.SaveState = 0xa;
