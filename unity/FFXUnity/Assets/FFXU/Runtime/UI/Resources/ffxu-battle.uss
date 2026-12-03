@@ -1,0 +1,105 @@
+/* The battle's screen UI: the turn order bar and the party's gauges (BattleHudView, Battle/CtbBar). */
+
+/* ---- the turn order bar ---- */
+.ctb-bar { position: absolute; }
+.ctb-row { position: absolute; left: 0; top: 0; }
+.ctb-track {
+    position: absolute; top: 0; height: 8px; border-radius: 4px;
+    background-color: rgba(9, 26, 33, 0.82);
+}
+/* the game's three bands of 20 ticks, each over the last */
+.ctb-band { position: absolute; left: 0; top: 1px; bottom: 1px; border-radius: 3px; }
+.ctb-band-0 { background-color: rgb(181, 117, 214); }
+.ctb-band-1 { background-color: rgb(149, 57, 193); }
+.ctb-band-2 { background-color: rgb(89, 15, 124); }
+
+.ctb-avatar { position: absolute; left: 0; top: 0; }
+.ctb-disc {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0; border-radius: 50%;
+    background-color: #0d242d;
+}
+.ctb-foe .ctb-disc { background-color: #2b1128; }
+.ctb-initial {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0; margin: 0; padding: 0;
+    -unity-text-align: middle-center; font-size: 26px; color: #84c8ba;
+}
+.ctb-foe .ctb-initial { color: #e3a3c4; }
+.ctb-portrait { position: absolute; left: 3px; top: 3px; right: 3px; bottom: 3px; }
+.ctb-ring {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0; border-radius: 50%;
+    border-width: 3px; border-color: #5fa39a;
+}
+.ctb-foe .ctb-ring { border-color: #b0698f; }
+.ctb-landing .ctb-ring { border-color: #c9b98f; }
+.ctb-now .ctb-ring { border-color: #ffe1aa; }
+.ctb-target .ctb-ring { border-color: #ff8f6b; }
+.ctb-pick:hover .ctb-ring { border-color: #ffffff; }
+
+.ctb-badge {
+    position: absolute; left: 0; top: 0; width: 18px; height: 18px; border-radius: 9px; margin: 0; padding: 0;
+    background-color: #f3c787; color: #14272a; font-size: 12px; -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+.ctb-status { position: absolute; left: 0; top: 0; width: 16px; height: 16px; border-radius: 8px; }
+.ctb-status-haste { background-color: #8fdcff; }
+.ctb-status-slow { background-color: #b99ae0; }
+.ctb-status-text {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0; margin: 0; padding: 0;
+    color: #14272a; font-size: 10px; -unity-font-style: bold; -unity-text-align: middle-center;
+}
+
+.ctb-info { position: absolute; right: 0; top: 0; height: 34px; justify-content: center; padding-left: 7px; }
+.ctb-ticks {
+    margin: 0; padding: 0; font-size: 15px; color: #e4d6f5; -unity-font-style: bold;
+    -unity-text-outline-width: 0.6px; -unity-text-outline-color: #14272a;
+}
+.ctb-now .ctb-ticks { color: #ffe1aa; }
+.ctb-landing .ctb-ticks { color: #f3c787; }
+.ctb-change {
+    margin: 0; padding: 0; font-size: 11px; -unity-font-style: bold;
+    -unity-text-outline-width: 0.6px; -unity-text-outline-color: #14272a;
+}
+.ctb-change-late { color: #ffa08c; }
+.ctb-change-soon { color: #a4ecb6; }
+
+.ctb-name {
+    position: absolute; top: 0; height: 30px; margin: 0; padding: 2px 12px 2px 14px; white-space: nowrap;
+    font-size: 18px; -unity-text-align: middle-right; color: #f4f5ec;
+    background-color: rgba(13, 36, 45, 0.90); border-radius: 15px 4px 4px 15px;
+    border-right-width: 3px; border-right-color: #ffe1aa;
+}
+.ctb-target .ctb-name { border-right-color: #ff8f6b; }
+
+/* ---- the party's gauges ---- */
+.battle-party { padding: 8px 14px 8px 8px; }
+.party-row {
+    flex-direction: row; align-items: center; height: 42px; padding-left: 9px;
+    border-left-width: 3px; border-left-color: rgba(0, 0, 0, 0);
+}
+.party-now { border-left-color: #f3c787; background-color: rgba(39, 83, 91, 0.75); }
+.party-name { width: 118px; margin: 0; padding: 0; font-size: 20px; overflow: hidden; }
+.party-now .party-name { color: #ffe1aa; }
+.party-ko .party-name { color: #ff9d8a; }
+.party-stat { margin-left: 12px; }
+.party-stat-hp { width: 150px; }
+.party-stat-mp { width: 92px; }
+.party-head { flex-direction: row; justify-content: space-between; align-items: flex-end; }
+.party-tag { margin: 0; padding: 0; font-size: 12px; color: #84c8ba; -unity-font-style: bold; }
+.party-value { margin: 0; padding: 0; font-size: 16px; }
+.party-ko .party-value-hp { color: #ff9d8a; }
+.party-meter { height: 5px; margin-top: 2px; border-radius: 2px; background-color: #2a4a52; }
+.party-fill { height: 5px; border-radius: 2px; background-color: #84c8ba; }
+.party-fill-low { background-color: #ffb378; }
+.party-fill-mp { background-color: #7fb2e8; }
+
+/* ---- the command window ---- */
+.battle-who { color: #ffe1aa; font-size: 22px; margin-bottom: 2px; -unity-font-style: bold; }
+
+/* ---- the target marks over the battlers ---- */
+.target-mark {
+    position: absolute; width: 22px; height: 22px; rotate: 45deg;
+    border-width: 3px; border-color: #ff8f6b; border-radius: 3px;
+    background-color: rgba(20, 39, 42, 0.55); opacity: 0.6;
+}
+.target-mark-on { opacity: 1; background-color: #ffe1aa; }
+.target-mark:hover { opacity: 1; border-color: #ffffff; }
