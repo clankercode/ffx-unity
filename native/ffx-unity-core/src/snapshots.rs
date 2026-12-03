@@ -18,6 +18,7 @@ pub const UPDATE: f64 = 1.0 / 30.0;
 
 struct Frame {
     snapshot: Arc<Snapshot>,
+    battle_help: Arc<[u8]>,
     bytes: OnceLock<Arc<Vec<u8>>>,
 }
 
@@ -45,7 +46,7 @@ pub struct Snapshots {
 
 impl Snapshots {
     /// A new snapshot came (the game's main thread: only stores it).
-    pub fn push(&self, s: &Arc<Snapshot>) {
+    pub fn push(&self, s: &Arc<Snapshot>, battle_help: Vec<u8>) {
         let now = Instant::now();
         let Ok(mut p) = self.pair.lock() else { return };
         if let Some(at) = p.at {
@@ -59,6 +60,7 @@ impl Snapshots {
         p.previous = p.current.take();
         p.current = Some(Arc::new(Frame {
             snapshot: Arc::clone(s),
+            battle_help: battle_help.into(),
             bytes: OnceLock::new(),
         }));
         p.at = Some(now);
@@ -82,6 +84,8 @@ impl Snapshots {
                 return Encoded {
                     previous: None,
                     current: None,
+                    current_state: None,
+                    battle_help: Arc::default(),
                     age: 0.0,
                     interval: UPDATE,
                 };
@@ -98,6 +102,8 @@ impl Snapshots {
         Encoded {
             previous: previous.as_deref().map(Frame::encoded),
             current: current.as_deref().map(Frame::encoded),
+            current_state: current.as_ref().map(|f| Arc::clone(&f.snapshot)),
+            battle_help: current.map_or_else(Arc::default, |f| Arc::clone(&f.battle_help)),
             age,
             interval,
         }
@@ -111,6 +117,8 @@ pub struct Encoded {
     pub previous: Option<Arc<Vec<u8>>>,
     /// The newest.
     pub current: Option<Arc<Vec<u8>>>,
+    pub(crate) current_state: Option<Arc<Snapshot>>,
+    pub(crate) battle_help: Arc<[u8]>,
     /// Seconds since the newest came.
     pub age: f64,
     /// Seconds between updates (smoothed).
@@ -127,7 +135,26 @@ pub fn global() -> &'static Arc<Snapshots> {
 /// boot's, before its entry runs).
 pub fn observe(shared: &ffx_host::exec::Shared) {
     let s = Arc::clone(global());
-    shared.observers.add(Arc::new(move |snap| s.push(snap)));
+    let weak = Arc::downgrade(shared.arena());
+    shared.observers.add(Arc::new(move |snap| {
+        if snap.messages.is_empty() && !snap.world.battle {
+            s.push(snap, Vec::new());
+            return;
+        }
+        let Some(arena) = weak.upgrade() else {
+            return;
+        };
+        let read = |at, out: &mut [u8]| {
+            if !arena.is_mapped(at, out.len()) {
+                return false;
+            }
+            arena.read_bytes(at, out);
+            true
+        };
+        let mut snapshot = Arc::clone(snap);
+        let help = crate::message_text::capture(&read, &mut snapshot);
+        s.push(&snapshot, help);
+    }));
 }
 
 #[cfg(test)]
@@ -139,10 +166,13 @@ mod tests {
         let s = Snapshots::default();
         assert_eq!(s.update(), -1);
         for u in 1..=3 {
-            s.push(&Arc::new(Snapshot {
-                update: u,
-                ..Snapshot::default()
-            }));
+            s.push(
+                &Arc::new(Snapshot {
+                    update: u,
+                    ..Snapshot::default()
+                }),
+                Vec::new(),
+            );
         }
         assert_eq!(s.update(), 3);
         let e = s.encoded();
@@ -152,10 +182,13 @@ mod tests {
         assert_eq!(u32::from_le_bytes(cur[8..12].try_into().unwrap()), 3);
         assert!(age >= 0.0 && interval > 0.0);
         assert!(Arc::ptr_eq(&cur, &s.encoded().current.unwrap()));
-        s.push(&Arc::new(Snapshot {
-            update: 4,
-            ..Snapshot::default()
-        }));
+        s.push(
+            &Arc::new(Snapshot {
+                update: 4,
+                ..Snapshot::default()
+            }),
+            Vec::new(),
+        );
         assert!(Arc::ptr_eq(&cur, &s.encoded().previous.unwrap()));
     }
 }

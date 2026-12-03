@@ -7,6 +7,10 @@ license. The game core links to [ffx-rust](https://github.com/yutamago/ffx-rust)
 also available under either the [MIT](upstream/ffx-rust/LICENSE-MIT) or
 [Apache-2.0](upstream/ffx-rust/LICENSE-APACHE) license.
 
+The live text adapter uses the ffx-rust `ffx-system`, `ffx-battle`,
+`ffx-kernel`, and `ffx-text` ports for macro and character handling under
+those same terms. No dictionary or character-table data is bundled.
+
 The classic importer (`native/ffx-import`), game-state C# generator
 (`native/ffx-state-cs`), `StateReader.cs`, and the native classic, encounter,
 effect-owner, Esc, Flash and media modules are derived from gd-ffx,

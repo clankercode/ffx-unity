@@ -11,6 +11,9 @@ crate-type = ["cdylib", "rlib"]
 ffx-bridge.workspace = true
 ffx-host.workspace = true
 ffx-state.workspace = true
+ffx-battle.workspace = true
+ffx-kernel.workspace = true
+ffx-system.workspace = true
 ffx-text.workspace = true
 ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true

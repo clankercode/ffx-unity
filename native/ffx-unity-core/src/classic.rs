@@ -76,6 +76,7 @@ struct Open {
     /// The game folder (its `FFX.exe`: the music id table).
     game_dir: PathBuf,
     charset: Mutex<Option<(String, ffx_text::Charset)>>,
+    display_charset: Mutex<HashMap<ffx_text::Language, Vec<char>>>,
     asked: Mutex<HashSet<(Kind, String)>>,
     done: Mutex<Vec<Done>>,
     progress: Mutex<(u64, u64, u64)>,
@@ -177,6 +178,7 @@ impl Classic {
             cache,
             game_dir,
             charset: Mutex::default(),
+            display_charset: Mutex::default(),
             asked: Mutex::default(),
             done: Mutex::default(),
             progress: Mutex::default(),
@@ -197,6 +199,40 @@ impl Classic {
             *cs = Some((language.to_string(), charset));
         }
         cs.as_ref().map(|(_, c)| c.decode(text))
+    }
+
+    /// Game glyphs with complete TO control tokens, rather than the lossless
+    /// codec's `{c:index}` escapes for duplicate glyphs and display aliases.
+    pub fn decode_display(&self, language: &str, bytes: &[u8]) -> Option<String> {
+        let language = ffx_text::Language::from_code(language)?;
+        let open = lock(&self.open).clone()?;
+        let mut tables = lock(&open.display_charset);
+        if let std::collections::hash_map::Entry::Vacant(e) = tables.entry(language) {
+            let table = open.importer.read(&language.charset_path()).ok()?;
+            e.insert(std::str::from_utf8(&table).ok()?.chars().collect());
+        }
+        Some(crate::message_text::display(
+            bytes,
+            language,
+            &tables[&language],
+        ))
+    }
+
+    pub fn loc_text_for(
+        &self,
+        language: &str,
+        index: u32,
+        encoding: crate::abi::message_text::LocEncoding,
+    ) -> Option<String> {
+        use crate::abi::message_text::LocEncoding;
+        match encoding {
+            LocEncoding::GameCode => {
+                let open = lock(&self.open).clone()?;
+                let text = open.importer.loc_text(language, index)?;
+                self.decode_display(language, &text)
+            }
+            LocEncoding::Utf8 => self.loc_text_utf8(language, index),
+        }
     }
 
     /// The battle command, item or monster ability `id`'s name in
