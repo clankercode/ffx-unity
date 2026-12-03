@@ -58,6 +58,30 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void SlotsListNewestFirstByWriteTime()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ffxu-order-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(root, "anywhere")).FullName;
+                var bytes = new byte[SaveLibrary.SaveSize];
+                // Slot 3 is the newest, then the autosave, then 1; 2 and 5 share a time (the higher slot first).
+                var minutes = new[] { (0, 40), (1, 10), (2, 20), (3, 50), (5, 20) };
+                foreach (var (slot, minute) in minutes)
+                {
+                    var path = Path.Combine(directory, $"ffx_{slot:D3}");
+                    File.WriteAllBytes(path, bytes);
+                    File.SetLastWriteTimeUtc(path, new DateTime(2026, 12, 4, 4, minute, 0, DateTimeKind.Utc));
+                }
+                var library = new SaveLibrary(root);
+                Assert.That(library.IndexSlotsNewestFirst(false), Is.EqualTo(new[] { 3, 0, 5, 2, 1 }));
+                Assert.That(library.IndexSlots(false), Is.EqualTo(new[] { 0, 1, 2, 3, 5 }), "the plain index keeps slot order");
+                Assert.That(new SaveLibrary(Path.Combine(root, "none")).IndexSlotsNewestFirst(true), Is.Empty);
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [Test]
         public void NewNumberedSavePublishesIntoAnEmptyBook()
         {
             var root = Path.Combine(Path.GetTempPath(), "ffxu-new-slot-" + Guid.NewGuid().ToString("N"));
