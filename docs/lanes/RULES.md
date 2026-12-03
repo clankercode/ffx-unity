@@ -67,7 +67,9 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   and `.build/player` are your worktree's own. To take others' landed work, run
   `git merge ffxu-dev` in your worktree (never rebase a branch others may have merged). When a
   slice is done and green, tell the lead: the lead lands it into `ffxu-dev` (`tools/wt.sh land`)
-  and merges `ffxu-dev` into `main` at milestones. Commit messages: subject
+  and merges `ffxu-dev` into `main` at milestones. **Never `git stash`:** every worktree shares
+  one stash list, so a failed stash makes the next `pop` take another lane's entry. Commit your
+  work in progress before a merge instead, and fold it into your next commit. Commit messages: subject
   `lane(<name>): <what changed>` (at most 72 characters) and a body that says why, with no
   attribution or co-author lines. Never stage `Library/`, `Temp/`, `Logs/`, `.scratch/`,
   `.build/`, Unity's generated `*.csproj`/`*.sln`, or anything under `upstream/`.
