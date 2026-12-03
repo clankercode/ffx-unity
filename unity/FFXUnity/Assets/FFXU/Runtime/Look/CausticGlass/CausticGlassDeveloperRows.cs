@@ -39,8 +39,6 @@ namespace FFXU.Runtime.Looks
             Number("Tint hue", l => TintHue(l.Blur.Tint), (l, v) => { l.Blur.Tint = Tint(v, TintStrength(l.Blur.Tint)); return l; }, 0, 345, 15, "0", "°");
             Number("Tint strength", l => TintStrength(l.Blur.Tint), (l, v) => { l.Blur.Tint = Tint(TintHue(l.Blur.Tint), v); return l; }, 0, .5f, .05f);
             Number("Light", l => l.Blur.Light.g, (l, v) => { l.Blur.Light = LightOf(v); return l; }, 0, .08f, .004f, "0.000");
-            DeveloperPage.Toggle(Section, "Show blur amount", () => Get().Blur.ShowAmount,
-                v => { var l = Get(); l.Blur.ShowAmount = v; Set(l); });
             DeveloperPage.Button(Section, "Reset to defaults", "Reset", () => { settings().ResetGlass(); changed?.Invoke(); });
             DeveloperPage.Button(Section, "Copy as JSON", "Copy", () => Copy(Get()));
         }
