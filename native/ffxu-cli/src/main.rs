@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const USAGE: &str = "ffxu doctor --game-dir DIR\nffxu import --game-dir DIR --cache DIR [--map LEVEL]... [--character NAME]... [--movie NAME]... [--all] [--jobs N]\nffxu import --game-dir DIR --list";
+const USAGE: &str = "ffxu doctor --game-dir DIR [--cache DIR]\nffxu import --game-dir DIR --cache DIR [--map LEVEL]... [--character NAME]... [--movie NAME]... [--all] [--include-motions] [--jobs N]\nffxu import --game-dir DIR --list";
 const BUILD: &str = "0537b2a1047f3266e73495cd4e35f63f0777f4231d417699f979954686da686d";
 const SUFFIX: &str = ".dae.phyre";
 const PREFIX: &str = "ffx_data/gamedata/ps3data/";
@@ -48,7 +48,7 @@ type Jobs = BTreeMap<(Kind, String), String>;
 
 // Compare candidates to the importer's canonical archive paths: the archive
 // also contains alternate models that classic_request cannot address.
-fn classify(path: &str, jobs: &mut Jobs) {
+fn classify(path: &str, jobs: &mut Jobs, include_motions: bool) {
     let Some(rel) = path.strip_prefix(PREFIX) else {
         return;
     };
@@ -73,8 +73,9 @@ fn classify(path: &str, jobs: &mut Jobs) {
         ["chr", _, name, "mdl", "d3d11", _]
             if ffx_import::character_model_path(name).as_deref() == Some(path) =>
         {
-            for kind in [Kind::Character, Kind::Motions] {
-                jobs.insert((kind, (*name).into()), path.to_owned());
+            jobs.insert((Kind::Character, (*name).into()), path.to_owned());
+            if include_motions {
+                jobs.insert((Kind::Motions, (*name).into()), path.to_owned());
             }
         }
         _ => {}
@@ -89,6 +90,7 @@ struct Options {
     characters: Vec<String>,
     movies: Vec<String>,
     all: bool,
+    include_motions: bool,
     list: bool,
     jobs: Option<usize>,
 }
@@ -113,6 +115,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
             Some("--character") => options.characters.push(text()?),
             Some("--movie") => options.movies.push(text()?),
             Some("--all") if !options.all => options.all = true,
+            Some("--include-motions") if !options.include_motions => options.include_motions = true,
             Some("--list") if !options.list => options.list = true,
             Some("--jobs") if options.jobs.is_none() => {
                 options.jobs = Some(
@@ -141,8 +144,59 @@ fn archive_path(game: &Path) -> PathBuf {
     game.join("data/FFX_Data.vbf")
 }
 
-fn doctor(game: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    // Perform and report both checks even if one fails.
+const FULL_CACHE_BYTES: u64 = 10_415_295_693; // ceil(9.7 GiB)
+const ON_DEMAND_START_BYTES: u64 = 128 * 1024 * 1024;
+
+#[cfg(unix)]
+fn available_bytes(path: &Path) -> io::Result<u64> {
+    let space = rustix::fs::statvfs(path)?;
+    Ok(space.f_bavail.saturating_mul(space.f_frsize))
+}
+
+#[cfg(windows)]
+fn available_bytes(path: &Path) -> io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut bytes = 0;
+    // SAFETY: a terminated UTF-16 path and one writable u64; both optional outputs are null.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut bytes,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(bytes)
+    }
+}
+
+fn cache_space(cache: &Path) -> io::Result<u64> {
+    let absolute = std::path::absolute(cache)?;
+    for ancestor in absolute.ancestors() {
+        match std::fs::metadata(ancestor) {
+            Ok(m) if m.is_dir() => return available_bytes(&ancestor.canonicalize()?),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "cache path is not a directory",
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "cache has no existing ancestor",
+    ))
+}
+
+fn doctor(game: &Path, cache: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+    // Report all checks even if one fails.
     let archive = ffx_vbf::Archive::open(archive_path(game));
     match &archive {
         Ok(a) => println!("archive: readable, {} entries", a.entries().len()),
@@ -158,9 +212,29 @@ fn doctor(game: &Path) -> Result<(), Box<dyn std::error::Error>> {
         Ok(h) => println!("FFX.exe: unsupported build (SHA-256 {h})"),
         Err(e) => println!("FFX.exe: {e}"),
     }
+    let space = cache.map(cache_space).transpose();
+    println!(
+        "cache estimate: 128 MiB to start on demand (grows with play), 9.7 GiB full with previews"
+    );
+    match &space {
+        Ok(Some(bytes)) => {
+            println!(
+                "cache: {:.2} GiB available",
+                *bytes as f64 / (1u64 << 30) as f64
+            );
+            if *bytes < FULL_CACHE_BYTES {
+                println!("cache: not enough free space for the full import with previews");
+            }
+        }
+        Ok(None) => println!("cache: pass --cache DIR to check free space"),
+        Err(e) => println!("cache: {e}"),
+    }
     archive?;
     if hash? != BUILD {
         return Err("FFX.exe does not match the pinned core's supported build".into());
+    }
+    if space?.is_some_and(|bytes| bytes < ON_DEMAND_START_BYTES) {
+        return Err("cache has less than the estimated space for starting on demand".into());
     }
     Ok(())
 }
@@ -214,6 +288,10 @@ fn execute(importer: &Importer, cache: &Path, jobs: &Jobs, workers: usize) -> Re
     }
 }
 
+fn classify_for_import(path: &str, jobs: &mut Jobs, options: &Options) {
+    classify(path, jobs, options.include_motions || options.list);
+}
+
 fn import(options: &Options, game: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let archive = ffx_vbf::Archive::open(archive_path(game))?;
     let mut jobs = Jobs::new();
@@ -222,7 +300,7 @@ fn import(options: &Options, game: &Path) -> Result<(), Box<dyn std::error::Erro
         for entry in archive.entries() {
             let path = entry.path.to_ascii_lowercase();
             let before = jobs.len();
-            classify(&path, &mut jobs);
+            classify_for_import(&path, &mut jobs, options);
             if options.list && jobs.len() > before {
                 sizes.insert(path, entry.size);
             }
@@ -252,7 +330,7 @@ fn import(options: &Options, game: &Path) -> Result<(), Box<dyn std::error::Erro
         }
         for path in [model, layers] {
             if archive.find(&path).is_some() {
-                classify(&path, &mut jobs);
+                classify_for_import(&path, &mut jobs, options);
             }
         }
     }
@@ -260,7 +338,7 @@ fn import(options: &Options, game: &Path) -> Result<(), Box<dyn std::error::Erro
         let model = ffx_import::character_model_path(name)
             .filter(|p| archive.find(p).is_some())
             .ok_or_else(|| format!("character not found: {name}"))?;
-        classify(&model, &mut jobs);
+        classify_for_import(&model, &mut jobs, options);
     }
     for name in &options.movies {
         jobs.insert((Kind::Movie, name.to_ascii_lowercase()), String::new());
@@ -283,17 +361,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     match cmd.as_deref().and_then(|s| s.to_str()) {
         Some("doctor") => {
             let o = parse(args)?;
-            if o.cache.is_some()
-                || o.list
+            if o.list
                 || o.all
+                || o.include_motions
                 || !o.maps.is_empty()
                 || !o.characters.is_empty()
                 || !o.movies.is_empty()
                 || o.jobs.is_some()
             {
-                return Err("doctor only accepts --game-dir".into());
+                return Err("doctor only accepts --game-dir and --cache".into());
             }
-            doctor(&game_dir(&o)?)
+            doctor(&game_dir(&o)?, o.cache.as_deref())
         }
         Some("import") => {
             let o = parse(args)?;
@@ -331,7 +409,7 @@ mod tests {
             "chr/pc/c001/mdl/d3d11/c001_alt.dae.phyre",
             "btlmap/test/test00/mdl/d3d11/test00.dae.phyre",
         ] {
-            classify(&format!("{PREFIX}{path}"), &mut jobs);
+            classify(&format!("{PREFIX}{path}"), &mut jobs, true);
         }
         assert_eq!(jobs.len(), 5);
         assert!(jobs.contains_key(&(Kind::Layers, "/map/bsil/bsil00/".into())));
@@ -342,6 +420,31 @@ mod tests {
     fn movie_is_an_explicit_import_option() {
         assert!(parse(["--movie", "synthetic.webm"].map(OsString::from)).is_ok());
         assert!(parse(["--movie"].map(OsString::from)).is_err());
+    }
+
+    #[test]
+    fn all_imports_character_preview_only_if_requested() {
+        let mut jobs = Jobs::new();
+        let path = format!("{PREFIX}chr/pc/c001/mdl/d3d11/c001.dae.phyre");
+        let options = parse(["--all"].map(OsString::from)).unwrap();
+        classify_for_import(&path, &mut jobs, &options);
+        assert!(jobs.contains_key(&(Kind::Character, "c001".into())));
+        assert!(!jobs.contains_key(&(Kind::Motions, "c001".into())));
+        let options = parse(["--all", "--include-motions"].map(OsString::from)).unwrap();
+        classify_for_import(&path, &mut jobs, &options);
+        assert!(jobs.contains_key(&(Kind::Motions, "c001".into())));
+    }
+
+    #[test]
+    fn cache_space_checks_the_existing_parent_without_creating_cache() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let nonexistent = root.join(format!("missing-cache-{}", std::process::id()));
+        assert!(cache_space(&nonexistent).is_ok());
+        assert!(!nonexistent.exists());
+        assert_eq!(
+            cache_space(&root.join("Cargo.toml")).unwrap_err().kind(),
+            io::ErrorKind::NotADirectory
+        );
     }
 
     #[test]

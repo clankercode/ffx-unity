@@ -142,7 +142,8 @@ namespace FFXU.Runtime.Effects
                     var r = load.Work.IsCompletedSuccessfully ? load.Work.Result : null;
                     if (r != null && r.width > 0 && r.height > 0 && r.Pixels.LongLength == 4L * r.width * r.height)
                     {
-                        // The import gives top-down rows; leaving them as-is folds the PC game's V flip into the upload.
+                        // The import gives upright rows (top first); the game samples its stored rows
+                        // (bottom first) at v, so ClassicEffect samples these at (u, 1 - v).
                         texture = new Texture2D(r.width, r.height, TextureFormat.RGBA32, true, true) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Repeat };
                         texture.SetPixelData(r.Pixels, 0); texture.Apply(true, true);
                         _textures.Add(name, texture); _loads.Remove(name);

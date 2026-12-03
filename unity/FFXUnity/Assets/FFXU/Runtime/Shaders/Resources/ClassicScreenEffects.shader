@@ -12,7 +12,17 @@ Shader "FFXU/Classic/ScreenEffects"
         TEXTURE2D_X(_ffx_effect_copy);
         float4 _ffx_overlay_colour;
         float4 Quad(uint id:SV_VertexID):SV_POSITION { return GetFullScreenTriangleVertexPosition(id); }
-        float4 Colour():SV_Target { return float4(SRGBToLinear(_ffx_overlay_colour.rgb), _ffx_overlay_colour.a); }
+        float4 Composite(float4 p, int mode) {
+            float4 scene = LOAD_TEXTURE2D_X(_ffx_effect_copy, uint2(p.xy));
+            float3 gamma = LinearToSRGB(scene.rgb);
+            float4 over = _ffx_overlay_colour;
+            if (mode == 0) gamma = lerp(gamma, over.rgb, over.a);
+            else gamma += over.rgb * (mode == 1 ? over.a : -over.a);
+            return float4(SRGBToLinear(saturate(gamma)), over.a + scene.a * (1 - over.a));
+        }
+        float4 Mix(float4 p:SV_POSITION):SV_Target { return Composite(p, 0); }
+        float4 Add(float4 p:SV_POSITION):SV_Target { return Composite(p, 1); }
+        float4 Subtract(float4 p:SV_POSITION):SV_Target { return Composite(p, 2); }
         struct Attributes { float3 p:POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; };
         struct Varyings { float4 p:SV_POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; };
         Varyings Grid(Attributes i) {
@@ -27,25 +37,24 @@ Shader "FFXU/Classic/ScreenEffects"
         }
         ENDHLSL
         Pass {
-            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             HLSLPROGRAM
+            #pragma target 3.5
             #pragma vertex Quad
-            #pragma fragment Colour
+            #pragma fragment Mix
             ENDHLSL
         }
         Pass {
-            Blend SrcAlpha One, One OneMinusSrcAlpha
             HLSLPROGRAM
+            #pragma target 3.5
             #pragma vertex Quad
-            #pragma fragment Colour
+            #pragma fragment Add
             ENDHLSL
         }
         Pass {
-            Blend SrcAlpha One, One OneMinusSrcAlpha
-            BlendOp RevSub, Add
             HLSLPROGRAM
+            #pragma target 3.5
             #pragma vertex Quad
-            #pragma fragment Colour
+            #pragma fragment Subtract
             ENDHLSL
         }
         Pass {
