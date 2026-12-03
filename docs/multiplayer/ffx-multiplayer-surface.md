@@ -246,6 +246,10 @@ send the marker.
   holder's marker-off is ordered before the host's fallback Cmd, that Cmd is invalid at its position and the
   holder's next valid Cmd wins. If it's ordered after, the host Cmd wins and the holder applies it from the echo.
   Both orderings become named cases in the shared test vectors, next to the 24-order matrix.
+- **Vectors** (ready 2026-12-04): `g5b-vectors.json` in ff33's multiplayer test project, branch `away-takeover` at
+  `89d1b11`. It holds all 24 relay orders, both marker-off races, and the packed marker and Cmd payloads. G5b is a
+  dormant foundation there: the capability bit and the Start activation stay off until the native hold and release
+  and the no-input Overdrive result are proven.
 
 ## 2026-12-04: minimap blips and MapMark (designed, implementation starting)
 
