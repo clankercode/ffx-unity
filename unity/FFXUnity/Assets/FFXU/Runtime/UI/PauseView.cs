@@ -1,206 +1,588 @@
+using System;
 using FFXU.Api;
 using FFXU.Interop;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
 {
-    internal sealed class PauseView
+    /// <summary>
+    /// FFXU's PC menu (Esc, pad View/Back, F10) and the game's own cutscene pause, restyled. The menu holds the game at
+    /// its frame boundary while it is open. Its trees are built at start-up and warmed (<see cref="WarmUp"/>) before
+    /// the first Escape can open it, and its steady state allocates nothing per frame.
+    /// </summary>
+    internal sealed class PauseView : IDisposable
     {
         private enum Page { Home, Options, Features, Parameters, Confirm, Quit }
-        private static readonly string[] Home = { "Resume", "System setting", "Special features", "Change parameters", "Quit" };
-        private static readonly int[] HomeIds = { 0x217, 0x219, 0x21b, 0x21d, 0x21f };
-        private static readonly string[] Parameters = { "Get all items", "Unlock all skills", "MAX gil" };
+        /// <summary>The Home page's rows, in order. Add a row here and to <see cref="HomeLabels"/>; nothing else is
+        /// indexed by number.</summary>
+        internal enum HomeRow { Resume, Settings, Features, Parameters, Quit }
+        private static readonly string[] HomeLabels = { "Resume", "Settings", "Special features", "Change parameters", "Quit to desktop" };
+        private static readonly string[] Parameters = { "Get all items", "Unlock all skills", "Maximum gil" };
         private static readonly int[] ParamIds = { 0x2b6, 0x2bd, 0x2c4 };
-        private readonly VisualElement _dim, _box, _pause;
-        private readonly Label _title, _help;
-        private readonly MenuList _menu;
+        private static readonly string[] ResumeLabel = { "Resume" };
+        private static readonly string[] SpeedRows = { "Speed    Normal", "Speed    ×2", "Speed    ×4" };
+        private static readonly string[] PowerRows = { "Supercharge    Off", "Supercharge    On" };
+        private static readonly string[] EncounterRows = { "Encounters    None", "Encounters    Normal", "Encounters    Frequent" };
+        private static readonly string[] AutoRows = { "Auto battle    Off", "Auto battle    On" };
+        private static readonly string[] KeyboardHelp = { "[Esc] Close    [↑↓] Select    [Enter] Confirm", "[Esc] Back    [↑↓] Select    [←→] Change    [Enter] Confirm" };
+        private static readonly string[] PadHelp = { "[View] Close    [D-pad] Select    [A] Confirm", "[B] Back    [D-pad] Select or change    [A] Confirm" };
+        private static readonly string[] PlayStationHelp = { "[Share] Close    [D-pad] Select    [×] Confirm", "[○] Back    [D-pad] Select or change    [×] Confirm" };
+        private const string Applying = "Applying…", Applied = "Applied.", Failed = "Could not apply the change.", NotNow = "Not available now.";
+        private readonly VisualElement _dim, _box, _rail, _pause;
+        private readonly Label _title, _help, _noteLabel;
+        private readonly MenuList _menu, _categories;
         private readonly OptionsPanel _options;
-        private readonly string[][] _rows = { new string[5], null, new string[4], new string[3], new string[2], new string[2] };
-        private readonly bool[] _homeEnabled = { true, true, true, true, true };
+        private readonly PcMenuBackdrop _background;
+        private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], new[] { "Keep playing", "Quit to desktop" } };
+        private readonly bool[] _homeEnabled = new bool[HomeLabels.Length];
+        private readonly Action<int, bool> _select, _category;
+        private readonly Action _resume;
         private Page _page;
-        private int _cursor, _param, _booster;
-        private double _polled, _deadline;
-        private long _pending = -1;
-        private EscMenuState _esc;
+        private int _cursor, _param, _warmStep = -1, _cameraWait, _restStep, _closedAt;
+        private bool _presentHome;
+        private readonly Label _speedNotice;
+        private double _speedNoticeUntil;
+        private const double SpeedNoticeSeconds = 1.5;
+        private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
         private GameHost _host;
         private FfxGame _game;
-        private bool _open, _leaving, _wantOptions, _optionsOnly;
-        private double _wantOptionsUntil;
+        private UiText _text;
+        private bool _open, _dirty, _pad, _playStation, _warnedIggy, _direct, _wasLive, _warm;
+        private int _openedAt;
+        private long _pending;
         private string _note = "";
-        private readonly string[] _resume = { "Resume" };
-        internal bool Blocking => _open || _optionsOnly;
-        internal string Screen => _open ? _page.ToString() : _pause.style.display.value == DisplayStyle.Flex ? "Pause" : "";
+        internal bool Blocking => _open;
+        /// <summary>The warm-up has run: the first open costs no more than a later one.</summary>
+        internal bool Warm => _warm;
+        internal string Screen => _open ? _page.ToString() : IsShown(_dim) && IsShown(_pause) ? "Pause" : "";
         internal int Cursor => _cursor;
+        internal long AppliedGil { get; private set; }
+        internal int SettingsCategory => _options.Category;
+        internal int OpenedAt => _openedAt;
+        internal PcMenuMeasurements Measurements { get; }
+        internal OptionsPanel Options => _options;
         internal void SelectRow(int row) => Select(row, true);
+        internal void SelectHome(HomeRow row) => Select((int)row, true);
         internal void BackForTest() => Back();
+        internal void SetCategoryForTest(int index) => SetCategory(index, true);
+        internal void ToggleCursorForTest() => _options.ToggleCursorForTest();
+        /// <summary>The speed hotkeys' step (the keys themselves are off in self-ending runs).</summary>
+        internal void StepSpeedForTest(FfxGame game, int step) => StepSpeed(game, step);
+        internal bool SpeedNoticeShown => IsShown(_speedNotice);
+        internal string SpeedNotice => _speedNotice.text;
 
         internal PauseView(VisualElement root, Ui ui)
         {
+            if (GameSettings.Flag("selftest-ux") || GameSettings.Flag("pc-menu-metrics") || GameSettings.Flag("selftest-pc-menu-bench"))
+                Measurements = new PcMenuMeasurements();
+            for (int i = 0; i < _homeEnabled.Length; i++) _homeEnabled[i] = true;
+            _homeEnabled[(int)HomeRow.Parameters] = false;
+            _select = Select;
+            _category = SetCategory;
+            _resume = Resume;
+            var style = Resources.Load<StyleSheet>("pc-menu");
             _dim = new VisualElement { name = "pause-layer", pickingMode = PickingMode.Ignore };
+            if (style != null) _dim.styleSheets.Add(style);
             _dim.AddToClassList("ui-dimmer"); root.Add(_dim);
-            _box = Ui.Panel(_dim, "pc-menu", 560); Ui.Center(_box);
-            _title = Ui.Label(_box, "ui-title"); _menu = ui.Menu(_box, "pc-rows"); _help = Ui.Label(_box);
-            _pause = Ui.Panel(_dim, "pause", 290); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
-            Ui.Label(_pause, "ui-title", "Pause");
-            ui.Menu(_pause, "resume").Present(_resume, 0, local: (_, click) => { if (click) _host.Tap(0x30, 0.22); });
-            _options = new OptionsPanel(_dim, ui);
-            Ui.Show(_dim, false); Ui.Show(_pause, false);
+            _dim.RegisterCallback<PointerUpEvent>(e =>
+            {
+                if (_open && e.target == _dim && e.button == 0) { Resume(); e.StopPropagation(); }
+            });
+            // The menu owns keyboard and pad input: UI Toolkit's own navigation would act twice on one press.
+            _dim.RegisterCallback<NavigationMoveEvent>(StopNavigation, TrickleDown.TrickleDown);
+            _dim.RegisterCallback<NavigationSubmitEvent>(StopNavigation, TrickleDown.TrickleDown);
+            _dim.RegisterCallback<NavigationCancelEvent>(StopNavigation, TrickleDown.TrickleDown);
+            _background = new PcMenuBackdrop(_dim);
+            _box = Ui.Panel(_dim, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
+            var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
+            _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
+            Ui.Label(_rail, "pc-wordmark", "FFX Unity");
+            _categories = ui.Menu(_rail, "pc-categories");
+            _categories.Present(OptionsPanel.Categories, 0, local: _category);
+            var content = new VisualElement(); content.AddToClassList("pc-content"); body.Add(content);
+            _title = Ui.Label(content, "pc-heading", "Paused");
+            // Home's rows and the settings pages share one area and swap by translate (see OptionsPanel.Move).
+            var pages = new VisualElement { pickingMode = PickingMode.Ignore }; pages.AddToClassList("pc-page-host"); content.Add(pages);
+            _menu = ui.Menu(pages, "pc-rows");
+            _menu.Root.AddToClassList("pc-page-fill"); _menu.Root.usageHints = UsageHints.DynamicTransform;
+            _categories.Root.usageHints = UsageHints.DynamicTransform;
+            _menu.Present(HomeLabels, 0, local: _select);
+            _options = new OptionsPanel(pages, ui);
+            // The selection recolours rows (background, border, label): with DynamicColor that is a colour update, not a
+            // new mesh, so moving the cursor does not allocate in the repaint.
+            foreach (var list in new[] { _menu.Root, _categories.Root })
+                list.Query(className: "ui-row").ForEach(row =>
+                {
+                    row.usageHints |= UsageHints.DynamicColor;
+                    foreach (var child in row.Children()) child.usageHints |= UsageHints.DynamicColor;
+                });
+            _noteLabel = Ui.Label(content, "ui-copy");
+            _help = Ui.Label(_box, "pc-help", KeyboardHelp[0]);
+            _pause = Ui.Panel(_dim, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
+            Ui.Label(_pause, "pc-heading", "Cutscene paused");
+            ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
+            // DynamicColor too: the warm-up's opacity 0.01 -> 1 is then a colour-table update, not a render-chain rebuild.
+            _dim.usageHints = _box.usageHints = _pause.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor;
+            // The speed hotkeys' notice: one label, its text one of the prebuilt UserSettings.SpeedNotices, shown for
+            // about 1.5 s by moving it on screen (no allocation outside a key press).
+            _speedNotice = Ui.Label(root, "pc-speed-notice", UserSettings.SpeedNotices[2]);
+            if (style != null) _speedNotice.styleSheets.Add(style);
+            _speedNotice.usageHints = UsageHints.DynamicTransform;
+            Shown(_speedNotice, false);
+            Shown(_dim, false); Shown(_box, false); Shown(_pause, false);
         }
 
-        internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text, FlashScreens flash, double now)
+        /// <summary>
+        /// Shows or hides one of the menu's layers by moving it on or off screen. Neither display (a display:none
+        /// subtree loses its render data and is rebuilt, allocating, when shown) nor visibility (an inherited style:
+        /// the whole subtree is restyled) is used: a translate on a DynamicTransform element changes one transform, so
+        /// opening costs no style, layout or mesh work. Off screen, the layer is culled and takes no pointer events.
+        /// </summary>
+        private static void Shown(VisualElement e, bool show)
         {
-            _host = host; _game = game;
-            bool wasOpen = _open;
-            _open = s.Menus.EscMenu;
-            var k = Keyboard.current;
-            bool hotkey = k?.f10Key.wasPressedThisFrame == true;
-            if (hotkey && !_open && !_optionsOnly)
+            var at = show ? OnScreen : OffScreen;
+            if (e.style.translate.value.x.value != at.x.value) e.style.translate = at;
+        }
+        private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
+        private static bool IsShown(VisualElement e) => e.style.translate.value.x.value == 0;
+
+        private static void StopNavigation(EventBase e) => e.StopPropagation();
+
+        // ---- Warm-up ----
+
+        /// <summary>
+        /// Builds and lays out every page once before the menu can open: each page is shown at opacity 0 for a frame
+        /// (display:none gets no layout or text), the menu's glyphs are added to the font atlas, and one hidden capture
+        /// builds the blur's pipeline state. Spread over frames; <see cref="ReadOpenInput"/> waits for it.
+        /// Call once the gameplay panel exists (Ui builds at scene load or deferred after the setup flow).
+        /// </summary>
+        internal void WarmUp(FontAsset font)
+        {
+            if (_warm || _warmStep >= 0) return;
+            _warmStep = 0;
+            if (font != null)
             {
-                _wantOptions = true; _wantOptionsUntil = now + 0.75;
-                host.TapUpdates(0x01);
+                // Printable ASCII and the menu's symbols; ▸ (the rows' cursor) is not in Lato and comes from a fallback.
+                string glyphs = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×▸…·↑↓←→○%";
+                font.TryAddCharacters(glyphs, out _);
             }
-            if (!wasOpen && _open)
+            _background.Prepare(UnityEngine.Screen.width, UnityEngine.Screen.height);
+            // Nearly transparent, not 0: an opacity-0 tree is skipped by the renderer, so its meshes and shaders would
+            // first be built on the first real open.
+            _dim.style.opacity = 0.01f;
+            _dim.pickingMode = PickingMode.Ignore;
+            _box.pickingMode = PickingMode.Ignore; // invisible while warming: it must not take clicks
+            Shown(_dim, true); Shown(_box, true); Shown(_pause, true);
+        }
+
+        /// <summary>One warm-up step a frame: Home, the other menu pages, then each Settings category.</summary>
+        private void WarmTick()
+        {
+            if (_warm || _warmStep < 0) return;
+            int pages = 1 + 4 + _options.PageCount;
+            int step = _warmStep++;
+            if (step == 0) { _box.EnableInClassList("pc-shell-compact", true); ShowPage(Page.Home); }
+            else if (step <= 4) ShowPage((Page)(step + 1));
+            else if (step < pages)
             {
-                _page = _wantOptions || _optionsOnly ? Page.Options : Page.Home;
-                _wantOptions = _optionsOnly = false;
-                _cursor = 0; _leaving = false; _pending = -1; _polled = 0;
+                _box.EnableInClassList("pc-shell-compact", false);
+                OptionsPanel.Move(_menu.Root, false); OptionsPanel.Move(_categories.Root, true);
+                _options.ShowPageForWarmUp(step - 5);
+                Ui.Text(_title, OptionsPanel.Categories[step - 5]);
             }
-            if (_wantOptions && now > _wantOptionsUntil)
+            else if (step == pages)
             {
-                _wantOptions = false; _optionsOnly = true; _page = Page.Options;
+                // The blur needs the world camera; past about 10 s without one, finish without it.
+                if (Ui.Camera != null) _background.WarmUp();
+                else if (_cameraWait++ < 600) { _warmStep--; return; }
             }
-            if (wasOpen && !_open)
+            else if (_restStep == 0)
             {
-                host.Capture(this, false); _leaving = false;
-                if (_booster != 0) { host.TapUpdates(_booster); _booster = 0; }
+                if (!_background.Warm && step <= pages + 40) return;
+                // The open menu's resting frame: the still shown, the world camera off, Home presented as it opens.
+                _options.Hide();
+                Shown(_pause, false);
+                PresentClosedHome();
+                _background.WarmResting(true);
+                DryRun();
+                _restStep = 1;
             }
-            bool paused = !_open && !_optionsOnly && s.World.Paused;
-            Ui.Show(_dim, Blocking || paused); Ui.Show(_pause, paused);
-            Ui.Show(_box, _open && _page != Page.Options);
-            if (!Blocking) { _options.Tick(false, game, null, false, false, false, false, false); return; }
-            if (!_leaving) host.Capture(this, true);
-            if (now >= _polled)
-            {
-                _esc = game.EscState(); _polled = now + (_pending < 0 ? 0.12 : 0.04);
-                if (_pending >= 0 && (_esc.Done >= _pending || now > _deadline))
-                {
-                    bool answered = _esc.Done >= _pending && !_esc.Failed;
-                    _pending = -1;
-                    if (_page == Page.Parameters && answered && _esc.PopUp && _esc.Row == _param) { _page = Page.Confirm; _cursor = 1; }
-                    else if (_page == Page.Confirm) { _page = Page.Parameters; _cursor = _param; }
-                    else _note = answered ? flash.EscMessage ?? "Not available now." : "The game did not accept the request.";
-                }
-            }
-            var p = Gamepad.current;
-            bool up = k?.upArrowKey.wasPressedThisFrame == true || p?.dpad.up.wasPressedThisFrame == true;
-            bool down = k?.downArrowKey.wasPressedThisFrame == true || p?.dpad.down.wasPressedThisFrame == true;
-            bool left = k?.leftArrowKey.wasPressedThisFrame == true || p?.dpad.left.wasPressedThisFrame == true;
-            bool right = k?.rightArrowKey.wasPressedThisFrame == true || p?.dpad.right.wasPressedThisFrame == true;
-            bool confirm = k?.enterKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || p?.buttonSouth.wasPressedThisFrame == true;
-            bool back = k?.escapeKey.wasPressedThisFrame == true || k?.xKey.wasPressedThisFrame == true || p?.buttonEast.wasPressedThisFrame == true;
-            if (!wasOpen) back = false;
-            bool wasOptions = _page == Page.Options;
-            if (hotkey && _open && !wasOptions) _page = Page.Options;
-            if (_page == Page.Options)
-            {
-                if (back || hotkey && wasOptions) Back();
-                _options.Tick(Blocking && _page == Page.Options, game, Back, up, down, left, right, confirm);
-                return;
-            }
-            _options.Tick(false, game, null, false, false, false, false, false);
-            if (_leaving) return;
-            if (back) Back();
             else
             {
-                int n = _rows[(int)_page].Length;
-                if (up || left) _cursor = (_cursor + n - 1) % n;
-                if (down || right) _cursor = (_cursor + 1) % n;
-                if (confirm) Select(_cursor, true);
+                _background.WarmResting(false);
+                Shown(_box, false); Shown(_dim, false);
+                _dim.style.opacity = 1;
+                _box.pickingMode = PickingMode.Position;
+                _warm = true;
+                Debug.Log($"ffx pc-menu: warm after {_warmStep} frames");
             }
-            if (_page == Page.Options) return;
-            Render(s, text);
         }
 
-        private void Render(Snapshot s, UiText t)
+        /// <summary>
+        /// The open, navigate and close code run once at boot, invisibly (the layers are at opacity 0.01 here): Mono
+        /// compiles a method on its first call, and the first Escape should not be that call. Touches no game state.
+        /// </summary>
+        private void DryRun()
         {
+            if (GameHost.Instance is not { } host) return;
+            float opacity = _dim.style.opacity.value;
+            // The Escape route and the open branch's reads (keys, pads, the parameters query): no side effects.
+            var route = PcMenuRouting.Route(host.View.Current, host.Captured);
+            _ = PcMenuRouting.PadOpens(route) && PcMenuRouting.Claimed;
+            _ = OpenKeys(Keyboard.current, GameInput.PressedPad(Gamepad.current), false, false, false);
+            if (host.Game is { } game) _ = game.IsPaused && PcMenuCore.ParametersEnabled(game);
+            PcMenuJit.Prepare();
+            Open(host, host.Game, false, false, null, true);
+            HandleOpenInput(new MenuKeys { Down = true });
+            HandleOpenInput(new MenuKeys { Up = true });
+            TickOpen(host.View.Current, false);
+            // UI Toolkit turns Escape and the arrows into navigation events for the panel; the menu stops them at _dim.
+            // Their first dispatch would otherwise be the first Escape's.
+            using (var cancel = NavigationCancelEvent.GetPooled()) { cancel.target = _dim; _dim.SendEvent(cancel); }
+            using (var move = NavigationMoveEvent.GetPooled(NavigationMoveEvent.Direction.Down)) { move.target = _dim; _dim.SendEvent(move); }
+            using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = _dim; _dim.SendEvent(submit); }
+            Resume(true);
+            _presentHome = false;
+            _dim.style.opacity = opacity;
+            Shown(_dim, true); Shown(_box, true); // the resting frame stays on screen (still invisible) until the next step
+        }
+
+        /// <summary>Leaves the hidden tree presenting Home as an Escape open shows it (keyboard help, cursor on Resume).</summary>
+        private void PresentClosedHome()
+        {
+            _page = Page.Home; _cursor = 0; _note = ""; _pad = false; _playStation = false;
+            Present(null);
+        }
+
+        private void ShowPage(Page page)
+        {
+            _page = page;
+            var rows = _rows[(int)page] ?? HomeLabels;
+            if (page == Page.Features) { rows[0] = SpeedRows[0]; rows[1] = PowerRows[0]; rows[2] = EncounterRows[1]; rows[3] = AutoRows[0]; }
+            else if (page == Page.Parameters) for (int i = 0; i < Parameters.Length; i++) rows[i] = Parameters[i];
+            else if (page == Page.Confirm) { rows[0] = "Yes"; rows[1] = "No"; }
+            OptionsPanel.Move(_menu.Root, true); OptionsPanel.Move(_categories.Root, false);
+            _menu.Present(rows, 0, (int)page, page == Page.Home ? _homeEnabled : null, _select);
+            Ui.Text(_title, page.ToString());
+        }
+
+        // ---- Input ----
+
+        /// <summary>One frame's presses, as the open menu reads them.</summary>
+        internal struct MenuKeys
+        {
+            internal bool Escape, View, Settings, Back, Up, Down, Left, Right, Confirm, AnyKey;
+            internal int Pad;
+        }
+
+        // GameHost calls before forwarding physical input. A native freeze never gates drawing the UI.
+        internal void ReadOpenInput(GameHost host, FfxGame game)
+        {
+            if (!host.Focused) return;
+            var k = Keyboard.current;
+            var p = Gamepad.current;
+            bool escape = k?.escapeKey.wasPressedThisFrame == true;
+            bool view = p?.selectButton.wasPressedThisFrame == true;
+            bool settings = k?.f10Key.wasPressedThisFrame == true;
+            if (!_open)
+            {
+                if (k != null && !SelfEnding) SpeedHotkeys(host, game, k);
+                if (!(escape || view || settings) || !_warm) return;
+                if (settings && PcMenuRouting.Claimed) return; // the claiming screen still reads its keys
+                var route = settings ? EscapeRoute.OpenSettings : PcMenuRouting.Route(host.View.Current, host.Captured);
+                if (escape && route == EscapeRoute.GameBack) { host.TapUpdates(PcMenuRouting.CancelScan, 2); return; }
+                if (route is not (EscapeRoute.OpenMenu or EscapeRoute.OpenSettings)) return;
+                if (!settings && !escape && !PcMenuRouting.PadOpens(route)) return;
+                Open(host, game, route == EscapeRoute.OpenSettings, view && !escape && !settings, p);
+                return;
+            }
+            if (_openedAt == Time.frameCount) return;
+            if (_options.Editing)
+            {
+                int scan = 0;
+                if (k != null)
+                    foreach (var key in k.allKeys)
+                        if (key.wasPressedThisFrame && !GameInput.OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int code)
+                        { scan = code; break; }
+                _options.CaptureBinding(escape || view, scan, GameInput.PressedPad(p));
+                return;
+            }
+            int pad = GameInput.PressedPad(p);
+            if (view || pad != 0) _playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
+            HandleOpenInput(OpenKeys(k, pad, escape, view, settings));
+        }
+
+        private static MenuKeys OpenKeys(Keyboard k, int pad, bool escape, bool view, bool settings) => new MenuKeys
+        {
+            Escape = escape, View = view, Settings = settings, Pad = pad,
+            Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true,
+            Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true,
+            Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true,
+            Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
+            Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
+            Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
+            AnyKey = k?.anyKey.wasPressedThisFrame == true,
+        };
+
+        /// <summary>
+        /// [ / ] and Ctrl+Shift+Down / Up step the game speed through <see cref="UserSettings.Speeds"/>. Not while the
+        /// PC menu is open (its Game page has the row), while another FFXU screen holds the input (the developer panel
+        /// and its text fields, the setup flow), on the game's name entry, or in self-ending runs.
+        /// </summary>
+        private void SpeedHotkeys(GameHost host, FfxGame game, Keyboard k)
+        {
+            bool chord = GameInput.SpeedChord(k);
+            int step = k.leftBracketKey.wasPressedThisFrame || chord && k.downArrowKey.wasPressedThisFrame ? -1
+                : k.rightBracketKey.wasPressedThisFrame || chord && k.upArrowKey.wasPressedThisFrame ? 1 : 0;
+            if (step == 0 || host.Captured || game == null || PcMenuRouting.Claimed) return;
+            if (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0) return;
+            StepSpeed(game, step);
+        }
+        /// <summary>One step from the game's live speed: applied, saved like the Game page's row, and shown.</summary>
+        private void StepSpeed(FfxGame game, int step)
+        {
+            int index = UserSettings.StepSpeed(game.Speed, step);
+            double speed = UserSettings.Speeds[index];
+            game.SetSpeed(speed);
+            _options.SetSpeed(speed);
+            Ui.Text(_speedNotice, UserSettings.SpeedNotices[index]);
+            Shown(_speedNotice, true);
+            _speedNoticeUntil = Time.realtimeSinceStartupAsDouble + SpeedNoticeSeconds;
+        }
+        /// <summary>The game's name entry (menu slot 0xe): its keys are letters, not FFXU's.</summary>
+        private const uint NameEntryMask = 0x4000;
+
+        /// <summary>The open menu's response to one frame's presses (no device or game access: testable).</summary>
+        internal void HandleOpenInput(in MenuKeys i)
+        {
+            bool wasPad = _pad;
+            if (i.View || i.Pad != 0) _pad = true;
+            else if (i.Escape || i.Settings || i.AnyKey) _pad = false;
+            _dirty |= _pad != wasPad;
+            if (i.View || i.Settings && _page == Page.Options) { Resume(); return; }
+            if (i.Settings) { ShowOptions(); return; }
+            if (i.Back) { Back(); return; }
+            if (_page == Page.Options) { _options.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm); return; }
+            if (i.Up || i.Down)
+            {
+                int n = _rows[(int)_page].Length;
+                for (int step = 0; step < n; step++)
+                {
+                    _cursor = (_cursor + (i.Up ? n - 1 : 1)) % n;
+                    if (_page != Page.Home || _homeEnabled[_cursor]) break;
+                }
+                _dirty = true;
+            }
+            if (i.Confirm) Select(_cursor, true);
+        }
+
+        /// <summary>Opens on Settings: the title's Settings choice.</summary>
+        internal void OpenSettings()
+        {
+            if (GameHost.Instance is { Started: true, Game: { } game } host) Open(host, game, true);
+        }
+
+        /// <summary>The menu open on Home with no host or game, for the allocation tests.</summary>
+        internal void OpenForTest()
+        {
+            _warm = true; _open = true; _page = Page.Home; _cursor = 0; _dirty = true;
+            Shown(_dim, true); Shown(_box, true);
+        }
+
+        /// <summary>Opens the menu (on Home, or on Settings for F10 and the title's Settings choice).</summary>
+        internal void Open(GameHost host, FfxGame game, bool settings, bool pad = false, Gamepad device = null) =>
+            Open(host, game, settings, pad, device, false);
+
+        // dry: the warm-up's run of the real open and close code (so its first call is not the player's first Escape):
+        // no pause, no input capture, no audio, no backdrop.
+        private void Open(GameHost host, FfxGame game, bool settings, bool pad, Gamepad device, bool dry)
+        {
+            if (_open || !_warm && !dry) return;
+            long began = Measurements != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = pad;
+            _playStation = device is UnityEngine.InputSystem.DualShock.DualShockGamepad;
+            _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
+            if (!dry)
+            {
+                host.CapturePcMenu(true);
+                AudioListener.pause = true;
+                PcMenuCore.Pause(host, true);
+                _background.Start();
+            }
+            if (settings) { _page = Page.Options; _options.Show(game, _resume); }
+            else _page = Page.Home;
+            _dim.pickingMode = PickingMode.Position;
+            Shown(_dim, true); Shown(_box, true); Shown(_pause, false);
+            if (_dim.focusController?.focusedElement is Focusable focused) focused.Blur();
+            if (Measurements != null) _openTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
+        }
+        private long _openTicks, _firstTickTicks;
+        /// <summary>The last open's own call and its first open tick, in ms (the bench logs them after the open frames).</summary>
+        internal double OpenCallMs => _openTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
+        internal double FirstTickMs => _firstTickTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
+
+        internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
+        {
+            _host = host; _game = game; _text = text;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (s.Menus.EscMenu && !_warnedIggy)
+            {
+                _warnedIggy = true;
+                Debug.LogWarning("ffx: the game's PC menu opened unexpectedly; closing it");
+                PcMenuCore.CloseUnexpected(game);
+            }
+            else if (!s.Menus.EscMenu) _warnedIggy = false;
+            _options.Tick(_open, now);
+            if (_speedNoticeUntil > 0 && (now >= _speedNoticeUntil || _open)) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
+            if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
+            if (!_open)
+            {
+                if (_presentHome && Time.frameCount > _closedAt) { _presentHome = false; PresentClosedHome(); }
+                Shown(_dim, s.World.Paused || s.Menus.EscMenu);
+                Shown(_pause, s.World.Paused && !s.Menus.EscMenu);
+                return;
+            }
+            long tickBegan = Measurements != null && Time.frameCount == _openedAt ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            if (_pending != 0)
+            {
+                // The native job runs at the next permitted update: wait for its answer, however long it takes.
+                long result = PcMenuCore.Result(game, _pending);
+                if (result != 0)
+                {
+                    _pending = 0;
+                    if (_param == 2 && result > 0) AppliedGil = result - 1;
+                    _note = result > 0 ? Applied : Failed; _dirty = true;
+                }
+            }
+            TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
+            if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
+        }
+
+        /// <summary>The open menu's frame: the backdrop, and the page redrawn only when something changed.</summary>
+        internal void TickOpen(Snapshot s, bool parametersAvailable)
+        {
+            bool live = _page == Page.Options && _options.Preview;
+            if (_wasLive && !live) _background.Recapture();
+            _wasLive = live;
+            _background.Tick(true, live);
+            int parameters = (int)HomeRow.Parameters;
+            if (_homeEnabled[parameters] != parametersAvailable) { _homeEnabled[parameters] = parametersAvailable; _dirty = true; }
+            if (!_dirty) return;
+            Present(s);
+        }
+
+        /// <summary>
+        /// Writes the current page into the tree. Every write compares first (text, display, classes), so presenting
+        /// the page the tree already shows changes nothing: the closed menu is left presenting Home, and opening on
+        /// Home then only moves its layers on screen.
+        /// </summary>
+        private void Present(Snapshot s)
+        {
+            _dirty = false;
+            bool options = _page == Page.Options;
+            _box.EnableInClassList("pc-shell-compact", !options);
+            OptionsPanel.Move(_menu.Root, !options);
+            OptionsPanel.Move(_categories.Root, options);
+            var help = _pad ? _playStation ? PlayStationHelp : PadHelp : KeyboardHelp;
+            Ui.Text(_help, help[_page == Page.Home ? 0 : 1]);
+            Ui.Text(_noteLabel, _note); Ui.Show(_noteLabel, _note.Length != 0);
+            if (options)
+            {
+                Ui.Text(_title, OptionsPanel.Categories[_options.Category]);
+                _categories.Present(OptionsPanel.Categories, _options.Category, local: _category);
+                return;
+            }
             var rows = _rows[(int)_page];
-            string title = "PC menu", help = "";
+            string title = "Paused";
             switch (_page)
             {
-                case Page.Home:
-                    for (int i = 0; i < Home.Length; i++) rows[i] = t.Loc(HomeIds[i], Home[i]);
-                    _homeEnabled[3] = _esc?.Parameters == true;
-                    break;
-                case Page.Features:
+                case Page.Features when s != null:
                     title = "Special features";
                     var b = s.Boosters;
-                    rows[0] = "F1 Turbo    " + (b.SpeedLevel == 0 ? "Normal" : b.SpeedLevel == 1 ? "×2" : "×4");
-                    rows[1] = "F2 Supercharge    " + (b.Powerup ? "On" : "Off");
-                    rows[2] = "F3 Enemy encounters    " + (b.Encounters == 0 ? "None" : b.Encounters == 2 ? "Frequent" : "Normal");
-                    rows[3] = "F4 Auto battle    " + (b.AutoBattle ? "On" : "Off");
-                    help = "Confirm to resume with the next mode."; break;
+                    rows[0] = SpeedRows[Mathf.Clamp(b.SpeedLevel, 0, 2)];
+                    rows[1] = PowerRows[b.Powerup ? 1 : 0];
+                    rows[2] = EncounterRows[b.Encounters == 0 ? 0 : b.Encounters == 2 ? 2 : 1];
+                    rows[3] = AutoRows[b.AutoBattle ? 1 : 0];
+                    break;
                 case Page.Parameters:
-                    title = t.Loc(0x21d, "Change parameters");
-                    for (int i = 0; i < Parameters.Length; i++) rows[i] = t.Loc(ParamIds[i], Parameters[i]) + "    " + t.Loc(0x2c8, "Get");
-                    help = _note.Length != 0 ? _note : t.Loc(ParamIds[_cursor] + 1, ""); break;
+                    title = "Change parameters";
+                    for (int i = 0; i < Parameters.Length; i++) rows[i] = _text.Loc(ParamIds[i], Parameters[i]);
+                    break;
                 case Page.Confirm:
-                    title = t.Loc(0x2c9, "This operation is irreversible.\nDo you want to use this function?");
-                    rows[0] = t.Loc(0x2ca, "Yes"); rows[1] = t.Loc(0x2cb, "No"); break;
-                case Page.Quit:
-                    title = "Quit the game?"; help = "Unsaved progress will be lost.";
-                    rows[0] = t.Loc(0x215, "Cancel"); rows[1] = t.Loc(0x21f, "Quit"); break;
+                    title = _text.Loc(0x2c9, "This can't be undone. Continue?");
+                    rows[0] = _text.Loc(0x2ca, "Yes"); rows[1] = _text.Loc(0x2cb, "No"); break;
+                case Page.Quit: title = "Unsaved progress will be lost."; break;
             }
-            Ui.Text(_title, title); Ui.Text(_help, help); Ui.Show(_help, help.Length > 0);
-            _menu.Present(rows, _cursor, (int)_page, _page == Page.Home ? _homeEnabled : null, Select);
+            Ui.Text(_title, title);
+            _menu.Present(rows, _cursor, (int)_page, _page == Page.Home ? _homeEnabled : null, _select);
         }
 
+        private void SetCategory(int row, bool confirm) { if (confirm) { _options.SetCategory(row); _dirty = true; } }
+        private void ShowOptions() { _options.Show(_game, _resume); _page = Page.Options; _note = ""; _dirty = true; }
         private void Back()
         {
+            _dirty = true;
+            if (_pending == 0) _note = "";
             switch (_page)
             {
                 case Page.Home: Resume(); break;
                 case Page.Options:
-                    _page = Page.Home; _cursor = 1;
-                    if (_optionsOnly) { _optionsOnly = false; _host.Capture(this, false); }
-                    break;
-                case Page.Confirm: Select(1, true); break;
+                    if (_options.Back()) return;
+                    _options.Hide();
+                    if (_direct) { Resume(); break; }
+                    _page = Page.Home; _cursor = (int)HomeRow.Settings; break;
+                case Page.Confirm: _page = Page.Parameters; _cursor = _param; break;
                 default: _page = Page.Home; _cursor = 0; break;
             }
         }
-
         private void Select(int row, bool confirm)
         {
-            _cursor = row;
-            if (!confirm || _pending >= 0 || _leaving) return;
+            _cursor = row; _dirty = true;
+            if (!confirm || !_open || _pending != 0) return;
+            _note = "";
             switch (_page)
             {
                 case Page.Home:
-                    if (row == 0) Resume();
-                    else if (row == 1) { _page = Page.Options; _cursor = 0; }
-                    else if (row == 2) { _page = Page.Features; _cursor = 0; }
-                    else if (row == 3 && _esc?.Parameters == true) { _page = Page.Parameters; _cursor = 0; _note = ""; }
-                    else if (row == 4) { _page = Page.Quit; _cursor = 0; }
+                    switch ((HomeRow)row)
+                    {
+                        case HomeRow.Resume: Resume(); break;
+                        case HomeRow.Settings: ShowOptions(); break;
+                        case HomeRow.Features: _page = Page.Features; _cursor = 0; break;
+                        case HomeRow.Parameters: if (_homeEnabled[row]) { _page = Page.Parameters; _cursor = 0; } break;
+                        case HomeRow.Quit: _page = Page.Quit; _cursor = 0; break;
+                    }
                     break;
-                case Page.Features: _booster = 0x3b + row; Resume(); break;
-                case Page.Parameters:
-                    _param = row; _note = "";
-                    if (_game.EscButton(13, row)) { WaitForGame(); Debug.Log($"ffx: ESC menu: Change parameters row {row} (EscMenuButtonClick [13, {row}])"); }
-                    break;
+                case Page.Features: Resume(); _host.TapUpdates(0x3b + row); break;
+                case Page.Parameters: _param = row; _page = Page.Confirm; _cursor = 1; break;
                 case Page.Confirm:
-                    if (_game.EscPopUpAnswer(row == 0)) { WaitForGame(); Debug.Log($"ffx: ESC menu: Change parameters row {_param}: {(row == 0 ? "yes" : "no")} (EscMenuPopUpConfirmed {(row == 0 ? 1 : 0)})"); }
+                    _page = Page.Parameters; _cursor = _param;
+                    if (row == 0)
+                    {
+                        _pending = PcMenuCore.Request(_game, _param);
+                        _note = _pending == 0 ? NotNow : Applying;
+                    }
                     break;
                 case Page.Quit: if (row == 1) Application.Quit(); else Back(); break;
             }
         }
-
-        private void WaitForGame() { _pending = (_esc?.Done ?? 0) + 1; _deadline = Time.realtimeSinceStartupAsDouble + 2; }
-        private void Resume()
+        internal void Resume() => Resume(false);
+        private void Resume(bool dry)
         {
-            _leaving = true;
-            _host.Capture(this, false);
-            _host.TapUpdates(0x01);
+            if (!_open) return;
+            _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
+            if (!dry) _background.Stop();
+            _wasLive = false;
+            _presentHome = true; _closedAt = Time.frameCount;
+            Shown(_box, false); Shown(_dim, false);
+            if (dry) return;
+            AudioListener.pause = false;
+            if (_host == null) return;
+            _host.CapturePcMenu(false);
+            PcMenuCore.Pause(_host, false);
         }
+        public void Dispose() { if (_open) Resume(); _background.Dispose(); Measurements?.Dispose(); }
     }
 }

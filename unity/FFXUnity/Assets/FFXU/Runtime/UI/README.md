@@ -6,15 +6,92 @@ a 1280×720 logical reference, keeping the world's centre clear in battle.
 `GameStateView` is authoritative for gameplay windows, values and selection;
 `MenuList` sends discrete navigation keys through `GameHost.Tap` on pointer
 hover or click, and waits for the game cursor before confirming a click. The
-PC options shell owns only its own navigation and calls into the game for
-parameter changes and boosters. Save rows and prompts come from the game's
-Flash calls, not from files in Steam's save directory.
+PC menu is drawn and navigated in Unity; it never sends Escape to the game.
+Change parameters calls the game's debug functions only at the held boundary;
+the special features use its F-key path on resume. Save rows and prompts come
+from the game's Flash calls, not from files in Steam's save directory.
 
-Use Esc for the PC menu, F10 for options, V for the field menu, B / Start for pause, and the
-arrow keys and Enter / pad confirm to choose. System setting writes the UI
-preferences to `ui-settings.json` in `--data-dir`. The intro preference is
-available to the movie lane as `OptionsPanel.SkipIntro`. The startup notice
-is drawn by Unity; no game or Unity logos play.
+Use Esc or pad View for the PC menu, F10 to go directly to Settings, V for
+the field menu, and B / Start for the separate cutscene pause. Arrow keys
+and Enter or D-pad and pad confirm navigate the PC menu. Mouse and touch
+can select actions, adjust sliders, and scroll. Settings are saved in
+`settings.json` in `--data-dir`; the previous `ui-settings.json` is read only
+when the new file does not exist. `--language`, `--speed`, `--frame-limit`,
+`--vsync`, `--render-scale`, `--master-volume`, `--mute`, and `--skip-opening`
+are run overrides, not saved preferences; their rows say "(command line)". The
+intro preference is exposed as `OptionsPanel.SkipIntro`; the startup notice is
+drawn by Unity. The opening plays by default in every build; a saved Skip
+intro still wins. Self-ending runs (`Boot.IsSelfEnding`) and `--devsave` skip
+it unless `--skip-intro=off`, a run override that is never saved. `[` / `]`
+and Ctrl+Shift+Down / Up step the game speed (saved like the Game page's row)
+and show it for about 1.5 s.
+
+### The PC menu (lane B7)
+
+- **What Escape does** is decided in one place, `PcMenuRouting.Route`. During
+  play (the field, cutscenes and battle, where the game's own Esc menu opened
+  too) it opens the PC menu. On the game's screens with a back action (the save
+  and load screens, the title's Load page, the field menu and its sub-screens,
+  shops, name entry, battle results, the sphere grid) it sends the game's
+  cancel (X, Cross). On an FFXU screen that holds the input (the setup flow) it
+  does nothing, and the screen handles its own back. On the title it opens
+  Settings; the title also shows a Settings choice. F10 opens Settings
+  everywhere. Pad View/Back opens the menu only during play; elsewhere it stays
+  the game's Select (name entry uses it).
+- **A screen that closes on Escape itself** (B12's room map) sets
+  `PcMenuRouting.EscapeClaimed` (a `Func<bool>`, for example from
+  `MapView.Active`). While it returns true, Escape and pad View route to that
+  screen and F10 does nothing, so one press never closes the screen and opens
+  the menu too.
+- **Why withholding Escape is safe.** Per the lane's review search, the game reads
+  scan 0x01 in only two places: `FFEscMenu_update` and the pad map's pair 40
+  (bit 0x1000000, which harness.md notes as the pad word's Esc echo). So
+  withholding Escape loses nothing else. Minus is withheld too (B9's FPS
+  HUD); the game binds nothing to it.
+- **Quit to title** is not offered. N1 found no safe path to the title from an
+  arbitrary game state (see Interop/README.md on map jumps).
+- **Pause.** The menu holds the game through `GameHost.HoldPause`, its own
+  owner of the shared native pause, so it never resumes another holder's pause.
+- **Audio.** Master and Background volume go to `AudioListener.volume`: the
+  game's mix, the replacement tracks and the movies all play through it, so
+  nothing is scaled twice. Music, Sound effects and Voice go to the game's own
+  levels (`FfxGame.SetAudioVolume`), at start-up and on change only. Movies sets
+  `MovieView.Volume`.
+- **Graphics.** The defaults are render scale 100 %, no upscaler and no AA:
+  the reference picture. The Upscaling and Anti-aliasing rows are not shown.
+  They return once the classic camera's post path is proven: StateView3D sets
+  `renderPostProcessing = false` on that camera, and URP's FSR, STP and AA all
+  need it (turning it on would also apply the pipeline's default volume).
+  Render scale stays: below 100 % it is a plain bilinear stretch, and its row
+  says "stretched". It applies to a runtime copy of the pipeline asset, never
+  the tracked one, and the copy's upscaling filter is left as shipped.
+  Brightness multiplies the decode by `_PcBrightness`. At 1.0 (the default,
+  also the shader property's default) that is an exact float identity, so the
+  decode is bit-identical to the classic one.
+- **Warm-up.** `PauseView.WarmUp` runs from the first `Ui` frame after the game
+  starts, whether Ui was built at scene load or deferred after setup. It shows
+  each page at opacity 0.01 for a frame (an opacity-0 tree is skipped by the
+  renderer, so it would warm nothing), adds the menu's glyphs to the font atlas,
+  and runs one hidden backdrop capture. Escape opens the menu only once it is warm.
+- **Showing and hiding.** The menu's layers (the dim, the box, the cutscene
+  pause) stay in the tree, displayed, and move on or off screen with a
+  translate on `DynamicTransform` elements. `display:none` throws away a
+  subtree's render data, which is rebuilt (and allocates) when shown, and
+  `visibility` is inherited, so it restyles the whole subtree.
+- **Measuring.** `--pc-menu-metrics` logs the first two frames' panel phase
+  after each open. `--selftest-pc-menu-bench --devsave=7` (on the real GPU, at
+  1920×1080) logs one `ffx pc-menu ...` line per phase and exits 1 if a gate
+  fails. It first measures a reference window, `closed_paused`: the game paused
+  the way the menu pauses it, with the menu shut. Then it opens the menu cold
+  (gate: frames +0 and +1 within 1 ms of the pre-open mean), waits 30 frames
+  (`after_open`, reported, not gated: B14's one-time pre-menu save thumbnail
+  readback lands there), idles 300 frames, moves on Home 300 frames, cycles
+  through Settings 300 frames, then opens warm and idles again. Each window has
+  the Mono heap growth with the GC disabled, Boehm's allocated bytes (Linux),
+  the UI Toolkit and GPU times, and the growth per phase. The allocation gate
+  is 0 growth. `GC.GetAllocatedBytesForCurrentThread()` reads 0 on the players'
+  Mono, so it is not used. `--pc-menu-alloc-trace` adds per-system growth and
+  the slow systems around each open, to find allocators.
 
 Script dialogue and battle help use the live window's native macro resolver
 before snapshot publication, and stored alongside the held snapshot without copying its game state. `UiText.Message` retains TO formatting tokens
@@ -32,6 +109,9 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-menu --devsave=7`
 - `--selftest-battle --devsave=7 --battle=3,0,0`
 - `--selftest-ux --devsave=7`
+- `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
+  named, back one, the notice hidden); the UX check runs the same step after the menu's.
+- `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
 - Add `--ux-shots=DIR` to save PNGs of the screens visited in that run; the
   same flag also captures opening, autosave, save/load, results and grid
   screens when visited manually. Use a fresh data directory per check.
