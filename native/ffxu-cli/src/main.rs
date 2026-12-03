@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const USAGE: &str = "ffxu doctor --game-dir DIR [--cache DIR]\nffxu import --game-dir DIR --cache DIR [--map LEVEL]... [--character NAME]... [--all] [--include-motions] [--jobs N]\nffxu import --game-dir DIR --list";
+const USAGE: &str = "ffxu doctor --game-dir DIR [--cache DIR]\nffxu import --game-dir DIR --cache DIR [--map LEVEL]... [--character NAME]... [--movie NAME]... [--all] [--include-motions] [--jobs N]\nffxu import --game-dir DIR --list";
 const BUILD: &str = "0537b2a1047f3266e73495cd4e35f63f0777f4231d417699f979954686da686d";
 const SUFFIX: &str = ".dae.phyre";
 const PREFIX: &str = "ffx_data/gamedata/ps3data/";
@@ -19,6 +19,7 @@ enum Kind {
     Layers,
     Character,
     Motions,
+    Movie,
 }
 
 impl Kind {
@@ -28,6 +29,7 @@ impl Kind {
             Self::Layers => "map2d",
             Self::Character => "chr",
             Self::Motions => "chr-motions",
+            Self::Movie => "movie",
         }
     }
 
@@ -37,6 +39,7 @@ impl Kind {
             Self::Layers => importer.import_map_layers(name, cache),
             Self::Character => importer.import_character(name, cache),
             Self::Motions => importer.import_character_motions(name, cache),
+            Self::Movie => importer.import_movie(name, cache),
         }
     }
 }
@@ -85,6 +88,7 @@ struct Options {
     cache: Option<PathBuf>,
     maps: Vec<String>,
     characters: Vec<String>,
+    movies: Vec<String>,
     all: bool,
     include_motions: bool,
     list: bool,
@@ -109,6 +113,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
             Some("--cache") if options.cache.is_none() => options.cache = Some(value()?.into()),
             Some("--map") => options.maps.push(text()?),
             Some("--character") => options.characters.push(text()?),
+            Some("--movie") => options.movies.push(text()?),
             Some("--all") if !options.all => options.all = true,
             Some("--include-motions") if !options.include_motions => options.include_motions = true,
             Some("--list") if !options.list => options.list = true,
@@ -335,8 +340,11 @@ fn import(options: &Options, game: &Path) -> Result<(), Box<dyn std::error::Erro
             .ok_or_else(|| format!("character not found: {name}"))?;
         classify_for_import(&model, &mut jobs, options);
     }
+    for name in &options.movies {
+        jobs.insert((Kind::Movie, name.to_ascii_lowercase()), String::new());
+    }
     if jobs.is_empty() {
-        return Err("no import jobs; choose --map, --character, or --all".into());
+        return Err("no import jobs; choose --map, --character, --movie, or --all".into());
     }
     let cache =
         ffx_import::cache_directory(options.cache.as_deref().ok_or("--cache is required")?, game)?;
@@ -358,6 +366,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 || o.include_motions
                 || !o.maps.is_empty()
                 || !o.characters.is_empty()
+                || !o.movies.is_empty()
                 || o.jobs.is_some()
             {
                 return Err("doctor only accepts --game-dir and --cache".into());
@@ -405,6 +414,12 @@ mod tests {
         assert_eq!(jobs.len(), 5);
         assert!(jobs.contains_key(&(Kind::Layers, "/map/bsil/bsil00/".into())));
         assert!(jobs.contains_key(&(Kind::Motions, "c001".into())));
+    }
+
+    #[test]
+    fn movie_is_an_explicit_import_option() {
+        assert!(parse(["--movie", "synthetic.webm"].map(OsString::from)).is_ok());
+        assert!(parse(["--movie"].map(OsString::from)).is_err());
     }
 
     #[test]

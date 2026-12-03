@@ -261,6 +261,12 @@ impl Classic {
         open.importer.flash_movie(name)
     }
 
+    /// An original movie copied to the local classic cache; the game archive is read only.
+    pub fn import_movie(&self, name: &str) -> Option<PathBuf> {
+        let open = lock(&self.open).clone()?;
+        open.importer.import_movie(name, &open.cache).ok()
+    }
+
     /// The game's sounds of kind `kind` (`music`, `sfx`, `voice`) by id, with
     /// their names and samples (`ffx_import::sounds`; `language` for sound
     /// effects and voice: `us`, `jp`).

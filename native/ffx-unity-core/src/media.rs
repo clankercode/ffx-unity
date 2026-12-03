@@ -507,6 +507,7 @@ fn push_command(e: &mut Exec, args: &Args) -> Ret {
 /// playing is silenced (now replaced) or given the settings' volume again
 /// (no longer replaced, e.g. replacements switched off).
 fn main_loop(e: &mut Exec, args: &Args) -> Ret {
+    apply_movie_skip(e);
     let mut holds: Vec<(u32, u32)> = Vec::new();
     let mut track: Option<(u32, u32)> = None;
     if let Ok(mut s) = audio().lock()
@@ -605,6 +606,67 @@ fn movies() -> &'static Mutex<VecDeque<MovieEvent>> {
 static MOVIE_MUTED: AtomicBool = AtomicBool::new(false);
 /// The player whose movie is the manager's (the last opened one with sound).
 static MOVIE_PLAYER: AtomicU32 = AtomicU32::new(0);
+static SKIP_PLAYER: AtomicU32 = AtomicU32::new(0);
+
+fn may_skip(state: MovieState, player: u32, manager: u32) -> bool {
+    player != 0
+        && manager != 0
+        && manager.checked_add(0x38) == Some(player)
+        && state.player == player
+        && state.playing
+        && !state.ended
+        && state.frame < 0xfffe
+}
+
+pub fn request_skip(shared: &ffx_host::exec::Shared, player: u32) -> bool {
+    let state = movie_state(shared);
+    if player == 0 || state.player != player || !state.playing || state.ended {
+        return false;
+    }
+    SKIP_PLAYER.store(player, Ordering::Release);
+    true
+}
+
+fn apply_movie_skip(e: &mut Exec) {
+    let player = SKIP_PLAYER.swap(0, Ordering::AcqRel);
+    if player == 0 {
+        return;
+    }
+    let manager: u32 = e.mem().read(FMV_MANAGER);
+    if !may_skip(movie_state(e.shared()), player, manager)
+        || e.mem().read::<u8>(manager + 0x6d2) == 0
+    {
+        return;
+    }
+    // Same seek and completion flags as the game's armed movie skip. The
+    // script owns the actual teardown, especially for pause-at-end movies.
+    let mut args = Args {
+        ecx: player,
+        edx: 0,
+        stack: Vec::new(),
+        slots: 0,
+    };
+    let Ok(end) = e.call(0x00a2_7c40, Conv::Thiscall, &args) else {
+        return;
+    };
+    let hi = end.edx.unwrap_or(0);
+    if end.eax == 0 && hi == 0 {
+        return;
+    }
+    args.stack.extend([end.eax, hi]);
+    if e.call(0x00a2_7e10, Conv::Thiscall, &args).is_err() {
+        return;
+    }
+    let mut mem = e.mem();
+    mem.write(manager + 0x6e0, 0xfffeu32);
+    mem.write(manager + 0x6d8, 0xfffeu32);
+    mem.write(0x00cd_ed31, 1u8);
+    if mem.read::<u8>(manager + 0x720) == 0 {
+        mem.write(manager + 0x6d0, 0u8);
+    }
+    mem.write(manager + 0x74c, 0u8);
+    mem.write(manager + 0x710, 1u8);
+}
 
 /// Silences the movie's own sound while Unity plays a replacement.
 pub fn set_movie_muted(on: bool) {
@@ -668,6 +730,7 @@ fn movie_open(e: &mut Exec, args: &Args) -> Ret {
         .unwrap_or(Ret::eax(u32::MAX));
     let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
     if !name.to_ascii_lowercase().contains("_480") {
+        SKIP_PLAYER.store(0, Ordering::Release);
         MOVIE_PLAYER.store(args.ecx, Ordering::Release);
     }
     note_movie(MovieEvent {
@@ -720,6 +783,7 @@ pub struct MovieState {
     pub ended: bool,
     /// The player that plays it.
     pub player: u32,
+    pub id: u32,
 }
 
 /// The manager's movie now (read from the game's memory).
@@ -751,6 +815,7 @@ pub fn movie_state(shared: &ffx_host::exec::Shared) -> MovieState {
     MovieState {
         playing: read_u8(m + 0x6d0) != 0,
         frame: read_u32(m + 0x6d8),
+        id: read_u32(m + 0x6dc),
         paused: read_u8(m + 0x6fc) != 0,
         ended: read_u8(m + 0x710) != 0,
         player: MOVIE_PLAYER.load(Ordering::Acquire),
@@ -760,6 +825,36 @@ pub fn movie_state(shared: &ffx_host::exec::Shared) -> MovieState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn movie_skip_rejects_stale_players_and_ended_or_unstarted_movies() {
+        let active = MovieState {
+            player: 0x1038,
+            playing: true,
+            frame: 2,
+            ..MovieState::default()
+        };
+        assert!(may_skip(active, 0x1038, 0x1000));
+        assert!(!may_skip(active, 0, 0x1000));
+        assert!(!may_skip(active, 0x2038, 0x1000));
+        assert!(!may_skip(active, 0x1038, 0x2000));
+        assert!(!may_skip(
+            MovieState {
+                ended: true,
+                ..active
+            },
+            0x1038,
+            0x1000
+        ));
+        assert!(!may_skip(
+            MovieState {
+                playing: false,
+                ..active
+            },
+            0x1038,
+            0x1000
+        ));
+    }
 
     #[test]
     fn replaced_ids_are_kept_per_kind() {
