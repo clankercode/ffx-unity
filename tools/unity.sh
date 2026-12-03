@@ -10,6 +10,35 @@ usage() {
 editor() {
     flock --exclusive --no-fork "$scratch/unity.lock" "$root/tools/capped.sh" nice -n 10 unity "$@"
 }
+# The project folder may be open in someone's interactive editor (Unity refuses a
+# second editor on one project). Then, or with FFXU_UNITY_MIRROR=1, editor runs use a
+# mirror under .scratch/: the sources are copied in before each run (Library/ and the
+# other caches stay with the mirror, so later runs are quick). Players and logs still
+# land under .build/ and .scratch/. FFXU_UNITY_MIRROR=0 forces the live folder.
+live_project_open() {
+    local pid
+    for pid in $(pgrep -f -- "-projectpath $project( |\$)" 2>/dev/null || true); do
+        [[ -r /proc/$pid/cmdline ]] && return 0
+    done
+    return 1
+}
+use_mirror() {
+    case ${FFXU_UNITY_MIRROR:-auto} in
+        1) return 0 ;;
+        0) return 1 ;;
+        *) live_project_open ;;
+    esac
+}
+sync_mirror() {
+    local mirror="$scratch/unity-mirror/FFXUnity"
+    mkdir -p "$mirror"
+    rsync -a --delete \
+        --exclude '/Library/' --exclude '/Temp/' --exclude '/Logs/' --exclude '/UserSettings/' \
+        --exclude '/obj/' --exclude '*.csproj' --exclude '*.sln' --exclude '*.slnx' \
+        "$project/" "$mirror/"
+    printf 'Unity project is open elsewhere or a mirror was asked for: using %s\n' "$mirror" >&2
+    project="$mirror"
+}
 run_method() {
     local log="$scratch/unity-$1.log" status=0
     # A unique log avoids stale compiler diagnostics and keeps concurrent callers
@@ -31,6 +60,23 @@ run_method() {
     fi
 }
 mkdir -p "$scratch"
+export FFXU_PLAYER_DIR="$root/.build/player"
+# the .NET SDK for quickbuild: PATH, else ~/tools/dotnet-sdk-*
+if ! command -v dotnet >/dev/null; then
+    for sdk in "$HOME"/tools/dotnet-sdk-1[0-9]; do
+        [[ -x $sdk/dotnet ]] && { export PATH="$sdk:$PATH" DOTNET_ROOT="$sdk"; break; }
+    done
+fi
+case ${1:-} in
+    check|build|test|csproj|settings|configure-splash|open)
+        if use_mirror; then
+            [[ ${1:-} == configure-splash ]] && { printf 'configure-splash edits settings: close the open editor first.\n' >&2; exit 1; }
+            sync_mirror
+        fi ;;
+    quickbuild)
+        # the project files are generated into the folder the editor ran in
+        if use_mirror; then project="$scratch/unity-mirror/FFXUnity"; fi ;;
+esac
 case ${1:-} in
     check) [[ $# == 1 ]] || usage; run_method CompileAll 'compile ok' ;;
     build)
