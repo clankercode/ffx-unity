@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import statistics
 import subprocess
-import tempfile
 import time
 
 
@@ -87,20 +86,17 @@ def run_save(save, ref, entry, player, output, deadline):
     width, height = entry["width"], entry["height"]
     data = Path(".scratch/b5/sweep-data").resolve()
     data.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="runtime-", dir=".scratch/b5") as runtime:
-        cmd = ["timeout", "-k", "10", str(deadline), "tools/capped.sh", "nice", "-n", "10", "env",
-               "-u", "FFX_NO_VFX", "-u", "FFX_NO_CLOTH", "FFX_NO_STEAM=1", "LIBGL_ALWAYS_SOFTWARE=1",
-               f"XDG_RUNTIME_DIR={Path(runtime).resolve()}", "WAYLAND_DISPLAY=no-wayland",
-               "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "PULSE_SERVER=unix:/nonexistent",
-               "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24", str(player),
-               "-force-glcore", "-screen-fullscreen", "0",
-               "-screen-width", str(width), "-screen-height", str(height), "--mute", "--look=classic", f"--devsave={save}",
-               f"--shot={shot}", "--hold-shot", f'--hold-update={row["expected_update"]}', "--hide-actors",
-               f"--data-dir={data}", f"--documents={data / 'documents'}", f"--selftest-timeout={deadline - 5}",
-               "-logFile", str(log)]
-        wait_for_memory()
-        with (output / (name + ".run.log")).open("w") as stream:
-            row["exit_code"] = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT).returncode
+    cmd = ["tools/capped.sh", "nice", "-n", "10", "tools/headless-env.sh", "timeout", "-k", "10", str(deadline),
+           "env", "-u", "FFX_NO_VFX", "-u", "FFX_NO_CLOTH", "FFX_NO_STEAM=1", "LIBGL_ALWAYS_SOFTWARE=1",
+           "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24", str(player),
+           "-force-glcore", "-screen-fullscreen", "0",
+           "-screen-width", str(width), "-screen-height", str(height), "--mute", "--look=classic", f"--devsave={save}",
+           f"--shot={shot}", "--hold-shot", f'--hold-update={row["expected_update"]}', "--hide-actors",
+           f"--data-dir={data}", f"--documents={data / 'documents'}", f"--selftest-timeout={deadline - 5}",
+           "-logFile", str(log)]
+    wait_for_memory()
+    with (output / (name + ".run.log")).open("w") as stream:
+        row["exit_code"] = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT).returncode
     if log.is_file():
         row["log"] = log.name
         row.update(checkpoint(log.read_text(errors="replace"), row["exit_code"], shot.is_file(),
