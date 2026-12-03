@@ -44,8 +44,10 @@ namespace FFXU.Tests
                 var second = MakeLibrary(other);
                 File.WriteAllText(Path.Combine(steam, "steamapps", "libraryfolders.vdf"),
                     $"\"libraryfolders\" {{ \"0\" \"{Escape(steam)}\" \"1\" {{ \"path\" \"{Escape(other)}\" }} }}");
-                var candidates = SetupDiscovery.Search(cli, env, saved, new[] { steam }).ToArray();
+                var result = SetupDiscovery.Search(cli, env, saved, new[] { steam });
+                var candidates = result.Candidates.ToArray();
                 Assert.That(candidates.Select(candidate => candidate.Path), Is.EqualTo(new[] { cli, env, saved, first, second }));
+                Assert.That(result.Libraries, Is.EqualTo(new[] { steam, other }));
                 Assert.That(candidates.Select(candidate => candidate.Missing), Is.EqualTo(new[] { "FFX.exe", null, null, null, null }));
                 File.Delete(Path.Combine(env, "data", "FFX_Data.vbf"));
                 Assert.That(SetupDiscovery.MissingFile(env), Is.EqualTo("data/FFX_Data.vbf"));
@@ -105,6 +107,97 @@ namespace FFXU.Tests
                 Assert.That(SetupSaves.Find(Path.Combine(temp, "none"), true, true, documents, Roots), Is.Null);
             }
             finally { Directory.Delete(temp, true); }
+        }
+
+        [Test]
+        public void SearchListsEmptyLibrariesAndSkipsUnreadablePaths()
+        {
+            var temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var steam = Path.Combine(temp, "steam");
+                var empty = Path.Combine(temp, "empty library");
+                Directory.CreateDirectory(Path.Combine(steam, "steamapps"));
+                Directory.CreateDirectory(Path.Combine(empty, "steamapps"));
+                // A relative path, a NUL and a pipe are not library folders; the search must skip them, not stop.
+                File.WriteAllText(Path.Combine(steam, "steamapps", "libraryfolders.vdf"),
+                    $"\"libraryfolders\" {{ \"0\" \"relative/lib\" \"1\" \"/bad\u0000path\" \"2\" \"C:|x\" \"3\" \"{Escape(empty)}\" }}");
+                var result = SetupDiscovery.Search(null, null, null, new[] { steam, Path.Combine(temp, "no steam here") });
+                Assert.That(result.Candidates, Is.Empty);
+                Assert.That(result.Libraries, Is.EqualTo(new[] { steam, empty }));
+            }
+            finally { Directory.Delete(temp, true); }
+        }
+
+        [Test]
+        public void SymlinkedSteamRootsListOneLibraryAndOneCopy()
+        {
+            if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("symlinks need privileges on Windows");
+            var temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var real = Path.Combine(temp, "debian-installation");
+                MakeLibrary(real);
+                File.WriteAllText(Path.Combine(real, "steamapps", "libraryfolders.vdf"),
+                    $"\"libraryfolders\" {{ \"0\" {{ \"path\" \"{Escape(real)}\" }} }}");
+                var steam = Path.Combine(temp, "steam");
+                var root = Path.Combine(temp, "root");
+                if (!Symlink(real, steam) || !Symlink(real, root)) Assert.Ignore("could not make symlinks here");
+                var result = SetupDiscovery.Search(null, null, null, new[] { steam, root, real });
+                Assert.That(result.Libraries, Is.EqualTo(new[] { steam }));
+                Assert.That(result.Candidates.Select(c => c.Path), Is.EqualTo(new[] { Path.Combine(steam, "steamapps", "common", "FFX") }));
+            }
+            finally { Directory.Delete(temp, true); }
+        }
+
+        private static bool Symlink(string target, string link)
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ln", $"-s \"{target}\" \"{link}\"") { UseShellExecute = false });
+                process!.WaitForExit();
+                return process.ExitCode == 0 && Directory.Exists(link);
+            }
+            catch (Exception) { return false; }
+        }
+
+        [Test]
+        public void BrowserChecksTheFolderInViewAndListsItsSubfolders()
+        {
+            var temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var game = MakeGame(Path.Combine(temp, "FINAL FANTASY FFX&FFX-2 HD Remaster"));
+                Directory.CreateDirectory(Path.Combine(temp, "b"));
+                Directory.CreateDirectory(Path.Combine(temp, ".hidden"));
+                var parent = SetupBrowser.Inspect(temp);
+                Assert.That(parent.Subfolders, Is.EqualTo(new[] { "b", "FINAL FANTASY FFX&FFX-2 HD Remaster" }));
+                Assert.That(parent.Missing, Is.EqualTo("FFX.exe"));
+                Assert.That(SetupBrowser.Inspect(game).Missing, Is.EqualTo("msvcr110.dll"));
+                File.WriteAllText(Path.Combine(game, "msvcr110.dll"), "fake runtime");
+                Assert.That(SetupBrowser.Inspect(game + Path.DirectorySeparatorChar).Missing, Is.Null);
+                Assert.That(SetupBrowser.Inspect(Path.Combine(temp, "gone")).Exists, Is.False);
+                Assert.That(SetupBrowser.Name(game), Is.EqualTo("FINAL FANTASY FFX&FFX-2 HD Remaster"));
+                Assert.That(SetupBrowser.Complete(Path.Combine(temp, "fin")), Is.EqualTo(new[] { game }));
+                var crumbs = SetupBrowser.Crumbs(game);
+                Assert.That(crumbs[crumbs.Count - 1], Is.EqualTo(("FINAL FANTASY FFX&FFX-2 HD Remaster", game)));
+                Assert.That(crumbs[crumbs.Count - 2].Path, Is.EqualTo(temp));
+            }
+            finally { Directory.Delete(temp, true); }
+        }
+
+        [Test]
+        public void BrowserOffersRealMountsOnly()
+        {
+            var mounts = new[] {
+                ("/", "ext4", DriveType.Fixed), ("/proc", "proc", DriveType.Ram), ("/sys", "sysfs", DriveType.Unknown),
+                ("/run/user/1000", "tmpfs", DriveType.Ram), ("/snap/steam/1", "squashfs", DriveType.Fixed),
+                ("/boot/efi", "vfat", DriveType.Fixed), ("/data", "xfs", DriveType.Fixed), ("/mnt/games", "ntfs3", DriveType.Fixed),
+                ("/run/media/me/USB", "exfat", DriveType.Removable), ("/home", "ext4", DriveType.Fixed), ("/var/lib/docker", "overlay", DriveType.Unknown),
+            };
+            Assert.That(SetupBrowser.UsefulMounts(mounts, false), Is.EqualTo(new[] { "/", "/data", "/mnt/games", "/run/media/me/USB" }));
+            Assert.That(SetupBrowser.UsefulMounts(new[] { ("C:\\", "NTFS", DriveType.Fixed), ("D:\\", "", DriveType.CDRom) }, true),
+                Is.EqualTo(new[] { "C:\\" }));
         }
 
         private static void MakeSave(string folder)
