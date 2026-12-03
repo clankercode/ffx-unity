@@ -74,7 +74,11 @@ For the runtime structural check, replace the shot/hold/hide options with
 URP RenderGraph target; the glow and decode run before the final presentation.
 The projected-layer shader is available for Phase C rebuilt content. The live
 2D layer path uses the game's screen quad/depth projection. The snapshot has
-no near plane field: the near plane is 0.5, matching gd-ffx.
+no near plane field: the near plane is 0.5, matching gd-ffx. F3 shows rolling
+mean and p99 wall-frame time when playing. For a log of the warmed Besaid
+sample instead of a shot, request `--world-frame-times --devsave=7` and use a
+1920×1080 window on a private Xvfb at least that large. It quits after logging
+the sample; llvmpipe results are CPU-rendered, not a GPU performance target.
 
 ## Local evidence
 
