@@ -94,8 +94,30 @@ namespace FFXU.Runtime.UI.Battle
                     && now - _entered > 1.5 && (hud.Portraits.Pending == 0 || now - _entered > 25):
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     Shot("bar-choosing");
+                    if (_shotDir != null) { _phase = 30; _entered = now; break; }
                     if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
                     Tap(host, now); Next(now); break;
+                // A command list longer than the window, laid out from made-up ids (fifteen items): the cursor at the
+                // list's top, then scrolled down and moved back to its middle, then at its end. The rows scroll under
+                // the cursor and the window keeps its height.
+                case 30 when _frame > _shotFrame + 1:
+                    var ids = new byte[30];
+                    for (int i = 0; i < 15; i++) { ids[2 * i] = (byte)i; ids[2 * i + 1] = 0x20; }
+                    ui.Battle.StagedIds = ids; _listStep = 0; ui.Battle.StagedCursor = ListCursors[0];
+                    _phase = 31; _entered = now; break;
+                case 31 when now - _entered > 0.5:
+                    if (ui.Battle.Commands.Cursor != ListRows[_listStep])
+                    { Finish(false, $"the staged command list has its cursor on shown row {ui.Battle.Commands.Cursor}, not {ListRows[_listStep]}, with the cursor on {ListCursors[_listStep]}"); break; }
+                    if (ListNames[_listStep] is { } list) Shot("staged-commands-" + list);
+                    _phase = 32; _entered = now; break;
+                // (a picture is taken at the end of its frame: the state changes in a later one)
+                case 32 when _frame > _shotFrame + 1:
+                    if (++_listStep < ListCursors.Length) { ui.Battle.StagedCursor = ListCursors[_listStep]; _phase = 31; _entered = now; break; }
+                    ui.Battle.StagedIds = null;
+                    _phase = 33; _entered = now; break;
+                case 33 when now - _entered > 0.5:
+                    if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
+                    Tap(host, now); _phase = 2; _entered = now; break;
                 case 20:
                     if (Hover(s, ui, hud, data, host, now)) { Tap(host, now); _phase = 2; _entered = now; }
                     break;
@@ -174,7 +196,24 @@ namespace FFXU.Runtime.UI.Battle
                     _phase = 12; _entered = now; break;
                 case 12 when now - _entered > 0.8:
                     Shot("staged-exchange-picked"); _phase = 13; _entered = now; break;
+                // the same with seven characters and a seven-digit AP amount: what has to fit late in the game
                 case 13 when now - _entered > 0.3 && _frame > _shotFrame + 1:
+                    Stage(s, ui.Battle.End, data, 1234567, 7); _phase = 14; _entered = now; break;
+                case 14 when now - _entered > 0.4:
+                    Stage(s, ui.Battle.End, data, 0, 7); _phase = 15; _entered = now; break;
+                case 15 when now - _entered > 1.4:
+                    if (!ui.Battle.End.SpoilsFit) { Finish(false, "the exchange with seven characters does not fit: a row of its lists is cut off"); break; }
+                    Shot("staged-exchange-full"); _phase = 16; _entered = now; break;
+                // and the page before it: seven rows, eight items and two pieces of gear
+                case 16 when now - _entered > 0.3 && _frame > _shotFrame + 1:
+                    var full = ui.Battle.End.Staged!;
+                    full.State = 0x19; full.GearFull = false;
+                    for (int i = full.Items.Count; i < 8; i++) full.Items.Add(new ItemStack { Slot = (byte)i, Id = (ushort)(0x2000 + i), Count = (byte)(i + 1) });
+                    _phase = 17; _entered = now; break;
+                case 17 when now - _entered > 0.8:
+                    if (!ui.Battle.End.SpoilsFit) { Finish(false, "the results with seven characters and eight items do not fit: a row of the spoils is cut off"); break; }
+                    Shot("staged-results-full"); _phase = 18; _entered = now; break;
+                case 18 when now - _entered > 0.3 && _frame > _shotFrame + 1:
                     ui.Battle.End.Staged = null; ui.Battle.End.StagedView = null;
                     _phase = 6; _staged = true; break;
                 case 6 when !end.Open && (_staged || _shotDir == null):
@@ -188,6 +227,10 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
 
+        // the staged command list: where its cursor goes, the shown row that must be marked then, and the picture
+        private static readonly int[] ListCursors = { 0, 10, 6, 14 }, ListRows = { 0, 7, 3, 7 };
+        private static readonly string?[] ListNames = { "top", null, "middle", "bottom" };
+        private int _listStep;
         private int _rowsSeen, _portraitsSeen, _shotFrame;
         private bool _staged;
 
@@ -347,7 +390,7 @@ namespace FFXU.Runtime.UI.Battle
         /// A made-up results state with the exchange open: the party's own weapons as the gear held (worn), unworn
         /// pieces and a free slot between them, two pieces won, and <paramref name="apLeft"/> AP still to count.
         /// </summary>
-        private static void Stage(Snapshot s, BattleEndView view, BattleData data, uint apLeft)
+        private static void Stage(Snapshot s, BattleEndView view, BattleData data, uint apLeft, int members = 0)
         {
             var e = view.Staged ?? new BattleEnd();
             var v = view.StagedView ?? new BattleView();
@@ -374,6 +417,15 @@ namespace FFXU.Runtime.UI.Battle
                     };
                 if (e.GearSpoils.Count < 2)
                     e.GearSpoils.Add(new GearSpoil { Id = (ushort)(0xb000 + e.GearSpoils.Count), Used = true, NameId = m.WeaponGear.NameId, Character = m.WeaponGear.Character });
+            }
+            // characters who have not joined yet fill the rows up to the number asked for
+            for (short c = 0; c < 7 && e.Rows.Count < members; c++)
+            {
+                bool there = false;
+                foreach (var row in e.Rows) there |= row.Character == c;
+                if (there) continue;
+                e.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = e.Rows.Count < 3 });
+                BitConverter.GetBytes(apLeft).CopyTo(e.Ap, 4 * c);
             }
             e.GearList = v.GearCount; e.Top = Math.Max(0, Math.Min(3, v.GearCount - 6));
             e.Items.Add(new ItemStack { Slot = 0, Id = 0x2000, Count = 2 });

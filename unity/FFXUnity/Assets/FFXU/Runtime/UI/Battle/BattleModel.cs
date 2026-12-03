@@ -4,6 +4,21 @@ using FFXU.Api;
 
 namespace FFXU.Runtime.UI.Battle
 {
+    /// <summary>A long list shown a few rows at a time: the window scrolls only when the cursor leaves it.</summary>
+    public static class ListWindow
+    {
+        /// <summary>The first row to show of <paramref name="count"/>, <paramref name="rows"/> at a time, from the last <paramref name="top"/>.</summary>
+        public static int Top(int top, int cursor, int count, int rows)
+        {
+            if (cursor >= 0)
+            {
+                if (cursor < top) top = cursor;
+                else if (cursor >= top + rows) top = cursor - rows + 1;
+            }
+            return Math.Clamp(top, 0, Math.Max(0, count - rows));
+        }
+    }
+
     /// <summary>A battle actor taking part, from the native battle view.</summary>
     public sealed class BattlerInfo
     {

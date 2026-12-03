@@ -22,7 +22,7 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     internal sealed class CtbBar
     {
-        internal const float Big = 58, Small = 34, Gap = 4, Travel = 54, Info = 46, RowWidth = Big + Travel + Info;
+        internal const float Big = 58, Small = 34, Gap = 4, Travel = 54, Info = 62, RowWidth = Big + Travel + Info;
         /// <summary>A row's slide to its new place, seconds (the brief: at most 0.2).</summary>
         internal const float Slide = 0.18f;
         private const float SmallScale = Small / Big, Half = Big / 2;

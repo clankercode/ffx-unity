@@ -302,6 +302,19 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ALongListShowsAWindowThatScrollsOnlyWhenTheCursorLeavesIt()
+        {
+            Assert.That(ListWindow.Top(0, 2, 3, 8), Is.EqualTo(0), "a short list is shown whole");
+            Assert.That(ListWindow.Top(0, 7, 20, 8), Is.EqualTo(0), "the last row of the window is still inside it");
+            Assert.That(ListWindow.Top(0, 8, 20, 8), Is.EqualTo(1), "one past the end scrolls one row");
+            Assert.That(ListWindow.Top(5, 9, 20, 8), Is.EqualTo(5), "moving inside the window scrolls nothing");
+            Assert.That(ListWindow.Top(5, 3, 20, 8), Is.EqualTo(3), "above the window: the cursor's row comes first");
+            Assert.That(ListWindow.Top(12, 19, 20, 8), Is.EqualTo(12), "the list's end");
+            Assert.That(ListWindow.Top(12, -1, 14, 8), Is.EqualTo(6), "a list that got shorter, with no cursor: the window moves up to its end");
+            Assert.That(ListWindow.Top(4, 0, 0, 8), Is.EqualTo(0), "an empty list");
+        }
+
+        [Test]
         public void ACharacterWithNothingToGainReadsAsFull()
         {
             var v = Parse(Battle());
