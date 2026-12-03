@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Adapted from gd-ffx; see THIRD-PARTY-NOTICES.md.
+
 //! Unity's real-time callback: stereo interleaved at the host's fixed rate.
 use crate::platform::{AUDIO_RATE, Bridge};
 use std::sync::Arc;

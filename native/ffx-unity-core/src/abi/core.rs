@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Adapted from gd-ffx; see THIRD-PARTY-NOTICES.md.
+
 //! Lifecycle, snapshot, input and audio ABI.
 use super::{Buf, string, with_game, write_error, write_json, write_text};
 use crate::game::{BRIDGE, Game};
