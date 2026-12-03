@@ -48,6 +48,9 @@ namespace FFXU.Runtime.UI.Battle
         {
             public ClassicLibrary.Instance? Model;
             public double Built, First;
+            // a person's head: the bone that was highest when it was first framed, and the height it stood then
+            public int Head = -1;
+            public float Height;
             public readonly List<Draw> Draws = new();
         }
 
@@ -192,9 +195,10 @@ namespace FFXU.Runtime.UI.Battle
             string drawn = "no model";
             if (StateView3D.Instance?.ActorModel((ushort)b.Slot) is { } model && model.Parts.Count > 0)
             {
-                var bounds = model.Parts[0].Renderer.bounds;
-                foreach (var part in model.Parts) if (part.Renderer != null) bounds.Encapsulate(part.Renderer.bounds);
-                drawn = $"{bounds.min:F1}..{bounds.max:F1} in {model.Parts.Count} part(s)";
+                drawn = "";
+                foreach (var part in model.Parts)
+                    if (part.Renderer != null)
+                        drawn += $" [{part.Renderer.GetType().Name} {part.Renderer.name} {(part.Renderer.enabled ? "on" : "off")} size {part.Renderer.bounds.size:F1}]";
             }
             return $"root {root:F1}, {actor.Bones.Count} bones {min:F1}..{max:F1}, meshes {drawn}";
         }
@@ -351,7 +355,7 @@ namespace FFXU.Runtime.UI.Battle
             // a model is skinned when a camera first draws it: its first frames have nothing to show
             if (list.Draws.Count == 0) { c.Why = "nothing to draw"; return false; }
             if (now - list.First < 0.25) { c.Why = "new"; return false; }
-            if (!Aim(actor, b, model, s, v, out var centre, out var direction, out float radius)) { c.Why = "no framing"; return false; }
+            if (!Aim(actor, b, model, list, s, v, out var centre, out var direction, out float radius)) { c.Why = "no framing"; return false; }
             if (cell < Lives && c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
             {
                 // a live avatar: the camera eases after its subject
@@ -434,7 +438,7 @@ namespace FFXU.Runtime.UI.Battle
         /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
         /// from the front), a little to one side and above.
         /// </summary>
-        private static bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, Snapshot s, BattleView v, out Vector3 centre, out Vector3 direction, out float radius)
+        private static bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, Snapshot s, BattleView v, out Vector3 centre, out Vector3 direction, out float radius)
         {
             var root = GameStateView.FieldPoint(a.Position);
             direction = Vector3.forward; centre = root; radius = 0;
@@ -452,12 +456,33 @@ namespace FFXU.Runtime.UI.Battle
             centre = box.center;
             // the party's own are people whatever their pose; anything else is framed by its shape
             bool person = b.Index < 8;
-            if (person || h > 1.35f * w)
+            int bones = a.Bones.Count;
+            if (person)
+            {
+                // The head is the bone that is highest as the battler stands at the battle's start. It is followed
+                // from then on, so a leap or a fall keeps the face in the picture.
+                if ((uint)list.Head >= (uint)bones)
+                {
+                    list.Head = -1; list.Height = Mathf.Max(h, w);
+                    float best = float.NegativeInfinity;
+                    for (int i = 0; i < bones; i++)
+                    {
+                        var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
+                        if (box.Contains(p) && p.y > best) { best = p.y; list.Head = i; }
+                    }
+                }
+                if (list.Head >= 0)
+                {
+                    radius = .19f * list.Height;
+                    centre = GameStateView.BonePoint(a.World, a.Bones[list.Head].Matrix) - .45f * radius * Vector3.up;
+                }
+                else radius = .36f * size.magnitude;
+            }
+            else if (h > 1.35f * w)
             {
                 // head and shoulders: the bones near the top say where the head is
-                radius = person ? .19f * Mathf.Max(h, w) : Mathf.Max(.30f * h, .50f * w);
+                radius = Mathf.Max(.30f * h, .50f * w);
                 float top = min.y, band;
-                int bones = a.Bones.Count;
                 for (int i = 0; i < bones; i++)
                 {
                     var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
