@@ -26,6 +26,13 @@ entry, move it into that lane's brief and delete it here.
   muted when headless (batch mode, no graphics device, or a self-test, bench or shot flag), unless `--audio` is
   given; `--mute` always mutes. Given to the B6 reviewer (review-audio-movies).
 
+## Remaster look
+
+- **Caustic glass behind the Esc menu** (owner, 2026-12-04): a reusable caustics source and a blur-from-mask pass,
+  first as the Esc menu's moving water-glass backdrop, with a dev-only Developer page (polarity and the look's
+  values). Brief: `briefs/R3-caustic-glass.md`. Next lane when fewer than 8 agents are running; the menu wiring
+  waits for B7 to land.
+
 ## Native
 
 - **Voice stall after a movie's natural end, under load** (found by the B6 review, 2026-12-03). After Luca's movie
