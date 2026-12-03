@@ -84,4 +84,4 @@ worker and its control bit forced on. Nothing checks that a jump is safe from
 an arbitrary field, battle or cut-scene state, so a frame-boundary job alone
 is not enough.
 
-Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker.
+Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker. `ClassicRecentJson` (`ffxu_classic_recent`, `abi/import_recent.rs`) lists the latest classic imports and their state for the loading screen; any thread.

@@ -61,6 +61,10 @@ namespace FFXU.Runtime
         }
         public bool Failed(string kind, string name) => _errors.Contains((kind, name));
 
+        /// <summary>The loaded model <c>kind name</c> if this library already holds it; never starts an import (B8's showcase).</summary>
+        internal Asset? Held(string kind, string name) =>
+            _assets.TryGetValue((kind, name), out var task) && task.IsCompletedSuccessfully ? task.Result : null;
+
         internal Task<Asset?>? Load(string kind, string name, bool quiet = false)
         {
             var key = (kind, name);

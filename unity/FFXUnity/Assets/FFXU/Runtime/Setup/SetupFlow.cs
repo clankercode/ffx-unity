@@ -18,11 +18,13 @@ namespace FFXU.Runtime.Setup
     public sealed class SetupFlow : MonoBehaviour
     {
         internal static SetupFlow? Instance { get; private set; }
+        /// <summary>The welcome covers the screen (first run, loading, or the folder screens); the loading screen stays away.</summary>
+        internal bool Covering => _active || _changing;
         private static readonly string[] Languages = { "Japanese", "English", "French", "German", "Italian", "Spanish", "Korean", "Chinese" };
         private GameHost _host = null!;
         private PanelSettings _settings = null!;
         private VisualElement _root = null!, _card = null!;
-        private Label _title = null!, _copy = null!, _status = null!, _map = null!;
+        private Label _title = null!, _copy = null!, _status = null!;
         private ProgressBar _progress = null!;
         private ScrollView _body = null!;
         // Below the scrolling body: the screen's main action and its check, always in view.
@@ -34,7 +36,7 @@ namespace FFXU.Runtime.Setup
         private SetupChoice? _saved;
         private SetupDiscovery.Candidate? _candidate;
         private IReadOnlyList<SetupDiscovery.Candidate> _candidates = Array.Empty<SetupDiscovery.Candidate>();
-        private bool _selfTest, _badTest, _missingRuntimeTest, _bootErrorTest, _changing, _loading, _preferredInvalid, _mapVisible;
+        private bool _selfTest, _badTest, _missingRuntimeTest, _bootErrorTest, _changing, _loading, _preferredInvalid;
         // --selftest-firstrun=shots --firstrun-shot-dir=DIR [--firstrun-browse=FOLDER]: walk the welcome's screens without choosing, saving a picture of each.
         private bool _shotsTest;
         private string? _shotDir;
@@ -42,7 +44,7 @@ namespace FFXU.Runtime.Setup
         private int _welcomeFrames;
         private bool _uiWarmed;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
-        private double _accept, _welcome, _testDeadline, _nextMapProgress, _bootDeadline;
+        private double _accept, _welcome, _testDeadline, _bootDeadline;
         private string _data = "", _cache = "", _documents = "";
 
         internal static void Begin(GameHost host)
@@ -115,8 +117,6 @@ namespace FFXU.Runtime.Setup
             _root.AddToClassList("setup-root");
             _horizon = new VisualElement { pickingMode = PickingMode.Ignore };
             _horizon.AddToClassList("setup-horizon"); _root.Add(_horizon); Ui.Show(_horizon, false);
-            _map = new Label("Preparing the next area…") { pickingMode = PickingMode.Ignore };
-            _map.AddToClassList("setup-map"); _root.Add(_map); Ui.Show(_map, false);
             _card = new VisualElement(); _card.AddToClassList("setup-frame"); _root.Add(_card);
             var brand = new Label("FFX Unity") { pickingMode = PickingMode.Ignore };
             brand.AddToClassList("setup-brand"); _card.Add(brand);
@@ -677,15 +677,6 @@ namespace FFXU.Runtime.Setup
                     Debug.Log($"FFXU setup: {(opening.Waiting ? "notice" : "opening bypassed")} in {now - _accept:F3}s after acceptance");
                     if (_selfTest) FinishTest(opening.Waiting);
                 }
-            }
-            bool map = !_active && !_changing && _host.View.Current is { } snapshot && StateView3D.Instance is { } world
-                && MapPrefetch.IsMapLevel(snapshot.World.Level) && world.MapLevel != snapshot.World.Level;
-            if (_mapVisible != map) { _mapVisible = map; Ui.Show(_map, map); _nextMapProgress = 0; }
-            if (map && Time.realtimeSinceStartupAsDouble >= _nextMapProgress)
-            {
-                _nextMapProgress = Time.realtimeSinceStartupAsDouble + 0.25;
-                var (requested, finished, _) = FfxGame.ClassicProgress();
-                _map.text = requested > finished ? $"Preparing the next area… {finished:N0}/{requested:N0} files" : "Preparing the next area…";
             }
         }
 

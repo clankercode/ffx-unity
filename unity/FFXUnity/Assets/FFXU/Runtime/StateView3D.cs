@@ -39,6 +39,8 @@ namespace FFXU.Runtime
         private BesaidTest? _test;
         private readonly bool _noMorph = GameSettings.Flag("no-morph");
         public string MapLevel { get; private set; } = "";
+        /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
+        internal ClassicLibrary? Library => _library;
         public (int Models, int PosedBones) Posed { get; private set; }
         public (int Meshes, int Moved) Morphed { get; private set; }
         public int ObjectsPlaced { get; private set; }

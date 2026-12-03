@@ -83,4 +83,14 @@
 .setup-modes .unity-radio-button:checked .unity-radio-button__checkmark { background-color: #ffdda0; }
 
 
-.setup-map { position: absolute; right: 25px; top: 25px; background-color: #143943; color: #e7efdc; font-size: 16px; padding: 8px 13px; }
+/* "Preparing the next area": FFXU's own dark loading screen (LoadingView). */
+.loading-screen { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #05090c; flex-direction: row; align-items: center; }
+.loading-art { position: absolute; left: 8%; top: 12%; bottom: 12%; width: 50%; -unity-background-scale-mode: scale-to-fit; }
+.loading-name { position: absolute; left: 8%; width: 50%; bottom: 7%; -unity-text-align: middle-center; color: #e9dfc4; font-size: 22px; -unity-font-style: bold; letter-spacing: 1px; }
+.loading-list { position: absolute; right: 6%; top: 14%; bottom: 10%; width: 34%; overflow: hidden; }
+.loading-title { color: #f2ead2; font-size: 24px; -unity-font-style: bold; margin-bottom: 14px; }
+.loading-row { color: #e3e6dc; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
+.loading-done-group { margin-top: 14px; }
+.loading-row-done { color: #7d8783; font-size: 13px; margin-bottom: 2px; }
+.loading-more { color: #9aa49f; font-size: 13px; margin-top: 2px; }
+.loading-more-done { color: #69726e; }
