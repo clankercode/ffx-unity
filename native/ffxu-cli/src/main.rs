@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
 use ffx_import::Importer;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

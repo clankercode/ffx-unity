@@ -1,7 +1,9 @@
 // Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Copied from gd-ffx at dc64581; ffx-unity uses pinned local dependencies.
-// Changes: game-data tests under .scratch/, shared cache validation and atomic writes.
+// Changes: game-data tests under .scratch/, shared cache validation and atomic writes,
+// models without meshes (maps, characters) reported as Error::None, a short
+// level name rejected without slicing.
 
 //! The classic importer (docs/importer.md): the game's own maps and
 //! characters, read from the player's `FFX_Data.vbf`, as glTF binaries
@@ -178,9 +180,9 @@ pub fn cache_directory(path: &Path, game: &Path) -> std::io::Result<PathBuf> {
     {
         return Err(denied());
     }
-    let path = resolve(&path)?;
-    if path.starts_with(&game)
-        || path.components().any(|c| {
+    let resolved = resolve(&path)?;
+    if resolved.starts_with(&game)
+        || resolved.components().any(|c| {
             c.as_os_str().eq_ignore_ascii_case("steamapps")
                 || c.as_os_str().eq_ignore_ascii_case("compatdata")
         })
@@ -188,11 +190,22 @@ pub fn cache_directory(path: &Path, game: &Path) -> std::io::Result<PathBuf> {
         return Err(denied());
     }
     for kind in ["map", "map2d", "chr", "chr-motions"] {
-        if path.join(kind).is_symlink() || game.starts_with(path.join(kind)) {
+        if resolved.join(kind).is_symlink() || game.starts_with(resolved.join(kind)) {
             return Err(denied());
         }
     }
+    // The checks use the resolved path; the caller gets the absolute one
+    // (no `\\?\` verbatim prefix on Windows in the paths Unity loads).
     Ok(path)
+}
+
+/// A model without mesh segments has nothing to draw: [`Error::None`], as
+/// for a map without a 3D model, not a failure.
+fn none_without_meshes<T>(r: Result<T>, what: impl FnOnce() -> String) -> Result<T> {
+    match r {
+        Err(Error::Model(e)) if e.contains("no PMeshSegment") => Err(Error::None(what())),
+        r => r,
+    }
 }
 
 // Create a unique temporary file without following symlinks or clobbering
@@ -222,6 +235,11 @@ fn write_glb(out: &Path, glb: &[u8]) -> std::io::Result<()> {
     let result = result.and_then(|()| std::fs::rename(&tmp, out));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
+        // Another process (ffxu beside the game) published it first and a
+        // reader holds it open (Windows refuses to replace an open file).
+        if glb_format(out) == Some(FORMAT) {
+            return Ok(());
+        }
     }
     result
 }
@@ -1005,7 +1023,10 @@ impl Importer {
     pub fn import_character(&self, model: &str, cache: &Path) -> Result<PathBuf> {
         let path = character_model_path(model).ok_or_else(|| Error::Missing(model.to_string()))?;
         let name = file_stem(&path);
-        self.import(&path, &cache.join("chr").join(format!("{name}.glb")))
+        none_without_meshes(
+            self.import(&path, &cache.join("chr").join(format!("{name}.glb"))),
+            || format!("{model} has no drawable meshes"),
+        )
     }
 }
 
@@ -2041,6 +2062,31 @@ mod tests {
                 .collect()
         };
         assert_eq!(ids_of(&doc), ids_of(&again));
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`): a character
+    /// model without meshes (skeleton-only `k002`) is nothing to draw, not
+    /// a failure, and writes nothing; a cache in the game folder is refused.
+    #[test]
+    fn a_character_without_meshes_is_skipped() {
+        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
+            eprintln!("FFX_GAME_DIR is not set; skipping");
+            return;
+        };
+        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("ffx-import-test-k-{}", std::process::id()));
+        assert!(matches!(
+            imp.import_character("k002", &cache),
+            Err(Error::None(_))
+        ));
+        assert!(matches!(
+            imp.import_character_motions("k002", &cache),
+            Err(Error::None(_))
+        ));
+        assert!(!cache.exists());
+        assert!(cache_directory(&Path::new(&dir).join("cache"), Path::new(&dir)).is_err());
     }
 
     /// On the player's game (skips without `FFX_GAME_DIR`): the opening's

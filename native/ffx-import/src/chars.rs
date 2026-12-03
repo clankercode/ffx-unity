@@ -1,7 +1,8 @@
 // Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Copied from gd-ffx at dc64581; ffx-unity normalizes motion cache names
-// and uses shared atomic GLB writes.
+// Copied from gd-ffx at dc64581; ffx-unity normalizes motion cache names,
+// uses shared atomic GLB writes and reports a model without meshes as
+// Error::None.
 
 //! The game's characters for the remaster's character tools (gd-ffx's R6,
 //! docs/remaster-editor.md "Characters"): every character model in the
@@ -365,7 +366,9 @@ impl Importer {
             return Ok(out);
         }
         let animations = self.character_animations(name)?;
-        let glb = self.model_glb_with(&path, &animations)?;
+        let glb = crate::none_without_meshes(self.model_glb_with(&path, &animations), || {
+            format!("{name} has no drawable meshes")
+        })?;
         crate::write_glb(&out, &glb)?;
         Ok(out)
     }

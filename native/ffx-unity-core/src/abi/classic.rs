@@ -1,3 +1,8 @@
+// Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Ported from gd-ffx at dc64581 (rust/ffx-gd/src/game.rs's #[func]s): Godot
+// Dictionaries and packed arrays become flat JSON and held buffers.
+
 //! Classic archive, binary snapshot, and catalogue entry points.
 use super::{Buf, string, with_game, write_error, write_json, write_text};
 use crate::classic::{Kind, TextureAsk, classic};
@@ -11,6 +16,8 @@ use std::path::{Path, PathBuf};
 thread_local! {
     static ARCHIVE_BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static ARCHIVE_PENDING: RefCell<std::collections::HashMap<&'static str, String>> = RefCell::default();
+    // Why the last classic_open failed: readable before start (NULL g).
+    static OPEN_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 pub(super) fn boundary<R>(fallback: R, f: impl FnOnce() -> R) -> R {
@@ -94,10 +101,13 @@ pub unsafe extern "C" fn ffxu_classic_open(
                     p.remove("textures_finished");
                 });
                 FINISHED_PIXELS.with_borrow_mut(Vec::clear);
+                OPEN_ERROR.with_borrow_mut(String::clear);
                 1
             }
             Err(e) => {
+                let e = format!("classic importer: {e}");
                 unsafe { with_game(g, |g| g.fail(&e)) };
+                OPEN_ERROR.set(e);
                 0
             }
         }
@@ -228,6 +238,7 @@ text_call!(ffxu_weapon_name(record: i64); language; {
         classic().weapon_name(language, u16::from_le_bytes([b[0], b[1]]), b[2], b[3] & 1 != 0)
     }).unwrap_or_default()
 });
+text_call!(ffxu_classic_open_error(); ; OPEN_ERROR.with_borrow(Clone::clone));
 text_call!(ffxu_classic_character_skeleton(); name; classic().character_skeleton(name).unwrap_or_default());
 text_call!(ffxu_classic_texture_uses(); level; classic().texture_uses(level).unwrap_or_default());
 text_call!(ffxu_classic_map_game_data(); level; classic().map_game_data(level).unwrap_or_default());
@@ -540,6 +551,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_open_says_why_without_a_handle() {
+        let mut why = [0 as c_char; 256];
+        let n = unsafe {
+            assert_eq!(
+                ffxu_classic_open(null_mut(), c"no-such-game-folder".as_ptr(), c"x".as_ptr()),
+                0
+            );
+            ffxu_classic_open_error(null_mut(), why.as_mut_ptr(), 256)
+        };
+        assert!(n > 0);
+        let text = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) };
+        assert!(text.to_str().unwrap().starts_with("classic importer: "));
+    }
+
+    #[test]
     fn archive_abi_reads_besaid_and_tidus() {
         use std::ffi::CString;
         use std::time::{Duration, Instant};
@@ -555,6 +581,19 @@ mod tests {
             .join(format!("native-import-abi-{}", std::process::id()));
         let game_str = CString::new(game.as_encoded_bytes()).unwrap();
         let cache_str = CString::new(cache.as_os_str().as_encoded_bytes()).unwrap();
+        // a cache inside the game folder is refused before anything is written
+        let inside = Path::new(&game).join("ffxu-cache-refused");
+        let inside_str = CString::new(inside.as_os_str().as_encoded_bytes()).unwrap();
+        unsafe {
+            assert_eq!(
+                ffxu_classic_open(null_mut(), game_str.as_ptr(), inside_str.as_ptr()),
+                0
+            );
+        }
+        assert!(!inside.exists());
+        let mut why = [0 as c_char; 512];
+        let n = unsafe { ffxu_classic_open_error(null_mut(), why.as_mut_ptr(), 512) };
+        assert!(n > 0);
         unsafe {
             assert_eq!(
                 ffxu_classic_open(null_mut(), game_str.as_ptr(), cache_str.as_ptr()),

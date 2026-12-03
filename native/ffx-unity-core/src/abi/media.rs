@@ -1,3 +1,8 @@
+// Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.)
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Ported from gd-ffx at dc64581 (rust/ffx-gd/src/game.rs's #[func]s): Godot
+// Dictionaries and packed arrays become flat JSON and held buffers.
+
 //! Sound replacement, movie commands, and mix diagnostics.
 use super::classic::{archive_bytes, boundary, input, pending_json};
 use super::{Buf, with_game, write_json};
