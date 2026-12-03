@@ -616,12 +616,14 @@ fn run_game(
         Err(e) => return format!("boot: {e}"),
     };
     let s = exec.shared();
+    // Lane R1: before the snapshots' observer, so an update's draw owners are
+    // stored before its snapshot can be read (a frontend asks for both)
+    crate::fxevents::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
-        crate::fxevents::observe(s);
     }
     if std::env::var_os("FFX_NO_CLOTH").is_none() {
         s.cloth.set_enabled(true);
