@@ -20,9 +20,17 @@ namespace FFXU.Runtime
         private bool _audio, _movie, _natural, _done;
         private double _started, _warmup, _maxMix, _skipAt, _endedAt;
         private double _pictureAt;
-        private long _videoFrame = -1, _maxPictureStep, _firstVideoFrame;
+        private long _videoFrame = -1, _maxPictureStep, _firstVideoFrame, _startNativeFrame, _lastNativeFrame;
+        private double _heldSeconds, _clipLength, _lastPictureAt;
+        private int _largePictureSteps;
+        private long _maxUnexplainedStep;
+        private float _previousRate;
         private bool _speedCheck, _liveSpeed;
-        private double _nextSpeed;
+        private double _nextSpeed, _pauseAt;
+        private bool _pauseCheck;
+        private int _pausePhase;
+        private long _pausedFrame;
+        private UnityEngine.InputSystem.Keyboard? _movieKeys;
         private int _moviePhase, _requestFrame, _traced;
         private long _requestUpdate;
         private long _pulled, _underruns, _dropped, _firstFrame;
@@ -44,6 +52,7 @@ namespace FFXU.Runtime
             test._natural = GameSettings.Flag("movie-natural");
             test._speedCheck = GameSettings.Flag("movie-speed-check");
             test._liveSpeed = GameSettings.Flag("movie-speed-live");
+            test._pauseCheck = GameSettings.Flag("movie-speed-pause");
             test._started = Time.realtimeSinceStartupAsDouble;
             if (!audio || GameSettings.Flag("media-battle")) return;
             test._tone = AudioClip.Create("Synthetic sea stand-in", 48000, 1, 48000, false);
@@ -107,10 +116,27 @@ namespace FFXU.Runtime
                 {
                     _pictureAt = now;
                     _firstVideoFrame = video.frame;
+                    _startNativeFrame = playback.frame;
+                    _clipLength = video.length;
                 }
-                else _maxPictureStep = Math.Max(_maxPictureStep, video.frame - _videoFrame);
+                else
+                {
+                    long step = Math.Abs(video.frame - _videoFrame);
+                    _maxPictureStep = Math.Max(_maxPictureStep, step);
+                    // A presentation hitch can consume several source frames at a normal decoder rate.
+                    // Ceil allows for the unknown fractional source timestamp at the last sample.
+                    double due = (now - _lastPictureAt) * _previousRate * video.frameRate;
+                    bool unexplained = video.frame < _videoFrame || step > Math.Ceiling(due);
+                    if (unexplained) _maxUnexplainedStep = Math.Max(_maxUnexplainedStep, step);
+                    if (step > 2 && _largePictureSteps++ < 8)
+                        Debug.Log(FormattableString.Invariant($"ffx: movie display gap: {_videoFrame}→{video.frame} after {(now - _lastPictureAt) * 1000:F1}ms, native {playback.frame}, decoder {_previousRate:F3}×, frames due {due:F2}, unexplained {unexplained}"));
+                }
+                _lastPictureAt = now;
+                _previousRate = video.playbackSpeed;
                 _videoFrame = video.frame;
+                _lastNativeFrame = playback.frame;
             }
+            if (_pauseCheck && _moviePhase == 2 && movie.PictureVisible && !CheckMoviePause(game, movie, now)) return;
             switch (_moviePhase)
             {
                 case 0 when movie.PictureVisible && playback.frame > 2:
@@ -122,12 +148,12 @@ namespace FFXU.Runtime
                     if (GameSettings.Flag("movie-speed-check"))
                     {
                         var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
-                        if (Math.Abs(video.playbackSpeed - game.Speed) > .001)
+                        if (game.Speed == 1 && Math.Abs(video.playbackSpeed - 1) > .001)
                         {
-                            Finish(false, $"movie decoder speed {video.playbackSpeed:G}×, expected game speed {game.Speed:G}×");
+                            Finish(false, $"movie decoder speed {video.playbackSpeed:G}× at normal game speed");
                             break;
                         }
-                        Debug.Log($"ffx: movie speed check: decoder follows game at {video.playbackSpeed:G}×");
+                        Debug.Log($"ffx: movie speed check: requested {game.Speed:G}×, decoder {video.playbackSpeed:G}×");
                         if (_liveSpeed) _nextSpeed = game.SetSpeed(game.Speed == 1 ? 2 : 1);
                     }
                     var shot = GameSettings.Arg("movie-screenshot");
@@ -138,12 +164,12 @@ namespace FFXU.Runtime
                     if (_speedCheck && _nextSpeed != 0)
                     {
                         var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
-                        if (Math.Abs(video.playbackSpeed - _nextSpeed) > .001)
+                        if (game.Speed != _nextSpeed || !movie.PictureVisible)
                         {
-                            Finish(false, $"live change: movie decoder speed {video.playbackSpeed:G}×, expected {_nextSpeed:G}×");
+                            Finish(false, $"live change to {_nextSpeed:G}× interrupted the movie");
                             break;
                         }
-                        Debug.Log($"ffx: movie speed check: decoder changed live to {_nextSpeed:G}×");
+                        Debug.Log($"ffx: movie speed check: live request {_nextSpeed:G}×, decoder {video.playbackSpeed:G}× (follows measured native rate)");
                     }
                     _moviePhase = 2;
                     _skippedSeq = playback.seq;
@@ -158,7 +184,15 @@ namespace FFXU.Runtime
                     break;
                 case 2 when !movie.PictureVisible && (!playback.playing || playback.ended || movie.MovieName.Length == 0):
                     if (_speedCheck)
-                        Debug.Log(FormattableString.Invariant($"ffx: movie speed check: picture visible for {now - _pictureAt:F3}s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest forward display step {_maxPictureStep} frames"));
+                    {
+                        double visible = now - _pictureAt - _heldSeconds;
+                        Debug.Log(FormattableString.Invariant($"ffx: movie speed check: active picture {visible:F3}s (clip {_clipLength:F3}s; ideal {(_liveSpeed ? "variable" : FormattableString.Invariant($"{_clipLength / game.Speed:F3}s"))}), native {(_lastNativeFrame - _startNativeFrame) / Math.Max(.001, visible):F2} frames/s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest display step {_maxPictureStep} frames"));
+                    }
+                    if (_speedCheck && (_maxUnexplainedStep > 2 || _pauseCheck && _pausePhase != 4))
+                    {
+                        Finish(false, $"movie cadence: largest step {_maxPictureStep}, largest unexplained step {_maxUnexplainedStep}, pause phase {_pausePhase}");
+                        break;
+                    }
                     if (!_natural)
                         Debug.Log($"ffx: movie selftest: native end observed after {game.SnapshotUpdate - _requestUpdate} game update(s), {Time.frameCount - _requestFrame} Unity frame(s)");
                     _moviePhase++;
@@ -225,8 +259,58 @@ namespace FFXU.Runtime
 #endif
         }
 
+        private bool CheckMoviePause(Interop.FfxGame game, MovieView movie, double now)
+        {
+            var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
+            switch (_pausePhase)
+            {
+                case 0:
+                    _movieKeys = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+                    _movieKeys.MakeCurrent();
+                    MovieEscape(true);
+                    _pauseAt = now;
+                    _pausePhase++;
+                    break;
+                case 1:
+                    MovieEscape(false);
+                    if (!game.IsPaused || video.isPlaying)
+                    {
+                        if (now - _pauseAt > 2) Finish(false, "Escape did not hold the movie");
+                        break;
+                    }
+                    _pauseAt = now;
+                    _pausedFrame = video.frame;
+                    _pausePhase++;
+                    break;
+                case 2:
+                    if (video.frame != _pausedFrame || !game.IsPaused) { Finish(false, "movie advanced in the Esc menu"); break; }
+                    if (now - _pauseAt < .5) break;
+                    _heldSeconds += now - _pauseAt;
+                    MovieEscape(true);
+                    _pauseAt = now;
+                    _pausePhase++;
+                    break;
+                case 3:
+                    MovieEscape(false);
+                    if (!game.IsPaused && video.frame > _pausedFrame)
+                    {
+                        if (video.frame - _pausedFrame > 2) { Finish(false, "movie jumped when the Esc menu closed"); break; }
+                        Debug.Log($"ffx: movie speed check: Escape paused at {_pausedFrame}; resumed at {video.frame}");
+                        _pausePhase++;
+                    }
+                    else if (now - _pauseAt > 2) Finish(false, "movie did not resume after Escape");
+                    break;
+            }
+            return !_done;
+        }
+
+        private void MovieEscape(bool pressed) => UnityEngine.InputSystem.InputSystem.QueueStateEvent(_movieKeys!,
+            pressed ? new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape)
+                : new UnityEngine.InputSystem.LowLevel.KeyboardState());
+
         private void OnDestroy()
         {
+            if (_movieKeys != null) UnityEngine.InputSystem.InputSystem.RemoveDevice(_movieKeys);
             _registration?.Dispose();
             if (_tone != null) Destroy(_tone);
         }

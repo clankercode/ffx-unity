@@ -39,10 +39,15 @@ frame. The stock picture is shown behind the game's movie frame by the
 native queue's mean delay plus Unity's DSP buffer (about 200 ms, capped at
 0.5 s), so it meets its sound; it holds a frame when it runs ahead. The offset
 was not measured against a real output device. When the decoder supports it,
-its playback speed follows the game setting, including changes during a movie.
-The native movie still owns the playhead and end: if it cannot keep up, Unity
-holds or corrects the picture rather than running ahead of the game. The native
-FMOD mix still runs on the audio device's clock, not the game clock.
+nonstandard speeds follow the measured native movie rate, with a small rate
+adjustment to correct drift instead of periodic seeks. The native movie owns
+its ending; when it cannot keep up with the requested speed the picture runs
+slower too. At normal speed the decoder retains its original timing policy.
+The native FMOD mix still runs on the audio device's clock, so field and
+battle music and voices retain their original tempo and pitch; effect triggers
+follow the game's updates. On test-box at 1.5× and 2× the field and battle checks
+pulled about 240,000 frames per five seconds, with no drops and one underrun
+in the 2× battle run.
 
 The skip (End, or "Skip the intro"): in the press frame the picture goes
 (black until the game ends the movie), the movie's read callback delivers
@@ -80,11 +85,12 @@ so they pass muted. Add `--audio` to hear them.
   movie's natural end", the known stall in
   `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it shows
   under load). That failure is known and does not block this lane.
-  Add `--movie-speed-check --speed=2` to assert the decoder rate and log
-  the visible duration, first and last frames and largest forward display step.
-  Add `--movie-speed-live` to change the speed during playback and check that
-  the decoder follows it. `--movie-screenshot=PATH` requests a local screenshot
-  before the end.
+  Add `--movie-speed-check --speed=2` to log the active picture duration,
+  measured native rate, and largest display step. Add `--movie-speed-live`
+  to switch speed while the picture is visible, and `--movie-speed-pause` to
+  check that Escape holds the picture and resumes without a jump. Use a real
+  GPU (`tools/test-box.sh (not published)`) for cadence checks. `--movie-screenshot=PATH` requests
+  a local screenshot before the end.
   Never commit it. Both exit on their own after the verdict
   (a 15 s fallback exit covers a stalled quit).
 
