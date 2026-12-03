@@ -78,7 +78,7 @@ namespace FFXU.Runtime.RoomMap
         // each marker on the screen this frame (pixels from the picture's centre, y up), after they gave way to each other
         private readonly Vector2[] _at = new Vector2[MarkerMesh.Capacity];
         private readonly float[] _radius = new float[MarkerMesh.Capacity], _alpha = new float[MarkerMesh.Capacity], _clear = new float[MarkerMesh.Capacity], _extent = new float[MarkerMesh.Capacity];
-        private int _tagSide = 1, _tagShown;
+        private int _tagSide = 1, _tagShown, _chromeKey;
         private readonly byte[] _how = new byte[MarkerMesh.Capacity];
         private int _playerMarker = -1;
         private readonly Rect[] _taken = new Rect[MarkerMesh.Capacity + MaxLabels * 2 + 3];
@@ -807,7 +807,7 @@ namespace FFXU.Runtime.RoomMap
                 var style = _chrome.style;
                 style.left = room.x; style.top = room.y; style.width = room.width; style.height = room.height;
             }
-            if (e < .9f) return;
+            if (e < .9f) { _chromeKey = 0; return; }
             // what a label and its line must not touch: the player's arrow, its tag, the markers, and what was placed before
             int taken = 0;
             bool player = _playerMarker >= 0 && _how[_playerMarker] != 0;
@@ -833,6 +833,17 @@ namespace FFXU.Runtime.RoomMap
             if (taken >= _taken.Length - MaxLabels * 2) taken = _taken.Length - MaxLabels * 2 - 1;
             // the compass, in the panel's top right corner under the badge
             _taken[taken++] = new Rect(room.width * .5f - 28 - 84, -room.height * .5f + 56, 84, 62);
+            // nothing moved since the labels were placed (the room map at rest): they, their lines and the tag stay
+            int key = taken * 397 ^ room.GetHashCode() ^ side * 7919;
+            for (int i = 0; i < taken; i++) key = key * 31 + _taken[i].GetHashCode();
+            for (int i = 0, n = 0; i < _list.Count && n < MaxLabels; i++)
+            {
+                if (_list[i].Label is not { } text) continue;
+                key = key * 31 + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(text) + _labels[n].resolvedStyle.width.GetHashCode() * 17 + _how[i];
+                n++;
+            }
+            if (key == _chromeKey) return;
+            _chromeKey = key;
             int used = 0;
             for (int i = 0; i < _list.Count && used < MaxLabels; i++)
             {
