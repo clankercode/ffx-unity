@@ -26,42 +26,91 @@ namespace FFXU.Runtime.Setup
             return File.Exists(Path.Combine(path, "data", "FFX_Data.vbf")) ? null : "data/FFX_Data.vbf";
         }
 
+        /// <summary>What a search found: every game copy (in search order) and every Steam library it read.</summary>
+        public sealed class Result
+        {
+            public readonly IReadOnlyList<Candidate> Candidates;
+            /// <summary>Every Steam library folder found, with or without a copy of the game (for quick links).</summary>
+            public readonly IReadOnlyList<string> Libraries;
+            internal Result(IReadOnlyList<Candidate> candidates, IReadOnlyList<string> libraries) => (Candidates, Libraries) = (candidates, libraries);
+        }
+
         // Caller runs this on a worker; return a snapshot, not a filesystem-backed iterator.
-        public static IReadOnlyList<Candidate> Search(string? argument, string? environment, string? saved, IEnumerable<string>? steamRoots = null)
+        // Paths are compared resolved (Steam's ~/.steam/steam, ~/.steam/root and ~/.local/share/Steam are usually one
+        // folder); the first spelling found is the one shown. A library or path that cannot be read is skipped.
+        public static Result Search(string? argument, string? environment, string? saved, IEnumerable<string>? steamRoots = null)
         {
             var candidates = new List<Candidate>();
+            var libraries = new List<string>();
             var known = new HashSet<string>(PathComparer);
+            var seenLibraries = new HashSet<string>(PathComparer);
             void Add(string? path, string source)
             {
                 if (string.IsNullOrWhiteSpace(path)) return;
                 var normalized = Absolute(path!);
-                if (known.Add(normalized ?? path!))
-                    candidates.Add(new Candidate(normalized ?? path!, source, normalized == null ? "FFX.exe" : MissingFile(normalized)));
+                if (!known.Add(normalized == null ? path! : Resolved(normalized))) return;
+                string? missing;
+                try { missing = normalized == null ? "FFX.exe" : MissingFile(normalized); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { missing = "FFX.exe"; }
+                candidates.Add(new Candidate(normalized ?? path!, source, missing));
             }
             Add(argument, "Command line");
             Add(environment, "Environment");
             Add(saved, "Saved choice");
-            var seenLibraries = new HashSet<string>(PathComparer);
             foreach (var root in steamRoots ?? SteamRoots())
             {
                 var libraryRoot = Absolute(root);
-                if (libraryRoot == null) continue;
+                if (libraryRoot == null || !Directory.Exists(Path.Combine(libraryRoot, "steamapps"))) continue;
                 InspectLibrary(libraryRoot);
-                foreach (var library in LibraryPaths(Read(Path.Combine(libraryRoot, "steamapps", "libraryfolders.vdf"))))
-                {
-                    if (Path.IsPathFullyQualified(library) && Absolute(library) is { } absolute) InspectLibrary(absolute);
-                }
+                foreach (var library in LibraryPaths(Read(Combine(libraryRoot, "steamapps", "libraryfolders.vdf"))))
+                    if (Absolute(library) is { } absolute && IsFullyQualified(library)) InspectLibrary(absolute);
             }
-            return candidates;
+            return new Result(candidates, libraries);
 
             void InspectLibrary(string library)
             {
-                if (!seenLibraries.Add(library)) return;
-                var apps = Path.Combine(library, "steamapps");
-                if (InstallDirectory(Read(Path.Combine(apps, "appmanifest_359870.acf"))) is { } dir)
-                    Add(Path.Combine(apps, "common", dir), "Steam");
+                try
+                {
+                    if (!seenLibraries.Add(Resolved(library))) return;
+                    libraries.Add(library);
+                    var apps = Path.Combine(library, "steamapps");
+                    if (InstallDirectory(Read(Path.Combine(apps, "appmanifest_359870.acf"))) is { } dir)
+                        Add(Path.Combine(apps, "common", dir), "Steam");
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
             }
         }
+
+        private static bool IsFullyQualified(string path)
+        {
+            try { return Path.IsPathFullyQualified(path); }
+            catch (ArgumentException) { return false; }
+        }
+
+        private static string Combine(params string[] parts)
+        {
+            try { return Path.Combine(parts); }
+            catch (ArgumentException) { return ""; }
+        }
+
+        /// <summary>The path with symlinks resolved where the platform can (for de-duplication only).</summary>
+        internal static string Resolved(string path)
+        {
+            if (Windows) return path;
+            try
+            {
+                var real = realpath(path, IntPtr.Zero);
+                if (real == IntPtr.Zero) return path;
+                try { return Marshal.PtrToStringUTF8(real) ?? path; }
+                finally { free(real); }
+            }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return path; }
+        }
+
+        [DllImport("libc", EntryPoint = "realpath", CharSet = CharSet.Ansi, ExactSpelling = true)]
+        private static extern IntPtr realpath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr resolved);
+        [DllImport("libc", EntryPoint = "free", ExactSpelling = true)]
+        private static extern void free(IntPtr pointer);
 
         /// <summary>
         /// A run no person is driving: a self-test (including --selftest-firstrun), a benchmark or shot run, or a
@@ -130,6 +179,7 @@ namespace FFXU.Runtime.Setup
 
         private static string Read(string path)
         {
+            if (path.Length == 0) return "";
             try
             {
                 using var stream = File.OpenRead(path);
@@ -137,7 +187,7 @@ namespace FFXU.Runtime.Setup
                 using var reader = new StreamReader(stream);
                 return reader.ReadToEnd();
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return ""; }
         }
 
         public static IReadOnlyList<string> LibraryPaths(string text)

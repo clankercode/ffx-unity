@@ -1,0 +1,162 @@
+# The minimap and the room map (lane B12)
+
+The game's own minimap is a flat mesh of the walkable floor with two kinds of marker. FFXU does not port it. It
+draws its own: a live 3D picture of the room in the top-right corner, and a room map that grows out of it.
+
+Nothing here comes from the game's files at build time. The room's geometry, textures, walk mesh, exits and place
+names are read from the player's own install while the game runs, and the markers are vector shapes drawn by our
+own shader.
+
+## What the player sees
+
+- **The minimap** (a circle, top right): the room around the player from an angled camera, turned so that where the
+  game's camera looks is up. The walkable floor glows, with a bright rim along its edges and a gate on each exit.
+  The room's real geometry sits under it, darkened and outlined, with everything above head height removed so
+  interiors open up. The place's name hangs just under the circle.
+- **Markers:** the player (an arrow that shows facing), the party, people, creatures, save spheres, treasure chests
+  and exits. Save spheres, chests and exits beyond the circle's edge are pinned to the rim with a pointer.
+- **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
+  of a second while its camera pulls out to frame the whole room in the part of the panel that the title and the
+  legend leave free: the floor and the walls the map draws around it, but the floor never fills less than about
+  70% of that area (walls beyond that run off the panel's edge). The view also turns, as little as it takes, so
+  that the room's long side lies across the panel (`MapPose.YawToFill`; not when that gains under 8%). A compass
+  under the "game held" badge shows where the minimap's up is, also while the map is dragged round. The game is
+  held while it is open. Each exit is labelled with the place it leads to.
+  - Orbit: drag with the left button, the pad's right stick, or the arrow keys.
+  - Zoom: the wheel, the pad's triggers, or a pinch.
+  - Pan: drag with the right button, the pad's left stick, or two fingers.
+  - Close: `M`, Esc, Backspace, `X`, or the pad's B or Start.
+
+The minimap is hidden in battles, events and cutscenes (whenever the player is not in control), in menus, while a
+map loads, and in every automated run that takes pictures (`--shot`, `--selftest*`, `--bench`, `-batchmode`).
+
+## Settings
+
+`UserSettings.Minimap` (`MapSettings`) holds: `Enabled`, `Size` (120 to 260 UI units), `Opacity`, `HeadingUp` and
+`Markers`. The Interface page of the Esc menu (lane B7) is where they belong. Until that lands they can be set for
+one run:
+
+```
+--minimap=on|off  --minimap-size=N  --minimap-opacity=0.35..1  --minimap-rotation=heading|fixed  --minimap-markers=on|off
+```
+
+## How it is drawn
+
+| File | What it does |
+| --- | --- |
+| `MapData.cs` | Parses `ffxu_classic_map_game_data`: the walk mesh, entrances and exits of the current map's event. |
+| `WalkGeometry.cs` | Builds the floor mesh, its rim, the exits' gates and the floor field, off the main thread. |
+| `MapCamera.cs` | The camera pose and projection, the open and close state, and who owns the pause. |
+| `MapMarkers.cs` | Which actors are marked and how; the markers' mesh. |
+| `MapRenderer.cs` | The command buffers that draw the picture. |
+| `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
+| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). |
+| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`). |
+
+The picture is made in two steps, so the costly one need not run every frame:
+
+1. **The room's picture** (`MapRenderer.DrawRoom`). The room's own renderers are drawn with `MapSurface.shader`
+   into a private target from the map's camera. The game's camera and targets are never touched. The shader
+   reduces each surface to a two-tone ramp with a little of its own hue, and writes normals and depth to a second
+   target. `MapComposite.shader` then inks lines where the depth breaks or the surface turns. `MapWalk.shader`
+   draws the floor, rim and gates on top; where the room's geometry hides them they still show, dimmer.
+2. **The frame's picture** (`MapRenderer.DrawPicture`), every frame. The room's picture is carried into the current
+   view by a homography of the ground plane, which is exact for points at the player's height. The markers and the
+   frame (vignette, ring, shape in alpha) are drawn over it.
+
+While the player walks, the room's picture is redrawn at 20 Hz, a little wider than the circle; the markers and the
+glide between redraws run at the full frame rate. When neither the camera nor any marker moved, both pictures are
+drawn again only about twice a second (so that a door that opened or a light that changed still shows). While the
+room map opens the room is redrawn every frame; once open, when the view is dragged (up to 60 Hz), and its markers
+every frame (the ring around the player moves).
+
+## Cost
+
+Measured with `--map-bench` at Besaid's beach (developer save 7), 1920x1080, Vulkan, on a Radeon RX 5700 XT (RADV),
+six seconds a phase, each beside a baseline without the map (2026-12-04):
+
+| | GPU, over the baseline | The map on the main thread |
+| --- | --- | --- |
+| Minimap, standing | 0.01 ms | 0.19 ms |
+| Minimap, walking | 0.03 ms | 0.31 ms |
+| Minimap, the room redrawn every frame (worst case) | 0.16 ms | 0.67 ms |
+| Room map, open | 0.27 ms | 0.33 ms |
+| Room map, the room redrawn every frame (dragging) | 0.80 ms | 0.79 ms |
+
+The baselines were 1.59 ms of GPU time a frame. The map allocated nothing in any phase (0 bytes a frame).
+
+**The floor field.** `WalkGeometry` bakes a small texture over the room: for each texel, the distance to the walkable
+floor and the height of the nearest floor. `MapSurface.shader` reads it to drop everything far from the floor and
+everything more than about 7 m above it. That removes ceilings, upper storeys, skies and distant scenery without
+knowing anything about a particular room.
+
+**Rooms without 3D geometry** (the game's painted rooms) are drawn from the walk mesh alone, as a lit slab with a
+grid (`MapSlab.shader`).
+
+## The place's name
+
+The title and the minimap's caption show the place the game's own save screen would name a save made on this spot:
+`ffxu_save_place` (the game's `AtelGetSaveDic`: the place a script forced, else the running script's own), then
+`FfxGame.PlaceName`, which is what the save screens read. So the map and the save screens always agree. The name
+can change inside one room: Besaid's first map is "Besaid - Beach" on the sand, though its script's header says
+"Besaid - Port". The map catalogue's name for the room is used only where the game has no place for the spot.
+
+## Markers: what is real
+
+Markers come only from the game's live state and the room's own script. Nothing is guessed:
+
+- **Player, party, people, creatures:** the snapshot's actors, by kind. An actor hidden by an event or faded out is
+  not marked; one that is only culled by distance is.
+- **Save spheres:** actors with the model `f001`, the save sphere's model on every map.
+- **Treasure chests:** actors with the model `f002` or `f170`. These are the only two models the game's scripts give
+  the chest's open stand to. Opened and unopened chests look the same on the map: the snapshot does not carry the
+  stand, and the map does not guess it.
+- **Exits:** the room script's triggers that change the map and have a line or a point in the script's constants.
+  Triggers with no place are left out. The label is the destination's place name from the map catalogue; an exit
+  whose destination has no name gets a marker and no label.
+
+**When markers meet.** The player's arrow is drawn last and never moves. An exit, a save sphere or a chest that
+overlaps it, or one another, is moved aside on the screen (`MapMarkers.Spread`); people stay where they stand. A
+thing the player stands on (its middle within half the arrow's radius) is not moved: it stays under the arrow.
+
+**Labels.** In the room map `MapLabels.Place` puts each exit's label above, below, right or left of its marker, near
+or further off, on the side with the most room, and joins the two with a line from the marker's edge. Neither the
+label nor its line may touch the player's arrow, its tag, another marker, or a label or line placed before. An exit
+the player stands on is named beside the arrow and its tag as one group, never through them.
+
+Not shown, because the data is not in the state API yet: the current objective's direction (the game's guide map
+destination marker) and the game's own "minimap off" flag. Both need a small native read.
+
+## The pause
+
+The room map holds the game through `ffxu_set_paused`, the same switch the Esc menu uses. `MapPauseClaim` keeps the
+two from fighting: the map asks for the pause only when nobody has it, never acts while a menu is up, and resumes
+only what it paused itself. Opening the Esc menu over the room map shuts the map at once.
+
+`M` never reaches the game: `GameInput.OwnKey` keeps it back. The game's default bindings leave M free.
+
+## Checks
+
+```sh
+tools/unity.sh test                       # EditMode: RoomMapTests
+```
+
+Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a private display:
+
+```sh
+# pictures: the minimap, eight frames of the opening, the room map and two orbited views
+FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-shots=<dir>
+# another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
+# the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
+# walking, the room map, each beside a baseline without the map
+FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>
+```
+
+`--map-shots` also checks the pause: the game's update number must stand still while the room map is open and move
+again after it closes. It ends with `ffx map: PASS` or `FAIL` in the log and the matching exit code.
+
+## For lane B11 (viewport)
+
+`MapView.Corner` is the minimap's container: an absolutely placed element, 22 units from the top-right corner of
+the game UI's root. Move or re-parent it into the safe area; the map follows its `worldBound`. The place's name
+hangs under it (5 units below, about 30 high, up to 60 wider on each side), so leave that much room below.

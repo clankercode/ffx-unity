@@ -41,6 +41,10 @@ pub fn register(table: &mut Table) {
     }
 }
 
+fn arg(args: &Args, i: usize) -> u32 {
+    args.stack.get(i).copied().unwrap_or(0)
+}
+
 fn note(message: String) {
     eprintln!("ffxu fmod trace: {message}");
 }
@@ -65,7 +69,7 @@ fn queue(e: &Exec, mgr: u32, where_: &str) {
 }
 
 fn push(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    let cmd = args.stack[0];
+    let cmd = arg(args, 0);
     let voice = matches!(cmd, 0x10 | 0x0f);
     if voice {
         queue(e, args.ecx, &format!("push {cmd:#x} in"));
@@ -111,10 +115,10 @@ fn drain(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 fn voice_read(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    let id: u32 = e.mem().read(args.stack[1]);
+    let id: u32 = e.mem().read(arg(args, 1));
     note(format!("t{} voice read {id:#x} entered", e.id));
     let ret = next.call(e, args);
-    let voice: u32 = e.mem().read(args.stack[0] + 0x10);
+    let voice: u32 = e.mem().read(arg(args, 0) + 0x10);
     if voice != 0 {
         let event: u32 = e.mem().read(voice + 0x14);
         let state = event_state(e, event);
