@@ -6,6 +6,10 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Diagnostics;
+using UnityEngine.LowLevel;
+using UnityEngine.PlayerLoop;
+using Debug = UnityEngine.Debug;
 using Unity.Profiling.LowLevel.Unsafe;
 using FFXU.Interop;
 using Unity.Profiling;
@@ -27,14 +31,49 @@ namespace FFXU.Runtime
         private double _mainSum, _drawSum, _gpuSum;
         private ProfilerRecorder _main, _draws, _gpu;
         private double _loadStart;
+        private PlayerLoopSystem _originalLoop;
+        private bool _loopInstalled;
+        private readonly List<LoopTiming> _loopTimings = new();
+        private sealed class LoopTiming
+        {
+            internal string Name = "";
+            internal long Start, Ticks;
+            internal int Samples;
+        }
+        private static readonly HashSet<Type> LoopTypes = new()
+        {
+            typeof(Update.ScriptRunBehaviourUpdate), typeof(PreLateUpdate.ScriptRunBehaviourLateUpdate),
+            typeof(PreLateUpdate.UIElementsUpdatePanels), typeof(PostLateUpdate.FinishFrameRendering),
+            typeof(PostLateUpdate.PresentAfterDraw), typeof(PostLateUpdate.UpdateAllRenderers),
+            typeof(PostLateUpdate.UpdateAllSkinnedMeshes), typeof(PostLateUpdate.UpdateAudio),
+        };
+
+        private PlayerLoopSystem InstrumentLoop(PlayerLoopSystem root)
+        {
+            if (root.subSystemList is not { } systems) return root;
+            var result = new List<PlayerLoopSystem>(systems.Length);
+            foreach (var raw in systems)
+            {
+                var system = InstrumentLoop(raw);
+                if (!LoopTypes.Contains(system.type)) { result.Add(system); continue; }
+                var timing = new LoopTiming { Name = $"{system.type.DeclaringType?.Name}/{system.type.Name}" };
+                _loopTimings.Add(timing);
+                result.Add(new PlayerLoopSystem { type = typeof(BenchTest), updateDelegate = () => timing.Start = Stopwatch.GetTimestamp() });
+                result.Add(system);
+                result.Add(new PlayerLoopSystem { type = typeof(BenchTest), updateDelegate = () =>
+                {
+                    if (_window < 0 || _done) return;
+                    timing.Ticks += Stopwatch.GetTimestamp() - timing.Start;
+                    timing.Samples++;
+                } });
+            }
+            root.subSystemList = result.ToArray();
+            return root;
+        }
         private readonly List<Timing> _timings = new();
         private static readonly HashSet<string> TimingNames = new(StringComparer.Ordinal)
         {
-            "Update/ScriptRunBehaviourUpdate", "PreLateUpdate/ScriptRunBehaviourLateUpdate",
-            "PostLateUpdate/FinishFrameRendering", "PostLateUpdate/PresentAfterDraw",
-            "PostLateUpdate/UpdateAllRenderers", "PostLateUpdate/UpdateAllSkinnedMeshes",
-            "PostLateUpdate/UpdateAudio", "GC.Collect", "Gfx.WaitForPresentOnGfxThread",
-            "RenderPipelineManager.DoRenderLoop_Internal", "UIElements.UpdatePanels",
+            "GC.Collect", "Gfx.WaitForPresentOnGfxThread",
         };
 
         private sealed class Timing
@@ -67,6 +106,9 @@ namespace FFXU.Runtime
             _main = Recorder(ProfilerCategory.Internal, "Main Thread");
             _draws = Recorder(ProfilerCategory.Render, "Draw Calls Count");
             _gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
+            _originalLoop = PlayerLoop.GetCurrentPlayerLoop();
+            PlayerLoop.SetPlayerLoop(InstrumentLoop(_originalLoop));
+            _loopInstalled = true;
             var handles = new List<ProfilerRecorderHandle>();
             ProfilerRecorderHandle.GetAvailable(handles);
             foreach (var handle in handles)
@@ -131,7 +173,10 @@ namespace FFXU.Runtime
             Read(_draws, ref _drawSum, ref _drawCount);
             Read(_gpu, ref _gpuSum, ref _gpuCount);
             foreach (var timing in _timings)
+            {
                 Read(timing.Recorder, ref timing.Sum, ref timing.Samples);
+                if (timing.Recorder.Valid) timing.Recorder.Reset();
+            }
             if (now - _window >= WindowSeconds) Finish(now - _window);
         }
 
@@ -179,6 +224,10 @@ namespace FFXU.Runtime
             foreach (var timing in _timings)
                 if (timing.Samples > 0) costs.Add(new BenchCost { marker = timing.Name,
                     ms_per_frame = timing.Sum / report.frames * 1e-6, sampled_frames = timing.Samples });
+            foreach (var timing in _loopTimings)
+                if (timing.Samples > 0) costs.Add(new BenchCost { marker = timing.Name,
+                    ms_per_frame = (double)timing.Ticks / Stopwatch.Frequency * 1000 / report.frames,
+                    sampled_frames = timing.Samples });
             costs.Sort((a, b) => b.ms_per_frame.CompareTo(a.ms_per_frame));
             report.main_thread_costs = costs.ToArray();
             report.gc_gen0 = GC.CollectionCount(0) - _gc0;
@@ -210,6 +259,7 @@ namespace FFXU.Runtime
         private void OnDestroy()
         {
             if (_walking) Walk(false);
+            if (_loopInstalled) PlayerLoop.SetPlayerLoop(_originalLoop);
             _main.Dispose(); _draws.Dispose(); _gpu.Dispose();
             foreach (var timing in _timings) timing.Recorder.Dispose();
         }
