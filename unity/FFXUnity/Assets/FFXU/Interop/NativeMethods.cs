@@ -29,7 +29,7 @@ namespace FFXU.Interop
     // ABI v2, native/include/ffx_unity.h and its area headers.
     internal static class NativeMethods
     {
-        const string Library = "ffx_unity_core";
+        internal const string Library = "ffx_unity_core";
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Buffer { public IntPtr Ptr; public uint Length; }
