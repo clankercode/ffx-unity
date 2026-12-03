@@ -1,0 +1,48 @@
+# Building and checking FFX Unity
+
+Install the standalone Unity CLI (`unity` on `PATH`) and sign into it. Install the Editor version pinned in `unity/FFXUnity/ProjectSettings/ProjectVersion.txt` (Unity 6000.3.29f1) with Linux x64 and Windows Build Support (Mono). Unity Personal can run the headless Editor after activation. Start it through the Unity CLI, not the Editor executable. Use a .NET SDK 8 or newer on `PATH` for the fast compile check. The scripts currently target Linux development hosts with Bash, `flock` and the project's `tools/capped.sh` systemd user slice.
+
+From the repository root:
+
+```sh
+tools/unity.sh check         # Unity startup/import + Editor compile verdict; prints compiler errors
+tools/unity.sh test          # Unity Test Framework, EditMode
+tools/unity.sh test PlayMode # Unity Test Framework, PlayMode
+tools/unity.sh build win64   # .build/player/win64/FFXUnity.exe
+tools/unity.sh build linux64 # .build/player/linux64/FFXUnity.x86_64
+tools/unity.sh settings      # effective PlayerSettings and graphics API defaults
+```
+
+Tests write NUnit XML reports to `.scratch/`. Editor runs are serialized by `.scratch/unity.lock` and use the shared memory cap. Logs and built players are local-only.
+
+## Fast iteration
+
+```sh
+tools/unity.sh csproj      # run once and after source files, asmdefs or package references change
+tools/unity.sh quickbuild # fast .NET check against Unity-generated project files
+tools/check-all.sh        # quickbuild, Unity compile, EditMode tests, privacy check
+```
+
+`quickbuild` does not import Unity assets, update project references or replace the Unity compile/test. The generated projects, solution and build products are ignored. Use `check` or `test` before handing off a change.
+
+To keep a batch Editor open for CLI commands, run `tools/unity.sh open` in a separate terminal. It holds the Editor lock until closed; do not run another Editor command that starts a process while it is open. From a second terminal:
+
+```sh
+unity status --project-path unity/FFXUnity --until-ready
+unity recompile --project-path unity/FFXUnity
+unity command --project-path unity/FFXUnity
+unity close unity/FFXUnity
+```
+
+These live commands require the Unity Pipeline package already declared by the project; unlike `check`, they do not start fresh Editors.
+
+## Native plug-ins
+
+The boot smoke test does not require game files or native binaries. For running native game code, `tools/native.sh install-unity` installs platform artifacts below `unity/FFXUnity/Assets/FFXU/Plugins/`. The binary files are ignored and must not be committed. On first import, verify each binary's **Plugin Import Settings** in Unity:
+
+| Asset path below `Plugins/` | Any Platform | Editor | Standalone |
+| --- | --- | --- | --- |
+| `Windows/x86_64/ffx_unity_core.dll` | Off | Windows, x86_64 | Windows x86_64 only |
+| `Linux/x86_64/libffx_unity_core.so` | Off | Linux, x86_64 | Linux x86_64 only (no ARM64) |
+
+Do not enable another platform for either binary. Build exports follow the selected plugin import settings.

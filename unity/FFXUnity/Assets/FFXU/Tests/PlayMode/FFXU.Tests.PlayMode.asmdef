@@ -1,0 +1,11 @@
+{
+    "name": "FFXU.Tests.PlayMode",
+    "rootNamespace": "FFXU",
+    "references": [
+        "FFXU.Runtime"
+    ],
+    "autoReferenced": false,
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

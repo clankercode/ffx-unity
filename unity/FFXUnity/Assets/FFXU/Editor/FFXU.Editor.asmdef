@@ -1,0 +1,14 @@
+{
+    "name": "FFXU.Editor",
+    "rootNamespace": "FFXU",
+    "references": [
+        "FFXU.Runtime",
+        "FFXU.Interop",
+        "FFXU.Api",
+        "FFXU.Gd"
+    ],
+    "autoReferenced": false,
+    "includePlatforms": [
+        "Editor"
+    ]
+}

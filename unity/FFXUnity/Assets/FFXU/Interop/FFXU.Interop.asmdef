@@ -1,0 +1,9 @@
+{
+    "name": "FFXU.Interop",
+    "rootNamespace": "FFXU",
+    "references": [
+        "FFXU.Api",
+        "FFXU.Gd"
+    ],
+    "autoReferenced": false
+}
