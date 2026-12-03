@@ -29,7 +29,10 @@ namespace FFXU.Tests
 
         [TestCase("--shot")]
         [TestCase("--shot=file.png")]
+        [TestCase("--shot-dir=dir")]
         [TestCase("--bench=beach")]
+        [TestCase("--bench-log=frames.csv")]
+        [TestCase("--bench-json=bench.json")]
         [TestCase("--ux-shots=dir")]
         [TestCase("--world-frame-times=dir")]
         [TestCase("--selftest")]
@@ -39,12 +42,15 @@ namespace FFXU.Tests
         {
             Assert.That(FpsHud.IsAutomated(new[] { "player", flag }), Is.True);
             Assert.That(FpsHud.InitialVisibility(true, new[] { "player", flag, "--fps" }), Is.False);
+            Assert.That(FpsHud.InitialVisibility(true, new[] { "player", "--fps", flag }), Is.False);
         }
 
-        [Test]
-        public void SimilarFlagIsNotAnAutomationRun()
+        [TestCase("--fps")]
+        [TestCase("--fps-hud-measure")]
+        [TestCase("--devsave=7")]
+        public void PlayerFlagsAreNotAnAutomationRun(string flag)
         {
-            Assert.That(FpsHud.IsAutomated(new[] { "player", "--shot-quality=high" }), Is.False);
+            Assert.That(FpsHud.IsAutomated(new[] { "player", flag }), Is.False);
         }
 
         [TestCase(-1, "0")]

@@ -36,7 +36,7 @@ namespace FFXU.Runtime.UI
             if (s?.World.Map == ProjectLogoMap)
             {
                 _passedLogo = true;
-                if (!host.BootsToDevSave && now >= _nextStart)
+                if (!host.BootsToDevSave && !host.StartupPackPending && now >= _nextStart)
                 {
                     // memochek owns the transition. Use its normal Start path, not a map jump.
                     host.TapUpdates(0x30, 3);

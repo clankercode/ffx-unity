@@ -49,7 +49,7 @@ namespace FFXU.Runtime.UI
                 Finish(false, $"{_check} timed out in phase {_phase} on map {s?.World.Map:x}, menu mask {s?.Menus.MainMask:x}, choice {ui.Messages.Choices?.Cursor}, focus {Application.isFocused}, main cursor {s?.Menus.MainCursor}, battle cursor {s?.Menus.BattleCursor}");
                 return;
             }
-            if (host.Game == null || host.View.Current is not { } snap) return;
+            if (host.StartupPackPending || host.Game == null || host.View.Current is not { } snap) return;
             _frame++;
             if (_check == Check.None) { Passive(ui, snap, now); return; }
             switch (_check)
@@ -194,7 +194,7 @@ namespace FFXU.Runtime.UI
                 case 9 when ui.Pause.Screen == "Home":
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     if (UserSettings.Current.AutoHideCursor == _cursorSetting ||
-                        UserSettings.Load(Paths.Data, UnityEngine.Debug.isDebugBuild).AutoHideCursor == _cursorSetting)
+                        UserSettings.Load(Paths.Data, BuildFlavor.IsDev).AutoHideCursor == _cursorSetting)
                     { Finish(false, "PC menu setting was not persisted across closing and reopening"); break; }
                     Debug.Log("ffx selftest: ok   a setting changed, the menu closed and reopened, the setting kept");
                     // Put it back (an isolated data folder holds it anyway).
