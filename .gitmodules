@@ -1,0 +1,6 @@
+[submodule "upstream/ffx-rust"]
+	path = upstream/ffx-rust
+	url = https://github.com/yutamago/ffx-rust.git
+[submodule "upstream/gd-ffx"]
+	path = upstream/gd-ffx
+	url = https://github.com/yutamago/gd-ffx.git

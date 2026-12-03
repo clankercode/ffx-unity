@@ -1,0 +1,63 @@
+# Local-only checkouts of third-party sources (never commit game data or third-party code)
+/references/
+/.tools/
+
+# Unity generated
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+*.csproj
+*.sln
+*.slnx
+*.user
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+.vs/
+.idea/
+*.pidb.meta
+*.booproj.meta
+*.svd.meta
+
+# Rust
+/.build/
+target/
+
+# Never commit: game files, extracted or converted assets (they come from the player's own install)
+*.vbf
+*.ffsb
+*.usm
+*.bgw
+/assets-cache/
+/extracted/
+*.dds
+*.ktx2
+*.astc
+*.gbx
+
+# Secrets and local state
+.env
+.env.*
+.claude/settings.local.json
+*.ulf
+*.alf
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Agent scratch space
+/.scratch/
+
+# Local research notes name other projects and paths of this machine: kept out of git
+docs/research/

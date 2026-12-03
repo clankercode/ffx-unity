@@ -1,0 +1,7 @@
+# Shared resource cap for ffx-unity's heavy jobs (cargo, Unity, Godot): see tools/capped.sh.
+[Slice]
+MemoryMax=18G
+MemorySwapMax=0
+CPUWeight=50
+IOWeight=50
+OOMPolicy=stop
