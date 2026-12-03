@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 ffx-bridge.workspace = true
 ffx-host.workspace = true
 ffx-state.workspace = true
+ffx-script.workspace = true
 ffx-battle.workspace = true
 ffx-kernel.workspace = true
 ffx-system.workspace = true
