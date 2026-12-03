@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["ffx-unity-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+ffx-host = { path = "../upstream/ffx-rust/crates/ffx-host", default-features = false }
+ffx-bridge = { path = "../upstream/ffx-rust/crates/ffx-bridge", default-features = false }
+ffx-state = { path = "../upstream/ffx-rust/crates/ffx-state", default-features = false }
+ffx-text = { path = "../upstream/ffx-rust/crates/ffx-text", default-features = false }
+ffx-phyre = { path = "../upstream/ffx-rust/crates/ffx-phyre", default-features = false }
+ffx-vbf = { path = "../upstream/ffx-rust/crates/ffx-vbf", default-features = false }
+ffx-kernel = { path = "../upstream/ffx-rust/crates/ffx-kernel", default-features = false }
+ffx-scene = { path = "../upstream/ffx-rust/crates/ffx-scene", default-features = false }
+ffx-dxbc = { path = "../upstream/ffx-rust/crates/ffx-dxbc", default-features = false }
+ffx-script = { path = "../upstream/ffx-rust/crates/ffx-script", default-features = false }
+ffx-motion = { path = "../upstream/ffx-rust/crates/ffx-motion", default-features = false }
+ffx-sound = { path = "../upstream/ffx-rust/crates/ffx-sound", default-features = false }
+serde_json = "1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

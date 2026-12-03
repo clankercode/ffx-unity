@@ -1,0 +1,74 @@
+#ifndef FFX_UNITY_CORE_H
+#define FFX_UNITY_CORE_H
+
+/* Included by ffx_unity.h. */
+typedef struct ffxu_vec2i { int32_t x, y; } ffxu_vec2i;
+typedef struct ffxu_rect { double x, y, width, height; } ffxu_rect;
+typedef struct ffxu_pad {
+    uint32_t packet_number;
+    uint16_t buttons;
+    uint8_t left_trigger, right_trigger;
+    int16_t thumb_lx, thumb_ly, thumb_rx, thumb_ry;
+} ffxu_pad;
+enum { FFXU_MOUSE_MOTION = 0, FFXU_MOUSE_BUTTON = 1, FFXU_MOUSE_WHEEL = 2 };
+enum { FFXU_MOUSE_LEFT = 1, FFXU_MOUSE_RIGHT = 2, FFXU_MOUSE_MIDDLE = 3,
+       FFXU_MOUSE_X1 = 4, FFXU_MOUSE_X2 = 5 };
+typedef struct ffxu_mouse {
+    int32_t kind, button, dx, dy, x, y, pressed;
+} ffxu_mouse;
+
+uint32_t ffxu_abi_version(void);
+/* JSON: ffx_rust_commit, state_api_version, library_version. */
+int32_t ffxu_version(char *buf, uint32_t cap);
+/* Returns NULL with error text on failure. Input directories must differ. */
+ffxu_game *ffxu_start(const char *game_dir, const char *documents, char *error, uint32_t cap);
+/* Returns 1 and destroys g, or 0 on timeout; then retry stop on the same g. */
+int32_t ffxu_stop(ffxu_game *g, double timeout);
+int32_t ffxu_is_running(ffxu_game *g);
+int32_t ffxu_last_error(ffxu_game *g, char *buf, uint32_t cap);
+
+/* JSON: running, booted, error, audio_running, audio_queued, audio_underruns,
+ * audio_mean_queued, audio_pulled, audio_queued_ms, audio_mean_queued_ms,
+ * audio_output_latency_ms, audio_latency_ms, updates, flips, game_time, map,
+ * previous_map, entrance, story, event_frame, stopped, keys, message_boxes. */
+int32_t ffxu_state(ffxu_game *g, char *buf, uint32_t cap);
+/* Both forms return the same held state API packet pair; absent packets have
+ * NULL ptr and zero len. Metadata JSON: update, prev_update, timestamp_usec.
+ * On a sizing probe copy only after a call with sufficient cap. */
+int32_t ffxu_snapshots(ffxu_game *g, ffxu_buf *prev, ffxu_buf *curr, char *buf, uint32_t cap);
+int32_t ffxu_snapshots_held(ffxu_game *g, ffxu_buf *prev, ffxu_buf *curr, char *buf, uint32_t cap);
+int64_t ffxu_snapshot_update(ffxu_game *g);
+
+int32_t ffxu_effect_draws(ffxu_game *g, int64_t update, ffxu_buf *out);
+int32_t ffxu_effect_draws_held(ffxu_game *g, int64_t update, ffxu_buf *out);
+int32_t ffxu_effect_draws_address(ffxu_game *g, ffxu_buf *out);
+/* Little-endian int32 stream from gd-ffx's effect-owner encoder. */
+int32_t ffxu_effect_draw_owners(ffxu_game *g, int64_t update, ffxu_buf *out);
+int32_t ffxu_cloth_held(ffxu_game *g, int64_t update, ffxu_buf *out);
+int32_t ffxu_cloth_address(ffxu_game *g, ffxu_buf *out);
+
+int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t formation);
+int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
+int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
+/* May return 0 and set last_error when safe map transitions are unavailable. */
+int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
+/* Drains asynchronously completed requests; JSON array of strings. A sizing
+ * probe/undersized buffer does not consume results. */
+int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
+double ffxu_set_speed(ffxu_game *g, double speed);
+double ffxu_speed(ffxu_game *g);
+
+void ffxu_scan_input(ffxu_game *g, int64_t scan, int32_t down);
+void ffxu_mouse_input(ffxu_game *g, const ffxu_mouse *event);
+void ffxu_mouse_exited(ffxu_game *g);
+void ffxu_set_window(ffxu_game *g, const ffxu_vec2i *size, const ffxu_vec2i *screen,
+                     const ffxu_vec2i *origin);
+void ffxu_set_focus(ffxu_game *g, int32_t focused);
+void ffxu_set_poll_pads(ffxu_game *g, int32_t on);
+void ffxu_pad_state(ffxu_game *g, int32_t index, const ffxu_pad *state);
+void ffxu_pad_removed(ffxu_game *g, int32_t index);
+/* Writes frames of interleaved 48-kHz stereo, returning the queued frames
+ * copied. The remainder is zeroed. Safe on Unity's audio thread. */
+int32_t ffxu_audio_pull(ffxu_game *g, float *dst, int32_t frames);
+
+#endif
