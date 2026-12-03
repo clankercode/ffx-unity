@@ -42,6 +42,12 @@ namespace FFXU.Runtime
             _queuedHold[scan] = Math.Max(1, updates);
         }
 
+        /// <summary>
+        /// gd-ffx's own keys, never the game's: F7 (RemasterKey), F8 (Replacements.Key), F9 (FpsKey),
+        /// F10 (OptionsKey), F11 (FullscreenKey), F12 (DebugKey). F1 to F4 are the game's boosters.
+        /// </summary>
+        public static bool OwnKey(Key key) => key is Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12;
+
         public void Poll(FfxGame game, bool focused, bool captured, long update)
         {
             var keyboard = focused && !captured ? Keyboard.current : null;
@@ -52,28 +58,34 @@ namespace FFXU.Runtime
             down.Clear();
             if (keyboard != null)
                 foreach (var key in keyboard.allKeys)
-                    if (key.isPressed && key.keyCode != Key.F10 && ScanCode.Of(key.keyCode) is int scan) down[scan] = true;
+                    if (key.isPressed && !OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int scan) down[scan] = true;
             for (int i = 1; i < down.Length; i++)
             {
+                // A capturing view (the ESC menu, the options) takes the player's keys, not its own taps:
+                // gd-ffx's GameHost.Tap reaches the game while captured (PauseView's Resume taps Esc).
                 bool paced = false;
                 if (_holdUntil[i] != 0)
                 {
                     if (update >= _holdUntil[i]) { _holdUntil[i] = 0; _upUntil[i] = update + 2; }
                     else paced = true;
                 }
-                if (_holdUntil[i] == 0 && _queued[i] > 0 && update >= 0 && update >= _upUntil[i] && canSend)
+                if (_holdUntil[i] == 0 && _queued[i] > 0 && update >= 0 && update >= _upUntil[i] && focused)
                 {
                     _queued[i]--;
                     _holdUntil[i] = update + _queuedHold[i];
                     paced = true;
                 }
-                bool next = canSend && (down[i] || _taps[i] > now || paced);
+                bool next = down[i] || (focused && (_taps[i] > now || paced));
                 if (next != _sentKeys[i]) game.ScanInput(i, _sentKeys[i] = next);
             }
             MousePoll(game, canSend ? Mouse.current : null);
             PadPoll(game, canSend);
         }
 
+        /// <summary>Lets go of the player's keys, mouse buttons and pads for a capturing view; its taps run on.</summary>
+        public void ReleaseForCapture(FfxGame game, bool focused, long update) => Poll(game, focused, true, update);
+
+        /// <summary>Lets go of everything, the taps included (focus loss, leaving Play).</summary>
         public void ReleaseHeld(FfxGame game)
         {
             Array.Clear(_taps, 0, _taps.Length);
