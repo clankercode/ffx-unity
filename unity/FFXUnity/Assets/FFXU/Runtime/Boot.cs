@@ -6,6 +6,29 @@ namespace FFXU.Runtime
     {
         [SerializeField] private Material litMaterial = null;
 
+#if !UNITY_EDITOR
+        // A player ignores the Editor's -quit and would run on. For the headless boot check
+        // (-batchmode -quit) it quits after a couple of frames, unless the native game started:
+        // a run with the game (self-tests, benchmarks) ends itself with its own exit code.
+        private int framesBeforeQuit = 2;
+
+        private void Update()
+        {
+            if (!Application.isBatchMode || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-quit") < 0)
+            {
+                enabled = false;
+                return;
+            }
+            if (GameHost.Instance is { Started: true } || --framesBeforeQuit > 0)
+                return;
+            // a game that failed to start (a bad --game-dir) exits 1, not a silent 0
+            bool failed = GameHost.Instance is { Error: { Length: > 0 } };
+            Debug.Log($"FFXU boot quit (-batchmode -quit, exit {(failed ? 1 : 0)})");
+            Application.Quit(failed ? 1 : 0);
+            enabled = false;
+        }
+#endif
+
         private void Awake()
         {
             if (Camera.main is Camera camera)

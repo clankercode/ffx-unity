@@ -95,8 +95,10 @@ case ${1:-} in
             sync_mirror
         fi ;;
     quickbuild)
-        # the project files are generated into the folder the editor ran in
-        if use_mirror; then project="$scratch/unity-mirror/FFXUnity"; fi ;;
+        # The project files are generated into the folder the editor ran in. Bring the
+        # mirror's sources to this caller's tree (or HEAD) first: another lane's sync since
+        # this caller's `csproj` would otherwise be what gets compiled (a false pass).
+        if use_mirror; then sync_mirror; fi ;;
 esac
 case ${1:-} in
     check) [[ $# == 1 ]] || usage; run_method CompileAll 'compile ok' ;;
