@@ -23,6 +23,32 @@ namespace FFXU.Runtime
         /// <summary>The languages <c>GameSetting.ini</c>'s <c>Language=</c> takes (the game's key table).</summary>
         public static readonly string[] GameLanguages = { "jp", "en", "fr", "de", "it", "es", "kr", "ch" };
 
+        /// <summary>The core's private-documents marker (native/ffx-unity-core/src/game.rs, prepare_documents).</summary>
+        private const string SandboxMarker = ".ffxu-sandbox";
+        private const string SandboxMagic = "FFX Unity private documents v1\n";
+
+        /// <summary>
+        /// Writes the core's sandbox marker into <paramref name="documents"/> when the folder is new or empty, so
+        /// files written before the boot (GameSetting.ini) don't make the core refuse it. A folder with the marker is
+        /// already a sandbox; a non-empty folder without it is not touched (error).
+        /// </summary>
+        private static string? ClaimSandbox(string documents)
+        {
+            var marker = System.IO.Path.Combine(documents, SandboxMarker);
+            if (System.IO.File.Exists(marker)) return null;
+            if (System.IO.Directory.Exists(documents))
+            {
+                using var entries = System.IO.Directory.EnumerateFileSystemEntries(documents).GetEnumerator();
+                if (entries.MoveNext())
+                    return "the documents folder is not empty and not an FFXU sandbox: pass a new or empty private folder";
+            }
+            System.IO.Directory.CreateDirectory(documents);
+            using var stream = new System.IO.FileStream(marker, System.IO.FileMode.CreateNew, System.IO.FileAccess.Write);
+            var bytes = System.Text.Encoding.ASCII.GetBytes(SandboxMagic);
+            stream.Write(bytes, 0, bytes.Length);
+            return null;
+        }
+
         /// <summary>The game's settings file in <paramref name="documents"/>, where the game reads and writes it.</summary>
         public static string GameSettingIni(string documents) =>
             System.IO.Path.Combine(documents, "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "GameSetting.ini");
@@ -38,6 +64,10 @@ namespace FFXU.Runtime
             var ini = GameSettingIni(documents);
             try
             {
+                // The core accepts only a new/empty folder or one carrying its sandbox marker, so claim a new or empty
+                // folder with the marker first (as the core would); a folder holding anything else without the
+                // marker is left untouched and the core refuses it.
+                if (ClaimSandbox(documents) is { } claimError) return claimError;
                 System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(ini)!);
                 if (!System.IO.File.Exists(ini))
                 {
