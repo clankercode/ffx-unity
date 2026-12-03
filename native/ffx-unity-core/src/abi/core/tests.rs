@@ -1,0 +1,127 @@
+use super::*;
+use std::ffi::{CStr, CString};
+use std::path::Path;
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+unsafe extern "C" {
+    fn ffxu_c_smoke() -> std::ffi::c_int;
+}
+
+#[test]
+fn c_header_calls_the_library() {
+    assert_eq!(unsafe { ffxu_c_smoke() }, 0);
+}
+
+#[test]
+fn null_audio_handle_fills_silence() {
+    let mut out = [0.5; 8];
+    assert_eq!(
+        unsafe { ffxu_audio_pull(ptr::null_mut(), out.as_mut_ptr(), 4) },
+        0
+    );
+    assert_eq!(out, [0.0; 8]);
+}
+
+fn text(g: *mut Game, f: unsafe extern "C" fn(*mut Game, *mut c_char, u32) -> i32) -> String {
+    let mut bytes = vec![0; 8192];
+    let len = unsafe { f(g, bytes.as_mut_ptr(), bytes.len() as u32) };
+    assert!((0..8192).contains(&len));
+    unsafe { CStr::from_ptr(bytes.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn wait_for(g: *mut Game, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while !ready() {
+        assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{}", text(g, ffxu_state));
+        assert!(Instant::now() < deadline, "{}", text(g, ffxu_state));
+        sleep(Duration::from_millis(15));
+    }
+}
+
+// The host platform is process-lifetime, so these checks use one boot.
+#[test]
+fn headless_real_clock_and_besaid_devsave() {
+    let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
+        eprintln!("skipping headless test (FFX_GAME_DIR is unset)");
+        return;
+    };
+    assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../.scratch/native/test-{}-{time}",
+        std::process::id()
+    ));
+    // Normalize the relative components before calling the ABI.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let docs = root.join(".scratch/native").join(docs.file_name().unwrap());
+    let dir = CString::new(dir).unwrap();
+    let path = CString::new(docs.to_str().unwrap()).unwrap();
+    let mut error = [0; 512];
+    let g = unsafe { ffxu_start(dir.as_ptr(), path.as_ptr(), error.as_mut_ptr(), 512) };
+    assert!(
+        !g.is_null(),
+        "{}",
+        unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy()
+    );
+    struct StopOnUnwind(*mut Game);
+    impl Drop for StopOnUnwind {
+        fn drop(&mut self) {
+            unsafe {
+                ffxu_stop(self.0, 10.0);
+            }
+        }
+    }
+    let guard = StopOnUnwind(g);
+    assert!(unsafe { ffxu_start(dir.as_ptr(), path.as_ptr(), error.as_mut_ptr(), 512) }.is_null());
+    wait_for(g, || {
+        let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
+        s["event_frame"].as_u64().is_some_and(|n| n > 5) && unsafe { ffxu_snapshot_update(g) } > 30
+    });
+    let mut prev = Buf::default();
+    let mut curr = Buf::default();
+    let mut meta = [0; 512];
+    let n = unsafe { ffxu_snapshots_held(g, &mut prev, &mut curr, meta.as_mut_ptr(), 512) };
+    assert!(n > 0 && n < 512);
+    let json: serde_json::Value =
+        serde_json::from_slice(unsafe { CStr::from_ptr(meta.as_ptr()) }.to_bytes()).unwrap();
+    let packet = unsafe { slice::from_raw_parts(curr.ptr, curr.len as usize) };
+    assert_eq!(&packet[..4], b"FFXS");
+    assert_eq!(
+        json["update"],
+        u32::from_le_bytes(packet[8..12].try_into().unwrap())
+    );
+    assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
+    let mut reply = String::new();
+    wait_for(g, || {
+        reply = text(g, ffxu_request_results);
+        reply != "[]"
+    });
+    eprintln!("DevSave(7): {reply}");
+    assert!(!reply.contains("err "));
+    wait_for(g, || {
+        let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
+        s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
+    });
+    // Measure after the map has reached steady state, not during data loading.
+    let a = unsafe { ffxu_snapshot_update(g) };
+    assert!(a >= 0);
+    let start = Instant::now();
+    sleep(Duration::from_secs(2));
+    let b = unsafe { ffxu_snapshot_update(g) };
+    let rate = (b - a) as f64 / start.elapsed().as_secs_f64();
+    eprintln!("headless real clock: {a} -> {b} ({rate:.1} updates/s)");
+    assert!((24.0..=36.0).contains(&rate));
+    assert_eq!(unsafe { ffxu_stop(g, 10.0) }, 1);
+    std::mem::forget(guard);
+    std::fs::remove_dir_all(docs).unwrap();
+}

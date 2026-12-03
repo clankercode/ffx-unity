@@ -1,5 +1,356 @@
-/// The current C ABI revision.
+//! Lifecycle, snapshot, input and audio ABI.
+use super::{Buf, string, with_game, write_error, write_json, write_text};
+use crate::game::{BRIDGE, Game};
+use crate::platform::{PADS, Pad};
+use ffx_host::requests::Request;
+use serde_json::json;
+use std::ffi::c_char;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr;
+use std::slice;
+
+#[repr(C)]
+pub struct Vec2i {
+    pub x: i32,
+    pub y: i32,
+}
+#[repr(C)]
+pub struct Mouse {
+    pub kind: i32,
+    pub button: i32,
+    pub dx: i32,
+    pub dy: i32,
+    pub x: i32,
+    pub y: i32,
+    pub pressed: i32,
+}
+#[repr(C)]
+pub struct PadState {
+    pub packet_number: u32,
+    pub buttons: u16,
+    pub left_trigger: u8,
+    pub right_trigger: u8,
+    pub thumbs: [i16; 4],
+}
+
+// Safety of the exports below: caller follows the pointer, lifetime and thread
+// requirements in ffx_unity.h. Rust panics on the main thread are caught at the ABI.
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_abi_version() -> u32 {
     1
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_version(buf: *mut c_char, cap: u32) -> i32 {
+    unsafe {
+        write_json(
+            buf,
+            cap,
+            &json!({"ffx_rust_commit": env!("FFX_RUST_COMMIT"),
+        "state_api_version": ffx_state::API_VERSION, "library_version": env!("CARGO_PKG_VERSION")}),
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_start(
+    dir: *const c_char,
+    documents: *const c_char,
+    error: *mut c_char,
+    cap: u32,
+) -> *mut Game {
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        Game::start(string(dir)?, string(documents)?)
+    }))
+    .unwrap_or_else(|_| Err("panic on native start".into()));
+    match result {
+        Ok(g) => {
+            unsafe { write_text(error, cap, "") };
+            Box::into_raw(Box::new(g))
+        }
+        Err(e) => {
+            unsafe { write_error(error, cap, &e) };
+            ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_stop(g: *mut Game, timeout: f64) -> i32 {
+    if g.is_null() {
+        return 0;
+    }
+    if unsafe { with_game(g, |g| g.stop(timeout)) } {
+        drop(unsafe { Box::from_raw(g) });
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_is_running(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.running())) }
+}
+
+macro_rules! text_export {
+    ($name:ident, $f:expr) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(g: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
+            if g.is_null() {
+                return unsafe { write_error(buf, cap, "no game handle") };
+            }
+            unsafe { with_game(g, |g| write_text(buf, cap, &($f)(g))) }
+        }
+    };
+}
+text_export!(ffxu_last_error, |g: &Game| g.last_error());
+text_export!(ffxu_state, |g: &Game| {
+    g.sample();
+    g.state().to_string()
+});
+
+fn update(bytes: Option<&std::sync::Arc<Vec<u8>>>) -> i64 {
+    bytes
+        .and_then(|b| b.get(8..12))
+        .and_then(|b| b.try_into().ok())
+        .map_or(-1, |b| i64::from(u32::from_le_bytes(b)))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_snapshots_held(
+    g: *mut Game,
+    prev: *mut Buf,
+    curr: *mut Buf,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    if g.is_null() || prev.is_null() || curr.is_null() {
+        return unsafe { write_error(buf, cap, "missing game handle or snapshot output") };
+    }
+    unsafe {
+        with_game(g, |g| {
+            g.sample();
+            let e = crate::snapshots::global().encoded();
+            let u = update(e.current.as_ref());
+            let p = update(e.previous.as_ref());
+            let timestamp_usec = g.snapshot_timestamp_usec(e.age, u >= 0);
+            let meta = json!({"update": u, "prev_update": p, "previous_update": p,
+            "timestamp_usec": timestamp_usec, "age": e.age, "interval": e.interval});
+            prev.write(
+                e.previous
+                    .as_ref()
+                    .map_or_else(Buf::default, |b| Buf::from_slice(b)),
+            );
+            curr.write(
+                e.current
+                    .as_ref()
+                    .map_or_else(Buf::default, |b| Buf::from_slice(b)),
+            );
+            g.snapshots = Some(e);
+            write_json(buf, cap, &meta)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_snapshots(
+    g: *mut Game,
+    prev: *mut Buf,
+    curr: *mut Buf,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    unsafe { ffxu_snapshots_held(g, prev, curr, buf, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_snapshot_update(g: *mut Game) -> i64 {
+    if g.is_null() {
+        return -1;
+    }
+    unsafe { with_game(g, |_| crate::snapshots::global().update()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_battle(
+    g: *mut Game,
+    field: i64,
+    group: i64,
+    formation: i64,
+) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            let (Ok(field), Ok(group), Ok(formation)) = (
+                u16::try_from(field),
+                u8::try_from(group),
+                u8::try_from(formation),
+            ) else {
+                return i32::from(g.fail("battle arguments out of range"));
+            };
+            i32::from(g.request(Request::Battle {
+                field,
+                group,
+                formation,
+            }))
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_battle_party(g: *mut Game, party: *const u8, len: u32) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            if len != 8 || party.is_null() {
+                return i32::from(g.fail("expected eight battle party slots"));
+            }
+            let Some(shared) = g.shared().filter(|_| g.running()) else {
+                return i32::from(g.fail("game is not running or has not booted"));
+            };
+            shared
+                .arena()
+                .write_bytes(0x0113_07e8, slice::from_raw_parts(party, 8));
+            1
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            let Ok(n @ 1..=110) = i32::try_from(n) else {
+                return i32::from(g.fail("developer save must be 1..110"));
+            };
+            i32::from(g.request(Request::DevSave(n)))
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_map_jump(g: *mut Game, _map: i32, _entrance: i32) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            i32::from(g.fail("map jump is unavailable: ffx-host needs a main-thread map transition request with gameplay checks"))
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_results(g: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
+    if g.is_null() {
+        return unsafe { write_error(buf, cap, "no game handle") };
+    }
+    unsafe {
+        with_game(g, |g| {
+            let Ok(mut q) = g.results.lock() else {
+                return write_error(buf, cap, "request queue is unavailable");
+            };
+            let text = serde_json::to_string(&*q).expect("array of strings");
+            let n = write_text(buf, cap, &text);
+            if n >= 0 && !buf.is_null() && (cap as usize) > text.len() {
+                q.clear();
+            }
+            n
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_speed(g: *mut Game, speed: f64) -> f64 {
+    unsafe { with_game(g, |g| g.set_speed(speed)) }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {
+    unsafe { with_game(g, |g| g.speed()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32) {
+    unsafe {
+        with_game(g, |g| {
+            if let Some(scan) = crate::keys::scan_code(scan) {
+                g.bridge.key(scan, down != 0);
+            }
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_mouse_input(g: *mut Game, event: *const Mouse) {
+    unsafe {
+        with_game(g, |g| {
+            if let Some(e) = event.as_ref() {
+                match e.kind {
+                    0 => g.bridge.mouse_motion(e.dx, e.dy, e.x, e.y),
+                    1 if (1..=5).contains(&e.button) => g
+                        .bridge
+                        .mouse_button((e.button - 1) as usize, e.pressed != 0),
+                    2 => g.bridge.mouse_wheel(e.dy),
+                    _ => {}
+                }
+            }
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_mouse_exited(g: *mut Game) {
+    unsafe { with_game(g, |g| g.bridge.mouse_left()) }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_window(
+    g: *mut Game,
+    size: *const Vec2i,
+    screen: *const Vec2i,
+    origin: *const Vec2i,
+) {
+    unsafe {
+        with_game(g, |g| {
+            if let (Some(s), Some(o)) = (screen.as_ref(), origin.as_ref()) {
+                g.bridge.set_screen((s.x, s.y), (o.x, o.y));
+            }
+            if let Some(s) = size.as_ref() {
+                g.bridge.resize(s.x, s.y);
+            }
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_focus(g: *mut Game, focused: i32) {
+    unsafe { with_game(g, |g| g.bridge.set_focus(focused != 0)) }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_set_poll_pads(_g: *mut Game, _on: i32) {}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_pad_state(g: *mut Game, index: i32, state: *const PadState) {
+    unsafe {
+        with_game(g, |g| {
+            if let (Ok(i), Some(p)) = (usize::try_from(index), state.as_ref())
+                && i < PADS
+            {
+                g.bridge.put_pad(
+                    i,
+                    p.packet_number,
+                    Some(Pad {
+                        buttons: p.buttons,
+                        left_trigger: p.left_trigger,
+                        right_trigger: p.right_trigger,
+                        thumbs: p.thumbs,
+                    }),
+                );
+            }
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_pad_removed(g: *mut Game, index: i32) {
+    unsafe {
+        with_game(g, |g| {
+            if let Ok(i) = usize::try_from(index) {
+                g.bridge.put_pad(i, 0, None);
+            }
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_audio_pull(g: *mut Game, dst: *mut f32, frames: i32) -> i32 {
+    // Never dereference Game here; it may be mutably borrowed on Unity's main thread.
+    unsafe { crate::audio::pull((!g.is_null()).then(|| BRIDGE.get()).flatten(), dst, frames) }
+}
+
+#[cfg(test)]
+mod tests;

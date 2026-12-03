@@ -1,4 +1,96 @@
+//! C boundary helpers. These never dereference an audio-thread handle.
 mod classic;
 mod core;
 mod flash;
 mod media;
+
+use std::ffi::{CStr, c_char};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr,
+};
+
+use crate::game::Game;
+
+static NATIVE_OPENING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn native_opening() -> bool {
+    NATIVE_OPENING.load(Ordering::Relaxed)
+}
+#[allow(dead_code)] // Used by the Flash ABI.
+pub(crate) fn set_native_opening(on: bool) {
+    NATIVE_OPENING.store(on, Ordering::Relaxed);
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Buf {
+    pub ptr: *const u8,
+    pub len: u32,
+}
+
+impl Buf {
+    pub fn from_slice(s: &[u8]) -> Self {
+        if s.is_empty() {
+            return Self::default();
+        }
+        u32::try_from(s.len()).map_or_else(
+            |_| Self::default(),
+            |len| Self {
+                ptr: s.as_ptr(),
+                len,
+            },
+        )
+    }
+}
+
+pub(crate) unsafe fn with_game<R: Default>(g: *mut Game, f: impl FnOnce(&mut Game) -> R) -> R {
+    // SAFETY: Unity supplies a live main-thread-owned handle; null is accepted.
+    let Some(g) = (unsafe { g.as_mut() }) else {
+        return R::default();
+    };
+    catch_unwind(AssertUnwindSafe(|| f(g))).unwrap_or_else(|_| {
+        g.error = "panic in native plugin".into();
+        R::default()
+    })
+}
+
+pub(crate) unsafe fn string<'a>(s: *const c_char) -> Result<&'a str, &'static str> {
+    if s.is_null() {
+        return Err("missing UTF-8 string");
+    }
+    // SAFETY: the caller supplies a readable NUL-terminated C string.
+    unsafe { CStr::from_ptr(s) }
+        .to_str()
+        .map_err(|_| "invalid UTF-8 string")
+}
+
+pub(crate) unsafe fn write_text(buf: *mut c_char, cap: u32, text: &str) -> i32 {
+    let Ok(len) = i32::try_from(text.len()) else {
+        return -1;
+    };
+    if !buf.is_null() && (cap as usize) > text.len() {
+        // SAFETY: the caller supplies a writable buffer of cap bytes.
+        unsafe {
+            ptr::copy_nonoverlapping(text.as_ptr(), buf.cast::<u8>(), text.len());
+            *buf.add(text.len()) = 0;
+        }
+    }
+    len
+}
+
+pub(crate) unsafe fn write_error(buf: *mut c_char, cap: u32, message: &str) -> i32 {
+    if !buf.is_null() && cap > 0 {
+        // Clear any stale text when the error does not fit.
+        unsafe {
+            *buf = 0;
+        }
+    }
+    unsafe { write_text(buf, cap, message) };
+    -1
+}
+
+pub(crate) unsafe fn write_json(buf: *mut c_char, cap: u32, value: &serde_json::Value) -> i32 {
+    unsafe { write_text(buf, cap, &value.to_string()) }
+}
