@@ -22,9 +22,21 @@ namespace FFXU.Tests
                 Row(6, "chr", "m334", "failed"),
             };
             var lists = LoadingList.Split(rows, 2, 8, 8);
-            Assert.That(lists.Loading.Select(r => r.seq), Is.EqualTo(new long[] { 5, 2 }));
+            Assert.That(lists.Loading.Select(r => r.seq), Is.EqualTo(new long[] { 2, 5 }), "in progress first, then the queue");
             Assert.That(lists.Loaded.Select(r => r.seq), Is.EqualTo(new long[] { 6, 4, 3 }));
             Assert.That((lists.MoreLoading, lists.MoreLoaded), Is.EqualTo((0, 0)));
+        }
+
+        [Test]
+        public void TheQueueFollowsWhatIsInProgressInTheOrderItWillBeRead()
+        {
+            var rows = new[] {
+                Row(1, "texture", "a", "done"), Row(2, "texture", "b", "running"),
+                Row(3, "texture", "c", "asked"), Row(4, "texture", "d", "asked"), Row(5, "texture", "e", "asked"),
+            };
+            var lists = LoadingList.Split(rows, 1, 3, 8);
+            Assert.That(lists.Loading.Select(r => r.name), Is.EqualTo(new[] { "b", "c", "d" }));
+            Assert.That(lists.MoreLoading, Is.EqualTo(1));
         }
 
         [Test]

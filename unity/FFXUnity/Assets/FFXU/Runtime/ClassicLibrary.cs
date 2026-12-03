@@ -94,6 +94,8 @@ namespace FFXU.Runtime
             GltfImport? import = null;
             Asset? asset = null;
             string?[] names = Array.Empty<string?>();
+            // the screen lists Unity's read of the model too (its glTF and pictures), after the native import
+            Log.Note(kind, name, "running");
             try
             {
                 var extras = await Task.Run(() => GltfExtras.Read(path), cancel);
@@ -108,6 +110,7 @@ namespace FFXU.Runtime
                 {
                     var image = extras.TextureImages[i];
                     if (image < 0 || image >= extras.Images.Length || extras.ImageBytes(file, image) is not { } png) { Note(names, i, "failed"); continue; }
+                    Note(names, i, "running");
                     var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true, true);
                     if (!ImageConversion.LoadImage(tex, png, true)) { UnityEngine.Object.Destroy(tex); Note(names, i, "failed"); continue; }
                     Note(names, i, "done");
@@ -117,12 +120,14 @@ namespace FFXU.Runtime
                     asset.Textures.Add(i, tex);
                     if (i % 8 == 7) await Awaitable.NextFrameAsync(cancel);
                 }
+                Log.Note(kind, name, "done");
                 return asset;
             }
             catch (Exception e)
             {
                 // the textures not read are not coming
                 for (int i = 0; i < names.Length; i++) if (names[i] is { } n && Log.Unfinished("texture", n)) Log.Note("texture", n, "failed");
+                Log.Note(kind, name, "failed");
                 if (asset != null) asset.Dispose(); else import?.Dispose();
                 if (e is not OperationCanceledException) Debug.LogError($"ffx: cannot load classic {kind} {name}: {e.Message}");
                 return null;

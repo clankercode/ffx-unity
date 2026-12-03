@@ -91,6 +91,14 @@ namespace FFXU.Runtime.Setup
             _rows.Add(new RecentImport { seq = ++_seq, kind = kind, name = name, state = state });
         }
 
+        /// <summary>Whether <paramref name="kind"/> <paramref name="name"/> is listed from <paramref name="since"/> on.</summary>
+        public bool Has(string kind, string name, long since)
+        {
+            for (int i = _rows.Count - 1; i >= 0 && _rows[i].seq >= since; i--)
+                if (_rows[i].kind == kind && _rows[i].name == name) return true;
+            return false;
+        }
+
         /// <summary>Whether <paramref name="kind"/> <paramref name="name"/> is listed and not finished.</summary>
         public bool Unfinished(string kind, string name)
         {
@@ -101,8 +109,9 @@ namespace FFXU.Runtime.Setup
     }
 
     /// <summary>
-    /// What "Preparing the next area" lists for one wait: the imports asked since it began, the unfinished ones
-    /// newest first, then the finished ones newest first, each group cut to what fits with an "and N more".
+    /// What "Preparing the next area" lists for one wait: the files not finished, those in progress first (newest
+    /// first), then those queued in the order they will be read; then the finished ones newest first. Each group is
+    /// cut to what fits, with an "and N more".
     /// </summary>
     public static class LoadingList
     {
@@ -124,20 +133,27 @@ namespace FFXU.Runtime.Setup
             return rows.Count == 0 ? 0 : rows[rows.Count - 1].seq + 1;
         }
 
-        /// <param name="rows">The ring, oldest first.</param>
-        /// <param name="since">The first sequence number of this wait (rows before it belong to earlier waits).</param>
+        /// <param name="rows">The wait's rows, each source oldest first.</param>
+        /// <param name="since">Rows before this sequence number belong to earlier waits.</param>
         public static Lists Split(IReadOnlyList<RecentImport> rows, long since, int loadingRoom, int loadedRoom)
         {
             var loading = new List<RecentImport>();
             var loaded = new List<RecentImport>();
             int moreLoading = 0, moreLoaded = 0;
+            // in progress, newest first; finished, newest first
             for (int i = rows.Count - 1; i >= 0; i--)
             {
                 var row = rows[i];
-                if (row.seq < since) break;
+                if (row.seq < since) continue;
                 if (row.Finished) { if (loaded.Count < loadedRoom) loaded.Add(row); else moreLoaded++; }
-                else if (loading.Count < loadingRoom) loading.Add(row);
-                else moreLoading++;
+                else if (row.state == "running") { if (loading.Count < loadingRoom) loading.Add(row); else moreLoading++; }
+            }
+            // then the queue, next first
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if (row.seq < since || row.Finished || row.state == "running") continue;
+                if (loading.Count < loadingRoom) loading.Add(row); else moreLoading++;
             }
             return new Lists(loading, moreLoading, loaded, moreLoaded);
         }

@@ -148,13 +148,14 @@ namespace FFXU.Runtime.Setup
             while (!Late() && !InControl(host, world!)) yield return null;
             for (double until = Time.realtimeSinceStartupAsDouble + 1; Time.realtimeSinceStartupAsDouble < until;) yield return null;
             if (!host.Game.RequestDevSave(first)) { Finish(false, $"developer save {first}: {host.Game.LastError}"); yield break; }
-            int frame = 0;
+            bool duringShot = false;
             while (!Late() && host.View.Current?.World.Level == secondLevel) yield return null;
             var backWait = new Wait();
             while (!Late() && world!.MapLevel != host.View.Current?.World.Level)
             {
                 backWait.Tick(this);
-                if (frame++ == 2) yield return Shot(dir, "3-quick-change-during");
+                // the wait's first frame: the room left stays drawn, no screen comes up
+                if (!duringShot) { duringShot = true; yield return Shot(dir, "3-quick-change-during"); }
                 yield return null;
             }
             backWait.Tick(this);
