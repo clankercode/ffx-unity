@@ -9,7 +9,7 @@ export FFX_RUST_DIR="${FFX_RUST_DIR:-$shared/upstream/ffx-rust}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$shared/.build/cargo-target}"
 export FFX_NO_STEAM=1
 cd "$repo/native"
-cap=("$repo/tools/capped.sh" nice -n 10)
+cap=("$repo/tools/capped.sh" nice -n 15)
 command="${1:-}"
 platform="${2:-linux}"
 target=x86_64-pc-windows-msvc
