@@ -273,30 +273,29 @@ impl TextCache {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FrameText {
+    pub(crate) windows: [Option<Arc<[u8]>>; 8],
+    pub(crate) battle_help: Option<Arc<[u8]>>,
+}
+
 pub(crate) fn capture(
     reader: &dyn Reader,
-    snapshot: &mut Arc<Snapshot>,
+    snapshot: &Snapshot,
     cache: &mut TextCache,
-) -> Arc<[u8]> {
+) -> FrameText {
     // Catch inside the caller's cache guard, so a port panic cannot poison it
     // or unwind through the host's game-thread observer.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut expanded = Arc::clone(snapshot);
-        let help = capture_inner(reader, &mut expanded, cache);
-        *snapshot = expanded;
-        help
+        capture_inner(reader, snapshot, cache)
     }))
     .unwrap_or_else(|_| {
         *cache = TextCache::default();
-        crate::snapshots::empty_help()
+        FrameText::default()
     })
 }
 
-fn capture_inner(
-    reader: &dyn Reader,
-    snapshot: &mut Arc<Snapshot>,
-    cache: &mut TextCache,
-) -> Arc<[u8]> {
+fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache) -> FrameText {
     let mut mem = Overlay {
         reader,
         writes: BTreeMap::new(),
@@ -304,40 +303,35 @@ fn capture_inner(
         reads: RefCell::default(),
         tracking: false,
     };
-    let bank = u32::from(mem.read::<i8>(MSG_BANK).clamp(0, 1) as u8);
-    let mut replacements = Vec::new();
-    for (i, m) in snapshot.messages.iter().enumerate() {
-        let window = u32::from(m.window);
-        let at = mem.read::<u32>(MSG_WINDOWS + (bank * 8 + window) * 0x2c + 8);
-        if at == 0 || at == MSG_NONE {
-            continue;
-        }
-        let out = cache.resolve(
-            &mut mem,
-            (bank * 8 + window) as usize,
-            window,
-            at,
-            MAX_SOURCE,
-        );
-        if m.text != *out {
-            replacements.push((i, out));
-        }
-    }
-    if !replacements.is_empty() {
-        let snapshot = Arc::make_mut(snapshot);
-        for (i, out) in replacements {
-            snapshot.messages[i].text = out.to_vec();
+    let mut text = FrameText::default();
+    if !snapshot.messages.is_empty() {
+        let bank = u32::from(mem.read::<i8>(MSG_BANK).clamp(0, 1) as u8);
+        for m in &snapshot.messages {
+            let window = u32::from(m.window);
+            let slot = text.windows.get_mut(window as usize);
+            if let Some(slot) = slot {
+                let at = mem.read::<u32>(MSG_WINDOWS + (bank * 8 + window) * 0x2c + 8);
+                if at != 0 && at != MSG_NONE {
+                    *slot = Some(cache.resolve(
+                        &mut mem,
+                        (bank * 8 + window) as usize,
+                        window,
+                        at,
+                        MAX_SOURCE,
+                    ));
+                }
+            }
         }
     }
     mem.writes.clear();
-    if !snapshot.world.battle
-        || mem.read::<u8>(0x0133_c93c) != 1
-        || to::LIBRA_AUTO.get(&mem) == 1
-        || save::bridge::MENU.get(&mem) & 0x400 == 0
+    if snapshot.world.battle
+        && mem.read::<u8>(0x0133_c93c) == 1
+        && to::LIBRA_AUTO.get(&mem) != 1
+        && save::bridge::MENU.get(&mem) & 0x400 != 0
     {
-        return crate::snapshots::empty_help();
+        text.battle_help = Some(cache.resolve(&mut mem, 16, 0, 0x0133_f538, 0x80));
     }
-    cache.resolve(&mut mem, 16, 0, 0x0133_f538, 0x80)
+    text
 }
 
 /// Display form of TO text, keeping its control tokens and escaping literal
