@@ -127,6 +127,11 @@ nothing in any phase (0 bytes a frame).
 The blended layers are cheap: with `--map-layers=off` the village's worst cases were 0.23 ms (minimap) and 0.93 ms
 (room map) of GPU time, so the layers add 0.02 to 0.06 ms.
 
+A second run after the frame's later changes (the same room, a busier box: 3.9 ms a frame without the map, where
+the first run had 2.8 ms) gave the same GPU cost (0.03, 0.04, 0.24, 0.27 and 0.95 ms down the village's column) and
+a main thread about a third slower in every phase, the baseline without the map included (0.45, 0.42, 1.56, 0.34
+and 1.51 ms).
+
 Known:
 
 - The village's minimap costs 0.33 ms on the main thread, standing or walking, just over the 0.3 ms the lane aimed
@@ -174,6 +179,11 @@ Known: because people are never moved, a person's dot can sit half under a chest
 (`MapView.UnderChrome`): the frame would be drawn over it. The player's arrow always is, and the compass fades back
 while the arrow is under it. The title and the compass sit on dark backings, so they stay readable when the room is
 zoomed or slid under them.
+
+Known, from the layout review (all polish): with the arrow at the compass the "YOU" tag is not shown, because the
+compass still counts as taken while it is faded; the arrow itself is dimmed when the room is slid until it lies under
+the title, the badge or the legend bar; and `UnderChrome` is asked with a marker's radius, so a save sphere's ring
+can reach a few units under the edge of the title or the legend.
 
 **Labels.** In the room map `MapLabels.Place` puts each exit's label above, below, right or left of its marker, near
 or further off, on the side with the most room, and joins the two with a line from the marker's edge. Neither the
