@@ -13,6 +13,8 @@ namespace FFXU.Runtime.UI
         private readonly ScrollView _list = new();
         private readonly Label _prompt = new();
         private readonly VisualElement _actions = new();
+        private readonly VisualElement _confirmation = new();
+        private readonly List<(VisualElement Row, VisualElement Preview, VisualElement Actions)> _layouts = new();
         private readonly List<Button> _rows = new();
         private readonly List<Action> _activate = new();
         private readonly List<Button> _confirmationButtons = new();
@@ -31,8 +33,13 @@ namespace FFXU.Runtime.UI
             Add(_list);
             _list.style.maxHeight = 370;
             _list.style.flexShrink = 1;
-            Add(_prompt);
-            Add(_actions);
+            _list.style.minHeight = 0;
+            Add(_confirmation);
+            _confirmation.Add(_prompt);
+            _confirmation.Add(_actions);
+            _confirmation.style.display = DisplayStyle.None;
+            _prompt.style.whiteSpace = WhiteSpace.Normal;
+            RegisterCallback<GeometryChangedEvent>(e => LayoutRows(e.newRect.width));
             _actions.style.flexDirection = FlexDirection.Row;
             display(false);
         }
@@ -51,38 +58,58 @@ namespace FFXU.Runtime.UI
                     if (entry.Classic != classic) continue;
                     any = true;
                     var row = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+                    var preview = new VisualElement { style = { width = 96, height = 54, flexShrink = 0, marginRight = 4 } };
+                    row.Add(preview);
                     if (thumbnail?.Invoke(entry) is Texture2D image)
                     {
                         _textures.Add(image);
-                        row.Add(new Image { image = image, scaleMode = ScaleMode.ScaleToFit, style = { width = 96, height = 54 } });
+                        preview.Add(new Image { image = image, scaleMode = ScaleMode.ScaleToFit, style = { width = 96, height = 54 } });
                     }
                     var caption = string.IsNullOrWhiteSpace(entry.Label) ? "Quick save" : entry.Label;
                     var details = Details(entry);
+                    var detailLine = "";
                     if (details != null)
                     {
                         var place = placeName?.Invoke(details.place);
-                        if (!string.IsNullOrWhiteSpace(place)) caption += $"  |  {place}";
+                        if (!string.IsNullOrWhiteSpace(place)) detailLine = place + "   ";
                         var seconds = Math.Max(0, details.playSeconds);
-                        caption += $"  |  {seconds / 3600:D2}:{seconds / 60 % 60:D2}:{seconds % 60:D2}";
+                        detailLine += $"{seconds / 3600:D2}:{seconds / 60 % 60:D2}:{seconds % 60:D2}";
                     }
                     Action loadEntry = () => Ask("Load this save? Unsaved progress will be lost.", "Load save", () => Load?.Invoke(entry));
                     var load = new Button(loadEntry)
                     {
-                        text = caption + (entry.Kept ? " (kept)" : "") + (DateTime.TryParse(entry.saved, out var date) ? $"\n{date.ToLocalTime():g}" : ""),
-                        style = { minHeight = 44, flexGrow = 1, unityTextAlign = TextAnchor.MiddleLeft }
+                        text = caption + (entry.Kept ? " (kept)" : "") + "\n" + detailLine
+                            + (DateTime.TryParse(entry.saved, out var date) ? $"   {date.ToLocalTime():g}" : ""),
+                        style = { minHeight = 52, minWidth = 0, flexGrow = 1, overflow = Overflow.Hidden, textOverflow = TextOverflow.Ellipsis, unityTextAlign = TextAnchor.MiddleLeft }
                     };
                     AddTarget(load, loadEntry);
                     row.Add(load);
+                    var actionBar = new VisualElement { style = { width = 144, flexShrink = 0, flexDirection = FlexDirection.Row, justifyContent = Justify.FlexEnd } };
+                    row.Add(actionBar);
+                    _layouts.Add((row, preview, actionBar));
                     if (!entry.Stock)
                     {
-                        if (!entry.Kept) AddAction(row, "Keep", () => Keep?.Invoke(entry));
-                        AddAction(row, "Delete", () => Ask("Delete this save?", "Delete save", () => Delete?.Invoke(entry)));
+                        if (!entry.Kept) AddAction(actionBar, "Keep", () => Keep?.Invoke(entry));
+                        AddAction(actionBar, "Delete", () => Ask("Delete this save?", "Delete save", () => Delete?.Invoke(entry)));
                     }
                     _list.Add(row);
                 }
                 if (!any) _list.Add(new Label("No saves in this book."));
             }
+            LayoutRows(contentRect.width);
             Move(0);
+        }
+
+        private void LayoutRows(float width)
+        {
+            var compact = width > 0 && width < 470;
+            foreach (var (row, preview, actions) in _layouts)
+            {
+                row.style.flexDirection = compact ? FlexDirection.Column : FlexDirection.Row;
+                preview.style.display = compact ? DisplayStyle.None : DisplayStyle.Flex;
+                actions.style.alignSelf = compact ? Align.FlexEnd : Align.Stretch;
+                actions.style.display = compact && actions.childCount == 0 ? DisplayStyle.None : DisplayStyle.Flex;
+            }
         }
 
         private static SaveDetails? Details(SaveEntry entry)
@@ -143,6 +170,7 @@ namespace FFXU.Runtime.UI
         {
             _confirm = null;
             _prompt.text = "";
+            _confirmation.style.display = DisplayStyle.None;
             _actions.Clear();
             _confirmationButtons.Clear();
             _confirmationCursor = 0;
@@ -154,6 +182,7 @@ namespace FFXU.Runtime.UI
         {
             _confirm = action;
             _prompt.text = copy;
+            _confirmation.style.display = DisplayStyle.Flex;
             _actions.Clear();
             _list.SetEnabled(false);
             var cancel = new Button(Cancel) { text = "Cancel", style = { minHeight = 44 } };
@@ -171,6 +200,7 @@ namespace FFXU.Runtime.UI
         {
             _rows.Clear();
             _activate.Clear();
+            _layouts.Clear();
             _list.Clear();
             foreach (var texture in _textures) UnityEngine.Object.Destroy(texture);
             _textures.Clear();
