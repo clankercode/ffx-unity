@@ -69,6 +69,7 @@ namespace FFXU.Runtime.Media
             _video.errorReceived += OnError;
             _sound = gameObject.AddComponent<AudioSource>();
             _sound.playOnAwake = false;
+            _sound.mute = AudioPolicy.Muted; // a replacement's own soundtrack follows the run's audio rule
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             _settings.sortingOrder = 5; // above world, below the game's messages and UI
