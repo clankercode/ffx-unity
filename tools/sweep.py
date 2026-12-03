@@ -6,23 +6,32 @@ from pathlib import Path
 import re
 import statistics
 import subprocess
-import tempfile
+import time
+
+
+TOLERANCE = 12
+CLASSIC_CHECKPOINT = "ffxu classic checkpoint: look=classic effects=classic"
 
 
 def checkpoint(log, exit_code, picture, expected_level, expected_update):
     held = re.findall(r"ffx selftest: hold: held at update (\d+)", log)
     level = re.findall(r"ffx selftest: PASS \((/\S+) shown,", log)
-    passed = exit_code == 0 and picture and bool(level)
+    modes = [line for line in log.splitlines() if line.startswith("ffxu classic checkpoint:")]
+    classic = modes == [CLASSIC_CHECKPOINT]
+    passed = exit_code == 0 and picture and bool(level) and classic
     actual_update = int(held[-1]) if held else None
     actual_level = level[-1] if level else None
-    return dict(self_check="PASS" if passed else "FAIL", held_update=actual_update,
+    return dict(self_check="PASS" if passed else "FAIL", classic_verified=classic, held_update=actual_update,
                 actual_level=actual_level, checkpoint_matched=passed and actual_level == expected_level
                 and actual_update == expected_update)
 
 
 def summary(rows):
     means = [r["mean_difference"] for r in rows if r["mean_difference"] is not None]
+    within = sum(r["self_check"] == "PASS" and r["mean_difference"] is not None
+                 and r["mean_difference"] <= TOLERANCE for r in rows)
     return dict(total=len(rows), passed=sum(r["self_check"] == "PASS" for r in rows), compared=len(means),
+                within_tolerance=within, tolerance=TOLERANCE,
                 median_mean_difference=statistics.median(means) if means else None,
                 worst_mean_difference=max(means) if means else None)
 
@@ -33,14 +42,16 @@ def report(output, rows):
     comparable = f"{median:.3f} / {worst:.3f}" if median is not None else "n/a"
     headline = (f'{stats["passed"]}/{stats["total"]} self-checks PASS; {stats["compared"]} compared; '
                 f'{sum(r["checkpoint_matched"] for r in rows)} exact map/update matches; '
+                f'{stats["within_tolerance"]}/{stats["total"]} within {TOLERANCE}/255; '
                 f'median / worst mean RGB difference: {comparable} (0–255).')
-    lines = ["# Unity developer-save sweep", "", headline, "",
-             "| Save | Oracle map | Self-check | Exact checkpoint | Mean RGB | Diff |",
-             "|---:|---|:---:|:---:|---:|---|"]
+    lines = ["# Unity developer-save sweep (Classic look and effects required)", "", headline, "",
+             "| Save | Oracle map | Self-check | Classic verified | Exact checkpoint | Mean RGB | Diff |",
+             "|---:|---|:---:|:---:|:---:|---:|---|"]
     for r in rows:
         value = r["mean_difference"]
         diff = f'[{r["diff"]}]({r["diff"]})' if r["diff"] else "—"
         lines.append(f'| {r["save"]} | {r["map"]} | {r["self_check"]} | '
+                     f'{"yes" if r["classic_verified"] else "no"} | '
                      f'{"yes" if r["checkpoint_matched"] else "no"} | '
                      f'{format(value, ".3f") if value is not None else "—"} | {diff} |')
     for name, text in [("report.md", "\n".join(lines) + "\n"),
@@ -51,6 +62,16 @@ def report(output, rows):
     return headline
 
 
+def wait_for_memory():
+    # Leave at least 8 GiB available before starting a player on the shared host.
+    while True:
+        available = re.search(r"^MemAvailable:\s+(\d+) kB$", Path("/proc/meminfo").read_text(), re.M)
+        if not available or int(available[1]) >= 8 * 1024 * 1024:
+            return
+        print("Waiting for at least 8 GiB of available memory", flush=True)
+        time.sleep(15)
+
+
 def run_save(save, ref, entry, player, output, deadline):
     name = f"devsave-{save}"
     shot, diff, log = [output / (name + suffix) for suffix in (".png", ".diff.png", ".log")]
@@ -58,30 +79,29 @@ def run_save(save, ref, entry, player, output, deadline):
         stale.unlink(missing_ok=True)
     row = dict(save=save, map=entry.get("level"), map_number=entry.get("map_number"),
                expected_update=entry.get("held_update"), held_update=None, actual_level=None,
-               self_check="FAIL", checkpoint_matched=False, mean_difference=None, diff=None,
+               self_check="FAIL", classic_verified=False, checkpoint_matched=False, mean_difference=None, diff=None,
                exit_code=None, log=None)
     if not ref.is_file() or not isinstance(row["expected_update"], int):
         return dict(row, error="missing reference picture or held update")
     width, height = entry["width"], entry["height"]
     data = Path(".scratch/b5/sweep-data").resolve()
     data.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="runtime-", dir=".scratch/b5") as runtime:
-        cmd = ["timeout", "-k", "10", str(deadline), "tools/capped.sh", "nice", "-n", "10", "env",
-               f"XDG_RUNTIME_DIR={Path(runtime).resolve()}", "WAYLAND_DISPLAY=no-wayland",
-               "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent", "PULSE_SERVER=unix:/nonexistent",
-               "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24", str(player),
-               "-force-glcore", "-screen-fullscreen", "0",
-               "-screen-width", str(width), "-screen-height", str(height), "--mute", f"--devsave={save}",
-               f"--shot={shot}", "--hold-shot", f'--hold-update={row["expected_update"]}', "--hide-actors",
-               f"--data-dir={data}", f"--documents={data / 'documents'}", f"--selftest-timeout={deadline - 5}",
-               "-logFile", str(log)]
-        with (output / (name + ".run.log")).open("w") as stream:
-            row["exit_code"] = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT).returncode
+    cmd = ["tools/capped.sh", "nice", "-n", "10", "tools/headless-env.sh", "timeout", "-k", "10", str(deadline),
+           "env", "-u", "FFX_NO_VFX", "-u", "FFX_NO_CLOTH", "FFX_NO_STEAM=1", "LIBGL_ALWAYS_SOFTWARE=1",
+           "xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24", str(player),
+           "-force-glcore", "-screen-fullscreen", "0",
+           "-screen-width", str(width), "-screen-height", str(height), "--mute", "--look=classic", f"--devsave={save}",
+           f"--shot={shot}", "--hold-shot", f'--hold-update={row["expected_update"]}', "--hide-actors",
+           f"--data-dir={data}", f"--documents={data / 'documents'}", f"--selftest-timeout={deadline - 5}",
+           "-logFile", str(log)]
+    wait_for_memory()
+    with (output / (name + ".run.log")).open("w") as stream:
+        row["exit_code"] = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT).returncode
     if log.is_file():
         row["log"] = log.name
         row.update(checkpoint(log.read_text(errors="replace"), row["exit_code"], shot.is_file(),
                               row["map"], row["expected_update"]))
-    if shot.is_file():
+    if shot.is_file() and row["classic_verified"]:
         compare = subprocess.run(["python3", "-I", "tools/compare-refs.py", str(shot), str(ref), "--diff", str(diff)],
                                  text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (output / (name + ".compare.log")).write_text(compare.stdout, encoding="utf-8")
