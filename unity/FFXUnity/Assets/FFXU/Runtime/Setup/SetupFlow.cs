@@ -45,7 +45,8 @@ namespace FFXU.Runtime.Setup
         private bool _shotsTest;
         private string? _shotDir;
         private bool _firstFrame, _active, _finished;
-        private int _welcomeFrames;
+        private int _welcomeFrames, _steadyFrames = -1;
+        private double _steadyFrom;
         private bool _uiWarmed;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private double _accept, _welcome, _testDeadline, _bootDeadline;
@@ -189,8 +190,12 @@ namespace FFXU.Runtime.Setup
             _host.Capture(this, true);
         }
 
+        /// <summary><c>--no-setup-sea</c> (timing only): the still stays and the live sea is not drawn.</summary>
+        private static readonly bool NoLiveSea = GameSettings.Flag("no-setup-sea");
+
         private void DrawSea()
         {
+            if (NoLiveSea) return;
             if (!_active || _sea == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
             float aspect = UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height);
             // Low-frequency scenery at the stills' height, full-resolution UI; the texture has the window's aspect.
@@ -690,6 +695,14 @@ namespace FFXU.Runtime.Setup
             {
                 Debug.Log($"FFXU setup: welcome {_welcomeFrames / (Time.realtimeSinceStartupAsDouble - _welcome):F1} fps");
                 _welcomeFrames = -1;
+                // then the welcome at rest (built, found, faded in): five seconds more
+                _steadyFrames = 0; _steadyFrom = Time.realtimeSinceStartupAsDouble;
+            }
+            else if (_active && _steadyFrames >= 0 && ++_steadyFrames > 1 && Time.realtimeSinceStartupAsDouble - _steadyFrom >= 5)
+            {
+                Debug.Log($"FFXU setup: welcome at rest {_steadyFrames / (Time.realtimeSinceStartupAsDouble - _steadyFrom):F1} fps"
+                    + $"{(NoLiveSea ? " (the live sea off)" : "")}, frame budget: {Time.unscaledDeltaTime * 1000:F2} ms last");
+                _steadyFrames = -1;
             }
             if (_selfTest && !_finished && Time.realtimeSinceStartupAsDouble > _testDeadline) FinishTest(false);
             if (_loading && _host.Started && _host.Game is { } game)
