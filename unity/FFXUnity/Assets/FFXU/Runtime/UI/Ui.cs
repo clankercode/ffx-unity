@@ -32,7 +32,10 @@ namespace FFXU.Runtime.UI
         private SaveLoadView _legacySaves;
         private AnywhereLoadView _saves;
         private SaveController _saveController;
-        private bool _ownSaves, _closingSave;
+        internal SaveThumbnail SaveCapture { get; } = new();
+        private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
+        private string _thumbnailLevel;
+        private bool _ownSaves, _closingSave, _saveThumbnailTracking;
         private int _saveScreen;
         private double _closeDeadline;
         private readonly Dictionary<int, string> _savePlaces = new();
@@ -117,7 +120,7 @@ namespace FFXU.Runtime.UI
             _saves.Save += entry => {
                 if (GameHost.Instance?.Game is not { } game) return;
                 _saves.Operation(true, "Saving game…");
-                _saveController.SaveNumbered(game, entry);
+                _saveController.SaveNumbered(game, entry, _sphereThumbnail);
             };
         }
 
@@ -182,9 +185,22 @@ namespace FFXU.Runtime.UI
                 _hud.Place();
                 Battle.Place();
                 _legacySaves.Render(s, Flash);
+                // A sphere's prompt/fade removes field control before the native save
+                // screen reservation. Freeze the last playable frame at that first edge.
+                bool field = s.World.PlayerControl && !s.World.Paused && !s.World.Battle &&
+                    !s.World.MapLoading && s.Menus.MainMask == 0 && !s.Menus.EscMenu && !Pause.Blocking && game.SaveScreen == 0;
+                if (_thumbnailLevel != s.World.Level || field) _lastFieldThumbnail = null;
+                if (!field && _saveThumbnailTracking && _thumbnailLevel == s.World.Level)
+                    _lastFieldThumbnail = SaveCapture.Freeze();
+                _thumbnailLevel = s.World.Level;
+                _saveThumbnailTracking = field;
+                SaveCapture.Track(field);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
+                bool wasPause = Pause.Blocking;
                 _boosters.Render(s, Flash, now);
                 if (!saveBlocking) Pause.Tick(host, game, s, _text, Flash, now);
+                if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
+                if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
                     if (!saveBlocking) _menus[i].Pump(host, now, Pause.Blocking);
             }
@@ -202,6 +218,7 @@ namespace FFXU.Runtime.UI
             int kind = game.SaveScreen;
             if (kind != 0 && _saveScreen == 0)
             {
+                _sphereThumbnail = kind == 2 && game.AnywhereActive ? _lastFieldThumbnail : null;
                 _saveScreen = kind;
                 host.Capture(_saves, true);
                 _savePlaces.Clear();
@@ -223,6 +240,7 @@ namespace FFXU.Runtime.UI
                 if (Keyboard.current?.escapeKey.isPressed == true || Keyboard.current?.xKey.isPressed == true ||
                     Gamepad.current?.buttonEast.isPressed == true) return true;
                 _saves.Hide();
+                _sphereThumbnail = null;
                 host.Capture(_saves, false);
                 _saveScreen = 0;
                 _closingSave = false;
@@ -248,8 +266,12 @@ namespace FFXU.Runtime.UI
             _saves.Operation(true, "Closing…");
         }
 
+        // B7 calls this from Save here; eligibility and toast remain with the menu integration.
+        internal void SaveHere(FfxGame game) => _saveController.Save(game, _pauseThumbnail);
+
         private void OnDestroy()
         {
+            SaveCapture.Dispose();
             if (Instance == this) Instance = null;
             GameHost.Instance?.Capture(Pause, false);
             GameHost.Instance?.Capture(_saves, false);
