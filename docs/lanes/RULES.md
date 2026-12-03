@@ -111,6 +111,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     player to each box you use.
   - **Hidden runs** use a private Xvfb on the box for now (the owner agreed, 2026-12-04); they move to `tmc` once
     its native runner is merged, so the owner can watch them.
+  - `tools/xleft.sh clean` empties your lane's run folders on a box once you've fetched what you cite (add
+    `--host x-alpha` for that box); `clean --all` removes your player there too, when the lane is finished.
   - Never copy the game to a box yourself, and never run anything there outside the script.
 - **Players always run under a timeout** (`tools/xleft.sh run --timeout S`). `-quit` is an editor flag: a player
   ignores it and runs until killed.

@@ -16,6 +16,7 @@
 #                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
 #   tools/xleft.sh dir                         print the lane's folder on the box (for scripts that rsync themselves)
+#   tools/xleft.sh clean [--all]               delete the lane's run folders on the box (--all: its player too)
 #
 # The game is the box's one shared, read-only copy (FFXU_XLEFT_GAME, default /data/shared/ffx-game): never copy
 # the game per agent. Every run sets FFX_NO_STEAM=1 and an isolated data folder, <lane>/.scratch/<stamp>/data on the
@@ -39,7 +40,7 @@ game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 lane=$(basename -- "$root")
 remote=${FFXU_XLEFT_DIR:-$base/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 case ${1:-} in
     sync)
@@ -157,5 +158,20 @@ EOF
         shift; [[ $# -gt 0 ]] || usage
         mkdir -p "$local_out"
         for path; do rsync -a "$host:$remote/.scratch/$path" "$local_out/"; done ;;
+    clean)
+        # The lane's own run folders on the box (logs, data folders, sweep results); --all also removes its player and
+        # import cache, i.e. the lane's whole folder (when the lane is finished). Refuses while one of its players runs.
+        all=0; [[ ${2:-} == --all ]] && all=1
+        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$all" <<'EOF'
+set -euo pipefail
+remote=$1 all=$2
+case $remote in */ffxu-runs/?*) ;; *) echo "Not a lane folder: $remote" >&2; exit 2 ;; esac
+[[ -d $remote ]] || { echo "Nothing on the box at $remote"; exit 0; }
+if pgrep -f -- "$remote/player/FFXUnity.x86_64" >/dev/null; then echo "A player from $remote is running; not cleaning." >&2; exit 3; fi
+size=$(du -sh "$remote" | cut -f1)
+if [[ $all == 1 ]]; then rm -rf -- "$remote"; echo "Removed $remote ($size)"
+else rm -rf -- "$remote/.scratch"; mkdir -p "$remote/.scratch"; echo "Emptied $remote/.scratch (the folder was $size)"; fi
+EOF
+        ;;
     *) usage ;;
 esac
