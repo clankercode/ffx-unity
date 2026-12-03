@@ -1,0 +1,125 @@
+#nullable enable
+using System;
+using FFXU.Api;
+using FFXU.Interop;
+
+namespace FFXU.Runtime.UI.Battle
+{
+    /// <summary>
+    /// What the battle views share beyond the snapshot: the native battle view of the newest update (the turn order,
+    /// who acts on whom), the battlers' names in the player's language with the letters of same-named fiends, and
+    /// the results screen's model. Refreshed once per decoded snapshot, before the views render.
+    /// </summary>
+    internal sealed class BattleData
+    {
+        internal static BattleData Shared { get; } = new();
+
+        internal readonly BattleView View = new();
+        internal readonly ResultsModel Results = new();
+        internal readonly FiendLetters Letters = new();
+        /// <summary>Counts up when any shown name changed (a view's cue to set its labels again).</summary>
+        internal int NamesVersion { get; private set; }
+        /// <summary>The native library answered with a view (false: an older library; the views fall back).</summary>
+        internal bool Available { get; private set; }
+        /// <summary>The text source of the last refresh (for the checks).</summary>
+        internal UiText? Text { get; private set; }
+        /// <summary>Set by the target window: aims at battler (index, confirm) when a turn row is hovered or clicked.</summary>
+        internal Action<int, bool>? PickTarget;
+
+        private byte[] _bytes = new byte[4096];
+        private readonly byte[]?[] _raw = new byte[]?[BattleView.MaxBattlers];
+        private readonly string?[] _plain = new string?[BattleView.MaxBattlers];
+        private readonly string?[] _shown = new string?[BattleView.MaxBattlers];
+        private string? _language;
+        private bool _wasBattle;
+
+        internal void Refresh(FfxGame? game, Snapshot s, UiText text)
+        {
+            Text = text;
+            int length = game == null ? 0 : game.BattleView(ref _bytes);
+            Available = length > 0 && View.Parse(_bytes, length);
+            if (!Available) View.Clear();
+            if (!ReferenceEquals(_language, text.Language)) { _language = text.Language; Forget(); }
+            if (View.InBattle)
+            {
+                _wasBattle = true;
+                bool relabel = false;
+                for (int i = 0; i < View.BattlerCount; i++)
+                {
+                    var b = View.Battlers[i];
+                    if (b.Index >= BattleView.MaxBattlers || Same(b)) continue;
+                    var raw = new byte[b.NameLength];
+                    Array.Copy(b.Name, raw, b.NameLength);
+                    _raw[b.Index] = raw;
+                    _plain[b.Index] = raw.Length == 0 ? "" : text.Raw(raw);
+                    _shown[b.Index] = null;
+                    NamesVersion++;
+                    if (b.Monster) relabel |= Letters.See(b.Index, _plain[b.Index]!, b.IconType << 8 | b.IconNumber);
+                }
+                if (relabel)
+                {
+                    Array.Clear(_shown, 0, _shown.Length);
+                    NamesVersion++;
+                }
+            }
+            else if (_wasBattle && !s.World.Battle && !s.Menus.BattleEnd.Open)
+            {
+                // the names stay through the results; the next battle starts clean
+                _wasBattle = false;
+                Forget();
+            }
+            Results.Battle(View);
+            Results.Update(s.Menus.BattleEnd, View);
+        }
+
+        private bool Same(BattlerInfo b)
+        {
+            var raw = _raw[b.Index];
+            if (raw == null || raw.Length != b.NameLength) return false;
+            for (int k = 0; k < raw.Length; k++) if (raw[k] != b.Name[k]) return false;
+            return true;
+        }
+
+        private void Forget()
+        {
+            Array.Clear(_raw, 0, _raw.Length);
+            Array.Clear(_plain, 0, _plain.Length);
+            Array.Clear(_shown, 0, _shown.Length);
+            Letters.Reset();
+            NamesVersion++;
+        }
+
+        /// <summary>
+        /// Battler <paramref name="index"/>'s name as shown: the battle actor's own name (a fiend's from the kernel's
+        /// monster texts, as <c>MsBtlReadMonster</c> copied it in; a party member's from the save), with A, B, C
+        /// for fiends that share one. No allocation once made.
+        /// </summary>
+        internal string Name(Snapshot s, UiText text, int index)
+        {
+            if ((uint)index < BattleView.MaxBattlers)
+            {
+                if (_shown[index] is { } shown) return shown;
+                if (_plain[index] is { Length: > 0 } plain)
+                    return _shown[index] = plain + FiendLetters.Suffix(Letters.Of(index));
+            }
+            // before the first view (or with an older native library): the save's name, or the model's
+            if (index < BattlerInfo.FirstMonster && index < s.Save.Members.Count) return text.Member(s, index);
+            return BattleHudView.ActorOf(s, index) is { Model: { Length: > 0 } } a ? a.Model : "?";
+        }
+
+        /// <summary>The letter alone ("A"), or "" for a battler without one.</summary>
+        internal string Letter(int index)
+        {
+            int letter = Letters.Of(index);
+            return letter < 0 || letter >= LetterNames.Length ? "" : LetterNames[letter];
+        }
+
+        private static readonly string[] LetterNames = MakeLetters();
+        private static string[] MakeLetters()
+        {
+            var names = new string[26];
+            for (int i = 0; i < names.Length; i++) names[i] = ((char)('A' + i)).ToString();
+            return names;
+        }
+    }
+}
