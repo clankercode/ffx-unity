@@ -216,6 +216,9 @@ namespace FFXU.Runtime.UI
                 _closingSave = false;
                 return true;
             }
+            if (!_closingSave && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
+                Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true))
+                _saves.GoBack();
             if (_closingSave && now >= _closeDeadline)
             {
                 _closingSave = false;

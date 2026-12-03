@@ -88,8 +88,8 @@ namespace FFXU.Runtime.UI
             _cancel = ActionButton(confirmActions, "Cancel", Cancel);
             _accept = ActionButton(confirmActions, "Confirm", Accept);
             _confirmation.style.display = DisplayStyle.None;
-            RegisterCallback<NavigationCancelEvent>(e => { GoBack(); e.StopPropagation(); });
-            RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == KeyCode.Escape) { GoBack(); e.StopPropagation(); } });
+            // The owner consumes Back independently of UI Toolkit focus.
+            RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation());
             style.display = DisplayStyle.None;
         }
 
