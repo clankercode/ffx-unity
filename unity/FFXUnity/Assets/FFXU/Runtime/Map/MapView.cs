@@ -443,7 +443,7 @@ namespace FFXU.Runtime.RoomMap
             float side = 2 * 48 / width, top = 2 * 112 / height, bottom = 2 * 70 / height;
             MapPose fit;
             if (_outline.Length >= 3)
-                fit = MapPose.Frame(_outline, _bounds.center, yaw, _userPitch, Fov, aspect, new Rect(-1 + side, -1 + bottom, 2 - 2 * side, 2 - top - bottom));
+                fit = MapPose.FrameRoom(_walk!.Hull, _outline, _bounds.center, yaw, _userPitch, Fov, aspect, new Rect(-1 + side, -1 + bottom, 2 - 2 * side, 2 - top - bottom));
             else
             {
                 var b = _bounds;
@@ -622,12 +622,13 @@ namespace FFXU.Runtime.RoomMap
                     if (pinned) how |= MapMarkers.OnRim;
                 }
                 if (m.Layer != 1) how |= MapMarkers.Thing;
+                if (m.Icon == MarkerKind.Exit) how |= MapMarkers.Ground;
                 if (m.Icon == MarkerKind.Player && _playerMarker < 0) _playerMarker = i;
                 if ((int)m.Icon < _counts.Length) _counts[(int)m.Icon]++;
                 _at[i] = at; _radius[i] = r; _alpha[i] = alpha; _how[i] = how;
             }
             // an exit, a save sphere and a chest on one spot sit side by side, clear of the player's arrow; what the player stands on stays under it
-            MapMarkers.Spread(_at, _radius, _how, _clear, _list.Count, _playerMarker, size * 1.5f);
+            MapMarkers.Spread(_at, _radius, _how, _clear, _list.Count, _playerMarker, size * 3f); // the arrow's point and a sphere's ring reach past their radii
             for (int layer = 0; layer <= 4; layer++)
                 for (int i = 0; i < _list.Count; i++)
                 {

@@ -99,6 +99,25 @@ namespace FFXU.Runtime.RoomMap
             return new MapPose(centre, yaw, pitch, distance, fov);
         }
 
+        /// <summary>
+        /// The room map's framing: the floor with the walls drawn around it (<paramref name="all"/>) inside
+        /// <paramref name="window"/>, as long as the floor (<paramref name="floor"/>) still fills
+        /// <paramref name="least"/> of the window's width or height. Walls that would make the floor smaller are
+        /// context, not content: the floor is then framed at that least size and the walls run off the edge. The
+        /// change from one to the other is gradual, so turning the map never makes it jump.
+        /// </summary>
+        public static MapPose FrameRoom(Vector3[] floor, Vector3[] all, Vector3 centre, float yaw, float pitch, float fov, float aspect, Rect window, float least = .7f)
+        {
+            var whole = Frame(all, centre, yaw, pitch, fov, aspect, window);
+            if (floor.Length == 0) return whole;
+            var inner = new Rect(0, 0, window.width * least, window.height * least) { center = window.center };
+            var close = Frame(floor, centre, yaw, pitch, fov, aspect, inner);
+            if (whole.Distance <= close.Distance) return whole;
+            // the walls ask for more room than the floor can give up: go over to the floor's own framing
+            float over = Mathf.Clamp01((whole.Distance / close.Distance - 1) / .25f);
+            return new MapPose(Vector3.Lerp(whole.Target, close.Target, over), yaw, pitch, close.Distance, fov);
+        }
+
         /// <summary>The heading (the yaw that puts it up on the screen) of a direction on the ground.</summary>
         public static float Heading(Vector3 forward, float fallback)
         {

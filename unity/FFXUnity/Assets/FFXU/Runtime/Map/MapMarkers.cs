@@ -146,16 +146,19 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>
         /// How a marker is drawn this frame (bits): on the picture, on the minimap's rim, a thing that keeps clear of
-        /// other things, and (set by <see cref="Spread"/>) a thing the player stands on, left under the arrow.
+        /// other things, (set by <see cref="Spread"/>) a thing the player stands on, left under the arrow, and a
+        /// thing on the ground that one can stand on (an exit's line), which alone can be left there.
         /// </summary>
-        public const byte Drawn = 1, OnRim = 2, Thing = 4, Held = 8;
+        public const byte Drawn = 1, OnRim = 2, Thing = 4, Held = 8, Ground = 16;
 
         /// <summary>
         /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another.
-        /// Marker <paramref name="keep"/> is the player and never moves (-1 for none). A thing the player stands on
-        /// (its middle within half the arrow's radius) stays where it is, under the arrow, and gets
-        /// <see cref="Held"/>. One that only overlaps the arrow moves clear of it, the more the further out it is, so
-        /// nothing jumps as the player walks up to it. People stay where they stand. Things on the same spot part in
+        /// Marker <paramref name="keep"/> is the player and never moves (-1 for none). An exit the player stands on
+        /// (a <see cref="Ground"/> thing, its middle within half the arrow's radius) stays where it is, under the
+        /// arrow, and gets <see cref="Held"/>; one that only overlaps the arrow moves clear of it, the more the
+        /// further out it is, so nothing jumps as the player walks up to it. A save sphere or a chest always moves
+        /// clear of the arrow: the player stands beside those, and the map must not hide them. People stay where
+        /// they stand. Things on the same spot part in
         /// a fixed direction, so the picture does not flicker. <paramref name="clear"/> is working space of the
         /// same length. Allocates nothing.
         /// </summary>
@@ -168,7 +171,8 @@ namespace FFXU.Runtime.RoomMap
                 clear[i] = 0;
                 how[i] &= unchecked((byte)~Held);
                 if (!kept || i == keep || (how[i] & thing) != thing) continue;
-                float near = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(radius[keep] * .5f, radius[keep], Vector2.Distance(at[i], at[keep])));
+                float near = (how[i] & Ground) == 0 ? 1
+                    : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(radius[keep] * .5f, radius[keep], Vector2.Distance(at[i], at[keep])));
                 if (near <= 0) how[i] |= Held;
                 else clear[i] = (radius[i] + radius[keep] + gap) * near;
             }

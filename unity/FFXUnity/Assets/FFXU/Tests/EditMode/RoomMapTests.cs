@@ -383,17 +383,18 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void ThingsPartAndWhatThePlayerStandsOnStaysUnderTheArrow()
         {
-            // the player on an exit, a save sphere half under the arrow, a chest just beside it, a person, a chest far off
-            var at = new[] { new Vector2(100, 50), new Vector2(102, 51), new Vector2(109, 50), new Vector2(100, 62), new Vector2(104, 52), new Vector2(400, 0), new Vector2(100, 50) };
-            var radius = new[] { 10f, 7, 7, 6, 4, 6, 7 };
-            const byte thing = MapMarkers.Drawn | MapMarkers.Thing;
-            var how = new byte[] { MapMarkers.Drawn, thing, thing, thing, MapMarkers.Drawn, thing, 0 };
+            // the player on an exit, a second exit half under the arrow, a chest just beside it, a person, a chest far
+            // off, a marker that is not drawn, and a save sphere on the very spot the player stands on
+            var at = new[] { new Vector2(100, 50), new Vector2(102, 51), new Vector2(109, 50), new Vector2(100, 62), new Vector2(104, 52), new Vector2(400, 0), new Vector2(100, 50), new Vector2(99, 49) };
+            var radius = new[] { 10f, 7, 7, 6, 4, 6, 7, 7 };
+            const byte thing = MapMarkers.Drawn | MapMarkers.Thing, ground = thing | MapMarkers.Ground;
+            var how = new byte[] { MapMarkers.Drawn, ground, ground, thing, MapMarkers.Drawn, thing, 0, thing };
             var clear = new float[at.Length];
             MapMarkers.Spread(at, radius, how, clear, at.Length, 0, 2);
             Assert.That(at[0], Is.EqualTo(new Vector2(100, 50)), "the player stays");
             Assert.That(at[1], Is.EqualTo(new Vector2(102, 51)), "the exit the player stands on stays, under the arrow");
             Assert.That(how[1] & MapMarkers.Held, Is.Not.Zero, "and is marked as held");
-            Assert.That(Vector2.Distance(at[2], at[0]), Is.InRange(14f, 19.1f), "the save sphere half under the arrow moves most of the way out");
+            Assert.That(Vector2.Distance(at[2], at[0]), Is.InRange(14f, 30f), "the exit half under the arrow moves most of the way out");
             Assert.That(how[2] & MapMarkers.Held, Is.Zero);
             Assert.That(Vector2.Distance(at[3], at[0]), Is.GreaterThanOrEqualTo(17.9f), "the chest beside the arrow is clear of it");
             Assert.That(Vector2.Distance(at[2], at[3]), Is.GreaterThanOrEqualTo(14f), "and the two are clear of each other");
@@ -401,12 +402,18 @@ namespace FFXU.Tests.EditMode
             Assert.That(at[4], Is.EqualTo(new Vector2(104, 52)), "people stay where they stand");
             Assert.That(at[5], Is.EqualTo(new Vector2(400, 0)), "a marker with room is not moved");
             Assert.That(at[6], Is.EqualTo(new Vector2(100, 50)), "a marker that is not drawn is not moved");
+            Assert.That(Vector2.Distance(at[7], at[0]), Is.GreaterThanOrEqualTo(18.9f), "a save sphere is never left under the arrow");
+            Assert.That(how[7] & MapMarkers.Held, Is.Zero);
+            for (int i = 2; i < 8; i++)
+                for (int j = i + 1; j < 8; j++)
+                    if ((how[i] & thing) == thing && (how[j] & thing) == thing)
+                        Assert.That(Vector2.Distance(at[i], at[j]), Is.GreaterThanOrEqualTo(radius[i] + radius[j] + 1f), $"things {i} and {j} are clear of each other");
             // walking up to a thing does not make it jump: a little further in, a little less moved
             float before = float.MaxValue;
             for (float d = 10; d >= 5; d -= .25f)
             {
                 var pair = new[] { Vector2.zero, new Vector2(d, 0) };
-                MapMarkers.Spread(pair, new[] { 10f, 7f }, new[] { MapMarkers.Drawn, thing }, new float[2], 2, 0, 2);
+                MapMarkers.Spread(pair, new[] { 10f, 7f }, new[] { MapMarkers.Drawn, ground }, new float[2], 2, 0, 2);
                 Assert.That(pair[1].x, Is.LessThanOrEqualTo(before + 1e-3f), $"at {d}");
                 Assert.That(before == float.MaxValue || before - pair[1].x < 3.5f, Is.True, $"at {d}: no jump ({before} to {pair[1].x})");
                 before = pair[1].x;
@@ -502,6 +509,61 @@ namespace FFXU.Tests.EditMode
             var corner = MapLabels.Place(edge, new Vector2(150, 25), new[] { edge }, 1, Panel, 9, 34);
             Assert.That(corner.Fits, Is.True);
             Assert.That(MapLabels.Within(Panel, corner.Label), Is.True);
+        }
+
+        private static Rect Screen(MapPose pose, Vector3[] points, float aspect)
+        {
+            var projector = new MapProjector(pose, new Vector2(1000 * aspect, 1000), 4000);
+            float left = 9, right = -9, bottom = 9, top = -9;
+            foreach (var point in points)
+            {
+                Assert.That(projector.Project(point, out var at), Is.True);
+                left = Mathf.Min(left, at.x / (500 * aspect)); right = Mathf.Max(right, at.x / (500 * aspect));
+                bottom = Mathf.Min(bottom, at.y / 500); top = Mathf.Max(top, at.y / 500);
+            }
+            return Rect.MinMaxRect(left, bottom, right, top);
+        }
+
+        [Test]
+        public void WallsNeverMakeTheFloorSmallOnTheRoomMap()
+        {
+            var floor = new[] { new Vector3(0, 0, 0), new Vector3(400, 0, 0), new Vector3(400, 0, 300), new Vector3(0, 0, 300) };
+            var window = new Rect(-.9f, -.8f, 1.8f, 1.5f);
+            const float aspect = 1.72f;
+            float before = -1;
+            // walls ever further out, to one side more than the other
+            foreach (float margin in new[] { 10f, 40f, 80f, 120f, 200f, 400f, 900f })
+            {
+                var walls = WalkGeometry.Outline(floor, new Bounds(new Vector3(200 + margin * .5f, 30, 150), new Vector3(400 + margin * 3, 80, 300 + margin * 2)), margin, 50);
+                foreach (float yaw in new[] { 0f, 70f, 200f })
+                {
+                    var pose = MapPose.FrameRoom(floor, walls, new Vector3(200, 0, 150), yaw, 52, 30, aspect, window);
+                    var on = Screen(pose, floor, aspect);
+                    float fills = Mathf.Max(on.width / window.width, on.height / window.height);
+                    Assert.That(fills, Is.GreaterThanOrEqualTo(.68f), $"margin {margin}, yaw {yaw}: the floor fills the free area");
+                    Assert.That(on.xMin, Is.GreaterThan(window.xMin - .02f), $"margin {margin}, yaw {yaw}: the floor is inside on the left");
+                    Assert.That(on.xMax, Is.LessThan(window.xMax + .02f), $"margin {margin}, yaw {yaw}: inside on the right");
+                    Assert.That(on.yMin, Is.GreaterThan(window.yMin - .02f), $"margin {margin}, yaw {yaw}: above the legend");
+                    Assert.That(on.yMax, Is.LessThan(window.yMax + .02f), $"margin {margin}, yaw {yaw}: below the title");
+                    if (margin <= 10)
+                    {
+                        // tight walls: all of them are in the frame too
+                        var all = Screen(pose, walls, aspect);
+                        Assert.That(all.xMin, Is.GreaterThan(window.xMin - .02f)); Assert.That(all.xMax, Is.LessThan(window.xMax + .02f));
+                        Assert.That(all.yMin, Is.GreaterThan(window.yMin - .02f)); Assert.That(all.yMax, Is.LessThan(window.yMax + .02f));
+                    }
+                }
+                // the same view with the walls a little further out: the camera moves a little, it does not jump
+                var here = MapPose.FrameRoom(floor, walls, new Vector3(200, 0, 150), 30, 52, 30, aspect, window);
+                if (before > 0) Assert.That(here.Distance, Is.GreaterThanOrEqualTo(before - 1e-2f), $"margin {margin}: further walls never bring the camera nearer");
+                before = here.Distance;
+            }
+            // far walls all round: the floor at its least size, in the middle of the free area
+            var far = WalkGeometry.Outline(floor, null, 2000, 50);
+            var centred = Screen(MapPose.FrameRoom(floor, far, new Vector3(200, 0, 150), 0, 52, 30, aspect, window), floor, aspect);
+            Assert.That(Mathf.Max(centred.width / window.width, centred.height / window.height), Is.EqualTo(.7f).Within(.03f));
+            Assert.That(centred.center.x, Is.EqualTo(window.center.x).Within(.04f));
+            Assert.That(centred.center.y, Is.EqualTo(window.center.y).Within(.04f));
         }
 
         [Test]
