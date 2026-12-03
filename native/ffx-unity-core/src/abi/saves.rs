@@ -11,7 +11,33 @@ use super::{with_game, write_error, write_text};
 use crate::game::Game;
 
 mod load;
-pub(crate) use load::register;
+pub(crate) fn register(table: &mut ffx_host::table::Table, classic: &std::path::Path) {
+    load::register(table, classic);
+    #[cfg(test)]
+    assert!(table.chain(
+        0x0064_84d0,
+        ffx_host::table::Link::Rust(compare_autosave_prepare)
+    ));
+}
+
+#[cfg(test)]
+pub(super) static BESAID_PACK_AT_AUTOSAVE: Mutex<Option<Result<Vec<u8>, String>>> =
+    Mutex::new(None);
+
+#[cfg(test)]
+fn compare_autosave_prepare(
+    exec: &mut Exec,
+    args: &ffx_host::table::Args,
+    next: ffx_host::exec::Next,
+) -> ffx_host::table::Ret {
+    // Sample immediately after the game's TkMenuPreSave, before any field
+    // update can change the event flags or timer. The stock writer still runs.
+    if load::active() && exec.mem().read::<u16>(0x0112_ca90) == 70 {
+        let sample = pack_at_boundary(exec).map(|(bytes, _)| bytes);
+        *BESAID_PACK_AT_AUTOSAVE.lock().unwrap() = Some(sample);
+    }
+    next.call(exec, args)
+}
 
 static LOAD: Mutex<Option<Option<Result<String, String>>>> = Mutex::new(None);
 
@@ -75,25 +101,48 @@ fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
         3 => return Err("Not during a battle.".into()),
         _ => return Err("Save here requires free control in the field.".into()),
     }
+    pack_at_boundary(exec)
+}
+
+fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     let state = call(exec, SAVE_EVENT, &[])?;
     if !exec.arena().is_mapped(state, 0x68c0) || state == 0 {
         return Err("No live save data.".into());
     }
-    let out = exec.alloc(SIZE);
+    const RECORD_SIZE: u32 = 0x68c0;
+    let out = exec.alloc(SIZE + RECORD_SIZE);
     if out == 0 {
         return Err("Could not allocate the game save buffer.".into());
     }
     let result = (|| {
-        // Slot 1 is the game's generic pack slot (TkMenuPreSave), not a
-        // filesystem or menu selection. The UI never overwrites stock slots.
-        call(exec, PACK_SAVE, &[out, state, 1])?;
-        // Mirror TkInitScene's return fields in the packed copy only. Some
-        // maps skip the stock autosave and therefore leave those fields stale.
+        // Reproduce TkInitScene's autosave preparation on a scratch event
+        // record. Do not set gNeedAutoSave or touch the live return state.
+        let music = call(exec, 0x0087_3b00, &[])?; // AtelGetMusicNumber
+        let volume = call(exec, 0x0088_63d0, &[music])?; // SndGetMusicVolume
+        let video = call(exec, 0x0064_1400, &[])?; // graphicGetTextureVideoInfo
+        let scratch = out + SIZE;
+        let mut copy = vec![0; RECORD_SIZE as usize];
         let mut mem = exec.mem();
-        let map = mem.read::<u16>(state);
-        let entrance = mem.read::<u8>(state + 0xc);
-        mem.write(out + 0xf8, u16::from(entrance));
-        mem.write(out + 0xfa, map);
+        mem.read_bytes(state, &mut copy);
+        mem.write_bytes(scratch, &copy);
+        mem.write(scratch + 0xb8, u16::from(copy[0xc]));
+        mem.write(scratch + 0xba, u16::from_le_bytes([copy[0], copy[1]]));
+        mem.write(
+            scratch + 0xa8,
+            (u16::from(volume as u8) << 8) | music as u16,
+        );
+        mem.write(scratch + 0xaa, (video as u16).wrapping_add(1));
+        call(exec, 0x0088_e800, &[scratch])?; // TkBackupEventJump
+        // TkMenuPreSave's SaveDataUpdateIcon copies the game's native
+        // location-picture coordinates. Stage those same bytes in the
+        // record before packing; they are not used for position restore.
+        let mut mem = exec.mem();
+        let mut location = [0u8; 12];
+        mem.read_bytes(PLAYER_POS, &mut location);
+        mem.write_bytes(scratch + 0x9c, &location);
+        // Use the same serializer and slot as TkMenuPreSave without its
+        // save-manager and menu side effects. No frontend edits to the output.
+        call(exec, PACK_SAVE, &[out, scratch, 1])?;
         call(exec, WRITE_CRC, &[out])?;
         let mem = exec.mem();
         let mut bytes = vec![0; SIZE as usize];
