@@ -72,7 +72,7 @@ namespace FFXU.Runtime.UI
         {
             switch (_phase)
             {
-                case 0 when s.World.Map == 70 && s.World.PlayerControl && _frame > 30:
+                case 0 when FieldReady(s) && _frame > 30:
                     host.Tap(0x2f); Next(now); break;
                 case 1 when (s.Menus.MainMask & 2) != 0 && ui.Field.Choices.Cursor >= 0 && now - _entered > 0.45:
                     Shot("field-menu"); host.Tap(0xd0); Next(now); break;
@@ -87,13 +87,13 @@ namespace FFXU.Runtime.UI
         {
             switch (_phase)
             {
-                case 0 when s.World.Map == 70 && s.World.PlayerControl && _frame > 30:
+                case 0 when FieldReady(s) && _frame > 30:
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue battle"); break; }
                     Debug.Log($"ffx: battle {field},{group},{formation} asked"); Next(now); break;
-                case 1 when s.World.Battle && s.Menus.BattleIds.Length >= 2 && ui.Battle.Commands.Cursor >= 0 && now - _entered > 0.5:
+                case 1 when s.World.Battle && WorldReady(s) && s.Menus.BattleIds.Length >= 2 && ui.Battle.Commands.Cursor >= 0 && now - _entered > 0.5:
                     Shot("battle"); host.Tap(0x1c); Next(now); break;
                 case 2 when ui.Battle.TargetOpen && now - _entered > 0.45:
                     Debug.Log($"ffx selftest: ok   the target selection: {ui.Battle.Target}");
@@ -109,7 +109,7 @@ namespace FFXU.Runtime.UI
             foreach (var m in s.Messages) if (_phase == 4 && m.Picked == 1) _picked = true;
             switch (_phase)
             {
-                case 0 when s.World.Map == 70 && s.World.PlayerControl && _frame > 45:
+                case 0 when FieldReady(s) && _frame > 45:
                     host.Tap(0x1c); Next(now); break;
                 case 1 when choice?.Cursor == 0 && now - _entered > 0.55:
                     Shot("choice-0"); Pointer(choice, 1, false, UnityEngine.UIElements.PointerType.mouse); Next(now); break;
@@ -181,6 +181,9 @@ namespace FFXU.Runtime.UI
                 evt.target = element; element.SendEvent(evt);
             }
         }
+
+        private static bool FieldReady(Snapshot s) => s.World.Map == 70 && s.World.PlayerControl && WorldReady(s);
+        private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
         private void Next(double now) { _phase++; _entered = now; }
         private void Shot(string name)
