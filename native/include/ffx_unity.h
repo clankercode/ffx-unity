@@ -24,6 +24,7 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_classic.h"
 #include "ffx_unity_media.h"
 #include "ffx_unity_flash.h"
+#include "ffx_unity_fx.h"
 
 #ifdef __cplusplus
 }

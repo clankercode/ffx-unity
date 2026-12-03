@@ -8,5 +8,9 @@ int ffxu_c_smoke(void) {
     if (ffxu_version(buf, sizeof buf) != n || strlen(buf) != (size_t)n) return 2;
     if (!strstr(buf, "state_api_version")) return 3;
     if (ffxu_start(NULL, NULL, buf, sizeof buf) != NULL || !*buf) return 4;
+    /* lane R1: no hooks, events or owners without a game */
+    ffxu_buf held = { (const uint8_t *)buf, 1 };
+    if (ffxu_fx_hooks() != 0 || ffxu_fx_events(NULL, &held) != 0) return 5;
+    if (ffxu_fx_draw_owners(NULL, 1, &held) != 0 || ffxu_fx_events(NULL, NULL) != 0) return 6;
     return 0;
 }

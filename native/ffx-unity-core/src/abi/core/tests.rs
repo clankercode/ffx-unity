@@ -113,6 +113,44 @@ fn headless_real_clock_and_besaid_devsave() {
         let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
         s["map"] == 0x46 && s["event_frame"].as_u64().is_some_and(|n| n > 30)
     });
+    // Lane R1: the effect hooks are in, and a walk on the beach gives footsteps.
+    assert_eq!(crate::abi::fx_hooks(), 15);
+    unsafe {
+        ffxu_set_focus(g, 1);
+        ffxu_scan_input(g, 0xc8, 1);
+    }
+    let mut steps = Vec::new();
+    wait_for(g, || {
+        let mut held = Buf::default();
+        if unsafe { crate::abi::fx_events(g, &mut held) } == 1 {
+            steps.extend_from_slice(unsafe { slice::from_raw_parts(held.ptr, held.len as usize) });
+        }
+        steps.len() >= 2 * 48
+    });
+    unsafe { ffxu_scan_input(g, 0xc8, 0) };
+    let word = |i: usize| u32::from_le_bytes(steps[4 * i..4 * i + 4].try_into().unwrap());
+    eprintln!(
+        "footstep: slot {} id {:#x} sound kind {} id {:#x} ground {:#x} table {:#x} at {:?}",
+        word(2) as i32,
+        word(3),
+        word(4),
+        word(5),
+        word(6),
+        word(7),
+        [word(8), word(9), word(10)].map(f32::from_bits)
+    );
+    assert_eq!(steps.len() % 48, 0);
+    assert_eq!(word(0), 1);
+    assert!((word(2) as i32) >= 0 && word(1) > 0);
+    assert!(
+        [word(8), word(9), word(10)]
+            .iter()
+            .all(|w| f32::from_bits(*w).is_finite())
+    );
+    let mut held = Buf::default();
+    let update = unsafe { ffxu_snapshot_update(g) };
+    let _ = unsafe { crate::abi::fx_draw_owners(g, update, &mut held) };
+    assert_eq!(held.len % 4, 0);
     // A setter is accepted synchronously, but completion is reported by the
     // game-thread observer at the next frame boundary.
     let party = [0, 1, 2, 3, 4, 5, 6, 0xff];
