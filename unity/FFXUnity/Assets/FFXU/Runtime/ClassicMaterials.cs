@@ -90,7 +90,12 @@ namespace FFXU.Runtime
             if (layer || character) s = StateOf(new MaterialExtras(), layer);
             if (layer) s.Cull = CullMode.Off;
             bool refract = water && x.Switches.Contains("REFRACTION_ENABLED");
-            if (refract) { s.Post = true; s.Blend = true; s.Src = BlendMode.One; s.Dst = BlendMode.OneMinusSrcAlpha; s.Test = CompareFunction.Always; }
+            if (refract)
+            {
+                s.Post = true; s.Blend = true; s.Src = BlendMode.One; s.Dst = BlendMode.OneMinusSrcAlpha;
+                // Unity's real depth attachment occludes the post-transparent surface behind the cliffs.
+                // The reference shader's R24G8 channel read is not the camera depth test here.
+            }
             ApplyState(m, s);
             m.renderQueue = layer ? 2510 : s.Post ? 3800 : s.Blend
                 ? 2600 + (order / 100000000L == 1 ? 0 : 500) + (int)(order % 1000) / 3 : 2000;

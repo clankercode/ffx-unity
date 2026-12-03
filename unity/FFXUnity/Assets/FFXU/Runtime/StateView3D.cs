@@ -66,7 +66,14 @@ namespace FFXU.Runtime
             if (scaffold != null) scaffold.gameObject.SetActive(false);
             _camera = Camera.main;
             if (_camera == null) _camera = new GameObject("Classic Camera").AddComponent<Camera>();
-            if (_test == null || GameSettings.Flag("world-frame-times")) gameObject.AddComponent<ClassicFrameTimes>();
+            if (BesaidTest.WantsShot)
+            {
+                foreach (var overlay in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
+                foreach (var overlay in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
+                foreach (var document in FindObjectsByType<UnityEngine.UIElements.UIDocument>(FindObjectsSortMode.None)) document.enabled = false;
+                foreach (var canvas in FindObjectsByType<Canvas>(FindObjectsSortMode.None)) canvas.enabled = false;
+            }
+            else if (_test == null) gameObject.AddComponent<ClassicFrameTimes>();
             _camera.clearFlags = CameraClearFlags.SolidColor;
             _camera.backgroundColor = Color.black;
             _camera.allowHDR = false;

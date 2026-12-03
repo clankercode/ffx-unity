@@ -24,6 +24,7 @@ namespace FFXU.Runtime
             _hold = shot != null && GameSettings.Flag("hold-shot");
             _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
         }
+        internal static bool WantsShot => GameSettings.Arg("shot") != null;
         internal static BesaidTest? Create(StateView3D world)
         {
             var shot = GameSettings.Arg("shot"); bool test = GameSettings.Flag("selftest-besaid");
@@ -67,18 +68,26 @@ namespace FFXU.Runtime
         private IEnumerator Capture(string path, string note)
         {
             yield return new WaitForEndOfFrame();
-            Texture2D? texture = null;
+            Texture2D? texture = null, rgb = null;
             try
             {
                 path = Path.GetFullPath(path);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 texture = ScreenCapture.CaptureScreenshotAsTexture();
-                File.WriteAllBytes(path, texture.EncodeToPNG());
+                // The classic intermediate alpha is a blend channel, not screenshot transparency.
+                rgb = new Texture2D(texture.width, texture.height, TextureFormat.RGB24, false);
+                rgb.SetPixels32(texture.GetPixels32());
+                rgb.Apply();
+                File.WriteAllBytes(path, rgb.EncodeToPNG());
                 Debug.Log($"ffx selftest: picture {path}");
                 Finish(true,note);
             }
             catch (Exception e) { Finish(false,e.Message); }
-            finally { if (texture != null) UnityEngine.Object.Destroy(texture); }
+            finally
+            {
+                if (texture != null) UnityEngine.Object.Destroy(texture);
+                if (rgb != null) UnityEngine.Object.Destroy(rgb);
+            }
         }
         private void Finish(bool success, string note)
         {
