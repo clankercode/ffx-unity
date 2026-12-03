@@ -92,9 +92,12 @@
 .loading-art { position: absolute; left: 12%; width: 46%; top: 16%; bottom: 16%; -unity-background-scale-mode: scale-to-fit; }
 .loading-name { position: absolute; left: 12%; width: 46%; bottom: 8%; -unity-text-align: middle-center; color: #e9dfc4; font-size: 22px; -unity-font-style: bold; letter-spacing: 1px; }
 .loading-list { position: absolute; left: 58%; right: 4%; top: 24%; bottom: 6%; overflow: hidden; }
-.loading-title { color: #f2ead2; font-size: 24px; -unity-font-style: bold; margin-bottom: 14px; }
-.loading-row { color: #e3e6dc; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
-.loading-done-group { margin-top: 14px; }
-.loading-row-done { color: #7d8783; font-size: 13px; margin-bottom: 2px; }
-.loading-more { color: #9aa49f; font-size: 13px; margin-top: 2px; }
+/* Fixed heights, so the full list fits its box at any aspect (LoadingView.LoadedRoom): title 42, a row 24, a done
+   row 17, a "more" line 18, the done group's gap 10. Nothing shrinks: an overflow stays measurable (the check). */
+.loading-list > * { flex-shrink: 0; }
+.loading-title { color: #f2ead2; font-size: 24px; -unity-font-style: bold; height: 32px; margin: 0 0 10px 0; padding: 0; -unity-text-align: middle-left; }
+.loading-row { color: #e3e6dc; font-size: 16px; height: 22px; margin: 0 0 2px 0; padding: 0; -unity-text-align: middle-left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
+.loading-done-group { margin-top: 10px; }
+.loading-row-done { color: #7d8783; font-size: 13px; height: 16px; margin: 0 0 1px 0; }
+.loading-more { color: #9aa49f; font-size: 13px; height: 16px; margin: 2px 0 0 0; padding: 0; -unity-text-align: middle-left; }
 .loading-more-done { color: #69726e; }
