@@ -1,0 +1,34 @@
+# Copied from gd-ffx at dc64581; ffx-unity uses local ffx-rust paths.
+[package]
+name = "ffx-import"
+description = "The classic importer: the player's own game files (FFX_Data.vbf) to glTF for Unity (maps, characters, their textures)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.94"
+repository = "https://github.com/yutamago/gd-ffx"
+publish = false
+
+[dependencies]
+ffx-phyre = { path = "../../upstream/ffx-rust/crates/ffx-phyre" }
+ffx-kernel = { path = "../../upstream/ffx-rust/crates/ffx-kernel" }
+ffx-text = { path = "../../upstream/ffx-rust/crates/ffx-text" }
+ffx-vbf = { path = "../../upstream/ffx-rust/crates/ffx-vbf" }
+ffx-scene = { path = "../../upstream/ffx-rust/crates/ffx-scene" }
+ffx-script = { path = "../../upstream/ffx-rust/crates/ffx-script" }
+ffx-dxbc = { path = "../../upstream/ffx-rust/crates/ffx-dxbc" }
+ffx-motion = { path = "../../upstream/ffx-rust/crates/ffx-motion" }
+# the game's sound banks and event projects (sounds.rs: the editor's Audio browser)
+ffx-sound = { path = "../../upstream/ffx-rust/crates/ffx-sound" }
+serde_json = "1.0.154"
+# the Flash movies' art (flash.rs): Ruffle's SWF reader (MIT OR Apache-2.0), zlib
+swf = { version = "0.3.0", default-features = false, features = ["flate2"] }
+flate2 = "1.1.11"
+# their JPEG bitmaps (MIT OR Apache-2.0)
+jpeg-decoder = { version = "0.3.2", default-features = false }
+
+[lints]
+rust.unsafe_op_in_unsafe_fn = "deny"
+clippy.pedantic = { level = "warn", priority = -1 }
+clippy.module_name_repetitions = "allow"
+clippy.missing_panics_doc = "allow"

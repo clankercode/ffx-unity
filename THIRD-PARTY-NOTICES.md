@@ -7,4 +7,9 @@ license. The game core links to [ffx-rust](https://github.com/yutamago/ffx-rust)
 also available under either the [MIT](upstream/ffx-rust/LICENSE-MIT) or
 [Apache-2.0](upstream/ffx-rust/LICENSE-APACHE) license.
 
+The classic importer (`native/ffx-import`), game-state C# generator
+(`native/ffx-state-cs`), and `StateReader.cs` are derived from gd-ffx,
+commit `dc64581`. Copyright (c) 2026 the gd-ffx contributors (Yutamago et al.).
+They are dual-licensed MIT OR Apache-2.0; full texts are in both crates.
+
 Neither the original game nor its assets are distributed with this project.
