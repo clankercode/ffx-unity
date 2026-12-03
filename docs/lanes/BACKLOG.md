@@ -21,6 +21,21 @@ entry, move it into that lane's brief and delete it here.
 - **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
   (review-audio-movies), wired into B7's Audio page.
 
+## Classic fidelity (before the remaster's lighting, R2)
+
+- **Close the sweep to at least 100/110** (owner, 2026-12-03: "doing it now is better than later", before
+  lighting, shadows and new effects make the picture drift on purpose). Design section 7.1, "Classic stays the
+  yardstick". B2b (world-fixes) closes the missing-UV class: 5 of the 6 magenta/green saves now pass. What remains,
+  for a follow-up classic-fidelity lane:
+  - effects drawn brighter than the reference: 3, 4, 5, 20, 51, 53, 67, 69, 72, 91, 96, 102, 105, 108, 109. The
+    source is the Main effects pass, so the lane works with R1 (fx-remaster);
+  - camera and timing: 6, 22, 24, 30;
+  - layer cutouts: 17, 62;
+  - lighting and colour leftovers: 10, 12, 63, 66 (13.7), 81, 85;
+  - save 61's fog (the worst).
+
+  Each fix is checked on the sweep with every remaster feature off. Starts when fewer than 8 agents are running.
+
 ## Native
 
 - **Voice stall after a movie's natural end, under load** (found by the B6 review, 2026-12-03). After Luca's movie
