@@ -8,6 +8,9 @@ using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.UI;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime
 {
@@ -17,7 +20,11 @@ namespace FFXU.Runtime
         private enum Phase { Boot, Settle, Choice, List, Question, Saved, Title, LoadList, LoadQuestion, Loaded }
         private const int Confirm = 0x1c, StartButton = 0x30;
         private const int Besaid = 70, Title = 0x17, Campfire = 0x15d;
-        private bool _load, _done;
+        private bool _load, _done, _inputCheck;
+        private int _inputStep, _loggedStep = -1;
+        private Keyboard? _keyboard;
+        private Gamepad? _pad;
+        private Mouse? _mouse;
         private string _folder = "";
         private double _started, _at, _keyUntil;
         private int _key;
@@ -56,6 +63,8 @@ namespace FFXU.Runtime
                 if (_load)
                 {
                     if (!File.Exists(marker) || !HasManualSave()) { Finish(false, "run the save phase on this fresh data folder first"); return; }
+                    if (GameSettings.Flag("selftest-save-input"))
+                        File.Copy(Path.Combine(_folder, "ffx_001"), Path.Combine(_folder, "ffx_002"), false);
                 }
                 else
                 {
@@ -69,6 +78,13 @@ namespace FFXU.Runtime
                 _host.Capture(this, true);
                 _game = _host.Game;
                 _game?.SetFocus(true); // The test owns input even in an unfocused isolated window.
+                _inputCheck = GameSettings.Flag("selftest-save-input");
+                if (_inputCheck)
+                {
+                    _keyboard = InputSystem.AddDevice<Keyboard>();
+                    _pad = InputSystem.AddDevice<Gamepad>();
+                    _mouse = InputSystem.AddDevice<Mouse>();
+                }
                 _started = _at = Time.realtimeSinceStartupAsDouble;
             }
             catch (Exception e) { Finish(false, e.Message); }
@@ -88,6 +104,7 @@ namespace FFXU.Runtime
             bool list = s.Menus.SaveState is not (0 or 0xa) && flash.Items.Count > 0 && flash.Message == null;
             try
             {
+                if (_inputCheck && TickInput(ui, s, elapsed, now)) return;
                 switch (_phase)
                 {
                     case Phase.Boot when _load && s.World.Map == Title:
@@ -98,6 +115,11 @@ namespace FFXU.Runtime
                         && StateView3D.Instance?.MapLevel == s.World.Level:
                         Next(Phase.Settle); break;
                     case Phase.Settle when elapsed > 2 && s.World.PlayerControl:
+                        if (_inputCheck)
+                        {
+                            Directory.CreateDirectory(_folder);
+                            File.WriteAllBytes(Path.Combine(_folder, "ffx_001"), new byte[0x6900]);
+                        }
                         Press(Confirm); Next(Phase.Choice); break;
                     case Phase.Choice when elapsed > .8 && HasFirstChoice(s):
                         Press(Confirm); Next(Phase.List); break;
@@ -130,6 +152,87 @@ namespace FFXU.Runtime
                 }
             }
             catch (Exception e) { Finish(false, e.Message); }
+        }
+
+        // Drive the installed screen, not Submit/Accept directly. One edge per
+        // frame so UI Toolkit and the player both see the press and release.
+        private bool TickInput(Ui ui, Snapshot snapshot, double elapsed, double now)
+        {
+            if (_phase != (_load ? Phase.LoadList : Phase.List)) return false;
+            var view = ui.OwnedSaves;
+            if (_loggedStep != _inputStep)
+            {
+                _loggedStep = _inputStep;
+                Debug.Log($"ffx selftest: save input step {_inputStep}, screen {ui.OwnedSaveKind}, confirm {view.Confirming}, control {snapshot.World.PlayerControl}");
+            }
+            if (_inputStep == 12)
+            {
+                if (ui.OwnedSaveKind != 0 || elapsed < 1) return true;
+                if (snapshot.World.Paused || snapshot.Menus.EscMenu ||
+                    (_load && (snapshot.World.Map != Title || ui.Messages.TitleChoices.Cursor < 0)))
+                    throw new InvalidOperationException("Back did not return to the title/field without Pause.");
+                if (!_load && !snapshot.World.PlayerControl) return true;
+                Finish(true, "selection, Enter, mouse, pad South, Esc and pad East on the owned screen");
+                return true;
+            }
+            if (elapsed < 1) return true;
+            if (ui.OwnedSaveKind == 0 && _inputStep == 0) return true;
+            var list = view.Q<ListView>();
+            var primary = view.Query<Button>().ToList().Find(button => button.text == (_load ? "Load" : "Save"));
+            if (primary == null) throw new InvalidOperationException("The save action is missing.");
+            if (_inputStep == 0 && (list.itemsSource == null || list.itemsSource.Count < 2)) return true;
+            if (_inputStep % 2 == 1)
+            {
+                InputSystem.QueueStateEvent(_keyboard!, new KeyboardState());
+                InputSystem.QueueStateEvent(_pad!, new GamepadState());
+                InputSystem.QueueStateEvent(_mouse!, new MouseState { position = MouseAt(primary) });
+                _inputStep++;
+                if (_inputStep == 12) _at = now;
+                return true;
+            }
+            switch (_inputStep)
+            {
+                case 0:
+                    ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, _load ? "title-load.png" : "sphere-save.png"));
+                    InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.DownArrow)); break;
+                case 2:
+                    if (list.selectedIndex != 1) throw new InvalidOperationException("Down did not select row two.");
+                    InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.Enter)); break;
+                case 4:
+                    if (!view.Confirming) throw new InvalidOperationException("Enter did not open confirmation.");
+                    InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.Escape)); break;
+                case 6:
+                    if (view.Confirming) throw new InvalidOperationException("Esc did not dismiss confirmation.");
+                    InputSystem.QueueStateEvent(_mouse!, new MouseState { position = MouseAt(primary), buttons = 1 }); break;
+                case 8:
+                    if (!view.Confirming) throw new InvalidOperationException("Mouse click did not open confirmation.");
+                    InputSystem.QueueStateEvent(_pad!, new GamepadState().WithButton(GamepadButton.East)); break;
+                case 10:
+                    if (view.Confirming) throw new InvalidOperationException("Pad East did not dismiss confirmation.");
+                    InputSystem.QueueStateEvent(_pad!, new GamepadState().WithButton(GamepadButton.South));
+                    _inputStep = 13;
+                    return true;
+                case 14:
+                    if (!view.Confirming) throw new InvalidOperationException("Pad South did not open confirmation.");
+                    InputSystem.QueueStateEvent(_pad!, new GamepadState().WithButton(GamepadButton.East));
+                    _inputStep = 15;
+                    return true;
+                case 16:
+                    if (view.Confirming) throw new InvalidOperationException("Pad East left confirmation open.");
+                    if (_load) InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.Escape));
+                    else InputSystem.QueueStateEvent(_pad!, new GamepadState().WithButton(GamepadButton.East));
+                    _inputStep = 11;
+                    return true;
+            }
+            _inputStep++;
+            return true;
+        }
+
+        private static Vector2 MouseAt(Button button)
+        {
+            var root = button.panel.visualTree.worldBound;
+            var p = button.worldBound.center;
+            return new Vector2(p.x * Screen.width / root.width, Screen.height - p.y * Screen.height / root.height);
         }
 
         private bool HasManualSave()
