@@ -15,10 +15,12 @@ loader. No change has been applied to the submodule.
 Without the patch (what `native/` does today, `game.rs` `discount_hold`): the
 clock keeps running through a park, as in the original's own Esc menu, and on
 release the parked time is taken out of the game's pacing instead,
-`g_FrameLimiterLast` and the app's paused time (`app +0x28`), so the updates
-after a park or a step run one frame each and nothing catches up. A voice-synced
-cut scene still catches up with its voice, which kept playing; the patch would
-not change that unless FMOD is held too.
+`g_FrameLimiterLast`, the app's paused time (`app +0x28`) and the play-time
+stamp, so the updates after a park or a step run one frame each, nothing
+catches up, and the park counts as play time. A voice-synced cut scene still
+catches up with its voice, which kept playing. With the patch it would not
+catch up but trail its voice instead (the held clock also stops the cut-scene
+sync clock), unless FMOD is held too.
 
 After applying in a separate ffx-rust checkout, run
 `cargo test -p ffx-host --lib held_real_clock_is_constant_for_all_readers`.

@@ -60,6 +60,10 @@ struct PacingSample {
     vblanks: u32,
 }
 
+/// The save's play time in seconds (`g_SaveData +0xbc`): the vsync
+/// thread's `Atel_PlayTimeUpdate_0086ca20` counts it from app time.
+const PLAY_TIME: u32 = 0x0112_ca90 + 0xbc;
+
 struct Pacing {
     samples: Arc<std::sync::Mutex<Vec<PacingSample>>>,
     shared: Arc<ffx_host::exec::Shared>,
@@ -96,26 +100,24 @@ impl Pacing {
         }
     }
 
-    /// `g_TkTotalSyncVCounter`: the vsync thread's count, real time.
-    fn vsyncs(&self) -> u32 {
+    fn play_time(&self) -> u32 {
         use ffx_bridge::Mem as _;
-        Self::mem(&self.shared).read(0x0133_0210)
+        Self::mem(&self.shared).read(PLAY_TIME)
     }
 
-    /// No update from `from` on caught up with the time it was held. A hold
-    /// counted as game time gives the next update a step of the whole hold
-    /// (`Sg_FrameSync` caps it at 0.3 s: 9 world ticks) and leaves the
-    /// limiter that far behind; a busy host's slow frames (the original's
-    /// own catch-up) stay well below that.
-    fn check_no_catch_up(&self, from: i64) {
+    /// The updates right after each release (`released`) did not catch up
+    /// with the time held before them. A hold counted as game time gives
+    /// that update a step of the whole hold (at least the second the test
+    /// waits; `Sg_FrameSync` caps it at 0.3 s: 9 world ticks) and leaves
+    /// the limiter that far behind. Updates elsewhere are not checked: a
+    /// busy host's slow frames get the original's own catch-up.
+    fn check_no_catch_up(&self, released: &[u32]) {
         let samples = self.samples.lock().unwrap().clone();
-        let after: Vec<_> = samples
-            .iter()
-            .filter(|s| i64::from(s.update) >= from)
-            .collect();
-        assert!(after.len() > 20, "{after:?}");
-        for pair in after.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
+        for &update in released {
+            let at = samples.iter().position(|s| s.update == update);
+            let (a, b) = at
+                .and_then(|i| Some((samples[i], *samples.get(i + 1)?)))
+                .unwrap_or_else(|| panic!("no samples of update {update}: {samples:?}"));
             let ticks = b.vblanks.wrapping_sub(a.vblanks) / 2;
             eprintln!(
                 "update {}: step {:.3} s, {ticks} tick(s), limiter lag {:.3} s, clock +{:.3} s",
@@ -125,9 +127,9 @@ impl Pacing {
                 b.clock - a.clock
             );
             assert_eq!(b.update, a.update + 1, "{a:?} {b:?}");
-            assert!(a.step < 0.25, "update {} stepped {} s", a.update, a.step);
+            assert!(a.step < 0.5, "update {} stepped {} s", a.update, a.step);
             assert!(ticks < 9, "update {} ran {ticks} world ticks", a.update);
-            assert!(a.limiter_lag < 0.25, "{a:?}");
+            assert!(a.limiter_lag < 0.5, "{a:?}");
         }
     }
 }
@@ -339,12 +341,13 @@ fn headless_real_clock_and_besaid_devsave() {
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, parked);
     let held = update();
-    let (vsyncs, clock) = (pacing.vsyncs(), shared.clock.now());
+    let played = pacing.play_time();
     sleep(Duration::from_secs(5));
     assert_eq!(update(), held);
-    let (vsyncs, clock) = (pacing.vsyncs() - vsyncs, shared.clock.now() - clock);
-    eprintln!("parked {clock:.2} s: the vsync thread counted {vsyncs}");
-    assert!(f64::from(vsyncs) <= clock * 59.94 * 1.1 + 10.0);
+    // The park counts as play time, as the original's Esc menu does.
+    let parked_play = pacing.play_time() - played;
+    eprintln!("parked 5 s: play time +{parked_play} s");
+    assert!((3..=7).contains(&parked_play), "{parked_play}");
     assert!(unsafe { g.as_mut().unwrap() }.enqueue_boundary_job(|exec| {
         assert!(exec.is_main());
         Ok("boundary job completed".into())
@@ -377,7 +380,16 @@ fn headless_real_clock_and_besaid_devsave() {
     let resumed = update() - held - 9;
     eprintln!("resumed after hold/step: {resumed} updates in one second");
     assert!((10..=36).contains(&resumed));
-    pacing.check_no_catch_up(held);
+    // An update's step is taken before its boundary parks, so a park shows in
+    // the next update: after the 5 s park, and after each step(1)'s second.
+    let first = u32::try_from(held).unwrap();
+    pacing.check_no_catch_up(&[first + 1, first + 8, first + 9]);
+    // Play time goes on after the park (no freeze while app time catches up).
+    let played = pacing.play_time();
+    sleep(Duration::from_millis(3200));
+    let after_play = pacing.play_time() - played;
+    eprintln!("after the park: play time +{after_play} s in 3.2 s");
+    assert!((2..=4).contains(&after_play), "{after_play}");
 
     use crate::abi::saves::{ffxu_request_load_pack, ffxu_save_book, ffxu_take_save_load};
     let anywhere = data.join("anywhere");

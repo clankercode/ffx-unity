@@ -20,21 +20,11 @@ entry, move it into that lane's brief and delete it here.
   cheap correct fix now. Recreating it waits for the underwater remaster.
 - **Per-channel volumes** (owner, 2026-12-03): `ffxu_set_audio_volume` from the B6 reviewer
   (review-audio-movies), wired into B7's Audio page.
-
-## Classic fidelity (before the remaster's lighting, R2)
-
-- **Close the sweep to at least 100/110** (owner, 2026-12-03: "doing it now is better than later", before
-  lighting, shadows and new effects make the picture drift on purpose). Design section 7.1, "Classic stays the
-  yardstick". B2b (world-fixes) closes the missing-UV class: 5 of the 6 magenta/green saves now pass. What remains,
-  for a follow-up classic-fidelity lane:
-  - effects drawn brighter than the reference: 3, 4, 5, 20, 51, 53, 67, 69, 72, 91, 96, 102, 105, 108, 109. The
-    source is the Main effects pass, so the lane works with R1 (fx-remaster);
-  - camera and timing: 6, 22, 24, 30;
-  - layer cutouts: 17, 62;
-  - lighting and colour leftovers: 10, 12, 63, 66 (13.7), 81, 85;
-  - save 61's fog (the worst).
-
-  Each fix is checked on the sweep with every remaster feature off. Starts when fewer than 8 agents are running.
+- **Close the sweep to at least 100/110** (owner, 2026-12-03): lane B15 (classic-fidelity), 2026-12-04.
+- **Headless runs are silent unless asked** (owner, 2026-12-04: "headless mode should mute audio unless
+  specifically enabled"). One rule for every sound source (game mix, replacement audio, movie sound, test tones):
+  muted when headless (batch mode, no graphics device, or a self-test, bench or shot flag), unless `--audio` is
+  given; `--mute` always mutes. Given to the B6 reviewer (review-audio-movies).
 
 ## Native
 

@@ -68,7 +68,8 @@ current native movie player; the game thread rechecks it before seeking to
 EOF and setting completion. Neither call operates on the Flash opening.
 
 `TextureRequest` queues decode work on a two-worker pool and returns at once;
-`false` (no finished result follows) means the archive is not open.
+`false` (no finished result follows) means the archive is not open, the kind
+or a string is invalid, or no worker could start.
 
 `RequestMapJump` is not supported: it always returns `false`. The upstream
 title-load harness calls `Native_MapJump` only after a save has armed the
