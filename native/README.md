@@ -40,12 +40,13 @@ headers are the reference for each function and its JSON fields.
   snapshots; `ffxu_version` reports the library, state API and upstream commit.
 - `ffxu_start` returns a handle when the game thread has been launched, not
   when a playable scene is ready. Poll `ffxu_state` for `booted` and `outcome`;
-  `ffxu_last_error` reports startup or rejected-request details. The upstream
-  platform and other state are process-lifetime: restart the process to start
-  another game after stopping. Before a managed domain reload, the Unity
-  editor owner must either retain the handle and quiesce Unity audio and
-  input callbacks, or stop the game and restart the process before playing
-  again. Call `ffxu_set_native_opening(NULL, 1)` before boot to opt into
+  `ffxu_last_error` reports startup or rejected-request details. A second
+  `ffxu_start` in one process fails. In the Unity editor, the owner keeps the
+  handle across managed domain reloads and reattaches on the next Play session,
+  after stopping its audio and input callbacks before each reload (the 250 ms
+  audio expiry keeps the mixer paced meanwhile). An owner that loses the only
+  handle, or stops the game, needs a new process to start another.
+  Call `ffxu_set_native_opening(NULL, 1)` before boot to opt into
   native opening instead of skipping it.
 - `ffxu_stop` requests shutdown. A timeout returns 0 without destroying the
   handle, so the caller may retry. Returning 1 consumes the handle. Do not
