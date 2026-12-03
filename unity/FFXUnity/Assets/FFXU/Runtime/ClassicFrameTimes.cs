@@ -18,6 +18,8 @@ namespace FFXU.Runtime
             _log = GameSettings.Arg("bench-log");
             _seconds = Mathf.Max(1, GameSettings.Int("bench-seconds", 15));
             _timed = _visible = GameSettings.Flag("world-frame-times") || _log != null;
+            // Off when there is nothing to show or time: an enabled OnGUI runs the IMGUI loop (and allocates) each frame.
+            enabled = _visible || _timed;
         }
 
         private void LateUpdate()
