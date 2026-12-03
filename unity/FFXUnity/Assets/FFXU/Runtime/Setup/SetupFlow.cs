@@ -79,10 +79,13 @@ namespace FFXU.Runtime.Setup
             _active = true;
             _host.Capture(this, true);
             _seaStill = Resources.Load<Texture2D>("SetupSeaStill");
+            // The still is drawn by IMGUI until the panel exists; an OnGUI left enabled afterwards runs every frame.
+            if (_seaStill != null) gameObject.AddComponent<SeaStill>().Texture = _seaStill;
         }
 
         private void BuildPanel()
         {
+            if (GetComponent<SeaStill>() is { } still) Destroy(still);
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = new Vector2Int(1280, 720);
@@ -137,10 +140,15 @@ namespace FFXU.Runtime.Setup
             label.AddToClassList(style); parent.Add(label); return label;
         }
 
-        private void OnGUI()
+        /// <summary>The sea still before the setup panel is built (then removed, so no OnGUI runs per frame).</summary>
+        private sealed class SeaStill : MonoBehaviour
         {
-            if (!_active || _root != null || _seaStill == null || Event.current.type != EventType.Repaint) return;
-            GUI.DrawTexture(new Rect(0, 0, UnityEngine.Screen.width, UnityEngine.Screen.height), _seaStill, ScaleMode.StretchToFill);
+            internal Texture2D? Texture;
+            private void OnGUI()
+            {
+                if (Texture == null || Event.current.type != EventType.Repaint) return;
+                GUI.DrawTexture(new Rect(0, 0, UnityEngine.Screen.width, UnityEngine.Screen.height), Texture, ScaleMode.StretchToFill);
+            }
         }
 
         private void Show()
