@@ -28,6 +28,11 @@ entry, move it into that lane's brief and delete it here.
 
 ## Remaster look
 
+- **Upscaling and anti-aliasing that work** (from B7's review, 2026-12-04). B7 hid its Upscaling and
+  Anti-aliasing rows because neither worked: StateView3D turns camera post-processing off, which URP's FXAA, SMAA,
+  TAA, FSR and STP all need. Make them real in the Remastered look (R2), with proof that the Classic picture at
+  scale 1.0 with AA off is unchanged (one sweep save under 0.5/255), then show the rows again.
+
 - **Caustic glass behind the Esc menu** (owner, 2026-12-04): a reusable caustics source and a blur-from-mask pass,
   first as the Esc menu's moving water-glass backdrop, with a dev-only Developer page (polarity and the look's
   values). Brief: `briefs/R3-caustic-glass.md`. Next lane when fewer than 8 agents are running; the menu wiring
