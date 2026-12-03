@@ -4,12 +4,13 @@
 # Two kinds of run:
 # - GPU (the default): a normal window on the box's desktop (Wayland, Vulkan), real-GPU frames. The owner likes to
 #   watch these. One at a time on the box: the box's shared GPU lock, also taken by the browser port.
-# - Headless (--headless): a private Xvfb (software GL, as the sweep and the self-checks use), muted, no window.
-#   At most three at once on the box (a shared slot lock), each in its own systemd scope with 6 GB of memory and
-#   four cores.
+# - Headless (--headless): muted, no window on the desktop. On x-left it's a hidden tmc run on the Radeon (Vulkan, a
+#   virtual display the owner can watch in tmc's viewer); on x-alpha (no GPU) a private Xvfb (software GL). At most
+#   three at once on x-left and four on x-alpha (shared slot locks), each in its own systemd scope with 6 GB of memory
+#   and four cores, starting only with 10 GB of the box's memory free.
 #
 #   tools/xleft.sh sync [player-dir]           copy a player (default .build/player/linux64) to the box
-#   tools/xleft.sh run [--headless] [--timeout S] [--fresh] [--size WxH] -- ARGS
+#   tools/xleft.sh run [--headless] [--timeout S] [--fresh] [--size WxH] [--api vulkan|glcore] -- ARGS
 #                                              run it there with ARGS; its log comes back to .scratch/xleft/.
 #                                              --fresh: an empty data folder (no shared import cache linked in)
 #   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
@@ -52,10 +53,11 @@ case ${1:-} in
     dir) printf '%s:%s\n' "$host" "$remote" ;;
     run)
         shift
-        timeout=300 link_cache=1 headless=0 size=1280x720
+        timeout=300 link_cache=1 headless=0 size=1280x720 api=vulkan
         while [[ ${1:-} == --* && ${1:-} != -- ]]; do
             case $1 in
                 --timeout) timeout=$2; shift 2 ;;
+                --api) api=$2; shift 2 ;;         # a GPU run's graphics API: vulkan (default) or glcore
                 --fresh) link_cache=0; shift ;;   # an empty data folder, no import cache (some save checks need one)
                 --headless) headless=1; shift ;;
                 --size) size=$2; shift 2 ;;
@@ -63,19 +65,26 @@ case ${1:-} in
             esac
         done
         [[ ${1:-} == -- ]] && shift
-        [[ $timeout =~ ^[1-9][0-9]*$ && $size =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]] || usage
+        [[ $timeout =~ ^[1-9][0-9]*$ && $size =~ ^[1-9][0-9]*x[1-9][0-9]*$ && $api =~ ^(vulkan|glcore)$ ]] || usage
+        # Vulkan runs as a Wayland client; OpenGL core (what the player picks on many Linux desktops) through XWayland
+        if [[ $api == glcore ]]; then gpu_flags='-force-glcore'; else gpu_flags='-force-vulkan -force-wayland'; fi
         if [[ $gpu == 0 && $headless == 0 ]]; then printf '%s has no GPU or desktop: add --headless, or use x-left.\n' "$host" >&2; exit 2; fi
         stamp=$(date +%Y%m%d-%H%M%S)-$$
         mkdir -p "$local_out"
         quoted=$(printf '%q ' "$@")
+        # the same arguments as tmc --exe-arg=... options (a hidden run on a GPU box goes through tmc)
+        tmc_args=$(for a in -screen-width "${size%x*}" -screen-height "${size#*x}" -screen-fullscreen 0 --mute "$@"; do
+            printf '%q ' "--exe-arg=$a"; done)
+        lane_name=$(basename -- "$remote")
         # The remote side: the shared game, a fresh data folder per run (fresh documents and settings) with the lane's
         # import cache (classic/) linked in so it survives between runs, and the log beside them. A GPU run takes the
-        # box's GPU lock and its desktop; a headless run takes one of the box's slots and its own Xvfb, in a scope with a
-        # memory and CPU limit. The player's own exit status is the script's.
+        # box's GPU lock and its desktop. A headless run on x-left is a hidden tmc run on the Radeon (the owner can watch
+        # it in tmc's viewer); on x-alpha (no GPU) it takes one of the box's slots and its own Xvfb. Both run in a scope
+        # with a memory and CPU limit. The player's own exit status is the script's.
         status=0
-        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" "$link_cache" "$headless" "$size" "$slots" <<EOF || status=$?
+        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" "$link_cache" "$headless" "$size" "$slots" "$gpu" <<EOF || status=$?
 set -euo pipefail
-remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5 headless=\$6 size=\$7 slots=\$8
+remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5 headless=\$6 size=\$7 slots=\$8 gpu=\$9
 cd "\$remote"
 [[ -x player/FFXUnity.x86_64 ]] || { echo 'No player on the box: run tools/xleft.sh sync first.' >&2; exit 2; }
 [[ -f "\$game/FFX.exe" ]] || { echo "No game at \$game" >&2; exit 2; }
@@ -83,7 +92,18 @@ run=.scratch/\$stamp; mkdir -p "\$run" classic
 if [[ \$link_cache == 1 ]]; then mkdir -p "\$run/data"; ln -sfn "\$PWD/classic" "\$run/data/classic"; fi
 export XDG_RUNTIME_DIR=/run/user/\$(id -u) FFX_NO_STEAM=1 FFX_GAME_DIR="\$game"
 status=0
-if [[ \$headless == 1 ]]; then
+tmc=\$HOME/src/tm-ci-lease/tmc
+if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
+    # tmc's own slots (the same ~/.ffxu-headless-N.lock files) and the GPU lock held shared; its scope sets the
+    # memory and CPU limits; never wrapped in our own flock (tmc would wait for it forever)
+    while (( \$(awk '/^MemAvailable:/ {print \$2}' /proc/meminfo) < 10 * 1024 * 1024 )); do
+        echo 'Waiting for 10 GB of free memory on the box...' >&2; sleep 15
+    done
+    "\$tmc" launch --game ffxu --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
+        --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \
+        $tmc_args --holder "$lane_name" --note "tools/xleft.sh run --headless" --timeout "\$timeout" --wait-exit \
+        || status=\$?
+elif [[ \$headless == 1 ]]; then
     # the box's headless slots, shared by every lane
     slot=""
     while [[ -z \$slot ]]; do
@@ -108,8 +128,10 @@ if [[ \$headless == 1 ]]; then
 else
     exec 8>"\$HOME/x-left-gpu.lock"
     flock -n 8 || { echo 'Waiting for the GPU lock (another GPU run on this box)...' >&2; flock 8; }
-    export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0}
-    timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 -force-vulkan -force-wayland \
+    export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0} DISPLAY=\${DISPLAY:-:0}
+    # the desktop's XWayland (display :0) takes mutter's auth file; Vulkan runs don't need it
+    for auth in /run/user/\$(id -u)/.mutter-Xwaylandauth.*; do [[ -f \$auth ]] && export XAUTHORITY=\$auth; done
+    timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 $gpu_flags \
         -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
 fi
 echo "\$(hostname) run \$run exit \$status" >&2
@@ -122,7 +144,9 @@ EOF
     sweep)
         # The developer-save sweep (tools/sweep.py) on the box: the lane's synced player, the shared reference pictures
         # (/data/shared/ffxu-refs, synced from the main tree when they change), one headless slot for the whole sweep
-        # (its players run one after another), and the results back in the lane's .scratch/sweep/.
+        # (its players run one after another), and the results back in the lane's .scratch/sweep/. Its players stay on
+        # a private Xvfb with software GL on either box, not tmc: the reference pictures were taken that way, so the
+        # scores keep their meaning. Prefer x-alpha for it.
         shift
         common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
         refs_local=$(dirname -- "$common")/.scratch/refs/gd-ffx
