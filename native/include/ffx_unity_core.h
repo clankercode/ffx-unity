@@ -66,6 +66,9 @@ int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
+/* Removes native frame pacing and mutes audio; snapshots still publish.
+ * The frontend chooses whether to present them. Returns 0 if not booted. */
+int32_t ffxu_set_fast(ffxu_game *g, int32_t on);
 
 void ffxu_scan_input(ffxu_game *g, int64_t scan, int32_t down);
 void ffxu_mouse_input(ffxu_game *g, const ffxu_mouse *event);

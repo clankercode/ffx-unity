@@ -256,6 +256,11 @@ pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_fast(g: *mut Game, on: i32) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.set_fast(on != 0))) }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32) {
     unsafe {
         with_game(g, |g| {

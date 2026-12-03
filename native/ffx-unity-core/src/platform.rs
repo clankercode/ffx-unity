@@ -246,6 +246,7 @@ pub struct AudioQueue {
     ring: Mutex<AudioRing>,
     /// The game asked for the output (`audio_start`) and has not ended.
     started: AtomicBool,
+    muted: AtomicBool,
     underruns: AtomicU64,
     /// Frames dropped (the queue was full).
     dropped: AtomicU64,
@@ -287,6 +288,14 @@ impl AudioQueue {
         lock(&self.ring).clear();
     }
 
+    /// Silence fast-run output and discard its audio rather than playing it on resume.
+    pub(crate) fn set_muted(&self, muted: bool) {
+        let mut ring = lock(&self.ring);
+        if self.muted.swap(muted, Ordering::AcqRel) != muted {
+            ring.clear();
+        }
+    }
+
     /// A player is attached (true) or gone (false). Either way the queue
     /// starts empty (and its mean anew).
     #[cfg(test)]
@@ -306,7 +315,9 @@ impl AudioQueue {
     }
 
     fn running_at(&self, now: Instant) -> bool {
-        self.started.load(Ordering::Acquire) && lock(&self.ring).active(now)
+        self.started.load(Ordering::Acquire)
+            && !self.muted.load(Ordering::Acquire)
+            && lock(&self.ring).active(now)
     }
 
     /// Frames queued and not pulled yet.
@@ -330,7 +341,10 @@ impl AudioQueue {
 
     fn push_at(&self, block: &[f32], now: Instant) {
         let mut r = lock(&self.ring);
-        if !r.active(now) || !self.started.load(Ordering::Acquire) {
+        if !r.active(now)
+            || !self.started.load(Ordering::Acquire)
+            || self.muted.load(Ordering::Acquire)
+        {
             return;
         }
         r.tick(now);
@@ -370,7 +384,7 @@ impl AudioQueue {
             r.since = None;
         }
         r.last_pull = Some(now);
-        if !self.started.load(Ordering::Acquire) {
+        if !self.started.load(Ordering::Acquire) || self.muted.load(Ordering::Acquire) {
             out.fill(0.0);
             return 0;
         }

@@ -129,6 +129,15 @@ fn headless_real_clock_and_besaid_devsave() {
     let rate = (b - a) as f64 / start.elapsed().as_secs_f64();
     eprintln!("headless real clock: {a} -> {b} ({rate:.1} updates/s)");
     assert!((24.0..=36.0).contains(&rate));
+    assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
+    let a = unsafe { ffxu_snapshot_update(g) };
+    let start = Instant::now();
+    sleep(Duration::from_secs(2));
+    let b = unsafe { ffxu_snapshot_update(g) };
+    let fast_rate = (b - a) as f64 / start.elapsed().as_secs_f64();
+    eprintln!("Besaid fast: {a} -> {b} ({fast_rate:.1} updates/s)");
+    assert!(b > a, "fast mode stalled snapshot publishing");
+    assert_eq!(unsafe { ffxu_set_fast(g, 0) }, 1);
     assert_eq!(unsafe { ffxu_stop(g, 10.0) }, 1);
     std::mem::forget(guard);
     std::fs::remove_dir_all(docs).unwrap();
