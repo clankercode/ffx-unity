@@ -121,6 +121,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     runs. Sync your player to each box you use.
   - **Hidden runs on x-left go through `tmc`** (merged 2026-12-04), so the owner can watch them; `tmc status --game
     ffxu` on x-left lists them with your lane as the holder. Never start tmc yourself; the script does it.
+    A hidden x-left run waits while any GPU run holds or waits for the GPU lock (ffx-wasm's benchmarks use it too),
+    and its `--timeout` counts only from the start, so it can wait a long time with no player.log (`[tmc] waiting
+    for .../x-left-gpu.lock` in `~/.local/share/ffxu-multibox/native-N.log` on the box). **Send hidden runs to
+    x-alpha** (`--host x-alpha`) unless you need the Radeon; never stop a waiting run of another lane.
   - `tools/xleft.sh clean` empties your lane's run folders on a box once you've fetched what you cite (add
     `--host x-alpha` for that box); `clean --all` removes your player there too, when the lane is finished.
   - Never copy the game to a box yourself, and never run anything there outside the script.

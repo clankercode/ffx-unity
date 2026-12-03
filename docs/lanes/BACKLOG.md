@@ -110,10 +110,10 @@ entry, move it into that lane's brief and delete it here.
   TAA, FSR and STP all need. Make them real in the Remastered look (R2), with proof that the Classic picture at
   scale 1.0 with AA off is unchanged (one sweep save under 0.5/255), then show the rows again.
 
-- **Caustic glass behind the Esc menu** (owner, 2026-12-04): a reusable caustics source and a blur-from-mask pass,
-  first as the Esc menu's moving water-glass backdrop, with a dev-only Developer page (polarity and the look's
-  values). Brief: `briefs/R3-caustic-glass.md`. Next lane when fewer than 8 agents are running; the menu wiring
-  waits for B7 to land.
+- **Caustic glass: what R3 left** (R3 landed 2026-12-04 as ea06d35; `Runtime/Look/README.md`). The masked blur costs
+  0.43 ms GPU per application on x-left against the brief's 0.35 ms goal. The brief's "blur over a captured still"
+  variant under the glass was neither built nor measured (the camera keeps drawing behind the menu). Not run:
+  Windows, and the Developer page with a real pad or mouse beyond the UX check. Next lane that touches the look.
 
 - **KO'd fighters ragdoll** (owner, 2026-12-04: "when they're KO'd we should just let them ragdoll"). Drawing
   only: a KO'd party member falls as a physics body and stays down instead of getting up to run off for an aeon. An
