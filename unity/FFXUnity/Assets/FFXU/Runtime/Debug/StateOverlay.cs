@@ -60,7 +60,7 @@ namespace FFXU.Runtime
             var w = s.World;
             _summary!.text = $"Map {w.Map}  {w.Level}\nEntrance {w.Entrance}   ·   Story {w.Story}   ·   Update {s.Update}\n"
                 + $"{(w.Battle ? "Battle" : "Field")}   ·   {(w.PlayerControl ? "Player control" : "Script control")}   ·   {game.Speed:G}×"
-                + (_held ? "   ·   Snapshot held" : "") + $"\n{s.Actors.Count} actors   ·   Game time {s.GameTime:F2} s";
+                + (game.IsPaused ? "   ·   Native updates parked" : "") + $"\n{s.Actors.Count} actors   ·   Game time {s.GameTime:F2} s";
             if (!_full) return;
             _text.Clear();
             if (_page == "Actors")
@@ -78,8 +78,8 @@ namespace FFXU.Runtime
         private void SetMode(GameHost host, bool compact, bool full)
         {
             _compact = compact; _full = full;
-            // The hold lives in the full panel: collapsing or closing it must not leave the world view frozen.
-            if (!full && _held) { _held = false; GameStateView.Frozen = false; }
+            // Release only a pause requested by this panel.
+            if (!full) ResumeNative();
             host.Capture(this, full);
             if (_layer == null && (compact || full)) CreatePanel();
             if (_layer == null) return;
@@ -142,20 +142,23 @@ namespace FFXU.Runtime
             {
                 if (GameHost.Instance?.Game is { } game) speed.value = (float)game.SetSpeed(speed.value);
             });
-            var hold = new Button { text = _held ? "Resume view" : "Hold snapshot" };
+            var hold = new Button { text = _held ? "Resume updates" : "Pause updates" };
             hold.clicked += () =>
             {
-                if (GameHost.Instance is not { } host) return;
+                if (GameHost.Instance?.Game is not { } game) return;
+                if (!game.SetPaused(!_held)) { SetStatus(game.LastError); return; }
                 _held = !_held;
-                if (_held) host.View.HoldAtCurrent(); else GameStateView.Frozen = false;
-                hold.text = _held ? "Resume view" : "Hold snapshot";
+                hold.text = _held ? "Resume updates" : "Pause updates";
             };
             var time = new VisualElement(); time.style.flexDirection = FlexDirection.Row;
             time.Add(hold);
-            var next = new Button(NextSnapshot) { text = "Next available snapshot" };
-            time.Add(next); card.Add(time);
-            card.Add(new Label("Native pause / single-step unavailable: requires core support."));
-            card.Add(new Label("View controls only: the native core keeps running."));
+            time.Add(new Button(() =>
+            {
+                if (!_held || GameHost.Instance?.Game is not { } game) return;
+                if (!game.Step()) SetStatus(game.LastError);
+            }) { text = "Step one update" });
+            card.Add(time);
+            card.Add(new Label("Real time runs while paused."));
             _status.text = _response;
             card.Add(_status);
             var pages = new VisualElement(); pages.style.flexDirection = FlexDirection.Row;
@@ -182,13 +185,11 @@ namespace FFXU.Runtime
                 .ForEach(input => input.style.color = Color.black);
         }
 
-        private void NextSnapshot()
+        private void ResumeNative()
         {
-            if (!_held || GameHost.Instance is not { Game: { } game } host) return;
-            GameStateView.Frozen = false;
-            try { host.View.Refresh(game); }
-            finally { host.View.HoldAtCurrent(); }
-            _next = 0;
+            if (!_held) return;
+            GameHost.Instance?.Game?.SetPaused(false);
+            _held = false;
         }
 
         private static void AttachAction(VisualElement parent, VisualElement field, string text, Action action)
@@ -202,7 +203,7 @@ namespace FFXU.Runtime
         {
             if (_request || GameHost.Instance?.Game is not { } game) return;
             if (!send(game)) { SetStatus(game.LastError); return; }
-            if (_held) { _held = false; GameStateView.Frozen = false; SetMode(GameHost.Instance!, false, true); }
+            if (_held) { ResumeNative(); SetMode(GameHost.Instance!, false, true); }
             _request = true;
             _requestDeadline = Time.realtimeSinceStartupAsDouble + 10;
             SetStatus("Request queued");
@@ -241,7 +242,7 @@ namespace FFXU.Runtime
         private void OnDisable()
         {
             GameHost.Instance?.Capture(this, false);
-            if (_held) { GameStateView.Frozen = false; _held = false; }
+            ResumeNative();
             if (_layer != null) _layer.SetActive(false);
             _compact = _full = false;
         }
