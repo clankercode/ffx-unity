@@ -50,3 +50,11 @@ caches. Check `Decoded` for changes, and respect `Cut` when interpolating.
 `Camera()`, `FieldTransform()`, and `FieldPoint()` already return Unity
 space; for raw render-space geometry use `FFXU.Gd.Space`. glTFast imports
 already mirrored and must not be converted again.
+
+`TextureRequest` queues decode work on a two-worker pool. When the queue is
+full it returns `false` immediately and does not produce a finished result.
+
+`RequestMapJump` is not supported. The upstream title-load harness invokes
+map jump only after a save has armed the destination and the title script
+holds Atel control. That does not establish a safe transition from arbitrary
+field, battle, or cutscene states.
