@@ -168,6 +168,12 @@ client implements:
   to the colour ring for a key it doesn't know. The keys are in the mod's `Presence/Avatar.Pure.cs` (`AvatarModels`).
   FFXU could draw these with `StateView3D`'s character models, which it already loads.
 
+  **ffx-multiplayer's NetLab lite** (mod `main` at `51035eb`): a client-local network lab below the transport (delay,
+  jitter, loss and bandwidth per direction; one-shot faults: Cut, Outage with a reconnect embargo, Stall,
+  Half-open), set from F9 or `FFXMP_NETLAB=<preset>[,knob=value...]`. The wire is unchanged. A lab in FFXU would
+  parse the shared vector, relay `netlab-proxy` `docs/netlab-presets.json`, the same way, so a preset such as
+  `wan100` means the same in every client.
+
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
   map's title. That's the save record's `+0x0e`, or `+0xd4` when `+0xd6` is set. The mod debounces it over 3 s and
@@ -186,3 +192,29 @@ to main:
   and Welcome v2 with A1, resume, links, away) and the lists of counted frames.
 
 A future FFXU client's codec tests check against that file at the merged commit. The chief sends the merge commit.
+
+## 2026-12-04: protocol 2 merged; battle start amendment A3
+
+ffx-multiplayer reports:
+- **Protocol 2 (resume after a drop) is merged** to the relay's main (`ad99e02`). The spec is the netlab spec's
+  section 3 (ff33's `notes/mp-netlab/spec.md`); the golden vectors are the relay's `docs/proto2-vectors.json` at
+  that commit.
+- **Amendment A3** (netlab spec section 4.4), for joining shared battles. There's no wire change:
+  - Before the host's `Go`, a guest whose own no-Go timeout fires sends `Dropped` but stays attached.
+  - The relay's order decides: if a `Go` is ordered before that `Dropped`, the `Dropped` is void.
+  - A guest that has committed to a solo fallback answers a late `Start` with an ordered `Dropped`.
+
+Nothing changes now: FFXU has no multiplayer lane yet. A future client's battle-start state machine follows A3 and
+checks the protocol 2 vectors at `ad99e02`.
+
+## 2026-12-04: scene mirror (cutscenes on channel 7)
+
+ffx-multiplayer's scene mirror is merged and reviewed (mod `main` at `0645df8`); a live re-test is pending.
+- **What it does:** a player in a cutscene sends the scene's actor poses and motions on relay channel 7, so friends
+  in the same room see the same characters move.
+- **The format:** a 9-byte header, then 39 bytes per actor, at most 1,881 bytes. A receiver rejects unknown header
+  flags. Actor flag `0x08` means Held. Details are in the mod's `docs/design.md` (scene mirror) and
+  `Presence/SceneMirror.Pure.cs`.
+
+A future FFXU client must at least ignore channel 7 cleanly. It could also drive its own scene actors from it, using
+the character models `StateView3D` already loads.

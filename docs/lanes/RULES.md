@@ -39,17 +39,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 7. **The Unity editor only through the CLI.** Start it with `unity run`, `unity open`, `unity build`,
    `unity test` (never `Editor/Unity` directly: the licence lives in the CLI's sign-in). One editor
    at a time per project folder: take `flock` on `.scratch/unity.lock` around each editor run.
-8. **No visible windows.** Headless runs only (`-batchmode`, `-nographics`, `--headless`); when a
-   display is needed use `xvfb-run -a` or the isolation script below. Nothing may appear on the
-   machine's own desktop. Xvfb renders on the CPU (llvmpipe): its frame times are not the
-   project's numbers. **GPU benchmarks** (the >100/160 fps targets) run on the real GPU in one of
-   two isolated ways, with the agent skill `isolating-gui-runs` (its folder is `$FFXU_GUI_ISOLATION`;
-   the lead gives the path in the brief; read its `SKILL.md` first):
-   `scripts/isolated-run --wayland --timeout N -- <player>` (a private headless KWin; check the log
-   says the GPU, "RADV", not llvmpipe), or, when that does not reach the GPU,
-   `scripts/kwin-desktops launch-on Agent --class '^FFXUnity' -- <player>` (the machine's
-   permanent "Agent" virtual desktop, set aside for real frame timing; never the user's desktop;
-   kill the player by PID afterwards; never remove the Agent desktop). One GPU benchmark at a time.
+8. **No players on this machine, and no visible windows here.** Every player run (self-checks, the sweep, GPU
+   benchmarks, screenshots) goes to the test box with `tools/xleft.sh` (see "Every player runs on the test box"
+   below). On this machine only builds, cargo, the editor in batch mode and EditMode tests run. Xvfb renders on the
+   CPU (llvmpipe): its frame times are not the project's numbers; the box's GPU runs are.
 9. **Scope.** Change only what your brief owns. Do not reformat, refactor or "improve" other lanes'
    files; report problems you see there instead.
 10. **No pushing.** Commits are local. Pushing, publishing, opening issues or pull requests upstream
@@ -89,29 +82,45 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   `.build/cargo-target` (`tools/native.sh` sets both, from any worktree; cargo serialises with its
   own lock).
   The game folder is `FFX_GAME_DIR` (see "The game folder" above; never hard-code it).
-- **Headless players run through `tools/headless-env.sh`** (from 2026-12-04):
-  `tools/capped.sh nice -n 10 tools/headless-env.sh xvfb-run -a <player> ...`. Without it, Unity's
-  engine audio can reach the machine owner's desktop audio session, or hang at start-up (see
-  `docs/building.md`). GPU benchmarks through the isolation script are the one exception: that script
-  has its own private session.
 - **CPU limits** (the owner, 2026-12-04: three test players drove the load past 150 on 32 cores; later the same
   day, other projects' gates needed more room).
   - **Per run:** every command run through `tools/capped.sh` gets three cores at most, and all of FFXU together
     gets eight (`tools/ffxu.slice`). For unattended runs, `tools/capped.sh --runtime-max=N` sets a
     scope-wide deadline in seconds to clean up descendants that escape the inner player timeout.
-  - **Under Xvfb:** `tools/headless-env.sh` limits the software renderer to two threads (`LP_NUM_THREADS`).
-  - **Players at once:** run at most two players at the same time.
-  - **Never** set `FFXU_CPU_QUOTA` or `FFXU_LP_THREADS` higher. Only `tools/bench.sh`'s real-GPU runs do,
-    and it handles that itself.
-- **Real-GPU runs on x-left** (the owner, 2026-12-04). `tools/xleft.sh sync` copies your built player to the GPU
-  box, and `tools/xleft.sh run --timeout S -- <player args>` runs it there in a normal window on the box's desktop
-  (Radeon, Vulkan), with the box's one shared, read-only game copy, a fresh data folder per run and the box's GPU
-  lock. Its log comes back to `.scratch/xleft/`. The owner likes to watch these runs: no warning is needed. Use it
-  for frame timing, visual checks and anything llvmpipe gets wrong. Never copy the game to the box yourself, and
-  never run anything there outside the script.
-- **Players always run under `timeout`** (`timeout 300 tools/capped.sh nice -n 10 .build/player/...`).
-  `-quit` is an editor flag: a player ignores it and runs until killed. Check afterwards that no
-  player of yours is left (`pgrep -af FFXUnity.x86_64`) and stop yours by exact PID.
+  - **On the box:** a headless player gets two software-renderer threads, four cores and 6 GB of memory, and the box
+    takes three headless players at most (the script enforces all of it).
+  - **Never** set `FFXU_CPU_QUOTA` higher, and never set `FFXU_LOCAL_PLAYER` (it exists for the lead's emergencies).
+- **Every player runs on the test box, x-left, never here** (the owner, 2026-12-04: players here took 3-6 GB of RAM
+  each). `tools/capped.sh` refuses to start a player, `xvfb-run` or the sweep on this machine. Builds, cargo, the
+  editor and EditMode tests still run here.
+  - `tools/xleft.sh sync` copies your built player to the box (its folder is `/data/shared/ffxu-runs/<lane>`).
+  - `tools/xleft.sh run --headless --timeout S -- <player args>`: a self-check or any hidden run, muted, with 6 GB of
+    memory and four cores. On x-left it's a hidden `tmc` run on the Radeon (Vulkan, on a virtual display the owner
+    can watch in tmc's viewer); three at most on the box, shared by every lane (it waits for a slot, and while a GPU
+    benchmark runs). Three hidden runs share the GPU, so take frame times only from GPU runs (below). On x-alpha it's
+    a private Xvfb with software GL.
+  - `tools/xleft.sh run --timeout S -- <player args>`: a real-GPU run in a normal window on the box's desktop
+    (Radeon, Vulkan), one at a time (the box's GPU lock). Use it for frame timing, visual checks and anything
+    llvmpipe gets wrong. The owner likes to watch these runs: no warning is needed. `--api glcore` runs it on
+    OpenGL core instead (through the desktop's XWayland), which is what many Linux players get, the owner's
+    included; measure both when a cost matters. The box's screen is 1920×1080, so larger windows don't fit there.
+  - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
+    results come back to `.scratch/sweep/`. Its players always use software GL under Xvfb (the references were made
+    that way), so run it on x-alpha.
+  - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
+    `.scratch/xleft/`, and `tools/xleft.sh fetch STAMP/...` brings back what it wrote.
+  - **x-alpha** (48 cores, no GPU or desktop, shared with other projects) takes headless runs and sweeps too, four
+    at once, each waiting until the box has 10 GB of memory free:
+    `tools/xleft.sh --host x-alpha sync`, then `tools/xleft.sh --host x-alpha run --headless ...` or `... sweep`.
+    Prefer it for long headless work (the full sweep, repeated runs) so x-left stays free for GPU runs. Sync your
+    player to each box you use.
+  - **Hidden runs on x-left go through `tmc`** (merged 2026-12-04), so the owner can watch them; `tmc status --game
+    ffxu` on x-left lists them with your lane as the holder. Never start tmc yourself; the script does it.
+  - `tools/xleft.sh clean` empties your lane's run folders on a box once you've fetched what you cite (add
+    `--host x-alpha` for that box); `clean --all` removes your player there too, when the lane is finished.
+  - Never copy the game to a box yourself, and never run anything there outside the script.
+- **Players always run under a timeout** (`tools/xleft.sh run --timeout S`). `-quit` is an editor flag: a player
+  ignores it and runs until killed.
 - **Editor runs.** `unity run <project> -- <editor arguments>` starts the editor in batch mode
   (`-- -batchmode -quit -nographics -executeMethod <Type.Method> -logFile <file>`), waits, and
   tails the log. Exit codes and `error CS` lines in the log are the compile verdict.

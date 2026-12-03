@@ -231,6 +231,23 @@ that game's map. So a later title is never "settled", and the field check (`elig
 - **Keep refusing:** a pending jump, and a title that is still fading in.
 - **Gate:** the repeated-load self-check passes, and both books (Classic and Anywhere) load from a second title.
 
+**Second, before anything new: a save can be left empty (data loss).** The owner's Classic autosave `ffx_000` was 0
+bytes after a session of build 011 (written 04:41, the player quit at 04:49). The game writes a save by opening it
+with `CREATE_ALWAYS` (ffx-rust `crates/ffx-host/src/files.rs` `Files::open`, disposition 2: truncate) and then
+writing 26,880 bytes. A stop, quit or crash between the two leaves an empty file, and the slot is lost. That may
+also be the owner's "autosave won't load".
+- **FFXU's side:** ffx-rust is read-only, so FFXU protects the books itself:
+  - before the game's save writer runs (FFXU's own save requests, and the game's autosave path: find the hook that
+    sees the write begin, or watch the folder), keep the slot's last good copy (`ffx_NNN.bak`, one per slot);
+  - a slot found empty or short (not `SaveLibrary.SaveSize`) at start-up or when the list is read is restored from
+    its `.bak`, with a notice; if there is no backup, the list shows it as damaged rather than failing to load;
+  - FFXU's own writes (`SaveNumbered`, `CopyAutosave`, promote, quick saves) write to a temporary file and rename it
+    into place.
+- **Upstream:** write `docs/upstream/ffx-host-atomic-save-write.md`: buffer a write-opened documents file and
+  rename it into place on `CloseHandle`, so a stop between open and write never truncates a save.
+- **Gate:** a self-check that stops the game between the open and the write (a test hook) leaves the previous save
+  readable, and the list shows the restored slot.
+
 ## Addendum 2: a Saves menu in the Esc menu (the owner, 2026-12-04)
 
 > "from the esc pause menu (maybe as a menu unto itself): make a quicksave, copy autosave/quicksave to slot (promote

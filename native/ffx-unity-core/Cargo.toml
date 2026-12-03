@@ -20,5 +20,9 @@ ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true
 flate2 = "1"
 
+[dev-dependencies]
+ffx-graphic.workspace = true
+ffx-pcui.workspace = true
+
 [build-dependencies]
 cc = "1"
