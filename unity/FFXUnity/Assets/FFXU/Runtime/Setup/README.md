@@ -100,5 +100,7 @@ pictures in DIR, logs each wait, and ends with `ffx loading: PASS` or `FAIL`. Wi
 
 On x-left's Radeon (2026-12-04): the first visit to `bsil06` takes 3.75 s with the showcase, 3.79 s
 with the list alone and 3.66 s with no screen (three runs each; the game's own reads take 2.2 s of
-it); the change back takes 0.1 s with no screen. The welcome's first frame is at 0.48 s cold and
-0.44 s warm, and it runs at about 102 fps.
+it); the change back takes 0.1 s with no screen. The welcome's first frame is at 0.44-0.48 s (0.58-0.70 s
+with other players on the box). Over its first 3 s (the panel built, the game found, the card fading
+in) it runs at 93-108 fps with Vulkan and 90-100 with OpenGL; at rest it holds the 160 fps frame cap
+with either, with or without the live sea (`--no-setup-sea`, timing only, leaves the still).
