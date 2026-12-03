@@ -44,7 +44,7 @@ namespace FFXU.Runtime.UI
                 Finish(false, $"{_check} timed out in phase {_phase} on map {s?.World.Map:x}, menu mask {s?.Menus.MainMask:x}, choice {ui.Messages.Choices?.Cursor}, focus {Application.isFocused}, main cursor {s?.Menus.MainCursor}, battle cursor {s?.Menus.BattleCursor}");
                 return;
             }
-            if (host.Game == null || host.View.Current is not { } snap) return;
+            if (host.StartupPackPending || host.Game == null || host.View.Current is not { } snap) return;
             _frame++;
             if (_check == Check.None) { Passive(ui, snap, now); return; }
             switch (_check)

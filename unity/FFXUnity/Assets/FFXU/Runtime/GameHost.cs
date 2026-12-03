@@ -38,6 +38,11 @@ namespace FFXU.Runtime
         private byte[]? _startupPack;
         private bool _startupPackClassic;
         private byte[]? _startupPackResult;
+        private const double StartupPackTimeout = 15;
+        private double _startupPackDeadline, _startupPackNextStart;
+        private bool _startupPackSawTitle, _startupPackTrace;
+        private (int Map, int PreviousMap, bool MapChange, uint EventFrame)? _startupPackLastWorld;
+        internal bool StartupPackPending => _startupPack != null || _startupPackResult != null;
         private Vector2Int _sizeSent, _screenSent, _originSent;
 
         private void Awake() => BindSceneHost();
@@ -144,6 +149,8 @@ namespace FFXU.Runtime
                         if (_startupPack.Length != Saves.SaveLibrary.SaveSize)
                             return Fail("--loadpack input was truncated.");
                         _startupPackClassic = book == "classic";
+                        _startupPackTrace = Debug.isDebugBuild || GameSettings.Flag("loadpack-trace");
+                        _startupPackDeadline = Time.realtimeSinceStartupAsDouble + 60;
                     }
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
@@ -170,7 +177,7 @@ namespace FFXU.Runtime
                 _devsave = reattached ? 0 : devsave > 0 ? devsave : GameSettings.Int("devsave", 0);
                 BootsToDevSave = _devsave > 0;
                 if (!reattached && UserSettings.Current.Speed != 1) game.SetSpeed(UserSettings.Current.Speed);
-                game.SetFocus(_focused);
+                game.SetFocus(_focused || StartupPackPending);
                 SendWindow(game);
                 if (!GameSettings.Flag("mute"))
                 {
@@ -195,24 +202,7 @@ namespace FFXU.Runtime
                 View.Refresh(game);
                 if (!game.IsRunning) { Fail(game.LastError is { Length: > 0 } why ? why : "native game stopped"); return; }
                 if (View.Error.Length != 0) { Fail(View.Error); return; }
-                // ffx-host's loadsave needs the real title after memochek, not the first boot scene.
-                if (_startupPack is { } pack && View.Current?.World is { Map: 0x17, PreviousMap: 0x15c, MapChange: false, EventFrame: > 30 })
-                {
-                    _startupPack = null;
-                    if (!game.RequestSaveLoad(pack, _startupPackClassic)) { Fail($"--loadpack: {game.LastError}"); return; }
-                    _startupPackResult = new byte[2048];
-                }
-                if (_startupPackResult is { } packResult)
-                {
-                    int code = game.TakeSaveLoad(packResult);
-                    if (code != 0)
-                    {
-                        _startupPackResult = null;
-                        var message = FfxGame.SaveResponseText(packResult);
-                        if (code != 1) { Fail($"--loadpack: {message}"); return; }
-                        Debug.Log($"ffx: --loadpack: {message}");
-                    }
-                }
+                if (StartupPackPending && !TickStartupPack(game)) return;
                 if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)
                 {
                     if (!game.RequestDevSave(_devsave)) { Fail($"developer save {_devsave}: {game.LastError}"); return; }
@@ -226,10 +216,82 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx: request: {result}");
                         _requestOpen = false;
                     }
-                _input.Poll(game, _focused, _captors.Count != 0, View.Current?.Update ?? -1L);
-                _selfTest?.Tick(this);
+                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L);
+                if (!StartupPackPending) _selfTest?.Tick(this);
             }
             catch (Exception e) { Fail(e.Message); }
+        }
+
+        private bool TickStartupPack(FfxGame game)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            try
+            {
+                if (_startupPack is { } pack && View.Current?.World is { } world)
+                {
+                    var sample = (world.Map, world.PreviousMap, world.MapChange, world.EventFrame);
+                    if (_startupPackTrace && _startupPackLastWorld != sample)
+                        Debug.Log($"ffx: --loadpack title: map={sample.Map} previous={sample.PreviousMap} changing={sample.MapChange} eventFrame={sample.EventFrame} event={world.Event}");
+                    _startupPackLastWorld = sample;
+                    // Skip the project logo with the game's Start action. Do not depend on a UI
+                    // document or window focus: private screenshot runs may have neither.
+                    if (world is { Map: UI.OpeningView.ProjectLogoMap, MapChange: false } && now >= _startupPackNextStart)
+                    {
+                        TapUpdates(0x30, 3);
+                        _startupPackNextStart = now + 0.6;
+                    }
+                    // The first test20 visit immediately jumps to memochek. Only the return visit can load.
+                    if (world is { Map: 0x17, PreviousMap: 0x15c, MapChange: false })
+                    {
+                        if (!_startupPackSawTitle)
+                        {
+                            _startupPackSawTitle = true;
+                            _startupPackDeadline = now + StartupPackTimeout;
+                            // Do not leak the logo's Start pulse into the title menu.
+                            _input.ReleaseHeld(game);
+                        }
+                        if (world.EventFrame > 30)
+                        {
+                            Debug.Log("ffx: --loadpack: requesting load from the settled title");
+                            if (!game.RequestSaveLoad(pack, _startupPackClassic))
+                                return FailStartupPack(game.LastError);
+                            _startupPackResult = new byte[2048];
+                            _startupPack = null;
+                            _startupPackDeadline = now + StartupPackTimeout;
+                        }
+                    }
+                }
+                if (_startupPackResult is { } result)
+                {
+                    int code = game.TakeSaveLoad(result);
+                    if (code != 0)
+                    {
+                        string message = FfxGame.SaveResponseText(result);
+                        if (code != 1) return FailStartupPack(message);
+                        _startupPackResult = null;
+                        game.SetFocus(_focused);
+                        Debug.Log($"ffx: --loadpack: {message}");
+                        return true;
+                    }
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return FailStartupPack("the native plugin lacks the save-load ABI; rebuild and install it before building the player.");
+            }
+            if (now >= _startupPackDeadline)
+                return FailStartupPack(_startupPackResult != null ? $"no native load result within {StartupPackTimeout}s."
+                    : $"timed out waiting to request the load ({(_startupPackSawTitle ? "title did not settle" : "title not reached")}; last world: {_startupPackLastWorld}).");
+            return true;
+        }
+
+        private bool FailStartupPack(string why)
+        {
+            Fail($"--loadpack: {why}");
+#if !UNITY_EDITOR
+            Application.Quit(1);
+#endif
+            return false;
         }
 
         private void SendWindow(FfxGame game)
@@ -253,8 +315,8 @@ namespace FFXU.Runtime
             if (_assumeFocus) focused = true;
             _focused = focused;
             if (!Started || Game == null) return;
-            if (!focused) _input.ReleaseHeld(Game);
-            Game.SetFocus(focused);
+            if (!focused && !StartupPackPending) _input.ReleaseHeld(Game);
+            Game.SetFocus(focused || StartupPackPending);
         }
 
         /// <summary>
