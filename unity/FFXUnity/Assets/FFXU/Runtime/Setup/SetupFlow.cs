@@ -33,7 +33,7 @@ namespace FFXU.Runtime.Setup
         private SetupDiscovery.Candidate? _candidate;
         private IReadOnlyList<SetupDiscovery.Candidate> _candidates = Array.Empty<SetupDiscovery.Candidate>();
         private bool _selfTest, _badTest, _missingRuntimeTest, _bootErrorTest, _changing, _loading, _preferredInvalid, _mapVisible;
-        // --selftest-firstrun=shots --shot-dir=DIR: walk the welcome's screens without choosing, saving a picture of each.
+        // --selftest-firstrun=shots --firstrun-shot-dir=DIR [--firstrun-browse=FOLDER]: walk the welcome's screens without choosing, saving a picture of each.
         private bool _shotsTest;
         private string? _shotDir;
         private bool _firstFrame, _active, _finished;
@@ -72,7 +72,7 @@ namespace FFXU.Runtime.Setup
             _selfTest = GameSettings.Flag("selftest-firstrun") || _missingRuntimeTest || _bootErrorTest || GameSettings.Arg("selftest-firstrun") == "bad";
             _badTest = GameSettings.Arg("selftest-firstrun") == "bad";
             _shotsTest = GameSettings.Arg("selftest-firstrun") == "shots";
-            _shotDir = GameSettings.Arg("shot-dir");
+            _shotDir = GameSettings.Arg("firstrun-shot-dir");
             _selfTest |= _shotsTest;
             _testDeadline = Time.realtimeSinceStartupAsDouble + 100;
             if (_selfTest && !IsolatedTestData(_data))
@@ -669,7 +669,7 @@ namespace FFXU.Runtime.Setup
             Picker("Choose the folder that contains FFX.exe.", game);
             yield return Settle();
             Shot("2-find-your-game");
-            if (GameSettings.Arg("shot-browse") is { Length: > 0 } browse)
+            if (GameSettings.Arg("firstrun-browse") is { Length: > 0 } browse)
             {
                 Picker("Choose the folder that contains FFX.exe.", browse);
                 yield return Settle();
