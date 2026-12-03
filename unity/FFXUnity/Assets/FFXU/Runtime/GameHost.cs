@@ -149,10 +149,11 @@ namespace FFXU.Runtime
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
-                    // The setup flow (prepared) has already written the language it chose.
+                    // One source: the PC menu's Text language (or --language) wins; when it is "Game default", the setup
+                    // flow's choice (prepared, already written) stays.
                     var preferences = UserSettings.Effective();
                     UI.OptionsPanel.ApplyBeforeGame(preferences);
-                    if (!prepared && preferences.TextLanguage is { Length: > 0 } language
+                    if (preferences.TextLanguage is { Length: > 0 } language
                         && GameSettings.SetGameLanguage(Paths.Documents, language) is { } languageError)
                         Debug.LogError($"ffx: --language={language}: {languageError}");
                     Game = new FfxGame();
@@ -184,6 +185,7 @@ namespace FFXU.Runtime
                     audio.Attach(game);
                 }
                 if (GetComponent<StateOverlay>() == null) gameObject.AddComponent<StateOverlay>();
+                UI.OptionsPanel.ApplyStartedGame(game);
                 Debug.Log($"ffx: {(reattached ? "reattached to" : "booting")} the game (native {game.Version.library_version})");
                 return true;
             }
@@ -257,6 +259,7 @@ namespace FFXU.Runtime
             // window is treated as focused throughout, as gd-ffx's headless runs never lose it.
             if (_assumeFocus) focused = true;
             _focused = focused;
+            FocusChanged?.Invoke(focused);
             if (!Started || Game == null) return;
             if (!focused) _input.ReleaseHeld(Game);
             Game.SetFocus(focused);
@@ -279,6 +282,23 @@ namespace FFXU.Runtime
         {
             if (Started && Game != null) _input.SetPcCapture(Game, on);
         }
+        /// <summary>A view other than the PC menu holds the player's input (the setup flow, a dialog).</summary>
+        internal bool Captured => _captors.Count != 0;
+
+        private readonly HashSet<object> _pausers = new();
+        /// <summary>
+        /// Holds the game at its frame boundary for <paramref name="owner"/> (the native pause is one shared flag): it
+        /// resumes only when every owner has let go, so one view never unpauses another's hold.
+        /// </summary>
+        internal bool HoldPause(object owner, bool on)
+        {
+            bool changed = on ? _pausers.Add(owner) : _pausers.Remove(owner);
+            if (!changed || Game == null || !Started) return changed;
+            if (on ? _pausers.Count == 1 : _pausers.Count == 0) Game.SetPaused(on);
+            return true;
+        }
+        /// <summary>Raised when the window gains or loses focus (after <c>--assume-focus</c> is applied).</summary>
+        internal static event Action<bool>? FocusChanged;
 
         public void Tap(int scan, double hold = 0.1) => _input.Tap(scan, Time.realtimeSinceStartupAsDouble + hold);
         /// <summary>

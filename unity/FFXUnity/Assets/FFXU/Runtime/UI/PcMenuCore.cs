@@ -1,33 +1,16 @@
 using FFXU.Interop;
-using UnityEngine;
 
 namespace FFXU.Runtime.UI
 {
+    /// <summary>The PC menu's calls into the game: its pause (owned, through the host) and Change parameters.</summary>
     internal static class PcMenuCore
     {
-        private static bool _hasPause = true;
-        private static bool _hasParameters = true;
-        internal static void Pause(FfxGame game, bool on)
-        {
-            if (_hasPause)
-                try { game.SetPaused(on); return; }
-                catch (System.EntryPointNotFoundException) { _hasPause = false; }
-            Debug.Log(on ? "ffx: PC menu pause requested (native seam unavailable)" : "ffx: PC menu resume requested (native seam unavailable)");
-        }
-        internal static bool ParametersEnabled(FfxGame game)
-        {
-            if (_hasParameters)
-                try { return game.ParametersEnabled; }
-                catch (System.EntryPointNotFoundException) { _hasParameters = false; }
-            return false;
-        }
-        internal static long Request(FfxGame game, int action) => _hasParameters ? game.RequestParameters(action) : 0;
-        internal static long Result(FfxGame game, long request) => _hasParameters ? game.ParametersResult(request) : -1;
-        internal static void CloseUnexpected(FfxGame game)
-        {
-            if (_hasParameters)
-                try { game.CloseUnexpectedPcMenu(); }
-                catch (System.EntryPointNotFoundException) { _hasParameters = false; }
-        }
+        private static readonly object PauseOwner = new object();
+        /// <summary>Holds or releases the PC menu's own pause; other holders (the dev overlay, a movie) keep theirs.</summary>
+        internal static void Pause(GameHost host, bool on) => host.HoldPause(PauseOwner, on);
+        internal static bool ParametersEnabled(FfxGame game) => game.ParametersEnabled;
+        internal static long Request(FfxGame game, int action) => game.RequestParameters(action);
+        internal static long Result(FfxGame game, long request) => game.ParametersResult(request);
+        internal static void CloseUnexpected(FfxGame game) => game.CloseUnexpectedPcMenu();
     }
 }
