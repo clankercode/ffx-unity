@@ -1,14 +1,124 @@
 // Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/UserSettings.cs.
 // Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
-// (see THIRD-PARTY-NOTICES.md). Changes for Unity: boot-time command-line subset; persistence belongs to the launcher.
+// (see THIRD-PARTY-NOTICES.md). Unity keeps its own persisted settings and run overrides.
+using System;
 using System.Globalization;
+using System.IO;
+using UnityEngine;
 
 namespace FFXU.Runtime
 {
+    [Serializable]
     public sealed class UserSettings
     {
-        public static UserSettings Current { get; } = new();
-        public double Speed { get; } = double.TryParse(GameSettings.Arg("speed"), NumberStyles.Float,
-            CultureInfo.InvariantCulture, out var speed) && !double.IsNaN(speed) && !double.IsInfinity(speed) ? speed : 1;
+        private static UserSettings _current;
+        public static UserSettings Current => _current ??= Load(Paths.Data, Debug.isDebugBuild);
+        internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag);
+        internal static readonly int[] FrameLimits = { 30, 60, 120, 144, 160, 240, -1 };
+        internal static readonly string[] VoiceLanguages = { "", "en", "jp" };
+        private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
+        private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
+
+        public int FrameLimit = 160, Width, Height, WindowMode = -1, Monitor = -1, Upscaler, AntiAliasing;
+        public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true;
+        public float RenderScale = 0.8f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
+        public double Speed = 1;
+        public string TextLanguage = "", VoiceLanguage = "";
+        public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
+
+        public static UserSettings Load(string directory, bool development)
+        {
+            var settings = new UserSettings { SkipIntro = development };
+            string path = Path.Combine(directory, "settings.json");
+            string legacyPath = Path.Combine(directory, "ui-settings.json");
+            try
+            {
+                if (File.Exists(path)) JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
+                else if (File.Exists(legacyPath))
+                {
+                    var legacy = new Legacy { SkipIntro = development };
+                    JsonUtility.FromJsonOverwrite(File.ReadAllText(legacyPath), legacy);
+                    settings.FrameLimit = LegacyCaps[Mathf.Clamp(legacy.Cap, 0, LegacyCaps.Length - 1)];
+                    settings.Speed = LegacySpeeds[Mathf.Clamp(legacy.Speed, 0, LegacySpeeds.Length - 1)];
+                    settings.Glow = legacy.Glow;
+                    settings.SkipIntro = legacy.SkipIntro;
+                    settings.Save(directory);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            { Debug.LogWarning($"ffx: could not read settings ({e.GetType().Name})"); }
+            settings.Clamp();
+            return settings;
+        }
+
+        public void Save(string directory)
+        {
+            Clamp();
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "settings.json");
+            string temporary = path + ".tmp";
+            File.WriteAllText(temporary, JsonUtility.ToJson(this, true));
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
+        }
+
+        public UserSettings WithOverrides(Func<string, string> arg, Func<string, bool> flag)
+        {
+            var run = (UserSettings)MemberwiseClone();
+            run.Keys = (int[])Keys.Clone();
+            run.PadButtons = (int[])PadButtons.Clone();
+            run.Speed = Number(arg("speed"), Speed);
+            run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
+            run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);
+            run.FrameLimit = Integer(arg("frame-limit"), FrameLimit);
+            run.RenderScale = (float)Number(arg("render-scale"), RenderScale);
+            run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
+            run.VSync = Switch(arg("vsync"), VSync);
+            run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), SkipIntro);
+            run.Clamp();
+            return run;
+        }
+
+        private static double Number(string value, double fallback) => double.TryParse(value, NumberStyles.Float,
+            CultureInfo.InvariantCulture, out double parsed) && !double.IsNaN(parsed) && !double.IsInfinity(parsed) ? parsed : fallback;
+        private static int Integer(string value, int fallback) => int.TryParse(value, NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out int parsed) ? parsed : fallback;
+        private static bool Switch(string value, bool fallback) => bool.TryParse(value, out bool parsed) ? parsed : fallback;
+        private static string LanguageOverride(string value, string fallback, string[] allowed)
+        {
+            string code = value?.ToLowerInvariant();
+            return code != null && Array.IndexOf(allowed, code) >= 0 ? code : fallback;
+        }
+        private static float Bounded(float value, float min, float max, float fallback = 1) =>
+            float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Clamp(value, min, max);
+
+        private void Clamp()
+        {
+            if (Array.IndexOf(FrameLimits, FrameLimit) < 0 && FrameLimit != 90) FrameLimit = 160;
+            if (Width < 320 || Height < 240 || Width > 16384 || Height > 16384) Width = Height = 0;
+            WindowMode = Mathf.Clamp(WindowMode, -1, 2);
+            Monitor = Mathf.Clamp(Monitor, -1, 63);
+            Upscaler = Mathf.Clamp(Upscaler, 0, 2);
+            AntiAliasing = Mathf.Clamp(AntiAliasing, 0, 3);
+            Speed = double.IsNaN(Speed) || double.IsInfinity(Speed) ? 1 : Math.Max(0.25, Math.Min(8, Speed));
+            RenderScale = Bounded(RenderScale, 0.5f, 1, 0.8f);
+            Brightness = Bounded(Brightness, 0.5f, 1.5f);
+            Master = Bounded(Master, 0, 1);
+            Music = Bounded(Music, 0, 1);
+            Effects = Bounded(Effects, 0, 1);
+            Voice = Bounded(Voice, 0, 1);
+            UiScale = Bounded(UiScale, 0.8f, 1.3f);
+            TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
+            VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
+            Keys ??= Array.Empty<int>();
+            PadButtons ??= Array.Empty<int>();
+        }
+
+        [Serializable]
+        private sealed class Legacy
+        {
+            public int Cap = 1, Speed = 1;
+            public bool Glow = true, SkipIntro;
+        }
     }
 }
