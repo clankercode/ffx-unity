@@ -533,6 +533,25 @@ golden vectors) comes next.
   - A client copies `ctx` from BattleStart.
   - A "Make host" button is optional; accepting an offer of the host role is not.
   - Rooms without bit 2 keep today's HostChanged behaviour. ffx-multiplayer will say when the relay's side merges.
+- **Merged, opt-in (2026-12-05, relay main `c2962dd`):** only a relay started with `--handover` serves bit 2; the
+  public relay doesn't, so its rooms stay legacy rooms, byte for byte. The contract is `docs/protocol.md` §7 on relay
+  main, `docs/handover-vectors.json` (51 judge cases) and the `handover` section of `docs/proto2-vectors.json`
+  (V1-V24). Changes since the draft:
+  - the judge has no `start_sent` phase; `start_applied` is false only while an accepted Start waits for a free
+    field frame;
+  - at "handed to me" the new host takes the seats of every departed seat holder; turn timeouts stay with each
+    seat's owner;
+  - Go goes to target `0xFFFFFFFF`, and in a handover room the host releases its own battle on that echo;
+  - `settings` is UTF-8 JSON with snake_case keys (the judge facts are client-neutral, §7.7);
+  - a protocol 1 link that sends a handover type gets `bad_message` and is closed; a protocol 2 link without bit 2
+    gets `not_allowed` and stays open; a joiner without bit 2 is refused from a handover room ("needs host handover
+    support; update your game client").
+  - **Client checklist (the mod's spec §8):** request bit 2; the seven types; `ctx` copied from BattleStart; HostCtx
+    before the Start; answer HostOffer and HostProbe from `Update()` only; pass the vectors; pause battle timers
+    while a handover is pending; seat wait 30 s; `fiend_master` first; never send Carry to target 0; the paused bit
+    only if the pause stops the loop (a `Time.timeScale = 0` pause doesn't).
+  - ffx-multiplayer starts a private `--handover` relay on request. Nothing changes now: FFXU has no multiplayer
+    client yet.
 
 ## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
 

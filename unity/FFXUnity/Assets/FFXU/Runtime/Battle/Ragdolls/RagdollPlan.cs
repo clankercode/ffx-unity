@@ -1,0 +1,315 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Battle.Ragdolls
+{
+    /// <summary>
+    /// What a bone carries of a model's skin: the weighted sum of its points and of their squares, in the model's
+    /// rest space. Sums of bones add, so a group of bones has a centre and a spread without a second pass.
+    /// </summary>
+    internal struct SkinMoment
+    {
+        public float W;
+        public Vector3 S;
+        public float XX, YY, ZZ, XY, XZ, YZ;
+
+        public void Add(Vector3 p, float w)
+        {
+            W += w; S += p * w;
+            XX += w * p.x * p.x; YY += w * p.y * p.y; ZZ += w * p.z * p.z;
+            XY += w * p.x * p.y; XZ += w * p.x * p.z; YZ += w * p.y * p.z;
+        }
+
+        public void Add(in SkinMoment o)
+        {
+            W += o.W; S += o.S;
+            XX += o.XX; YY += o.YY; ZZ += o.ZZ; XY += o.XY; XZ += o.XZ; YZ += o.YZ;
+        }
+    }
+
+    /// <summary>How a body hangs on its parent.</summary>
+    internal enum RagdollJoint
+    {
+        /// <summary>The first body: nothing holds it.</summary>
+        Root,
+        /// <summary>The trunk (a body that carries two or more others, and what joins such bodies): stiff.</summary>
+        Trunk,
+        /// <summary>The first body of a limb (an upper arm, a thigh, a tail's first link): swings wide.</summary>
+        LimbRoot,
+        /// <summary>Further along a limb (a forearm, a shin): bends less far and barely twists.</summary>
+        LimbMiddle,
+        /// <summary>A last body that hangs straight off the trunk (a head): nods and turns a little.</summary>
+        End,
+    }
+
+    /// <summary>
+    /// A ragdoll's bodies, made from a model's own skeleton and skin with no per-model data (lane R5). Bones are
+    /// grouped into bodies by how much of the skin each carries: bones at their parent's place join it, the first
+    /// body grows until it carries real weight, and then the lightest group joins its parent until every body
+    /// carries at least <see cref="Options.MinShare"/> of the skin and there are at most
+    /// <see cref="Options.MaxBodies"/>. Each body gets a capsule fitted to its part of the skin, and a joint to its
+    /// parent whose limits follow from where it sits in the tree.
+    /// </summary>
+    internal sealed class RagdollPlan
+    {
+        internal sealed class Options
+        {
+            public int MaxBodies = 15;
+            public float MinShare = .02f;
+            /// <summary>Bones nearer their parent than this share of the model's size are one joint.</summary>
+            public float SamePlace = .01f;
+        }
+
+        internal struct Body
+        {
+            /// <summary>The bone the body moves (the group's first); the group's other bones ride on it.</summary>
+            public int Lead;
+            /// <summary>Its parent body, -1 for the first.</summary>
+            public int Parent;
+            public int Children;
+            /// <summary>Its share of the skin, 0..1.</summary>
+            public float Share;
+            /// <summary>The bone of the group that carries most of its skin: the capsule is fixed to it.</summary>
+            public int Fit;
+            /// <summary>The capsule in the fit bone's rest space: its middle, its long axis, its radius and whole length.</summary>
+            public Vector3 Centre, Axis;
+            public float Radius, Height;
+            public RagdollJoint Joint;
+            /// <summary>How far it swings off its rest direction and twists about it, in degrees.</summary>
+            public float Swing, Twist;
+        }
+
+        public Body[] Bodies = Array.Empty<Body>();
+        /// <summary>For each bone, the body it belongs to.</summary>
+        public int[] BodyOf = Array.Empty<int>();
+        /// <summary>The model's size: the longest side of its skin's box at rest.</summary>
+        public float Size;
+
+        /// <summary>
+        /// The plan for a skeleton of <paramref name="parent"/> links (a parent comes before its children; -1 none),
+        /// the bones' places in the skin's space (model from bone, as the skin was bound: <see cref="Measure"/>), and
+        /// what each bone carries of the skin in that space.
+        /// </summary>
+        public static RagdollPlan Build(int[] parent, Matrix4x4[] rest, SkinMoment[] skin, float size, Options? options = null)
+        {
+            options ??= new Options();
+            int n = parent.Length;
+            var plan = new RagdollPlan { Size = size, BodyOf = new int[n] };
+            if (n == 0) return plan;
+            float total = 0;
+            for (int i = 0; i < n; i++) total += skin[i].W;
+            if (total <= 0) total = 1;
+            var head = new int[n];
+            var mass = new float[n];
+            for (int i = 0; i < n; i++) { head[i] = i; mass[i] = skin[i].W; }
+            int Find(int i) { while (head[i] != i) i = head[i]; return i; }
+            void Merge(int c) { int p = Find(parent[c]); head[c] = p; mass[p] += mass[c]; mass[c] = 0; }
+
+            // bones at their parent's place are one joint
+            float near = options.SamePlace * size;
+            for (int i = n - 1; i >= 0; i--)
+                if (parent[i] >= 0 && (Place(rest[i]) - Place(rest[parent[i]])).magnitude < near) Merge(i);
+            // a first body without weight takes its heaviest branch, until it carries some
+            var below = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (parent[i] >= 0 || head[i] != i) continue;
+                while (mass[i] < options.MinShare * total)
+                {
+                    Array.Clear(below, 0, n);
+                    for (int k = n - 1; k >= 0; k--)
+                    {
+                        below[k] += skin[k].W;
+                        if (parent[k] >= 0) below[parent[k]] += below[k];
+                    }
+                    int best = -1;
+                    for (int k = 0; k < n; k++)
+                        if (head[k] == k && k != i && parent[k] >= 0 && Find(parent[k]) == i && (best < 0 || below[k] > below[best])) best = k;
+                    if (best < 0) break;
+                    Merge(best);
+                }
+            }
+            // the lightest group joins its parent while it is too light, or there are too many
+            while (true)
+            {
+                int count = 0, lightest = -1;
+                for (int i = 0; i < n; i++)
+                {
+                    if (head[i] != i) continue;
+                    count++;
+                    if (parent[i] >= 0 && (lightest < 0 || mass[i] < mass[lightest])) lightest = i;
+                }
+                if (lightest < 0 || mass[lightest] >= options.MinShare * total && count <= options.MaxBodies) break;
+                Merge(lightest);
+            }
+
+            var index = new int[n];
+            var leads = new List<int>();
+            for (int i = 0; i < n; i++)
+                if (head[i] == i) { index[i] = leads.Count; leads.Add(i); }
+            for (int i = 0; i < n; i++) plan.BodyOf[i] = index[Find(i)];
+            var sums = new SkinMoment[leads.Count];
+            var fit = new int[leads.Count];
+            for (int b = 0; b < fit.Length; b++) fit[b] = leads[b];
+            for (int i = 0; i < n; i++)
+            {
+                int b = plan.BodyOf[i];
+                sums[b].Add(skin[i]);
+                if (skin[i].W > skin[fit[b]].W) fit[b] = i;
+            }
+            plan.Bodies = new Body[leads.Count];
+            for (int b = 0; b < leads.Count; b++)
+            {
+                int lead = leads[b];
+                ref var body = ref plan.Bodies[b];
+                body.Lead = lead; body.Fit = fit[b];
+                body.Parent = parent[lead] < 0 ? -1 : plan.BodyOf[parent[lead]];
+                body.Share = sums[b].W / total;
+                Fit(sums[b], rest[fit[b]].inverse, size, ref body);
+            }
+            for (int b = 0; b < plan.Bodies.Length; b++)
+                if (plan.Bodies[b].Parent >= 0) plan.Bodies[plan.Bodies[b].Parent].Children++;
+            for (int b = 0; b < plan.Bodies.Length; b++)
+            {
+                ref var body = ref plan.Bodies[b];
+                if (body.Parent < 0) { body.Joint = RagdollJoint.Root; continue; }
+                var over = plan.Bodies[body.Parent];
+                bool trunkAbove = over.Parent < 0 || over.Joint == RagdollJoint.Trunk;
+                body.Joint = body.Children >= 2 ? RagdollJoint.Trunk
+                    : !trunkAbove ? RagdollJoint.LimbMiddle
+                    : body.Children == 0 ? RagdollJoint.End : RagdollJoint.LimbRoot;
+                (body.Swing, body.Twist) = body.Joint switch
+                {
+                    RagdollJoint.Trunk => (18f, 12f),
+                    // about the bind pose: an arm held out there must still hang down
+                    RagdollJoint.LimbRoot => (85f, 30f),
+                    RagdollJoint.LimbMiddle => (60f, 10f),
+                    _ => (35f, 25f),
+                };
+            }
+            return plan;
+        }
+
+        private static Vector3 Place(in Matrix4x4 m) => new(m.m03, m.m13, m.m23);
+
+        /// <summary>A capsule about a group's skin: along its longest spread, as long and as thick as the spread says.</summary>
+        private static void Fit(in SkinMoment m, Matrix4x4 toBone, float size, ref Body body)
+        {
+            float least = .03f * size, most = .2f * size;
+            if (m.W <= 0)
+            {
+                body.Centre = Vector3.zero; body.Axis = Vector3.up; body.Radius = least; body.Height = 2 * least;
+                return;
+            }
+            Vector3 mean = m.S / m.W;
+            float xx = m.XX / m.W - mean.x * mean.x, yy = m.YY / m.W - mean.y * mean.y, zz = m.ZZ / m.W - mean.z * mean.z;
+            float xy = m.XY / m.W - mean.x * mean.y, xz = m.XZ / m.W - mean.x * mean.z, yz = m.YZ / m.W - mean.y * mean.z;
+            // the direction of the longest spread: a few rounds of multiplying by the spread itself
+            var axis = new Vector3(1, .9f, .8f).normalized;
+            for (int k = 0; k < 24; k++)
+            {
+                var next = new Vector3(xx * axis.x + xy * axis.y + xz * axis.z, xy * axis.x + yy * axis.y + yz * axis.z, xz * axis.x + yz * axis.y + zz * axis.z);
+                float length = next.magnitude;
+                if (length < 1e-12f) break;
+                axis = next / length;
+            }
+            float along = xx * axis.x * axis.x + yy * axis.y * axis.y + zz * axis.z * axis.z
+                + 2 * (xy * axis.x * axis.y + xz * axis.x * axis.z + yz * axis.y * axis.z);
+            float across = Mathf.Max(0, xx + yy + zz - along);
+            // a tube's skin: its points lie a radius from the axis, and spread a twelfth of the length squared along it
+            float radius = Mathf.Clamp(.85f * Mathf.Sqrt(across), least, most);
+            float height = Mathf.Clamp(Mathf.Sqrt(12 * Mathf.Max(0, along)), 2 * radius, .6f * size);
+            body.Centre = toBone.MultiplyPoint3x4(mean);
+            var local = toBone.MultiplyVector(axis);
+            float scale = local.magnitude;
+            body.Axis = scale > 1e-6f ? local / scale : Vector3.up;
+            body.Radius = radius * scale; body.Height = height * scale;
+        }
+
+        // ---- reading a model ------------------------------------------------------------------------------------
+
+        private static readonly List<Vector3> Vertices = new(8192);
+        private static readonly List<BoneWeight> Weights = new(8192);
+        private static readonly List<Matrix4x4> Binds = new(160);
+        private static readonly List<int> Indices = new(32768);
+        private static float[] _area = new float[8192];
+
+        /// <summary>
+        /// What each of <paramref name="bones"/> carries of a model's skin (by the skin's area, so a dense head of hair
+        /// weighs no more than its size), in the model root's space with the skin as bound (the mesh as stored), and
+        /// each bone's place there in that pose (<paramref name="bind"/>, root from bone; a bone without a bind matrix
+        /// of its own gets its parent's and its rest matrix, <paramref name="parents"/> and <paramref name="rests"/>).
+        /// False when no mesh of the model can be read. Allocates (once per model).
+        /// </summary>
+        public static bool Measure(ClassicLibrary.Instance model, List<Transform> bones, List<int> parents, List<Matrix4x4> rests,
+            Matrix4x4[] bind, SkinMoment[] into, out float size)
+        {
+            size = 0;
+            Array.Clear(into, 0, into.Length);
+            var known = new bool[bones.Count];
+            var number = new Dictionary<Transform, int>(bones.Count);
+            for (int i = 0; i < bones.Count; i++) number[bones[i]] = i;
+            Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
+            bool any = false;
+            var root = model.Root.transform;
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer skin || part.Mesh == null || !part.Mesh.isReadable) continue;
+                // the skin's space carried to the model root's (each mesh may hang elsewhere under it)
+                var toRoot = root.worldToLocalMatrix * skin.transform.localToWorldMatrix;
+                var mesh = part.Mesh;
+                mesh.GetVertices(Vertices); mesh.GetBoneWeights(Weights); mesh.GetBindposes(Binds);
+                var joints = skin.bones;
+                if (Weights.Count != Vertices.Count || Binds.Count == 0 || joints.Length < Binds.Count) continue;
+                if (_area.Length < Vertices.Count) _area = new float[Mathf.NextPowerOfTwo(Vertices.Count)];
+                Array.Clear(_area, 0, Vertices.Count);
+                for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                {
+                    if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
+                    mesh.GetIndices(Indices, sub);
+                    for (int t = 0; t + 2 < Indices.Count; t += 3)
+                    {
+                        int a = Indices[t], b = Indices[t + 1], c = Indices[t + 2];
+                        float third = Vector3.Cross(Vertices[b] - Vertices[a], Vertices[c] - Vertices[a]).magnitude / 6;
+                        _area[a] += third; _area[b] += third; _area[c] += third;
+                    }
+                }
+                var bone = new int[Binds.Count];
+                for (int j = 0; j < Binds.Count; j++)
+                {
+                    bone[j] = joints[j] != null && number.TryGetValue(joints[j], out int i) ? i : -1;
+                    if (bone[j] >= 0 && !known[bone[j]]) { bind[bone[j]] = toRoot * Binds[j].inverse; known[bone[j]] = true; }
+                }
+                for (int v = 0; v < Vertices.Count; v++)
+                {
+                    float area = _area[v];
+                    if (area <= 0) continue;
+                    var w = Weights[v];
+                    var p = toRoot.MultiplyPoint3x4(Vertices[v]);
+                    if (float.IsNaN(p.x + p.y + p.z) || float.IsInfinity(p.x + p.y + p.z)) continue;
+                    min = Vector3.Min(min, p); max = Vector3.Max(max, p);
+                    Carry(into, bone, w.boneIndex0, w.weight0 * area, p);
+                    Carry(into, bone, w.boneIndex1, w.weight1 * area, p);
+                    Carry(into, bone, w.boneIndex2, w.weight2 * area, p);
+                    Carry(into, bone, w.boneIndex3, w.weight3 * area, p);
+                }
+                any = true;
+            }
+            // a bone the skin does not name (the nodes above the skeleton) sits where its parent and rest matrix put it
+            for (int i = 0; i < bones.Count; i++)
+                if (!known[i]) bind[i] = (parents[i] >= 0 ? bind[parents[i]] : Matrix4x4.identity) * rests[i];
+            if (!any || float.IsInfinity(min.x)) return false;
+            var box = max - min;
+            size = Mathf.Max(box.x, Mathf.Max(box.y, box.z));
+            return size > 1e-4f;
+        }
+
+        private static void Carry(SkinMoment[] into, int[] bone, int joint, float w, Vector3 p)
+        {
+            if (w <= 0 || (uint)joint >= (uint)bone.Length || bone[joint] < 0) return;
+            into[bone[joint]].Add(p, w);
+        }
+    }
+}
