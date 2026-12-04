@@ -23,12 +23,11 @@ Shader "Hidden/FFXU/BattleShatter"
             return float4(p.x, p.y * _ProjectionParams.x * _ShatterFlip, 0.5, 1);
         }
 
-        // the game's v runs down the picture
+        // the game's UVs follow its clip space (v rises with y: 0.5 + y / 2, measured on x-left), as a Unity texture's
+        // v does; flipped with the y flip switch
         float2 FrameUv(float2 uv)
         {
-            #if !UNITY_UV_STARTS_AT_TOP
-                uv.y = 1 - uv.y;
-            #endif
+            if (_ShatterFlip < 0) uv.y = 1 - uv.y;
             return uv;
         }
 

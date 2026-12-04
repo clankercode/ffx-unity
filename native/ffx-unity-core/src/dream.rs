@@ -220,7 +220,12 @@ fn on_draw_dream(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !e.is_main() {
         return next.call(e, args);
     }
-    PENDING.with_borrow_mut(|p| p.calls = p.calls.saturating_add(1));
+    // an update can run the game's frame more than once: keep only the last call's quads (each call draws the whole
+    // filter, so drawing them all would stack it), and count the calls
+    PENDING.with_borrow_mut(|p| {
+        p.calls = p.calls.saturating_add(1);
+        p.quads.clear();
+    });
     let was = INSIDE.replace(true);
     let ret = next.call(e, args);
     INSIDE.set(was);

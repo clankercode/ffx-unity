@@ -117,6 +117,16 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                     yield break;
                 }
             }
+            // the pictures at the filter's full strength: the game fades it in (the fade falls from 1 to 0) over the
+            // flashback's first seconds; at most 20 s, then as it is
+            double full = Time.realtimeSinceStartupAsDouble + 20;
+            while (_runtime.Dream.Fade > 0.02f && Time.realtimeSinceStartupAsDouble < full)
+            {
+                if (Stuck()) { Finish(false, $"stuck at update {lastUpdate} while the filter faded in"); yield break; }
+                if (!_runtime.Dream.Drawn && Time.realtimeSinceStartupAsDouble > full - 15) break;
+                yield return null;
+            }
+            Debug.Log($"ffxu dream check: pictures at update {_runtime.Dream.Update}, fade {_runtime.Dream.Fade:F3}, {_runtime.Dream.Quads.Count} quad(s): {Describe(_runtime.Dream)}");
             // the pictures: each look against none, the same frame (the game held)
             host.Game!.SetPaused(true);
             for (int i = 0; i < 4; i++) yield return null;
