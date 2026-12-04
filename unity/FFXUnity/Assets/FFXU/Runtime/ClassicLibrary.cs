@@ -212,7 +212,15 @@ namespace FFXU.Runtime
                     if (_kind == "chr") Effects.ClothView.Bind(result, r, meta, mats, _extras.Cloth[mesh.meshIndex], mesh.primitiveIndices);
                     r.shadowCastingMode = ShadowCastingMode.Off;
                     r.receiveShadows = false;
-                    result.Parts.Add(new Part(r, mesh.mesh, meta, node, number));
+                    // lane B22: each submesh's game model id (submesh i is primitive primitiveIndices[i])
+                    var ids = mesh.meshIndex < _extras.PrimitiveModelIds.Length ? _extras.PrimitiveModelIds[mesh.meshIndex] : Array.Empty<int>();
+                    var submeshModels = new int[mesh.primitiveIndices.Length];
+                    for (int i = 0; i < submeshModels.Length; i++)
+                    {
+                        int p = mesh.primitiveIndices[i];
+                        submeshModels[i] = p >= 0 && p < ids.Length ? ids[p] : -1;
+                    }
+                    result.Parts.Add(new Part(r, mesh.mesh, meta, node, number, submeshModels));
                 };
                 try
                 {
@@ -246,8 +254,10 @@ namespace FFXU.Runtime
             public readonly MeshExtras Meta;
             public readonly uint Node;
             public readonly int Number;
-            public Part(Renderer renderer, Mesh mesh, MeshExtras meta, uint node, int number)
-            { Renderer = renderer; Mesh = mesh; Meta = meta; Node = node; Number = number; }
+            /// <summary>Lane B22: each submesh's game model id (-1 none): the game hides a character's parts by model.</summary>
+            public readonly int[] SubmeshModels;
+            public Part(Renderer renderer, Mesh mesh, MeshExtras meta, uint node, int number, int[]? submeshModels = null)
+            { Renderer = renderer; Mesh = mesh; Meta = meta; Node = node; Number = number; SubmeshModels = submeshModels ?? Array.Empty<int>(); }
         }
         public void Dispose()
         {
