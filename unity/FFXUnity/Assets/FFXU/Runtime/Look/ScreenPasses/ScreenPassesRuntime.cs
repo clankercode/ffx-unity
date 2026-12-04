@@ -25,6 +25,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         public readonly BattleShatter Shatter = new BattleShatter();
         /// <summary>Frames the transition pass was enqueued in (for the checks).</summary>
         public int ShatterFramesDrawn { get; internal set; }
+        /// <summary>The field is drawn (no battle): the transition pass copies it for its glass.</summary>
+        internal bool FieldShown { get; private set; }
         /// <summary>The pieces' y the other way up (<c>--shatter-flip</c>), for the first live study of their space.</summary>
         internal bool ShatterFlipY = GameSettings.Flag("shatter-flip");
         /// <summary>Classic (the game's quads) or Remastered (FFXU's grade); <c>--dream-look=classic|remastered</c> wins.</summary>
@@ -87,7 +89,10 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 int m = host.Game.BattleShatterInto(s.Update, ref _shatterBytes);
                 if (m <= 0 || !Shatter.Decode(_shatterBytes.AsSpan(0, m))) Shatter.Clear();
             }
-            ShowShatter(Shatter.Drawn && _shatterPass != null);
+            // on the field (no battle, no map change) the pass keeps a copy of the picture for the glass; it draws while
+            // the game draws the pieces
+            FieldShown = !s.World.Battle && !s.World.MapChange && Shatter.BattleStatus == 0;
+            ShowShatter(_shatterPass != null && (Shatter.Drawn || FieldShown) && !GameSettings.Flag("no-battle-shatter"));
             bool show = Dream.Drawn && Dream.Strength > 0 && _pass != null;
             if (show && Classic) Load(StateView3D.Instance?.TextureRequests);
             Show(show && (!Classic || TexturesReady));

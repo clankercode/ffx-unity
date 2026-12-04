@@ -29,7 +29,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         private readonly Material _material;
         private readonly Mesh _mesh;
         private RTHandle? _frame;
-        private uint _meshUpdate = uint.MaxValue, _capturedUpdate;
+        private uint _meshUpdate = uint.MaxValue;
         private bool _hasFrame;
         private readonly List<Vector3> _pos = new List<Vector3>(4096);
         private readonly List<Vector2> _uv = new List<Vector2>(4096);
@@ -112,8 +112,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             var s = runtime.Shatter;
             var source = resources.activeColorTexture;
             var desc = graph.GetTextureDesc(source);
-            // the glass: FFXU's picture the moment the game grabs its frame (or the first drawn frame, when the
-            // capture's update was not seen)
+            // the glass: FFXU's picture as the game grabs its frame. The game grabs it on the update it first draws the
+            // pieces, when FFXU already draws the battle; so the field picture is copied every frame while the field
+            // runs, and kept from the first drawn update on
             if (_frame == null || _frame.rt == null || _frame.rt.width != desc.width || _frame.rt.height != desc.height)
             {
                 _frame?.Release();
@@ -121,10 +122,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 _hasFrame = false;
             }
             var frame = graph.ImportTexture(_frame);
-            bool capture = !_hasFrame || (s.Captures > 0 && s.Update != _capturedUpdate);
+            bool capture = !s.Drawn && runtime.FieldShown;
             if (capture)
             {
-                _capturedUpdate = s.Update;
                 _hasFrame = true;
                 using var copy = graph.AddRasterRenderPass<CopyData>("FFX shatter capture", out var c);
                 c.Source = source;
@@ -132,7 +132,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 copy.SetRenderAttachment(frame, 0, AccessFlags.WriteAll);
                 copy.SetRenderFunc(static (CopyData d, RasterGraphContext ctx) => Blitter.BlitTexture(ctx.cmd, d.Source, new Vector4(1, 1, 0, 0), 0, false));
             }
-            if (!s.Drawn) return;
+            if (!s.Drawn || !_hasFrame) return;
             Build(s);
             bool remaster = !runtime.Classic;
             _material.SetFloat(OpacityId, Mathf.Clamp01(s.Opacity));
