@@ -186,6 +186,9 @@ namespace FFXU.Runtime.UI.Battle
                     {
                         if (!used.Pass) { Finish(false, used.Why); break; }
                         _itemSummary = used.Why;
+                        // --battle-ui-stop-after-item: a long battle (Tros) need not be fought out for this proof
+                        if (GameSettings.Flag("battle-ui-stop-after-item"))
+                        { Finish(true, $"battle UI (stopped after the item): {_walkSummary}; {_itemSummary}; {_overdriveSummary}"); break; }
                         Tap(host, now); _phase = 3; _entered = now;
                     }
                     break;
