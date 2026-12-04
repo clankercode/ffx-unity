@@ -1,7 +1,8 @@
 # ffxu: first-run classic import
 
 Build from the `native/` workspace with the pinned toolchain (`cargo build -p
-ffxu-cli`). Run through the repository's resource cap on the development machine.
+ffxu-cli`), after `tools/ffx-rust-source.sh --write-config` has written the
+workspace's ffx-rust path (once per checkout; `tools/native.sh` and `tools/wt.sh new` do it). Run through the repository's resource cap on the development machine.
 `--game-dir` defaults to `FFX_GAME_DIR`; use the folder containing `FFX.exe` and
 `data/FFX_Data.vbf`. The command does not launch the game or Steam.
 

@@ -36,8 +36,8 @@ continues in the game mix. Movie state owns pause, seek and lifetime; the
 picture also pauses while the native updates are parked (F12's developer
 panel, `FfxGame.IsPaused`), and a movie that does not loop holds its last
 frame. The stock picture is shown behind the game's movie frame by the
-native queue's mean delay plus Unity's DSP buffer (about 200 ms, capped at
-0.5 s), so it meets its sound; it holds a frame when it runs ahead. The offset
+native queue's mean delay, the time-stretch's mean delay at other speeds and
+Unity's DSP buffer (about 200 ms, capped at 0.5 s), so it meets its sound; it holds a frame when it runs ahead. The offset
 was not measured against a real output device. When the decoder supports it,
 nonstandard speeds follow the measured native movie rate, with a small rate
 adjustment (at most 8%) to correct drift instead of periodic seeks. A seek
@@ -57,11 +57,26 @@ than 1× the drift trim also changes that soundtrack's speed, by up to 8%
 around the movie's rate. The native movie owns
 its ending; when it cannot keep up with the requested speed the picture runs
 slower too. At normal speed the decoder retains its original timing policy.
-The native FMOD mix still runs on the audio device's clock, so field and
-battle music and voices retain their original tempo and pitch; effect triggers
-follow the game's updates. On x-left at 1.5× and 2× the field and battle checks
-pulled about 240,000 frames per five seconds, with no drops and one underrun
-in the 2× battle run.
+At speeds other than 1× the game's whole mix (field and battle music, voices,
+effects and the movie's own sound, an FMOD stream in the same mix) is
+time-stretched to the game's speed at its own pitch
+(`native/ffx-unity-core/src/stretch.rs`, behind the `TimeStretch` trait). The
+mixer is paced by the output queue, so a stretch that plays R frames' worth
+in one makes it mix R times as fast. The rate follows the game's measured
+updates (30 a second at 1×, never past the requested speed), so a game that
+cannot keep up is not outrun by its sound; at 1×, and when the updates stall
+for a quarter of a second (a pause, a menu, a load), the mix is played as it
+is, with what the stretch held handed back without a gap (a 10 ms cross-fade
+from the stretch's position, a fraction of a frame, to the input's whole
+frames); the stretch starts again on its first splice, itself a cross-fade. The stretch runs on the
+mixer's thread, allocates nothing per block, adds at most 26.7 ms (two of the
+longest periods searched), and costs about 40–75 µs a 33 ms block. It is a
+pitch-synchronous overlap-add: a steady tone keeps its pitch to 0.02 cents,
+speech and the stereo image come through as they are, but attacks in dense
+music are smeared a little more than by a spectral stretch (see the lane
+notes). `GameState.AudioStretch*` reports the rate, the delay, the frames in
+and out and the cost per block. The audio self-test below reports them and
+fails when the sound does not change speed with the game.
 
 The skip (End, or "Skip the intro"): in the press frame the picture goes
 (black until the game ends the movie), the movie's read callback delivers
@@ -88,6 +103,17 @@ so they pass muted. Add `--audio` to hear them.
   Add `--media-seconds=120` for the Besaid sample, or `--media-battle` for
   a battle sample. The verdict reports native mix queue delay separately
   from Unity's DSP buffer capacity; neither measures hardware latency.
+  With `--speed=N` it also reports the sound's speed (mixed frames in per
+  played frame out), the stretch rate, delay and cost per block, and fails
+  when the sound does not speed up (or slow down) with the game. Add
+  `--media-stall` to park the game for 0.4 s halfway through the sample (a
+  stall in play: the stretch switches off and back on); it fails unless
+  both switches happened and the step across a switch's join is at most
+  twice the largest across any other join (no click). Add
+  `--media-no-stretch` for the baseline without the stretch (the mix as it
+  is at every speed, `ffxu_audio_set_stretch(0)`). Every underrun since the
+  start (the first eight) is logged with its game update, to match against
+  the `ffx-host: hitch: update N` lines.
 - `--selftest-movie --devsave=22` checks the movie picture and skip. Its
   `ffx: movie skip trace:` lines cover the ten Unity frames after the press:
   the press frame and the frame the picture went (the same), the mix and

@@ -88,9 +88,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 - **C# for Unity is C# 9** (Unity 6.3's compiler): no collection expressions (`= []`), no
   primary constructors, no `required`, no raw string literals, no file-scoped namespaces.
 - **Commands that take longer than 20 seconds** run in the background; keep working meanwhile.
-- **Build paths.** Native builds use `FFX_RUST_DIR=$REPO/upstream/ffx-rust` and the main tree's
-  `.build/cargo-target` (`tools/native.sh` sets both, from any worktree; cargo serialises with its
-  own lock).
+- **Build paths.** Native builds use a patched copy of the pinned ffx-rust under the main tree's
+  `.build/ffx-rust-patched/` (the carried patches, `docs/upstream/carried-patches.txt`, such as
+  the host heap fix) and the main tree's `.build/cargo-target`. `tools/native.sh` sets both from
+  any worktree, and cargo serialises with its own lock. Don't set `FFX_RUST_DIR` yourself: a
+  directory without the patches is refused. Before running `cargo` directly in `native/`, run
+  `tools/ffx-rust-source.sh --write-config` once (`tools/wt.sh new` does it for new worktrees),
+  and update with `cargo update -p <crate>`, never a plain `cargo update`.
   The game folder is `FFX_GAME_DIR` (see "The game folder" above; never hard-code it).
 - **CPU limits** (the owner, 2026-12-04: three test players drove the load past 150 on 32 cores; later the same
   day, other projects' gates needed more room).

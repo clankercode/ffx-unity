@@ -25,8 +25,15 @@ env -u FFX_GAME_DIR tools/native.sh test
 FFX_GAME_DIR=/path/to/game tools/native.sh test
 ```
 
-The build sets `FFX_RUST_DIR`, uses `.build/cargo-target` and runs Cargo through
-the shared cap. `install-unity` copies a previously built library into the
+The build prepares a patched copy of the pinned `upstream/ffx-rust` commit under
+the main tree's `.build/ffx-rust-patched/` (`tools/ffx-rust-source.sh`, applying
+the patches listed in `docs/upstream/carried-patches.txt`), writes the gitignored
+`native/.cargo/config.toml` pointing the `ffx-rust` workspace dependencies at it,
+sets `FFX_RUST_DIR`, uses `.build/cargo-target`, and runs Cargo through the shared
+cap. Run `tools/ffx-rust-source.sh --write-config` once before invoking `cargo`
+directly in `native/` (`tools/wt.sh new` runs it for a new worktree). Update a
+dependency with `cargo update -p <crate>`: a plain `cargo update` keeps retrying the
+placeholder `ffx-rust` registry until it is stopped. `install-unity` copies a previously built library into the
 Unity project's `Assets/FFXU/Plugins/{Linux,Windows}/x86_64/`. The C smoke runs
 without game data; the headless test uses its own `.scratch/native/` documents
 subfolder and tests both real-clock pacing and the Besaid beach developer save.
@@ -101,7 +108,9 @@ headers are the reference for each function and its JSON fields.
   `ffxu_request_results` drains completion strings. `ffxu_set_battle_party`
   queues eight party slots to update at the game-thread frame boundary
   before a subsequent battle request. An empty slot is `0xff`.
-  `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×.
+  `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×;
+  the game's mix follows it, time-stretched at its own pitch
+  (`ffxu_audio_set_stretch(0)` turns that off: the mix as it is).
 - **Saves** (`abi/saves.rs`): `ffxu_request_save_pack` packs the live game
   the way the game packs a save, and `ffxu_request_load_pack` loads 0x6900
   save bytes into either book. Both run at the frame boundary and recheck
