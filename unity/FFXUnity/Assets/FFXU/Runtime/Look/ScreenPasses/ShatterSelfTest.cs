@@ -207,7 +207,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         private static string HalfText(BattleShatter.Half h)
         {
             var b = new StringBuilder();
-            b.Append(h.Count).Append(" verts m[");
+            b.Append(h.Count).Append(string.Format(CultureInfo.InvariantCulture, " verts mode {0} draw({1:G3},{2:G3},{3:G3},{4:G3}) m[", h.Mode, h.Draw.r, h.Draw.g, h.Draw.b, h.Draw.a));
             for (int k = 0; k < 16; k++) b.Append(string.Format(CultureInfo.InvariantCulture, k == 0 ? "{0:G4}" : " {0:G4}", h.Matrix[k % 4, k / 4]));
             b.Append("]");
             for (int j = 0; j < h.Count; j++)
