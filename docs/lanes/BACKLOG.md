@@ -33,10 +33,22 @@ entry, move it into that lane's brief and delete it here.
 
 ## World and movies
 
-- **Zanarkand bridge sky is black** (owner, 2026-12-04, build 010, on the way to the blitz arena: "sky black, some
-  bg buildings and water arches visible"). The owner's log shows `znkd13` and `znkd12` drawn as "2D layers only",
-  then `znkd08`. Compare those maps with the reference pictures (are they in the sweep?), find what's missing (the
-  sky layer or its draw order), and fix it in Classic. Goes to lane B15 (classic-fidelity).
+- **No sky in any Zanarkand room** (owner, 2026-12-04, build 010 on the bridge: "sky black, some bg buildings and
+  water arches visible"; build 017, New Game: "no sky in Zanarkand", and asked which rooms, "all of them"). The
+  owner's build-010 log shows `znkd13` and `znkd12` drawn as "2D layers only", then `znkd08`. The build-017 log
+  shows the game loading `znkd10`'s `znkd10_sky.dds` and `znkd10_sky01.dds`, so the textures are read and the sky
+  is lost in FFXU's drawing: a missing layer or mesh, or the draw order. Check every `znkd` room against the
+  reference pictures and fix it in Classic and Remastered. Goes to the suborchestrator's queue (2026-12-04).
+- **The game's text entry draws nothing** (owner, 2026-12-04, build 017, New Game: naming Tidus is a black screen).
+  FFXU spots the game's name entry (menu slot 0xe, `PauseView.NameEntryMask`) and sends keys to it as letters, but
+  never draws it. The owner wants FFXU's own text box instead: a modal over the scene with the default name filled
+  in ("Tidus"), the same for every naming moment (the aeons too). Find whether ffx-rust can set the name directly,
+  or whether FFXU must type it into the game's screen. Goes to the suborchestrator's queue (2026-12-04).
+- **Ctrl+Shift+Right skips a cutscene** (owner, 2026-12-04). A new FFXU shortcut beside Ctrl+Shift+Up/Down (the game
+  speed chord, `GameInput.SpeedChord`). It skips a movie through `MovieView.Skip()`. In-engine scenes have no
+  generic instant skip in the game (ff33's skip spec, `docs/research/ff33-knowledge-index.md`), so it fast-forwards
+  them at the top speed until the scene gives control back or asks for a choice, and never skips a choice or a
+  name entry. Goes to the suborchestrator's queue (2026-12-04).
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
