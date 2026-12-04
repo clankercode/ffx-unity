@@ -77,6 +77,8 @@ namespace FFXU.Runtime
         /// <summary>--movie-from-title (with --skip-intro=off): a new game from the title, to the opening story movie
         /// (OPN, the one movie no developer save reaches).</summary>
         private bool _fromTitle;
+        /// <summary>The speed the game ran at while the movie's lip samples were taken (a capped movie runs below the request).</summary>
+        private double _movieRan;
         private double _titleTap;
         private int _titleKey;
         private int _menuStep;
@@ -435,6 +437,7 @@ namespace FFXU.Runtime
                 else
                 {
                     _lipSync.Add((now, (heard - _lip0) - (shown - _lipShown0)));
+                    _movieRan = Math.Max(_movieRan, game.RunningSpeed);
                     if (_lipTrace.Count < 4000)
                         _lipTrace.Add((now, ((heard - _lip0) - (shown - _lipShown0)) * 1000, video.playbackSpeed, Time.unscaledDeltaTime * 1000, video.frame, MovieView.Instance?.HoldingForTest == true,
                             MovieView.Instance?.TargetTime ?? 0, MovieView.Instance?.HeardForTest ?? 0, MovieView.Instance?.HeardRateForTest ?? 0));
@@ -493,9 +496,10 @@ namespace FFXU.Runtime
                 {
                     lip.Sort();
                     double med = lip[lip.Count / 2];
-                    // in wall ms: movie seconds over the movie's pace (the game's speed, ×1 at most)
-                    double pace = Math.Max(1, game.Speed);
-                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; picture holds {MovieView.Instance?.HoldsForTest}; reader gaps {game.State.MovieGapFrames / 48.0:F0} ms in {game.State.MovieShortReads} short reads; game speed asked ×{game.Speed:G}, ran ×{game.RunningSpeed:G}; game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
+                    // in wall ms: movie seconds over the movie's pace (the speed the game ran at while the movie played, so a
+                    // capped movie's ×2, not the ×8 asked for; ×1 at least)
+                    double pace = Math.Max(1, _movieRan);
+                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; picture holds {MovieView.Instance?.HoldsForTest}; reader gaps {game.State.MovieGapFrames / 48.0:F0} ms in {game.State.MovieShortReads} short reads; game speed asked ×{game.Speed:G}, ran ×{_movieRan:G} in the movie; game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
                 }
             }
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
