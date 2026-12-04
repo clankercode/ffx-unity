@@ -641,3 +641,7 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   8 ms resolution. All four passed, with the p50 one-way delay within ±7.4 ms of the model.
 - **For a future FFXU client:** useful for testing under bad links, but optional. ffx-multiplayer will start a proxy
   in front of a private relay, on a port of our choice, on request. Nothing changes now.
+- **The browser's own NetLab (2026-12-05, PROMO60 on ffx-wasm merge-perf1 `6698dab`):** a client-side lab that
+  applies the same presets inside the client (spec §2.2 and A4). It's opt-in and developer-only; the code is
+  `runtime/web/games/ffx-mp/netlab*.mjs`. PROMO60 also detaches a running shared battle on a fallback settle, as the
+  handover note above says. An FFXU client could add the same lab later; it's optional.
