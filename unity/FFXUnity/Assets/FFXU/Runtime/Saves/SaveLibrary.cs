@@ -144,7 +144,8 @@ namespace FFXU.Runtime.Saves
         /// <summary>Tests: called between the steps of a numbered write (each one a whole file or one rename), so a
         /// test can look at what a stop at that moment would leave on the disk.</summary>
         internal static Action<string>? StepForTest;
-        /// <summary>How many quick saves rotate (the oldest that is not pinned goes first). 1 to 99; the default is 10.</summary>
+        /// <summary>How many quick saves rotate (the oldest that is not pinned goes first). 1 to 99; the default is 10.
+        /// Lowering it removes nothing at once: each new quick save removes at most one old one.</summary>
         public int QuickSlots { get => _quickSlots; set => _quickSlots = Math.Max(1, Math.Min(99, value)); }
         private readonly string _root, _quick;
         private readonly object _gate = new();
@@ -347,13 +348,19 @@ namespace FFXU.Runtime.Saves
                 }
                 finally { if (Directory.Exists(pending)) Directory.Delete(pending, true); }
                 // newest first by the order they were made; the save just written is never rotated out, whatever the
-                // clock said when the others were made
-                int quick = entry.undo ? 0 : 1, undoCount = entry.undo ? 1 : 0;
+                // clock said when the others were made. A new save makes room for itself and no more: it removes the
+                // oldest unpinned save of its own pool when that pool is full, so lowering "Quick save slots" never
+                // deletes the saves beyond the new number at once (they go one per new save, or when the player
+                // deletes them)
+                int limit = entry.undo ? UndoSlots : _quickSlots, count = 1;
+                SaveEntry? oldest = null;
                 foreach (var old in entries)
                 {
-                    if (old.Kept || old.Id == protect) continue;
-                    if (old.undo ? ++undoCount > UndoSlots : ++quick > _quickSlots) Delete(old);
+                    if (old.Kept || old.undo != entry.undo) continue;
+                    ++count;
+                    if (old.Id != protect) oldest = old;
                 }
+                if (count > limit && oldest != null) Delete(oldest);
                 SetPaths(entry, final);
                 return entry;
             }
