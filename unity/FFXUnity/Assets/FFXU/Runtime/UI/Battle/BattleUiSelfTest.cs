@@ -44,7 +44,8 @@ namespace FFXU.Runtime.UI.Battle
         private bool _item;
         private int _itemRow, _itemStep;
         private double _statusAt;
-        private string _itemSummary = "", _statusSeen = "", _overdriveSummary = "";
+        private string _itemSummary = "", _statusSeen = "", _overdriveSummary = "", _statusAfter = "", _statusLast = "";
+        private int _statusLines;
         /// <summary><c>--battle-ui-command=NAME</c>: the top command to use instead of an item (e.g. Steal), on its first target.</summary>
         private string? _command;
         /// <summary>Turns passed with Attack while the acting character lacks <see cref="_command"/>; whether this one's target was confirmed.</summary>
@@ -439,25 +440,33 @@ namespace FFXU.Runtime.UI.Battle
         {
             var list = BattleData.Shared.View.List;
             string status = ui.Battle.Status.Shown;
-            if (status.Length > 0 && _statusSeen.Length == 0)
+            if (status.Length > 0 && status != _statusLast)
             {
-                _statusSeen = status;
-                Shot("status-line");
+                // every new line the game shows (the command's name, then "Stole …"), logged and pictured
+                _statusLines++;
+                if (_statusSeen.Length == 0) _statusSeen = status; else _statusAfter = status;
+                Shot(_statusLines == 1 ? "status-line" : $"status-line-{_statusLines}");
                 Debug.Log($"ffx battle-ui: status line \"{status}\"");
+                if (_itemStep == 3) _actionSeen = true;
             }
+            _statusLast = status;
             string used = _command ?? "item";
             if (_itemStep == 3)
             {
                 // proof it was used: the target window closed and the game ran the action (its actor acting), or the
                 // item's count went down
                 var view = BattleData.Shared.View;
-                if (!s.Menus.BattleTarget.Open && view.ActingActor != BattleView.NoActor) _actionSeen = true;
+                if (view.ActingActor != BattleView.NoActor) _actionSeen = true;
                 if (_command == null && _itemId >= 0 && CountOf(view.List, _itemId) is { } left && left < _itemCount) _actionSeen = true;
-                if (s.Menus.BattleTarget.Open && now - _statusAt > 5)
-                    return (false, $"{used}: the target window is still open 5 s after Confirm");
+                if (!_actionSeen && s.Menus.BattleTarget.Open && now - _statusAt > 5)
+                    return (false, $"{used}: the target window is still open 5 s after Confirm, no action ran");
                 // a Confirm the game didn't take (the window still opening): pressed again
-                if (s.Menus.BattleTarget.Open && now >= _nextTap && now - _statusAt > 1.5) { Tap(host, now); _nextTap = now + 1.5; }
-                if (_actionSeen && _statusSeen.Length > 0) return (true, $"{used} used, the status line read \"{_statusSeen}\"");
+                if (!_actionSeen && s.Menus.BattleTarget.Open && now >= _nextTap && now - _statusAt > 1.5) { Tap(host, now); _nextTap = now + 1.5; }
+                // a command's result follows its name on the line ("Steal", then "Stole …"): waited for
+                if (_actionSeen && _statusAfter.Length > 0)
+                    return (true, $"{used} used, the status line read \"{_statusSeen}\" then \"{_statusAfter}\"");
+                if (_actionSeen && _statusSeen.Length > 0 && (_command == null || now - _statusAt > 12))
+                    return (true, $"{used} used, the status line read \"{_statusSeen}\"");
                 if (_actionSeen && now - _statusAt > 12) return (true, $"{used} used (the action ran); no status line seen in 12 s");
                 if (!_actionSeen && now - _statusAt > 12) return (false, $"{used}: no action ran within 12 s of Confirm");
                 return null;
