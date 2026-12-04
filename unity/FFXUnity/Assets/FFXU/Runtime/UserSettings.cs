@@ -62,6 +62,11 @@ namespace FFXU.Runtime
         [NonSerialized] public bool RemasteredEffects = FxSwitch("fx-remaster"), RemasteredPyreflies = FxSwitch("fx-pyreflies"), RemasteredFootsteps = FxSwitch("fx-footsteps");
         private static bool FxSwitch(string name) => !bool.TryParse(GameSettings.Arg(name), out bool on) || on;
 
+        // Lane R1b (pyreflies): "Pyreflies: Smoke / Classic" on the Graphics page. False (the default): a fiend's death
+        // draws FFXU's Smoke pyreflies; true: the game's own. --look=classic keeps the game's own whatever this says;
+        // --pyreflies=smoke|classic sets it for the run (Effects.Remaster.PyreflyLook).
+        public bool ClassicPyreflies;
+
         // Lane R5 (ragdolls): "KO'd fighters: Ragdoll / Classic" on the Game page. Remastered only (--look=classic keeps
         // the game's own behaviour whatever this says). Command line: --ragdolls=on|off.
         public bool Ragdolls = true;
