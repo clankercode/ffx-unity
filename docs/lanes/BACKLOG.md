@@ -136,6 +136,12 @@ entry, move it into that lane's brief and delete it here.
   plays a room's `textureAnimation.ags`. Brief: `briefs/B19-room-animations.md`.
 - **Hair, tassels, sleeves and weapons at wrong angles; Valefor not shown** (owner, 2026-12-04, pictures kept in
   the main tree's `.scratch/owner-2026-12-04/9.png`, `10.png`). Brief: `briefs/B17-character-pose.md`.
+- **Opened chests look opened on the map** (owner, 2026-12-04). The minimap and room map mark chests by their model
+  (`f002`, `f170`: `MapMarkers.cs` around line 97) and draw every one the same. Once a chest is opened, draw it
+  differently (an open or hollow icon, dimmer), from the game's own state: the chest's treasure flag in the save
+  (find the flag the chest's script checks; B16's pickup work knows the grant path) or the chest model's opened
+  motion, whichever the game itself uses, so an opened chest stays opened after a reload. A test with one opened
+  and one closed chest. **Group with:** the next map round (below).
 - **Dragging the room map in a large room is close to its GPU budget** (B12's bench, 2026-12-04). In Besaid
   Village (79 parts, 53 blended layers) the room map costs 0.96 ms of GPU time while the room is redrawn every
   frame, against a 1 ms budget; a larger room may go over. The minimap there also costs 0.33 ms on the main
@@ -191,6 +197,28 @@ entry, move it into that lane's brief and delete it here.
   `Effects`, with or without the menu; it shows as a slow menu open. Goes to the world and effects owners (R1's
   follow-up, or a world-fixes lane). R3's traces (2026-12-04) put it in the late-update scripts phase of the open
   frame, about 4.0 ms of 7.5 ms, with rendering at about 1 ms, whatever the menu's background.
+
+- **An animation layer that survives model replacement** (owner, 2026-12-04: "with animations, would it be worth
+  considering a new animation system to port stuff to? Something where if we replace the models with new models
+  later, it will 'just work'"). Design first (a spec for the owner to approve), then lanes. Today FFXU copies the
+  game's posed bones onto the classic model each update and blends the last two updates; that ties every pose to
+  the classic skeleton's bone list. The proposal the lead gave the owner:
+  1. **A canonical rig per skeleton family.** The game already shares skeletons (`chr/skl/kNNN` motion groups) and
+     names each motion `character << 16 | number` with a frame and speed in the snapshot. Map each family's bones
+     once onto a canonical rig (Unity Humanoid for people, a named generic rig for each monster family), with the
+     rest-pose correction.
+  2. **Pose retargeting by default.** Each frame, the game's pose goes onto the canonical rig, and from it onto
+     whatever model is shown. A replacement model rigged to the canonical rig then moves with every motion the game
+     plays, with no clips authored.
+  3. **Clip overrides by the game's ids.** A content pack may register its own clip for a (character, motion); FFXU
+     samples it at the game's motion frame and speed, so it stays in step with the game, which still owns position,
+     timing and events.
+  4. **Sampled at the drawn moment.** Poses and clips are sampled at the render time between game updates, so
+     motion stays smooth at any game speed and frame rate (the "framiness at speed" items above).
+  5. **Everything that reads bones goes through the rig:** weapons and attachments by named sockets, ragdolls,
+     cloth, CTB portraits' head framing, effects that sample the body, the hand-back.
+  Cost to check: retargeting every visible character every frame within the 100 fps budget (Burst jobs, no
+  allocations). **Group with:** the speed/animation items (effect textures, 3D objects at speed).
 
 ## Remaster look
 
