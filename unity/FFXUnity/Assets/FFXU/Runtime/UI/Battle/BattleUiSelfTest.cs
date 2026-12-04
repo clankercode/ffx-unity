@@ -17,16 +17,23 @@ namespace FFXU.Runtime.UI.Battle
     /// its avatars cost per frame at 60 frames a second while a target is chosen (the frame's GPU and main-thread
     /// time with the bar against without it, and the time and the allocations of the bar's own code).
     /// <c>--battle-ui-sequence</c> saves the acting battler's avatar over consecutive frames of its action as one
-    /// contact sheet, and logs which of those frames redrew it.
+    /// contact sheet, and logs which of those frames redrew it. <c>--battle-ui-hover</c> walks the command window
+    /// (and one level of its sub-menus) with the game's own cursor before the first command is given: for every
+    /// command under the cursor it compares the bar's rows with the rows of the game's own CTB window at that
+    /// moment, saves a picture, and saves one more while the rows slide to a changed order.
+    ///
+    /// The gear exchange opens only with 200 pieces of gear held, which no developer save has. With pictures asked
+    /// for, the check ends by laying that screen out from a made-up state (<see cref="BattleEndView.Staged"/>): the
+    /// pictures named <c>staged-</c> show the layout, not the game.
     /// </summary>
     internal sealed class BattleUiSelfTest : MonoBehaviour
     {
         private const double Segment = 4;
         private const int Segments = 10;
         private int _phase, _frame, _taps, _shots, _resultState = -1;
-        private double _entered, _started, _readySince = -1, _nextTap, _segmentAt;
+        private double _entered, _started, _readySince = -1, _nextTap, _segmentAt, _doneAt = -1;
         private string? _shotDir;
-        private bool _finish, _cost, _sequence, _sawCount, _sawLetters, _sawTarget;
+        private bool _finish, _cost, _sequence, _hover, _sawCount, _sawGil, _sawLetters, _sawTarget;
         private string _summary = "";
         // the cost measurement
         private int _segment = -1, _n;
@@ -48,8 +55,11 @@ namespace FFXU.Runtime.UI.Battle
         private void Awake()
         {
             _shotDir = GameSettings.Arg("battle-ui-shots");
+            // ScreenCapture resolves a relative path under the player's data folder, not the working directory
+            if (_shotDir != null) _shotDir = Path.GetFullPath(_shotDir);
             _cost = GameSettings.Flag("battle-ui-cost");
             _sequence = GameSettings.Flag("battle-ui-sequence");
+            _hover = GameSettings.Flag("battle-ui-hover");
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -70,7 +80,7 @@ namespace FFXU.Runtime.UI.Battle
             _frame++;
             var end = s.Menus.BattleEnd;
             if (_sequence && _shotDir != null && !_sheetDone && (_sheet != null || _phase == 3 && data.View.ActingActor != BattleView.NoActor))
-                Sequence(hud);
+                Sequence(hud, data.View);
             switch (_phase)
             {
                 case 0 when FieldReady(s, now) && _frame > 30:
@@ -81,14 +91,40 @@ namespace FFXU.Runtime.UI.Battle
                     Next(now); break;
                 // the command window is open: the bar shows the order with the chooser on top
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
-                    && now - _entered > 1.5 && (hud.Portraits.Pending + hud.Portraits.Settling == 0 || now - _entered > 25):
+                    && now - _entered > 1.5 && (hud.Portraits.Pending == 0 || now - _entered > 25):
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     Shot("bar-choosing");
+                    if (_shotDir != null) { _phase = 30; _entered = now; break; }
+                    if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
                     Tap(host, now); Next(now); break;
-                // the cost is measured while a target is chosen: both live avatars are drawn then
+                // A command list longer than the window, laid out from made-up ids (fifteen items): the cursor at the
+                // list's top, then scrolled down and moved back to its middle, then at its end. The rows scroll under
+                // the cursor and the window keeps its height.
+                case 30 when _frame > _shotFrame + 1:
+                    var ids = new byte[30];
+                    for (int i = 0; i < 15; i++) { ids[2 * i] = (byte)i; ids[2 * i + 1] = 0x20; }
+                    ui.Battle.StagedIds = ids; _listStep = 0; ui.Battle.StagedCursor = ListCursors[0];
+                    _phase = 31; _entered = now; break;
+                case 31 when now - _entered > 0.5:
+                    if (ui.Battle.Commands.Cursor != ListRows[_listStep])
+                    { Finish(false, $"the staged command list has its cursor on shown row {ui.Battle.Commands.Cursor}, not {ListRows[_listStep]}, with the cursor on {ListCursors[_listStep]}"); break; }
+                    if (ListNames[_listStep] is { } list) Shot("staged-commands-" + list);
+                    _phase = 32; _entered = now; break;
+                // (a picture is taken at the end of its frame: the state changes in a later one)
+                case 32 when _frame > _shotFrame + 1:
+                    if (++_listStep < ListCursors.Length) { ui.Battle.StagedCursor = ListCursors[_listStep]; _phase = 31; _entered = now; break; }
+                    ui.Battle.StagedIds = null;
+                    _phase = 33; _entered = now; break;
+                case 33 when now - _entered > 0.5:
+                    if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
+                    Tap(host, now); _phase = 2; _entered = now; break;
+                case 20:
+                    if (Hover(s, ui, hud, data, host, now)) { Tap(host, now); _phase = 2; _entered = now; }
+                    break;
+                // the cost is measured while a target is chosen: the bar is full and two of its avatars are large
                 case 10: Cost(hud, now); break;
                 case 11 when now - _entered > 0.5 && hud.Bar.Animating == 0: Tap(host, now); _phase = 3; _entered = now; break;
-                // the target is being chosen: its row is marked and its avatar live
+                // the target is being chosen: its row is marked and its avatar large
                 case 2 when s.Menus.BattleTarget.Open && ui.Battle.TargetOpen && hud.Bar.Animating == 0 && now - _entered > 0.8
                     && (hud.Portraits.Pending == 0 || now - _entered > 10):
                     int aimed = 0;
@@ -126,9 +162,17 @@ namespace FFXU.Runtime.UI.Battle
                         Debug.Log($"ffx battle-ui: results counting (state {end.State}): {Describe(r)}");
                         Shot("results-count");
                     }
+                    // the gil count under way, when a frame of it is seen: the sweep across "+N gil"
+                    if (!_sawGil && r.ApDone && r.GilLeft > 0 && r.GilLeft < r.GilWon && _frame > _shotFrame + 1)
+                    {
+                        _sawGil = true;
+                        Shot("results-gil-count");
+                    }
                     // the game waits for Confirm between its counts, as a player would give it
                     if (!r.Done && now - _entered > 2 && now >= _nextTap) { Tap(host, now); _nextTap = now + 1.5; }
-                    if (r.Done && now - _entered > 1.2)
+                    // the picture of the end waits for the count's last sweep, its pop and the section marks to settle
+                    if (r.Done && _doneAt < 0) _doneAt = now;
+                    if (r.Done && now - _entered > 1.2 && now - _doneAt > 0.6)
                     {
                         if (r.Count == 0) { Finish(false, "the results have no rows"); break; }
                         Debug.Log($"ffx battle-ui: results counted: {Describe(r)}");
@@ -136,7 +180,43 @@ namespace FFXU.Runtime.UI.Battle
                         Shot("results-done"); Tap(host, now); _resultState = (int)end.State; Next(now);
                     }
                     break;
-                case 6 when !end.Open:
+                case 6 when !end.Open && _shotDir != null && !_staged:
+                    Stage(s, ui.Battle.End, data, 420); Next(now); break;
+                // the exchange, laid out from a made-up state: the count first, so the rows have something earned
+                case 7 when now - _entered > 0.4:
+                    Stage(s, ui.Battle.End, data, 0); Next(now); break;
+                case 8 when now - _entered > 1.2:
+                    if (!ui.Battle.End.ExchangeOpen || ui.Battle.End.HeldNames.Count != 6)
+                    { Finish(false, $"the staged exchange shows {ui.Battle.End.HeldNames.Count} row(s) of the gear held"); break; }
+                    Debug.Log($"ffx battle-ui: staged exchange (made-up state): held {string.Join(" | ", ui.Battle.End.HeldNames)}");
+                    Shot("staged-exchange"); Next(now); break;
+                // (a picture is taken at the end of its frame: the state changes in a later one)
+                case 9 when now - _entered > 0.3 && _frame > _shotFrame + 1:
+                    ui.Battle.End.Staged!.Picked = true; ui.Battle.End.Staged.State = 0x25;
+                    _phase = 12; _entered = now; break;
+                case 12 when now - _entered > 0.8:
+                    Shot("staged-exchange-picked"); _phase = 13; _entered = now; break;
+                // the same with seven characters and a seven-digit AP amount: what has to fit late in the game
+                case 13 when now - _entered > 0.3 && _frame > _shotFrame + 1:
+                    Stage(s, ui.Battle.End, data, 1234567, 7); _phase = 14; _entered = now; break;
+                case 14 when now - _entered > 0.4:
+                    Stage(s, ui.Battle.End, data, 0, 7); _phase = 15; _entered = now; break;
+                case 15 when now - _entered > 1.4:
+                    if (!ui.Battle.End.SpoilsFit) { Finish(false, "the exchange with seven characters does not fit: a row of its lists is cut off"); break; }
+                    Shot("staged-exchange-full"); _phase = 16; _entered = now; break;
+                // and the page before it: seven rows, eight items and two pieces of gear
+                case 16 when now - _entered > 0.3 && _frame > _shotFrame + 1:
+                    var full = ui.Battle.End.Staged!;
+                    full.State = 0x19; full.GearFull = false;
+                    for (int i = full.Items.Count; i < 8; i++) full.Items.Add(new ItemStack { Slot = (byte)i, Id = (ushort)(0x2000 + i), Count = (byte)(i + 1) });
+                    _phase = 17; _entered = now; break;
+                case 17 when now - _entered > 0.8:
+                    if (!ui.Battle.End.SpoilsFit) { Finish(false, "the results with seven characters and eight items do not fit: a row of the spoils is cut off"); break; }
+                    Shot("staged-results-full"); _phase = 18; _entered = now; break;
+                case 18 when now - _entered > 0.3 && _frame > _shotFrame + 1:
+                    ui.Battle.End.Staged = null; ui.Battle.End.StagedView = null;
+                    _phase = 6; _staged = true; break;
+                case 6 when !end.Open && (_staged || _shotDir == null):
                     Finish(true, $"battle UI: the bar ({_rowsSeen} rows, {_portraitsSeen} avatars{(_sawLetters ? ", lettered fiends" : "")}), "
                         + $"{(_sawTarget ? "the target preview, " : "")}the results ({_summary}); {_shots} picture(s)"); break;
                 case 6 when (int)end.State != _resultState && now - _entered > 0.7:
@@ -147,7 +227,211 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
 
-        private int _rowsSeen, _portraitsSeen;
+        // the staged command list: where its cursor goes, the shown row that must be marked then, and the picture
+        private static readonly int[] ListCursors = { 0, 10, 6, 14 }, ListRows = { 0, 7, 3, 7 };
+        private static readonly string?[] ListNames = { "top", null, "middle", "bottom" };
+        private int _listStep;
+        private int _rowsSeen, _portraitsSeen, _shotFrame;
+        private bool _staged;
+
+        // ---- hovering commands: the bar against the game's own CTB window ----
+
+        private const int UpKey = 0xc8, DownKey = 0xd0, CancelKey = 0x2d, SubRows = 5;
+        private int _hoverStep, _hoverDepth, _hoverShots, _hoverMoving, _hoverOrders, _hoverCompared, _hoverMissed, _hoverCursor = -1, _hoverCursorDepth = -1;
+        private double _hoverAt, _hoverAnimating = -1, _hoverCursorAt;
+        private readonly uint[] _hoverSeen = new uint[2];
+        private readonly int[] _hoverPresses = new int[2];
+        private string _hoverOrder = "";
+        private readonly System.Text.StringBuilder _hoverLine = new(), _hoverSummary = new();
+
+        /// <summary>
+        /// One step of the walk; true when every command has been looked at and the cursor is back on the first.
+        /// It follows the game's cursor wherever a press takes it (a press held over a slow frame moves it twice).
+        /// </summary>
+        private bool Hover(Snapshot s, Ui ui, BattleHudView hud, BattleData data, GameHost host, double now)
+        {
+            var m = s.Menus;
+            int rows = m.BattleIds.Length / 2;
+            if (m.BattleCursor != _hoverCursor || m.BattleDepth != _hoverCursorDepth)
+            { _hoverCursor = m.BattleCursor; _hoverCursorDepth = m.BattleDepth; _hoverCursorAt = now; }
+            bool settled = now - _hoverCursorAt > 0.45 && now - _hoverAt > 0.9 && now >= _nextTap && hud.Bar.Animating == 0;
+            switch (_hoverStep)
+            {
+                // the cursor rests on a row and the bar has settled: look, then move on
+                case 0:
+                    if (now - _hoverAt > 20) { Finish(false, $"the command window did not settle at level {_hoverDepth} (level {m.BattleDepth}, row {m.BattleCursor})"); return false; }
+                    if (!settled || m.BattleDepth != _hoverDepth || m.BattleTarget.Open || m.BattleCursor < 0 || m.BattleCursor >= rows) return false;
+                    int level = _hoverDepth == 0 ? 0 : 1, wanted = _hoverDepth == 0 ? rows : Math.Min(rows, SubRows);
+                    bool fresh = (_hoverSeen[level] & 1u << m.BattleCursor) == 0;
+                    if (fresh && m.BattleCursor < wanted)
+                    {
+                        if (!Look(s, hud, data)) return false;
+                        _hoverSeen[level] |= 1u << m.BattleCursor;
+                        // no preview at the top level: the row opens a sub-menu; go in and look there too
+                        if (_hoverDepth == 0 && !data.View.HasPreview) { Press(host, 0x1c, now); _hoverStep = 2; _hoverAt = now; return false; }
+                    }
+                    // toward the first row not looked at yet
+                    int next = -1;
+                    for (int i = 0; i < wanted && next < 0; i++) if ((_hoverSeen[level] & 1u << i) == 0) next = i;
+                    if (next >= 0 && _hoverPresses[level]++ < 4 * wanted) { Move(host, next > m.BattleCursor ? DownKey : UpKey, now); return false; }
+                    if (next >= 0) _hoverMissed++;
+                    if (_hoverDepth == 0) { _hoverStep = 4; _hoverAt = now; return false; }
+                    Press(host, CancelKey, now); _hoverStep = 3; _hoverAt = now;
+                    return false;
+                // the cursor is moving: one picture while the rows slide to a changed order (when frames come fast enough)
+                case 1:
+                    if (hud.Bar.Animating > 0 && _hoverAnimating < 0) _hoverAnimating = now;
+                    if (_hoverAnimating >= 0 && now - _hoverAnimating >= 0.05 && hud.Bar.Animating > 0 && _hoverMoving < 3)
+                    {
+                        _hoverMoving++;
+                        Shot($"hover-{_hoverShots:00}-moving");
+                        _hoverStep = 0; _hoverAt = now;
+                    }
+                    else if (now - _hoverAt > 1.2 || _hoverAnimating >= 0 && hud.Bar.Animating == 0) { _hoverStep = 0; _hoverAt = now; }
+                    return false;
+                // Confirm on a row without a preview: a sub-menu opens, or the target selection
+                case 2:
+                    if (m.BattleDepth >= 1 && !m.BattleTarget.Open && m.BattleCursor >= 0 && now - _hoverAt > 0.6)
+                    { _hoverDepth = m.BattleDepth; _hoverSeen[1] = 0; _hoverPresses[1] = 0; _hoverStep = 0; _hoverAt = now; }
+                    else if (m.BattleTarget.Open && now - _hoverAt > 0.6) { Press(host, CancelKey, now); _hoverStep = 3; _hoverAt = now; }
+                    else if (now - _hoverAt > 4) { _hoverStep = 0; _hoverAt = now; }
+                    return false;
+                // back to the top level: Cancel until it shows
+                case 3:
+                    if (now - _hoverAt > 20) { Finish(false, "the command window did not come back to its top level"); return false; }
+                    if (m.BattleDepth == 0 && !m.BattleTarget.Open) { if (!settled) return false; _hoverDepth = 0; _hoverStep = 0; _hoverAt = now; return false; }
+                    if (now >= _nextTap + 0.8) Press(host, CancelKey, now);
+                    return false;
+                // every row seen: back to the first command
+                default:
+                    if (m.BattleDepth == 0 && m.BattleCursor == 0 && settled)
+                    {
+                        if (_hoverOrders < 2) { Finish(false, $"no two commands gave a different order ({_hoverSummary})"); return false; }
+                        Debug.Log($"ffx battle-ui: hover: {_hoverShots} command(s) looked at, {_hoverCompared} of them against the game's own CTB window "
+                            + $"(the same battlers in the same rows each time), {_hoverOrders} different orders: {_hoverSummary}; {_hoverMoving} picture(s) mid-slide"
+                            + (_hoverMissed > 0 ? $"; {_hoverMissed} list(s) had rows the cursor never rested on (frames too slow for single presses: run this on a real GPU)" : ""));
+                        return true;
+                    }
+                    if (now - _hoverAt > 30) { Finish(false, "the command cursor did not come back to the first command"); return false; }
+                    if (settled && m.BattleDepth == 0 && m.BattleCursor > 0) Press(host, UpKey, now);
+                    return false;
+            }
+        }
+
+        private void Move(GameHost host, int scan, double now)
+        {
+            Press(host, scan, now);
+            _hoverStep = 1; _hoverAt = now; _hoverAnimating = -1;
+        }
+
+        private void Press(GameHost host, int scan, double now)
+        {
+            host.TapUpdates(scan, 2);
+            _nextTap = now + 0.58;
+        }
+
+        /// <summary>
+        /// The command under the cursor: the bar's rows against the rows of the game's own CTB window (the same
+        /// actors in the same places; the game keeps a row's ticks from when it last rearranged, so those may lag).
+        /// </summary>
+        private bool Look(Snapshot s, BattleHudView hud, BattleData data)
+        {
+            var m = s.Menus;
+            var v = data.View;
+            var model = hud.Bar.Model;
+            var text = data.Text!;
+            int at = 2 * m.BattleCursor, id = at + 1 < m.BattleIds.Length ? m.BattleIds[at] | m.BattleIds[at + 1] << 8 : 0xffff;
+            string name = text.Kernel(id);
+            if (v.WindowCount == 0) { Finish(false, "the native library gave no rows of the game's own CTB window"); return false; }
+            _hoverLine.Clear();
+            var game = new System.Text.StringBuilder();
+            int compared = 0, ticksOff = 0, differs = -1;
+            for (int k = 0; k < model.Count; k++)
+            {
+                var row = model.Rows[k];
+                _hoverLine.Append(k == 0 ? "" : ", ").Append(data.Name(s, text, row.Actor)).Append(' ').Append(row.Ticks);
+                if (row.Landing) _hoverLine.Append('*');
+            }
+            for (int k = 0; k < v.WindowCount && v.Window[k].Actor != BattleView.NoActor; k++)
+            {
+                game.Append(k == 0 ? "" : ", ").Append(data.Name(s, text, v.Window[k].Actor)).Append(' ').Append(v.Window[k].Ticks);
+                if (k >= model.Count) continue;
+                compared++;
+                if (model.Rows[k].Actor != v.Window[k].Actor && !v.HasPreview) { if (differs < 0) differs = k; continue; }
+                if (model.Rows[k].Actor != v.Window[k].Actor)
+                {
+                    Finish(false, $"hovering {name}: row {k} of the bar is {data.Name(s, text, model.Rows[k].Actor)}, the game's window has "
+                        + $"{data.Name(s, text, v.Window[k].Actor)} there (bar: {_hoverLine}; game: {game})");
+                    return false;
+                }
+                if (model.Rows[k].Ticks != v.Window[k].Ticks) ticksOff++;
+            }
+            if (compared < 3) { Finish(false, $"hovering {name}: the game's window lists {compared} row(s) (game: {game})"); return false; }
+            string order = _hoverLine.ToString();
+            bool changed = order != _hoverOrder;
+            if (changed) _hoverOrders++;
+            _hoverOrder = order;
+            var slug = new System.Text.StringBuilder();
+            foreach (char c in name) if (char.IsLetterOrDigit(c)) slug.Append(char.ToLowerInvariant(c));
+            string preview = v.HasPreview ? $"the game previews it at rank {v.PreviewRank}" : "no preview (a sub-menu)";
+            Debug.Log($"ffx battle-ui: hover {_hoverShots}: {name} (0x{id:x}, level {m.BattleDepth}), {preview}; "
+                + $"{(changed ? "the order changed" : "the same order as before")}; bar: {order} (* where the chooser lands); "
+                + $"the game's own window: {game}; "
+                + (differs >= 0 ? $"the game's window was not rearranged for this row (it differs from row {differs}; not compared without a preview)"
+                    : $"the first {compared} rows name the same battlers, ticks differ in {ticksOff}"));
+            if (differs < 0) _hoverCompared++;
+            if (changed) _hoverSummary.Append(_hoverSummary.Length == 0 ? "" : "; ").Append(name).Append(v.HasPreview ? " rank " + v.PreviewRank : "");
+            Shot($"hover-{_hoverShots:00}-{slug}");
+            _hoverShots++;
+            return true;
+        }
+
+        /// <summary>
+        /// A made-up results state with the exchange open: the party's own weapons as the gear held (worn), unworn
+        /// pieces and a free slot between them, two pieces won, and <paramref name="apLeft"/> AP still to count.
+        /// </summary>
+        private static void Stage(Snapshot s, BattleEndView view, BattleData data, uint apLeft, int members = 0)
+        {
+            var e = view.Staged ?? new BattleEnd();
+            var v = view.StagedView ?? new BattleView();
+            e.Open = true; e.State = 0x20; e.GearFull = true; e.GilWon = 1250; e.GilLeft = 0; e.GilStep = 25;
+            e.Side = 0; e.Cursor = 1; e.CursorWon = 0; e.Picked = false;
+            e.Ap = new byte[4 * BattleView.MaxCharacters];
+            e.Rows.Clear(); e.Items.Clear(); e.GearSpoils.Clear();
+            v.CharacterCount = BattleView.MaxCharacters; v.GearCount = 0; v.GearKana = false;
+            Array.Copy(data.View.Growth, v.Growth, v.Growth.Length);
+            foreach (var m in s.Save.Members)
+            {
+                if (!m.Joined || !m.WeaponGear.Used || m.Index >= 8) continue;
+                if (e.Rows.Count < 4)
+                {
+                    e.Rows.Add(new BattleEndRow { Character = m.Index, Kind = 2, InParty = e.Rows.Count < 3 });
+                    BitConverter.GetBytes(apLeft).CopyTo(e.Ap, 4 * m.Index);
+                }
+                // its weapon, worn; the same kind again unworn; two of them won
+                for (int copy = 0; copy < 5 && v.GearCount < 24; copy++)
+                    v.Gear[v.GearCount++] = new GearInfo
+                    {
+                        Id = 0x5000 + v.GearCount, NameRecord = m.WeaponGear.NameId, Character = m.WeaponGear.Character,
+                        InUse = copy != 3, WornBy = copy == 0 ? m.Index : 0xff,
+                    };
+                if (e.GearSpoils.Count < 2)
+                    e.GearSpoils.Add(new GearSpoil { Id = (ushort)(0xb000 + e.GearSpoils.Count), Used = true, NameId = m.WeaponGear.NameId, Character = m.WeaponGear.Character });
+            }
+            // characters who have not joined yet fill the rows up to the number asked for
+            for (short c = 0; c < 7 && e.Rows.Count < members; c++)
+            {
+                bool there = false;
+                foreach (var row in e.Rows) there |= row.Character == c;
+                if (there) continue;
+                e.Rows.Add(new BattleEndRow { Character = c, Kind = 2, InParty = e.Rows.Count < 3 });
+                BitConverter.GetBytes(apLeft).CopyTo(e.Ap, 4 * c);
+            }
+            e.GearList = v.GearCount; e.Top = Math.Max(0, Math.Min(3, v.GearCount - 6));
+            e.Items.Add(new ItemStack { Slot = 0, Id = 0x2000, Count = 2 });
+            e.Items.Add(new ItemStack { Slot = 1, Id = 0x2049, Count = 1 });
+            view.Staged = e; view.StagedView = v;
+        }
 
         private static UiText Text(Ui ui) => BattleData.Shared.Text!;
 
@@ -231,7 +515,7 @@ namespace FFXU.Runtime.UI.Battle
                     Debug.Log($"ffx battle-ui: cost segment {_segment} (bar {(on == 1 ? "on" : "off")}): {_n} frames, GPU {_gpuSum / _n:F3} ms, main thread {_mainSum / _n:F3} ms"
                         + (on == 1 ? $", the bar's own code {(double)_ownTicks / Stopwatch.Frequency * 1000 / _n:F4} ms and {(double)_ownAlloc / _n:F1} B a frame"
                             + $" (rows {Ms(BattleHudView.RenderTicks, _n)}, motion {Ms(BattleHudView.TickTicks, _n)}, avatars {Ms(BattlePortraits.Ticks, _n)} of which the draw hand-over {Ms(BattlePortraits.ExecuteTicks, _n)};"
-                            + $" {hud.Portraits.Drawn - _drawnAt} cell(s) drawn)" : ""));
+                            + $" {(hud.Portraits.Drawn - _drawnAt) / (double)_n:F2} avatar(s) drawn a frame for {hud.Bar.Rows} rows, texture {hud.Portraits.Width}x{hud.Portraits.Height})" : ""));
                 }
                 _segment++;
                 if (_segment == Segments)
@@ -275,37 +559,46 @@ namespace FFXU.Runtime.UI.Battle
         private const int SheetColumns = 12, SheetRows = 4;
         private Texture2D? _sheet;
         private bool _sheetDone;
-        private int _sheetFrame, _sheetRate, _sheetSync;
+        private int _sheetFrame, _sheetRate, _sheetSync, _sheetActor = -1, _sheetSide, _sheetAll, _sheetAvatars;
         private double _sheetDrawn, _sheetMs;
         private readonly System.Text.StringBuilder _sheetLog = new();
 
-        private void Sequence(BattleHudView hud)
+        private void Sequence(BattleHudView hud, BattleView v)
         {
             var portraits = hud.Portraits;
             if (portraits.Texture == null) return;
-            var px = portraits.Pixels(0);
+            int cell = portraits.CellOf(_sheet == null ? v.ActingActor : _sheetActor);
             if (_sheet == null)
             {
-                _sheet = new Texture2D(SheetColumns * px.width, SheetRows * px.height, TextureFormat.RGBAFloat, false, true);
+                if (cell < 0 || !portraits.Ready(cell)) return;
+                _sheetActor = v.ActingActor; _sheetSide = portraits.Size(cell);
+                _sheet = new Texture2D(SheetColumns * _sheetSide, SheetRows * _sheetSide, TextureFormat.RGBAFloat, false, true);
                 // a steady 60 frames a second: each cell of the sheet is one frame, 1/60 s after the last
                 _sheetRate = Application.targetFrameRate; _sheetSync = QualitySettings.vSyncCount;
                 QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60;
-                _sheetDrawn = portraits.DrawnAt(0);
+                _sheetDrawn = portraits.DrawnAt(cell);
                 return;
             }
-            if (px.width * SheetColumns != _sheet.width) { _sheetDone = true; return; }
-            var active = RenderTexture.active;
-            RenderTexture.active = portraits.Texture;
-            _sheet.ReadPixels(new Rect(px.x, px.y, px.width, px.height), _sheetFrame % SheetColumns * px.width,
-                (SheetRows - 1 - _sheetFrame / SheetColumns) * px.height, false);
-            RenderTexture.active = active;
-            double drawn = portraits.DrawnAt(0);
-            _sheetLog.Append(drawn != _sheetDrawn ? '1' : '0');
-            _sheetDrawn = drawn;
-            _sheetMs += Time.unscaledDeltaTime * 1000;
-            if (++_sheetFrame < SheetColumns * SheetRows) return;
+            // its turn is over (the avatar is small again, or gone): the sheet ends here
+            if (cell >= 0 && portraits.Size(cell) == _sheetSide)
+            {
+                var px = portraits.Slot(cell);
+                var active = RenderTexture.active;
+                RenderTexture.active = portraits.Texture;
+                _sheet.ReadPixels(new Rect(px.x, px.y, _sheetSide, _sheetSide), _sheetFrame % SheetColumns * _sheetSide,
+                    (SheetRows - 1 - _sheetFrame / SheetColumns) * _sheetSide, false);
+                RenderTexture.active = active;
+                double drawn = portraits.DrawnAt(cell);
+                _sheetLog.Append(drawn != _sheetDrawn ? '1' : '0');
+                _sheetDrawn = drawn;
+                _sheetMs += Time.unscaledDeltaTime * 1000;
+                if (portraits.InUseCount > 0 && portraits.DrawnLast == portraits.InUseCount) _sheetAll++;
+                _sheetAvatars += portraits.DrawnLast;
+                if (++_sheetFrame < SheetColumns * SheetRows) return;
+            }
             _sheetDone = true;
             Application.targetFrameRate = _sheetRate; QualitySettings.vSyncCount = _sheetSync;
+            if (_sheetFrame == 0) { Destroy(_sheet); return; }
             var pixels = _sheet.GetPixels();
             for (int i = 0; i < pixels.Length; i++) { pixels[i] = pixels[i].gamma; pixels[i].a = 1; }
             _sheet.SetPixels(pixels);
@@ -315,8 +608,10 @@ namespace FFXU.Runtime.UI.Battle
             Destroy(_sheet);
             int redrawn = 0;
             for (int i = 0; i < _sheetLog.Length; i++) if (_sheetLog[i] == '1') redrawn++;
-            Debug.Log($"ffx battle-ui: the acting avatar over {_sheetFrame} frames of {_sheetMs / _sheetFrame:F1} ms: redrawn in {redrawn} ({_sheetLog}); "
-                + $"{redrawn / (_sheetMs / 1000):F1} pictures a second; sheet {file} ({SheetColumns} frames a row, in reading order)");
+            Debug.Log($"ffx battle-ui: the acting avatar ({_sheetSide} px) over {_sheetFrame} frames of {_sheetMs / _sheetFrame:F1} ms: redrawn in {redrawn} ({_sheetLog}); "
+                + $"{redrawn / (_sheetMs / 1000):F1} pictures a second; every avatar in use redrawn in {_sheetAll} of {_sheetFrame} frames "
+                + $"({_sheetAvatars / (double)_sheetFrame:F1} a frame); sheet {file} ({SheetColumns} frames a row, in reading order)");
+            if (redrawn < _sheetFrame) Finish(false, $"the acting avatar was redrawn in {redrawn} of {_sheetFrame} frames");
         }
 
         private long _drawnAt;
@@ -356,13 +651,15 @@ namespace FFXU.Runtime.UI.Battle
             Directory.CreateDirectory(_shotDir);
             string file = Path.Combine(_shotDir, name + ".png");
             ScreenCapture.CaptureScreenshot(file);
-            _shots++;
+            _shots++; _shotFrame = _frame;
             Debug.Log($"ffx battle-ui: picture {file}");
         }
 
         private void Finish(bool pass, string why)
         {
             _finish = true;
+            double took = Time.realtimeSinceStartupAsDouble - _started;
+            Debug.Log($"ffx battle-ui: {_frame} frames in {took:F0} s ({_frame / Math.Max(1, took):F1} a second)");
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
         }

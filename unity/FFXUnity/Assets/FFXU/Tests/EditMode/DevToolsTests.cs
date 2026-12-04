@@ -32,5 +32,24 @@ namespace FFXU.Tests
             Assert.That(result.over_16_7_ms, Is.EqualTo(1));
             Assert.That(result.p99_ms, Is.EqualTo(20).Within(.001));
         }
+
+        [Test]
+        public void TheDeveloperPanelClosesOnlyForABattleThatStarted()
+        {
+            // the native library's own answers (ffx-host requests.rs)
+            Assert.That(StateOverlay.BattleStarted("battle field 5 group 0 formation 0 started at frame 10849 (asked 1 times)"));
+            Assert.That(StateOverlay.BattleStarted("err no battle after 600 updates (asked 20 times)"), Is.False);
+            Assert.That(StateOverlay.BattleStarted("err a battle is running"), Is.False);
+            Assert.That(StateOverlay.BattleStarted(""), Is.False);
+            Assert.That(StateOverlay.BattleStarted(null), Is.False);
+        }
+
+        [Test]
+        public void ARequestWithoutAnAnswerSaysWhetherTheGameMoved()
+        {
+            Assert.That(StateOverlay.NoResult(1200, 1200), Does.Contain("not updating"));
+            Assert.That(StateOverlay.NoResult(-1, -1), Does.Contain("not updating"));
+            Assert.That(StateOverlay.NoResult(1200, 1500), Is.EqualTo("No request result before timeout."));
+        }
     }
 }
