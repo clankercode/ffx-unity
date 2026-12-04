@@ -1,0 +1,543 @@
+using System;
+using System.IO;
+using System.Linq;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.Saves;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests.EditMode
+{
+    /// <summary>The Esc menu's Saves page (lane B14, addendum 2): "Keep as a save", what each place allows, the quick
+    /// save made before a load, rename / pin / delete, and the menu's own rows.</summary>
+    public sealed class SavesMenuTests
+    {
+        private string _root = "";
+        private string Anywhere => Path.Combine(_root, "anywhere");
+        private string Classic => Path.Combine(_root, "documents", "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X");
+        private GameObject _host;
+        private PauseView _view;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _root = Path.Combine(Path.GetTempPath(), "ffxu-saves-menu-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Anywhere);
+            Directory.CreateDirectory(Classic);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _view?.Dispose(); _view = null;
+            if (_host != null) UnityEngine.Object.DestroyImmediate(_host);
+            if (Directory.Exists(_root)) Directory.Delete(_root, true);
+        }
+
+        private static byte[] Save(int seed)
+        {
+            var bytes = new byte[SaveLibrary.SaveSize];
+            new System.Random(seed).NextBytes(bytes);
+            return bytes;
+        }
+
+        private static string[] Names(string directory) =>
+            Directory.GetFileSystemEntries(directory).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+
+        private static SaveEntry Slot(SaveLibrary library, bool classic, int slot) => library.ReadSlotPage(classic, new[] { slot }, 0, 1)[0];
+
+        // ---- Keep as a save ----
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void KeepAsSaveCopiesTheAutosaveIntoItsOwnBook(bool classic)
+        {
+            string book = classic ? Classic : Anywhere, other = classic ? Anywhere : Classic;
+            var bytes = Save(1);
+            var picture = new byte[] { 137, 80, 78, 71, 1, 2, 3 };
+            File.WriteAllBytes(Path.Combine(book, "ffx_000"), bytes);
+            File.WriteAllText(Path.Combine(book, "ffx_000.json"), "{\"version\":1,\"metadata\":\"auto\"}");
+            File.WriteAllBytes(Path.Combine(book, "ffx_000.png"), picture);
+            foreach (int slot in new[] { 1, 2, 4 }) File.WriteAllBytes(Path.Combine(book, $"ffx_{slot:D3}"), Save(10 + slot));
+            File.WriteAllBytes(Path.Combine(other, "ffx_000"), Save(5));
+            var otherBefore = Names(other);
+            var library = new SaveLibrary(_root);
+
+            var kept = library.KeepAsSave(Slot(library, classic, 0));
+
+            Assert.That(kept.Id, Is.EqualTo("3"), "the next free number");
+            Assert.That(kept.Stock, Is.True);
+            Assert.That(kept.Classic, Is.EqualTo(classic), "the same book");
+            Assert.That(File.ReadAllBytes(Path.Combine(book, "ffx_003")), Is.EqualTo(bytes), "byte for byte");
+            Assert.That(File.ReadAllText(Path.Combine(book, "ffx_003.json")), Is.EqualTo("{\"version\":1,\"metadata\":\"auto\"}"), "the sidecar");
+            Assert.That(File.ReadAllBytes(Path.Combine(book, "ffx_003.png")), Is.EqualTo(picture), "the picture");
+            Assert.That(kept.metadata, Is.EqualTo("auto"));
+            Assert.That(File.ReadAllBytes(Path.Combine(book, "ffx_000")), Is.EqualTo(bytes), "the autosave stays");
+            Assert.That(Names(other), Is.EqualTo(otherBefore), "the other book is untouched");
+            Assert.That(Names(book).Where(n => n.StartsWith(".", StringComparison.Ordinal)), Is.Empty, "no temporary file is left");
+        }
+
+        [TestCase("Quick save", "Save 3", false)]
+        [TestCase("Before the temple", "Before the temple", true)]
+        public void KeepAsSaveCopiesAQuickSaveIntoTheAnywhereBook(string label, string keptLabel, bool named)
+        {
+            // the Classic book's next free number is 2 and the Anywhere book's is 3: the copy must take the Anywhere one
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_000"), Save(5));
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_001"), Save(6));
+            foreach (int slot in new[] { 0, 1, 2 }) File.WriteAllBytes(Path.Combine(Anywhere, $"ffx_{slot:D3}"), Save(10 + slot));
+            var classicBefore = Names(Classic);
+            var bytes = Save(1);
+            var picture = new byte[] { 137, 80, 78, 71, 9, 8, 7 };
+            var library = new SaveLibrary(_root);
+            var quick = library.Save(bytes, "{\"place\":26}", picture, label, false);
+
+            var kept = library.KeepAsSave(quick);
+
+            Assert.That(kept.Id, Is.EqualTo("3"), "the next free number of the Anywhere book");
+            Assert.That(kept.Stock, Is.True);
+            Assert.That(kept.Classic, Is.False, "a quick save becomes an Anywhere save");
+            Assert.That(File.ReadAllBytes(Path.Combine(Anywhere, "ffx_003")), Is.EqualTo(bytes), "byte for byte");
+            Assert.That(File.ReadAllBytes(Path.Combine(Anywhere, "ffx_003.png")), Is.EqualTo(picture), "the picture");
+            Assert.That(kept.metadata, Is.EqualTo("{\"place\":26}"), "the sidecar's details");
+            Assert.That(kept.Label, Is.EqualTo(keptLabel));
+            Assert.That(kept.Named, Is.EqualTo(named));
+            Assert.That(Names(Classic), Is.EqualTo(classicBefore), "the Classic book is untouched");
+            var quicks = library.ReadManagedEntries();
+            Assert.That(quicks.Select(e => e.Id), Is.EqualTo(new[] { quick.Id }), "the quick save stays");
+            Assert.That(library.Load(quicks[0]), Is.EqualTo(bytes));
+        }
+
+        [Test]
+        public void KeepAsSaveRefusesANumberedSaveAndADamagedAutosave()
+        {
+            File.WriteAllBytes(Path.Combine(Anywhere, "ffx_000"), new byte[0]);
+            File.WriteAllBytes(Path.Combine(Anywhere, "ffx_001"), Save(1));
+            var library = new SaveLibrary(_root);
+            Assert.Throws<IOException>(() => library.KeepAsSave(Slot(library, false, 1)));
+            Assert.Throws<InvalidDataException>(() => library.KeepAsSave(Slot(library, false, 0)));
+            Assert.That(Names(Anywhere), Is.EqualTo(new[] { "ffx_000", "ffx_001" }));
+        }
+
+        // ---- What each place allows ----
+
+        private static readonly SaveEntry Quick = new SaveEntry { id = "0123456789abcdef0123456789abcdef", label = "Quick save" };
+        private static readonly SaveEntry Pinned = new SaveEntry { id = "1123456789abcdef0123456789abcdef", label = "Boss", kept = true };
+        private static readonly SaveEntry Autosave = new SaveEntry { id = "0", label = "Autosave", Stock = true, Classic = true };
+        private static readonly SaveEntry Numbered = new SaveEntry { id = "4", label = "Save 4", Stock = true };
+        private static readonly SaveEntry Damaged = new SaveEntry { id = "5", label = "Save 5", Stock = true, Damaged = true };
+
+        // the native codes: save 1 free control, 2 blocked, 3 battle, 4 title; load 1 allowed, 2 blocked, 3 battle,
+        // 5 map changing, 6 title not ready. The world map is a field to the game: the same codes as the field.
+        [TestCase(1, 1, "Load", true, "Quick save", true, TestName = "Field or world map (free control)")]
+        [TestCase(3, 3, "Load · Not in battle", false, "Quick save · Not in battle", false, TestName = "Battle")]
+        [TestCase(2, 2, "Load · Not during a cutscene", false, "Quick save · Not during a cutscene", false, TestName = "Cutscene or event")]
+        [TestCase(1, 4, "Load", true, "Quick save · Not on the title screen", false, TestName = "Title")]
+        [TestCase(6, 2, "Load · The title is not ready yet", false, "Quick save · Not during a cutscene", false, TestName = "Title on its way in")]
+        [TestCase(5, 1, "Load · Not while the map is changing", false, "Quick save", true, TestName = "Map change queued")]
+        [TestCase(0, 0, "Load · Not available yet", false, "Quick save · Not available yet", false, TestName = "Before the game answers")]
+        public void LoadAndQuickSaveFollowThePlace(int load, int save, string loadText, bool loadOn, string saveText, bool saveOn)
+        {
+            var a = SaveRules.Actions(Quick, true, SaveRules.LoadReason(load), SaveRules.SaveReason(save), true);
+            Assert.That(a.Load.Text, Is.EqualTo(loadText));
+            Assert.That(a.Load.Enabled, Is.EqualTo(loadOn));
+            Assert.That(a.Load.Shown, Is.True, "Load is always shown: disabled with the reason");
+            Assert.That(a.LoadLatest.Enabled, Is.EqualTo(loadOn));
+            Assert.That(a.QuickSave.Text, Is.EqualTo(saveText));
+            Assert.That(a.QuickSave.Enabled, Is.EqualTo(saveOn));
+            Assert.That(a.QuickSave.Shown, Is.True);
+            // browsing, keeping, renaming, pinning and deleting never depend on the place
+            Assert.That(a.Keep.Shown && a.Keep.Enabled, Is.True, "Keep as a save");
+            Assert.That(a.Rename.Enabled && a.Pin.Enabled && a.Delete.Enabled, Is.True);
+        }
+
+        [Test]
+        public void EachKindOfSaveHasItsOwnActions()
+        {
+            var auto = SaveRules.Actions(Autosave, false, "", "", true);
+            Assert.That(auto.Load.Enabled && auto.Keep.Enabled, Is.True);
+            Assert.That(auto.Rename.Enabled || auto.Pin.Enabled || auto.Delete.Enabled, Is.False, "the game owns the autosave");
+            Assert.That(auto.LoadLatest.Enabled, Is.False, "no quick save to load");
+
+            var numbered = SaveRules.Actions(Numbered, true, "", "", true);
+            Assert.That(numbered.Load.Enabled && numbered.Rename.Enabled && numbered.Delete.Enabled, Is.True);
+            Assert.That(numbered.Keep.Enabled || numbered.Pin.Enabled, Is.False, "a numbered save is already kept");
+
+            var pinned = SaveRules.Actions(Pinned, true, "", "", true);
+            Assert.That(pinned.Pin.Text, Is.EqualTo("Unpin"));
+            Assert.That(SaveRules.Actions(Quick, true, "", "", true).Pin.Text, Is.EqualTo("Pin"));
+
+            var damaged = SaveRules.Actions(Damaged, true, "", "", true);
+            Assert.That(damaged.Load.Enabled || damaged.Keep.Enabled || damaged.Rename.Enabled, Is.False);
+            Assert.That(damaged.Delete.Enabled, Is.True, "a damaged save can be removed");
+
+            var none = SaveRules.Actions(null, false, "", "", true);
+            Assert.That(none.Load.Enabled || none.Keep.Enabled || none.Rename.Enabled || none.Pin.Enabled || none.Delete.Enabled, Is.False);
+            Assert.That(none.QuickSave.Enabled, Is.True, "an empty list still takes a quick save");
+        }
+
+        [Test]
+        public void APureRunHidesQuickSaveAndKeepButNeverTheListOrLoad()
+        {
+            var a = SaveRules.Actions(Quick, true, "", "", false);
+            Assert.That(a.QuickSave.Shown, Is.False);
+            Assert.That(a.Keep.Shown, Is.False);
+            Assert.That(a.Load.Shown && a.Load.Enabled, Is.True);
+            Assert.That(a.LoadLatest.Shown && a.LoadLatest.Enabled, Is.True);
+            Assert.That(a.Rename.Shown && a.Pin.Shown && a.Delete.Shown, Is.True);
+            Assert.That(SaveRules.KeepsProgress(false, 1, true), Is.False, "and a load makes no quick save");
+        }
+
+        [Test]
+        public void ThePageShowsTheReasonOnItsButtons()
+        {
+            var page = new AnywhereLoadView();
+            page.Present(new[] { Quick, Pinned, Autosave }, menu: true);
+            Assert.That(page.MenuMode, Is.True);
+            Assert.That(page.Selected, Is.SameAs(Quick));
+
+            page.SetPlace("", "", true, "Last saved 12 min ago (quick save)");
+            Assert.That(page.ButtonState(0), Is.EqualTo(("Load", true, true)));
+            Assert.That(page.ButtonState(5), Is.EqualTo(("Quick save", true, true)));
+            Assert.That(page.ButtonState(6), Is.EqualTo(("Load the latest quick save", true, true)));
+            Assert.That(page.LastSavedText, Is.EqualTo("Last saved 12 min ago (quick save)"));
+
+            page.SetPlace(SaveRules.LoadReason(3), SaveRules.SaveReason(3), true, "");
+            Assert.That(page.ButtonState(0), Is.EqualTo(("Load · Not in battle", true, false)));
+            Assert.That(page.ButtonState(5), Is.EqualTo(("Quick save · Not in battle", true, false)));
+            Assert.That(page.ButtonState(6), Is.EqualTo(("Load the latest quick save · Not in battle", true, false)));
+            page.PressForTest(0);
+            Assert.That(page.Confirming, Is.False, "a disabled Load asks nothing");
+
+            page.SetPlace(SaveRules.LoadReason(2), SaveRules.SaveReason(2), false, "");
+            Assert.That(page.ButtonState(0), Is.EqualTo(("Load · Not during a cutscene", true, false)));
+            Assert.That(page.ButtonState(5).Shown, Is.False, "a pure run: no Quick save");
+            Assert.That(page.ButtonState(1).Shown, Is.False, "a pure run: no Keep as a save");
+        }
+
+        [Test]
+        public void TheGameControlsReachTheBarAndTheActions()
+        {
+            var page = new AnywhereLoadView();
+            page.Present(new[] { Quick, Pinned, Autosave }, menu: true);
+            page.SetPlace("", "", true, "");
+            string asked = null;
+            page.LoadPrompt = entry => asked = $"Load {entry.Label}?";
+            SaveEntry loaded = null;
+            page.Load += entry => loaded = entry;
+            int quickSaves = 0;
+            page.QuickSave += () => quickSaves++;
+            Assert.That(page.ZoneName, Is.EqualTo("List"));
+
+            page.Navigate(true, false, false, false, false); // Up from the first save: the action bar
+            Assert.That(page.ZoneName, Is.EqualTo("Bar"));
+            page.Navigate(false, false, false, false, true); // Confirm: Quick save
+            Assert.That(quickSaves, Is.EqualTo(1));
+            page.Navigate(false, true, false, false, false); // Down: back to the list
+            Assert.That(page.ZoneName, Is.EqualTo("List"));
+
+            page.Navigate(false, true, false, false, false); // the pinned save
+            Assert.That(page.Selected, Is.SameAs(Pinned));
+            page.Navigate(false, false, false, false, true); // Confirm: its actions, Load first
+            Assert.That(page.ZoneName, Is.EqualTo("Actions"));
+            page.Navigate(false, false, false, false, true); // Confirm: Load asks
+            Assert.That(page.Confirming, Is.True);
+            Assert.That(page.Prompt, Is.EqualTo("Load Boss?"));
+            Assert.That(asked, Is.EqualTo("Load Boss?"));
+            page.Navigate(false, false, false, false, true); // Cancel is the default choice
+            Assert.That(page.Confirming, Is.False);
+            Assert.That(loaded, Is.Null);
+            page.Navigate(false, false, false, false, true); // ask again
+            page.Navigate(false, false, false, true, false); // Right: the action
+            page.Navigate(false, false, false, false, true);
+            Assert.That(loaded, Is.SameAs(Pinned));
+
+            page.GoBack(); // from the actions to the list, not out of the page
+            Assert.That(page.ZoneName, Is.EqualTo("List"));
+        }
+
+        // ---- Undo a load ----
+
+        [Test]
+        public void TheQuickSaveMadeBeforeALoadNeverRemovesTheSaveBeingLoaded()
+        {
+            var library = new SaveLibrary(_root) { QuickSlots = 2 };
+            var oldest = library.Save(Save(1), "", null, SaveLibrary.QuickLabel, false);
+            library.Save(Save(2), "", null, SaveLibrary.QuickLabel, false);
+            library.Save(Save(3), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(library.ReadManagedEntries().Select(e => e.Id), Has.No.Member(oldest.Id), "three saves in two slots: the oldest rotates out");
+
+            oldest = library.ReadManagedEntries().Last();
+            string label = SaveRules.BeforeLoadingLabel(oldest.Label);
+            Assert.That(label, Is.EqualTo("Before loading Quick save"));
+            library.Save(Save(4), "", null, SaveLibrary.QuickLabel, false, oldest.Id); // a full rotation, the oldest spared
+            var undo = library.Save(Save(9), "", null, label, false, oldest.Id);
+
+            var entries = library.ReadManagedEntries();
+            Assert.That(entries[0].Id, Is.EqualTo(undo.Id));
+            Assert.That(entries[0].Label, Is.EqualTo("Before loading Quick save"));
+            Assert.That(library.Load(entries[0]), Is.EqualTo(Save(9)), "the progress from before the load");
+            Assert.That(entries.Select(e => e.Id), Has.Member(oldest.Id), "the save being loaded is still there");
+            Assert.That(library.Load(oldest), Is.EqualTo(Save(2)));
+        }
+
+        [Test]
+        public void SavesMadeBeforeLoadsRotateAmongThemselves()
+        {
+            var library = new SaveLibrary(_root) { QuickSlots = 2 };
+            var mine = library.Save(Save(1), "", null, SaveLibrary.QuickLabel, false);
+            for (int i = 0; i < SaveLibrary.UndoSlots + 2; i++)
+                library.Save(Save(10 + i), "", null, SaveRules.BeforeLoadingLabel("Save " + i), false);
+            var entries = library.ReadManagedEntries();
+            Assert.That(entries.Count(e => e.Label.StartsWith(SaveLibrary.UndoLabel, StringComparison.Ordinal)), Is.EqualTo(SaveLibrary.UndoSlots));
+            Assert.That(entries[0].Label, Is.EqualTo("Before loading Save " + (SaveLibrary.UndoSlots + 1)), "the newest stay");
+            Assert.That(entries.Select(e => e.Id), Has.Member(mine.Id), "loading again and again never pushes out the player's quick save");
+        }
+
+        [Test]
+        public void ALoadKeepsTheProgressOnlyWhereSavingIsAllowedAndSomethingChanged()
+        {
+            Assert.That(SaveRules.KeepsProgress(true, 1, true), Is.True);
+            Assert.That(SaveRules.KeepsProgress(true, 3, true), Is.False, "battle");
+            Assert.That(SaveRules.KeepsProgress(true, 2, true), Is.False, "cutscene");
+            Assert.That(SaveRules.KeepsProgress(true, 4, true), Is.False, "title");
+            Assert.That(SaveRules.KeepsProgress(true, 1, false), Is.False, "nothing changed since the last save");
+            Assert.That(SaveRules.Unsaved(500, -1), Is.True, "nothing saved or loaded in this session");
+            Assert.That(SaveRules.Unsaved(500, 500 - SaveRules.ProgressUpdates), Is.False, "the updates a held game spends on requests");
+            Assert.That(SaveRules.Unsaved(500, 499 - SaveRules.ProgressUpdates), Is.True);
+            Assert.That(SaveRules.LoadPrompt("“Boss”", true, true), Is.EqualTo("Load “Boss”? Your current progress is kept as a quick save first."));
+            Assert.That(SaveRules.LoadPrompt("the autosave", false, true), Is.EqualTo("Load the autosave? Unsaved progress will be lost."));
+            Assert.That(SaveRules.LoadPrompt("the autosave", false, false), Is.EqualTo("Load the autosave? Nothing has changed since your last save."));
+            Assert.That(SaveRules.BeforeLoadingLabel(new string('x', 80)).Length, Is.EqualTo(SaveLibrary.MaxLabel));
+        }
+
+        [Test]
+        public void TheLastSavedLineCountsGameTime()
+        {
+            Assert.That(SaveRules.LastSaved(-1, -1, ""), Is.EqualTo("Not saved yet in this session"));
+            Assert.That(SaveRules.LastSaved(1000, -1, ""), Is.EqualTo("Not saved yet in this session"));
+            Assert.That(SaveRules.LastSaved(1000, 990, "quick save"), Is.EqualTo("Last saved less than a minute ago (quick save)"));
+            Assert.That(SaveRules.LastSaved(1000 + 12 * 60 + 59, 1000, "autosave"), Is.EqualTo("Last saved 12 min ago (autosave)"));
+            Assert.That(SaveRules.LastSaved(1000 + 125 * 60, 1000, "sphere save"), Is.EqualTo("Last saved 2 h 5 min ago (sphere save)"));
+            Assert.That(SaveRules.LastSaved(1000 + 3 * 60, 1000, SaveRules.LoadedKind), Is.EqualTo("Loaded a save 3 min ago, not saved since"));
+            Assert.That(SaveRules.LastSaved(990, 1000, "save"), Is.EqualTo("Last saved less than a minute ago (save)"), "a load put the clock back");
+        }
+
+        [Test]
+        public void RefusalsSayWhy()
+        {
+            Assert.That(SaveRules.Refusal("Loading", SaveRules.LoadReason(3)), Is.EqualTo("Loading is off here: not in battle."));
+            Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(2)), Is.EqualTo("Saving is off here: not during a cutscene."));
+            Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(1)), Is.Empty);
+        }
+
+        // ---- Rename, pin, delete ----
+
+        [Test]
+        public void RenamingANumberedSaveWritesOnlyItsSidecar()
+        {
+            var bytes = Save(1);
+            File.WriteAllBytes(Path.Combine(Anywhere, "ffx_002"), bytes);
+            File.WriteAllText(Path.Combine(Anywhere, "ffx_002.json"), "{\"version\":1,\"metadata\":\"details\"}");
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_007"), Save(2));
+            var library = new SaveLibrary(_root);
+
+            library.Rename(Slot(library, false, 2), "  Before Sin\t ");
+            var renamed = Slot(library, false, 2);
+            Assert.That(renamed.Label, Is.EqualTo("Before Sin"));
+            Assert.That(renamed.Named, Is.True);
+            Assert.That(renamed.metadata, Is.EqualTo("details"), "the sidecar's details stay");
+            Assert.That(File.ReadAllBytes(Path.Combine(Anywhere, "ffx_002")), Is.EqualTo(bytes), "the game's file is never touched");
+
+            library.Rename(Slot(library, true, 7), "Luca"); // a Classic save with no sidecar gets one
+            Assert.That(Slot(library, true, 7).Label, Is.EqualTo("Luca"));
+            Assert.That(Names(Classic), Is.EqualTo(new[] { "ffx_007", "ffx_007.json" }));
+
+            library.Rename(renamed, "");
+            Assert.That(Slot(library, false, 2).Label, Is.EqualTo("Save 2"), "an empty name gives the number back");
+            Assert.That(Slot(library, false, 2).Named, Is.False);
+            Assert.That(Slot(library, false, 2).metadata, Is.EqualTo("details"));
+        }
+
+        [Test]
+        public void ANamedSaveKeepsItsNameWhenSavedOver()
+        {
+            File.WriteAllBytes(Path.Combine(Anywhere, "ffx_001"), Save(1));
+            var library = new SaveLibrary(_root);
+            library.Rename(Slot(library, false, 1), "Kilika");
+            library.WriteNumbered(false, Slot(library, false, 1), Save(2), "new details");
+            var entry = Slot(library, false, 1);
+            Assert.That(entry.Label, Is.EqualTo("Kilika"));
+            Assert.That(entry.metadata, Is.EqualTo("new details"));
+            Assert.That(library.Load(entry), Is.EqualTo(Save(2)));
+        }
+
+        [Test]
+        public void TheAutosaveIsNeverRenamedOrDeleted()
+        {
+            var bytes = Save(1);
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_000"), bytes);
+            var library = new SaveLibrary(_root);
+            var auto = Slot(library, true, 0);
+            Assert.Throws<IOException>(() => library.Rename(auto, "Mine"));
+            Assert.Throws<IOException>(() => library.DeleteNumbered(auto));
+            Assert.That(Names(Classic), Is.EqualTo(new[] { "ffx_000" }));
+            Assert.That(File.ReadAllBytes(Path.Combine(Classic, "ffx_000")), Is.EqualTo(bytes));
+        }
+
+        [Test]
+        public void RenamingAndPinningAQuickSave()
+        {
+            var library = new SaveLibrary(_root) { QuickSlots = 1 };
+            var quick = library.Save(Save(1), "{\"place\":26}", null, SaveLibrary.QuickLabel, false);
+            library.Rename(quick, "Before the trial");
+            quick = library.ReadManagedEntries()[0];
+            Assert.That(quick.Label, Is.EqualTo("Before the trial"));
+            Assert.That(quick.Kept, Is.False, "renaming does not pin");
+            Assert.That(quick.metadata, Is.EqualTo("{\"place\":26}"));
+
+            library.SetKept(quick, true);
+            library.Save(Save(2), "", null, SaveLibrary.QuickLabel, false);
+            library.Save(Save(3), "", null, SaveLibrary.QuickLabel, false);
+            var entries = library.ReadManagedEntries();
+            Assert.That(entries.Count, Is.EqualTo(2), "one slot, plus the pinned save");
+            var pinned = entries.Single(e => e.Id == quick.Id);
+            Assert.That(pinned.Kept, Is.True);
+            Assert.That(pinned.Label, Is.EqualTo("Before the trial"), "pinning keeps the name");
+
+            library.Rename(pinned, "");
+            Assert.That(library.ReadManagedEntries().Single(e => e.Id == quick.Id).Label, Is.EqualTo(SaveLibrary.QuickLabel));
+            library.SetKept(pinned, false);
+            library.Save(Save(4), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(library.ReadManagedEntries().Select(e => e.Id), Has.No.Member(quick.Id), "unpinned: it rotates again");
+        }
+
+        [Test]
+        public void DeletingANumberedSaveRemovesItFromTheListAndKeepsACopy()
+        {
+            var bytes = Save(1);
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_000"), Save(9));
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_003"), bytes);
+            File.WriteAllText(Path.Combine(Classic, "ffx_003.json"), "{\"version\":1,\"label\":\"Old\"}");
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_003.png"), new byte[] { 1 });
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_004"), new byte[0]); // damaged, no backup
+            var library = new SaveLibrary(_root);
+
+            library.DeleteNumbered(Slot(library, true, 3));
+            library.DeleteNumbered(Slot(library, true, 4));
+
+            Assert.That(library.IndexSlots(true), Is.EqualTo(new[] { 0 }));
+            Assert.That(Names(Classic), Is.EqualTo(new[] { "ffx_000", "ffx_003.bak" }), "sidecars gone; the save's bytes stay as its backup");
+            Assert.That(File.ReadAllBytes(Path.Combine(Classic, "ffx_003.bak")), Is.EqualTo(bytes));
+            Assert.That(library.Repair(0), Is.Empty, "a deleted save is not brought back by the repair");
+            Assert.That(library.IndexSlots(true), Is.EqualTo(new[] { 0 }));
+            // the number is used again: the old backup must not be taken for the new save's
+            library.KeepAsSave(Slot(library, true, 0));
+            library.KeepAsSave(Slot(library, true, 0));
+            library.KeepAsSave(Slot(library, true, 0));
+            Assert.That(File.Exists(Path.Combine(Classic, "ffx_003.bak")), Is.False);
+            Assert.That(library.IndexSlots(true), Is.EqualTo(new[] { 0, 1, 2, 3 }));
+        }
+
+        [Test]
+        public void LabelsAreOneShortLine()
+        {
+            Assert.That(SaveLibrary.CleanLabel(null), Is.Empty);
+            Assert.That(SaveLibrary.CleanLabel("  a\r\nb\0 "), Is.EqualTo("ab"));
+            Assert.That(SaveLibrary.CleanLabel(new string('y', 200)).Length, Is.EqualTo(SaveLibrary.MaxLabel));
+        }
+
+        // ---- Settings ----
+
+        [Test]
+        public void QuickSlotsStayInRange()
+        {
+            var library = new SaveLibrary(_root);
+            Assert.That(library.QuickSlots, Is.EqualTo(10), "the default");
+            library.QuickSlots = 0; Assert.That(library.QuickSlots, Is.EqualTo(1));
+            library.QuickSlots = 500; Assert.That(library.QuickSlots, Is.EqualTo(99));
+            Assert.That(new UserSettings().QuickSlots, Is.EqualTo(10));
+            Assert.That(new UserSettings().AnywhereSaves, Is.True);
+            Assert.That(OptionsPanel.NearestQuickSlots(10), Is.EqualTo(10));
+            Assert.That(OptionsPanel.NearestQuickSlots(12), Is.EqualTo(10));
+            Assert.That(OptionsPanel.NearestQuickSlots(99), Is.EqualTo(50));
+            Assert.That(OptionsPanel.NearestQuickSlots(1), Is.EqualTo(3));
+
+            new UserSettings { QuickSlots = 1000, AnywhereSaves = false }.Save(_root);
+            var read = UserSettings.Load(_root);
+            Assert.That(read.QuickSlots, Is.EqualTo(99));
+            Assert.That(read.AnywhereSaves, Is.False);
+        }
+
+        // ---- The Esc menu's rows ----
+
+        private void Build()
+        {
+            _host = new GameObject("Saves menu test");
+            var ui = _host.AddComponent<Ui>(); // Awake does not run in EditMode: only the helpers are used
+            _view = new PauseView(new VisualElement(), ui);
+            _view.OpenForTest();
+        }
+
+        [Test]
+        public void HomeHasASavesRowAfterResumeThatOpensThePage()
+        {
+            Build();
+            int shown = 0, hidden = 0, presses = 0;
+            _view.SavesPage = on => { if (on) shown++; else hidden++; };
+            _view.SavesInput = _ => presses++;
+            Assert.That((int)PauseView.HomeRow.Saves, Is.EqualTo((int)PauseView.HomeRow.Resume + 1));
+
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });
+            Assert.That(_view.Cursor, Is.EqualTo((int)PauseView.HomeRow.Saves));
+            _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true });
+            Assert.That(_view.Screen, Is.EqualTo("Saves"));
+            Assert.That(shown, Is.EqualTo(1));
+
+            // every press on the page is the page's, Back and Escape included
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true, Escape = true });
+            Assert.That(presses, Is.EqualTo(2));
+            Assert.That(_view.Screen, Is.EqualTo("Saves"));
+
+            _view.CloseSaves();
+            Assert.That(_view.Screen, Is.EqualTo("Home"));
+            Assert.That(_view.Cursor, Is.EqualTo((int)PauseView.HomeRow.Saves), "back on the row it came from");
+            Assert.That(hidden, Is.EqualTo(1));
+
+            _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true });
+            _view.Resume();
+            Assert.That(_view.Blocking, Is.False);
+            Assert.That(hidden, Is.EqualTo(2), "closing the menu hides the page");
+        }
+
+        [Test]
+        public void TheQuitPageOffersQuickSaveAndQuitOnlyWhereSavingIsAllowed()
+        {
+            Build();
+            var snapshot = new Snapshot { World = new World { Map = 70, PlayerControl = true } };
+            bool can = true;
+            int asked = 0;
+            _view.CanQuickSave = () => can;
+            _view.QuickSaveAndQuit = () => { asked++; return true; };
+            _view.SelectHome(PauseView.HomeRow.Quit);
+            _view.TickOpen(snapshot, false);
+            Assert.That(_view.Screen, Is.EqualTo("Quit"));
+            Assert.That(_view.RowCountForTest, Is.EqualTo(3));
+
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });
+            Assert.That(_view.Cursor, Is.EqualTo(2));
+            _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true });
+            Assert.That(asked, Is.EqualTo(1));
+            Assert.That(_view.Screen, Is.EqualTo("Quit"), "the menu stays up until the save is written");
+
+            can = false; // a battle started behind the menu, or the title
+            _view.TickOpen(snapshot, false);
+            Assert.That(_view.RowCountForTest, Is.EqualTo(2));
+            Assert.That(_view.Cursor, Is.EqualTo(0), "the cursor goes to Keep playing, never to Quit to desktop");
+        }
+    }
+}

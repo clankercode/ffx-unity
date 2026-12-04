@@ -73,6 +73,8 @@ namespace FFXU.Runtime.Saves
         [NonSerialized] public bool Classic, Stock;
         /// <summary>A numbered slot whose file is empty or cut short and has no backup: listed, never loaded.</summary>
         [NonSerialized] public bool Damaged;
+        /// <summary>A numbered save whose label the player chose (the sidecar's); otherwise it is "Save N".</summary>
+        [NonSerialized] public bool Named;
         [NonSerialized] public string File = "", Thumbnail = "";
         public string Id => id;
         public string Label => label;
@@ -125,6 +127,16 @@ namespace FFXU.Runtime.Saves
         /// <summary>A slot written less than this long ago may be a write in progress: <see cref="Repair"/> leaves it.</summary>
         public const double RepairAgeSeconds = 2;
         private const string BackupSuffix = ".bak";
+        /// <summary>The label a quick save gets, and the longest label a save can have.</summary>
+        public const string QuickLabel = "Quick save";
+        public const int MaxLabel = 48;
+        /// <summary>How the quick save made before a load is labelled ("Before loading Save 3"), and how many of them
+        /// are kept.</summary>
+        public const string UndoLabel = "Before loading ";
+        public const int UndoSlots = 3;
+        private int _quickSlots = 10;
+        /// <summary>How many quick saves rotate (the oldest that is not pinned goes first). 1 to 99; the default is 10.</summary>
+        public int QuickSlots { get => _quickSlots; set => _quickSlots = Math.Max(1, Math.Min(99, value)); }
         private readonly string _root, _quick;
         private readonly object _gate = new();
         public SaveLibrary(string data)
@@ -224,7 +236,13 @@ namespace FFXU.Runtime.Saves
             if (IsPlain(backup, false)) System.IO.File.Delete(backup);
         }
 
-        public SaveEntry Save(byte[] bytes, string metadata, byte[]? thumbnail, string label, bool kept)
+        /// <summary>
+        /// Writes a quick save and rotates the unpinned ones: the newest <see cref="QuickSlots"/> stay. The saves made
+        /// before a load ("Before loading …", <see cref="UndoLabel"/>) rotate among themselves, <see cref="UndoSlots"/>
+        /// of them: loading the same save again and again never pushes out a quick save the player made.
+        /// </summary>
+        /// <param name="protect">A quick save the rotation must not remove this time (the one about to be loaded).</param>
+        public SaveEntry Save(byte[] bytes, string metadata, byte[]? thumbnail, string label, bool kept, string? protect = null)
         {
             if (bytes.Length != SaveSize) throw new InvalidDataException("Not an FFX PC save.");
             lock (_gate)
@@ -232,7 +250,7 @@ namespace FFXU.Runtime.Saves
                 EnsureDirectory(_root);
                 EnsureDirectory(Path.Combine(_root, "anywhere"));
                 EnsureDirectory(_quick);
-                var entry = new SaveEntry { id = Guid.NewGuid().ToString("N"), label = label, kept = kept,
+                var entry = new SaveEntry { id = Guid.NewGuid().ToString("N"), label = CleanLabel(label), kept = kept,
                     saved = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), metadata = metadata };
                 var pending = Path.Combine(_quick, ".write-" + entry.id);
                 var final = Path.Combine(_quick, entry.id);
@@ -246,21 +264,108 @@ namespace FFXU.Runtime.Saves
                 }
                 finally { if (Directory.Exists(pending)) Directory.Delete(pending, true); }
                 var entries = ReadQuick();
-                for (int i = 0, quick = 0; i < entries.Count; ++i)
-                    if (!entries[i].Kept && ++quick > 10) Delete(entries[i]);
+                for (int i = 0, quick = 0, undo = 0; i < entries.Count; ++i)
+                {
+                    var old = entries[i];
+                    if (old.Kept || old.Id == protect) continue;
+                    if (old.label.StartsWith(UndoLabel, StringComparison.Ordinal) ? ++undo > UndoSlots : ++quick > _quickSlots) Delete(old);
+                }
                 SetPaths(entry, final);
                 return entry;
             }
         }
 
-        public void Keep(SaveEntry entry, string label)
+        /// <summary>Pins a quick save (it no longer rotates) and sets its label.</summary>
+        public void Keep(SaveEntry entry, string label) => Edit(entry, label, true);
+        /// <summary>Pins or unpins a quick save; its label stays.</summary>
+        public void SetKept(SaveEntry entry, bool kept) => Edit(entry, entry.label, kept);
+
+        /// <summary>A label as it is stored: one line, trimmed, at most <see cref="MaxLabel"/> characters.</summary>
+        public static string CleanLabel(string? label)
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (char c in label ?? "")
+                if (!char.IsControl(c) && !char.IsSurrogate(c)) text.Append(c);
+            string clean = text.ToString().Trim();
+            return clean.Length > MaxLabel ? clean.Substring(0, MaxLabel).TrimEnd() : clean;
+        }
+
+        /// <summary>
+        /// Sets a save's label (the sidecar's; the game's file is never touched). A quick save keeps whether it is
+        /// pinned. A numbered save gets or keeps a sidecar beside it; an empty label gives back "Save N". The autosave
+        /// has no label of its own: the game rewrites it.
+        /// </summary>
+        public void Rename(SaveEntry entry, string label)
+        {
+            label = CleanLabel(label);
+            if (!entry.Stock) { Edit(entry, label.Length == 0 ? QuickLabel : label, entry.kept); return; }
+            lock (_gate)
+            {
+                var (directory, slot, file) = NumberedFile(entry);
+                if (slot == 0) throw new IOException("The autosave can't be renamed.");
+                string path = file + ".json";
+                var sidecar = new SaveEntry();
+                if (SidecarExists(path))
+                {
+                    if (!IsPlain(path, false) || new FileInfo(path).Length > 65536) throw new IOException("Save sidecar must be a regular file.");
+                    try { sidecar = JsonUtility.FromJson<SaveEntry>(System.IO.File.ReadAllText(path)) ?? new SaveEntry(); }
+                    catch (ArgumentException) { sidecar = new SaveEntry(); }
+                }
+                sidecar.version = 1; sidecar.label = label;
+                string temp = Path.Combine(directory, ".edit-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    WriteDurable(temp, System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(sidecar)));
+                    if (SidecarExists(path)) System.IO.File.Replace(temp, path, null);
+                    else System.IO.File.Move(temp, path);
+                }
+                finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
+            }
+        }
+
+        private (string Directory, int Slot, string File) NumberedFile(SaveEntry entry)
+        {
+            var directory = StockDirectory(entry.Classic);
+            if (!entry.Stock || directory == null
+                || !int.TryParse(entry.Id, NumberStyles.None, CultureInfo.InvariantCulture, out int slot))
+                throw new IOException("Not a numbered save.");
+            string file = SlotPath(directory, slot);
+            if (!IsPlain(file, false)) throw new IOException("The save is no longer there.");
+            return (directory, slot, file);
+        }
+
+        /// <summary>
+        /// Removes a numbered save (never the autosave) with its sidecar and picture. A whole save stays beside its
+        /// old place as <c>ffx_NNN.bak</c> until the number is used again, so a delete can be undone by hand; a
+        /// damaged one is removed outright.
+        /// </summary>
+        public void DeleteNumbered(SaveEntry entry)
+        {
+            lock (_gate)
+            {
+                var (_, slot, file) = NumberedFile(entry);
+                if (slot == 0) throw new IOException("The autosave can't be deleted: the game writes it again.");
+                string backup = file + BackupSuffix;
+                if (SidecarExists(backup) && !IsPlain(backup, false)) throw new IOException("The save's backup must be a regular file.");
+                foreach (var suffix in new[] { ".json", ".png" })
+                    if (IsPlain(file + suffix, false)) System.IO.File.Delete(file + suffix);
+                if (new FileInfo(file).Length == SaveSize)
+                {
+                    if (SidecarExists(backup)) System.IO.File.Replace(file, backup, null);
+                    else System.IO.File.Move(file, backup);
+                }
+                else System.IO.File.Delete(file);
+            }
+        }
+
+        private void Edit(SaveEntry entry, string label, bool kept)
         {
             lock (_gate)
             {
                 var dir = EntryDirectory(entry);
                 var sidecar = Path.Combine(dir, "save.json");
                 if (!IsPlain(sidecar, false)) throw new IOException("Missing save details.");
-                var edited = new SaveEntry { id = entry.id, label = label, kept = true,
+                var edited = new SaveEntry { id = entry.id, label = CleanLabel(label), kept = kept,
                     saved = entry.saved, metadata = entry.metadata };
                 var temp = Path.Combine(dir, ".edit-" + Guid.NewGuid().ToString("N"));
                 try
@@ -535,7 +640,8 @@ namespace FFXU.Runtime.Saves
                     if (sidecar?.version == 1)
                     {
                         entry.metadata = sidecar.metadata;
-
+                        string label = CleanLabel(sidecar.label);
+                        if (slot != 0 && label.Length != 0) { entry.label = label; entry.Named = true; }
                     }
                 }
                 catch (ArgumentException) { }
@@ -575,10 +681,12 @@ namespace FFXU.Runtime.Saves
                 }
                 string target = SlotPath(directory, slot);
                 string staged = Path.Combine(directory, ".write-" + Guid.NewGuid().ToString("N"));
+                // saving over a save the player named keeps its name
+                string kept = overwrite is { Named: true } ? CleanLabel(overwrite.label) : "";
                 var sidecars = new[]
                 {
-                    (Suffix: ".json", Bytes: metadata == null ? null : System.Text.Encoding.UTF8.GetBytes(
-                        JsonUtility.ToJson(new SaveEntry { metadata = metadata }))),
+                    (Suffix: ".json", Bytes: metadata == null && kept.Length == 0 ? null : System.Text.Encoding.UTF8.GetBytes(
+                        JsonUtility.ToJson(new SaveEntry { metadata = metadata ?? "", label = kept }))),
                     (Suffix: ".png", Bytes: thumbnail),
                 };
                 // Publish sidecars first, then commit the game file. Readers of this
@@ -651,13 +759,40 @@ namespace FFXU.Runtime.Saves
             lock (_gate) return StockDirectory(classic) is { } directory ? SlotPath(directory, 0) : null;
         }
 
-        public SaveEntry CopyAutosave(bool classic)
+        public SaveEntry CopyAutosave(bool classic) => KeepAsSave(new SaveEntry { id = "0", Stock = true, Classic = classic });
+
+        /// <summary>
+        /// "Keep as a save" (the owner's "promote", 2026-12-04): copies the autosave or a quick save byte for byte, with
+        /// its sidecar and picture, to the next free numbered slot of the same book. Books never mix: the Classic
+        /// autosave becomes a Classic save; the Anywhere autosave and every quick save become Anywhere saves. The
+        /// source stays as it is. A quick save's own label goes with it; "Quick save" becomes "Save N".
+        /// </summary>
+        public SaveEntry KeepAsSave(SaveEntry entry)
         {
             lock (_gate)
             {
-                var directory = StockDirectory(classic) ?? throw new IOException("No autosave in this book.");
-                var source = SlotPath(directory, 0);
-                var bytes = Load(new SaveEntry { id = "0", Stock = true, Classic = classic });
+                bool classic = entry.Stock && entry.Classic;
+                if (entry.Stock && entry.Id != "0") throw new IOException("This is already a kept save.");
+                var bytes = Load(entry);
+                string source, sourcePicture;
+                byte[]? details = null;
+                if (entry.Stock)
+                {
+                    source = SlotPath(StockDirectory(classic) ?? throw new IOException("No autosave in this book."), 0);
+                    sourcePicture = source + ".png";
+                    if (IsPlain(source + ".json", false) && new FileInfo(source + ".json").Length <= 65536)
+                        details = System.IO.File.ReadAllBytes(source + ".json");
+                }
+                else
+                {
+                    string quick = EntryDirectory(entry);
+                    sourcePicture = Path.Combine(quick, "preview.png");
+                    string label = CleanLabel(entry.label);
+                    details = System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(
+                        new SaveEntry { metadata = entry.metadata, label = label == QuickLabel ? "" : label }));
+                    EnsureDirectory(Path.Combine(_root, "anywhere"));
+                }
+                var directory = StockDirectory(classic) ?? throw new IOException("This book has no folder yet.");
                 var occupied = new HashSet<int>(SlotNumbers(directory));
                 int slot = 1;
                 string target;
@@ -673,14 +808,17 @@ namespace FFXU.Runtime.Saves
                 try
                 {
                     WriteDurable(staged, bytes);
-                    foreach (var (suffix, maxBytes) in new[] { (".json", 65536), (".png", 1024 * 1024) })
+                    if (details != null)
                     {
-                        var from = source + suffix;
-                        if (!IsPlain(from, false) || new FileInfo(from).Length > maxBytes) continue;
-                        var to = target + suffix;
-                        System.IO.File.Copy(from, staged + suffix);
-                        System.IO.File.Move(staged + suffix, to);
-                        published.Add(to);
+                        WriteDurable(staged + ".json", details);
+                        System.IO.File.Move(staged + ".json", target + ".json");
+                        published.Add(target + ".json");
+                    }
+                    if (IsPlain(sourcePicture, false) && new FileInfo(sourcePicture).Length <= 2 * 1024 * 1024)
+                    {
+                        System.IO.File.Copy(sourcePicture, staged + ".png");
+                        System.IO.File.Move(staged + ".png", target + ".png");
+                        published.Add(target + ".png");
                     }
                     DropStaleBackup(target);
                     System.IO.File.Move(staged, target);

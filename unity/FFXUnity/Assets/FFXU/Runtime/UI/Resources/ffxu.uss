@@ -43,7 +43,28 @@
 .save-picture { height: 150px; flex-shrink: 0; background-color: #091f29; }
 .save-button { color: #f4f5ec; background-color: #142e38; border-width: 1px; border-color: #426a70; margin-right: 6px; margin-bottom: 3px; font-size: 17px; white-space: normal; }
 .save-button:hover, .save-button:focus { background-color: #27535b; border-color: #84c8ba; }
-/* The save notice over the game: top right, below the speed notice, about 5 s. */
-.save-notice { position: absolute; top: 72px; right: 24px; max-width: 520px; padding: 8px 16px; white-space: normal; font-size: 18px; color: #f1e9cd; background-color: rgba(20, 57, 68, 0.9); border-width: 1px; border-color: #4c777a; border-radius: 4px; }
+/* The save notice over the game: top right, below the speed notice, about 5 s; a quick save adds its picture. */
+.save-notice { position: absolute; top: 72px; right: 24px; max-width: 520px; padding: 8px 16px; flex-direction: row; align-items: center; background-color: rgba(20, 57, 68, 0.9); border-width: 1px; border-color: #4c777a; border-radius: 4px; }
+.save-notice-text { white-space: normal; flex-shrink: 1; margin: 0; font-size: 18px; color: #f1e9cd; }
+.save-notice-picture { width: 96px; height: 54px; margin-right: 12px; flex-shrink: 0; background-color: #091f29; }
+/* The Esc menu's Saves page: the action bar, the keys' highlight (nothing there takes UI Toolkit's focus), the hint. */
+.save-menu-bar { align-items: center; margin-bottom: 6px; }
+.save-last { color: #c3ddd4; font-size: 16px; margin: 0 0 3px 8px; flex-shrink: 1; white-space: normal; }
+.save-button-selected, .save-button-selected:hover { background-color: #326069; border-color: #f3c787; border-left-color: #f3c787; color: #ffe1aa; }
+.save-button:disabled { opacity: 0.55; }
+.save-name { margin: 4px 0 6px 0; max-width: 520px; font-size: 18px; }
+.save-name .unity-base-text-field__input { color: #f4f5ec; background-color: #091f29; border-color: #84c8ba; padding: 6px 8px; }
+.save-hint { color: #ace0d4; font-size: 15px; margin: 6px 0 0 0; white-space: normal; }
+/* Only the list and the details give way when the page is short of room; nothing else is squeezed onto its neighbour. */
+#save-screen > * { flex-shrink: 0; }
+#save-screen > .save-body { flex-shrink: 1; }
+/* The save screens' scroll bars: a thin thumb in the panel's colours, no arrow buttons. */
+#save-screen .unity-scroller--vertical { width: 10px; border-width: 0; background-color: rgba(0,0,0,0); }
+#save-screen .unity-scroller--vertical > .unity-repeat-button { display: none; }
+#save-screen .unity-scroller--vertical > .unity-slider { margin-top: 0; margin-bottom: 0; width: 10px; }
+#save-screen .unity-scroller--vertical .unity-base-slider__tracker { background-color: #0d2730; border-width: 0; }
+#save-screen .unity-scroller--vertical .unity-base-slider__dragger { left: 2px; width: 6px; background-color: #426a70; border-width: 0; border-radius: 3px; }
+#save-screen .unity-scroller--vertical .unity-base-slider__dragger:hover { background-color: #84c8ba; }
+#save-screen .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
 .save-tab { border-bottom-width: 3px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
 .save-tab-selected, .save-tab-selected:disabled { color: #ffe1aa; background-color: #21464d; border-bottom-color: #f3c787; opacity: 1; }

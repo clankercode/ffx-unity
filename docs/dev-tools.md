@@ -54,6 +54,19 @@ The checks, on a box (`tools/xleft.sh run --headless`), with one data folder for
 
 Pictures of the notices and the damaged row go to `selftest-shots/` in the data folder. The native test `tests/save_guard.rs` is the same gate without a player.
 
+## The Esc menu's Saves page
+
+Two checks, each on a fresh data folder (`tools/xleft.sh run --headless -- ...` gives one), with `--language=en --assume-focus`. They drive the page with the menu's own presses (`PauseView.HandleOpenInput`).
+
+1. `--selftest-saves-menu --devsave=7 --battle=3,0,0`:
+   - In the field: the quick save key (its notice must carry the save's picture), then Esc → Saves → Quick save → Keep as a save → Load. The kept save must be Anywhere save 1, byte-identical to the quick save, with its sidecar and picture. That load asks "Nothing has changed since your last save" and makes no extra save.
+   - After a few seconds of play, the same load again: the confirmation must say the progress is kept, and a quick save "Before loading Save 1" must be there afterwards.
+   - In the battle: the key and the page refuse with "Not in battle" (Load, Quick save, Load the latest quick save), and Keep as a save, Rename and Delete still work. With "Save anywhere" off, Quick save and Keep are hidden and the list, Load and Rename stay. The Quit page has no "Quick save and quit" row there.
+   - Without `--battle` the run ends after the field part.
+2. `--selftest-saves-menu=quit --devsave=7`: the Quit page's third row, "Quick save and quit", must write one quick save and end the run.
+
+Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
