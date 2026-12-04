@@ -108,7 +108,8 @@ namespace FFXU.Tests.EditMode
             {
                 var directory = Directory.CreateDirectory(Path.Combine(root, "anywhere")).FullName;
                 var slot = Path.Combine(directory, "ffx_001");
-                File.WriteAllBytes(slot, new byte[SaveLibrary.SaveSize]);
+                var original = TestSaves.Good(7);
+                File.WriteAllBytes(slot, original);
                 File.WriteAllText(slot + ".json", "{\"version\":1,\"metadata\":\"old\"}");
                 File.WriteAllBytes(slot + ".png", new byte[] { 1, 2, 3 });
                 var library = new SaveLibrary(root);
@@ -127,7 +128,7 @@ namespace FFXU.Tests.EditMode
                 if (withPicture) Assert.That(File.ReadAllBytes(updated.Thumbnail), Is.EqualTo(picture));
                 else Assert.That(updated.Thumbnail, Is.Empty);
                 // the save that was overwritten stays beside the slot as its backup (the empty-save guard)
-                Assert.That(File.ReadAllBytes(slot + ".bak"), Is.EqualTo(new byte[SaveLibrary.SaveSize]));
+                Assert.That(File.ReadAllBytes(slot + ".bak"), Is.EqualTo(original));
                 Assert.That(Directory.GetFileSystemEntries(directory),
                     Has.Length.EqualTo(2 + (withMetadata ? 1 : 0) + (withPicture ? 1 : 0)));
             }

@@ -110,5 +110,58 @@ namespace FFXU.Runtime.Saves
             string ago = minutes == 0 ? "less than a minute ago" : minutes < 60 ? $"{minutes} min ago" : $"{minutes / 60} h {minutes % 60} min ago";
             return kind == LoadedKind ? $"Loaded a save {ago}, not saved since" : $"Last saved {ago} ({kind})";
         }
+
+        internal const string AutosaveKind = "autosave";
+    }
+
+    /// <summary>
+    /// When the game was last saved or loaded in this session (the Saves page's "Last saved" line, and whether a load
+    /// first keeps the progress). Fed once a frame by <see cref="Tick"/> with the game's update count and play time.
+    /// The autosave counts for the line but never as kept progress: the room a load enters writes the autosave
+    /// again, so it is no copy of the progress a load would throw away.
+    /// </summary>
+    internal sealed class SaveProgress
+    {
+        // a load is on its way: 1 asked, 2 the game left the place it was in; it counts as kept once the player has
+        // control again (the updates of the map load are not play)
+        private int _loadStage;
+        private long _loadAtUpdate, _keptAtUpdate = -1;
+        private bool _savedSinceLoad;
+        internal long Update { get; private set; }
+        internal long Play { get; private set; } = -1;
+        internal long SavedAtPlay { get; private set; } = -1;
+        internal string Kind { get; private set; } = "";
+        /// <summary>Changes with every save or load recorded (a cache of the "Last saved" line checks it).</summary>
+        internal int Changes { get; private set; }
+        /// <summary>Whether the game was played since its last save that a load would not overwrite, or its last load.</summary>
+        internal bool Unsaved => _loadStage == 0 && SaveRules.Unsaved(Update, _keptAtUpdate);
+
+        /// <summary>One frame: the game's update count, its play time (below 0: unknown) and whether the player has
+        /// control in a settled place.</summary>
+        internal void Tick(long update, long play, bool control)
+        {
+            Update = update;
+            if (play >= 0) Play = play;
+            if (_loadStage == 1 && (!control || Update - _loadAtUpdate > 150)) _loadStage = 2;
+            else if (_loadStage == 2 && control)
+            {
+                // the loaded save stands where it was: nothing is unsaved until the game is played
+                _loadStage = 0;
+                _keptAtUpdate = Update;
+                if (!_savedSinceLoad) Saved(SaveRules.LoadedKind, -1);
+            }
+        }
+
+        /// <summary>A save was written (or a load ended): its kind and the play time it holds (below 0: now).</summary>
+        internal void Saved(string kind, long playSeconds)
+        {
+            Kind = kind;
+            ++Changes;
+            _savedSinceLoad |= kind != SaveRules.LoadedKind;
+            SavedAtPlay = playSeconds >= 0 ? playSeconds : Play;
+            if (kind != SaveRules.AutosaveKind) _keptAtUpdate = Update;
+        }
+
+        internal void LoadQueued() { _loadStage = 1; _loadAtUpdate = Update; _savedSinceLoad = false; }
     }
 }

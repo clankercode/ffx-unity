@@ -231,11 +231,28 @@ pub(super) fn is_good(bytes: &[u8]) -> bool {
     ffx_menu::tk::crc(&checked) == stored
 }
 
+/// Writes `bytes` to a new file beside `target`, flushes it to the disk and
+/// renames it into place: a stop leaves the old file or the new one. The
+/// temporary file is always created fresh (`create_new` never follows a link
+/// someone left at its name); a leftover from an earlier stop is removed
+/// first, and only when it is a plain file.
 fn write_through_temporary(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
     let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
     let temporary = target.with_file_name(name);
-    let written = std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, target));
+    if std::fs::symlink_metadata(&temporary).is_ok_and(|m| m.file_type().is_file() || m.file_type().is_symlink()) {
+        std::fs::remove_file(&temporary)?;
+    }
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, target));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
@@ -365,6 +382,24 @@ mod tests {
         std::os::unix::fs::symlink(&outside, dir.join("ffx_001.bak")).unwrap();
         assert!(restore(&slot).is_err());
         assert_eq!(std::fs::read(&slot).unwrap(), Vec::<u8>::new());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_left_at_the_temporary_name_is_never_written_through() {
+        let dir = folder("temporary-link");
+        let outside = dir.join("outside");
+        std::fs::write(&outside, b"not a save").unwrap();
+        let slot = dir.join("ffx_001");
+        std::fs::write(&slot, save(5)).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("ffx_001.bak.tmp")).unwrap();
+        assert_eq!(keep_backup(&slot), Ok(true));
+        assert_eq!(std::fs::read(&outside).unwrap(), b"not a save", "the link's target is untouched");
+        let backup = dir.join("ffx_001.bak");
+        assert!(std::fs::symlink_metadata(&backup).unwrap().file_type().is_file(), "the backup is a file, not the link");
+        assert_eq!(std::fs::read(&backup).unwrap(), save(5));
+        assert!(std::fs::symlink_metadata(dir.join("ffx_001.bak.tmp")).is_err(), "no temporary name is left");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

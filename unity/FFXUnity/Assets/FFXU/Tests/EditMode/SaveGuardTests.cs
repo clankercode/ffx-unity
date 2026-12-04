@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FFXU.Runtime.Saves;
@@ -25,12 +26,7 @@ namespace FFXU.Tests.EditMode
         [TearDown]
         public void TearDown() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 
-        private static byte[] Save(int seed)
-        {
-            var bytes = new byte[SaveLibrary.SaveSize];
-            new Random(seed).NextBytes(bytes);
-            return bytes;
-        }
+        private static byte[] Save(int seed) => TestSaves.Good(seed);
 
         private static string[] Names(string directory) =>
             Directory.GetFileSystemEntries(directory).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
@@ -112,6 +108,117 @@ namespace FFXU.Tests.EditMode
             Assert.That(library.IndexSlotsNewestFirst(false), Is.EqualTo(new[] { 1 }));
             Assert.That(library.Read().FindAll(e => e.Stock), Has.Count.EqualTo(1));
             Assert.That(library.Repair(0), Is.Empty);
+        }
+
+        /// <summary>
+        /// The overwrite of a numbered save, stopped at every step (a stop of the process leaves exactly what is on
+        /// the disk then): the slot always holds a whole save, the old one or the new one, and the old one is always
+        /// somewhere a player gets it back from (the slot or its backup). Each step is one whole file or one rename:
+        /// on Linux, Unity's Mono does <c>File.Replace(staged, target, null)</c> as a single <c>rename</c> (traced
+        /// with strace, 2026-12-04: no unlink or second rename of the target).
+        /// </summary>
+        [Test]
+        public void AnOverwriteStoppedAtAnyStepLeavesAWholeSave()
+        {
+            var library = new SaveLibrary(_root);
+            library.WriteNumbered(false, null, Save(1), "first", new byte[] { 1 });
+            var entry = library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0];
+            string slot = Path.Combine(Anywhere, "ffx_001"), backup = slot + ".bak";
+            var steps = new List<string>();
+            try
+            {
+                SaveLibrary.StepForTest = step =>
+                {
+                    steps.Add(step);
+                    var now = File.ReadAllBytes(slot);
+                    bool old = now.SequenceEqual(Save(1)), made = now.SequenceEqual(Save(2));
+                    Assert.That(old || made, Is.True, $"at '{step}' the slot holds a whole save");
+                    if (!made) return;
+                    Assert.That(File.Exists(backup) && File.ReadAllBytes(backup).SequenceEqual(Save(1)), Is.True,
+                        $"at '{step}' the old save is the backup once the new one is in the slot");
+                };
+                library.WriteNumbered(false, entry, Save(2), "second", new byte[] { 2 });
+            }
+            finally { SaveLibrary.StepForTest = null; }
+            Assert.That(steps, Is.EqualTo(new[] { "staged", "sidecars staged", "published .json", "published .png",
+                "backup staged", "backup kept", "committed" }));
+            Assert.That(File.ReadAllBytes(slot), Is.EqualTo(Save(2)));
+            Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Save(1)));
+        }
+
+        /// <summary>A failure at any step (a full disk, a file taken) leaves the old save in its slot, with its own
+        /// sidecars, and no temporary file.</summary>
+        [TestCase("staged")]
+        [TestCase("sidecars staged")]
+        [TestCase("published .json")]
+        [TestCase("published .png")]
+        [TestCase("backup staged")]
+        [TestCase("backup kept")]
+        public void AnOverwriteThatFailsAtAnyStepKeepsTheOldSave(string failAt)
+        {
+            var library = new SaveLibrary(_root);
+            library.WriteNumbered(false, null, Save(1), "first", new byte[] { 1 });
+            var entry = library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0];
+            string slot = Path.Combine(Anywhere, "ffx_001");
+            try
+            {
+                SaveLibrary.StepForTest = step => { if (step == failAt) throw new IOException("disk full"); };
+                Assert.Throws<IOException>(() => library.WriteNumbered(false, entry, Save(2), "second", new byte[] { 2 }));
+            }
+            finally { SaveLibrary.StepForTest = null; }
+            Assert.That(File.ReadAllBytes(slot), Is.EqualTo(Save(1)));
+            Assert.That(File.ReadAllBytes(slot + ".png"), Is.EqualTo(new byte[] { 1 }), "its own picture");
+            Assert.That(library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0].metadata, Is.EqualTo("first"), "its own details");
+            Assert.That(Names(Anywhere).Where(n => n.StartsWith(".")), Is.Empty, "no temporary file is left");
+        }
+
+        [Test]
+        public void ABackupTheGameWouldRefuseIsNotRestored()
+        {
+            var broken = Save(1); broken[0x200] ^= 0x40; // the right size, a failed check
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_001.bak"), broken);
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_001"), Array.Empty<byte>());
+            var repairs = new SaveLibrary(_root).Repair(0);
+            Assert.That(repairs.Select(r => (r.Slot, r.Restored)), Is.EqualTo(new[] { (1, false) }));
+            Assert.That(new FileInfo(Path.Combine(Classic, "ffx_001")).Length, Is.EqualTo(0), "listed as damaged, never loaded");
+        }
+
+        [Test]
+        public void AnOverwriteKeepsOnlyAGoodSaveAsTheBackup()
+        {
+            var library = new SaveLibrary(_root);
+            library.WriteNumbered(false, null, Save(1));
+            var entry = library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0];
+            library.WriteNumbered(false, entry, Save(2));
+            var broken = Save(3); broken[0x300] ^= 1;
+            File.WriteAllBytes(Path.Combine(Anywhere, "ffx_001"), broken);
+            library.WriteNumbered(false, entry, Save(4));
+            Assert.That(File.ReadAllBytes(Path.Combine(Anywhere, "ffx_001")), Is.EqualTo(Save(4)));
+            Assert.That(File.ReadAllBytes(Path.Combine(Anywhere, "ffx_001.bak")), Is.EqualTo(Save(1)),
+                "a save that fails the check never replaces the good backup");
+            Assert.That(Names(Anywhere), Is.EqualTo(new[] { "ffx_001", "ffx_001.bak" }), "no temporary file is left");
+        }
+
+        [Test]
+        public void TemporaryFilesAStopLeftAreClearedOnceTheyAreOld()
+        {
+            string quick = Path.Combine(Anywhere, "quick");
+            Directory.CreateDirectory(quick);
+            var old = DateTime.UtcNow.AddMinutes(-5);
+            foreach (var name in new[] { ".write-0123", ".copy-0123", ".restore-0123", ".backup-0123", ".edit-0123" })
+            {
+                File.WriteAllBytes(Path.Combine(Classic, name), Save(1));
+                File.SetLastWriteTimeUtc(Path.Combine(Classic, name), old);
+            }
+            File.WriteAllBytes(Path.Combine(Classic, ".write-fresh"), Save(1)); // another run's write in progress
+            Directory.CreateDirectory(Path.Combine(quick, ".write-0123"));
+            Directory.SetLastWriteTimeUtc(Path.Combine(quick, ".write-0123"), old);
+            File.WriteAllBytes(Path.Combine(Classic, "ffx_001"), Save(2));
+            var library = new SaveLibrary(_root);
+            Assert.That(library.Repair(0), Is.Empty);
+            Assert.That(Names(Classic), Is.EqualTo(new[] { ".write-fresh", "ffx_001" }));
+            library.Save(Save(3), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(Directory.GetDirectories(quick).Select(Path.GetFileName).Where(n => n!.StartsWith(".")), Is.Empty);
         }
 
         [Test]

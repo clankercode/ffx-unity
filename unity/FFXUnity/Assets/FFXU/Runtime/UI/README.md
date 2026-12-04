@@ -99,7 +99,9 @@ The Esc menu's Home page has a **Saves** row after Resume. It shows FFXU's save
 screen (`AnywhereLoadView`, "menu mode") in place of the menu's box while the
 menu stays open: the game is held, the input is the menu's, and the backdrop
 stays up. `PauseView` only has the hooks (`SavesPage`, `SavesInput`,
-`CanQuickSave`, `QuickSaveAndQuit`); `Ui` owns the page.
+`SavesBusy`, `CanQuickSave`, `QuickSaveAndQuit`, `LeftQuit`); `Ui` owns the
+page. While a save or load from the page is on its way the menu stays open
+(the pad's View button waits for it).
 
 - **Above the list:** Quick save, Load the latest quick save, and a quiet line
   in game time ("Last saved 12 min ago (quick save)"; it counts the autosave,
@@ -125,12 +127,17 @@ stays up. `PauseView` only has the hooks (`SavesPage`, `SavesInput`,
   be renamed or deleted: the game writes it again.
 - **Undo a load.** A load from this page first writes a quick save "Before
   loading <name>" when Anywhere saves are on, saving is allowed here and the
-  game was played since the last save or load (`SaveRules.KeepsProgress`; play
-  is counted in game updates, with 60 of tolerance for the updates the held
-  game spends on requests). The confirmation then says the progress is kept.
-  If that save fails, nothing is loaded. These saves rotate among themselves
-  (the newest 3), so loading again and again never pushes out a quick save the
-  player made, and the rotation never removes the save being loaded.
+  game was played since the last save or load (`SaveProgress`; play is
+  counted in game updates, with 60 of tolerance for the updates the held game
+  spends on requests). The autosave never counts here: the room a load enters
+  writes it again, so it is no copy of the progress. The confirmation then says
+  the progress is kept. If that save fails, nothing is loaded. These saves are
+  marked as such when made (`SaveEntry.undo`, never judged by their label) and
+  rotate among themselves (the newest 3), so loading again and again never
+  pushes out a quick save the player made, and the rotation never removes the
+  save being loaded.
+- **Rotation** goes by the order quick saves were made (`SaveEntry.sequence`),
+  never by the clock, and never removes the save just written.
 - **Controls** are the save screen's: arrows or the d-pad move, C / Enter / pad
   South choose, Left and Right switch the book (and pick Cancel or the action
   in a confirmation), X / Esc / pad East go back one step. Up from the first
@@ -140,11 +147,13 @@ stays up. `PauseView` only has the hooks (`SavesPage`, `SavesInput`,
 - **F6 is the quick save key** during play (`GameInput.OwnKey`; the game's
   default tables bind nothing to it, and F5 stays the game's HUD toggle). The
   save is packed at the next frame boundary and written on a worker, and its
-  notice (top right) carries the save's picture. Where saving is off the notice
+  notice (top right) carries the save's picture; the page's Quick save shows the
+  same toast over the page. Where saving is off the notice
   says why. The key is off in self-ending runs, like the speed keys.
 - **Quit page:** a third row, "Quick save and quit", where a quick save can be
   made. It quits only after the save is written; a failure stays on the page
-  with the reason.
+  with the reason. Leaving the page (or the menu) before the save is written
+  cancels the quit; the save itself is still made.
 - **Settings, Game page:** "Save anywhere" (`UserSettings.AnywhereSaves`; "Off ·
   pure run" hides Quick save, Keep as a save, the F6 key, the save before a load
   and "Quick save and quit", never the list or Load) and "Quick save slots"

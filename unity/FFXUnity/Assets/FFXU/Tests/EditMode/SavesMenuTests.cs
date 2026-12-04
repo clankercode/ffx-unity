@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using FFXU.Api;
@@ -37,12 +39,7 @@ namespace FFXU.Tests.EditMode
             if (Directory.Exists(_root)) Directory.Delete(_root, true);
         }
 
-        private static byte[] Save(int seed)
-        {
-            var bytes = new byte[SaveLibrary.SaveSize];
-            new System.Random(seed).NextBytes(bytes);
-            return bytes;
-        }
+        private static byte[] Save(int seed) => TestSaves.Good(seed);
 
         private static string[] Names(string directory) =>
             Directory.GetFileSystemEntries(directory).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
@@ -273,7 +270,7 @@ namespace FFXU.Tests.EditMode
             string label = SaveRules.BeforeLoadingLabel(oldest.Label);
             Assert.That(label, Is.EqualTo("Before loading Quick save"));
             library.Save(Save(4), "", null, SaveLibrary.QuickLabel, false, oldest.Id); // a full rotation, the oldest spared
-            var undo = library.Save(Save(9), "", null, label, false, oldest.Id);
+            var undo = library.Save(Save(9), "", null, label, false, oldest.Id, undo: true);
 
             var entries = library.ReadManagedEntries();
             Assert.That(entries[0].Id, Is.EqualTo(undo.Id));
@@ -289,11 +286,64 @@ namespace FFXU.Tests.EditMode
             var library = new SaveLibrary(_root) { QuickSlots = 2 };
             var mine = library.Save(Save(1), "", null, SaveLibrary.QuickLabel, false);
             for (int i = 0; i < SaveLibrary.UndoSlots + 2; i++)
-                library.Save(Save(10 + i), "", null, SaveRules.BeforeLoadingLabel("Save " + i), false);
+                library.Save(Save(10 + i), "", null, SaveRules.BeforeLoadingLabel("Save " + i), false, undo: true);
             var entries = library.ReadManagedEntries();
             Assert.That(entries.Count(e => e.Label.StartsWith(SaveLibrary.UndoLabel, StringComparison.Ordinal)), Is.EqualTo(SaveLibrary.UndoSlots));
             Assert.That(entries[0].Label, Is.EqualTo("Before loading Save " + (SaveLibrary.UndoSlots + 1)), "the newest stay");
             Assert.That(entries.Select(e => e.Id), Has.Member(mine.Id), "loading again and again never pushes out the player's quick save");
+        }
+
+        [Test]
+        public void ANewQuickSaveIsNeverRotatedOutWhenTheClockWentBack()
+        {
+            // quick saves made while the clock ran hours ahead (a machine whose clock is fixed later)
+            var library = new SaveLibrary(_root) { QuickSlots = 3 };
+            var ahead = new List<SaveEntry>();
+            for (int i = 0; i < 3; i++) ahead.Add(library.Save(Save(i), "", null, SaveLibrary.QuickLabel, false));
+            foreach (var entry in ahead)
+            {
+                string sidecar = Path.Combine(_root, "anywhere", "quick", entry.Id, "save.json");
+                var stored = JsonUtility.FromJson<SaveEntry>(File.ReadAllText(sidecar));
+                stored.saved = DateTime.UtcNow.AddHours(5).ToString("O", CultureInfo.InvariantCulture);
+                File.WriteAllText(sidecar, JsonUtility.ToJson(stored));
+            }
+            var made = library.Save(Save(9), "", null, SaveLibrary.QuickLabel, false);
+            var entries = library.ReadManagedEntries();
+            Assert.That(entries[0].Id, Is.EqualTo(made.Id), "the save just made is the newest, whatever the clock said");
+            Assert.That(library.Load(entries[0]), Is.EqualTo(Save(9)));
+            Assert.That(entries.Select(e => e.Id), Has.No.Member(ahead[0].Id), "the oldest made rotates out");
+            Assert.That(entries, Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public void RenamingNeverMovesASaveBetweenTheQuickAndTheBeforeLoadingSaves()
+        {
+            var library = new SaveLibrary(_root) { QuickSlots = 2 };
+            var mine = library.Save(Save(1), "", null, SaveLibrary.QuickLabel, false);
+            library.Rename(mine, "Before loading my own name");
+            for (int i = 0; i < SaveLibrary.UndoSlots + 1; i++)
+                library.Save(Save(10 + i), "", null, SaveRules.BeforeLoadingLabel("Save " + i), false, undo: true);
+            var entries = library.ReadManagedEntries();
+            Assert.That(entries.Select(e => e.Id), Has.Member(mine.Id), "a quick save renamed to look like one stays a quick save");
+            Assert.That(entries.Count(e => e.undo), Is.EqualTo(SaveLibrary.UndoSlots));
+            var undo = entries.First(e => e.undo);
+            library.Rename(undo, "Kept by hand");
+            Assert.That(library.ReadManagedEntries().First(e => e.Id == undo.Id).undo, Is.True, "a rename keeps the kind");
+        }
+
+        [Test]
+        public void TheGameCheckIsTheSameAsTheNativeGuards()
+        {
+            // TkCRC of "123456789" with the game's table (entry 255 zero): the value ffx-menu's tk::crc gives
+            var nine = System.Text.Encoding.ASCII.GetBytes("123456789");
+            Assert.That(SaveLibrary.Crc(nine, 0, nine.Length), Is.EqualTo(0xd64e));
+            var bytes = new byte[256];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)i;
+            Assert.That(SaveLibrary.Crc(bytes, 0, bytes.Length), Is.EqualTo(0xf2d6), "a byte that indexes entry 255");
+            Assert.That(SaveLibrary.IsGood(Save(3)), Is.True);
+            var broken = Save(3); broken[0x100] ^= 1;
+            Assert.That(SaveLibrary.IsGood(broken), Is.False);
+            Assert.That(SaveLibrary.IsGood(new byte[SaveLibrary.SaveSize - 1]), Is.False);
         }
 
         [Test]
@@ -486,7 +536,7 @@ namespace FFXU.Tests.EditMode
         {
             Build();
             int shown = 0, hidden = 0, presses = 0;
-            _view.SavesPage = on => { if (on) shown++; else hidden++; };
+            _view.SavesPage = on => { if (on) shown++; else hidden++; return true; };
             _view.SavesInput = _ => presses++;
             Assert.That((int)PauseView.HomeRow.Saves, Is.EqualTo((int)PauseView.HomeRow.Resume + 1));
 
@@ -538,6 +588,107 @@ namespace FFXU.Tests.EditMode
             _view.TickOpen(snapshot, false);
             Assert.That(_view.RowCountForTest, Is.EqualTo(2));
             Assert.That(_view.Cursor, Is.EqualTo(0), "the cursor goes to Keep playing, never to Quit to desktop");
+        }
+
+        [Test]
+        public void LeavingTheQuitPageWhileTheSaveIsWritingNeverQuitsLater()
+        {
+            Build();
+            var snapshot = new Snapshot { World = new World { Map = 70, PlayerControl = true } };
+            int left = 0;
+            _view.CanQuickSave = () => true;
+            _view.QuickSaveAndQuit = () => true;
+            _view.LeftQuit = () => left++;
+            _view.SelectHome(PauseView.HomeRow.Quit);
+            _view.TickOpen(snapshot, false);
+            _view.SelectRow(2);
+            _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true });
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(left, Is.EqualTo(1), "Back from the Quit page cancels the quit that was to follow the save");
+            Assert.That(_view.Screen, Is.EqualTo("Home"));
+
+            _view.SelectHome(PauseView.HomeRow.Quit);
+            _view.HandleOpenInput(new PauseView.MenuKeys { View = true });
+            Assert.That(left, Is.EqualTo(2), "so does closing the menu from the Quit page");
+            Assert.That(_view.Blocking, Is.False);
+        }
+
+        [Test]
+        public void TheMenuStaysOpenWhileASaveOrLoadFromTheSavesPageIsOnItsWay()
+        {
+            Build();
+            bool busy = true;
+            _view.SavesPage = _ => true;
+            _view.SavesBusy = () => busy;
+            _view.SavesInput = _ => { };
+            _view.SelectHome(PauseView.HomeRow.Saves);
+            Assert.That(_view.Screen, Is.EqualTo("Saves"));
+            _view.HandleOpenInput(new PauseView.MenuKeys { View = true, Pad = 1 });
+            Assert.That(_view.Screen, Is.EqualTo("Saves"), "View does not close the menu under a save or load");
+            busy = false;
+            _view.HandleOpenInput(new PauseView.MenuKeys { View = true, Pad = 1 });
+            Assert.That(_view.Blocking, Is.False);
+        }
+
+        [Test]
+        public void ASavesPageThatCannotOpenLeavesTheMenuOnHome()
+        {
+            Build();
+            int presses = 0;
+            _view.SavesPage = _ => false; // the game is gone
+            _view.SavesInput = _ => presses++;
+            _view.SelectHome(PauseView.HomeRow.Saves);
+            Assert.That(_view.Screen, Is.EqualTo("Home"));
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true, Escape = true });
+            Assert.That(presses, Is.Zero, "Escape is the menu's, never swallowed by a page that is not up");
+            Assert.That(_view.Blocking, Is.False);
+        }
+
+        // ---- what counts as saved progress ----
+
+        [Test]
+        public void TheAutosaveNeverCountsAsProgressKeptBeforeALoad()
+        {
+            var progress = new SaveProgress();
+            progress.Tick(1000, 600, true);
+            Assert.That(progress.Unsaved, Is.True, "nothing saved in this session");
+            progress.Saved(SaveRules.AutosaveKind, 600); // the room entry wrote the autosave
+            progress.Tick(1010, 600, true);
+            Assert.That(progress.Unsaved, Is.True, "a load rewrites the autosave when it enters its room: no copy");
+            Assert.That(SaveRules.LastSaved(progress.Play, progress.SavedAtPlay, progress.Kind),
+                Is.EqualTo("Last saved less than a minute ago (autosave)"), "the line still says what was written");
+            progress.Saved("quick save", -1);
+            progress.Tick(1020, 601, true);
+            Assert.That(progress.Unsaved, Is.False);
+            progress.Tick(1020 + SaveRules.ProgressUpdates + 1, 603, true);
+            Assert.That(progress.Unsaved, Is.True);
+        }
+
+        [Test]
+        public void ALoadCountsAsSavedOnceThePlayerHasControlAgain()
+        {
+            var progress = new SaveProgress();
+            progress.Tick(1000, 600, true);
+            progress.LoadQueued();
+            Assert.That(progress.Unsaved, Is.False, "nothing to keep while the load is on its way");
+            progress.Tick(1001, 600, false); // the map load
+            for (long u = 1002; u < 1400; u++) progress.Tick(u, 300, false);
+            Assert.That(progress.Unsaved, Is.False);
+            int changes = progress.Changes;
+            progress.Tick(1400, 300, true);
+            Assert.That(progress.Unsaved, Is.False);
+            Assert.That(progress.Kind, Is.EqualTo(SaveRules.LoadedKind));
+            Assert.That(progress.Changes, Is.Not.EqualTo(changes), "the Last saved line is rebuilt");
+            progress.Tick(1400 + SaveRules.ProgressUpdates + 1, 302, true);
+            Assert.That(progress.Unsaved, Is.True, "play after the load");
+
+            // the load's room writes the autosave: the line names it, and the load still counts from the load
+            progress.LoadQueued();
+            progress.Tick(1600, 302, false);
+            progress.Saved(SaveRules.AutosaveKind, 200);
+            progress.Tick(1700, 200, true);
+            Assert.That(progress.Kind, Is.EqualTo(SaveRules.AutosaveKind));
+            Assert.That(progress.Unsaved, Is.False);
         }
     }
 }

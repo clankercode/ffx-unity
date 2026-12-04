@@ -150,8 +150,10 @@ namespace FFXU.Runtime
                     if (page.ClassicBook || page.QuickCount != 2 || page.Selected is not { Stock: false } made || page.Status != "Saved here.")
                     { Fail($"after Quick save: classic {page.ClassicBook}, {page.QuickCount} quick saves, selected {page.Selected?.Label}, status '{page.Status}'"); break; }
                     if (Quicks()[0] != made.Id) { Fail("the highlighted row is not the quick save just made"); break; }
+                    if (ui.SaveNotice != "Saved here." || !ui.SaveNoticeShown || !ui.SaveNoticeHasPicture)
+                    { Fail($"the page's Quick save showed no toast with its picture (notice '{ui.SaveNotice}', shown {ui.SaveNoticeShown})"); break; }
                     _quickId = made.Id;
-                    Debug.Log("ffx selftest: ok   Esc → Saves → Quick save: written with the game held, and highlighted in the Anywhere book");
+                    Debug.Log("ffx selftest: ok   Esc → Saves → Quick save: written with the game held, highlighted in the Anywhere book, and the toast with its picture");
                     Shot("saves-menu-field");
                     Next(Phase.Keep, now); break;
                 case Phase.Keep when elapsed > .7:
