@@ -7,6 +7,12 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Gives patched checkouts a distinct build-script hash in the shared CARGO_TARGET_DIR so
+# checkouts compiling unpatched upstream/ffx-rust never reuse this build script's cfg output.
+default = ["ffx-rust-patched"]
+ffx-rust-patched = []
+
 [dependencies]
 ffx-bridge.workspace = true
 ffx-host.workspace = true

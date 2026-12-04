@@ -25,8 +25,13 @@ env -u FFX_GAME_DIR tools/native.sh test
 FFX_GAME_DIR=/path/to/game tools/native.sh test
 ```
 
-The build sets `FFX_RUST_DIR`, uses `.build/cargo-target` and runs Cargo through
-the shared cap. `install-unity` copies a previously built library into the
+The build prepares a patched copy of the pinned `upstream/ffx-rust` commit under
+the main tree's `.build/ffx-rust-patched/` (`tools/ffx-rust-source.sh`, applying
+the patches listed in `docs/upstream/carried-patches.txt`), writes the gitignored
+`native/.cargo/config.toml` pointing the `ffx-rust` workspace dependencies at it,
+sets `FFX_RUST_DIR`, uses `.build/cargo-target`, and runs Cargo through the shared
+cap. Run `tools/ffx-rust-source.sh --write-config` once before invoking `cargo`
+directly in `native/`. `install-unity` copies a previously built library into the
 Unity project's `Assets/FFXU/Plugins/{Linux,Windows}/x86_64/`. The C smoke runs
 without game data; the headless test uses its own `.scratch/native/` documents
 subfolder and tests both real-clock pacing and the Besaid beach developer save.
