@@ -72,7 +72,14 @@ game draws it through the `BrokenScreenEffect` singleton (0x00cdec98):
 - `render` (0x006d5680) draws the frame quad, darkened by the opacity `+8`, and each piece's two halves: the first
   textured with the frame, the second lit;
 - byte `+5` arms a draw, and `+6` makes it one draw per arming once fewer than 101 pieces remain;
-- the opacity is `(n - 60) / 46` with `n` pieces alive.
+- the opacity is `(n - 60) / 46` with `n` pieces alive;
+- each half is drawn with its vertex colours times a colour `setColour` leaves at the half's `+0x30` (alpha
+  `1.25 - (1 - opacity)^2`, at most 1, so 0.25 at opacity 0). The game's pixel shaders (PhyreBrokenScreen,
+  translated with ffx-rust's `ffx-dxbc`) output `saturate(float4(frame, 1) * vertex * colour)` for the first half and
+  `saturate(vertex * colour)` for the second; the vertex shader passes the position through as `(x, y, z, 1)`.
+  A finished piece keeps flying past the screen (up to 3.5 screen widths) with vertex alpha 0, so the game shows
+  nothing of it, and neither does FFXU: it draws the same product (`BattleShatter.Shade`). Before this, FFXU took the
+  alpha from the opacity alone and smeared the glass over the whole screen for half a second (measured 2026-12-05).
 
 ffx-rust's map: `ffx-glue-other` `h4_k3::broken_render`, `ffx-vfx` `opus.rs` and `wp5g_encount.rs`. ff33's:
 `research/ffx/2026-11-28-battle-intro-shatter.md`.

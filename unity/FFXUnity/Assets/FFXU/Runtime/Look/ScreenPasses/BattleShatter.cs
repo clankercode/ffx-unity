@@ -15,12 +15,17 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// </summary>
     public sealed class BattleShatter
     {
-        public const int HeaderBytes = 52, Verts = 8, HalfBytes = 4 + 64 + Verts * (12 + 8 + 16), PieceBytes = 2 * HalfBytes;
+        public const int HeaderBytes = 52, Verts = 8, HalfBytes = 4 + 4 + 16 + 64 + Verts * (12 + 8 + 16), PieceBytes = 2 * HalfBytes;
 
         /// <summary>One half of a piece: its vertices (6 or 8), matrix, and per vertex position, UV and colour.</summary>
         public struct Half
         {
             public int Count;
+            /// <summary><c>+0</c>: how the game's <c>setColour</c> treated the colour (1: the alpha became
+            /// <c>1.25 - (1 - a)^2</c>; 2: that and white; others: as given).</summary>
+            public uint Mode;
+            /// <summary><c>+0x30</c>: the colour the game drew the half with this render (its shader's <c>cb0[2]</c>).</summary>
+            public Color Draw;
             public Matrix4x4 Matrix;
             public Vector3[] Position;
             public Vector2[] Uv;
@@ -78,14 +83,16 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             var h = new Half
             {
                 Count = (int)Math.Min(W(b, at), Verts),
+                Mode = W(b, at + 4),
+                Draw = new Color(F(b, at + 8), F(b, at + 12), F(b, at + 16), F(b, at + 20)),
                 Position = new Vector3[Verts],
                 Uv = new Vector2[Verts],
                 Colour = new Color[Verts],
             };
             var m = new Matrix4x4();
-            for (int k = 0; k < 16; k++) m[k % 4, k / 4] = F(b, at + 4 + 4 * k);
+            for (int k = 0; k < 16; k++) m[k % 4, k / 4] = F(b, at + 24 + 4 * k);
             h.Matrix = m;
-            int pos = at + 4 + 64, uv = pos + Verts * 12, colour = uv + Verts * 8;
+            int pos = at + 24 + 64, uv = pos + Verts * 12, colour = uv + Verts * 8;
             for (int j = 0; j < Verts; j++)
             {
                 h.Position[j] = new Vector3(F(b, pos + 12 * j), F(b, pos + 12 * j + 4), F(b, pos + 12 * j + 8));
@@ -120,6 +127,14 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             }
             return new Vector2(Slope(xu, xx), Slope(yv, yy));
         }
+
+        /// <summary>
+        /// A vertex's colour as the game's pixel shaders take it: the vertex colour times the colour the game drew the
+        /// half with (<c>setColour</c>'s; <c>1.25 - (1 - opacity)^2</c> in alpha while the glass breaks). A piece the game
+        /// has finished with keeps flying past the screen with vertex alpha 0: it is not seen in the game, and so
+        /// not here.
+        /// </summary>
+        public static Color Shade(in Half h, int j) => h.Colour[j] * h.Draw;
 
         /// <summary>The game's triangles for a six- or eight-vertex piece (<c>BrokenScreenEffect_fillIndices</c>).</summary>
         public static readonly int[] Indices6 = { 0, 4, 1, 0, 1, 2, 0, 2, 3, 0, 3, 5, 0, 5, 4, 1, 4, 5, 5, 2, 1, 3, 2, 5 };
