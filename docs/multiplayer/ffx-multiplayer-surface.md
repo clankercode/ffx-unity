@@ -428,6 +428,18 @@ yet; those runs are next.
     the viewer's own room are drawn.
   - **For a future FFXU client:** if FFXU draws fiend markers, honour `minimap_fiends` and the same fairness rule.
     Details come at merge; nothing changes now.
+- **Fiend blips and the Hunt heartbeat merged (2026-12-05, mod main `a5f4a31`); no wire change.**
+  - **Settings:** the room rule `minimap_fiends` (default true) is live, with an F9 host box; local settings
+    `minimap.fiends` and `minimap.heartbeat`.
+  - **Glyphs** (the mod's `design.md` §3.12): idle, a Crimson ✕; chasing, an EyeRed ✕ with a pulse ring and a tether
+    to the local player or a visible friend; stunned, Ash; emerging, a fade-in; in contact, a size-8 ✕ at the
+    arrow's edge along the bearing.
+  - **Fairness:** the viewer's own room only; a hidden fiend only above Reveal 0.5; the hunter sees all, with no
+    tether.
+  - **Heartbeat (Hunt prey only):** four Crimson L brackets in the corners when the hunter or a fiend chasing the
+    player is within 120 units, pulsing from 1 to 2.5 Hz as the gap closes, with no direction shown.
+  - **For a future FFXU client:** mirror these rules if FFXU draws fiend markers (lane B12's minimap). Nothing changes
+    now.
 
 ## 2026-12-04: the browser's minimap conformance merged (ffx-wasm `merge-perf1` `ae304d8`)
 
