@@ -292,6 +292,8 @@ entry, move it into that lane's brief and delete it here.
 
 ## Waiting for the owner to recheck
 
+Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.md`, the list they work through.
+
 - **The cloister doors' "wall"** (owner, build 017-020: "a wall there, and Tidus runs through it"). Lane
   `cloister-doors` (2026-12-04) found that stock ffxu-dev (5d4721e) swings both door panels (objects 6 and 7)
   open about their hinges, on the game's own matrix, within one update. Tidus crosses the doorway 0.37 s after

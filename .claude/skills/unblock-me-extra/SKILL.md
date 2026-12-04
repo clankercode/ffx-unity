@@ -52,9 +52,13 @@ reviewers. Don't count this session, short-lived Explore agents, or a reviewer's
 
 Follow the /unblock-me skill. List only things the owner can act on, each with the exact action to take:
 - a choice;
-- something to try in the latest build;
 - a decision on an upstream write-up in `docs/upstream/`;
 - a login.
+
+Things to try in a build don't get listed one by one (the owner, 2026-12-05). They go in
+`docs/lanes/OWNER-CHECKS.md`, and Unblock Me gives one line with the count of open items there, e.g. "6 things to
+try in `docs/lanes/OWNER-CHECKS.md`". When a build's README gains a "Please try" item, or a lane can't check
+something itself, add it to that file the same turn. When the owner reports a result, write it in.
 
 Write "Nothing blocking." when that's true. The progress bar covers every TaskList item, with `█` for done, `⋇`
 for blocked, `▓` for in progress and `░` for pending.
