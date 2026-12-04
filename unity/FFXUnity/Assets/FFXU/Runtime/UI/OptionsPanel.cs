@@ -597,7 +597,8 @@ namespace FFXU.Runtime.UI
                 int width = choice.Width > 0 ? choice.Width : Screen.width;
                 int height = choice.Height > 0 ? choice.Height : Screen.height;
                 // Already there: a second SetResolution flashes. Current (no size, no mode) is left as the window opened.
-                if (Screen.width != width || Screen.height != height || Screen.fullScreenMode != mode)
+                // Wayland puts the opening size back in the same frame; FinishRequestedWindow asks again for a few frames.
+                if (_apply.Request(width, height, (int)mode, Screen.width, Screen.height, (int)Screen.fullScreenMode))
                     Screen.SetResolution(width, height, mode);
             }
             if (choice.ForcesMonitor && choice.Monitor != CurrentMonitor()) MoveWindow(choice.Monitor);
@@ -637,6 +638,26 @@ namespace FFXU.Runtime.UI
             else PlayerPrefs.DeleteKey(PrefMonitor);
             PlayerPrefs.Save();
         }
+        private static WindowApply _apply;
+
+        /// <summary>A self-check's windowed resize, through the same retry as Settings. Does not save by itself.</summary>
+        internal static void RequestWindowed(int width, int height)
+        {
+            if (_apply.Request(width, height, (int)FullScreenMode.Windowed, Screen.width, Screen.height, (int)Screen.fullScreenMode))
+                Screen.SetResolution(width, height, FullScreenMode.Windowed);
+        }
+
+        /// <summary>Once a frame, until the asked size is the window, or the tries are spent. No allocation.</summary>
+        internal static void FinishRequestedWindow()
+        {
+            if (!_apply.Pending) return;
+            int width = _apply.Width, height = _apply.Height, mode = _apply.Mode;
+            if (_apply.Again(Screen.width, Screen.height, (int)Screen.fullScreenMode))
+                Screen.SetResolution(width, height, (FullScreenMode)mode);
+            else if (Sizes.CommandLineOwns)
+                WriteSavedScreenPrefs(UserSettings.Current);
+        }
+
         private static void MoveWindow(int index)
         {
             var displays = new List<DisplayInfo>(); Screen.GetDisplayLayout(displays);
@@ -711,7 +732,11 @@ namespace FFXU.Runtime.UI
     /// <summary>Watches the window every frame, including a run with no game, and saves a settled hand resize.</summary>
     internal sealed class WindowSizeKeeper : MonoBehaviour
     {
-        private void Update() => OptionsPanel.ObserveWindow(Screen.width, Screen.height,
-            Screen.fullScreenMode == FullScreenMode.Windowed, Time.realtimeSinceStartupAsDouble);
+        private void Update()
+        {
+            OptionsPanel.FinishRequestedWindow();
+            OptionsPanel.ObserveWindow(Screen.width, Screen.height,
+                Screen.fullScreenMode == FullScreenMode.Windowed, Time.realtimeSinceStartupAsDouble);
+        }
     }
 }
