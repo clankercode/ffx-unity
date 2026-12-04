@@ -37,6 +37,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
    Tidus runs through. In current builds they swing open before he reaches them. If you still see a wall, note the
    camera angle and the moment it shows. (BACKLOG "Waiting for the owner to recheck".)
    Result:
+7. **Battle-entry glass and the flashback filter** (landed 19c3808; in the first build after 029). Start any
+   battle from the field in each look (Classic and Remastered): the screen should crack into glass pieces showing
+   the field, which fall away to the battle. Then play into a flashback, such as Tidus's memories in Baaj or the
+   ones told at the campfire: the game's sepia, grain and vignette should cover the whole picture. The flashback
+   was checked only with an edited stand-in save, never on your own path.
+   Result:
 
 ## Done
 
