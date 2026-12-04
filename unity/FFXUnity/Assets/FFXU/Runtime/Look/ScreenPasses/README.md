@@ -38,14 +38,19 @@ shape, sized by the window's height, at their places stretched across the width.
 ## The check
 
 ```sh
-tools/xleft.sh run --timeout 300 -- --devsave=2 --dream-walk=7.06,-2.24 --dream-face=0.288,0.079 \
-    --selftest-dream --dream-shots=.scratch/dream --dream-bench=.scratch/dream/bench.json
+tools/xleft.sh run --headless --timeout 300 -- --loadpack=PACK --loadpack-book=classic --language=en \
+    --dream-walk=7.06,-2.24 --dream-face=0.288,0.079 --selftest-dream --dream-shots=DIR --dream-bench=FILE
 ```
 
-Developer save 2 is Baaj's room 63 before the flashback. The core refuses map jumps, so the check starts the
-flashback as a player does: it walks to the fire pit (`--dream-walk`, the game's field units, over the walk
-mesh) and examines it (`--dream-face`). It then confirms the game's messages until the game draws its dream
-(about 45 s later, in room 165). It fails in these cases:
+The core refuses map jumps, so the check starts the flashback as a player does: from Baaj's room 63 it walks to
+the fire pit (`--dream-walk`, the game's field units, over the walk mesh) and examines it (`--dream-face`). Room
+63's script (worker 31 in `bjyt0400`) starts the flashback only when the save bytes at storage 0 offsets 0x180
+and 0x181 (file 0x3ac/0x3ad) are both 1. Those are the two items found in the neighbouring rooms. Developer save 2
+(story 52) has neither, so its examine only prints the pit's line. The pack is a scratch copy of the owner's
+room-63 save with the story set back to 52 and the CRC rewritten; it is never committed.
+
+The check then confirms the game's messages until the game draws its dream (about 45 s later, in room 165). It
+fails in these cases:
 - the player stops getting nearer the marker, or the examine never starts the event;
 - the game is stuck (no new update for 5 s);
 - the time runs out;
@@ -56,3 +61,25 @@ mesh) and examines it (`--dream-face`). It then confirms the game's messages unt
 
 `--dream-shots` writes `dream-off.png`, `dream-classic.png` and `dream-remastered.png` of one held frame.
 `--dream-bench` writes each look's GPU time against no filter, with the game held.
+
+## The battle-entry transition
+
+A random encounter breaks the last field frame into glass that falls away (`opu_encount` ops 8-11:
+`opus_encount4_init` 0x007f8930, `opus_encount4_calc` 0x007f8570, the draw steps 0x007f75e0/0x007f7a40). The
+game draws it through the `BrokenScreenEffect` singleton (0x00cdec98):
+- `captureFrame` (0x006d4e20) grabs the frame;
+- `render` (0x006d5680) draws the frame quad, darkened by the opacity `+8`, and each piece's two halves: the first
+  textured with the frame, the second lit;
+- byte `+5` arms a draw, and `+6` makes it one draw per arming once fewer than 101 pieces remain;
+- the opacity is `(n - 60) / 46` with `n` pieces alive.
+
+ffx-rust's map: `ffx-glue-other` `h4_k3::broken_render`, `ffx-vfx` `opus.rs` and `wp5g_encount.rs`. ff33's:
+`research/ffx/2026-11-28-battle-intro-shatter.md`.
+
+| Part | File | What it does |
+| --- | --- | --- |
+| Capture | `native/ffx-unity-core/src/shatter.rs` | Chained hooks on `render` (thiscall; read after the game's own call, when `+0x75` says it drew) and `captureFrame`. Notes each piece's halves (vertex count, matrix, positions, UVs, colours), the flags and opacity, per update. Reads only. |
+| ABI | `native/include/ffx_unity_screen.h` | `ffxu_battle_shatter(g, update, out)`: the "BRKS" encoding. |
+| Decode | `BattleShatter.cs` | The pieces, and the game's triangle lists for 6- and 8-vertex shapes. |
+| Pass | `ShatterPass.cs`, `Resources/FFXUBattleShatter.shader` | Copies FFXU's picture on the capture's update, then draws the pieces over it where the game put them this update, so the pieces move at the game's pace. |
+| Check | `ShatterSelfTest.cs` | `--selftest-shatter --battle=F,G,N`: fails when the battle starts with no transition frames, FFXU draws none, the pieces never fall, or no update comes for 5 s. `--shatter-trace=FILE` writes the raw state per update. |
