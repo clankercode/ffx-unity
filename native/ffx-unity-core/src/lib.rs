@@ -21,4 +21,5 @@ mod parts; // lane B22 (baaj-models)
 mod platform;
 mod snapshots;
 mod state;
+mod stretch;
 mod texanim; // lane B19 (room-animations)
