@@ -152,6 +152,8 @@ namespace FFXU.Runtime.UI
                 _prefs.Speed = speeds[Cycle(UserSettings.SpeedIndex(_prefs.Speed), d, speeds.Length)];
                 _game?.SetSpeed(Run().Speed);
             }, "speed");
+            // lane R5: read every game update, so it takes effect at once (bodies lying about are handed back)
+            Choice(3, "KO'd fighters", () => _prefs.Ragdolls ? "Ragdoll" : "Classic", _ => _prefs.Ragdolls = !_prefs.Ragdolls, "ragdolls");
             Choice(3, "Item pickups", () => PickupToasts.Forced is { } forced ? (forced ? "Toast" : "Classic message") + " (this run)"
                 : _prefs.ClassicPickups ? "Classic message" : "Toast", _ => _prefs.ClassicPickups = !_prefs.ClassicPickups, "pickups");
             Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
@@ -597,8 +599,9 @@ namespace FFXU.Runtime.UI
                 int width = choice.Width > 0 ? choice.Width : Screen.width;
                 int height = choice.Height > 0 ? choice.Height : Screen.height;
                 // Already there: a second SetResolution flashes. Current (no size, no mode) is left as the window opened.
-                // Wayland puts the opening size back in the same frame; FinishRequestedWindow asks again for a few frames.
-                if (_apply.Request(width, height, (int)mode, Screen.width, Screen.height, (int)Screen.fullScreenMode))
+                // A Wayland configure can put the opening size back; FinishRequestedWindow re-applies that configure.
+                if (_apply.Request(width, height, (int)mode, Screen.width, Screen.height, (int)Screen.fullScreenMode,
+                        Time.realtimeSinceStartupAsDouble))
                     Screen.SetResolution(width, height, mode);
             }
             if (choice.ForcesMonitor && choice.Monitor != CurrentMonitor()) MoveWindow(choice.Monitor);
@@ -640,21 +643,30 @@ namespace FFXU.Runtime.UI
         }
         private static WindowApply _apply;
 
-        /// <summary>A self-check's windowed resize, through the same retry as Settings. Does not save by itself.</summary>
+        /// <summary>A self-check's windowed resize, through the same apply as Settings. Does not save by itself.</summary>
         internal static void RequestWindowed(int width, int height)
         {
-            if (_apply.Request(width, height, (int)FullScreenMode.Windowed, Screen.width, Screen.height, (int)Screen.fullScreenMode))
+            if (_apply.Request(width, height, (int)FullScreenMode.Windowed, Screen.width, Screen.height, (int)Screen.fullScreenMode,
+                    Time.realtimeSinceStartupAsDouble))
                 Screen.SetResolution(width, height, FullScreenMode.Windowed);
         }
 
-        /// <summary>Once a frame, until the asked size is the window, or the tries are spent. No allocation.</summary>
-        internal static void FinishRequestedWindow()
+        /// <summary>
+        /// The compositor's configure is the authority. Re-apply once when it reports a size that is not the request,
+        /// until the window matches or the request expires. No allocation. A command-line run puts the saved prefs back
+        /// when the request ends, because SetResolution writes Unity's screen prefs.
+        /// </summary>
+        internal static void FinishRequestedWindow(double now)
         {
             if (!_apply.Pending) return;
             int width = _apply.Width, height = _apply.Height, mode = _apply.Mode;
-            if (_apply.Again(Screen.width, Screen.height, (int)Screen.fullScreenMode))
+            if (_apply.OnConfigure(Screen.width, Screen.height, (int)Screen.fullScreenMode, now))
+            {
+                Debug.Log($"ffx: display: configure {Screen.width}x{Screen.height} undid {width}x{height}; applying again");
                 Screen.SetResolution(width, height, (FullScreenMode)mode);
-            else if (Sizes.CommandLineOwns)
+                return;
+            }
+            if (!_apply.Pending && Sizes.CommandLineOwns)
                 WriteSavedScreenPrefs(UserSettings.Current);
         }
 
@@ -734,7 +746,7 @@ namespace FFXU.Runtime.UI
     {
         private void Update()
         {
-            OptionsPanel.FinishRequestedWindow();
+            OptionsPanel.FinishRequestedWindow(Time.realtimeSinceStartupAsDouble);
             OptionsPanel.ObserveWindow(Screen.width, Screen.height,
                 Screen.fullScreenMode == FullScreenMode.Windowed, Time.realtimeSinceStartupAsDouble);
         }

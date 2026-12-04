@@ -170,7 +170,9 @@ namespace FFXU.Runtime
             _mapAnimations?.Tick(host.Game, view.Decoded, s.Update, animationsHeld, _library.TextureRequests);
             UpdateObjects(view, s);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            BeforeActors?.Invoke(this, view);
             UpdateActors(view);
+            AfterActors?.Invoke(this, view);
             NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -706,7 +708,7 @@ namespace FFXU.Runtime
                 Scale = new Vector3(x.magnitude,y.magnitude,z.magnitude) * sign;
                 Rotation = Solid ? Quaternion.LookRotation(z * sign,y * sign) : Quaternion.identity;
             }
-            private Pose(Vector3 pos, Vector3 scale, Quaternion rot) { Position=pos; Scale=scale; Rotation=rot; Solid=true; }
+            public Pose(Vector3 pos, Vector3 scale, Quaternion rot) { Position=pos; Scale=scale; Rotation=rot; Solid=true; }
             public static Pose Interpolate(Pose a, Pose b, float t) => a.Solid && b.Solid ? new(Vector3.Lerp(a.Position,b.Position,t),
                 Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t)) : b;
         }
@@ -720,6 +722,7 @@ namespace FFXU.Runtime
             public ClassicLibrary.Instance? Instance;
             public Task<ClassicLibrary.Instance?>? Loading;
             public BoneDriver? Bones;
+            public BodyOverride? Override;
             public ActorNode(GameObject root, ushort id, string model) { Root=root; Id=id; Model=model; }
         }
         private void UpdateActors(GameStateView view)
@@ -775,16 +778,20 @@ namespace FFXU.Runtime
                     if (asset != null) n.Loading = asset.Instantiate(n.Root.transform, _cancel.Token);
                 }
                 if (n.Instance == null && a.Model.Length != 0 && !_library!.Failed("chr", a.Model) && f.Shown) pending++;
-                n.Root.SetActive(f.Shown && n.Instance != null && !HideCharacters);
-                if (n.Instance != null && f.Shown && n.Root.layer != 0) SetLayer(n.Root, 0);
-                if (!f.Shown || n.Instance == null) continue;
-                n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
+                // lane R5: a body someone else poses (a ragdoll) may stay drawn while the game hides it, at its own place
+                var over = n.Override;
+                bool shown = f.Shown || over is { KeepShown: true };
+                n.Root.SetActive(shown && n.Instance != null && !HideCharacters);
+                if (n.Instance != null && shown && n.Root.layer != 0) SetLayer(n.Root, 0);
+                if (!shown || n.Instance == null) continue;
+                if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
+                else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
                 var size = RootScale(a.World);
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
                 n.Root.transform.localScale = size;
                 models++;
-                posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha);
+                posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha, over);
             }
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
@@ -849,6 +856,126 @@ namespace FFXU.Runtime
         /// <summary>The time a frame's character placement and posing takes, in milliseconds (a running average).</summary>
         public double PoseMs { get; private set; }
         public Transform? ActorRoot(ushort slot) => _actors.TryGetValue(slot, out var n) ? n.Root.transform : null;
+
+        // ---- lane R5 (ragdolls): a body posed by someone other than the game ----
+
+        /// <summary>
+        /// A character's body in someone else's hands (lane R5's ragdolls). The game's pose is still decoded every
+        /// update; what is drawn is the owner's pose, blended with the game's by <see cref="Weight"/>. A character
+        /// without one costs a null check a frame.
+        /// </summary>
+        internal sealed class BodyOverride
+        {
+            /// <summary>The owner sets the bones' transforms itself (after the characters are posed): the game's pose is not written.</summary>
+            public bool Direct;
+            /// <summary>
+            /// Without <see cref="Direct"/>: each bone is the game's pose blended towards <see cref="Position"/>,
+            /// <see cref="Rotation"/> and <see cref="Scale"/> (its parent's space, one entry per driven bone) by this
+            /// much. 0: the game's pose; 1: the owner's.
+            /// </summary>
+            public float Weight;
+            /// <summary>The body is placed at <see cref="RootPosition"/> and <see cref="RootRotation"/>, not at the game's place.</summary>
+            public bool OwnsRoot;
+            /// <summary>The body stays drawn while the game hides the character.</summary>
+            public bool KeepShown;
+            public Vector3 RootPosition;
+            public Quaternion RootRotation = Quaternion.identity;
+            /// <summary>Where what is drawn on the character goes (a target marker, a damage number): the body's place on the ground.</summary>
+            public Vector3 Anchor;
+            public Vector3[] Position = Array.Empty<Vector3>(), Scale = Array.Empty<Vector3>();
+            public Quaternion[] Rotation = Array.Empty<Quaternion>();
+        }
+
+        /// <summary>Called each frame a world is drawn, before and after the characters are placed and posed (lane R5).</summary>
+        internal static Action<StateView3D, GameStateView>? BeforeActors, AfterActors;
+
+        /// <summary>The body override of the character in <paramref name="slot"/> (null: the game poses it).</summary>
+        internal BodyOverride? OverrideOf(ushort slot) => _actors.TryGetValue(slot, out var n) ? n.Override : null;
+
+        /// <summary>
+        /// Hands the character in <paramref name="slot"/> to <paramref name="over"/>, or back to the game (null: the
+        /// bones the game does not pose go back to rest). False when no model is attached there. Called from
+        /// <see cref="BeforeActors"/>, the change shows in the same frame.
+        /// </summary>
+        internal bool SetOverride(ushort slot, BodyOverride? over)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null) return false;
+            if (over == null && n.Override != null) n.Bones.Rest();
+            n.Override = over;
+            return true;
+        }
+
+        /// <summary>
+        /// The driven bones of the character in <paramref name="slot"/>, in the order a <see cref="BodyOverride"/>'s
+        /// arrays take: each bone, its parent's index (-1 none; a parent comes before its children) and its element
+        /// in the snapshot (-1 none), and its rest matrix in its parent's space. False when no model is attached there.
+        /// </summary>
+        internal bool Skeleton(ushort slot, List<Transform> bones, List<int> parents, List<int> elements, List<Matrix4x4> rests)
+        {
+            bones.Clear(); parents.Clear(); elements.Clear(); rests.Clear();
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null) return false;
+            n.Bones.List(bones, parents, elements, rests);
+            return true;
+        }
+
+        /// <summary>
+        /// The game's pose of the character in <paramref name="slot"/> at the newest update, bone by bone in its
+        /// parent's space, in <see cref="Skeleton"/>'s order. False when no model is attached there.
+        /// </summary>
+        internal bool GamePose(ushort slot, Vector3[] position, Quaternion[] rotation, Vector3[] scale)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null) return false;
+            n.Bones.Present(position, rotation, scale);
+            return true;
+        }
+
+        /// <summary>Where the game has the character: its root's place, rotation and size, as a model is placed without an override.</summary>
+        internal static Matrix4x4 GameRoot(Actor a)
+        {
+            var root = GameStateView.FieldTransform(a.World);
+            return Matrix4x4.TRS(root.Origin, root.Rotation, RootScale(a.World));
+        }
+
+        /// <summary>Where the game has element <paramref name="element"/> of a character (what a weapon is bound to), in the world.</summary>
+        internal static Matrix4x4 GameBone(Actor a, int element) =>
+            GameRoot(a) * Matrix4x4.Rotate(Quaternion.Euler(0, 0, 180)) * RowMajor(a.Bones[element].Matrix);
+
+        /// <summary>
+        /// Lane R5: the part of the model in <paramref name="a"/>'s slot nearest its root that the game poses this update
+        /// (<see cref="BoneDriver.Tick"/>): with a skeleton, the bone highest in it whose element <paramref name="a"/> has a
+        /// solid matrix for; without one, the first rigid part. Null: none.
+        /// </summary>
+        internal Transform? PosedPart(Actor a)
+        {
+            if (!_actors.TryGetValue(a.Slot, out var n) || n.Instance == null || n.Bones == null) return null;
+            return n.Bones.PosedPart(a, n.Root.transform);
+        }
+
+        /// <summary>
+        /// Lane R5: where the game has element <paramref name="element"/> of a character in the world, as a place and a
+        /// turn taken apart as the drawing takes a bone's matrix apart, between <paramref name="previous"/> (null: none)
+        /// and <paramref name="a"/> by <paramref name="alpha"/>, as the characters are drawn. False when the element is
+        /// not posed (outside the skeleton, or a matrix without size).
+        /// </summary>
+        internal static bool GameBonePose(Actor a, Actor? previous, float alpha, int element, out Vector3 position, out Quaternion rotation)
+        {
+            position = default; rotation = Quaternion.identity;
+            if (element < 0 || element >= a.Bones.Count) return false;
+            var now = new Pose(GameBone(a, element));
+            if (!now.Solid) return false;
+            if (previous != null && element < previous.Bones.Count)
+            {
+                var before = new Pose(GameBone(previous, element));
+                if (before.Solid) now = Pose.Interpolate(before, now, alpha);
+            }
+            position = now.Position; rotation = now.Rotation;
+            return true;
+        }
+
+        /// <summary>Where a character is drawn: its body's place while someone else poses it, else the game's position.</summary>
+        internal static Vector3 BodyPoint(Actor a) =>
+            Instance is { } world && world._actors.TryGetValue(a.Slot, out var n) && n.Override is { OwnsRoot: true } over
+                ? over.Anchor : GameStateView.FieldPoint(a.Position);
         /// <summary>
         /// For the checks (<c>--selftest-pose</c>): how the model of the character in <paramref name="a"/>'s slot
         /// takes its bones from the snapshot. False when no model is attached.
@@ -869,6 +996,7 @@ namespace FFXU.Runtime
         private void Pool(ActorNode n)
         {
             if (n.Instance == null) { Destroy(n.Root); return; }
+            if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             _actorPool.Add((n.Model, n));
             // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
@@ -956,6 +1084,56 @@ namespace FFXU.Runtime
                 _rigid = rigid.ToArray();
             }
             public void Invalidate() => _decoded = -1;
+            /// <summary>
+            /// Lane R5: the part nearest <paramref name="root"/> that <see cref="Tick"/> poses for <paramref name="a"/> (null:
+            /// none), by Tick's own tests: a bone whose local pose the last decode found solid (<see cref="Locals"/>), or a
+            /// rigid part whose matrix is solid (a zero matrix hides it).
+            /// </summary>
+            public Transform? PosedPart(Actor a, Transform root)
+            {
+                Transform? best = null; int least = int.MaxValue;
+                if (_bones.Length != 0)
+                {
+                    if (_decoded < 0) return null;
+                    for (int i = 0; i < _bones.Length; i++)
+                    {
+                        if (!_present[i].Solid) continue;
+                        int depth = 0;
+                        for (var t = _bones[i].Target; t != null && t != root; t = t.parent) depth++;
+                        if (depth < least) { least = depth; best = _bones[i].Target; }
+                    }
+                    return best;
+                }
+                foreach (var (t, id, inv) in _rigid)
+                {
+                    if (id >= a.Models.Count || a.Models[id].Skinned) continue;
+                    int i = a.Models[id].Base;
+                    if (i < a.Bones.Count && new Pose(inv * RowMajor(a.Bones[i].Matrix)).Solid) return t;
+                }
+                return null;
+            }
+            /// <summary>
+            /// The bones the game does not pose back at the model's rest pose (after an override; the next
+            /// <see cref="Tick"/> poses the others). Call it before the characters are posed, or the frame shows them.
+            /// </summary>
+            public void Rest()
+            {
+                for (int i = 0; i < _bones.Length; i++)
+                    if (!_present[i].Solid || _decoded < 0) SetLocal(_bones[i].Target, new Pose(_bones[i].RestMatrix));
+            }
+            /// <summary>The game's pose of the newest update, bone by bone in its parent's space (rest where the game has none).</summary>
+            public void Present(Vector3[] position, Quaternion[] rotation, Vector3[] scale)
+            {
+                for (int i = 0; i < _bones.Length && i < position.Length; i++)
+                {
+                    var p = _present[i].Solid ? _present[i] : new Pose(_bones[i].RestMatrix);
+                    position[i] = p.Position; rotation[i] = p.Rotation; scale[i] = p.Scale;
+                }
+            }
+            public void List(List<Transform> bones, List<int> parents, List<int> elements, List<Matrix4x4> rests)
+            {
+                foreach (var (target, parent, element, rest) in _bones) { bones.Add(target); parents.Add(parent); elements.Add(element); rests.Add(rest); }
+            }
             /// <summary>The driven bones by what the snapshot holds for them (the checks; allocates).</summary>
             public void Describe(Actor a, System.Text.StringBuilder sb)
             {
@@ -1000,7 +1178,7 @@ namespace FFXU.Runtime
                     _globals[i] = p * rest;
                 }
             }
-            public int Tick(Actor a, Actor? prev, long decoded, float alpha)
+            public int Tick(Actor a, Actor? prev, long decoded, float alpha, BodyOverride? over = null)
             {
                 bool blend = prev != null && prev.Bones.Count == a.Bones.Count;
                 if (_decoded != decoded)
@@ -1010,10 +1188,19 @@ namespace FFXU.Runtime
                     if (blend) Locals(prev!,_past);
                 }
                 int posed = 0;
+                // lane R5: a direct override keeps the bones (its owner sets them); another is mixed in by its weight
+                if (over is { Direct: true }) return 0;
+                bool mix = over != null && over.Weight > 0f && over.Position.Length == _bones.Length;
                 for (int i = 0; i < _bones.Length; i++)
                 {
-                    if (!_present[i].Solid) continue;
-                    SetLocal(_bones[i].Target,blend ? Pose.Interpolate(_past[i],_present[i],alpha) : _present[i]);
+                    if (!_present[i].Solid)
+                    {
+                        if (mix) SetLocal(_bones[i].Target, Pose.Interpolate(new Pose(_bones[i].RestMatrix), new Pose(over!.Position[i], over.Scale[i], over.Rotation[i]), over.Weight));
+                        continue;
+                    }
+                    var pose = blend ? Pose.Interpolate(_past[i],_present[i],alpha) : _present[i];
+                    if (mix) pose = Pose.Interpolate(pose, new Pose(over!.Position[i], over.Scale[i], over.Rotation[i]), over.Weight);
+                    SetLocal(_bones[i].Target,pose);
                     posed++;
                 }
                 foreach (var (t,id,inv) in _rigid)
