@@ -43,6 +43,10 @@ entry, move it into that lane's brief and delete it here.
   3. **The help line resizes the command panel.** `_help` is the panel's last child and the panel is pinned at its
      bottom, so a help text of another line count moves every row. Draw the help for the item under the cursor
      elsewhere: its own box with a fixed height (two lines) above the panel or along the bottom of the screen.
+  5. **Items show no count** (owner, 2026-12-04: "item menu needs item count along with the item"). The game's
+     Item list draws each item's count at the right of its cell; FFXU's rows are names only. Read the count with
+     each id (the save's item stock, or the battle list's own record) and draw it right-aligned in the row, in
+     both looks; the same for the field menu's Items when FFXU draws it.
   4. **Empty slots show as `0x00ff`.** The game's grids hold `0x00ff` for an empty cell; `UiText.Kernel` falls
      back to the id in hex for any id with no name. Treat the game's empty ids as blank rows (not selectable),
      and keep the hex fallback for development builds only.
@@ -129,6 +133,13 @@ entry, move it into that lane's brief and delete it here.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
+- **Movies upscaled live on the GPU** (owner, 2026-12-04: "I was using FSR for upscaling on the GPU live. Can we
+  do that too?"). No full offline upscale is wanted: the native-size AV1 set plays, and FFXU upscales each movie
+  frame on the GPU as it's shown (AMD FSR 1's EASU and RCAS passes, MIT-licensed, as a compute or fragment pass
+  on the VideoPlayer's texture before it's drawn), with a setting (Off / FSR / Bilinear) and sharpness. The same
+  pass can serve the game's render scale below 100% (the "Upscaling and anti-aliasing" item). Measure the cost
+  per frame at 1080p and 4K on x-left; check licences before copying any shader code (MIT is fine, no GPL).
+  **Group with:** the AV1 movie swap below, then the upscaling item.
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
@@ -188,12 +199,22 @@ entry, move it into that lane's brief and delete it here.
   breaks or swirls the field picture into the battle. Find the effect's state (the battle start transition: its
   start, progress and kind) and draw it as a full-screen pass over the last field frame, Classic and Remastered.
   **Group with:** the sepia item above.
-- **Klikk is not drawn in its battle (developer save 19)** (owner, 2026-12-04). The cutscene's Klikk and the CTB
+- **Klikk is not drawn in its battle** (owner, 2026-12-04; the owner's own save 19, a game save, not developer
+  save 19: a read-only copy is in the main tree's `.scratch/owner-2026-12-04/baaj/ffx_019-klikk`; load it with
+  `--loadpack`, never write to it, and delete any copies on x-left afterwards). The cutscene's Klikk and the CTB
   portrait show it, and some particles play, but the battle model is missing from the near cameras; a far camera
   showed Klikk's body at about twice its size. So the model loads, but with a wrong scale (and maybe position):
   likely a battle model scale field FFXU doesn't apply, or applies twice, for this monster. Log Klikk's actor
   scale and world matrix in battle against the cutscene's, then fix the scale path for every monster that sets it.
   **Group with:** the CTB framing item (both read monster models in battle) or the next world/battle model lane.
+- **Rikku keeps her goggles on, and the Al Bhed have no guns, in Baaj** (owner, 2026-12-04, the cutscene after
+  Klikk). Rikku takes her goggles off in that scene, and FFXU still draws them; several Al Bhed hold their hands
+  as if holding guns, and no gun is drawn. Both look like parts of a model the game switches on or off, or
+  attaches, during an event: a mesh group or texture the event's model commands hide or show (goggles), and a
+  weapon model attached to a bone (guns). Log the event's model and part commands for those actors against
+  what FFXU draws, then honour them (hidden parts, attached props) for every character. Use the owner's save 19
+  above and play on past Klikk. **Group with:** Klikk's scale (same scene and save) and the "hair, tassels,
+  sleeves and weapons" item (props attached to bones).
 - **Pausing a cutscene leaves its sound playing** (owner, 2026-12-04). The Esc menu sets
   `AudioListener.pause` (Unity's own sources) and parks the game, but the game's own sound comes through FFXU's
   native mix, which keeps playing what's queued (and movie-speed found the movie's reader kept running under the
