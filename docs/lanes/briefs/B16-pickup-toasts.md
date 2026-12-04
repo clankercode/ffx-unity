@@ -150,10 +150,10 @@ double quote's slot (character 0x0c) and U+2019 at the apostrophe's (0x11). The 
 both ends of a quotation (Auron's line in `znkd0801`, message 1: `We called it ”{19:70}.”`). Its separate “ and ”
 slots (0x64, 0x65) and German „ already face the right way.
 - **Double quotes** (`message_text::display`): only the 0x0c slot is turned by context. It opens (U+201C) at a line
-  or page start, after whitespace, an opening bracket, another opening quote, or `¿`/`¡`; codes that draw nothing
-  (pen, colour, wait, choice marks) keep the context before them, and a variable or name counts as text. Otherwise
-  it closes (U+201D). Checked over every event text in the five Western languages (800 straight quotes) with no quote that
-  faces the wrong way afterwards.
+  or page start, at a choice row, after the pen's line restarts, tabs and spaces, after whitespace, an opening
+  bracket or quote, or `¿`/`¡`. Codes that draw nothing (colour, waits, the other pen codes) keep the context
+  before them; a variable or name counts as text. Otherwise it closes (U+201D). Checked over every event text in the
+  five Western languages (800 straight quotes) with no quote that faces the wrong way afterwards.
 - **Single quotes stay U+2019.** Every word-initial one in the English event text is an elision (`'em` 53,
   `'cause`, `'bout`, `'Course`, `'Tis`...), none opens a quotation, so the context rule would turn 83 correct
   apostrophes the wrong way.
@@ -178,9 +178,11 @@ slots (0x64, 0x65) and German „ already face the right way.
 **What slice 2 found and built (items 2 and 3).**
 - **Pen arguments:** `MessageView` logs each `{07:xx}` argument it does not draw once (editor and development
   builds), from a 256-entry table, so a repeat allocates nothing; other unknown codes are still logged once per
-  opcode. A group-3 code the core could not expand shows as `[23:fa]` in development builds only. The native text
-  cache stops expanding after the port's first panic (raw window text from then on), and a warm capture of a
-  dictionary line allocates nothing (the reviewer's tests).
+  opcode. A group-3 code the core could not expand shows as `[23:fa]` in development builds only. When the
+  native expansion panics on a line, that line is not expanded again until its window shows other text (the
+  window shows its raw text, battle help nothing); the other lines still expand. A panic while reading the game's
+  memory turns expansion off for the session. A warm capture of a dictionary line allocates nothing (the
+  reviewer's tests).
 - **The UX self-check was never broken by a landed change.** The failing run was build 012 (`d669450`) on x-alpha
   (software GL, `focus False`): the choice closed but player control never came back. The same build 012 passes on
   x-left, as do ffxu-dev at `43da206` headless with and without `--assume-focus` and in a GPU window, so no bisect

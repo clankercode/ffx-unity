@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-// Count allocations on this test's thread only; unrelated tests run concurrently.
+// Count allocations on this test's thread only; unrelated tests run concurrently. The crate's unit tests
+// may have only this one #[global_allocator].
 struct CountingAllocator;
 thread_local! {
     static ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
@@ -392,4 +393,128 @@ fn zanarkand_quote_opens_from_the_installed_archive() {
     );
     let tidus = line(2);
     assert!(tidus.ends_with("\u{201c}{19:70}\u{201d}?"), "{tidus}");
+}
+
+#[test]
+fn a_panicking_line_is_skipped_until_it_changes_and_the_others_still_expand() {
+    use std::cell::Cell;
+    let bad_reads = Cell::new(0);
+    let expanding = Cell::new(false);
+    let reader = |at: u32, out: &mut [u8]| {
+        if (0x7000..0x7100).contains(&at) {
+            bad_reads.set(bad_reads.get() + 1);
+            // Only the first read panics (the expansion); the raw re-read that recognises the line works.
+            if expanding.replace(false) {
+                panic!("test expansion failure");
+            }
+        }
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = match at + i as u32 {
+                0x7200 => 0x35,
+                _ => 0,
+            };
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    expanding.set(true);
+    assert!(cache.resolve_guarded(&mut mem, 0, 0, 0x7000, 32).is_none());
+    expanding.set(false);
+    let reads_after_panic = bad_reads.get();
+    // Another window expands as before.
+    assert_eq!(
+        cache.resolve_guarded(&mut mem, 1, 1, 0x7200, 32).as_deref(),
+        Some(&b"\x35"[..])
+    );
+    // The bad line is not expanded again while it stays: only its raw text is read, to recognise it.
+    assert!(cache.resolve_guarded(&mut mem, 0, 0, 0x7000, 32).is_none());
+    assert!(bad_reads.get() > reads_after_panic);
+    assert!(cache.failed[0].is_some());
+    // Other text in the same window expands.
+    assert_eq!(
+        cache.resolve_guarded(&mut mem, 0, 0, 0x7200, 32).as_deref(),
+        Some(&b"\x35"[..])
+    );
+    assert!(!cache.disabled);
+}
+
+#[test]
+fn battle_help_expands_again_when_its_text_changes_at_the_same_address() {
+    use std::cell::Cell;
+    // Battle help always reads one address: a line that panicked must not hide the next one there.
+    let first = Cell::new(0x36u8);
+    let bad = Cell::new(true);
+    let expanding = Cell::new(false);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = match at + i as u32 {
+                0x7300 => first.get(),
+                _ => 0,
+            };
+        }
+        // Panic once, inside the expansion of the bad line; the raw re-read after it works.
+        if bad.get() && expanding.replace(false) {
+            panic!("test expansion failure");
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    expanding.set(true);
+    assert!(cache.resolve_guarded(&mut mem, 16, 0, 0x7300, 32).is_none());
+    expanding.set(false);
+    // The same line stays skipped.
+    assert!(cache.resolve_guarded(&mut mem, 16, 0, 0x7300, 32).is_none());
+    // New text at the same address expands.
+    bad.set(false);
+    first.set(0x37);
+    assert_eq!(
+        cache
+            .resolve_guarded(&mut mem, 16, 0, 0x7300, 32)
+            .as_deref(),
+        Some(&b"\x37"[..])
+    );
+}
+
+#[test]
+fn a_panic_while_recognising_a_failed_line_turns_expansion_off() {
+    use std::sync::Arc;
+    // Window 0 of bank 0 points at 0x7000, where every read panics (expansion and the raw re-read alike).
+    let reader = |at: u32, out: &mut [u8]| {
+        if (0x7000..0x7100).contains(&at) {
+            panic!("test read failure");
+        }
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = match at + i as u32 {
+                0x0132_6d78 => 0x00,
+                0x0132_6d79 => 0x70,
+                _ => 0,
+            };
+        }
+        true
+    };
+    let snapshot = Arc::new(ffx_state::Snapshot {
+        messages: vec![ffx_state::Message {
+            text: b"raw".to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut cache = super::TextCache::default();
+    let frame = super::capture(&reader, &snapshot, &mut cache);
+    assert!(frame.windows.iter().all(Option::is_none));
+    assert!(cache.disabled);
 }

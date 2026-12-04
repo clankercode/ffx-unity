@@ -94,9 +94,17 @@ namespace FFXU.Runtime.UI
         };
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly HashSet<string> UnknownCodes = new();
-        // Pen (07) arguments are logged once each, as a bit per argument byte: no allocation once seen.
+        // Pen (07) arguments are logged once each, one flag per argument byte: no allocation once seen.
         private static readonly bool[] UnknownPen = new bool[256];
 #endif
+        /// <summary>Forgets which codes were logged, so a test's expected warning doesn't depend on test order.</summary>
+        internal static void ResetUnknownLogForTest()
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            UnknownCodes.Clear();
+            System.Array.Clear(UnknownPen, 0, UnknownPen.Length);
+#endif
+        }
         /// <summary>
         /// Logs an unhandled code once in the editor and development builds: by opcode, so a variable argument is
         /// not logged again for each value.
