@@ -15,6 +15,7 @@ ffx-script.workspace = true
 ffx-battle.workspace = true
 ffx-kernel.workspace = true
 ffx-system.workspace = true
+ffx-menu.workspace = true
 ffx-text.workspace = true
 ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true

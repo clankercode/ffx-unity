@@ -15,11 +15,39 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class PauseView : IDisposable
     {
-        private enum Page { Home, Options, Features, Parameters, Confirm, Quit }
+        private enum Page { Home, Options, Features, Parameters, Confirm, Quit, Saves }
         /// <summary>The Home page's rows, in order. Add a row here and to <see cref="HomeLabels"/>; nothing else is
         /// indexed by number.</summary>
-        internal enum HomeRow { Resume, Settings, Features, Parameters, Quit }
-        private static readonly string[] HomeLabels = { "Resume", "Settings", "Special features", "Change parameters", "Quit to desktop" };
+        internal enum HomeRow { Resume, Saves, Settings, Features, Parameters, Quit }
+        private static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Quit to desktop" };
+        // ---- lane B14 (save-anywhere): the Saves page is Ui's save screen, shown in place of this menu's box while the
+        // menu stays open (the game held, the input captured, the backdrop up). Ui sets these. ----
+        /// <summary>Shows (true) or hides the Saves page; false when it could not open (the menu then stays on Home).</summary>
+        internal Func<bool, bool> SavesPage;
+        /// <summary>A save or load from the Saves page is on its way: the menu stays open until it ends.</summary>
+        internal Func<bool> SavesBusy;
+        /// <summary>The player left the Quit page (or the menu): a "Quick save and quit" still writing no longer quits.</summary>
+        internal Action LeftQuit;
+        /// <summary>One frame's presses while the Saves page is up.</summary>
+        internal Action<MenuKeys> SavesInput;
+        /// <summary>Whether a quick save can be made now: the Quit page then has its "Quick save and quit" row.</summary>
+        internal Func<bool> CanQuickSave;
+        /// <summary>Makes a quick save, then quits; false when the save could not start.</summary>
+        internal Func<bool> QuickSaveAndQuit;
+        private const int QuitAfterSaveRow = 2;
+        private static readonly string[] QuitRows = { "Keep playing", "Quit to desktop" };
+        private static readonly string[] QuitRowsWithSave = { "Keep playing", "Quit to desktop", "Quick save and quit" };
+        /// <summary>The Quit page's note (lane B14: "Saving…", or why the save did not happen).</summary>
+        internal void QuitNote(string note) { if (_open && _page == Page.Quit) { _note = note; _dirty = true; } }
+        internal int RowCountForTest => _rows[(int)_page].Length;
+        /// <summary>Back from the Saves page to Home (called by Ui).</summary>
+        internal void CloseSaves()
+        {
+            if (!_open || _page != Page.Saves) return;
+            SavesPage?.Invoke(false);
+            _page = Page.Home; _cursor = (int)HomeRow.Saves; _dirty = true;
+            Shown(_box, true);
+        }
         private static readonly string[] Parameters = { "Get all items", "Unlock all skills", "Maximum gil" };
         private static readonly int[] ParamIds = { 0x2b6, 0x2bd, 0x2c4 };
         private static readonly string[] ResumeLabel = { "Resume" };
@@ -36,7 +64,7 @@ namespace FFXU.Runtime.UI
         private readonly MenuList _menu, _categories;
         private readonly OptionsPanel _options;
         private readonly PcMenuBackdrop _background;
-        private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], new[] { "Keep playing", "Quit to desktop" } };
+        private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], QuitRows, Array.Empty<string>() };
         private readonly bool[] _homeEnabled = new bool[HomeLabels.Length];
         private readonly Action<int, bool> _select, _category;
         private readonly Action _resume;
@@ -362,6 +390,9 @@ namespace FFXU.Runtime.UI
             if (i.View || i.Pad != 0) _pad = true;
             else if (i.Escape || i.Settings || i.AnyKey) _pad = false;
             _dirty |= _pad != wasPad;
+            if (_page == Page.Saves) // lane B14: View closes the menu, but never while a save or load is on its way
+            { if (i.View) { if (SavesBusy?.Invoke() != true) Resume(); } else if (!i.Settings) SavesInput?.Invoke(i); return; }
+            if (_page == Page.Quit && (i.Back || i.Settings)) LeftQuit?.Invoke(); // lane B14 (closing: Resume says it)
             if (i.View || i.Settings && _page == Page.Options) { Resume(); return; }
             if (i.Settings) { ShowOptions(); return; }
             if (i.Back) { Back(); return; }
@@ -470,6 +501,16 @@ namespace FFXU.Runtime.UI
             _background.Tick(true, live);
             int parameters = (int)HomeRow.Parameters;
             if (_homeEnabled[parameters] != parametersAvailable) { _homeEnabled[parameters] = parametersAvailable; _dirty = true; }
+            if (_page == Page.Quit)
+            {
+                // lane B14: "Quick save and quit" only where a quick save can be made
+                var quit = CanQuickSave != null && CanQuickSave() ? QuitRowsWithSave : QuitRows;
+                if (_rows[(int)Page.Quit] != quit)
+                {
+                    _rows[(int)Page.Quit] = quit; _dirty = true;
+                    if (_cursor >= quit.Length) _cursor = 0; // never left on "Quit to desktop" by a row that went away
+                }
+            }
             if (!_dirty) return;
             Present(s);
         }
@@ -482,6 +523,7 @@ namespace FFXU.Runtime.UI
         private void Present(Snapshot s)
         {
             _dirty = false;
+            if (_page == Page.Saves) return; // Ui draws it
             bool options = _page == Page.Options;
             _box.EnableInClassList("pc-shell-compact", !options);
             OptionsPanel.Move(_menu.Root, !options);
@@ -535,6 +577,7 @@ namespace FFXU.Runtime.UI
                     if (_direct) { Resume(); break; }
                     _page = Page.Home; _cursor = (int)HomeRow.Settings; break;
                 case Page.Confirm: _page = Page.Parameters; _cursor = _param; break;
+                case Page.Saves: CloseSaves(); break;
                 default: _page = Page.Home; _cursor = 0; break;
             }
         }
@@ -549,6 +592,9 @@ namespace FFXU.Runtime.UI
                     switch ((HomeRow)row)
                     {
                         case HomeRow.Resume: Resume(); break;
+                        case HomeRow.Saves:
+                            if (SavesPage == null || !SavesPage(true)) break;
+                            _page = Page.Saves; Shown(_box, false); break;
                         case HomeRow.Settings: ShowOptions(); break;
                         case HomeRow.Features: _page = Page.Features; _cursor = 0; break;
                         case HomeRow.Parameters: if (_homeEnabled[row]) { _page = Page.Parameters; _cursor = 0; } break;
@@ -565,13 +611,23 @@ namespace FFXU.Runtime.UI
                         _note = _pending == 0 ? NotNow : Applying;
                     }
                     break;
-                case Page.Quit: if (row == 1) Application.Quit(); else Back(); break;
+                case Page.Quit:
+                    if (row == 1) Application.Quit();
+                    else if (row == QuitAfterSaveRow)
+                    {
+                        if (QuickSaveAndQuit == null || !QuickSaveAndQuit()) _note = NotNow;
+                        else _note = "Saving…";
+                    }
+                    else { LeftQuit?.Invoke(); Back(); }
+                    break;
             }
         }
         internal void Resume() => Resume(false);
         private void Resume(bool dry)
         {
             if (!_open) return;
+            if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
+            if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
             _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
             if (!dry) _background.Stop();
             _wasLive = false;

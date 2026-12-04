@@ -40,6 +40,15 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void FrameLimitOffers90AndKeepsItAcrossALoad()
+        {
+            Assert.That(UserSettings.FrameLimits, Is.EqualTo(new[] { 30, 60, 90, 120, 144, 160, 240, -1 }),
+                "the Settings page steps through these in order (the owner asked for 90, build 017)");
+            File.WriteAllText(Path.Combine(_dir, "settings.json"), "{\"FrameLimit\":90}");
+            Assert.That(UserSettings.Load(_dir).FrameLimit, Is.EqualTo(90));
+        }
+
+        [Test]
         public void OpeningPlaysByDefaultAndAutomatedRunsSkipIt()
         {
             static Func<string, string> Args(string skip) => name => name == "skip-intro" ? skip : null;

@@ -57,8 +57,9 @@ namespace FFXU.Runtime
         /// F7 (RemasterKey), F8 (Replacements.Key), F9 (FpsKey), F10 (OptionsKey), F11 (FullscreenKey),
         /// F12 (DebugKey). F1 to F4 are the game's boosters. The game binds nothing to Minus by default.
         /// [ and ] step the game speed (the game's default table binds neither, DIK 0x1a and 0x1b).
+        /// F6 is the quick save (lane B14): the game's default tables bind nothing to it (DIK 0x40; F5 is its HUD toggle).
         /// </summary>
-        public static bool OwnKey(Key key) => key is Key.Escape or Key.Minus or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12
+        public static bool OwnKey(Key key) => key is Key.Escape or Key.Minus or Key.F6 or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12
             or Key.LeftBracket or Key.RightBracket
             || key == RoomMap.MapView.OpenKey; // lane B12 (map): M opens the room map; the game binds nothing to it
 
