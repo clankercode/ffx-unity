@@ -18,6 +18,8 @@ namespace FFXU.Runtime
         public int[] NodeMeshes = Array.Empty<int>();
         public string?[] NodeIds = Array.Empty<string?>();
         public string?[][] PartIds = Array.Empty<string?[]>();
+        /// <summary>Lane B22: each mesh's primitives' game model ids (<c>ffx_model_id</c>; -1 none), by which the game hides parts.</summary>
+        public int[][] PrimitiveModelIds = Array.Empty<int[]>();
         internal Effects.ClothView.Surface[][] Cloth = Array.Empty<Effects.ClothView.Surface[]>();
         public string? Model;
         public int[] BaseTextures = Array.Empty<int>();
@@ -38,6 +40,7 @@ namespace FFXU.Runtime
                 NodeMeshes = nodes.Select(x => Integer(Get(x, "mesh"), -1)).ToArray(),
                 NodeIds = nodes.Select(IdOf).ToArray(),
                 PartIds = meshes.Select(x => Items(Get(x, "primitives")).Select(IdOf).ToArray()).ToArray(),
+                PrimitiveModelIds = meshes.Select(x => Items(Get(x, "primitives")).Select(p => Integer(Get(Get(p, "extras"), "ffx_model_id"), -1)).ToArray()).ToArray(),
                 Cloth = meshes.Select(Effects.ClothView.ReadSurfaces).ToArray(),
                 Model = Str(Get(Get(root["asset"], "extras"), "ffx_model")),
                 BaseTextures = materials.Select(x => Integer(Get(Get(Get(x, "pbrMetallicRoughness"), "baseColorTexture"), "index"), -1)).ToArray(),
