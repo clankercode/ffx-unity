@@ -2,6 +2,7 @@ mod abi;
 mod atel_stall;
 mod audio;
 mod battle;
+mod buses; // lane B24 (audio-buses)
 mod classic;
 mod cloth_note;
 mod encounters;

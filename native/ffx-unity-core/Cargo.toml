@@ -18,6 +18,7 @@ ffx-rust-patched = []
 [dependencies]
 ffx-bridge.workspace = true
 ffx-host.workspace = true
+ffx-sound.workspace = true
 ffx-state.workspace = true
 ffx-script.workspace = true
 ffx-battle.workspace = true

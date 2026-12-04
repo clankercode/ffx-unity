@@ -32,6 +32,7 @@ retaining the original copyright and licence notices.
 | Patch | Pinned rev | Why it is carried | Write-up |
 | --- | --- | --- | --- |
 | `ffx-host-resource-leak.patch` | `0bdfabe` | Without it, `ffx-host` never releases D3D11 resource CPU copies and never splits/joins freed heap blocks; the 512 MB host heap fills after ~19 room loads, causing missing NPCs, T-posed animations, failed audio/magic loads, and a game-thread crash. | [ffx-host-resource-leak.md](ffx-host-resource-leak.md) |
+| `ffx-sound-mix-buses.patch` | `0bdfabe` | Tags every voice with its bus (music, ambience, voice, effects, movie) and lets the platform mix one buffer per bus with its own frame count, so FFXU keeps the music and ambience in real time while the rest follows a sped-up game (lane B24). The summed path is unchanged. | [ffx-sound-mix-buses.md](ffx-sound-mix-buses.md) |
 
 ### Dropping a carried patch
 

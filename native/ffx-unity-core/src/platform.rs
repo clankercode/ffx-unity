@@ -365,6 +365,10 @@ struct StretchState {
     marks: [(u64, u64); MARKS],
     marks_at: usize,
     start: Instant,
+    /// The mix one bus at a time (B24): music and ambience in real time, the rest each through its own stretch.
+    buses: crate::buses::BusMix,
+    /// The last block came one bus at a time ([`AudioQueue::push_buses`]), not summed ([`AudioQueue::push`]).
+    bus_mode: bool,
 }
 
 /// Pushes remembered for [`AudioQueue::heard_frames`]: two seconds of blocks, far more than the queue holds.
@@ -412,6 +416,8 @@ impl Default for StretchState {
             starts: [(0, 0, 0); UNDERRUN_SLOTS],
             started: 0,
             start: Instant::now(),
+            buses: crate::buses::BusMix::new(),
+            bus_mode: false,
         }
     }
 }
@@ -448,6 +454,11 @@ pub struct StretchStats {
     /// The stretch's first starts: (milliseconds on [`AudioQueue::clock_ms`]'s clock, game update, frames queued after
     /// the starting push), to set beside the underruns'.
     pub starts: Vec<(u64, u64, u64)>,
+    /// The last block came one bus at a time (B24), and each bus's state then.
+    pub bus_mode: bool,
+    pub buses: [crate::buses::LaneStats; crate::buses::COUNT],
+    /// The 1× blocks checked against the sum of their buses, and the largest difference ([`crate::buses::BusMix::sum_check`]).
+    pub bus_sum: (u64, f32),
 }
 
 /// The output's counters (diagnostics).
@@ -489,7 +500,9 @@ impl AudioQueue {
 
     /// Drops what the time-stretch holds (the queue it feeds was cleared).
     fn reset_stretch(&self) {
-        lock(&self.stretch).stretcher.reset();
+        let mut st = lock(&self.stretch);
+        st.stretcher.reset();
+        st.buses.reset();
     }
 
     /// The mixed frames heard so far: the frames played back (out of the stretch, less those still queued), mapped
@@ -585,9 +598,9 @@ impl AudioQueue {
         let s = lock(&self.stretch);
         StretchStats {
             rate: s.last,
-            latency: s.stretcher.latency_frames(),
+            latency: if s.bus_mode { s.buses.latency_frames() } else { s.stretcher.latency_frames() },
             delay: s.delay,
-            held: s.stretcher.held_frames(),
+            held: if s.bus_mode { s.buses.lag_frames() } else { s.stretcher.held_frames() },
             gap_ms: 1000.0 * s.rate.gap() / s.last,
             worst_gap_ms: 1000.0 * s.worst_gap,
             frames_in: s.frames_in,
@@ -601,6 +614,9 @@ impl AudioQueue {
             switch_step: s.switch_step,
             join_step: s.join_step,
             starts: s.starts[..s.started].to_vec(),
+            bus_mode: s.bus_mode,
+            buses: s.buses.stats(),
+            bus_sum: s.buses.sum_check(),
         }
     }
 
@@ -733,31 +749,13 @@ impl AudioQueue {
         let now = Instant::now();
         let mut st = lock(&self.stretch);
         let st = &mut *st;
-        #[allow(clippy::cast_precision_loss)] // seconds of mix
-        let mixed = st.frames_in as f64 / f64::from(AUDIO_RATE);
-        let requested = if crate::stretch::enabled() { crate::stretch::requested() } else { 1.0 };
-        let mut rate = st.rate.observe(
-            requested,
-            crate::media::updates(),
-            mixed,
-            now.duration_since(st.start).as_secs_f64(),
-        );
-        // until the queue is back at its target the mix plays as it is (a few blocks), and the clocks start with it
-        if !stretch_may_start(rate, st.stretcher.active(), self.queued(), st.stretcher.first_push_frames(block.len() / 2, rate)) {
-            rate = st.rate.hold();
+        if st.bus_mode {
+            // back from the buses (a test's switch): what they hold goes
+            st.buses.reset();
+            st.bus_mode = false;
         }
-        st.last = rate;
-        if rate == 1.0 {
-            st.engaged = None;
-        } else {
-            let since = *st.engaged.get_or_insert(now);
-            // not while the updates have stopped (a stall before it is detected: the sound plays on for up to
-            // `GameRate::STALL`, whatever the stretch does), so the worst gap is the sync's in play
-            let waiting = st.rate.since_update(now.duration_since(st.start).as_secs_f64()) > 0.1;
-            if now.duration_since(since).as_secs_f64() >= 2.0 && !waiting {
-                st.worst_gap = st.worst_gap.max((st.rate.gap() / rate).abs());
-            }
-        }
+        let running = st.stretcher.active();
+        let rate = self.decide_rate(st, now, running, |st, rate| st.stretcher.first_push_frames(block.len() / 2, rate));
         let was = st.stretcher.active();
         let work = Instant::now();
         st.stretcher.process(block, rate);
@@ -792,6 +790,108 @@ impl AudioQueue {
         st.marks_at = (st.marks_at + 1) % MARKS;
         self.push_at(&st.stretcher.out, now);
         if !was && st.stretcher.active() && st.started < UNDERRUN_SLOTS {
+            #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
+            let at = now.duration_since(epoch()).as_millis() as u64;
+            st.starts[st.started] = (at, u64::from(crate::media::updates()), self.queued() as u64);
+            st.started += 1;
+        }
+    }
+
+    /// The rate the next block plays at: the game's speed as the sound follows it ([`crate::stretch::GameRate`]), held
+    /// at 1× until the stretch may start ([`stretch_may_start`], `first` the frames a start would put out), and the sync
+    /// diagnostics with it.
+    fn decide_rate(&self, st: &mut StretchState, now: Instant, running: bool, first: impl Fn(&StretchState, f64) -> usize) -> f64 {
+        #[allow(clippy::cast_precision_loss)] // seconds of mix
+        let mixed = st.frames_in as f64 / f64::from(AUDIO_RATE);
+        let requested = if crate::stretch::enabled() { crate::stretch::requested() } else { 1.0 };
+        let mut rate = st.rate.observe(
+            requested,
+            crate::media::updates(),
+            mixed,
+            now.duration_since(st.start).as_secs_f64(),
+        );
+        // until the queue is back at its target the mix plays as it is (a few blocks), and the clocks start with it
+        if !stretch_may_start(rate, running, self.queued(), first(st, rate)) {
+            rate = st.rate.hold();
+        }
+        st.last = rate;
+        if rate == 1.0 {
+            st.engaged = None;
+        } else {
+            let since = *st.engaged.get_or_insert(now);
+            // not while the updates have stopped (a stall before it is detected: the sound plays on for up to
+            // `GameRate::STALL`, whatever the stretch does), so the worst gap is the sync's in play
+            let waiting = st.rate.since_update(now.duration_since(st.start).as_secs_f64()) > 0.1;
+            if now.duration_since(since).as_secs_f64() >= 2.0 && !waiting {
+                st.worst_gap = st.worst_gap.max((st.rate.gap() / rate).abs());
+            }
+        }
+        rate
+    }
+
+    /// The frames each bus mixes for the next block (B24, [`crate::buses::BusMix::plan`]), or `None` to have the mix
+    /// summed ([`AudioQueue::push`]: the buses switched off).
+    #[must_use]
+    pub fn plan(&self) -> Option<[usize; crate::buses::COUNT]> {
+        if !crate::buses::enabled() {
+            return None;
+        }
+        let now = Instant::now();
+        let mut st = lock(&self.stretch);
+        let st = &mut *st;
+        let running = st.buses.engaged();
+        let rate = self.decide_rate(st, now, running, |st, rate| st.buses.first_push_frames(rate));
+        Some(st.buses.plan(rate))
+    }
+
+    /// Appends one block mixed one bus at a time, as [`AudioQueue::plan`] asked: the music and ambience in real time,
+    /// the other buses each through its own stretch at the game's speed, summed ([`crate::buses`]). On the feeder's
+    /// thread; nothing in it allocates.
+    pub fn push_buses(&self, buses: &[Vec<f32>; crate::buses::COUNT]) {
+        let now = Instant::now();
+        let mut st = lock(&self.stretch);
+        let st = &mut *st;
+        if !st.bus_mode {
+            // from the summed mix (the start, or a test's switch): what its stretch holds goes
+            st.stretcher.reset();
+            st.bus_mode = true;
+        }
+        let rate = st.buses.rate();
+        let was = st.buses.engaged();
+        let work = Instant::now();
+        st.buses.push(buses);
+        if st.buses.engaged() {
+            #[allow(clippy::cast_possible_truncation)] // a block takes far less than 584 years
+            let ns = work.elapsed().as_nanos() as u64;
+            st.blocks += 1;
+            st.busy_ns += ns;
+            st.worst_ns = st.worst_ns.max(ns);
+            #[allow(clippy::cast_precision_loss)] // small
+            let held = st.buses.lag_frames() as f64 / f64::from(AUDIO_RATE) / rate;
+            st.delay += (held - st.delay) / 30.0;
+        } else {
+            st.delay = 0.0;
+        }
+        mix_level::note(&st.buses.out);
+        // the game's time: the frames the buses that follow the game mixed (a whole block)
+        st.frames_in += buses[crate::buses::VOICE].len() as u64 / 2;
+        st.frames_out += st.buses.out.len() as u64 / 2;
+        let out = &st.buses.out;
+        if out.len() >= 6 {
+            let step = st.join_step(out);
+            if was == st.buses.engaged() {
+                st.join_step = st.join_step.max(step);
+            } else {
+                st.switches += 1;
+                st.switch_step = st.switch_step.max(step);
+            }
+            let n = out.len();
+            st.tail = [out[n - 4] + out[n - 3], out[n - 2] + out[n - 1]];
+        }
+        st.marks[st.marks_at] = (st.frames_out, st.frames_in.saturating_sub(st.buses.lag_frames() as u64));
+        st.marks_at = (st.marks_at + 1) % MARKS;
+        self.push_at(&st.buses.out, now);
+        if !was && st.buses.engaged() && st.started < UNDERRUN_SLOTS {
             #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
             let at = now.duration_since(epoch()).as_millis() as u64;
             st.starts[st.started] = (at, u64::from(crate::media::updates()), self.queued() as u64);
@@ -1690,6 +1790,14 @@ impl Platform for UnityPlatform {
 
     fn audio_push(&self, block: &[f32]) {
         self.b().audio.push(block);
+    }
+
+    fn audio_plan(&self) -> Option<[usize; ffx_sound::mixer::Bus::COUNT]> {
+        self.b().audio.plan()
+    }
+
+    fn audio_push_buses(&self, buses: &[Vec<f32>; ffx_sound::mixer::Bus::COUNT]) {
+        self.b().audio.push_buses(buses);
     }
 
     // ---- Steam, folders, dialogs, the process ---------------------------------
