@@ -66,6 +66,18 @@ namespace FFXU.Tests
             Assert.That(OperationsMenu.BackslashGoesToTheGame, Is.True, "a single tap goes to the game as before, as DIK 0x2b");
         }
 
+        [Test]
+        public void ABackslashBelongsToAnotherScreenThatHoldsTheInput()
+        {
+            Assert.That(OperationsMenu.TapCounts(false, false, false, false, false, false), Is.True, "in play a tap counts");
+            Assert.That(OperationsMenu.TapCounts(false, true, false, false, false, false), Is.False, "another captor (a save screen, F12)");
+            Assert.That(OperationsMenu.TapCounts(false, false, true, false, false, false), Is.False, "name entry: a \\ types into the name");
+            Assert.That(OperationsMenu.TapCounts(false, false, false, true, false, false), Is.False, "a screen claimed Escape");
+            Assert.That(OperationsMenu.TapCounts(false, false, false, false, true, false), Is.False, "the Esc menu");
+            Assert.That(OperationsMenu.TapCounts(false, false, false, false, false, true), Is.False, "the room map");
+            Assert.That(OperationsMenu.TapCounts(true, true, false, true, false, false), Is.True, "the open menu (its own capture and claim) still closes on a double tap");
+        }
+
         // ---- the rows ----
 
         [Test]
