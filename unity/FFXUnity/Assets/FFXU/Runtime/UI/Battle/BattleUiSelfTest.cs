@@ -23,6 +23,9 @@ namespace FFXU.Runtime.UI.Battle
     /// moment, saves a picture, and saves one more while the rows slide to a changed order. <c>--battle-ui-walk</c>
     /// (lane B21, <see cref="BattleWalkCheck"/>) walks every list the game lays out in columns by key and by pointer
     /// before the first command is given, and checks that the game's cursor lands where it was sent.
+    /// <c>--battle-ui-item</c> then uses the first item and waits for the game's status line;
+    /// <c>--battle-ui-command=Steal</c> instead uses that top command on its first target, passing the turns of
+    /// characters who lack it with Attack (<c>--party=HEX</c> picks the battle party, as for the pose check).
     ///
     /// The gear exchange opens only with 200 pieces of gear held, which no developer save has. With pictures asked
     /// for, the check ends by laying that screen out from a made-up state (<see cref="BattleEndView.Staged"/>): the
@@ -40,6 +43,11 @@ namespace FFXU.Runtime.UI.Battle
         private int _itemRow, _itemStep;
         private double _statusAt;
         private string _itemSummary = "", _statusSeen = "", _overdriveSummary = "";
+        /// <summary><c>--battle-ui-command=NAME</c>: the top command to use instead of an item (e.g. Steal), on its first target.</summary>
+        private string? _command;
+        /// <summary>Turns passed with Attack while the acting character lacks <see cref="_command"/>; whether this one's target was confirmed.</summary>
+        private int _turnsPassed;
+        private bool _passConfirmed;
         private string? _clipDir;
         private int _clipFrames;
         private string _walkSummary = "";
@@ -71,7 +79,8 @@ namespace FFXU.Runtime.UI.Battle
             _sequence = GameSettings.Flag("battle-ui-sequence");
             _hover = GameSettings.Flag("battle-ui-hover");
             if (GameSettings.Flag("battle-ui-walk")) _walk = new BattleWalkCheck();
-            _item = _walk != null && GameSettings.Flag("battle-ui-item");
+            _command = GameSettings.Arg("battle-ui-command");
+            _item = _walk != null && (GameSettings.Flag("battle-ui-item") || _command != null);
             // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
             _clipDir = GameSettings.Arg("battle-ui-clip");
             if (_clipDir != null && _walk != null)
@@ -111,6 +120,12 @@ namespace FFXU.Runtime.UI.Battle
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
+                    if (GameSettings.Arg("party") is { Length: 16 } party)
+                    {
+                        var bytes = new byte[8];
+                        for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                        Debug.Log(host.Game.SetBattleParty(bytes) ? $"ffx battle-ui: battle party {party}" : "ffx battle-ui: --party not written");
+                    }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle"); break; }
                     Next(now); break;
                 // the command window is open: the bar shows the order with the chooser on top
@@ -383,19 +398,35 @@ namespace FFXU.Runtime.UI.Battle
                 Shot("status-line");
                 Debug.Log($"ffx battle-ui: status line \"{status}\"");
             }
-            if (_statusSeen.Length > 0 && _itemStep == 3) return (true, $"item used, the status line read \"{_statusSeen}\"");
+            string used = _command ?? "item";
+            if (_statusSeen.Length > 0 && _itemStep == 3) return (true, $"{used} used, the status line read \"{_statusSeen}\"");
             // slice 5 is still open: the item is used, but a status line the game doesn't show is noted, not failed
-            if (_itemStep == 3 && now - _statusAt > 12) return (true, "item used; no status line seen in 12 s");
-            if (_itemStep != 3 && now - _statusAt > 5)
+            if (_itemStep == 3 && now - _statusAt > 12) return (true, $"{used} used; no status line seen in 12 s");
+            if (_itemStep != 3 && now - _statusAt > (_itemStep == 5 ? 20 : 5))
                 return (false, $"item use stuck at step {_itemStep} (list {(list.Open ? $"level {list.Depth} cursor {list.Cursor} part {list.ValuePart}" : "closed")}, target {s.Menus.BattleTarget.Open}, status \"{status}\")");
             if (now < _nextTap) return null;
             switch (_itemStep)
             {
-                case 0: // at the top: to row _itemRow, Confirm
+                case 0: // at the top: to row _itemRow (or the row named by --battle-ui-command), Confirm
                     if (!list.Open || list.Depth != 0) return null;
+                    if (_command != null && _itemRow == 0)
+                    {
+                        int named = -1;
+                        for (int i = 0; i < list.Count && named < 0; i++)
+                            if (!list.Cells[i].Blank && !list.Cells[i].Locked && Text(ui).Kernel(list.Cells[i].Id) == _command) named = i;
+                        if (named < 0)
+                        {
+                            // another character's turn: Attack its first target and wait for the next turn
+                            if (++_turnsPassed > 4) return (false, $"no usable top command reads \"{_command}\" in {_turnsPassed - 1} turn(s)");
+                            if (list.Cursor != 0) { host.TapUpdates(CommandList.Up, 2); _nextTap = now + 0.3; _turnsPassed--; return null; }
+                            Tap(host, now); _itemStep = 5; _passConfirmed = false; _statusAt = now; return null;
+                        }
+                        _itemRow = named;
+                    }
                     if (list.Cursor != _itemRow) { host.TapUpdates(list.Cursor < _itemRow ? CommandList.Down : CommandList.Up, 2); _nextTap = now + 0.3; return null; }
                     Tap(host, now); _itemStep = 1; _statusAt = now; return null;
                 case 1: // a list opened: the item list, or back and the next row
+                    if (s.Menus.BattleTarget.Open && _command != null) { _itemStep = 2; _statusAt = now; return null; }
                     if (s.Menus.BattleTarget.Open) { host.TapUpdates(CancelKey, 2); _nextTap = now + 0.6; _itemStep = 4; return null; }
                     if (!list.Open || list.Depth < 1 || now - _statusAt < 0.8) return null;
                     if (list.ValuePart != 2) { host.TapUpdates(CancelKey, 2); _nextTap = now + 0.6; _itemStep = 4; return null; }
@@ -407,8 +438,13 @@ namespace FFXU.Runtime.UI.Battle
                 case 2: // the target: Confirm
                     if (!s.Menus.BattleTarget.Open || now - _statusAt < 0.6) return null;
                     Tap(host, now); _itemStep = 3; _statusAt = now; return null;
+                case 5: // passing a turn: Confirm Attack's target, then back to step 0 at the next character's top commands
+                    if (s.Menus.BattleTarget.Open) { if (!_passConfirmed && now - _statusAt > 0.6) { Tap(host, now); _passConfirmed = true; _statusAt = now; } return null; }
+                    if (_passConfirmed && list.Open && list.Depth == 0 && now - _statusAt > 1.0) { _itemStep = 0; _itemRow = 0; _statusAt = now; }
+                    return null;
                 case 4: // back at the top: the next row
                     if (!list.Open || list.Depth != 0 || s.Menus.BattleTarget.Open) return null;
+                    if (_command != null) return (false, $"\"{_command}\" opened a list, not a target");
                     if (++_itemRow >= Math.Min(list.Count, 10)) return (false, "no top command opened a list that counts items");
                     _itemStep = 0; _statusAt = now; return null;
                 default:
