@@ -278,20 +278,22 @@ namespace FFXU.Tests
         public void StepsPutOffAfterAFallAreMadeUpNotDropped()
         {
             // at ×8 an update carries up to 0.8 s: the first frame after a fall runs two steps and puts off the rest
+            // the game's clock moves in whole steps here (Step is a float: 0.5 s is not exactly 30 of them)
+            const double step = RagdollClock.Step;
             var clock = new RagdollClock();
             double game = 100;
             clock.Advance(game);
-            game += .5;
+            game += 30 * step;
             int first = clock.Advance(game);
             Assert.That(first, Is.EqualTo(30));
             clock.PutOff(first - 2);
             long ran = 2;
-            for (int i = 0; i < 20; i++) { game += .1; ran += clock.Advance(game); }
-            Assert.That(ran * RagdollClock.Step, Is.EqualTo(game - 100).Within(RagdollClock.Step), "every step the game's time owed is run");
-            Assert.That(clock.Steps * RagdollClock.Step, Is.EqualTo(game - 100).Within(RagdollClock.Step), "and counted once");
+            for (int i = 0; i < 20; i++) { game += 6 * step; ran += clock.Advance(game); }
+            Assert.That(ran, Is.EqualTo(30 + 20 * 6), "every step the game's time owed is run");
+            Assert.That(clock.Steps, Is.EqualTo(30 + 20 * 6), "and counted once");
             // made up a few at a time: no frame carries the whole backlog
             clock.PutOff(28);
-            Assert.That(clock.Advance(game + 1 / 60.0), Is.EqualTo(1 + RagdollClock.MostMadeUp));
+            Assert.That(clock.Advance(game + step), Is.EqualTo(1 + RagdollClock.MostMadeUp));
             clock.Reset();
             Assert.That(clock.Advance(5), Is.EqualTo(0));
             Assert.That(clock.Advance(5 + 1 / 60.0), Is.EqualTo(1), "a new battle forgets what was put off");
