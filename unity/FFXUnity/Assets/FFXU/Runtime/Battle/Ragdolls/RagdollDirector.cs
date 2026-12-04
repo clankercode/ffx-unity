@@ -744,10 +744,17 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             body.WeaponCount = 0;
             if (Instance is { Measure: true }) LogNearHand(s, a, body, world);
+            // bound to the fighter, or to a weapon it holds (a weapon can carry another); a few passes, so the order of
+            // the actors does not matter. A carried weapon is held in the same hand as its carrier.
+            for (int pass = 0; pass < RagdollBody.MostWeapons; pass++)
+            {
             foreach (var w in s.Actors)
             {
-                if (w.Kind != 4 || w.Parent != a.Slot || body.WeaponCount == RagdollBody.MostWeapons) continue;
-                int bone = Array.IndexOf(body.Elements, (int)w.ParentBone);
+                if (w.Kind != 4 || body.WeaponCount == RagdollBody.MostWeapons || Holds(body, w.Slot)) continue;
+                int bone;
+                if (w.Parent == a.Slot) bone = Array.IndexOf(body.Elements, (int)w.ParentBone);
+                else if (HeldOn(body, w.Parent) is { } carrier) bone = carrier.Bone;
+                else continue;
                 if (bone < 0 || world.ActorRoot(w.Slot) is not { } weaponRoot) continue;
                 var held = body.Weapons[body.WeaponCount];
                 // as drawn last frame: the weapon's root in the hand's frame, rotations and world units only
@@ -763,9 +770,24 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 body.WeaponCount++;
                 int skinned = 0, rigid = 0;
                 if (world.ActorModel(w.Slot) is { } drawn) foreach (var part in drawn.Parts) { if (part.Renderer is SkinnedMeshRenderer) skinned++; else rigid++; }
-                Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}, {(weaponRoot.gameObject.activeInHierarchy ? "shown" : "not shown")}) on element {w.ParentBone}: "
-                    + $"{skinned} skinned and {rigid} rigid part(s); its root {(weaponRoot.position - hand.position).magnitude:F1} from the hand, its far end {held.Tip.magnitude:F1}");
+                Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}, {(weaponRoot.gameObject.activeInHierarchy ? "shown" : "not shown")}) bound to slot {w.Parent} "
+                    + $"element {w.ParentBone}: {skinned} skinned and {rigid} rigid part(s); its root {(weaponRoot.position - hand.position).magnitude:F1} from the hand, "
+                    + $"its far end {held.Tip.magnitude:F1}");
             }
+            }
+            if (Instance is { Measure: true })
+                foreach (var w in s.Actors)
+                    if (w.Kind == 4 && !Holds(body, w.Slot))
+                        Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}) not held: bound to slot {w.Parent} element {w.ParentBone}"
+                            + (w.Parent == a.Slot ? $" (the fighter's, an element its skeleton {(Array.IndexOf(body.Elements, (int)w.ParentBone) < 0 ? "does not drive" : "drives")})" : ""));
+        }
+
+        private static bool Holds(RagdollBody body, int slot) => HeldOn(body, slot) != null;
+
+        private static RagdollWeapon? HeldOn(RagdollBody body, int slot)
+        {
+            for (int i = 0; i < body.WeaponCount; i++) if (body.Weapons[i].Slot == slot) return body.Weapons[i];
+            return null;
         }
 
         /// <summary>
