@@ -41,6 +41,7 @@ namespace FFXU.Runtime
 
         private Mode _mode;
         private int _walkTarget;
+        private int _choiceWorker = -1;
         private string? _shotPath;
         private bool _shotTaken;
         private bool _walking, _walked, _finish;
@@ -73,6 +74,7 @@ namespace FFXU.Runtime
                 : string.Equals(arg, "choice", StringComparison.OrdinalIgnoreCase) ? Mode.Choice
                 : Mode.Skip;
             _walkTarget = GameSettings.Int("skip-walk", 0);
+            _choiceWorker = GameSettings.Int("choice-worker", -1);
             _shotPath = GameSettings.Arg("skip-shot");
             if (_shotPath != null) _shotPath = Path.GetFullPath(_shotPath);
             _started = Time.realtimeSinceStartupAsDouble;
@@ -185,7 +187,7 @@ namespace FFXU.Runtime
         {
             switch (_phase)
             {
-                case 0: // wait for field ready, then talk to adjacent NPC/save sphere (devsave 7: Besaid save sphere)
+                case 0: // wait for field ready, then talk to NPC/object (default field confirm, or --choice-worker=W)
                     if (!FieldReady(s) || !ui.Pause.Warm)
                     {
                         if (CheckProgressStall(s, now, "choice wait field")) return;
@@ -193,11 +195,19 @@ namespace FFXU.Runtime
                     }
                     _progressAt = -1;
                     game.SetSpeed(TestBaseSpeed);
-                    host.TapUpdates(FieldTalkConfirm, 2);
+                    if (_choiceWorker >= 0)
+                    {
+                        if (!game.PickupTestTalk(_choiceWorker))
+                        { Finish(false, $"PickupTestTalk({_choiceWorker}) refused: {game.LastError}"); return; }
+                    }
+                    else
+                    {
+                        host.TapUpdates(FieldTalkConfirm, 2);
+                    }
                     _choiceTalkAt = now;
                     _phase = 1;
                     return;
-                case 1: // wait for the plain waiting line ("HP and MP fully restored!") and start cutscene skip on it
+                case 1: // wait for a plain waiting line and start cutscene skip on it
                     if (CutsceneSkip.HasChoice(s))
                     {
                         Finish(false, $"choice opened before any plain waiting line on map {s.World.Map}");
@@ -217,14 +227,16 @@ namespace FFXU.Runtime
                         return;
                     }
                     if (now - _choiceTalkAt > StallSeconds)
-                        Finish(false, $"no plain waiting line opened {StallSeconds:F0}s after talk on map {s.World.Map} (control={s.World.PlayerControl})");
+                    {
+                        Finish(false, $"no plain waiting line opened {StallSeconds:F0}s after talk on map {s.World.Map} (worker={_choiceWorker}, control={s.World.PlayerControl})");
+                    }
                     return;
                 case 2: // skip taps the plain line at 8× and must stop cleanly on the following choice
                     if (CheckProgressStall(s, now, "choice skip phase 2")) return;
                     if (ui.Pause.Skipping) return;
                     if (ui.Pause.LastSkipStop != CutsceneSkip.StopReason.Choice)
                     {
-                        Finish(false, $"expected StopReason.Choice, got {ui.Pause.LastSkipStop} (taps={ui.Pause.SkipTaps}, map={s.World.Map})");
+                        Finish(false, $"expected StopReason.Choice, got {ui.Pause.LastSkipStop} (worker={_choiceWorker}, taps={ui.Pause.SkipTaps}, map={s.World.Map})");
                         return;
                     }
                     if (ui.Pause.SkipTaps < 1)
@@ -255,7 +267,7 @@ namespace FFXU.Runtime
                         Finish(false, $"choice mutated after Choice stop: picked={choice.Picked} cursor={choice.Choice} initial={choice.InitialChoice}");
                         return;
                     }
-                    string line = $"choice-stop map={s.World.Map} level={s.World.Level} window={choice.Window} state={choice.State} mode=0x{choice.Mode:x2} flags=0x{choice.Flags:x4} cursor={choice.Choice} initial={choice.InitialChoice} picked={choice.Picked} taps={ui.Pause.SkipTaps} speed={game.Speed:0.##}";
+                    string line = $"choice-stop map={s.World.Map} level={s.World.Level} worker={_choiceWorker} window={choice.Window} state={choice.State} mode=0x{choice.Mode:x2} flags=0x{choice.Flags:x4} cursor={choice.Choice} initial={choice.InitialChoice} picked={choice.Picked} taps={ui.Pause.SkipTaps} speed={game.Speed:0.##}";
                     Debug.Log($"ffx selftest cutscene-skip: {line}");
                     Finish(true, line);
                     return;
