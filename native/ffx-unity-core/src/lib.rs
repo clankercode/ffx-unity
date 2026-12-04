@@ -4,6 +4,8 @@ mod audio;
 mod battle;
 mod classic;
 mod cloth_note;
+mod dream; // lane B23 (screen-passes)
+mod shatter; // lane B23 (screen-passes)
 mod encounters;
 mod esc;
 mod flash;
