@@ -116,6 +116,9 @@ namespace FFXU.Interop
         public bool IsRunning => _game != IntPtr.Zero && ffxu_is_running(_game) != 0;
         public string LastError => _game == IntPtr.Zero ? _startError : ReadText((b, n) => ffxu_last_error(_game, b, n));
         public GameState State => Parse<GameState>(ReadText((b, n) => ffxu_state(_game, b, n)));
+        /// <summary>The host's main-thread timing since the last call (a new window each call): updates, update and flip ms,
+        /// the main thread's busy, wait and sleep ms per update. A diagnostic.</summary>
+        public string Timing() => ReadText((b, n) => ffxu_timing(_game, b, n));
         public long SnapshotUpdate => _game == IntPtr.Zero ? -1 : ffxu_snapshot_update(_game);
 
         private int ReadSnapshots(byte[] b, uint n) => ffxu_snapshots_held(_game, out _prev, out _curr, b, n);

@@ -32,7 +32,7 @@ namespace FFXU.Runtime
         private readonly List<(double at, double lead)> _soundLead = new();
         /// <summary>Half-second trace of the movie's sync: (wall time, sound lead on the picture, game updates less the movie
         /// frame times two-ish, stretch rate, game less sound clock in ms): which clock left which.</summary>
-        private readonly List<(double at, double lead, double gameLead, double rate, double gap)> _syncTrace = new();
+        private readonly List<(double at, double lead, double gameLead, double rate, double gap, string timing)> _syncTrace = new();
         private double _syncTraceAt = double.NegativeInfinity;
         private long _syncUpdates0 = -1, _syncFrame0;
         private double _syncHeard0;
@@ -138,6 +138,7 @@ namespace FFXU.Runtime
                     _warmup = now;
                     (_pulled, _underruns, _dropped) = (host.AudioFrames, s.AudioUnderruns, s.AudioDropped);
                     (_stretchIn, _stretchOut, _switches) = (s.AudioStretchIn, s.AudioStretchOut, s.AudioStretchSwitches);
+                    _ = game.Timing(); // opens the host's timing window on the sample
                 }
                 _maxMix = Math.Max(_maxMix, game.AudioMixLevel());
                 if (GameSettings.Flag("media-stall"))
@@ -178,6 +179,8 @@ namespace FFXU.Runtime
                     : switches >= 2 && state.AudioStretchSwitchStep <= 2 * Math.Max(1, state.AudioStretchJoinStep);
                 for (int i = 0; i < state.AudioUnderrunMs.Length; i++)
                     Debug.Log(FormattableString.Invariant($"ffx: media underrun {i + 1}: game update {state.AudioUnderrunUpdates[i]}, {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0:F2} s before the verdict (the sample's start {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0 - (now - _warmup):F2} s before it); stretch {(state.AudioStretchEnabled ? "on" : "off")}"));
+                // what holds the game's speed: the main thread's time per update over the sample
+                Debug.Log($"ffx: media host timing over the sample: {game.Timing()}");
                 for (int i = 0; i < state.AudioStretchStartMs.Length; i++)
                     Debug.Log(FormattableString.Invariant($"ffx: media stretch start {i + 1}: game update {state.AudioStretchStartUpdates[i]}, {(state.AudioClockMs - state.AudioStretchStartMs[i]) / 1000.0:F2} s before the verdict, {state.AudioStretchStartQueued[i]} frames queued after it"));
                 if (_stallPhase == 2)
@@ -361,7 +364,7 @@ namespace FFXU.Runtime
                 _syncTraceAt = now;
                 // the game's time (updates at 30 a second) and the sound's, each less the movie's, from the first sample
                 double movie = (frame - _syncFrame0) * 1001.0 / 30000;
-                _syncTrace.Add((now, heard - _syncHeard0 - movie, (s.Updates - _syncUpdates0) / 30.0 - movie, s.AudioStretchRate, s.AudioStretchGapMs));
+                _syncTrace.Add((now, heard - _syncHeard0 - movie, (s.Updates - _syncUpdates0) / 30.0 - movie, s.AudioStretchRate, s.AudioStretchGapMs, game.Timing()));
             }
         }
 
@@ -398,7 +401,7 @@ namespace FFXU.Runtime
             foreach (var (at, lead) in medians) worst = Math.Max(worst, Math.Abs(lead - (sy / n + slope * (at - sx / n))));
             var st = game.State;
             foreach (var t in _syncTrace)
-                Debug.Log(FormattableString.Invariant($"ffx: movie sync trace: {t.at:F2} s, sound less movie {t.lead * 1000:F1} ms, game less movie {t.gameLead * 1000:F1} ms, stretch rate {t.rate:F3}, game less sound clock {t.gap:F1} ms"));
+                Debug.Log(FormattableString.Invariant($"ffx: movie sync trace: {t.at:F2} s, sound less movie {t.lead * 1000:F1} ms, game less movie {t.gameLead * 1000:F1} ms, stretch rate {t.rate:F3}, game less sound clock {t.gap:F1} ms; host {t.timing}"));
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
         }
 
