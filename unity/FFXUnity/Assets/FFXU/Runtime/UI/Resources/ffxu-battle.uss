@@ -91,16 +91,35 @@
 .party-fill { height: 5px; border-radius: 2px; background-color: #84c8ba; }
 .party-fill-low { background-color: #ffb378; }
 .party-fill-mp { background-color: #7fb2e8; }
+/* the Overdrive gauge (lane B21): a meter only; full, it glows */
+.party-stat-od { width: 64px; }
+.party-value-od { display: none; }
+.party-fill-od { background-color: #e0a64a; }
+.party-od-full .party-tag { color: #ffd27a; }
+.party-od-full .party-meter { background-color: #6b4a1e; border-width: 1px; border-color: #ffe1a0; }
+.party-od-full .party-fill-od { background-color: #ffd27a; transition-property: background-color; transition-duration: 0.45s; }
+.party-od-full .party-meter { transition-property: border-color; transition-duration: 0.45s; }
+.party-od-bright .party-fill-od { background-color: #fff3c8; }
+.party-od-bright .party-meter { border-color: #fff6d8; }
 
 /* ---- the command window ---- */
+/* battle-ui-3: the left page's tab (Overdrive, Trigger Commands) */
+.battle-specials { align-self: flex-start; margin: 0 0 4px 0; padding: 2px 10px; font-size: 15px; border-radius: 3px;
+    color: #d8f4ea; background-color: rgba(48, 110, 92, 0.85); border-width: 1px; border-color: #84c8ba; -unity-font-style: bold; }
+.battle-specials:hover { background-color: rgba(64, 140, 118, 0.95); }
+.battle-specials-overdrive { color: #3a2608; background-color: #ffd27a; border-color: #fff1c8; }
+.battle-specials-overdrive:hover { background-color: #ffe2a0; }
 .battle-who { color: #ffe1aa; font-size: 22px; margin-bottom: 2px; -unity-font-style: bold; }
 .battle-target { color: #f4f5ec; font-size: 20px; margin-top: 0; margin-bottom: 6px; white-space: normal; }
 /* how much more of a long command list there is above and below the rows shown */
 .battle-more { margin: 0; padding: 1px 6px; font-size: 14px; color: #9fbfb8; -unity-text-align: middle-center; }
-/* the game's help for what its cursor is on */
+/* the game's help for what its cursor is on: a box of its own above the window, always two lines high (lane B21) */
+.battle-help-box {
+    position: absolute; height: 62px; padding: 6px 14px; justify-content: center;
+    background-color: rgba(13, 36, 45, 0.92); border-width: 1px; border-color: #345960; border-radius: 4px;
+}
 .battle-help {
-    margin-top: 8px; padding-top: 6px; font-size: 16px; color: #b1dccc; white-space: normal;
-    border-top-width: 1px; border-top-color: #345960;
+    margin: 0; padding: 0; font-size: 16px; color: #b1dccc; white-space: normal; overflow: hidden; max-height: 50px;
 }
 
 /* ---- the target marks over the battlers ---- */
@@ -111,3 +130,15 @@
 }
 .target-mark-on { opacity: 1; background-color: #ffe1aa; }
 .target-mark:hover { opacity: 1; border-color: #ffffff; }
+
+/* ---- the game's grids (lane B21): items, magic and skills in the game's two columns ---- */
+.battle-grid .ui-grid > .ui-row { padding-right: 8px; overflow: hidden; }
+.battle-grid .ui-grid > .ui-row > Label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
+
+/* ---- the battle's status line (lane B21): "Stole Grenade!", items used, abilities learned ---- */
+.battle-status {
+    position: absolute; top: 24px; left: 30%; right: 30%; align-items: center; padding: 8px 22px;
+    background-color: rgba(13, 36, 45, 0.92); border-width: 1px; border-color: #426a70;
+    border-top-width: 3px; border-top-color: #84c8ba; border-radius: 4px;
+}
+.battle-status-text { margin: 0; padding: 0; font-size: 22px; color: #f4f5ec; -unity-text-align: middle-center; white-space: normal; }
