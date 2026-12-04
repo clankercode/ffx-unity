@@ -9,9 +9,9 @@ using UnityEngine;
 namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
-    /// Lane B16 (pickup-toasts): <c>--selftest-pickup --devsave=7 [--pickup-worker=16] [--pickups=toast|classic]
+    /// Lane B16 (pickup-toasts): <c>--selftest-pickup --devsave=6 [--pickup-worker=16] [--pickups=toast|classic]
     /// [--pickup-shots=DIR]</c>. Waits for field control on Besaid's beach, then asks the chest (worker 16 of
-    /// <c>bsil0000</c>: treasure 9, two of item 0x200a) for its talk entry, as a confirm press next to it does. Logs
+    /// <c>bsil0000</c>: treasure 9, two Antidotes, item 0x200a) for its talk entry, as a confirm press next to it does. Logs
     /// the update the pickup window opened in, the update its window closed and the update the player has control
     /// again; on Classic it presses confirm the moment the window is fully shown, as a player who presses at once.
     /// Checks the inventory gained what the treasure gives, then asks again: an opened chest gives nothing. With
@@ -27,7 +27,7 @@ namespace FFXU.Runtime.SelfTests
         private uint _beforeGil;
         private bool _done, _toast, _shot1, _added;
         private uint _pressedAt;
-        private string _firstName = "";
+        private string _firstName = "", _keyName = "";
         private int _beforeCount2 = -1;
         private string _shots;
         private readonly StringBuilder _log = new();
@@ -46,7 +46,7 @@ namespace FFXU.Runtime.SelfTests
             // a relative folder is under the run's data folder (where tools/xleft.sh fetch finds it)
             if (!string.IsNullOrEmpty(_shots) && !Path.IsPathRooted(_shots)) _shots = Path.Combine(Paths.Data, _shots);
             _toast = PickupToasts.Active;
-            if (GameSettings.Arg("devsave") == null) Finish(false, "pass --devsave=N (save 7: Besaid's beach)");
+            if (GameSettings.Arg("devsave") == null) Finish(false, "pass --devsave=N (save 6: Besaid's beach, its chests still closed)");
         }
 
         private static int Count(Snapshot s, ushort id)
@@ -82,7 +82,7 @@ namespace FFXU.Runtime.SelfTests
                     _beforeGil = s.Save.Gil;
                     _askUpdate = (int)s.Update;
                     if (!game.PickupTestTalk(_worker)) { Finish(false, "the talk request was refused: " + game.LastError); return; }
-                    _log.Append($"asked worker {_worker} at update {s.Update} ({(_toast ? "toast" : "classic")}; potions {_beforeCount}, gil {_beforeGil}); ");
+                    _log.Append($"asked worker {_worker} at update {s.Update} ({(_toast ? "toast" : "classic")}; antidotes {_beforeCount}, gil {_beforeGil}); ");
                     _askedAt = now; _phase = 1;
                     return;
                 case 1: // the window opens (Classic: shown; Toast: claimed and never drawn)
@@ -119,7 +119,7 @@ namespace FFXU.Runtime.SelfTests
                     int got = Count(s, 0x200a) - _beforeCount;
                     string timing = $"window opened in snapshot {_windowUpdate}, closed in {_closedUpdate}, control in {_controlUpdate} " +
                         $"({_controlUpdate - _windowUpdate} updates after the window; asked at {_askUpdate})";
-                    _log.Append(timing).Append($"; potions +{got}, gil {(long)s.Save.Gil - _beforeGil:+0;-0}; feed rows {ui.Pickups.Count}");
+                    _log.Append(timing).Append($"; antidotes +{got}, gil {(long)s.Save.Gil - _beforeGil:+0;-0}; feed rows {ui.Pickups.Count}");
                     if (ui.Pickups.Count > 0)
                     {
                         _firstName = ui.Pickups[ui.Pickups.Count - 1].Name;
@@ -127,7 +127,7 @@ namespace FFXU.Runtime.SelfTests
                     }
                     _log.Append("; ");
                     Debug.Log("ffx pickup check: " + timing);
-                    if (got != 2) { Finish(false, "the inventory did not gain two potions: " + _log); return; }
+                    if (got != 2) { Finish(false, "the inventory did not gain two antidotes: " + _log); return; }
                     if (_toast && ui.Pickups.Count == 0) { Finish(false, "no toast: " + _log); return; }
                     if (_toast && !string.IsNullOrEmpty(_shots))
                     {
@@ -139,20 +139,30 @@ namespace FFXU.Runtime.SelfTests
                     _phase = 5; _stage = now;
                     return;
                 case 3: // the second chest's toast, a gil row, the three-row picture
-                    if (!Free(s) || now - _stage < 0.6) return;
-                    if (ui.Pickups.Count < 2 && now - _stage < 8) return;
                     if (!_added)
                     {
+                        // the second chest's own toast (a key item row), as soon as it shows
+                        int key = -1;
+                        for (int i = 0; i < ui.Pickups.Count; i++) if (ui.Pickups[i].Kind == 10) key = i;
+                        if (key < 0)
+                        {
+                            if (now - _stage > 10) Finish(false, "the second chest gave no toast: " + _log);
+                            return;
+                        }
                         _added = true;
-                        _log.Append($"second chest: feed rows {ui.Pickups.Count} \"{ui.Pickups.RowText(ui.Pickups.Count - 1)}\"; ");
-                        // The first toast may have gone by now: put the potions back with their real name, then a
-                        // staged gil row (no gil chest on the beach), so the picture has three rows of three kinds.
-                        if (ui.Pickups.Count < 2) ui.Pickups.Add(2, 0x200a, 2, _firstName, now);
+                        _keyName = ui.Pickups[key].Name;
+                        _log.Append($"second chest: \"{ui.Pickups.RowText(key)}\"; ");
+                        // The first toast has gone by now: put the antidotes back with their real name, then a staged
+                        // gil row (no gil chest on the beach), so the picture has three rows of three kinds.
+                        bool antidotes = false;
+                        for (int i = 0; i < ui.Pickups.Count; i++) antidotes |= ui.Pickups[i].Kind == 2;
+                        if (!antidotes) ui.Pickups.Add(2, 0x200a, 2, _firstName, now);
                         ui.Pickups.Add(0, 0, 1000, "", now);
                         _stage = now;
                         return;
                     }
                     if (now - _stage < 0.4) return;
+                    if (ui.Pickups.Count < 3) { Finish(false, $"the three-row picture had {ui.Pickups.Count} rows: " + _log); return; }
                     ScreenCapture.CaptureScreenshot(Path.Combine(_shots, "toast-3-rows.png"));
                     _phase = 4; _stage = now;
                     return;
@@ -191,7 +201,7 @@ namespace FFXU.Runtime.SelfTests
                         if (_bench % 2 == 1)
                         {
                             ui.Pickups.Add(2, 0x200a, 2, _firstName, now);
-                            ui.Pickups.Add(10, 0xa025, 1, "Key item", now);
+                            ui.Pickups.Add(10, 0xa025, 1, _keyName, now);
                             ui.Pickups.Add(0, 0, 1000, "", now);
                         }
                         _metrics.BeginWindow();

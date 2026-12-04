@@ -77,8 +77,8 @@ The owner, 2026-12-04:
   until the record shows another text or is free); `MessageView` skips them.
 - **Setting:** Game page, "Item pickups: Toast / Classic message" (`UserSettings.ClassicPickups`, default Toast).
   `--pickups=toast|classic` forces it for a run; `--look=classic` means Classic unless `--pickups=toast`.
-- **Self-check:** `--selftest-pickup --devsave=7 [--pickups=toast|classic] [--pickup-shots=DIR]` asks the beach
-  chest (worker 16 of `bsil0000`, treasure 9: two potions) for its talk entry, logs the updates of the window, the
+- **Self-check:** `--selftest-pickup --devsave=6 [--pickups=toast|classic] [--pickup-shots=DIR]` asks the beach
+  chest (worker 16 of `bsil0000`, treasure 9: two Antidotes; already opened in save 7) for its talk entry, logs the updates of the window, the
   close and control, checks the inventory, and that asking again gives nothing.
 
 ## Checks
