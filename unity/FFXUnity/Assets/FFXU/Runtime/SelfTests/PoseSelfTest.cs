@@ -32,6 +32,10 @@ namespace FFXU.Runtime
     /// Every report also logs the host's memory use (<c>ffx pose: ... memory</c>).
     /// In every mode, for the first ten seconds a room is shown, the cloth of each character is logged every 15
     /// updates (<c>ffx pose: trace</c>): whether segments without vertices last or recover.
+    /// <c>--pose-size</c> (lane B22) also measures, in every report, how large each shown monster and aeon is drawn
+    /// against the size the game poses it at (<see cref="StateView3D.MeasureSize"/>): the check fails when one differs by
+    /// more than <see cref="SizeTolerance"/>, when no monster was measured, or when the game's update stops for
+    /// <see cref="StallSeconds"/> seconds.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class PoseSelfTest : MonoBehaviour
@@ -61,6 +65,14 @@ namespace FFXU.Runtime
         private string? _walkError;
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private readonly bool[] _arrows = new bool[4];
+        // lane B22: the size check
+        internal const float SizeTolerance = .10f;
+        private const double StallSeconds = 5;
+        private bool _sizeCheck;
+        private readonly HashSet<string> _sized = new();
+        private readonly List<string> _sizeFails = new();
+        private uint _lastUpdate;
+        private double _updateSeen, _nextSize;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -77,6 +89,7 @@ namespace FFXU.Runtime
             _wait = GameSettings.Int("pose-wait", 0);
             _watch = GameSettings.Int("pose-watch", 0);
             _tap = GameSettings.Flag("pose-tap");
+            _sizeCheck = GameSettings.Flag("pose-size");
             for (int round = Math.Max(1, GameSettings.Int("pose-repeat", 1)); round > 0; round--)
                 foreach (var part in (GameSettings.Arg("pose-then") ?? "").Split(','))
                     if (int.TryParse(part, out int save) && save > 0) _then.Enqueue(save);
@@ -98,8 +111,15 @@ namespace FFXU.Runtime
                 return;
             }
             if (host.Game == null || s == null || StateView3D.Instance is not { } world) return;
+            // lane B22: a size check whose game stops updating fails at once, where it is
+            if (_sizeCheck)
+            {
+                if (s.Update != _lastUpdate || _updateSeen == 0) { _lastUpdate = s.Update; _updateSeen = now; }
+                else if (now - _updateSeen > StallSeconds) { Report(host, s, "stalled"); Finish(false, $"the game stopped at update {s.Update} in {s.World.Level} (phase {_phase})"); return; }
+            }
             var m = s.Menus;
             Trace(world, s);
+            if (_sizeCheck && now >= _nextSize) { _nextSize = now + 2; SizeSweep(world, s); }
             if (_walkError != null) { Report(host, s, "walk-failed"); Finish(false, _walkError); return; }
             if (_walking) return;
             // a scene in the room walked into: confirm through its talking
@@ -296,6 +316,7 @@ namespace FFXU.Runtime
                     cloth.Describe(a.Slot, instance, _line);
                 }
                 Debug.Log(_line.ToString());
+                if (_sizeCheck && shown && model && (a.Kind == 1 || a.Kind == 3)) CheckSize(world, a, s, tag);
             }
             // the people and objects left out above, with the game's own flags: a model that is missing has its reason
             _line.Clear();
@@ -480,9 +501,34 @@ namespace FFXU.Runtime
         }
         private static float Side(Vector3 a, Vector3 b, Vector3 p) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
 
+        /// <summary>Lane B22: a shown monster's or aeon's drawn size against the game's (<c>--pose-size</c>).</summary>
+        private void CheckSize(StateView3D world, Actor a, Snapshot s, string tag)
+        {
+            if (world.MeasureSize(a) is not { } size) return;
+            _sized.Add(a.Model);
+            bool ok = SizeMatches(size.Ratio);
+            Debug.Log($"ffx pose: size {tag} {a.Model}#{a.Slot} in {s.World.Level}{(s.World.Battle ? " (battle)" : "")} at update {s.Update}: game {size.Game:F2}, drawn {size.Drawn:F2}, ratio {size.Ratio:F2} over {size.Bones} bone(s): {(ok ? "ok" : "DIFFERS")}");
+            if (!ok && _sizeFails.Count < 20) _sizeFails.Add($"{a.Model}#{a.Slot} ratio {size.Ratio:F2} at update {s.Update}");
+        }
+        /// <summary>Every two seconds between reports: each shown monster and aeon whose pose is complete.</summary>
+        private void SizeSweep(StateView3D world, Snapshot s)
+        {
+            if (world.MapLevel != s.World.Level || world.ModelsPending != 0) return;
+            foreach (var a in s.Actors)
+                if ((a.Kind == 1 || a.Kind == 3) && GameStateView.Drawn(a) && world.ActorModel(a.Slot) != null) CheckSize(world, a, s, "sweep");
+        }
+        /// <summary>A drawn size within <see cref="SizeTolerance"/> of the game's.</summary>
+        internal static bool SizeMatches(float ratio) => Mathf.Abs(ratio - 1) <= SizeTolerance;
+
         private void Next(double now) { _phase++; _entered = now; _nextTap = now + 0.5; }
         private void Finish(bool pass, string why)
         {
+            if (_sizeCheck && pass)
+            {
+                if (_sizeFails.Count != 0) { pass = false; why += $"; drawn sizes differ from the game's: {string.Join(", ", _sizeFails)}"; }
+                else if (_sized.Count == 0) { pass = false; why += "; no monster or aeon was measured"; }
+                else why += $"; sizes match for {string.Join(", ", _sized)}";
+            }
             _finish = true;
             Debug.Log($"ffx selftest pose: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));

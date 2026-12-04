@@ -161,6 +161,8 @@ pub(crate) struct Game {
     /// Lane B19: `ffxu_texture_animations`' result (asked for every update,
     /// so it keeps its own storage).
     pub(crate) texanim: Vec<u8>,
+    /// Lane B22: `ffxu_hidden_parts`' result (asked for every frame).
+    pub(crate) parts: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -316,6 +318,7 @@ impl Game {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            parts: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -657,6 +660,7 @@ fn run_game(
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
+    crate::parts::observe(s); // lane B22: the parts of each character the game hides
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
@@ -707,6 +711,7 @@ mod tests {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            parts: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
