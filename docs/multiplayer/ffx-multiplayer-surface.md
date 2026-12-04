@@ -615,3 +615,15 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   requires bit 0 (V1). With it on, the monster AI turn workers' `Random`/`Random16` draws come from a private stream
   seeded from the Start's `brnd[2]`; nothing else changes on the wire. Spec: ff33's
   `notes/mp-battleparity/brnd2-findings.md` §3. Only a client that joins shared battles needs it.
+
+## 2026-12-05: NetLab, a link-conditions proxy (relay main `d1e6614`, #244)
+
+- **What:** `ffxmp-netlab`, a proxy that sits in front of a relay and makes a link worse on purpose: delay, jitter
+  and loss, from named presets.
+- **Presets:** `docs/netlab-presets.json` (sha256 `a629c10790c6cb78313c46fc44b99e9b4f48ff520acfaf915f33e47b7928c225`),
+  the same file the desktop mod vendors (mod main `42e577e`).
+- **Docs:** relay main `docs/netlab.md`.
+- **Calibrated:** four jittering presets (jittery, wifi-bad, mobile, awful) were calibrated live at seed 194 with
+  8 ms resolution. All four passed, with the p50 one-way delay within ±7.4 ms of the model.
+- **For a future FFXU client:** useful for testing under bad links, but optional. ffx-multiplayer will start a proxy
+  in front of a private relay, on a port of our choice, on request. Nothing changes now.
