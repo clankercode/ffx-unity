@@ -384,9 +384,11 @@ impl Seen {
 /// longer in any unit's part, so [`PartObjects`] cannot name them (seen
 /// 2026-12-04: of the 237 particle keys drawn without an owner after a
 /// fiend's death, 209 had the death's owner until the update its unit ended).
-/// A particle draw without an owner keeps the one its key had, as long as the
-/// key was drawn in each update since (an object's address is used again by
-/// later effects, but not while it is still being drawn).
+/// A particle draw whose object is in no unit's part keeps the owner its key
+/// had, as long as the key has been drawn with gaps of at most [`Kept::GAP`]
+/// updates since (an object's address is used again by later effects, but not
+/// while it is still being drawn). An object a live unit's part lists is that
+/// unit's, owned or not: it never inherits a kept owner.
 #[derive(Debug, Default)]
 pub struct Kept {
     /// draw key -> (owner, the last update it was drawn in)
@@ -397,12 +399,17 @@ impl Kept {
     /// A key not drawn for this many updates is forgotten.
     const GAP: u32 = 2;
 
-    /// The owner of the particle draw `key` in update `update`: `found` (what
-    /// the units say) when that names one, else the owner the key had while
-    /// it has been drawn without a break.
-    pub fn name(&mut self, key: u64, update: u32, found: u32) -> u32 {
-        if found != 0 {
-            self.keys.insert(key, (found, update));
+    /// The owner of the particle draw `key` in update `update`. `listed`: its
+    /// object is in a live unit's part, and `found` is that unit's owner (0 for
+    /// an effect no event names); then the units decide. Not listed: the owner
+    /// the key had while it has been drawn without a long break.
+    pub fn name(&mut self, key: u64, update: u32, listed: bool, found: u32) -> u32 {
+        if listed {
+            if found == 0 {
+                self.keys.remove(&key);
+            } else {
+                self.keys.insert(key, (found, update));
+            }
             return found;
         }
         match self.keys.get_mut(&key) {
@@ -743,6 +750,12 @@ impl PartObjects {
         }
     }
 
+    /// Whether a live unit's part lists the object `hi`.
+    #[must_use]
+    pub fn lists(&self, hi: u32) -> bool {
+        self.objects.contains_key(&hi)
+    }
+
     /// The owner of the particle draw whose key's high word is `hi`.
     #[must_use]
     pub fn owner_of(&self, m: &impl Read, seen: &Seen, hi: u32) -> u32 {
@@ -820,7 +833,7 @@ pub fn observe(shared: &Arc<Shared>) {
                     owner_of(&m, &s.seen, hi)
                 } else {
                     let found = parts.owner_of(&m, &s.seen, hi);
-                    s.kept.name(d.key, frame.update, found)
+                    s.kept.name(d.key, frame.update, parts.lists(hi), found)
                 }
             })
             .collect();
@@ -948,22 +961,28 @@ mod tests {
         let death = owner(KIND_DEATH, 37, 0x14);
         let key = 0x023b_8390_0000_000c_u64;
         let mut kept = Kept::default();
-        assert_eq!(kept.name(key, 100, 0), 0, "never owned: the game's own");
-        assert_eq!(kept.name(key, 101, death), death);
+        assert_eq!(kept.name(key, 100, false, 0), 0, "never owned: the game's own");
+        assert_eq!(kept.name(key, 101, true, death), death);
         kept.forget(101);
-        // the unit ended: the units name nothing, the key is still drawn
-        assert_eq!(kept.name(key, 102, 0), death);
+        // the unit ended: no part lists the object, the key is still drawn
+        assert_eq!(kept.name(key, 102, false, 0), death);
         kept.forget(102);
-        assert_eq!(kept.name(key, 103, 0), death);
-        assert_eq!(kept.name(key + 1, 103, 0), 0, "another particle");
+        assert_eq!(kept.name(key, 103, false, 0), death);
+        assert_eq!(kept.name(key + 1, 103, false, 0), 0, "another particle");
         kept.forget(103);
         // not drawn for a while: the object is another effect's now
         kept.forget(110);
-        assert_eq!(kept.name(key, 110, 0), 0);
+        assert_eq!(kept.name(key, 110, false, 0), 0);
         // and one drawn again after a gap, without forget() in between
         let mut kept = Kept::default();
-        assert_eq!(kept.name(key, 200, death), death);
-        assert_eq!(kept.name(key, 203, 0), 0);
+        assert_eq!(kept.name(key, 200, true, death), death);
+        assert_eq!(kept.name(key, 203, false, 0), 0);
+        // the object taken at once by another, untracked effect's unit: that
+        // unit's (the game's own), and the death's owner is dropped for good
+        let mut kept = Kept::default();
+        assert_eq!(kept.name(key, 300, true, death), death);
+        assert_eq!(kept.name(key, 301, true, 0), 0, "a live unit lists it: the units decide");
+        assert_eq!(kept.name(key, 302, false, 0), 0, "and it does not come back");
     }
 
     #[test]

@@ -37,7 +37,7 @@ namespace FFXU.Runtime.Effects.Remaster
         public const int MaxSamples = 50;
         public const float Step = History / 48f;
         /// <summary>Seconds the death's flash lasts.</summary>
-        public const float Flash = 0.9f;
+        public const float Flash = 0.6f;   // the shader fades it out by then (FfxuPyreSmoke.shader Flash)
 
         /// <summary>A well-mixed 32-bit hash of three words (PCG's output step).</summary>
         public static uint Hash(uint seed, uint index, uint k)

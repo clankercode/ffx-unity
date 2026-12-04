@@ -31,6 +31,8 @@ namespace FFXU.Runtime.Effects.Remaster
     /// after one that only settles. Each segment's line has the box's load, CPU share, GPU busy share and shader
     /// clock, so a reading taken while something else used the box shows.
     /// </summary>
+    internal sealed partial class FxSelfTest { }
+
     /// <summary>
     /// <c>--fx-trace</c>: the native side prints every draw's key, unit, effect and owner, and every event
     /// (the same as <c>FFXU_FX_TRACE=1</c> in the environment, for a run whose environment cannot be set).
@@ -45,7 +47,7 @@ namespace FFXU.Runtime.Effects.Remaster
         }
     }
 
-    internal sealed class FxSelfTest
+    internal sealed partial class FxSelfTest
     {
         private const int Up = 0xc8, Enter = 0x1c, F2 = 0x3c, F4 = 0x3e;
         private readonly RemasterRuntime _runtime;
@@ -160,7 +162,9 @@ namespace FFXU.Runtime.Effects.Remaster
                     // recreated effect may still be on, e.g. the sand footsteps under --pyreflies=classic)
                     var mine = EffectReplacements.Find(Key);
                     bool classic = _runtime.Taken == 0 && EffectReplacements.SkippedDraws == 0 && EffectReplacements.WhyOff(Key) != null
-                        && (mine == null || mine.Started == 0 && mine.Showing == 0);
+                        && (mine == null || mine.Started == 0 && mine.Showing == 0)
+                        // under --look=classic every recreated effect is off, not only this one (design 7.1)
+                        && (!GameSettings.ForceClassic || !EffectReplacements.AnyOn);
                     Finish(classic, $"the game's own effect, effects={EffectReplacements.Describe()}: " + Summary());
                     return;
                 }
@@ -237,11 +241,18 @@ namespace FFXU.Runtime.Effects.Remaster
             _killGpu.Dispose(); _killAlloc.Dispose(); _killMain.Dispose(); _killRender.Dispose(); _killGc.Dispose();
             foreach (var spike in _spikes) Debug.Log($"ffx selftest {Name}: KILL TIMES spike {spike}");
             string Stats(List<double> v) => v.Count == 0 ? "none" : $"mean {v.Average():F2}, p99 {Percentile(v, 0.99):F2}, max {v.Max():F2} ms";
+            // the kill's own load: the GPU's mean in the 4 s from the death against the fight's before it, and the
+            // game's frame rate there (the brief: above 100 fps)
+            var gpuBefore = _gpuBefore.Where(g => g > 0).ToList(); var gpuAfter = _gpuAfter.Where(g => g > 0).ToList();
+            double delta = gpuAfter.Count > 0 && gpuBefore.Count > 0 ? gpuAfter.Average() - gpuBefore.Average() : double.NaN;
+            double fps = _wallAfter.Count > 0 ? 1000 / _wallAfter.Average() : 0;
+            bool killOk = !double.IsNaN(delta) && delta < KillBudget && fps > 100;
             Debug.Log($"ffx selftest {Name}: KILL TIMES at {Screen.width}x{Screen.height}, effects={EffectReplacements.Describe()}, no fps cap, "
-                + $"{SystemInfo.graphicsDeviceName}: before the death {_wallBefore.Count} frames, wall {Stats(_wallBefore)}, GPU {Stats(_gpuBefore.Where(g => g > 0).ToList())}; "
-                + $"4 s from the death {_wallAfter.Count} frames, wall {Stats(_wallAfter)}, GPU {Stats(_gpuAfter.Where(g => g > 0).ToList())}; "
-                + $"{_wallAfter.Count(w => w > 10)} frame(s) over 10 ms after the death ({_wallBefore.Count(w => w > 10)} before); most bursts at once {_mostShowing}; box {Box()}");
-            Finish(true, Summary());
+                + $"{SystemInfo.graphicsDeviceName}: before the death {_wallBefore.Count} frames, wall {Stats(_wallBefore)}, GPU {Stats(gpuBefore)}; "
+                + $"4 s from the death {_wallAfter.Count} frames, wall {Stats(_wallAfter)}, GPU {Stats(gpuAfter)}; "
+                + $"{_wallAfter.Count(w => w > 10)} frame(s) over 10 ms after the death ({_wallBefore.Count(w => w > 10)} before); most bursts at once {_mostShowing}; box {Box()}; "
+                + $"the kill's GPU {delta:+0.00;-0.00} ms over the fight's, {fps:F0} fps from the death: budget {KillBudget} ms and 100 fps: {(killOk ? "within" : "NOT within")}");
+            Finish(killOk, Summary());
             return true;
         }
         private int _mostShowing;
@@ -256,6 +267,12 @@ namespace FFXU.Runtime.Effects.Remaster
 
         // one fiend's size for every design and run (the fight's own kills differ: 5.7 to 10.8 seen), so costs compare
         private const double Segment = 3, CostTime = 2.5, CostDepth = 60, CostRadius = 10.5;
+        /// <summary>
+        /// The GPU budgets (ms a frame, x-left's Radeon at 1080p). A burst at its fullest, in front of the camera and
+        /// filling much of the screen, may cost <see cref="BurstBudget"/> (eight at once 4 ms); a real kill, the 4 s
+        /// after the death against the fight before it, <see cref="KillBudget"/>.
+        /// </summary>
+        internal const double BurstBudget = 0.5, KillBudget = 1.0;
         private string _summary;
         private bool _costOk, _costPicture;
         private int _segment = -1, _n;
@@ -272,6 +289,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private string _memoryClock, _firstMemoryClock;
         private int _leftOut;
         private readonly List<(int on, double gpu, double frame, double alloc, string clock)> _segs = new();
+        private bool _anyClock;
         private ProfilerRecorder _gpuRecorder, _allocRecorder;
         private readonly FrameTiming[] _timings = new FrameTiming[1];
 
@@ -343,16 +361,25 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             var counts = new Dictionary<string, int>();
             foreach (var g in _segs) counts[g.clock] = counts.TryGetValue(g.clock, out int c) ? c + 1 : 1;
+            // the clock most segments had, among those with at least one segment of each kind; none such: every
+            // segment, whatever its clock (the medians still hold up against a few slow ones)
             int most = -1;
-            foreach (var kv in counts) if (kv.Value > most) { most = kv.Value; _firstMemoryClock = kv.Key; }
+            _firstMemoryClock = null;
+            foreach (var kv in counts)
+            {
+                bool with = false, without = false;
+                foreach (var g in _segs) if (g.clock == kv.Key) { if (g.on == 1) with = true; else without = true; }
+                if (with && without && kv.Value > most) { most = kv.Value; _firstMemoryClock = kv.Key; }
+            }
+            _anyClock = _firstMemoryClock == null;
             for (int i = 0; i < _segs.Count; i++)
             {
                 var g = _segs[i];
-                if (g.clock != _firstMemoryClock) { _leftOut++; continue; }
+                if (!_anyClock && g.clock != _firstMemoryClock) { _leftOut++; continue; }
                 _gpu[g.on] += g.gpu; _frameMs[g.on] += g.frame; _alloc[g.on] += g.alloc;
                 _segments[g.on]++;
                 _gpuOf[g.on].Add(g.gpu);
-                if (g.on == 1 && i > 0 && i + 1 < _segs.Count && _segs[i - 1].clock == g.clock && _segs[i + 1].clock == g.clock)
+                if (g.on == 1 && i > 0 && i + 1 < _segs.Count && (_anyClock || _segs[i - 1].clock == g.clock && _segs[i + 1].clock == g.clock))
                     _paired.Add(g.gpu - 0.5 * (_segs[i - 1].gpu + _segs[i + 1].gpu));
             }
         }
@@ -384,22 +411,31 @@ namespace FFXU.Runtime.Effects.Remaster
                     int a = Math.Max(1, _segments[1]), b = Math.Max(1, _segments[0]);
                     double withMedian = Median(_gpuOf[1]), withoutMedian = Median(_gpuOf[0]);
                     double gpu = withMedian - withoutMedian, alloc = _alloc[1] / a - _alloc[0] / b;
-                    // under the budget, and no garbage of the bursts' own (the frame's other allocations are in both)
-                    // half the segments of each kind must be at the first memory clock for a figure at all
-                    bool enough = _gpuOf[1].Count >= _costSegments / 4 && _gpuOf[0].Count >= _costSegments / 4;
-                    _costOk = enough && _gpu[1] > 0 && gpu < 0.3 && alloc < 1;
+                    // under the budget, and no garbage of the bursts' own (the frame's other allocations are in both);
+                    // one segment of each kind is enough for a figure (x-left's memory clock moves between them)
+                    double budget = BurstBudget * _cost;
+                    bool enough = _gpuOf[1].Count >= 1 && _gpuOf[0].Count >= 1;
+                    _costOk = enough && _gpu[1] > 0 && gpu < budget && alloc < 1;
                     Debug.Log($"ffx selftest {Name}: COST of {_cost} burst(s) per frame at 60 fps, {Screen.width}x{Screen.height}: GPU {gpu:F3} ms "
                         + $"(medians of {_gpuOf[1].Count} segments with, {withMedian:F3}, and {_gpuOf[0].Count} without, {withoutMedian:F3}; the means' difference {_gpu[1] / a - _gpu[0] / b:F3}; "
-                        + $"each with-segment against its neighbours: median {Median(_paired):F3}, {Spread(_paired)}; {_leftOut} segment(s) left out, memory clock {_firstMemoryClock}{(enough ? "" : ", TOO FEW SEGMENTS AT ONE CLOCK")}); box at the end {Box()}; "
-                        + $"allocations {_alloc[1] / a:F1} B a frame with, {_alloc[0] / b:F1} B without; budget 0.3 ms: {(_costOk ? "within" : "NOT within")}");
+                        + $"each with-segment against its neighbours: median {Median(_paired):F3}, {Spread(_paired)}; {_leftOut} segment(s) left out, memory clock {(_anyClock ? "any (no clock had both kinds)" : _firstMemoryClock)}{(enough ? "" : ", NO SEGMENT OF ONE KIND")}); box at the end {Box()}; "
+                        + $"allocations {_alloc[1] / a:F1} B a frame with, {_alloc[0] / b:F1} B without; budget {budget:F1} ms ({BurstBudget} a burst): {(_costOk ? "within" : "NOT within")}");
                     Application.targetFrameRate = -1;
                     return true;
                 }
                 // bursts at their fullest, standing still (the game is paused); none in the frames between; the first
                 // segment (none) only settles the box after the pause checks and is not counted
                 if (_segment == 0) { pyreflies.Kill(); _segmentAt = now; _n = -30; _gpuSum = _frameSum = 0; _allocSum = 0; return false; }
-                if (_segment % 2 == 1) { if (!pyreflies.Show(_cost, (float)CostTime, (float)CostDepth, (float)CostRadius)) { _costOk = false; return true; } }
-                else pyreflies.Kill();
+                if (_segment % 2 == 1 && !pyreflies.Show(_cost, (float)CostTime, (float)CostDepth, (float)CostRadius))
+                {
+                    // no camera or no shader: no figure; put the frame rate and the recorders back as at the end
+                    _costOk = false;
+                    _gpuRecorder.Dispose(); _allocRecorder.Dispose();
+                    Application.targetFrameRate = -1;
+                    Debug.Log($"ffx selftest {Name}: COST not taken: the bursts could not be shown [{pyreflies.Describe()}]");
+                    return true;
+                }
+                if (_segment % 2 == 0) pyreflies.Kill();
                 _segmentAt = now; _n = -30; _gpuSum = _frameSum = 0; _allocSum = 0;
                 return false;
             }

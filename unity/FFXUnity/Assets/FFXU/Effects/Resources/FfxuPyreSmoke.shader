@@ -44,7 +44,8 @@ Shader "FFXU/Remaster/PyreSmoke"
                 o.cs = TransformWorldToHClip(v.pos);
                 o.a = v.a; o.b = v.b;
                 // world units a pixel spans at this depth
-                float wpp = 2.0 * o.cs.w / (UNITY_MATRIX_P[1][1] * _ScreenParams.y);
+                // abs: on Vulkan/D3D an intermediate target's projection is flipped and m11 is negative (ClassicSurface.hlsl:69)
+                float wpp = 2.0 * o.cs.w / (abs(UNITY_MATRIX_P[1][1]) * _ScreenParams.y);
                 o.fp = float2(3.1 * v.c.x * wpp, 1.6 * wpp / max(v.b.w, 1e-4));
                 return o;
             }
@@ -133,7 +134,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 // softer and dimmer as it spreads; the one turned toward the camera is the brighter.
                 float3 col = 0;
                 float spread = 0.6 * pow(share, 0.6);
-                float wpx = 0.9 + 5.0 * share;
+                float wpx = 0.8 + 1.2 * share;
                 float norm = 1.0 / (0.5 + 0.5 * wpx);
                 [unroll] for (int j = 0; j < 4; j++)
                 {
@@ -149,13 +150,13 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float facing = lerp(0.75, 0.55 + 0.45 * sin(ang), keep);
                     float wj = wpx + (1 - keep) * 0.8 * spread / fa;
                     // the line itself, and the smoke it lights round it (a soft glow some pixels wide, wider as it spreads)
-                    float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj) + 0.22 * exp(-Sqr(d / (wj * 4.0 + 6.0)));
+                    float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj) + 0.08 * exp(-Sqr(d / (wj * 2.5 + 2.0)));
                     col += Pal(hue + 0.17 * j + share * 1.1 + t * 0.05 + w.y * 0.45) * strand * norm * facing;
                 }
                 // the light's energy running back along its smoke: slow waves of brightness, made at the light and
                 // carried down the trail as the smoke ages
                 float wave = 0.7 + 0.6 * pow(0.5 + 0.5 * sin(6.2832 * (share * 2.2 - t * 0.9) + seed * 20.0), 3.0);
-                col *= 3.6 * wave;
+                col *= 0.75 * wave;
 
                 // the smoke the strands leave, sliced by the light: faint caustic lines of the warped noise, growing
                 // as the smoke spreads, broken where the smoke is thin
@@ -213,7 +214,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 // a faint level streak, as a lens draws from a bright point
                 col += exp(-Sqr(px.y / 0.7)) * exp(-abs(px.x) / (6.0 + 8.0 * breath)) * 0.08 * breath * lerp(tint, 1, 0.3);
                 // a broken rainbow ring, very faint: arcs, not a plain circle
-                float ang = atan2(px.y, px.x);
+                float ang = atan2(px.y, px.x + 1e-5);   // atan2(0, 0) is undefined on GL
                 float arcs = saturate(0.5 + 0.8 * sin(ang * 3.0 + seed * 30 + t * 0.7));
                 col += exp(-Sqr((length(px) - 22.0) / 1.6)) * pow(arcs, 6.0) * 0.02 * Pal(ang * 0.16 + hue);
                 return col * lit * pulse * window;
@@ -232,7 +233,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float3 col = exp(-Sqr(rn / (0.05 + 0.08 * k))) * 1.8 * lerp(warm, 1, 0.4);
                 col += exp(-Sqr(rn / 0.3)) * 0.25 * warm;
                 // rays: eight, uneven, turning a little as they fade
-                float ang = atan2(xy.y, xy.x) + k * 0.3;
+                float ang = atan2(xy.y, xy.x + 1e-5) + k * 0.3;
                 float rays = pow(saturate(0.5 + 0.5 * cos(ang * 8.0 + b.x * 6.28)), 18.0) * (0.6 + 0.4 * sin(ang * 3.0 + b.y * 9.0));
                 col += rays * exp(-rn / (0.12 + 0.2 * k)) * 0.9 * lerp(warm, 1, 0.5);
                 // a soft halo let go, growing and gone in about a third of a second (no ring: it read as a sticker)

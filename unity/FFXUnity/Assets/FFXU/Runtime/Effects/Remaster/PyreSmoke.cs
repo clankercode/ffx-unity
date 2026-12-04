@@ -79,6 +79,9 @@ namespace FFXU.Runtime.Effects.Remaster
         private double _clock;
         /// <summary>For the checks: frames this class's pass drew in, and the most lights drawn in one frame.</summary>
         public long PassFrames { get; private set; }
+        /// <summary>For the checks: the vertices and indices of the mesh built last.</summary>
+        internal int Vertices => _vertexCount;
+        internal int Indices => _indexCount;
         public int MostLights { get; private set; }
         /// <summary>The developer's sandbox's camera (<see cref="FxSandbox"/>), drawn for as the game's is; null in a game.</summary>
         internal static Camera SandboxCamera;
@@ -342,7 +345,8 @@ namespace FFXU.Runtime.Effects.Remaster
             MostLights = Math.Max(MostLights, lights);
             _mesh.SetVertexBufferData(_vertices, 0, 0, _vertexCount, 0, Quiet);
             _mesh.SetIndexBufferData(_indices, 0, 0, _indexCount, Quiet);
-            _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount), Quiet);
+            // the vertex range by hand: DontRecalculateBounds leaves it 0, and GL draws by it (DistortionView, MapMarkers)
+            _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount) { firstVertex = 0, vertexCount = _vertexCount }, Quiet);
             _material.SetFloat(GammaId, gamma ? 1 : 0);
             _material.SetFloat(TimeId, (float)(_clock % 1000.0));
         }
@@ -497,8 +501,9 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             if (_hooked) { _hooked = false; RenderPipelineManager.beginCameraRendering -= _enqueue; }
             Kill();
-            if (_mesh != null) UnityEngine.Object.Destroy(_mesh);
-            if (_material != null) UnityEngine.Object.Destroy(_material);
+            // CoreUtils.Destroy: Destroy in a player, DestroyImmediate in the editor (the EditMode tests build the mesh)
+            CoreUtils.Destroy(_mesh);
+            CoreUtils.Destroy(_material);
             _mesh = null; _material = null;
         }
     }

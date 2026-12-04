@@ -1,4 +1,5 @@
 // FFXU (lane R1b, pyreflies): the Smoke pyreflies' flight, their hook into a fiend's death and their setting.
+using System;
 using System.Collections.Generic;
 using FFXU.Runtime;
 using FFXU.Runtime.Effects.Remaster;
@@ -62,22 +63,34 @@ namespace FFXU.Tests
         [Test]
         public void TheTrailIsTheSamePictureAtAnyFrameRate()
         {
-            // the same game time reached in 30, 60 and 144 frames a second: the same points
-            var ages = new[] { new float[PyreFlight.MaxSamples], new float[PyreFlight.MaxSamples], new float[PyreFlight.MaxSamples] };
+            // the trail's points are where the smoke was made: one frame later (whatever its length), every point
+            // between the head and the tail is one of the same points, not a point slid along
+            var a = new float[PyreFlight.MaxSamples]; var b = new float[PyreFlight.MaxSamples];
+            foreach (float dt in new[] { 1f / 30, 1f / 60, 1f / 144, 0.3f * PyreFlight.Step, 1.7f * PyreFlight.Step })
+                for (float age = 1.37f; age < 2.6f; age += 0.31f)
+                {
+                    int n = PyreFlight.TrailAges(age, 4f, a), m = PyreFlight.TrailAges(age + dt, 4f, b);
+                    var made = new HashSet<long>();
+                    for (int i = 1; i < n - 1; i++) made.Add((long)Math.Round(a[i] / PyreFlight.Step));
+                    for (int j = 1; j < m - 1; j++)
+                    {
+                        Assert.That(b[j] / PyreFlight.Step, Is.EqualTo(Math.Round(b[j] / PyreFlight.Step)).Within(1e-3), $"a whole step at {age}+{dt}");
+                        long k = (long)Math.Round(b[j] / PyreFlight.Step);
+                        // every point the later trail shares with the earlier one's span is the same point
+                        if (b[j] < a[0] - 1e-4f && b[j] > a[n - 1] + 1e-4f) Assert.That(made, Does.Contain(k), $"point {k} kept from {age} to {age}+{dt}");
+                    }
+                }
+            // and the same game time reached in float frame steps of 30, 60 and 144 fps (as the effect clock sums them)
             int[] fps = { 30, 60, 144 };
-            var counts = new int[3];
-            for (int k = 0; k < 3; k++)
+            var first = new float[PyreFlight.MaxSamples]; int count = -1;
+            foreach (int f in fps)
             {
-                double age = 0;
-                for (int i = 0; i < fps[k] * 2; i++) age += 1.0 / fps[k];
-                counts[k] = PyreFlight.TrailAges((float)age, 4f, ages[k]);
-            }
-            Assert.That(counts[1], Is.EqualTo(counts[0]));
-            Assert.That(counts[2], Is.EqualTo(counts[0]));
-            for (int i = 0; i < counts[0]; i++)
-            {
-                Assert.That(ages[1][i], Is.EqualTo(ages[0][i]).Within(1e-4f), $"point {i} at 60 fps");
-                Assert.That(ages[2][i], Is.EqualTo(ages[0][i]).Within(1e-4f), $"point {i} at 144 fps");
+                float age = 0;
+                for (int i = 0; i < f * 2; i++) age += 1f / f;
+                int n = PyreFlight.TrailAges(age, 4f, a);
+                if (count < 0) { count = n; System.Array.Copy(a, first, n); continue; }
+                Assert.That(n, Is.EqualTo(count), $"{f} fps");
+                for (int i = 1; i < n - 1; i++) Assert.That(a[i], Is.EqualTo(first[i]).Within(1e-5f), $"point {i} at {f} fps");
             }
         }
 
@@ -178,15 +191,45 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void EightDeathsAtOnceFitTheMesh()
+        public void EightDeathsAtOnceAreBuiltWholeWithoutGarbage()
         {
-            int vertices = 0, indices = 0;
-            // each burst: a flash and each fly's light and longest trail
-            vertices += PyreSmoke.Bursts * (4 + PyreSmoke.Flies * (4 + 2 * PyreFlight.MaxSamples));
-            indices += PyreSmoke.Bursts * (6 + PyreSmoke.Flies * (6 + 6 * (PyreFlight.MaxSamples - 1)));
-            Assert.That(PyreSmoke.MaxVertices, Is.GreaterThanOrEqualTo(vertices));
-            Assert.That(PyreSmoke.MaxIndices, Is.GreaterThanOrEqualTo(indices));
             Assert.That(PyreSmoke.MaxVertices, Is.LessThanOrEqualTo(65535), "16-bit indices");
+            var go = new GameObject("PyreSmokeTests camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 0, -80), Quaternion.identity);
+                var tick = new EffectContext(1f / 60, 0, null, camera, true, null, Matrix4x4.identity);
+                // eight deaths at once, each in its flash, then each light out with its longest trail: the mesh holds
+                // every primitive (a flash, twelve lights, twelve full trails a death; Quad and Trail drop what does not fit)
+                for (int k = 0; k < PyreSmoke.Bursts; k++) smoke.Play(new Vector3(k * 20 - 70, -10, 0), 9, (uint)(k * 7919 + 3), 0, 0.2f);
+                smoke.Tick(null, tick);
+                int flash = smoke.Vertices;
+                Assert.That(flash, Is.GreaterThan(PyreSmoke.Bursts * 4), "flashes and first lights");
+                smoke.Kill();
+                for (int k = 0; k < PyreSmoke.Bursts; k++) smoke.Play(new Vector3(k * 20 - 70, -10, 0), 9, (uint)(k * 7919 + 3), 0, 2.6f);
+                smoke.Tick(null, tick);
+                int full = PyreSmoke.Bursts * PyreSmoke.Flies * 4;
+                Assert.That(smoke.Vertices, Is.GreaterThan(full + PyreSmoke.Bursts * PyreSmoke.Flies * 2 * (PyreFlight.MaxSamples - 4)), "every light and every trail");
+                Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
+                Assert.That(smoke.Indices, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
+                Assert.That(smoke.MostLights, Is.EqualTo(PyreSmoke.Bursts * PyreSmoke.Flies), "no light left out");
+                // the whole frame, mesh build and upload included, allocates nothing
+                FFXU.Tests.Allocations.None("eight bursts' frame", () => smoke.Tick(null, tick));
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void TheMenuSaysWhatIsDrawn()
+        {
+            var settings = new UserSettings();
+            Assert.That(PyreflyLook.Label(settings, null, false), Is.EqualTo("Smoke"));
+            settings.ClassicPyreflies = true;
+            Assert.That(PyreflyLook.Label(settings, null, false), Is.EqualTo("Classic"));
+            Assert.That(PyreflyLook.Label(settings, true, false), Is.EqualTo("Smoke (this run)"));
+            Assert.That(PyreflyLook.Label(settings, true, true), Is.EqualTo("Classic (this run)"), "--look=classic draws the game's own, whatever --pyreflies says");
         }
 
         [TestCase(null, false, ExpectedResult = null)]
