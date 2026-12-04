@@ -51,6 +51,30 @@ public sealed class EffectsWireTests
     }
 
     [Test]
+    public void FrameBufferSampleReadsTheTopOfABottomLeftCopy()
+    {
+        // A two-row copy stored bottom-left: row 0 (shader v = 0) is the visual bottom (blue),
+        // row 1 is the visual top (red). The game asks for the top with v = 0.1.
+        var bottom = new Color(0f, 0f, 1f, 1f);
+        var top = new Color(1f, 0f, 0f, 1f);
+        Color Sample(Vector2 uv) => uv.y < 0.5f ? bottom : top;
+        var atTop = FrameBufferSample.Uv(new Vector2(0.5f, 0.1f), true);
+        var atBottom = FrameBufferSample.Uv(new Vector2(0.5f, 0.9f), true);
+        Assert.That(Sample(atTop), Is.EqualTo(top), "v = 0 must read the visual top, not the stored first row");
+        Assert.That(Sample(atBottom), Is.EqualTo(bottom));
+        // Omitting the flip (the old Vulkan path) reads the sleeve from below the effect.
+        Assert.That(Sample(new Vector2(0.5f, 0.1f)), Is.EqualTo(bottom));
+        Assert.That(FrameBufferSample.Uv(new Vector2(0.25f, 0.1f), false), Is.EqualTo(new Vector2(0.25f, 0.1f)));
+        string shader = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources/ClassicEffect.shader"));
+        int block = shader.IndexOf("#if FFX_FRAME_BUFFER", System.StringComparison.Ordinal);
+        int end = shader.IndexOf("#elif FFX_TEXTURE", System.StringComparison.Ordinal);
+        Assert.That(block, Is.GreaterThan(0));
+        string frame = shader.Substring(block, end - block);
+        Assert.That(frame, Does.Contain("_ffx_copy_bottom_left"));
+        Assert.That(frame, Does.Not.Contain("UNITY_UV_STARTS_AT_TOP"));
+    }
+
+    [Test]
     public void FxdrGlowOrderDoesNotLeakAcrossFrames()
     {
         var bytes = new byte[40]; // Header and empty distortion record, FXDR v5.

@@ -38,6 +38,8 @@ Shader "FFXU/Classic/Effect"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
             TEXTURE2D(_Tex);
             TEXTURE2D_X(_ffx_effect_copy);
+            // 1 when the copy's shader UV (0, 0) is the visual bottom (EffectRenderPasses).
+            float _ffx_copy_bottom_left;
             CBUFFER_START(UnityPerMaterial)
             float _Form,_AddressU,_AddressV;
             CBUFFER_END
@@ -54,10 +56,15 @@ Shader "FFXU/Classic/Effect"
             float4 Frag(Varyings i):SV_Target {
                 float4 t=1;
                 #if FFX_FRAME_BUFFER
+                    // The game's UVs are y-down: v = 0 is the top of the screen. The DTT copy's
+                    // first row is the screen's top, and D3D samples that row at v = 0
+                    // (effects-draw.md, "Texture coordinates"; kedtt store_uv). The copy is an
+                    // intermediate texture, not the backbuffer. On every API that texture's
+                    // shader UV (0, 0) is the visual bottom (OpenGL native; Vulkan, D3D and
+                    // Metal store intermediate targets upside down). Flip only then, so v = 0
+                    // reads the visual top. The old OpenGL-only gate left Vulkan unflipped.
                     float2 uv=i.uv;
-                    #if !UNITY_UV_STARTS_AT_TOP
-                        uv.y=1-uv.y;
-                    #endif
+                    if (_ffx_copy_bottom_left>0.5) uv.y=1-uv.y;
                     t=float4(SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,uv).rgb,1);
                 #elif FFX_TEXTURE
                     // The game uploads a file texture's stored rows (bottom first) and samples them at
