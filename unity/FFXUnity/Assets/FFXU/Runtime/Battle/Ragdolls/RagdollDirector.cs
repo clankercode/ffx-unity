@@ -430,7 +430,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (a.Kind != 3) continue;
                 _aeons.TryGetValue(a.Slot, out var aeon);
                 var p = GameStateView.FieldPoint(a.Position);
-                if (!GameStateView.Drawn(a)) { if (aeon.State == 2) aeon = default; _aeons[a.Slot] = aeon; continue; }
+                // once landed, an aeon lands once: shown and hidden again as it acts is no new arrival
+                if (!GameStateView.Drawn(a) || aeon.State == 2) continue;
                 if (aeon.State == 0) { aeon.State = 1; aeon.Seen = 0; aeon.Y = p.y; }
                 aeon.Seen++;
                 float fall = aeon.Y - p.y;
@@ -444,6 +445,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 }
                 _aeons[a.Slot] = aeon;
             }
+            // an aeon gone (dismissed, or KO'd and gone): the next one arrives anew
+            _drop.Clear();
+            foreach (var slot in _aeons.Keys) if (FindSlot(s, slot) is not { Kind: 3 }) _drop.Add(slot);
+            foreach (var slot in _drop) _aeons.Remove(slot);
             // new damage numbers: in the newest snapshot, not in the one before
             if (view.Previous is not { } prev || s.Update == _numbersUpdate) return;
             _numbersUpdate = s.Update;
