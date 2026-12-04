@@ -390,9 +390,11 @@ pub fn requested() -> f64 {
     f64::from_bits(REQUESTED.load(std::sync::atomic::Ordering::Acquire))
 }
 
-/// The game's speed as the sound should follow it: the requested speed, but no faster than the game's updates
-/// actually run (30 a second at 1×; a movie's decode or a slow frame can hold them back), measured over windows of at
-/// least [`GameRate::WINDOW`] seconds and smoothed. When the updates stop (the host's pause, the Esc menu, a load) for
+/// The game's speed as the sound should follow it: the speed its updates actually run at (30 a second at 1×; the
+/// host reaches about ×3.15 in the field and ×1.6 in a movie on test-box, whatever is asked above that), measured all
+/// the time over windows of at least [`GameRate::WINDOW`] seconds without a stall in them, and smoothed. A new
+/// request plays at 1× until a window has read the speed it gives (starting at the request put the sound 0.6 s ahead
+/// at ×8). When the updates stop (the host's pause, the Esc menu, a load) for
 /// [`GameRate::STALL`] seconds, 1: what plays then (menu music) plays at its own tempo. At a requested 1× it is
 /// exactly 1, so the mix is bypassed.
 ///
@@ -400,7 +402,8 @@ pub fn requested() -> f64 {
 /// clipped, one below is not, so its mean is low: 2–3 % on test-box), and nothing would bring a stretch that ran slow
 /// back. So while the stretch runs, the rate also closes the gap between the game's clock (its updates since the
 /// stretch started, at 30 a second) and the sound's (the mixed seconds since then): a gap of `e` seconds adds
-/// `e /` [`GameRate::CATCH_UP`] to the rate, allowed up to [`GameRate::OVER`] past the request. Over a run the sound then
+/// `e /` [`GameRate::CATCH_UP`] to the rate, allowed up to [`GameRate::OVER`] past the request (or the speed reached),
+/// and a small lasting gap (under [`GameRate::TRIM_WITHIN`]) builds a trim, the loop's integral part. Over a run the sound then
 /// keeps the game's time (a stall, a change of speed and the switch to 1× start the clocks again).
 #[derive(Debug, Clone)]
 pub struct GameRate {
@@ -422,6 +425,12 @@ pub struct GameRate {
     trim: f64,
     /// The time of the last observation.
     at_last: f64,
+    /// The longest time without an update in the current window (a window with a stall in it is not a measurement).
+    quiet: f64,
+    /// The next window's reading is taken as it is (the request changed: the old speed says nothing of the new).
+    fresh: bool,
+    /// The request at the last observation.
+    last_request: f64,
 }
 
 impl Default for GameRate {
@@ -438,6 +447,9 @@ impl Default for GameRate {
             gap: 0.0,
             trim: 0.0,
             at_last: 0.0,
+            quiet: 0.0,
+            fresh: true,
+            last_request: 1.0,
         }
     }
 }
@@ -456,6 +468,10 @@ impl GameRate {
     /// Seconds over which a lasting gap builds the trim (the loop's integral part: with the proportional part alone, a
     /// measured speed a little off leaves the gap standing where the two balance).
     pub const INTEGRAL: f64 = 8.0;
+    /// The largest gap (game seconds) the trim integrates: two updates.
+    pub const TRIM_WITHIN: f64 = 6.0 / Self::UPDATES;
+    /// The longest time without an update a window may hold and still measure the game's speed.
+    pub const QUIET: f64 = 0.1;
 
     /// The game's clock less the sound's, in seconds, at the last observation (0 at 1×).
     #[must_use]
@@ -484,7 +500,8 @@ impl GameRate {
     pub fn observe(&mut self, requested: f64, updates: u32, mixed: f64, now: f64) -> f64 {
         let requested = if requested.is_nan() { 1.0 } else { requested.clamp(*RATES.start(), *RATES.end()) };
         if !self.started {
-            *self = Self { at: now, at_last: now, updates, seen: updates, last_change: now, measured: requested, started: true, ..Self::default() };
+            // nothing measured yet: 1× until the first window reads the game's speed
+            *self = Self { at: now, at_last: now, updates, seen: updates, last_change: now, measured: 1.0, started: true, last_request: requested, ..Self::default() };
         }
         // an update since the last call (not since the window's start: that would keep the stall from counting until
         // the window closed, and hold the clock between updates at the last one)
@@ -493,30 +510,44 @@ impl GameRate {
             self.last_change = now;
         }
         self.seen = updates;
+        self.quiet = self.quiet.max(now - self.last_change);
+        if requested != self.last_request {
+            // a new request: the game's speed changes with it (never above it), and the next window reads it afresh
+            self.last_request = requested;
+            self.measured = self.measured.min(requested.max(1.0));
+            self.fresh = true;
+        }
         let done = updates.wrapping_sub(self.updates);
         let elapsed = now - self.at;
         if elapsed >= Self::WINDOW {
-            if done < 1 << 30 {
-                let sample = f64::from(done) / Self::UPDATES / elapsed;
-                // a window with no update is a stall, not a measurement
-                if done > 0 {
-                    self.measured += 0.5 * (sample.clamp(*RATES.start(), *RATES.end()) - self.measured);
+            // the game's own update rate, whatever the sound does (at 1× too, and while the stretch waits to start), so
+            // the stretch starts on the speed the game reaches, not the one asked for (×8 asked, ×3.15 reached on
+            // test-box: starting at ×8 put the sound 0.6 s ahead); a window with a stall in it is no measurement
+            if done > 0 && done < 1 << 30 && self.quiet < Self::QUIET {
+                let sample = (f64::from(done) / Self::UPDATES / elapsed).clamp(*RATES.start(), *RATES.end());
+                if self.fresh {
+                    self.measured = sample;
+                    self.fresh = false;
+                } else {
+                    self.measured += 0.5 * (sample - self.measured);
                 }
             }
             self.at = now;
             self.updates = updates;
+            self.quiet = 0.0;
         }
         let stalled = now - self.last_change >= Self::STALL;
-        if (requested - 1.0).abs() < BYPASS_WITHIN || stalled {
+        // no reading of the game's speed for this request yet: 1× (the clocks unanchored) until a window gives one
+        if (requested - 1.0).abs() < BYPASS_WITHIN || stalled || self.fresh {
             self.anchor = None;
             self.gap = 0.0;
             self.trim = 0.0;
-            // what the windows measured across a stall is the stall: the game picks up at its request, and the next
-            // window starts when it does
-            self.measured = requested;
+            // the speed measured before a stall stands (the game picks up where it was); the next window starts when
+            // the game does
             if stalled {
                 self.at = now;
                 self.updates = updates;
+                self.quiet = 0.0;
             }
             self.rate = 1.0;
             return self.rate;
@@ -542,16 +573,18 @@ impl GameRate {
         // above 1×: never slower than 1× (a slow frame isn't a slowdown), never more than the catch-up past the request;
         // below: never faster than 1×, and down as far as the game goes (it can fall behind a slow request too)
         let (lo, hi) = if requested > 1.0 {
-            (1.0, requested * (1.0 + Self::OVER))
+            (1.0, requested.min(base.max(1.0)) * (1.0 + Self::OVER))
         } else {
             (base.min(requested) / (1.0 + Self::OVER), 1.0)
         };
         let (lo, hi) = (lo.max(*RATES.start()), hi.min(*RATES.end()));
         let wanted = base + self.trim + self.gap / Self::CATCH_UP;
-        // the trim builds only while the rate isn't pinned at a bound in the gap's direction (no windup)
+        // the trim builds only on a small gap (a lasting bias; a large one, a start or a jump, is the catch-up's) and
+        // while the rate isn't pinned at a bound in the gap's direction: no windup (it took up a start's error and held
+        // the sound 0.2 slow for 16 s after it)
         let pinned = (wanted >= hi && self.gap > 0.0) || (wanted <= lo && self.gap < 0.0);
-        if !pinned {
-            self.trim = (self.trim + self.gap * dt / (Self::CATCH_UP * Self::INTEGRAL)).clamp(-Self::OVER * requested, Self::OVER * requested);
+        if !pinned && self.gap.abs() < Self::TRIM_WITHIN {
+            self.trim = (self.trim + self.gap * dt / (Self::CATCH_UP * Self::INTEGRAL)).clamp(-Self::OVER * base, Self::OVER * base);
         }
         self.rate = (base + self.trim + self.gap / Self::CATCH_UP).clamp(lo, hi);
         if (self.rate - 1.0).abs() < BYPASS_WITHIN {
@@ -1027,6 +1060,22 @@ mod tests {
         // with the clock held at the last update the gap saws by a whole update (33 ms of game time) between them
         let (lo, hi) = gaps.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
         assert!(hi - lo < 0.5 / GameRate::UPDATES, "the gap saws by {:.1} ms", (hi - lo) * 1000.0);
+    }
+
+    /// The host can't keep up: asked for ×8, the game reaches about ×3.15 (test-box, 2026-12-04: field ×4 and ×8 both
+    /// ×3.15), in uneven updates (a fast frame and a slow one). The sound follows the reached speed within the brief's
+    /// 45 ms.
+    #[test]
+    fn a_game_short_of_its_request_keeps_the_sound_within_45_ms() {
+        for requested in [4.0, 8.0] {
+            // about 95 updates a second, in bursts: a frame of 3 updates, then one of 1 (the host's own pacing)
+            let ups = |t: f64| 94.5 * if (t * 15.0).fract() < 0.5 { 1.5 } else { 0.5 };
+            let mut g = GameRate::default();
+            let (_, mean, want, worst) = closed_loop(&mut g, requested, ups, 30.0, 10.0);
+            println!("×{requested} reaching ×3.15: sound {mean:.3}×, game {want:.3}×, largest gap {:.1} ms", worst * 1000.0);
+            assert!((mean / want - 1.0).abs() < 0.01, "×{requested}: {mean:.4} vs {want:.4}");
+            assert!(worst < 0.045, "×{requested}: gap {:.1} ms", worst * 1000.0);
+        }
     }
 
     #[test]
