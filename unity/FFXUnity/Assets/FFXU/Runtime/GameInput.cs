@@ -34,6 +34,29 @@ namespace FFXU.Runtime
         private readonly double[] _upDeadline = new double[256];
         private const double HoldCapBase = 0.25, HoldCapPerUpdate = 0.05, UpCap = 0.1;
 
+        // ---- lane B26 (ops-cameras): the operations menu and the camera modes ----
+        /// <summary>Presses of each scan code sent to the game so far (the operations check counts the backslash's).</summary>
+        internal static readonly int[] PressesSent = new int[256];
+        private static readonly bool[] WithholdPending = new bool[256];
+        private static bool _blockHeldPending;
+        /// <summary>Keeps the player's <paramref name="scan"/> key from the game until it is let go (the press that
+        /// completes the operations menu's double tap).</summary>
+        internal static void WithholdUntilReleased(int scan) { if ((uint)scan < 256) WithholdPending[scan] = true; }
+        /// <summary>Keeps every key, button and pad control held now from the game until it is let go (a menu that
+        /// closes while the player still holds Enter or an arrow).</summary>
+        internal static void BlockHeldInput() => _blockHeldPending = true;
+        /// <summary>None of the player's keys, mouse or pads reach the game (the free camera); views' taps still do.</summary>
+        internal static bool HoldAll;
+        /// <summary>
+        /// The camera modes' input turn (Third and First person): the player's direction (x right, y up) taken into the
+        /// game camera's frame as (x', y') = (Turn.x x + Turn.y y, Turn.z x + Turn.w y), for the arrow actions, the d-pad
+        /// and the left stick. <see cref="TurnIdentity"/> leaves them as they are.
+        /// </summary>
+        internal static Vector4 Turn = TurnIdentity;
+        internal static readonly Vector4 TurnIdentity = new Vector4(1, 0, 0, 1);
+        /// <summary>The arrow actions and the XInput d-pad bits share one layout here: up 1, down 2, left 4, right 8.</summary>
+        private const int ArrowUp = 0xc8, ArrowDown = 0xd0, ArrowLeft = 0xcb, ArrowRight = 0xcd;
+
         public void Tap(int scan, double until)
         {
             if ((uint)scan > 255 || scan <= 1 || _pcCaptured) return;
@@ -183,7 +206,8 @@ namespace FFXU.Runtime
         public void Poll(FfxGame game, bool focused, bool captured, long update)
         {
             var keyboard = Keyboard.current;
-            bool canSend = focused && !captured && !_pcCaptured;
+            if (_blockHeldPending) { _blockHeldPending = false; BlockHeld(); }
+            bool canSend = focused && !captured && !_pcCaptured && !HoldAll;
             double now = Time.realtimeSinceStartupAsDouble;
             // Track the union of real and synthetic downs, and release on device removal.
             Span<bool> down = stackalloc bool[256];
@@ -195,6 +219,8 @@ namespace FFXU.Runtime
                     {
                         // An arrow pressed with Ctrl+Shift stays withheld until released (no stray cursor move after).
                         if (chord && key.isPressed && IsArrow(key.keyCode)) _blockedKeys[source] = true;
+                        // lane B26: a press the operations menu took (its double tap) stays withheld until released
+                        if (WithholdPending[source]) { WithholdPending[source] = false; if (key.isPressed) _blockedKeys[source] = true; }
                         _blockedKeys[source] &= key.isPressed;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
@@ -202,6 +228,17 @@ namespace FFXU.Runtime
                             if (scan is > 1 and < 256) down[scan] = true;
                         }
                     }
+            // lane B26: the player's own arrows (not the views' taps, merged below) turned into the game camera's frame
+            if (Turn != TurnIdentity)
+            {
+                int bits = (down[ArrowUp] ? 1 : 0) | (down[ArrowDown] ? 2 : 0) | (down[ArrowLeft] ? 4 : 0) | (down[ArrowRight] ? 8 : 0);
+                if (bits != 0)
+                {
+                    bits = Cameras.CameraMath.TurnDirections(bits, Turn);
+                    down[ArrowUp] = (bits & 1) != 0; down[ArrowDown] = (bits & 2) != 0;
+                    down[ArrowLeft] = (bits & 4) != 0; down[ArrowRight] = (bits & 8) != 0;
+                }
+            }
             for (int i = 1; i < down.Length; i++)
             {
                 // Gameplay views may send their own taps while capturing. The PC menu clears them.
@@ -226,7 +263,9 @@ namespace FFXU.Runtime
                     paced = true;
                 }
                 bool next = down[i] || (focused && (_taps[i] > now || paced));
-                if (next != _sentKeys[i]) game.ScanInput(i, _sentKeys[i] = next);
+                if (next == _sentKeys[i]) continue;
+                if (next) PressesSent[i]++;
+                game.ScanInput(i, _sentKeys[i] = next);
             }
             MousePoll(game, canSend ? Mouse.current : null);
             PadPoll(game, canSend);
@@ -242,6 +281,12 @@ namespace FFXU.Runtime
             _pcCaptured = on;
             if (on) { ReleaseHeld(game); return; }
             Array.Clear(_blockedKeys, 0, _blockedKeys.Length);
+            BlockHeld();
+        }
+
+        /// <summary>Withholds what the player holds now (keys, mouse buttons, pads) until each is let go.</summary>
+        private void BlockHeld()
+        {
             if (Keyboard.current is { } k)
                 foreach (var key in k.allKeys)
                     if (key.isPressed && ScanCode.Of(key.keyCode) is int scan) _blockedKeys[scan] = true;
@@ -336,6 +381,13 @@ namespace FFXU.Runtime
                     _sentVibration[i] = vibration;
                 }
                 var next = active ? FilterPad(ReadPad(_pads[i]), ref _blockedPads[i]) : default;
+                // lane B26: the d-pad and the left stick turned into the game camera's frame (Third and First person)
+                if (active && Turn != TurnIdentity)
+                {
+                    int dpad = next.Buttons & 0xf;
+                    if (dpad != 0) next.Buttons = (ushort)(next.Buttons & ~0xf | Cameras.CameraMath.TurnDirections(dpad, Turn));
+                    Cameras.CameraMath.TurnStick(ref next.ThumbLX, ref next.ThumbLY, Turn);
+                }
                 var old = _sentPads[i];
                 if (next.Buttons == old.Buttons && next.LeftTrigger == old.LeftTrigger && next.RightTrigger == old.RightTrigger
                     && next.ThumbLX == old.ThumbLX && next.ThumbLY == old.ThumbLY && next.ThumbRX == old.ThumbRX && next.ThumbRY == old.ThumbRY) continue;

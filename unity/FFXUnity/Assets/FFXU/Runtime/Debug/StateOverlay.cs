@@ -113,6 +113,14 @@ namespace FFXU.Runtime
 
         internal int ShownLength => _shown.Length;
 
+        /// <summary>Lane B26: the compact state view (Shift+F12) is up, for the operations menu's toggle.</summary>
+        internal bool CompactShown => _compact;
+        /// <summary>Lane B26: shows or hides the compact state view, as Shift+F12 does.</summary>
+        internal void ShowCompact(bool on)
+        {
+            if (GameHost.Instance is { } host && !_automation && on != _compact) SetMode(host, on, false);
+        }
+
         private void SetMode(GameHost host, bool compact, bool full)
         {
             _compact = compact; _full = full; FullOpen = full && enabled;
