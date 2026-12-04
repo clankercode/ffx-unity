@@ -47,7 +47,7 @@ namespace FFXU.Runtime.Operations
         private int _repeatDir;
         private readonly List<string> _names = new List<string>(), _values = new List<string>();
         private Action<int, bool>? _local;
-        private Func<bool>? _previousClaim;
+        private Func<bool>? _previousClaim, _claim;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -65,14 +65,27 @@ namespace FFXU.Runtime.Operations
             BuiltInRows.Register();
             _previousClaim = PcMenuRouting.EscapeClaimed;
             // F10 opens Settings over anything but a screen that claimed Escape: this menu is one while it is open
-            PcMenuRouting.EscapeClaimed = () => Open || _previousClaim?.Invoke() == true;
+            _claim = () => Open || _previousClaim?.Invoke() == true;
+            PcMenuRouting.EscapeClaimed = _claim;
         }
 
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
             if (GameHost.Instance is { } host) host.Capture(this, false);
+            _layer?.RemoveFromHierarchy();
+            if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
+            BuiltInRows.Forget();
         }
+
+        /// <summary>
+        /// Whether a press of <c>\</c> counts towards the double tap. Always while this menu is open or still holds the
+        /// input (<paramref name="mine"/>: it closes on the double tap); otherwise not while another screen owns the input:
+        /// another captor holds the host, name entry is open, a screen claimed Escape, the Esc menu blocks, or the room
+        /// map is up. Pure, for the tests.
+        /// </summary>
+        internal static bool TapCounts(bool mine, bool captured, bool nameEntry, bool claimed, bool pauseBlocking, bool mapActive) =>
+            mine || !(captured || nameEntry || claimed || pauseBlocking || mapActive);
 
         private void Update()
         {
@@ -82,13 +95,20 @@ namespace FFXU.Runtime.Operations
             var pad = Gamepad.current;
             // a focus flap (a window manager handing the focus away) forgets a half tap; an open menu stays open
             if (!host.Focused) _tap.Reset();
-            else if (keys != null && keys.backslashKey.wasPressedThisFrame && _tap.Press(Time.realtimeSinceStartupAsDouble))
+            else if (keys != null && keys.backslashKey.wasPressedThisFrame)
             {
-                // the press that makes the double tap is the menu's; the first one went to the game as a single tap would
-                GameInput.WithholdUntilReleased(BackslashScan);
-                if (_open) Close(host);
-                else Show(host);
-                return;
+                // another screen owns the input (name entry, the Esc menu, the save screens, the room map, a captor): its
+                // \ is its own (a \ typed into a name still types), so no tap counts and the menu does not open over it
+                if (!TapCounts(_open || _captured, host.Captured, Ui.Instance?.NameEntry?.Open == true, PcMenuRouting.Claimed,
+                    Ui.Instance?.Pause?.Blocking == true, RoomMap.MapView.Active)) _tap.Reset();
+                else if (_tap.Press(Time.realtimeSinceStartupAsDouble))
+                {
+                    // the press that makes the double tap is the menu's; the first one went to the game as a single tap would
+                    GameInput.WithholdUntilReleased(BackslashScan);
+                    if (_open) Close(host);
+                    else Show(host);
+                    return;
+                }
             }
             if (_open) ReadOpen(host, keys, pad);
             else if (_captured)
