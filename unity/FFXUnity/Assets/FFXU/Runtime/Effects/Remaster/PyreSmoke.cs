@@ -219,6 +219,30 @@ namespace FFXU.Runtime.Effects.Remaster
             return true;
         }
 
+        /// <summary>For the checks' crops: the middle of burst <paramref name="burst"/>'s shining lights now; false when none shines.</summary>
+        internal bool Centre(int burst, out Vector3 at)
+        {
+            at = default;
+            if ((uint)burst >= Bursts || _bursts[burst] is not { Active: true } b) return false;
+            int n = 0;
+            for (int i = 0; i < Flies; i++)
+                if (Head(burst, i, out var head)) { at += head; n++; }
+            if (n == 0) { at = b.Centre; return true; }
+            at /= n;
+            return true;
+        }
+
+        /// <summary>For the sandbox's crops: where light <paramref name="fly"/> of burst <paramref name="burst"/> is now; false when it is not shining.</summary>
+        internal bool Head(int burst, int fly, out Vector3 at)
+        {
+            at = default;
+            if ((uint)burst >= Bursts || (uint)fly >= Flies || _bursts[burst] is not { Active: true } b) return false;
+            float age = (float)b.Time - b.Flies[fly].Delay;
+            if (PyreFlight.Light(b.Flies[fly], age) <= 0) return false;
+            at = PyreFlight.Head(b.Flies[fly], b.Centre, b.Radius, age);
+            return true;
+        }
+
         /// <summary>The body points <see cref="Play"/> reads (the sandbox fills them).</summary>
         internal Vector3[] BodyPoints => _points;
 

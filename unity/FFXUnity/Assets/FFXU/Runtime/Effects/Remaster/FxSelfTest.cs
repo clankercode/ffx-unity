@@ -630,7 +630,7 @@ namespace FFXU.Runtime.Effects.Remaster
                         catch (Exception e) { Debug.LogError($"ffx selftest {Name}: picture {path} not written: {e.Message}"); }
                         finally { Interlocked.Decrement(ref _writing); }
                     });
-                    Debug.Log($"ffx selftest {Name}: picture {path} at update {update}, effect time {at:F3} s [{EffectReplacements.Find(Key)?.Describe()}]");
+                    Debug.Log($"ffx selftest {Name}: picture {path} at update {update}, effect time {at:F3} s{Where(width, height)} [{EffectReplacements.Find(Key)?.Describe()}]");
                     _captured++; _busy = false;
                     yield break;
                 }
@@ -650,6 +650,15 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (rgb != null) UnityEngine.Object.Destroy(rgb);
             }
             if (named == null) { _captured++; _busy = false; }
+        }
+
+        // a clip's picture: where the first death's burst is in it (pixels from the top left), for a crop that follows it
+        private string Where(int width, int height)
+        {
+            var camera = StateView3D.ClassicCamera;
+            if (!(EffectReplacements.Find(Key) is PyreSmoke smoke) || camera == null || !smoke.Centre(0, out var centre)) return "";
+            var p = camera.WorldToViewportPoint(centre);
+            return p.z > 0 ? FormattableString.Invariant($", burst at {p.x * width:F0} {(1 - p.y) * height:F0}") : "";
         }
 
         private void Finish(bool success, string note)
