@@ -402,6 +402,7 @@ impl Game {
         d["audio_underrun_had"] = json!(found.iter().map(|u| u.0).collect::<Vec<_>>());
         d["audio_underrun_asked"] = json!(found.iter().map(|u| u.1).collect::<Vec<_>>());
         d["audio_underrun_since_push_us"] = json!(found.iter().map(|u| u.2).collect::<Vec<_>>());
+        d["movie_slips"] = json!(crate::media::movie_slips());
         let marks = crate::snapshots::global().ticks();
         d["snapshot_updates"] = json!(marks.iter().map(|m| m.0).collect::<Vec<_>>());
         d["snapshot_ticks"] = json!(marks.iter().map(|m| m.1).collect::<Vec<_>>());

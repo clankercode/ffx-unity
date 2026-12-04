@@ -10,18 +10,33 @@ namespace FFXU.Tests.EditMode
     {
         private const double NativeFps = 30000.0 / 1001;
 
-        /// <summary>The stock movie's picture follows the heard sound: the game's movie time less the mix behind the ears
-        /// (the native queue and the stretch, movie seconds) and Unity's buffer at the stretch's rate, played at that
-        /// rate. However the game's speed jumps, the picture is where the sound is.</summary>
+        /// <summary>The stock movie's picture follows the heard sound: the movie seconds of it heard out of the native
+        /// queue and the stretch (from where its reads fell in the mix, not the game's frame), less Unity's buffer at the
+        /// stretch's rate, played at that rate. However the game's speed or its picture decoder jumps, the picture is
+        /// where the sound is.</summary>
         [Test]
         public void TheStockPictureIsWhereTheHeardSoundIs()
         {
-            var (time, rate) = MovieView.SoundClock(10, false, .2, .085, 1.5, 1.15);
-            Assert.That(time, Is.EqualTo(10 - .2 - .085 * 1.5).Within(1e-9));
+            var (time, rate) = MovieView.SoundClock(10, false, 9.7, .085, 1.5, 1.15);
+            Assert.That(time, Is.EqualTo(9.7 - .085 * 1.5).Within(1e-9));
             Assert.That(rate, Is.EqualTo(1.5), "the picture plays at the heard sound's rate, not the game's measured one");
-            (time, rate) = MovieView.SoundClock(10, false, .1, .085, 1, 1);
-            Assert.That(time, Is.EqualTo(10 - .185).Within(1e-9), "×1: the queue and the buffer");
-            Assert.That(MovieView.SoundClock(.05, false, .2, .085, 2, 2).time, Is.EqualTo(0), "never before the start");
+            (time, _) = MovieView.SoundClock(10, false, 10.3, .085, 1, 1);
+            Assert.That(time, Is.EqualTo(10.3 - .085).Within(1e-9), "the game's frame does not bound it: the sound leads");
+            Assert.That(MovieView.SoundClock(1, false, .05, .085, 2, 2).time, Is.EqualTo(0), "never before the start");
+        }
+
+        /// <summary>Before the movie's sound starts the first frame waits for it, at most half a second behind the game; a
+        /// movie with no sound track keeps the game's time and measured rate.</summary>
+        [Test]
+        public void ASilentMovieKeepsTheGamesTimeAndASoundWaitsAtMostHalfASecond()
+        {
+            var (time, rate) = MovieView.SoundClock(.3, false, -2, .085, 2, 1.9);
+            Assert.That(time, Is.EqualTo(0));
+            Assert.That(rate, Is.EqualTo(2));
+            Assert.That(MovieView.SoundClock(3, false, -2, .085, 2, 1.9).time, Is.EqualTo(2.5).Within(1e-9));
+            (time, rate) = MovieView.SoundClock(3, false, -1, .085, 2, 1.9);
+            Assert.That(time, Is.EqualTo(3));
+            Assert.That(rate, Is.EqualTo(1.9));
         }
 
         /// <summary>A replacement with its own soundtrack is Unity's sound: the game's movie time and measured rate as
@@ -29,12 +44,13 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void AReplacementsOwnSoundtrackKeepsTheGamesTime()
         {
-            var (time, rate) = MovieView.SoundClock(10, true, .2, .085, 1.5, 1.15);
+            var (time, rate) = MovieView.SoundClock(10, true, 9.7, .085, 1.5, 1.15);
             Assert.That(time, Is.EqualTo(10));
             Assert.That(rate, Is.EqualTo(1.15));
-            (time, rate) = MovieView.SoundClock(10, false, double.NaN, .085, double.NaN, 2);
+            (time, rate) = MovieView.SoundClock(10, false, 9.7, .085, double.NaN, 2);
             Assert.That(rate, Is.EqualTo(1));
-            Assert.That(time, Is.EqualTo(10 - .085).Within(1e-9));
+            Assert.That(time, Is.EqualTo(9.7 - .085).Within(1e-9));
+            Assert.That(MovieView.SoundClock(10, false, double.NaN, .085, 1, 1.2).time, Is.EqualTo(10), "a bad clock: the game's");
         }
 
         /// <summary>A movie the game ended plays its last frames out with their queued sound: what was behind, in wall

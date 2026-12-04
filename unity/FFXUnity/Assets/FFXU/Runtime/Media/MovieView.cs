@@ -244,11 +244,12 @@ namespace FFXU.Runtime.Media
             double measured = _rate.Observe(state.frame, now, paused, speed);
             bool follow = speed != 1 && _video.canSetPlaybackSpeed;
             bool ownSound = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0;
-            double behind = FfxGame.AudioHeardBehind(out double heardRate);
+            double heard = FfxGame.MovieHeard(out double heardRate);
             AudioSettings.GetDSPBufferSize(out int dspFrames, out int dspBuffers);
             double dsp = (double)dspFrames * dspBuffers / Math.Max(1, AudioSettings.outputSampleRate);
-            var (time, rate) = SoundClock(state.frame * SecondsPerFrame, ownSound, behind, dsp, heardRate, measured);
-            HeardBehind = ownSound ? 0 : behind + dsp * heardRate;
+            double gameTime = state.frame * SecondsPerFrame;
+            var (time, rate) = SoundClock(gameTime, ownSound, heard, dsp, heardRate, measured);
+            HeardBehind = ownSound || heard < 0 ? 0 : Math.Max(0, gameTime - time);
             double last = _video.length > 0 ? Math.Max(0, _video.length - 1 / Math.Max(1, _video.frameRate)) : 0;
             if (_active.looping && _video.length > 0) time %= _video.length;
             else if (_video.length > 0) time = Math.Min(time, last);
@@ -294,20 +295,23 @@ namespace FFXU.Runtime.Media
             }
         }
 
-        /// <summary>The movie time the picture shows and the rate it plays at. The stock movie's sound is the game's mix, so
-        /// the picture follows the heard sound (the master clock): the game's movie time <paramref name="game"/> less what
-        /// lies between the mixer and the ears, the native queue and the time-stretch's <paramref name="behind"/> (mix
-        /// seconds, which are movie seconds: the movie's sound plays in the mix at its own rate) and Unity's DSP buffer
-        /// <paramref name="dsp"/> (wall seconds, played at the stretch's <paramref name="heardRate"/>); the picture plays
-        /// at that rate too. A replacement with its own soundtrack (<paramref name="ownSound"/>) is Unity's sound: the
-        /// game's movie time as it is, at the native movie's <paramref name="measured"/> rate. Movie seconds.</summary>
-        internal static (double time, double rate) SoundClock(double game, bool ownSound, double behind, double dsp,
+        /// <summary>The movie time the picture shows and the rate it plays at. The stock movie's sound is a voice in the
+        /// game's mix, so the picture follows the heard sound (the master clock): <paramref name="heard"/>, the movie
+        /// seconds of it heard out of the native queue and the time-stretch (where its reads fell in the mix: not the
+        /// game's movie frame, which follows the game's own picture decoder and drifts from the sound above 1×), less
+        /// Unity's DSP buffer <paramref name="dsp"/> (wall seconds, played at the stretch's <paramref name="heardRate"/>);
+        /// the picture plays at that rate too. Before the sound starts (<paramref name="heard"/> -2) the first frame
+        /// waits for it, at most half a second behind the game. A movie with no sound track (-1) or a replacement with
+        /// its own (<paramref name="ownSound"/>, Unity's sound) keeps the game's movie time <paramref name="game"/>, at
+        /// the native movie's <paramref name="measured"/> rate. Movie seconds.</summary>
+        internal static (double time, double rate) SoundClock(double game, bool ownSound, double heard, double dsp,
             double heardRate, double measured)
         {
-            if (ownSound) return (Math.Max(0, game), measured);
+            game = Math.Max(0, game);
             double rate = double.IsFinite(heardRate) && heardRate > 0 ? heardRate : 1;
-            double lag = Math.Max(0, (double.IsFinite(behind) ? behind : 0) + dsp * rate);
-            return (Math.Max(0, game - lag), rate);
+            if (ownSound || !double.IsFinite(heard) || heard == -1) return (game, measured);
+            if (heard < 0) return (Math.Max(0, game - .5), rate);
+            return (Math.Max(0, heard - dsp * rate), rate);
         }
 
         /// <summary>The game's fade colours by the movie time they came at (a short ring): what the fade was at an earlier

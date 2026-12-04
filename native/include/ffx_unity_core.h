@@ -99,6 +99,10 @@ double ffxu_speed(ffxu_game *g);
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
  * the mix's stretch rate now: a stock movie's picture clock. */
 double ffxu_audio_heard_behind(double *rate);
+/* The manager movie's sound as heard, in movie seconds (-1: no sound track,
+ * -2: not playing yet), from where its reads fell in the game's mix; in rate
+ * (if not NULL) the mix's stretch rate now: a stock movie's picture clock. */
+double ffxu_movie_heard(double *rate);
 /* Allows the game mix's time-stretch at speeds other than 1x (the default),
  * or turns it off (the mix as it is at every speed). Process-wide. */
 int32_t ffxu_audio_set_stretch(int32_t on);

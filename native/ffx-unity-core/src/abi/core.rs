@@ -278,6 +278,23 @@ pub unsafe extern "C" fn ffxu_audio_heard_behind(rate: *mut f64) -> f64 {
     }
     behind
 }
+/// The manager movie's sound as heard (movie seconds; -1: no sound track, -2: not playing yet) and in `rate` (if not
+/// null) the mix's stretch rate now.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_movie_heard(rate: *mut f64) -> f64 {
+    let (heard, r) = BRIDGE.get().map_or((crate::media::MovieHeard::NoSound, 1.0), |b| {
+        (crate::media::movie_heard(b.audio.heard_frames()), b.audio.stretch_rate())
+    });
+    if !rate.is_null() {
+        // SAFETY: the caller passes null or a writable f64
+        unsafe { rate.write(r) };
+    }
+    match heard {
+        crate::media::MovieHeard::NoSound => -1.0,
+        crate::media::MovieHeard::NotYet => -2.0,
+        crate::media::MovieHeard::At(f) => f / f64::from(crate::platform::AUDIO_RATE),
+    }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {
     unsafe { with_game(g, |g| g.speed()) }
