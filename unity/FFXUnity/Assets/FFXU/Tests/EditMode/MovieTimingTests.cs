@@ -35,6 +35,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(FFXU.Runtime.MediaSelfTest.LipPace(1.5, 1.5), Is.EqualTo(1.5), "uncapped: asked and ran agree");
             Assert.That(FFXU.Runtime.MediaSelfTest.LipPace(0.5, 0.5), Is.EqualTo(1), "below ×1 the movie keeps its own pace");
             Assert.That(FFXU.Runtime.MediaSelfTest.LipPace(3, 0), Is.EqualTo(3), "no sample saw it run: the request");
+            // the picture's last second comes after the game's movie ended, at the request again: the median holds
+            var ran = new System.Collections.Generic.List<double>();
+            for (int i = 0; i < 1900; i++) ran.Add(2);
+            for (int i = 0; i < 120; i++) ran.Add(8);
+            Assert.That(FFXU.Runtime.MediaSelfTest.MedianOf(ran), Is.EqualTo(2), "a capped movie's tail at ×8 must not set its pace");
         }
 
         /// <summary>Before the movie's sound starts the first frame waits for it, at most half a second behind the game; a
