@@ -7,6 +7,9 @@ namespace FFXU.Tests
 {
     public sealed class GameUiTests
     {
+        [SetUp]
+        public void ForgetLoggedCodes() => MessageView.ResetUnknownLogForTest();
+
         [Test]
         public void DialogueStripsControlCodesWithoutLosingExpandedNames()
         {
@@ -34,6 +37,21 @@ namespace FFXU.Tests
             const string decoded = "{{literal}} {raw:fe}text{raw:fe}";
             Assert.That(MessageView.Clean(decoded), Is.EqualTo("{literal} text"));
             Assert.That(MessageView.Clean(decoded), Is.EqualTo("{literal} text"));
+        }
+
+        [Test]
+        public void UnsupportedPenArgumentsAreLoggedOncePerArgument()
+        {
+            LogAssert.Expect(LogType.Warning, "FFXU: unhandled game text code {07:39}");
+            LogAssert.Expect(LogType.Warning, "FFXU: unhandled game text code {07:3b}");
+            Assert.That(MessageView.Clean("{07:39}{07:39}{07:3b}Text"), Is.EqualTo("Text"));
+        }
+
+        [Test]
+        public void UnresolvedMacrosShowAMarkerInDevelopment()
+        {
+            LogAssert.Expect(LogType.Warning, "FFXU: unhandled game text code {23:fa}");
+            Assert.That(MessageView.Clean("A{23:fa}B"), Is.EqualTo("A[23:fa]B"));
         }
 
         [TestCase(1280, 720)]

@@ -22,6 +22,53 @@ namespace FFXU.Runtime.RoomMap
         public float Corner, Ring, RingStrength, Vignette;
     }
 
+    /// <summary>
+    /// Lane B19 (room-animations): the textures of the map's own materials follow their game materials'. A texture
+    /// animation (<c>TextureAnimations</c>) gives a game material another frame every game update, a water
+    /// material's texture arrives after the room is set, and a room's animations give the material its own texture
+    /// back before they destroy their frames. A copy made once when the room was set stood still, and could be
+    /// left with a destroyed frame.
+    /// </summary>
+    internal sealed class SurfaceTextures
+    {
+        private readonly struct Entry
+        {
+            public readonly Material Source, Copy;
+            public readonly Texture? Last;
+            public Entry(Material source, Material copy, Texture? last) { Source = source; Copy = copy; Last = last; }
+        }
+        private static readonly int TexId = Shader.PropertyToID("_Tex");
+        private readonly List<Entry> _entries = new();
+
+        /// <summary><paramref name="copy"/> draws <paramref name="source"/>'s texture from now on.</summary>
+        internal void Add(Material source, Material copy)
+        {
+            var texture = source.GetTexture(TexId);
+            copy.SetTexture(TexId, texture);
+            _entries.Add(new Entry(source, copy, texture));
+        }
+
+        /// <summary>Gives each copy the texture its source has now; how many changed. One comparison a material, nothing allocated.</summary>
+        internal int Refresh()
+        {
+            int changed = 0;
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                var e = _entries[i];
+                if (e.Source == null || e.Copy == null) continue;
+                // (a destroyed texture reads as none here, so a copy never keeps one its source no longer has)
+                var now = e.Source.GetTexture(TexId);
+                if (ReferenceEquals(now, e.Last)) continue;
+                e.Copy.SetTexture(TexId, now);
+                _entries[i] = new Entry(e.Source, e.Copy, now);
+                changed++;
+            }
+            return changed;
+        }
+
+        internal void Clear() => _entries.Clear();
+    }
+
     /// <summary>How the map draws one of the room's materials.</summary>
     public enum SurfaceKind
     {
@@ -133,6 +180,7 @@ namespace FFXU.Runtime.RoomMap
         private readonly List<RoomPart> _room = new();
         private readonly List<RoomLayer> _layers = new();
         private readonly Dictionary<Material, (Material? Material, bool Layer)> _surfaces = new();
+        private readonly SurfaceTextures _textured = new(); // lane B19
         private readonly Dictionary<Texture, bool> _films = new();
         private Texture2D? _probe;
         private const int ProbeSize = 64;
@@ -213,6 +261,7 @@ namespace FFXU.Runtime.RoomMap
             foreach (var known in _surfaces.Values)
                 if (known.Material != null) UnityEngine.Object.Destroy(known.Material);
             _surfaces.Clear();
+            _textured.Clear();
             _films.Clear();
             HasBase = false;
             RoomShell = null;
@@ -256,7 +305,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 bool water = source.shader.name == "FFXU/Classic/Water";
                 m = Make(_surfaceShader!);
-                if (source.HasProperty("_Tex")) m.SetTexture("_Tex", source.GetTexture("_Tex"));
+                if (source.HasProperty("_Tex")) _textured.Add(source, m);
                 m.SetVector("_Tint", !water && source.HasProperty("_MaterialColour") ? source.GetVector("_MaterialColour") : Vector4.one);
                 m.SetFloat("_Cut", !water && source.IsKeywordEnabled("FFX_ALPHA_TEST") && source.HasProperty("_AlphaThreshold") ? source.GetFloat("_AlphaThreshold") : 0);
                 float cull = source.HasProperty("_Cull") ? source.GetFloat("_Cull") : (float)CullMode.Back;
@@ -269,6 +318,19 @@ namespace FFXU.Runtime.RoomMap
             }
             return _surfaces[source] = (m, kind == SurfaceKind.Layer);
         }
+
+        /// <summary>
+        /// Lane B19: the map's materials take the textures their game materials have now (<see cref="SurfaceTextures"/>);
+        /// how many changed. Called before every draw of the room, and by the view to see that a redraw is due.
+        /// </summary>
+        internal int RefreshTextures()
+        {
+            int changed = _textured.Refresh();
+            TextureChanges += changed;
+            return changed;
+        }
+        /// <summary>For the checks: how many times one of the map's materials took another texture since the start.</summary>
+        internal int TextureChanges { get; private set; }
 
         /// <summary>
         /// Whether a blended material's texture is a film (<see cref="MapSurfaces.Film"/>). The game's textures are
@@ -404,6 +466,7 @@ namespace FFXU.Runtime.RoomMap
         public void DrawRoom(in MapFrame f)
         {
             if (!Ready || _scene == null || _aux == null || _base == null) return;
+            RefreshTextures(); // lane B19: the room's animated textures as they are now
             int w = Mathf.Min(f.BaseWidth, _scene.width), h = Mathf.Min(f.BaseHeight, _scene.height);
             var viewport = Centred(_scene, w, h);
             var view = f.Pose.View;

@@ -3,20 +3,24 @@
 # here, never on the machine the agents work on (the owner, 2026-12-04: players there took 3-6 GB of RAM each).
 # Two kinds of run:
 # - GPU (the default): a normal window on the box's desktop (Wayland, Vulkan), real-GPU frames. The owner likes to
-#   watch these. One at a time on the box: the box's shared GPU lock, also taken by the browser port.
+#   watch these. Several run at once (the owner, 2026-12-04: the box holds 60 fps with more than one): each holds the
+#   box's GPU lock shared. --exclusive holds it alone, for a benchmark, at most 300 s; shared runs queue behind it and
+#   no new shared run jumps an exclusive one that waits (tmc's slot runs and ffx-wasm's benchmarks use the same lock).
 # - Headless (--headless): muted, no window on the desktop. On x-left it's a hidden tmc run on the Radeon (Vulkan, a
 #   virtual display the owner can watch in tmc's viewer); on x-alpha (no GPU) a private Xvfb (software GL). At most
 #   three at once on x-left and four on x-alpha (shared slot locks), each in its own systemd scope with 6 GB of memory
 #   and four cores, starting only with 10 GB of the box's memory free.
 #
 #   tools/xleft.sh sync [player-dir]           copy a player (default .build/player/linux64) to the box
-#   tools/xleft.sh run [--headless] [--timeout S] [--fresh] [--size WxH] [--api vulkan|glcore] -- ARGS
+#   tools/xleft.sh run [--headless] [--exclusive] [--timeout S] [--fresh] [--size WxH] [--api vulkan|glcore] -- ARGS
 #                                              run it there with ARGS; its log comes back to .scratch/xleft/.
 #                                              --fresh: an empty data folder (no shared import cache linked in)
 #   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
 #                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
 #   tools/xleft.sh dir                         print the lane's folder on the box (for scripts that rsync themselves)
+#   tools/xleft.sh check                       which build the box's player was synced from; warns if a newer one is
+#                                              built here (run prints the same before it starts)
 #   tools/xleft.sh clean [--all]               delete the lane's run folders on the box (--all: its player too)
 #
 # The game is the box's one shared, read-only copy (FFXU_XLEFT_GAME, default /data/shared/ffx-game): never copy
@@ -48,7 +52,20 @@ game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 lane=$(basename -- "$root")
 remote=${FFXU_XLEFT_DIR:-$base/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+# A run uses whatever player the box has: say which build that is, and warn when this checkout has built a newer one
+# since its last sync (a lane once spent its GPU turn on the old player, 2026-12-04). Never stops the run.
+player_check() {
+    local synced built
+    synced=$(ssh -o BatchMode=yes "$host" "cat '$remote/player.synced' 2>/dev/null" || true)
+    [[ $synced =~ ^[^\ ]+\ [0-9]+$ ]] || return 0
+    built=$(stat -c %Y "${FFXU_PLAYER_DIR:-$root/.build/player}/linux64/FFXUnity_Data/Managed/FFXU.Runtime.dll" 2>/dev/null || echo 0)
+    printf 'Player on the box: synced from %s\n' "${synced%% *}" >&2
+    if (( built > ${synced##* } )); then
+        printf 'Warning: this checkout built a newer player than the one on the box; run tools/xleft.sh sync first.\n' >&2
+    fi
+    return 0
+}
 
 case ${1:-} in
     sync)
@@ -56,14 +73,19 @@ case ${1:-} in
         [[ -x $player/FFXUnity.x86_64 ]] || { printf 'No player at %s; run tools/unity.sh build linux64.\n' "$player" >&2; exit 2; }
         ssh -o BatchMode=yes "$host" "mkdir -p '$remote/player' '$remote/.scratch'"
         rsync -a --delete "$player/" "$host:$remote/player/"
-        printf 'Player synced to %s:%s/player\n' "$host" "$remote" ;;
+        # which build this is, so a run can say so (and warn when a newer build is still only here)
+        stamp_line="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown) $(stat -c %Y "$player/FFXUnity_Data/Managed/FFXU.Runtime.dll" 2>/dev/null || echo 0)"
+        ssh -o BatchMode=yes "$host" "printf '%s\n' '$stamp_line' > '$remote/player.synced'"
+        printf 'Player synced to %s:%s/player (%s)\n' "$host" "$remote" "${stamp_line%% *}" ;;
     dir) printf '%s:%s\n' "$host" "$remote" ;;
+    check) player_check ;;
     run)
         shift
-        timeout=300 link_cache=1 headless=0 size=1280x720 api=vulkan
+        timeout=300 link_cache=1 headless=0 size=1280x720 api=vulkan exclusive=0
         while [[ ${1:-} == --* && ${1:-} != -- ]]; do
             case $1 in
                 --timeout) timeout=$2; shift 2 ;;
+                --exclusive) exclusive=1; shift ;; # the GPU to itself (a benchmark), at most 300 s
                 --api) api=$2; shift 2 ;;         # a GPU run's graphics API: vulkan (default) or glcore
                 --fresh) link_cache=0; shift ;;   # an empty data folder, no import cache (some save checks need one)
                 --headless) headless=1; shift ;;
@@ -73,6 +95,11 @@ case ${1:-} in
         done
         [[ ${1:-} == -- ]] && shift
         [[ $timeout =~ ^[1-9][0-9]*$ && $size =~ ^[1-9][0-9]*x[1-9][0-9]*$ && $api =~ ^(vulkan|glcore)$ ]] || usage
+        if [[ $exclusive == 1 ]]; then
+            [[ $headless == 0 ]] || { printf -- '--exclusive is for a GPU (windowed) run.\n' >&2; exit 2; }
+            (( timeout <= 300 )) || { printf -- '--exclusive holds the whole GPU: at most --timeout 300 (the owner, 2026-12-04).\n' >&2; exit 2; }
+        fi
+        player_check
         # Vulkan runs as a Wayland client; OpenGL core (what the player picks on many Linux desktops) through XWayland
         if [[ $api == glcore ]]; then gpu_flags='-force-glcore'; else gpu_flags='-force-vulkan -force-wayland'; fi
         if [[ $gpu == 0 && $headless == 0 ]]; then printf '%s has no GPU or desktop: add --headless, or use x-left.\n' "$host" >&2; exit 2; fi
@@ -87,8 +114,8 @@ case ${1:-} in
         [[ $gpu == 1 ]] && rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/gpu-others.sh" \
             "$host:$remote/tools/" 2>/dev/null || true
         # The remote side: the shared game, a fresh data folder per run (fresh documents and settings) with the lane's
-        # import cache (classic/) linked in so it survives between runs, and the log beside them. A GPU run takes the
-        # box's GPU lock and its desktop. A headless run on x-left is a hidden tmc run on the Radeon (the owner can watch
+        # import cache (classic/) linked in so it survives between runs, and the log beside them. A GPU run holds the
+        # box's GPU lock (shared, or alone with --exclusive) and opens a window on its desktop. A headless run on x-left is a hidden tmc run on the Radeon (the owner can watch
         # it in tmc's viewer); on x-alpha (no GPU) it takes one of the box's slots and its own Xvfb. Both run in a scope
         # with a memory and CPU limit. The player's own exit status is the script's.
         status=0
@@ -136,14 +163,38 @@ elif [[ \$headless == 1 ]]; then
         -screen-width "\${size%x*}" -screen-height "\${size#*x}" -screen-fullscreen 0 --mute \
         -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
 else
-    exec 8>"\$HOME/x-left-gpu.lock"
-    flock -n 8 || { echo 'Waiting for the GPU lock (another GPU run on this box)...' >&2; flock 8; }
-    # The lock holds off the runs that take it (ours, tmc's, ffx-wasm's benchmarks), not the desktop or other programs:
-    # wait up to 30 s for those to be quiet, then log their share of the GPU and the shader clock through the run
+    # The box's GPU lock (the owner, 2026-12-04: "most of the time we don't actually need or want exclusivity"). A
+    # normal GPU run holds it shared, so several play at once. A benchmark (--exclusive, at most 300 s) holds it
+    # alone. A shared run queues behind an exclusive holder, and doesn't start while an exclusive run waits, so a
+    # benchmark gets its turn (tmc's slot runs take turns the same way).
+    exclusive=$exclusive lockf=\$HOME/x-left-gpu.lock
+    exec 8>"\$lockf"
+    if [[ \$exclusive == 1 ]]; then
+        flock -n -x 8 || { echo 'Waiting for the GPU to itself (other GPU runs on the box)...' >&2; flock -x 8; }
+    else
+        key=\$(printf '%02x:%02x:%d' \$(stat -L -c '%Hd %Ld %i' "\$lockf"))
+        ex_held() { awk -v k="\$key" '\$2 == "FLOCK" && \$4 == "WRITE" && \$6 == k { f = 1 } END { exit !f }' /proc/locks; }
+        ex_waiting() { awk -v k="\$key" '\$2 == "->" && \$3 == "FLOCK" && \$5 == "WRITE" && \$7 == k { f = 1 } END { exit !f }' /proc/locks; }
+        tries=0
+        while :; do
+            if ex_held; then
+                echo 'Waiting for a GPU benchmark to finish (it has the GPU to itself, 5 minutes at most)...' >&2
+                flock -s 8; break
+            fi
+            if ! ex_waiting && flock -n -s 8; then
+                # a woken exclusive waiter leaves /proc/locks for a moment while the kernel queues it again
+                sleep 0.05; ex_waiting || break; flock -u 8
+            fi
+            (( tries++ % 120 == 0 )) && echo 'Waiting: a GPU benchmark is queued to have the GPU to itself...' >&2
+            sleep 0.25
+        done
+    fi
+    # The lock holds off the runs that take it exclusively, not the desktop or other programs. A benchmark waits up to
+    # 30 s for those to be quiet. Every run logs the others' share of the GPU and the shader clock throughout
     # (tools/gpu-others.sh; the watcher doesn't keep the lock).
     gpuo=tools/gpu-others.sh watcher=""
     if [[ -x \$gpuo ]]; then
-        \$gpuo quiet 30 10 >&2 || true
+        [[ \$exclusive == 1 ]] && { \$gpuo quiet 30 10 >&2 || true; }
         \$gpuo watch 2 "\$PWD/player/FFXUnity.x86_64" "\$run/gpu-others.txt" 8>&- & watcher=\$!
     fi
     export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0} DISPLAY=\${DISPLAY:-:0}

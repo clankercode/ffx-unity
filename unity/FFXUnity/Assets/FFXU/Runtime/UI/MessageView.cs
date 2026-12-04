@@ -94,14 +94,39 @@ namespace FFXU.Runtime.UI
         };
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         private static readonly HashSet<string> UnknownCodes = new();
+        // Pen (07) arguments are logged once each, one flag per argument byte: no allocation once seen.
+        private static readonly bool[] UnknownPen = new bool[256];
 #endif
-        private static void Unknown(string token)
+        /// <summary>Forgets which codes were logged, so a test's expected warning doesn't depend on test order.</summary>
+        internal static void ResetUnknownLogForTest()
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            // Deduplicate by opcode, not the variable argument.
+            UnknownCodes.Clear();
+            System.Array.Clear(UnknownPen, 0, UnknownPen.Length);
+#endif
+        }
+        /// <summary>
+        /// Logs an unhandled code once in the editor and development builds: by opcode, so a variable argument is
+        /// not logged again for each value.
+        /// </summary>
+        private static void Unknown(ReadOnlySpan<char> token)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
             int colon = token.IndexOf(':');
-            if (UnknownCodes.Add(colon < 0 ? token : token.Substring(0, colon)))
-                Debug.LogWarning($"FFXU: unhandled game text code {{{token}}}");
+            var key = colon < 0 ? token : token.Slice(0, colon);
+            foreach (var known in UnknownCodes) if (key.SequenceEqual(known.AsSpan())) return;
+            UnknownCodes.Add(key.ToString());
+            Debug.LogWarning($"FFXU: unhandled game text code {{{token.ToString()}}}");
+#endif
+        }
+
+        /// <summary>A pen code (07) whose argument is not drawn: logged once per argument (lane B16 slice 2).</summary>
+        private static void UnknownPenArgument(byte arg)
+        {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (UnknownPen[arg]) return;
+            UnknownPen[arg] = true;
+            Debug.LogWarning("FFXU: unhandled game text code {07:" + arg.ToString("x2", CultureInfo.InvariantCulture) + "}");
 #endif
         }
 
@@ -150,12 +175,12 @@ namespace FFXU.Runtime.UI
                     if ((token.Length != 2 && token.Length != 5) || !HexByte(token.Slice(0, 2), out byte code))
                     {
                         // Legacy display names (the native codec emits hex, not these aliases).
-                        if (!token.SequenceEqual("COLOR".AsSpan()) && !token.SequenceEqual("END".AsSpan())) Unknown(token.ToString());
+                        if (!token.SequenceEqual("COLOR".AsSpan()) && !token.SequenceEqual("END".AsSpan())) Unknown(token);
                         continue;
                     }
                     byte arg = 0;
                     if (token.Length == 5 && (token[2] != ':' || !HexByte(token.Slice(3), out arg)))
-                    { Unknown(token.ToString()); continue; }
+                    { Unknown(token); continue; }
                     switch (code)
                     {
                         case 0x07:
@@ -164,8 +189,11 @@ namespace FFXU.Runtime.UI
                                 // Restarting a printed line resets its pen, not the entire message.
                                 if (output.Length != 0 && output[output.Length - 1] != '\n') Glyph('\n');
                             }
-                            else if (arg == 0x32 && _rich && !align)
-                            { EndLine(); output.Append("<align=right>"); align = true; }
+                            else if (arg == 0x32)
+                            {
+                                // Right-aligns the rest of the line (plain text keeps it as it is).
+                                if (_rich && !align) { EndLine(); output.Append("<align=right>"); align = true; }
+                            }
                             else if (arg >= 0x40 && arg < 0xc0)
                             {
                                 if (_rich) output.Append("<pos=").Append((arg - 0x40) * 4).Append("px>");
@@ -176,6 +204,7 @@ namespace FFXU.Runtime.UI
                                 if (_rich) output.Append("<space=").Append(arg - 0xe0).Append("px>");
                                 else output.Append(' ');
                             }
+                            else UnknownPenArgument(arg);
                             break;
                         case 0x0a:
                             if ((arg & 0xf) != 0) _color = (arg & 0xf) - 1;
@@ -187,7 +216,19 @@ namespace FFXU.Runtime.UI
                         case 0x14: case 0x15: case 0x18:
                         case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b:
                             break;
-                        default: Unknown(token.ToString()); break;
+                        default:
+                            Unknown(token);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                            // A name, number or dictionary entry (group 3) the core could not expand: show where it
+                            // was in development, rather than leave a silent gap; release builds draw nothing.
+                            if (code >= 0x12 && code <= 0x23)
+                            {
+                                Glyph('[');
+                                foreach (char t in token) Glyph(t);
+                                Glyph(']');
+                            }
+#endif
+                            break;
                     }
                 }
                 EndLine();

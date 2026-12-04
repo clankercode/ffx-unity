@@ -109,17 +109,23 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     can watch in tmc's viewer); three at most on the box, shared by every lane (it waits for a slot, and while a GPU
     benchmark runs). Three hidden runs share the GPU, so take frame times only from GPU runs (below).
   - `tools/xleft.sh run --timeout S -- <player args>`: a real-GPU run in a normal window on the box's desktop
-    (Radeon, Vulkan), one at a time (the box's GPU lock). Use it for frame timing, visual checks and anything
-    llvmpipe gets wrong. The owner likes to watch these runs: no warning is needed. `--api glcore` runs it on
-    OpenGL core instead (through the desktop's XWayland), which is what many Linux players get, the owner's
-    included; measure both when a cost matters. The box's screen is 1920×1080, so larger windows don't fit there.
-    **The GPU lock doesn't stop everything on the GPU:** the desktop, browsers and other programs on the box still
-    use it. A GPU run waits up to 30 s for them to be quiet, then logs their share of the GPU and the shader clock
-    every 2 s (`tools/gpu-others.sh`; the line `GPU during the run: ...` in the run's output, and
-    `.scratch/xleft/STAMP.gpu-others.txt`). Cite that line with every frame time or GPU cost. A figure taken while
-    others used more than about 10%, or at different clocks, isn't comparable: rerun it. Under light load the Radeon
-    drops its shader clock (2100 to 800 MHz) and its memory clock (500 to 100 MHz, which slowed a cost run's frames
-    by about 1 ms), so compare only segments taken at the same clocks.
+    (Radeon, Vulkan). Use it for visual checks, clips and anything llvmpipe gets wrong. The owner likes to watch these
+    runs: no warning is needed. `--api glcore` runs it on OpenGL core instead (through the desktop's XWayland), which
+    is what many Linux players get, the owner's included; measure both when a cost matters. The box's screen is
+    1920×1080, so larger windows don't fit there.
+    **Several GPU runs play at once** (the owner, 2026-12-04: "most of the time we don't actually need or want
+    exclusivity... we can while maintaining 60fps"): each holds the box's GPU lock (`~/x-left-gpu.lock`) shared.
+    **`--exclusive` is for benchmarks only:** the run has the GPU lock to itself, for at most `--timeout 300` (the
+    script refuses more). Shared runs and tmc's hidden runs queue behind it, and none starts while it waits, so keep it
+    short and use it only when a figure needs the GPU alone: a frame-time or cost measurement you cite or compare.
+    A clip at 60 fps or a visual check doesn't need it.
+    **Every GPU run logs what else used the GPU** (other players, the desktop, browsers): their share and the shader
+    clock every 2 s (`tools/gpu-others.sh`; the line `GPU during the run: ...` in the run's output, and
+    `.scratch/xleft/STAMP.gpu-others.txt`); an `--exclusive` run first waits up to 30 s for them to be quiet. Cite
+    that line with every frame time or GPU cost. A figure taken while others used more than about 10%, or at
+    different clocks, isn't comparable: rerun it with `--exclusive`. Under light load the Radeon drops its shader
+    clock (2100 to 800 MHz) and its memory clock (500 to 100 MHz, which slowed a cost run's frames by about 1 ms), so
+    compare only segments taken at the same clocks.
   - **Self-checks that walk or press must stop when they're stuck** (the owner, 2026-12-04, after a walk pressed at
     Besaid's temple guard for minutes). If the position or the step hasn't changed for about 5 s, fail at once and say
     where; give each run a timeout that fits it (minutes, not a quarter of an hour).
@@ -138,7 +144,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     hundreds of milliseconds apart as if it were motion; label slow-motion clips as slow motion.
   - **Hidden runs on x-left go through `tmc`** (merged 2026-12-04), so the owner can watch them; `tmc status --game
     ffxu` on x-left lists them with your lane as the holder. Never start tmc yourself; the script does it.
-    A hidden x-left run waits while any GPU run holds or waits for the GPU lock (ffx-wasm's benchmarks use it too),
+    A hidden x-left run waits while a benchmark holds or waits for the GPU lock alone (ours with `--exclusive`, and
+    ffx-wasm's),
     and its `--timeout` counts only from the start, so it can wait a long time with no player.log (`[tmc] waiting
     for .../x-left-gpu.lock` in `~/.local/share/ffxu-multibox/native-N.log` on the box). Never stop a waiting run
     of another lane.

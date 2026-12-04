@@ -177,7 +177,9 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 
 - `--selftest-menu --devsave=7`
 - `--selftest-battle --devsave=7 --battle=3,0,0`
-- `--selftest-ux --devsave=7`
+- `--selftest-ux --devsave=7`: the choice (mouse hover, touch pick), then the PC menu. Once the save has
+  loaded, a step that hasn't advanced for 5 s fails at once and lists what it waited for (the choice cursor,
+  player control, the menu's warm-up, the open windows); so does free control on a map other than the beach.
 - `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
   named, back one, the notice hidden); the UX check runs the same step after the menu's.
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
