@@ -74,6 +74,9 @@ namespace FFXU.Runtime.Media
         /// <summary>Movie seconds the picture is held behind the game's movie frame for its sound (the heard sound's clock),
         /// from the last update; for the self-test.</summary>
         internal double HeardBehind { get; private set; }
+        /// <summary>For the checks: the picture is held (a frame ahead of the heard sound), and how many holds so far.</summary>
+        internal bool HoldingForTest => _ahead;
+        internal int HoldsForTest { get; private set; }
         private float _master = 1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -251,7 +254,8 @@ namespace FFXU.Runtime.Media
             // The stock movie's sound comes through the game's mix (the native queue, the time-stretch, Unity's DSP
             // buffer): the heard sound is the picture's clock (B18), so lip-sync holds by construction whatever the
             // game's speed does. A replacement with its own soundtrack is Unity's sound: the game's frame as it is.
-            double speed = game.Speed;
+            // the speed the game runs at (a full-screen movie may cap the one asked for)
+            double speed = game.RunningSpeed;
             double now = Time.realtimeSinceStartupAsDouble;
             double measured = _rate.Observe(state.frame, now, paused, speed);
             bool ownSound = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0;
@@ -290,7 +294,9 @@ namespace FFXU.Runtime.Media
                 _video.playbackSpeed = playbackSpeed;
             // A movie that does not loop holds its last frame: a VideoPlayer past its end would start over.
             bool atEnd = !_active.looping && _video.frameCount > 0 && _video.frame >= (long)_video.frameCount - 1;
+            bool wasAhead = _ahead;
             _ahead = onSound ? HoldOnSound(_ahead, lead, _video.frameRate, rate) : HoldAhead(follow, _ahead, lead);
+            if (_ahead && !wasAhead) HoldsForTest++;
             if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)

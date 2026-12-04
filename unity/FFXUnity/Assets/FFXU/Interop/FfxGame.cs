@@ -186,6 +186,15 @@ namespace FFXU.Interop
         /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
         public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
         public double Speed => ffxu_speed(_game);
+        /// <summary>The speed the game runs at now: <see cref="Speed"/>, or a full-screen movie's cap below it (B18).</summary>
+        public double RunningSpeed
+        {
+            get
+            {
+                try { return ffxu_speed_running(_game); }
+                catch (EntryPointNotFoundException) { return Speed; }
+            }
+        }
         public bool SetPaused(bool on) => ffxu_set_paused(_game, Bit(on)) != 0;
         public bool IsPaused => ffxu_is_paused(_game) != 0;
         public bool Step(uint updates = 1) => ffxu_step(_game, updates) != 0;
