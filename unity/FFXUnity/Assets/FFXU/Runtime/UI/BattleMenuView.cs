@@ -30,7 +30,15 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < n.Length; i++) n[i] = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
             return n;
         }
-        private static string Number(uint v) => v < Numbers.Length ? Numbers[v] : v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        /// <summary>Numbers past 255 (HP, MP), made once each: a list redrawn every frame allocates nothing.</summary>
+        private readonly Dictionary<uint, string> _bigNumbers = new();
+        private string Number(uint v)
+        {
+            if (v < Numbers.Length) return Numbers[v];
+            if (_bigNumbers.TryGetValue(v, out var s)) return s;
+            if (_bigNumbers.Count >= 1024) _bigNumbers.Clear();
+            return _bigNumbers[v] = v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
         private readonly List<int> _targetIds = new();
         private readonly List<(VisualElement Mark, Vector3 Point)> _hands = new();
         private readonly BattleEndView _end;

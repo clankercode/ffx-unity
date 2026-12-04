@@ -678,6 +678,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
             .map_or(Action::NONE, |e| action(&mem, e))
     };
     let mut battlers = battlers(&mut mem);
+    let left_started = profile::start();
     // in an overlay of its own too: the check fills a reset gauge in, as the game's does when it asks
     {
         let mut check = Overlay::new(source);
@@ -693,8 +694,11 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     let ctb_hidden = mem.read::<u32>(CTB_HIDDEN) == 1;
     let window_targets = mem.read::<u32>(CTB_WINDOW_MASK);
     let window = window(&mem);
+    profile::add(profile::LEFT, left_started);
     // in an overlay of its own: the checks' lists and locals stay out of the order's ports
+    let list_started = profile::start();
     let command_list = command_list(&mut Overlay::new(source));
+    profile::add(profile::LIST, list_started);
     // the order as it stands: the port without the menu command
     MENU_COMMAND_SET.set(&mut mem, 0);
     let turns = list(&mut mem);
@@ -842,6 +846,120 @@ pub fn view() -> Arc<View> {
 
 /// Registers the observer that reads each update's view on the game
 /// `shared` (the boot's, before its entry runs).
+/// Whether a self-check runs: one of the process's arguments starts with
+/// `--selftest-` (the player's checks; a normal start has none).
+#[must_use]
+pub fn self_check_running(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().any(|a| a.starts_with("--selftest-"))
+}
+
+/// A battle runs and its command menu is at its top page (depth 0): the
+/// moment the self-check's full gauge is written.
+#[must_use]
+pub fn first_turn_menu<S: Source>(source: &S) -> bool {
+    let mem = Overlay::new(source);
+    STATUS.get(&mem) != 0 && CHR_TOP.get(&mem) != 0 && mem.read::<i8>(BTL_ACTION_DEPTH) == 0
+}
+
+/// The self-check's full Overdrive gauge (lane B21, the Overdrive proof): sets
+/// actor `actor`'s gauge (`+0x5bc`, `MsGetChrLimitGauge`) to its full mark
+/// (`+0x5bd`, `MsGetChrLimitGaugeMax`), as ffx-rust's
+/// `tools/replays/battle-overdrive.txt` does (`writep 0x011334d4 0x5bc 64`)
+/// for the same proof. No developer save has a full gauge. Refused (with
+/// the reason) unless `self_check` (see [`self_check_running`]), outside a
+/// battle, for a monster, or with no full mark; else the line to log, with
+/// the actor and both values.
+pub fn fill_gauge_for_self_check(
+    mem: &mut impl Mem,
+    self_check: bool,
+    actor: u32,
+) -> Result<String, String> {
+    if !self_check {
+        return Err("full Overdrive gauge refused: no self-check is running".into());
+    }
+    if actor >= FIRST_MONSTER {
+        return Err(format!("full Overdrive gauge refused: actor {actor} is not a party member"));
+    }
+    if STATUS.get(mem) == 0 || CHR_TOP.get(mem) == 0 {
+        return Err("full Overdrive gauge refused: no battle runs".into());
+    }
+    let a = ms_get_chr(mem, actor);
+    let (gauge, full) = (mem.read::<u8>(a + 0x5bc), mem.read::<u8>(a + 0x5bd));
+    if full == 0 {
+        return Err(format!("full Overdrive gauge refused: actor {actor} has no full mark"));
+    }
+    mem.write(a + 0x5bc, full);
+    Ok(format!("full Overdrive gauge for the self-check: actor {actor} gauge {gauge} -> {full} (full mark {full})"))
+}
+
+/// `FFXU_BATTLE_PROFILE=1`: the game-thread cost of [`read`] per update, as a whole and its two
+/// parts that call the game's checks (the open list's `TOCheckBtlCommandUse` per cell, the
+/// party's `MsCheckLeftWindow`), logged as means and maxima every 60 battle updates (lane B21).
+mod profile {
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    pub const ALL: usize = 0;
+    pub const LIST: usize = 1;
+    pub const LEFT: usize = 2;
+
+    #[derive(Default)]
+    struct Totals {
+        updates: u32,
+        cells: usize,
+        sum: [u128; 3],
+        max: [u128; 3],
+    }
+
+    fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("FFXU_BATTLE_PROFILE").is_some())
+    }
+
+    fn totals() -> &'static Mutex<Totals> {
+        static T: OnceLock<Mutex<Totals>> = OnceLock::new();
+        T.get_or_init(Mutex::default)
+    }
+
+    pub fn start() -> Option<Instant> {
+        on().then(Instant::now)
+    }
+
+    pub fn add(part: usize, started: Option<Instant>) {
+        let Some(started) = started else { return };
+        let nanos = started.elapsed().as_nanos();
+        let mut t = totals().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        t.sum[part] += nanos;
+        t.max[part] = t.max[part].max(nanos);
+    }
+
+    /// Ends one update; `cells` the open list's cell count (`None` without one).
+    pub fn report(cells: Option<usize>) {
+        if !on() {
+            return;
+        }
+        let mut t = totals().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        t.updates += 1;
+        t.cells = t.cells.max(cells.unwrap_or(0));
+        if t.updates.is_multiple_of(60) {
+            let n = u128::from(t.updates);
+            eprintln!(
+                "FFXU battle profile: updates={} list_cells_max={} read_us mean={} max={} list_us mean={} max={} left_us mean={} max={}",
+                t.updates,
+                t.cells,
+                t.sum[0] / n / 1000,
+                t.max[0] / 1000,
+                t.sum[1] / n / 1000,
+                t.max[1] / 1000,
+                t.sum[2] / n / 1000,
+                t.max[2] / 1000
+            );
+            *t = Totals::default();
+        }
+    }
+}
+
 pub fn observe(shared: &Arc<Shared>) {
     let weak: Weak<Shared> = Arc::downgrade(shared);
     let overkills = Mutex::new(Overkills::default());
@@ -850,9 +968,12 @@ pub fn observe(shared: &Arc<Shared>) {
         let arena = Arc::clone(shared.arena());
         let mut seen = overkills.lock().unwrap_or_else(PoisonError::into_inner);
         let update = snap.update;
+        let started = profile::start();
         let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             read(&arena, update, &mut seen)
         }));
+        profile::add(profile::ALL, started);
+        profile::report(read.as_ref().ok().and_then(|v| v.list.as_ref()).map(|l| l.cells.len()));
         let v = read.unwrap_or_else(|_| View {
             update,
             ..View::default()
@@ -1165,6 +1286,26 @@ mod tests {
         // no level: no list
         m.put(BTL_ACTION_DEPTH, &[0xff]);
         assert!(read(&m, 1, &mut Overkills::default()).list.is_none());
+    }
+
+    #[test]
+    fn the_full_gauge_is_refused_outside_a_self_check() {
+        assert!(!self_check_running(["ffxu".to_owned(), "--devsave=7".to_owned()]));
+        assert!(self_check_running(["ffxu".to_owned(), "--selftest-battle-ui".to_owned()]));
+        let m = battle();
+        m.put(TOP + 0x5bc, &[40, 100]);
+        let mut mem = Overlay::new(&m);
+        let refused = fill_gauge_for_self_check(&mut mem, false, 0).expect_err("no self-check");
+        assert!(refused.contains("no self-check"), "{refused}");
+        assert_eq!(mem.read::<u8>(TOP + 0x5bc), 40, "nothing written");
+        assert!(fill_gauge_for_self_check(&mut mem, true, FIRST_MONSTER).is_err(), "a monster");
+        let line = fill_gauge_for_self_check(&mut mem, true, 0).expect("in a self-check");
+        assert!(line.contains("actor 0 gauge 40 -> 100"), "{line}");
+        assert_eq!(mem.read::<u8>(TOP + 0x5bc), 100);
+        // outside a battle
+        let quiet = Fake::default();
+        assert!(fill_gauge_for_self_check(&mut Overlay::new(&quiet), true, 0).is_err());
+        assert!(!first_turn_menu(&quiet));
     }
 
     #[test]
