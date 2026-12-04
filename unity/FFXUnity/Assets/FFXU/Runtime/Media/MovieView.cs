@@ -44,11 +44,21 @@ namespace FFXU.Runtime.Media
         private bool _skipping;
         private bool _ahead;
         private int _revision = -1;
-        private double _nextSeek;
+        private readonly SeekGate _seek = new();
         private double _prepareDeadline;
         private double _traceAt;
         private double _latencyAt;
         private double _endedAt;
+        private const double SecondsPerFrame = 1001.0 / 30000;
+        private readonly RateMeter _rate = new();
+        /// <summary>The movie time (seconds) the picture should show, from the last update; for the self-test.</summary>
+        internal double TargetTime { get; private set; }
+        /// <summary>The decoder's frame minus <see cref="TargetTime"/> in movie seconds, both from the last update (0 before
+        /// the first frame); for the self-test.</summary>
+        internal double ShownLead { get; private set; }
+        /// <summary>Decoder seeks since start, and the wall seconds the last one at another speed took; for the self-test.</summary>
+        internal int Seeks { get; private set; }
+        internal double LastSeekTook => _seek.LastTook;
         /// <summary>What lies between the game's movie frame and what is heard: the native queue's mean plus Unity's
         /// DSP buffer, in seconds. The picture is shown that much later so it meets its sound.</summary>
         private double _soundDelay;
@@ -67,6 +77,7 @@ namespace FFXU.Runtime.Media
             _video.renderMode = VideoRenderMode.APIOnly;
             _video.timeUpdateMode = VideoTimeUpdateMode.UnscaledGameTime;
             _video.errorReceived += OnError;
+            _video.seekCompleted += OnSeekCompleted;
             _sound = gameObject.AddComponent<AudioSource>();
             _sound.playOnAwake = false;
             _sound.mute = AudioPolicy.Muted; // a replacement's own soundtrack follows the run's audio rule
@@ -220,24 +231,38 @@ namespace FFXU.Runtime.Media
             }
             // The stock movie's sound comes through the game's mix (its queue and Unity's DSP buffer); the picture
             // is shown that much behind the game's frame so the two meet. A replacement's own sound is Unity's.
+            double speed = game.Speed;
+            double now = Time.realtimeSinceStartupAsDouble;
+            double rate = _rate.Observe(state.frame, now, paused, speed);
+            bool follow = speed != 1 && _video.canSetPlaybackSpeed;
             double delay = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0 ? 0 : _soundDelay;
-            double time = Math.Max(0, Math.Max(0, state.frame) * 1001.0 / 30000 - delay);
+            // Delay is measured in wall seconds; the playhead is in movie seconds.
+            double time = Math.Max(0, Math.Max(0, state.frame) * SecondsPerFrame - delay * rate);
             double last = _video.length > 0 ? Math.Max(0, _video.length - 1 / Math.Max(1, _video.frameRate)) : 0;
             if (_active.looping && _video.length > 0) time %= _video.length;
             else if (_video.length > 0) time = Math.Min(time, last);
             // Start decoding before seeking. On Linux, setting time before the first frame
             // can leave the player prepared/playing indefinitely with frame == -1.
-            double now = Time.realtimeSinceStartupAsDouble;
-            if (_video.frame >= 0 && _video.canSetTime && now >= _nextSeek && Math.Abs(_video.time - time) > (paused ? .045 : .25))
+            double lead = _video.frame >= 0 ? _video.time - time : 0;
+            if (follow && _active.looping && _video.length > 0)
+                lead -= Math.Round(lead / _video.length) * _video.length;
+            TargetTime = time;
+            ShownLead = _video.frame >= 0 && _video.frameRate > 0 ? Wrap(_video.frame / _video.frameRate - time) : 0;
+            if (_seek.Decide(_video.frame >= 0, _video.canSetTime, time, lead, now, follow, paused, rate, _active.looping,
+                    _video.length, last) is double to)
             {
-                _video.time = time;
-                _nextSeek = now + .5;
+                if (follow)
+                    Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName} seeks from {_video.time:F2} s to {to:F2} s (game {time:F2} s) at {speed:G}×"));
+                _video.time = to;
+                Seeks++;
+                lead = _video.time - time;
             }
+            float playbackSpeed = DecoderSpeed(follow, rate, lead);
+            if (_video.canSetPlaybackSpeed && Math.Abs(_video.playbackSpeed - playbackSpeed) > .002f)
+                _video.playbackSpeed = playbackSpeed;
             // A movie that does not loop holds its last frame: a VideoPlayer past its end would start over.
             bool atEnd = !_active.looping && _video.frameCount > 0 && _video.frame >= (long)_video.frameCount - 1;
-            // Ahead of its (delayed) time by about three frames: hold the frame until the time catches up.
-            double lead = _video.frame >= 0 ? _video.time - time : 0;
-            _ahead = _ahead ? lead > .02 && lead < 1 : lead > .1 && lead < 1;
+            _ahead = HoldAhead(follow, _ahead, lead);
             if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)
@@ -253,6 +278,137 @@ namespace FFXU.Runtime.Media
                 _visible = true;
                 if (Effects.EffectsRuntime.Instance?.Fade is { } fade)
                     _fade.style.backgroundColor = fade.Colour;
+            }
+        }
+
+        /// <summary>The decoder's playback speed: 1 at normal speed; otherwise the native movie's rate, trimmed by at most 8%
+        /// against <paramref name="lead"/> (picture minus game, movie seconds). Trim rather than seek at nonstandard rates:
+        /// a render hitch on the native side should not turn a smoothly running decoder into a visible jump.</summary>
+        internal static float DecoderSpeed(bool follow, double rate, double lead)
+            => (float)(follow ? rate * (1 - Math.Clamp(lead * .4, -.08, .08)) : 1);
+
+        /// <summary>Whether the decoder holds its frame because the picture is ahead of the game (with hysteresis on
+        /// <paramref name="held"/>, whether it held last update).</summary>
+        internal static bool HoldAhead(bool follow, bool held, double lead)
+            => follow ? lead > (held ? .12 : .32) : held ? lead > .02 && lead < 1 : lead > .1 && lead < 1;
+
+        /// <summary>When and where the decoder seeks to the game's movie time (at most once every half second).
+        /// <para>At normal speed the picture follows by seeking to the game's time when it is more than 0.25 s off (0.045 s
+        /// while paused), as before.</para>
+        /// <para>At other speeds it follows by trimming the decoder's rate, and seeks only to catch up from more than a second
+        /// behind: the decoder started again at frame 0 (a refused skip, a replacement that appeared, went or failed) while the
+        /// game's movie is seconds in. A seek takes time to land (0.07 to 0.35 s on x-left) while the game moves on at its
+        /// speed, so the seek aims that far ahead: the rate times the longest recent seek (at most a second). While a seek is
+        /// in flight the decoder still reports its old time, so no other seek starts until it lands (or a second has
+        /// passed). Within two seconds of a catch-up's landing a picture still over 0.25 s behind seeks once more, once: a
+        /// seek slower than its aim lands behind every time, and refining again would only chain freeze-and-jumps. A
+        /// picture ahead is held, not sought back, unless it is more than a second of play ahead (the most a seek aims
+        /// ahead). A pause doesn't move the lead and never refines, so at those speeds Escape never jumps.</para></summary>
+        internal sealed class SeekGate
+        {
+            internal const double Interval = .5, Normal = .25, NormalPaused = .045, CatchUp = 1;
+            /// <summary>Wall seconds: the first guess at a seek's time, the most it may aim ahead for (and the most play a
+            /// picture ahead is held for instead of sought back), how long a seek may stay in flight, and the refine
+            /// window.</summary>
+            internal const double FirstSeek = .35, MostAhead = 1, InFlight = 1, Refine = 2;
+            private double _next, _issued = -1, _landed = double.NegativeInfinity, _took = FirstSeek;
+            private bool _refining;
+
+            /// <summary>Wall seconds the last seek took to land (negative before the first).</summary>
+            public double LastTook { get; private set; } = -1;
+
+            /// <summary>A new decode: seek at once when due. The learned seek time stays (it belongs to the decoder).</summary>
+            public void Reset() => (_next, _issued, _landed, _refining) = (0, -1, double.NegativeInfinity, false);
+
+            /// <summary>MovieView's seek decision: the time to seek the decoder to, or null to leave it. No seek before the
+            /// decoder's first frame (on Linux a seek then can leave it prepared with frame -1 forever) or when it can't
+            /// seek. <paramref name="time"/> is the game's movie time, <paramref name="lead"/> picture minus game, in movie
+            /// seconds; <paramref name="length"/> 0 when unknown and <paramref name="last"/> the last frame's time.</summary>
+            public double? Decide(bool started, bool canSeek, double time, double lead, double now, bool follow, bool paused,
+                double rate, bool looping, double length, double last)
+            {
+                if (!started || !canSeek || !Due(lead, now, follow, paused, rate)) return null;
+                double to = time + Ahead(follow, paused, rate);
+                if (looping && length > 0) return to % length;
+                return length > 0 ? Math.Min(to, last) : to;
+            }
+
+            /// <summary>True when the decoder should seek now; <paramref name="lead"/> is picture minus game, in movie
+            /// seconds, <paramref name="follow"/> says the decoder follows the native rate (speed other than 1×), and
+            /// <paramref name="rate"/> is the native movie's rate.</summary>
+            public bool Due(double lead, double now, bool follow, bool paused, double rate)
+            {
+                if (now < _next) return false;
+                bool far, refine = false;
+                if (!follow) far = Math.Abs(lead) > (paused ? NormalPaused : Normal);
+                else if (_issued >= 0 && now - _issued < InFlight) return false;
+                else
+                {
+                    bool window = !paused && now - _landed <= Refine;
+                    refine = window && lead >= -CatchUp && lead < -Normal;
+                    far = refine || lead < -CatchUp || lead > Math.Max(CatchUp, rate * MostAhead);
+                }
+                if (!far) return false;
+                _next = now + Interval;
+                _issued = follow ? now : -1;
+                _refining = refine;
+                return true;
+            }
+
+            /// <summary>Movie seconds past the game's time to seek to: none at normal speed or paused.</summary>
+            public double Ahead(bool follow, bool paused, double rate) => follow && !paused ? rate * _took : 0;
+
+            /// <summary>The decoder reported a seek done (VideoPlayer.seekCompleted).</summary>
+            public void Landed(double now)
+            {
+                if (_issued < 0) return;
+                LastTook = now - _issued;
+                // Biased long: aiming a little ahead is held for a moment; aiming behind needs another seek.
+                _took = Math.Clamp(LastTook > _took ? LastTook : (_took + LastTook) / 2, .02, MostAhead);
+                _issued = -1;
+                // A refine's landing opens no window: at most one refine per catch-up.
+                _landed = _refining ? double.NegativeInfinity : now;
+                _refining = false;
+            }
+        }
+
+        /// <summary>The native movie's measured rate (movie seconds per wall second), over windows of at least a quarter
+        /// second: consecutive Unity updates usually see the same native frame, and their instantaneous derivative makes
+        /// the decoder pulse or stop. The rate belongs to the native movie, not the decoder: a pause, a frame that goes
+        /// back (a loop) and <see cref="Restart"/> (a new decode of the same movie) start a new window and keep the last
+        /// rate, so the picture resumes or catches up at the rate the movie has. <see cref="Reset"/> (another movie)
+        /// starts again from min(1, requested).</summary>
+        internal sealed class RateMeter
+        {
+            private double _at, _rate = 1;
+            private long _frame;
+            private bool _ready, _fresh = true;
+
+            public void Restart() => _ready = false;
+            public void Reset() => (_ready, _fresh) = (false, true);
+
+            public double Observe(long frame, double now, bool paused, double requested)
+            {
+                if (_fresh)
+                {
+                    _rate = Math.Min(1, requested);
+                    _fresh = false;
+                }
+                if (!_ready || paused || frame < _frame)
+                {
+                    _ready = !paused;
+                    _at = now;
+                    _frame = frame;
+                }
+                double elapsed = now - _at;
+                if (elapsed >= .25)
+                {
+                    double sample = (frame - _frame) * SecondsPerFrame / elapsed;
+                    _rate += .5 * (Math.Clamp(sample, .125, 8) - _rate);
+                    _at = now;
+                    _frame = frame;
+                }
+                return requested == 1 ? 1 : _rate;
             }
         }
 
@@ -287,6 +443,12 @@ namespace FFXU.Runtime.Media
             _video.Prepare();
         }
 
+        private void OnSeekCompleted(VideoPlayer player) => _seek.Landed(Time.realtimeSinceStartupAsDouble);
+
+        /// <summary>A lead in movie seconds, for a looping movie the nearest way round the loop.</summary>
+        private double Wrap(double lead) => _active?.looping == true && _video.length > 0
+            ? lead - Math.Round(lead / _video.length) * _video.length : lead;
+
         private void OnError(VideoPlayer player, string error)
         {
             Debug.LogWarning($"ffx: movies: could not decode {MovieName}: {error}");
@@ -313,8 +475,9 @@ namespace FFXU.Runtime.Media
             _back.style.display = DisplayStyle.Flex;
             _fade.style.backgroundColor = Color.clear;
             _visible = false;
-            _nextSeek = 0;
+            _seek.Reset();
             _ahead = false;
+            _rate.Restart();
         }
 
         private void ClearPicture()
@@ -327,6 +490,7 @@ namespace FFXU.Runtime.Media
         private void Close()
         {
             ClearPicture();
+            _rate.Reset();
             _active = null;
             _stock = null;
             _replacement = null;
@@ -339,6 +503,7 @@ namespace FFXU.Runtime.Media
         {
             if (Instance == this) Instance = null;
             _video.errorReceived -= OnError;
+            _video.seekCompleted -= OnSeekCompleted;
             Mute(false);
             Destroy(_settings);
         }
