@@ -39,6 +39,17 @@ entry, move it into that lane's brief and delete it here.
   single quotes) or draw a straight `"`. Add a test on that line. Small; it goes to the next lane that touches
   `MessageView` or `message_text`.
 
+- **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
+  music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
+  yet confirmed: `MessageView.Render` draws a window at 65% opacity while the game opens or closes it (`State` 1
+  or 3) and at 100% when open, so the game's own open and close animation shows as two jumps. Capture the title's
+  choice windows at 60 fps on x-left, then fade by the game's own open/close progress (or a short eased fade in
+  FFXU, 0.15-0.2 s), the same for every message window. Small; next free slot, or the next lane that touches
+  `MessageView`.
+- **Consistent mouse cursor** (owner, 2026-12-04): shown on every clickable menu, hidden in play after 2-3 s idle.
+  The lead's first fix is lane `cursor-menus` (the load screen showed no cursor); a Sonnet survey lists every
+  clickable surface and the open questions (pad use, movies, battle, focus) for the follow-up.
+
 ## World and movies
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
@@ -51,6 +62,10 @@ entry, move it into that lane's brief and delete it here.
   the sound, with progress shown in B8's first-run screen. Nothing is shipped; the cache lives in the player's
   data folder. Check first whether Unity's own VP8 path already shows every movie on Linux and Windows (the
   owner's "skipped" opening was the intro option, not a decode failure). Goes to B6's follow-up or B8 part 2.
+  - **The owner's upscaled AV1 set** (owner, 2026-12-04: "might be a good idea to fix this when we replace the
+    videos with the upscaled av1 versions"): asked exe-wasm-conversion-ffx-test for the paths, format and sound.
+  - **The Otherworld opening was always skipped** (owner, 2026-12-04): "Skip intro" also skipped the opening story
+    movie (`OPN_us`). Fixed in lane `cursor-menus`: Skip intro skips only the start-up; automated runs still skip it.
 - **Movies at the game's speed, with pitch-true sound** (owner, 2026-12-04: Yuna's movie after the cloister played
   at ×1, jumping half a second every half second, at game speed ×2). `MovieView` plays at ×1 and only seeks to
   follow. Brief: `briefs/B18-movie-speed.md` (high-quality time-stretch, no GPL/LGPL).
