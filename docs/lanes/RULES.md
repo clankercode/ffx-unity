@@ -115,8 +115,9 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     use it. A GPU run waits up to 30 s for them to be quiet, then logs their share of the GPU and the shader clock
     every 2 s (`tools/gpu-others.sh`; the line `GPU during the run: ...` in the run's output, and
     `.scratch/xleft/STAMP.gpu-others.txt`). Cite that line with every frame time or GPU cost. A figure taken while
-    others used more than about 10%, or at a different shader clock (the Radeon drops from 2100 to 800 MHz under
-    light load), isn't comparable: rerun it.
+    others used more than about 10%, or at different clocks, isn't comparable: rerun it. Under light load the Radeon
+    drops its shader clock (2100 to 800 MHz) and its memory clock (500 to 100 MHz, which slowed a cost run's frames
+    by about 1 ms), so compare only segments taken at the same clocks.
   - **Self-checks that walk or press must stop when they're stuck** (the owner, 2026-12-04, after a walk pressed at
     Besaid's temple guard for minutes). If the position or the step hasn't changed for about 5 s, fail at once and say
     where; give each run a timeout that fits it (minutes, not a quarter of an hour).

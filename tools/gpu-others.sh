@@ -8,8 +8,9 @@
 #   gpu-others.sh quiet MAXWAIT PCT          wait (at most MAXWAIT s) until others use under PCT% for 3 s
 #   gpu-others.sh watch SECONDS EXE OUT      append a sample to OUT every SECONDS until killed
 #   gpu-others.sh summary OUT                the mean and maximum of OUT's samples, and the shader clock's range
-# The shader clock matters as much: the Radeon's power management drops to 800 MHz under light load (from 2100), so
-# a run's milliseconds are only comparable at the same clock.
+# The clocks matter as much: under light load the Radeon's power management drops the shader clock (2100 to 800 MHz)
+# and the memory clock (500 to 100 MHz, which slowed a pyrefly cost run's frames by about 1 ms), so a run's
+# milliseconds are only comparable at the same clocks.
 set -uo pipefail
 dev=$(dirname -- "$(ls /sys/class/drm/card[0-9]*/device/gpu_busy_percent 2>/dev/null | head -n 1)")
 
@@ -31,7 +32,8 @@ sample() {
         busy=$((busy + $(cat "$dev/gpu_busy_percent" 2>/dev/null || echo 0))); n=$((n + 1))
     done
     b=$(clients)
-    sclk=$(awk '/\*/ { v = $2; sub(/[Mm][Hh]z/, "", v); print v }' "$dev/pp_dpm_sclk" 2>/dev/null)
+    clk() { awk '/\*/ { v = $2; sub(/[Mm][Hh]z/, "", v); print v }' "$dev/$1" 2>/dev/null; }
+    sclk="$(clk pp_dpm_sclk)/$(clk pp_dpm_mclk)"
     awk -v secs="$secs" 'NR == FNR { t[$2] = $3; next }
         { d = $3 - ($2 in t ? t[$2] : 0); if (d > 0) u[$1] += d }
         END { for (p in u) printf "%s %.1f\n", p, u[p] / (secs * 1e7) }' <(echo "$a") <(echo "$b") |
@@ -47,7 +49,7 @@ case ${1:-} in
     sample)
         shift
         read -r tot busy sclk top < <(sample "$@")
-        printf "others' graphics-engine time %s%% (%s); GPU busy %s%%; shader clock %s MHz\n" "$tot" "$top" "$busy" "$sclk" ;;
+        printf "others' graphics-engine time %s%% (%s); GPU busy %s%%; shader/memory clock %s MHz\n" "$tot" "$top" "$busy" "$sclk" ;;
     quiet)
         shift; waited=0
         while :; do
@@ -63,9 +65,10 @@ case ${1:-} in
         while :; do printf '%s %s\n' "$(date +%T)" "$(sample "$1" "$2")" >> "$3"; done ;;
     summary)
         awk '{ s += $2; if ($2 > m) { m = $2; at = $1 " " $5 } b += $3; n++
-               if ($4 ~ /^[0-9]+$/) { if (lo == "" || $4 < lo) lo = $4; if ($4 > hi) hi = $4 } }
-            END { if (n) printf "others %.1f%% on average, %.1f%% at most (%s), over %d samples; GPU busy %d%% on average; shader clock %s-%s MHz\n",
-                                  s / n, m, at, n, b / n, lo, hi
+               split($4, c, "/"); if (c[1] ~ /^[0-9]+$/) { if (lo == "" || c[1] < lo) lo = c[1]; if (c[1] > hi) hi = c[1] }
+               if (c[2] ~ /^[0-9]+$/) { if (mlo == "" || c[2] < mlo) mlo = c[2]; if (c[2] > mhi) mhi = c[2] } }
+            END { if (n) printf "others %.1f%% on average, %.1f%% at most (%s), over %d samples; GPU busy %d%% on average; shader clock %s-%s MHz, memory clock %s-%s MHz\n",
+                                  s / n, m, at, n, b / n, lo, hi, mlo, mhi
                   else print "no samples" }' "$2" ;;
     *) sed -n '2,9p' "$0" >&2; exit 2 ;;
 esac
