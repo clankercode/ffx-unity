@@ -157,7 +157,9 @@ page. While a save or load from the page is on its way the menu stays open
 - **Settings, Game page:** "Save anywhere" (`UserSettings.AnywhereSaves`; "Off ·
   pure run" hides Quick save, Keep as a save, the F6 key, the save before a load
   and "Quick save and quit", never the list or Load) and "Quick save slots"
-  (`UserSettings.QuickSlots`, default 10: how many unpinned quick saves rotate).
+  (`UserSettings.QuickSlots`, default 10: how many unpinned quick saves rotate;
+  lowering it removes nothing at once, since each new quick save removes at
+  most one old one).
 
 Script dialogue and battle help use the live window's native macro resolver
 before snapshot publication, and stored alongside the held snapshot without copying its game state. `UiText.Message` retains TO formatting tokens

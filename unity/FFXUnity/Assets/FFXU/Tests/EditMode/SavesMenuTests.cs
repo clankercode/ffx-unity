@@ -316,6 +316,25 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void LoweringTheQuickSaveSlotsNeverDeletesSavesAtOnce()
+        {
+            var library = new SaveLibrary(_root) { QuickSlots = 10 };
+            var made = new List<SaveEntry>();
+            for (int i = 0; i < 6; i++) made.Add(library.Save(Save(i), "", null, SaveLibrary.QuickLabel, false));
+            library.QuickSlots = 2; // the player lowers the setting
+            library.Save(Save(20), "", null, SaveLibrary.QuickLabel, false);
+            var entries = library.ReadManagedEntries();
+            Assert.That(entries, Has.Count.EqualTo(6), "a new save makes room for itself and removes no more");
+            Assert.That(entries.Select(e => e.Id), Has.No.Member(made[0].Id), "the oldest went");
+            library.Save(Save(21), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(library.ReadManagedEntries(), Has.Count.EqualTo(6), "one per new save");
+            // the player deletes the extra ones; from then on the new number holds
+            foreach (var extra in library.ReadManagedEntries().Skip(2)) library.Delete(extra);
+            library.Save(Save(22), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(library.ReadManagedEntries(), Has.Count.EqualTo(2));
+        }
+
+        [Test]
         public void RenamingNeverMovesASaveBetweenTheQuickAndTheBeforeLoadingSaves()
         {
             var library = new SaveLibrary(_root) { QuickSlots = 2 };
