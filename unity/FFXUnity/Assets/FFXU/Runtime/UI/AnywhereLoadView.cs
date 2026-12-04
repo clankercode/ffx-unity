@@ -11,6 +11,12 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.UI
 {
     // Shared save-screen presentation. The host owns the game's open/close handshake.
+    //
+    // Three uses: the game's Load screen (the title's Load), its Save screen (a save sphere), and the Esc menu's
+    // Saves page (OpenMenu: "menu mode"). In menu mode the page has an action bar above the list (Quick save, Load
+    // the latest quick save, when the game was last saved) and per-save actions below it (Load, Keep as a save,
+    // Rename, Pin, Delete), and every key and pad press comes from the owner through Navigate: nothing on the page
+    // takes UI Toolkit's focus, so one press never acts twice.
     internal sealed class AnywhereLoadView : VisualElement
     {
         private const int PageSize = 24, RowHeight = 68;
@@ -23,7 +29,7 @@ namespace FFXU.Runtime.UI
         private SaveEntry? _shown;
         private readonly ListView _list = new() { fixedItemHeight = RowHeight, virtualizationMethod = CollectionVirtualizationMethod.FixedHeight };
         private readonly Label _status = new();
-        private readonly Button _classic, _anywhere, _primary, _copy, _keep, _delete;
+        private readonly Button _classic, _anywhere, _primary, _copy, _keep, _delete, _back;
         private readonly VisualElement _confirmation = new();
         private readonly Label _prompt = new();
         private readonly Button _cancel, _accept;
@@ -39,7 +45,31 @@ namespace FFXU.Runtime.UI
         internal event Action<SaveEntry>? Load;
         internal event Action<SaveEntry?>? Save;
         internal event Action? Closed;
+        /// <summary>Slots found empty or short when the list was read: restored from their backups, or damaged.</summary>
+        internal event Action<IReadOnlyList<SaveRepair>>? Repaired;
         internal bool Confirming => _confirm != null;
+
+        // ---- Menu mode (the Esc menu's Saves page) ----
+        private enum Zone { List, Bar, Actions }
+        private readonly VisualElement _menuBar, _actionBar;
+        private readonly Button _quickSave, _loadLatest, _keepAs, _rename;
+        private readonly Label _lastSaved, _hint;
+        private readonly TextField _name = new() { maxLength = SaveLibrary.MaxLabel, isDelayed = false };
+        private readonly List<(Button Button, Action Press)> _barItems = new(), _actionItems = new();
+        private bool _menu, _anywhereOn = true, _confirmAccept, _renaming;
+        private string _loadReason = "", _saveReason = "", _afterReload = "";
+        private Zone _zone;
+        private int _zoneIndex;
+        private SaveEntry? _latest;
+        /// <summary>The page's Quick save button (menu mode).</summary>
+        internal event Action? QuickSave;
+        /// <summary>The load confirmation's text for a save (menu mode: it says whether the progress is kept).</summary>
+        internal Func<SaveEntry, string>? LoadPrompt;
+        internal bool MenuMode => _menu;
+        /// <summary>The page's panel on screen (the Saves page's own toast is placed in its title row).</summary>
+        internal Rect PanelBounds => _panel.worldBound;
+        /// <summary>The rename box is open: letters belong to it, not to the page's controls.</summary>
+        internal bool Renaming => _renaming;
 
         internal AnywhereLoadView()
         {
@@ -51,6 +81,14 @@ namespace FFXU.Runtime.UI
             _panel.style.maxHeight = Length.Percent(95);
             _title = Ui.Label(_panel, "ui-title");
             _title.style.fontSize = 26;
+            _menuBar = Bar(); _menuBar.AddToClassList("save-menu-bar"); _panel.Add(_menuBar);
+            Action quickSave = () => { if (Idle) QuickSave?.Invoke(); };
+            Action loadLatest = () => { if (Idle && _latest != null) TryLoad(_latest); };
+            _quickSave = ActionButton(_menuBar, "Quick save", quickSave);
+            _loadLatest = ActionButton(_menuBar, "Load the latest quick save", loadLatest);
+            _barItems.Add((_quickSave, quickSave));
+            _barItems.Add((_loadLatest, loadLatest));
+            _lastSaved = Ui.Label(_menuBar, "save-last");
             var books = Bar(); _panel.Add(books);
             _anywhere = ActionButton(books, "Anywhere", () => SwitchBook(false));
             _classic = ActionButton(books, "Classic", () => SwitchBook(true));
@@ -58,10 +96,13 @@ namespace FFXU.Runtime.UI
             _body = new VisualElement(); _body.AddToClassList("save-body"); _panel.Add(_body);
             _body.Add(_list); _list.AddToClassList("save-list");
             var details = new ScrollView(); details.AddToClassList("save-details"); _body.Add(details);
+            // no key or pad moves this column: where a question shortens it, it clips rather than show a dead scroll bar
+            details.verticalScrollerVisibility = ScrollerVisibility.Hidden;
             _picture.AddToClassList("save-picture"); details.Add(_picture);
             _picture.style.display = DisplayStyle.None;
             _details = Ui.Label(details, "ui-copy");
             _party = Ui.Label(details, "ui-copy");
+            _party.AddToClassList("save-party");
             _panel.RegisterCallback<GeometryChangedEvent>(e =>
                 _body.EnableInClassList("save-body-narrow", e.newRect.width < 600));
             _list.style.flexShrink = 1;
@@ -74,24 +115,37 @@ namespace FFXU.Runtime.UI
             _list.selectionChanged += _ =>
             {
                 _list.Query<Row>().ForEach(row => row.SetSelected(_list.selectedIndex));
+                if (_menu && _zone == Zone.Actions) SetZone(Zone.List, 0);
                 UpdateActions();
             };
             _list.itemsChosen += _ => Submit();
-            var actions = Bar(); _panel.Add(actions);
-            _primary = ActionButton(actions, "Load", Submit);
+            var actions = _actionBar = Bar(); _panel.Add(actions);
+            Action load = () => { if (_menu) TryLoad(Entry(_list.selectedIndex)); else Submit(); };
+            Action pin = () => ChangeManaged(false), delete = () => ChangeManaged(true);
+            _primary = ActionButton(actions, "Load", load);
             _copy = ActionButton(actions, "Copy autosave to a new slot", Copy);
-            _keep = ActionButton(actions, "Protect from rotation", () => ChangeManaged(false));
-            _delete = ActionButton(actions, "Delete", () => ChangeManaged(true));
-            ActionButton(actions, "Back", GoBack);
-            _panel.Add(_status);
-            _status.style.whiteSpace = WhiteSpace.Normal;
+            _keepAs = ActionButton(actions, "Keep as a save", KeepSelected);
+            _rename = ActionButton(actions, "Rename", RenameSelected);
+            _keep = ActionButton(actions, "Pin", pin);
+            _delete = ActionButton(actions, "Delete", delete);
+            _back = ActionButton(actions, "Back", CloseOrCancel);
+            _actionItems.Add((_primary, load));
+            _actionItems.Add((_keepAs, KeepSelected));
+            _actionItems.Add((_rename, RenameSelected));
+            _actionItems.Add((_keep, pin));
+            _actionItems.Add((_delete, delete));
+            // one line is always kept for the status, so the list does not jump as messages come and go
+            _panel.Add(_status); _status.AddToClassList("save-status");
             _panel.Add(_confirmation);
-            _prompt.style.whiteSpace = WhiteSpace.Normal;
+            _prompt.AddToClassList("save-prompt");
             _confirmation.Add(_prompt);
+            _name.AddToClassList("save-name"); _confirmation.Add(_name);
+            _name.style.display = DisplayStyle.None;
             var confirmActions = Bar(); _confirmation.Add(confirmActions);
             _cancel = ActionButton(confirmActions, "Cancel", Cancel);
             _accept = ActionButton(confirmActions, "Confirm", Accept);
             _confirmation.style.display = DisplayStyle.None;
+            _hint = Ui.Label(_panel, "save-hint", KeyHints[0]);
             // The owner consumes Back independently of UI Toolkit focus.
             RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation());
             // Moves come from Navigate (the game's controls, read by the owner), so UI Toolkit's own arrow and stick
@@ -102,6 +156,8 @@ namespace FFXU.Runtime.UI
                     or NavigationMoveEvent.Direction.Left or NavigationMoveEvent.Direction.Right)
                     e.StopPropagation();
             }, TrickleDown.TrickleDown);
+            // In menu mode the owner's Confirm is the only submit (the rename box takes Enter through the owner too).
+            RegisterCallback<NavigationSubmitEvent>(e => { if (_menu) e.StopPropagation(); }, TrickleDown.TrickleDown);
             _list.RegisterCallback<KeyDownEvent>(e =>
             {
                 if (e.keyCode is KeyCode.UpArrow or KeyCode.DownArrow or KeyCode.LeftArrow or KeyCode.RightArrow)
@@ -126,21 +182,38 @@ namespace FFXU.Runtime.UI
             _library = library;
             _thumbnail = null; _placeName = placeName; _decode = decode; _japanese = japanese;
             _saving = saving;
+            _menu = false;
+            Reveal();
+            SwitchBook(classic);
+        }
+
+        /// <summary>The Esc menu's Saves page: the save list with its action bar and per-save actions.</summary>
+        internal void OpenMenu(SaveLibrary library, bool classic, Func<int, string>? placeName = null,
+            Func<SavedPartyMember, string>? decode = null, bool japanese = false)
+        {
+            _library = library;
+            _thumbnail = null; _placeName = placeName; _decode = decode; _japanese = japanese;
+            _saving = false;
+            _menu = true;
+            _zone = Zone.List; _zoneIndex = 0;
             Reveal();
             SwitchBook(classic);
         }
 
         // Synthetic fixtures use the same recycled rows without filesystem IO.
-        internal void Present(IReadOnlyList<SaveEntry> rows, Func<SaveEntry, Texture2D?>? thumbnail = null)
+        internal void Present(IReadOnlyList<SaveEntry> rows, Func<SaveEntry, Texture2D?>? thumbnail = null, bool menu = false)
         {
             _library = null;
             _thumbnail = thumbnail;
             _saving = false;
             _book = false;
+            _menu = menu;
+            _zone = Zone.List; _zoneIndex = 0;
             ResetRows();
             Reveal();
             UpdateTabs();
             _quick.AddRange(rows);
+            _latest = _quick.Find(entry => !entry.Stock);
             RefreshIndex();
         }
 
@@ -148,13 +221,39 @@ namespace FFXU.Runtime.UI
         {
             _active = true;
             style.display = DisplayStyle.Flex;
-            _title.text = _saving ? "Save game" : "Load a save";
+            // The Esc menu's dim and blurred backdrop are already up behind the Saves page.
+            style.backgroundColor = _menu ? new StyleColor(Color.clear) : new StyleColor(StyleKeyword.Null);
+            _title.text = _menu ? "Saves" : _saving ? "Save game" : "Load a save";
             _primary.text = _saving ? "Save" : "Load";
-            _copy.style.display = _saving ? DisplayStyle.None : DisplayStyle.Flex;
+            Show(_menuBar, _menu); Show(_hint, _menu);
+            Show(_copy, !_saving && !_menu);
+            Show(_keepAs, _menu); Show(_rename, _menu);
+            // Menu mode: nothing takes UI Toolkit's focus (the owner sends every press); the rename box is the exception.
+            _list.focusable = !_menu;
+            foreach (var button in this.Query<Button>().ToList()) button.focusable = !_menu;
             _status.text = "";
         }
 
-        private async void SwitchBook(bool classic, int? select = null)
+        private static void Show(VisualElement element, bool show)
+        {
+            var display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            if (element.style.display.value != display) element.style.display = display;
+        }
+        private static void Text(Button button, string text) { if (button.text != text) button.text = text; }
+
+        /// <summary>Menu mode, every frame: why loading or saving is off here (empty: allowed), whether Anywhere saves
+        /// are on (off hides Quick save and Keep as a save), and the "Last saved" line.</summary>
+        internal void SetPlace(string loadReason, string saveReason, bool anywhereOn, string lastSaved)
+        {
+            if (_lastSaved.text != lastSaved) _lastSaved.text = lastSaved;
+            if (loadReason == _loadReason && saveReason == _saveReason && anywhereOn == _anywhereOn) return;
+            _loadReason = loadReason; _saveReason = saveReason; _anywhereOn = anywhereOn;
+            UpdateActions();
+        }
+
+        private bool Idle => _active && !_externalBusy && !_busy && !Confirming;
+
+        private async void SwitchBook(bool classic, int? select = null, string? selectQuick = null)
         {
             if (!_active || _externalBusy || _busy || Confirming || _library is not { } library) return;
             ResetRows();
@@ -162,27 +261,63 @@ namespace FFXU.Runtime.UI
             UpdateTabs();
             _status.text = "Finding saves…";
             int generation = _generation;
+            bool menu = _menu, saving = _saving;
             try
             {
-                var data = await Task.Run(() => (Slots: library.IndexSlotsNewestFirst(classic),
-                    Quick: !classic && !_saving ? library.ReadManagedEntries() : null));
+                // an empty or short slot gets its last good copy back before the list is made
+                var data = await Task.Run(() => (Repairs: library.Repair(), Slots: library.IndexSlotsNewestFirst(classic),
+                    Quick: (menu || !classic) && !saving ? library.ReadManagedEntries() : null));
+                if (data.Repairs.Count > 0) Repaired?.Invoke(data.Repairs);
                 if (generation != _generation) return;
                 _slots.AddRange(data.Slots);
-                if (data.Quick != null) _quick.AddRange(data.Quick);
+                if (data.Quick != null && !classic) _quick.AddRange(data.Quick);
+                _latest = data.Quick is { Count: > 0 } ? data.Quick[0] : null;
                 _status.text = _slots.Count + _quick.Count == 0 && !_saving ? "No saves in this book." : "";
-                RefreshIndex(select);
+                if (data.Repairs.Exists(repair => repair.Restored))
+                    _status.text = SaveRepair.Describe(data.Repairs.FindAll(repair => repair.Restored));
+                if (_afterReload.Length != 0) { _status.text = _afterReload; _afterReload = ""; }
+                RefreshIndex(select, selectQuick);
             }
             catch (Exception e) { if (generation == _generation) _status.text = e.Message; }
         }
 
+        /// <summary>Menu mode: shows the Anywhere book with one quick save highlighted (the one just made).</summary>
+        internal void ShowQuick(string id, string status)
+        {
+            if (!Idle) return;
+            _afterReload = status;
+            SwitchBook(false, null, id);
+        }
+
+        private static readonly string[] KeyHints =
+        {
+            "[↑↓] Select a save    [←→] Book    [C / Enter] Actions    [X / Esc] Back",
+            "[←→] Select    [C / Enter] Choose    [↑↓] Back to the list    [X / Esc] Back",
+            "[←→] Select    [C / Enter] Choose    [X / Esc] Cancel",
+            "[Enter] Rename    [Esc] Cancel",
+        };
+        private static readonly string[] PadHints =
+        {
+            "[D-pad] Select a save or book    [A] Actions    [B] Back",
+            "[D-pad] Select    [A] Choose    [B] Back to the list",
+            "[D-pad] Select    [A] Choose    [B] Cancel",
+            "[A] Rename    [B] Cancel",
+        };
+        private bool _pad;
+        /// <summary>Menu mode: whether the last press came from a pad (the hint line names its buttons).</summary>
+        internal void SetPad(bool pad) { if (_pad != pad) { _pad = pad; Highlight(); } }
+
         private int Prefix => _quick.Count + (_saving ? 1 : 0);
-        private void RefreshIndex(int? select = null)
+        private void RefreshIndex(int? select = null, string? selectQuick = null)
         {
             _list.itemsSource = new RowIndices(Prefix + _slots.Count);
             int index = select.HasValue ? _slots.IndexOf(select.Value) : -1;
-            _list.selectedIndex = index >= 0 ? Prefix + index : _list.itemsSource.Count > 0 ? 0 : -1;
+            int quick = selectQuick != null ? _quick.FindIndex(entry => entry.Id == selectQuick) : -1;
+            _list.selectedIndex = quick >= 0 ? quick + (_saving ? 1 : 0) : index >= 0 ? Prefix + index
+                : _list.itemsSource.Count > 0 ? 0 : -1;
             if (_list.selectedIndex >= 0) _list.ScrollToItem(_list.selectedIndex);
-            _list.Focus();
+            if (!_menu) _list.Focus();
+            SetZone(Zone.List, 0);
             UpdateActions();
         }
 
@@ -190,6 +325,7 @@ namespace FFXU.Runtime.UI
         {
             ++_generation;
             _slots.Clear(); _quick.Clear(); _entries.Clear(); _pages.Clear(); _loadedPages.Clear();
+            _latest = null;
             _list.itemsSource = null;
             Cancel();
         }
@@ -215,8 +351,16 @@ namespace FFXU.Runtime.UI
                 FetchPage(slotIndex / PageSize);
                 return;
             }
+            if (entry.Damaged)
+            {
+                row.Heading.text = $"{entry.Label}  ·  Damaged";
+                row.Subtitle.text = $"Cannot be loaded  ·  {SavedAt(entry)}";
+                return;
+            }
             row.Heading.text = $"{entry.Label}  ·  {Location(entry)}";
-            row.Subtitle.text = $"{PlayTime(entry)}  ·  {SavedAt(entry)}";
+            // a save with a name of its own still says what it is: "Save 2" or "Quick save"
+            string kind = entry.Stock ? entry.Named ? $"Save {entry.Id}  ·  " : "" : entry.Label != SaveLibrary.QuickLabel ? "Quick save  ·  " : "";
+            row.Subtitle.text = $"{kind}{PlayTime(entry)}  ·  {SavedAt(entry)}{(entry is { Stock: false, Kept: true } ? "  ·  Pinned" : "")}";
             if (_thumbnail?.Invoke(entry) is { } image) row.Picture.image = image;
             else if (_library != null) FillRowPicture(row, entry);
 
@@ -224,6 +368,7 @@ namespace FFXU.Runtime.UI
 
         private async void FillRowPicture(Row row, SaveEntry entry)
         {
+            if (entry.Damaged) return;
             int binding = row.Binding;
             var bytes = await PictureBytes(entry);
             if (row.Binding == binding) row.Picture.image = DecodePicture(bytes);
@@ -279,49 +424,124 @@ namespace FFXU.Runtime.UI
         internal void Submit()
         {
             if (_externalBusy || _busy || !_active) return;
-            if (Confirming) { if (_accept.focusController?.focusedElement == _accept) Accept(); else Cancel(); return; }
+            if (Confirming)
+            {
+                bool accept = _menu ? _confirmAccept : _accept.focusController?.focusedElement == _accept;
+                if (accept) Accept(); else Cancel();
+                return;
+            }
             var entry = Entry(_list.selectedIndex);
             if (_saving)
             {
                 if (_list.selectedIndex == 0) Save?.Invoke(null);
                 else if (entry != null && entry.Id != "0") Ask("Overwrite this save?", "Overwrite", () => Save?.Invoke(entry));
             }
-            else if (entry != null) Ask("Load this save? Unsaved progress will be lost.", "Load save", () => Load?.Invoke(entry));
+            else TryLoad(entry);
         }
 
-        private async void Copy()
+        private void TryLoad(SaveEntry? entry)
         {
-            if (_externalBusy || _busy || _library is not { } library) return;
+            if (entry == null || !Idle) return;
+            if (entry.Damaged) { _status.text = DamagedText + ". It cannot be loaded."; return; }
+            if (_menu && _loadReason.Length != 0) { _status.text = SaveRules.Refusal("Loading", _loadReason); return; }
+            string prompt = _menu && LoadPrompt != null ? LoadPrompt(entry) : "Load this save? Unsaved progress will be lost.";
+            Ask(prompt, "Load save", () => Load?.Invoke(entry));
+        }
+
+        internal const string DamagedText = "The file is empty or cut short, and there is no backup";
+        /// <summary>Self-checks: whether the highlighted row is a damaged slot.</summary>
+        internal bool SelectedDamaged => Entry(_list.selectedIndex) is { Damaged: true };
+        internal string Status => _status.text;
+
+        private void Copy()
+        {
+            if (!Idle || _library == null) return;
+            KeepAs(new SaveEntry { id = "0", Stock = true, Classic = _book });
+        }
+
+        /// <summary>"Keep as a save": the highlighted autosave or quick save, copied to the next free numbered slot of
+        /// its own book and highlighted there.</summary>
+        private void KeepSelected()
+        {
+            if (!Idle || !_anywhereOn || !CanKeep(Entry(_list.selectedIndex))) return;
+            KeepAs(Entry(_list.selectedIndex)!);
+        }
+
+        private static bool CanKeep(SaveEntry? entry) => entry is { Damaged: false } && (!entry.Stock || entry.Id == "0");
+        private static void Apply(Button button, SaveRules.ActionState state, bool available)
+        {
+            Text(button, state.Text);
+            Show(button, state.Shown);
+            button.SetEnabled(state.Enabled && available);
+        }
+
+        private async void KeepAs(SaveEntry entry)
+        {
+            if (_library is not { } library) return;
             _busy = true; UpdateActions();
             int generation = _generation;
             try
             {
-                var copy = await Task.Run(() => library.CopyAutosave(_book));
+                var copy = await Task.Run(() => library.KeepAsSave(entry));
                 if (generation != _generation) return;
                 _busy = false;
-                SwitchBook(copy.Classic, int.Parse(copy.Id));
+                _afterReload = $"Kept as {(copy.Classic ? "Classic" : "Anywhere")} save {copy.Id}.";
+                SwitchBook(copy.Classic, int.Parse(copy.Id, CultureInfo.InvariantCulture));
             }
             catch (Exception e) { if (generation == _generation) { _busy = false; _status.text = e.Message; UpdateActions(); } }
         }
 
+        private static bool CanRename(SaveEntry? entry) => entry is { Damaged: false } && (!entry.Stock || entry.Id != "0");
+        private static bool CanDelete(SaveEntry? entry) => entry != null && (!entry.Stock || entry.Id != "0");
+
+        private void RenameSelected()
+        {
+            if (!Idle || _library == null || Entry(_list.selectedIndex) is not { } entry || !CanRename(entry)) return;
+            Ask($"A new name for {entry.Label}:", "Rename", () =>
+            {
+                string name = _name.value; // read here, on the main thread: the write runs on a worker
+                Write(entry, library => library.Rename(entry, name), "Renamed.");
+            });
+            _renaming = true; Highlight();
+            _name.SetValueWithoutNotify(entry.Stock && !entry.Named || entry.Label == SaveLibrary.QuickLabel ? "" : entry.Label);
+            _name.style.display = DisplayStyle.Flex;
+            // a moment later: the key that chose Rename (C) must not be typed into the box as its first letter
+            _name.schedule.Execute(() => { if (_renaming) _name.Focus(); }).StartingIn(80);
+        }
+        /// <summary>Self-checks: what the rename box holds.</summary>
+        internal void RenameForTest(string name) => _name.SetValueWithoutNotify(name);
+
         private void ChangeManaged(bool delete)
         {
-            if (_externalBusy || _busy || Confirming || Entry(_list.selectedIndex) is not { Stock: false } entry || _library == null) return;
-            if (delete) Ask("Delete this save?", "Delete save", () => WriteManaged(entry, true));
-            else WriteManaged(entry, false);
+            if (!Idle || _library == null || Entry(_list.selectedIndex) is not { } entry) return;
+            if (delete)
+            {
+                if (!CanDelete(entry) || entry.Stock && !_menu) return;
+                if (entry.Stock) Ask($"Delete {entry.Label}? It is removed from the list.", "Delete save",
+                    () => Write(entry, library => library.DeleteNumbered(entry), "Deleted."));
+                else Ask($"Delete {entry.Label}?", "Delete save", () => Write(entry, library => library.Delete(entry), "Deleted."));
+            }
+            else if (!entry.Stock)
+            {
+                bool pin = !entry.Kept;
+                if (!pin && !_menu) return;
+                Write(entry, library => library.SetKept(entry, pin), pin ? "Pinned: it no longer rotates." : "Unpinned: it rotates with the other quick saves.");
+            }
         }
 
-        private async void WriteManaged(SaveEntry entry, bool delete)
+        private async void Write(SaveEntry entry, Action<SaveLibrary> change, string done)
         {
             if (_library is not { } library) return;
             int generation = _generation;
             _busy = true; UpdateActions();
             try
             {
-                await Task.Run(() => { if (delete) library.Delete(entry); else library.Keep(entry, entry.Label); });
+                await Task.Run(() => change(library));
                 if (generation != _generation) return;
                 _busy = false;
-                SwitchBook(_book);
+                _afterReload = done;
+                if (entry.Stock) SwitchBook(_book, int.TryParse(entry.Id, NumberStyles.None, CultureInfo.InvariantCulture, out int slot) ? slot : null);
+                else SwitchBook(_book, null, entry.Id);
             }
             catch (Exception e)
             {
@@ -333,11 +553,78 @@ namespace FFXU.Runtime.UI
         {
             var entry = Entry(_list.selectedIndex);
             ShowDetails(entry);
-            bool managed = !_saving && !_externalBusy && !_busy && !Confirming && _library != null && entry is { Stock: false };
+            bool idle = !_externalBusy && !_busy && !Confirming;
+            bool managed = !_saving && idle && _library != null && entry is { Stock: false };
+            if (_menu)
+            {
+                // the rules are SaveRules.Actions; file actions also need the library (a fixture has none)
+                var rules = SaveRules.Actions(entry, _latest != null, _loadReason, _saveReason, _anywhereOn);
+                bool files = idle && _library != null;
+                Apply(_primary, rules.Load, idle);
+                Apply(_keepAs, rules.Keep, files);
+                Apply(_rename, rules.Rename, files);
+                Apply(_keep, rules.Pin, files);
+                Apply(_delete, rules.Delete, files);
+                Apply(_quickSave, rules.QuickSave, idle);
+                Apply(_loadLatest, rules.LoadLatest, idle);
+                Highlight();
+                return;
+            }
+            Text(_keep, entry is { Stock: false, Kept: true } ? "Pinned" : "Pin");
             _keep.SetEnabled(managed && entry is { Kept: false });
             _delete.SetEnabled(managed);
-            _primary.SetEnabled(!_externalBusy && !_busy && !Confirming && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry != null));
-            _copy.SetEnabled(!_externalBusy && !_busy && !Confirming && _entries.TryGetValue(0, out var first) && first.Id == "0");
+            _primary.SetEnabled(idle && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry is { Damaged: false }));
+            _copy.SetEnabled(idle && _entries.TryGetValue(0, out var first) && first is { Id: "0", Damaged: false });
+        }
+
+        /// <summary>Self-checks: shows a book and highlights one of its saves (a numbered slot by its number, or the
+        /// newest quick save for an empty <paramref name="id"/>). False until that row is listed with its header read.</summary>
+        internal bool SelectForTest(bool classic, bool stock, string id)
+        {
+            if (!_active || _externalBusy || _busy || Confirming || _library == null) return false;
+            if (_book != classic) { SwitchBook(classic); return false; }
+            if (_list.itemsSource == null) return false;
+            int index;
+            if (!stock)
+            {
+                index = id.Length == 0 ? (_quick.Count > 0 ? 0 : -1) : _quick.FindIndex(entry => entry.Id == id);
+                if (index >= 0 && _saving) ++index;
+            }
+            else
+            {
+                if (!int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int slot)) return false;
+                index = _slots.IndexOf(slot);
+                if (index < 0) return false;
+                if (!_entries.ContainsKey(index)) { FetchPage(index / PageSize); return false; }
+                index += Prefix;
+            }
+            if (index < 0) return false;
+            _list.selectedIndex = index;
+            _list.ScrollToItem(index);
+            return Entry(index) != null;
+        }
+
+        // ---- Self-checks and tests: what the page shows ----
+        internal SaveEntry? Selected => Entry(_list.selectedIndex);
+        internal bool Listed => _active && !_busy && !_externalBusy && _list.itemsSource != null;
+        internal bool ClassicBook => _book;
+        internal int QuickCount => _quick.Count;
+        internal int SlotCount => _slots.Count;
+        internal string Prompt => _prompt.text;
+        internal string ZoneName => _zone.ToString();
+        internal string LastSavedText => _lastSaved.text;
+        /// <summary>A button by its place: 0 Load, 1 Keep as a save, 2 Rename, 3 Pin, 4 Delete, 5 Quick save, 6 Load the
+        /// latest quick save: its text, whether it is shown, and whether it can be pressed.</summary>
+        internal (string Text, bool Shown, bool Enabled) ButtonState(int which)
+        {
+            var button = which < 5 ? _actionItems[which].Button : _barItems[which - 5].Button;
+            return (button.text, button.style.display.value != DisplayStyle.None, button.enabledSelf);
+        }
+        /// <summary>Presses a button as a click does (see <see cref="ButtonState"/> for the numbers).</summary>
+        internal void PressForTest(int which)
+        {
+            var (button, press) = which < 5 ? _actionItems[which] : _barItems[which - 5];
+            if (Usable(button)) press();
         }
 
         internal (int Pages, int Headers, int Rows, int Pictures) PagingCounts()
@@ -368,6 +655,10 @@ namespace FFXU.Runtime.UI
             return string.IsNullOrWhiteSpace(name) ? $"Location {place}" : name;
         }
 
+        /// <summary>"Anywhere quick save", "Classic autosave", "Anywhere save 2".</summary>
+        private static string Kind(SaveEntry entry) => (entry.Classic ? "Classic" : "Anywhere")
+            + (!entry.Stock ? " quick save" : entry.Id == "0" ? " autosave" : $" save {entry.Id}");
+
         private static string SavedAt(SaveEntry entry) => DateTimeOffset.TryParse(entry.saved, CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal, out var date) ? date.LocalDateTime.ToString("g") : "Unknown date";
 
@@ -383,12 +674,18 @@ namespace FFXU.Runtime.UI
             _picture.style.display = DisplayStyle.None;
             _party.text = "";
             if (entry == null) { _details.text = ""; return; }
+            if (entry.Damaged)
+            {
+                _details.text = $"{entry.Label}\n{(entry.Classic ? "Classic" : "Anywhere")} · {SavedAt(entry)}\n{DamagedText}."
+                    + (entry.Id == "0" ? "\nThe game writes a new autosave when you enter the next area." : "\nSaving over it replaces it.");
+                return;
+            }
             if (_thumbnail?.Invoke(entry) is { } image)
             {
                 _picture.image = image;
                 _picture.style.display = DisplayStyle.Flex;
             }
-            _details.text = $"{Location(entry)}\n{(entry.Classic ? "Classic" : "Anywhere")} · {SavedAt(entry)}\nPlay time: {PlayTime(entry)}    Gil: {entry.Header?.Gil.ToString("N0") ?? "—"}";
+            _details.text = $"{Location(entry)}\n{Kind(entry)} · {SavedAt(entry)}\nPlay time: {PlayTime(entry)}    Gil: {entry.Header?.Gil.ToString("N0") ?? "—"}";
             if (!entry.Classic) _details.text += "\nLoads at the room’s entrance.";
             if (_library is not { } library) return;
             FillSelectedPicture(entry);
@@ -415,9 +712,12 @@ namespace FFXU.Runtime.UI
         private void Ask(string text, string verb, Action action)
         {
             _confirm = action; _prompt.text = text; _accept.text = verb;
+            _confirmAccept = false;
             _confirmation.style.display = DisplayStyle.Flex;
+            // on the Saves page the question takes the place of the save's actions and the status line
+            if (_menu) { Show(_actionBar, false); Show(_status, false); }
             _list.SetEnabled(false); UpdateActions();
-            _cancel.Focus();
+            if (!_menu) _cancel.Focus();
         }
         internal void Accept() { var action = _confirm; Cancel(); action?.Invoke(); }
         internal void Cancel()
@@ -425,9 +725,11 @@ namespace FFXU.Runtime.UI
             bool wasConfirming = Confirming;
             _confirm = null;
             _confirmation.style.display = DisplayStyle.None;
+            if (_renaming) { _renaming = false; _name.style.display = DisplayStyle.None; _name.Blur(); }
+            Show(_actionBar, true); Show(_status, true);
             _list.SetEnabled(true);
             UpdateActions();
-            if (wasConfirming) _list.Focus();
+            if (wasConfirming && !_menu) _list.Focus();
         }
         internal void Operation(bool busy, string? status = null)
         {
@@ -439,36 +741,111 @@ namespace FFXU.Runtime.UI
         /// <summary>The game's controls on this screen (the owner, 2026-12-04: "I would like to be able to press 'c'
         /// (confirm)"): Up and Down move through the saves, Left and Right switch the book (loading only), Confirm
         /// chooses (the highlighted save, or "New save"), and a confirmation takes Left/Right to pick Cancel or the
-        /// action. Back stays with the caller. Called once a frame by the screen's owner with that frame's presses.</summary>
+        /// action. Back stays with the caller. Called once a frame by the screen's owner with that frame's presses.
+        /// In menu mode (the Esc menu's Saves page) Up from the first save reaches the action bar, and Confirm on a
+        /// save reaches its actions; Left and Right pick one there, Confirm presses it.</summary>
         internal void Navigate(bool up, bool down, bool left, bool right, bool confirm)
         {
             if (!_active || _externalBusy || _busy) return;
             if (Confirming)
             {
+                if (_renaming) return; // the owner sends Enter as Accept and Escape as Cancel
+                if (_menu)
+                {
+                    if (left || right) { _confirmAccept = right; Highlight(); }
+                    else if (confirm) Submit();
+                    return;
+                }
                 if (left) _cancel.Focus();
                 else if (right) _accept.Focus();
                 else if (confirm) Submit();
                 return;
             }
+            if (_menu && _zone != Zone.List) { NavigateZone(up, down, left, right, confirm); return; }
             int count = _list.itemsSource?.Count ?? 0;
-            if ((up || down) && count > 0)
+            if (_menu && up && (count == 0 || _list.selectedIndex <= 0))
+            {
+                int first = Step(_barItems, -1, 1);
+                if (first >= 0) SetZone(Zone.Bar, first);
+            }
+            else if ((up || down) && count > 0)
             {
                 int index = _list.selectedIndex < 0 ? 0 : Math.Clamp(_list.selectedIndex + (down ? 1 : -1), 0, count - 1);
                 if (index != _list.selectedIndex) { _list.selectedIndex = index; _list.ScrollToItem(index); }
-                _list.Focus();
+                if (!_menu) _list.Focus();
             }
             else if ((left || right) && !_saving && _book != left) SwitchBook(left ? false : true);
+            else if (confirm && _menu)
+            {
+                if (Entry(_list.selectedIndex) == null) return;
+                int first = Step(_actionItems, -1, 1);
+                if (first >= 0) SetZone(Zone.Actions, first);
+            }
             else if (confirm && _list.selectedIndex >= 0) Submit();
+        }
+
+        private void NavigateZone(bool up, bool down, bool left, bool right, bool confirm)
+        {
+            var items = _zone == Zone.Bar ? _barItems : _actionItems;
+            if (!Usable(items[_zoneIndex].Button))
+            {
+                int next = Step(items, -1, 1);
+                if (next < 0) { SetZone(Zone.List, 0); return; }
+                SetZone(_zone, next);
+            }
+            if (left || right)
+            {
+                int next = Step(items, _zoneIndex, right ? 1 : -1);
+                if (next >= 0) SetZone(_zone, next);
+            }
+            else if (_zone == Zone.Bar ? down : up) SetZone(Zone.List, 0);
+            else if (confirm) items[_zoneIndex].Press();
+        }
+
+        private static bool Usable(Button button) => button.enabledSelf && button.style.display.value != DisplayStyle.None;
+        /// <summary>The next usable button from <paramref name="from"/> (-1: the first), or -1 when there is none.</summary>
+        private static int Step(List<(Button Button, Action Press)> items, int from, int direction)
+        {
+            for (int i = from + direction; i >= 0 && i < items.Count; i += direction)
+                if (Usable(items[i].Button)) return i;
+            return -1;
+        }
+
+        private void SetZone(Zone zone, int index)
+        {
+            _zone = _menu ? zone : Zone.List; _zoneIndex = index;
+            Highlight();
+        }
+
+        private void Highlight()
+        {
+            for (int i = 0; i < _barItems.Count; i++)
+                _barItems[i].Button.EnableInClassList("save-button-selected", _menu && !Confirming && _zone == Zone.Bar && i == _zoneIndex);
+            for (int i = 0; i < _actionItems.Count; i++)
+                _actionItems[i].Button.EnableInClassList("save-button-selected", _menu && !Confirming && _zone == Zone.Actions && i == _zoneIndex);
+            _cancel.EnableInClassList("save-button-selected", _menu && Confirming && !_renaming && !_confirmAccept);
+            _accept.EnableInClassList("save-button-selected", _menu && Confirming && !_renaming && _confirmAccept);
+            string hint = (_pad ? PadHints : KeyHints)[_renaming ? 3 : Confirming ? 2 : _zone == Zone.List ? 0 : 1];
+            if (_hint.text != hint) _hint.text = hint;
+        }
+
+        /// <summary>The Back button: a confirmation is cancelled, otherwise the screen closes.</summary>
+        private void CloseOrCancel()
+        {
+            if (Confirming) Cancel();
+            else if (!_externalBusy && !_busy) { if (Closed == null) Hide(); else Closed(); }
         }
 
         internal void GoBack()
         {
             if (Confirming) Cancel();
+            else if (_menu && _zone != Zone.List) SetZone(Zone.List, 0);
             else if (!_externalBusy && !_busy) { if (Closed == null) Hide(); else Closed(); }
         }
         internal void Hide()
         {
             _active = false; _busy = false; _externalBusy = false; ResetRows();
+            _afterReload = "";
             style.display = DisplayStyle.None;
         }
 

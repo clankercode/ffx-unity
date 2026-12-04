@@ -79,7 +79,9 @@ def main() -> int:
                 hits.append("home path")
             if TOOLS.search(line):
                 hits.append("machine path")
-            if EMAIL.search(line):
+            # Only a line with an "@" can hold an address. Without this gate EMAIL is quadratic on a long line with
+            # no "@" (a Unity texture asset's 2 MB hex line took about half an hour).
+            if "@" in line and EMAIL.search(line):
                 hits.append("e-mail address")
             if TOKEN.search(line):
                 hits.append("token")

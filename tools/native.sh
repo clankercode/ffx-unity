@@ -20,6 +20,7 @@ case "$platform" in
     windows) unity_os=Windows; plugin=ffx_unity_core.dll; artifact="$CARGO_TARGET_DIR/$target/release/$plugin" ;;
     *) printf 'Unknown platform: %s\n' "$platform" >&2; exit 2 ;;
 esac
+own="$repo/.build/native/$platform/$plugin"   # this checkout's own copy of the plug-in it built last
 # cargo is a heavy build: one at a time on the machine, with Unity builds too (install-unity only copies a file)
 case "$command" in build|test|clippy) take_build_lock ;; esac
 case "$command" in
@@ -31,13 +32,23 @@ case "$command" in
             eval "$("$FFX_RUST_DIR/tools/xwin-env.sh" "$target")"
             "${cap[@]}" cargo xwin build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core --target "$target"
         fi
-        printf 'Built %s\n' "$artifact"
+        # The Cargo target is shared by every worktree, so its plug-in is whichever checkout built last. Copy this
+        # checkout's build out while the build lock is held; install-unity installs only that copy (2026-12-04: a lane
+        # installed another lane's library and lost an test-box run).
+        install -Dm755 -- "$artifact" "$own"
+        git -C "$repo" rev-parse --short HEAD > "$own.rev"
+        printf 'Built %s (this checkout'"'"'s copy: %s)\n' "$artifact" "$own"
         ;;
     test) "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core ;;
     clippy) "${cap[@]}" cargo clippy -j "${CARGO_BUILD_JOBS:-4}" -p ffx-unity-core --all-targets -- -D warnings ;;
     install-unity)
+        if [[ ! -f "$own" ]]; then
+            printf 'No plug-in built in this checkout (%s): run tools/native.sh build %s first.\n' "$own" "$platform" >&2
+            exit 1
+        fi
         dest="$repo/unity/FFXUnity/Assets/FFXU/Plugins/$unity_os/x86_64"
-        install -Dm755 -- "$artifact" "$dest/$plugin"
+        install -Dm755 -- "$own" "$dest/$plugin"
+        printf 'Installed %s, built at %s\n' "$dest/$plugin" "$(cat "$own.rev" 2>/dev/null || echo '?')"
         ;;
     *) printf 'Usage: tools/native.sh {build [linux|windows]|test|clippy|install-unity [linux|windows]}\n' >&2; exit 2 ;;
 esac

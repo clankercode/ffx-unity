@@ -643,6 +643,7 @@ fn run_game(
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
     crate::fxglow::register(&mut table);
+    crate::abi::pickups::register(&mut table);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -651,6 +652,8 @@ fn run_game(
     // Lane R1: before the snapshots' observer, so an update's draw owners are
     // stored before its snapshot can be read (a frontend asks for both)
     crate::fxevents::observe(s);
+    // before the snapshot is published: the windows it hides are known when Unity reads it (lane B16)
+    crate::abi::pickups::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
