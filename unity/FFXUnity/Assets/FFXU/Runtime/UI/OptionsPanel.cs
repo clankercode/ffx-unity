@@ -107,12 +107,14 @@ namespace FFXU.Runtime.UI
             }
             // A command-line size, mode or monitor wins for this run: the row shows it and a step does not save over the choice.
             var runDisplay = RunDisplay;
-            Choice(0, "Resolution", () => runDisplay.SizeFromCommandLine ? (runDisplay.ForcesSize ? $"{runDisplay.Width} × {runDisplay.Height}" : "Current")
-                : _prefs.Width == 0 ? "Current" : $"{_prefs.Width} × {_prefs.Height}", d =>
+            Choice(0, "Resolution", ResolutionText, d =>
             {
-                if (runDisplay.SizeFromCommandLine) return;
+                // A hand resize ends the command line's hold, so a later step saves again.
+                if (CommandLineOwnsSize) return;
                 int index = _resolutions.IndexOf(new Vector2Int(_prefs.Width, _prefs.Height));
                 var size = _resolutions[Cycle(index, d, _resolutions.Count)]; _prefs.Width = size.x; _prefs.Height = size.y;
+                if (size.x == 0) Sizes.HoldCurrent(Screen.width, Screen.height);
+                else Sizes.Expect(size.x, size.y);
                 ApplyWindow(_prefs);
             }, commandLine: runDisplay.SizeFromCommandLine);
             Choice(0, "Window mode", () => runDisplay.ModeFromCommandLine
@@ -458,6 +460,30 @@ namespace FFXU.Runtime.UI
 
         /// <summary>This run's window: command line over the saved choice. Set before any Settings page is built.</summary>
         internal static DisplayChoice RunDisplay { get; private set; }
+        internal static readonly WindowSizeWatch Sizes = new();
+        /// <summary>The command line still owns the size: no hand resize has settled away from it.</summary>
+        internal static bool CommandLineOwnsSize => Sizes.CommandLineOwns;
+
+        private string ResolutionText()
+        {
+            if (CommandLineOwnsSize)
+                return RunDisplay.ForcesSize ? $"{RunDisplay.Width} × {RunDisplay.Height}" : "Current";
+            if (Sizes.Live && (Sizes.LiveWidth != _prefs.Width || Sizes.LiveHeight != _prefs.Height))
+                return $"{Sizes.LiveWidth} × {Sizes.LiveHeight}";
+            return _prefs.Width == 0 ? "Current" : $"{_prefs.Width} × {_prefs.Height}";
+        }
+
+        /// <summary>A settled windowed resize, from the keeper. Does not apply a size: the window is already there.</summary>
+        internal static void ObserveWindow(int width, int height, bool windowed, double now)
+        {
+            if (!Sizes.Observe(width, height, windowed, now)) return;
+            var prefs = UserSettings.Current;
+            prefs.Width = Sizes.SavedWidth;
+            prefs.Height = Sizes.SavedHeight;
+            prefs.Save(Paths.Data);
+            if (!Application.isBatchMode) WriteSavedScreenPrefs(prefs);
+            Debug.Log($"ffx: display: resize saved {prefs.Width}x{prefs.Height}");
+        }
 
         /// <summary>The Resolution row's save, also used by the display self-check. A command-line size is not applied.</summary>
         internal static void SaveDisplaySize(int width, int height)
@@ -466,7 +492,7 @@ namespace FFXU.Runtime.UI
             prefs.Width = width;
             prefs.Height = height;
             prefs.Save(Paths.Data);
-            if (!RunDisplay.SizeFromCommandLine) ApplyWindow(prefs);
+            if (!RunDisplay.SizeFromCommandLine) { Sizes.Expect(width, height); ApplyWindow(prefs); }
             if (!Application.isBatchMode) WriteSavedScreenPrefs(prefs);
             Debug.Log($"ffx: display: settings saved {prefs.Width}x{prefs.Height}");
         }
@@ -478,6 +504,11 @@ namespace FFXU.Runtime.UI
             if (Application.isBatchMode) return;
             var saved = UserSettings.Current;
             RunDisplay = DisplayChoice.Resolve(saved.Width, saved.Height, saved.WindowMode, saved.Monitor, Environment.GetCommandLineArgs());
+            Sizes.SavedWidth = saved.Width;
+            Sizes.SavedHeight = saved.Height;
+            if (RunDisplay.SizeFromCommandLine && RunDisplay.ForcesSize) Sizes.CommandLine(RunDisplay.Width, RunDisplay.Height);
+            if (UnityEngine.Object.FindAnyObjectByType<WindowSizeKeeper>() == null)
+                new GameObject("FFXU window size") { hideFlags = HideFlags.HideAndDontSave }.AddComponent<WindowSizeKeeper>();
             var s = UserSettings.Effective();
             ApplyFrameLimit(s); ApplyWindow(RunDisplay); ApplyGraphics(s); ApplyAudio(s);
             FpsHud.Visible = FpsHud.Visible || s.ShowFps;
@@ -652,8 +683,15 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Per frame: cursor auto-hide, a settled save, and glow off when it is off.</summary>
+        private int _shownW = int.MinValue, _shownH;
         internal void Tick(bool open, double now)
         {
+            // Only when the window size or the command-line hold changed: an idle open frame must not allocate.
+            bool holdEnded = _rows[DisplayPage].Count > 0 && !CommandLineOwnsSize && _rows[DisplayPage][0].Override != null;
+            bool moved = Sizes.Live && (Sizes.LiveWidth != _shownW || Sizes.LiveHeight != _shownH);
+            if (holdEnded) _rows[DisplayPage][0].Override = null;
+            if (moved) { _shownW = Sizes.LiveWidth; _shownH = Sizes.LiveHeight; }
+            if (open && (holdEnded || moved)) Refresh(DisplayPage, false);
             if (open || !_prefs.AutoHideCursor || UnityEngine.InputSystem.Mouse.current?.delta.ReadValue().sqrMagnitude > 0)
             { _lastPointer = now; if (!Cursor.visible) Cursor.visible = true; }
             else if (now - _lastPointer >= 2 && Cursor.visible) Cursor.visible = false;
@@ -667,5 +705,12 @@ namespace FFXU.Runtime.UI
             _gameVolumes = -1;
             ApplyAudio(UserSettings.Effective());
         }
+    }
+
+    /// <summary>Watches the window every frame, including a run with no game, and saves a settled hand resize.</summary>
+    internal sealed class WindowSizeKeeper : MonoBehaviour
+    {
+        private void Update() => OptionsPanel.ObserveWindow(Screen.width, Screen.height,
+            Screen.fullScreenMode == FullScreenMode.Windowed, Time.realtimeSinceStartupAsDouble);
     }
 }
