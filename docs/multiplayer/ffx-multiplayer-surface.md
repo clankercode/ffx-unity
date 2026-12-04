@@ -559,6 +559,10 @@ golden vectors) comes next.
     only if the pause stops the loop (a `Time.timeScale = 0` pause doesn't).
   - ffx-multiplayer starts a private `--handover` relay on request. Nothing changes now: FFXU has no multiplayer
     client yet.
+- **The desktop mod's side merged (2026-12-05, mod main `0acb142`):** on a legacy relay the mod sends no handover
+  frames and shows no handover UI; on a `--handover` relay it gets bit 2, sends HostCtx at the Start and the end,
+  and answered 74 of 74 probes. Unit gate 1264/0/0 with the 51 judge vectors. The public relay still runs without
+  `--handover`. The client checklist above is unchanged.
 
 ## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
 
