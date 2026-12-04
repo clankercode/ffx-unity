@@ -166,7 +166,10 @@ namespace FFXU.Runtime
                 // a stall at a speed other than 1× switches the stretch off and back on, each without a click: the step across a
                 // switch's join no larger than twice the largest across any other join
                 long switches = state.AudioStretchSwitches - _switches;
-                bool stall = _stallPhase != 2 || game.Speed == 1 || switches >= 2 && state.AudioStretchSwitchStep <= 2 * Math.Max(1, state.AudioStretchJoinStep);
+                // (the stretch off: nothing to switch, and nothing may)
+                bool stall = _stallPhase != 2 || game.Speed == 1 ? true
+                    : !state.AudioStretchEnabled ? switches == 0
+                    : switches >= 2 && state.AudioStretchSwitchStep <= 2 * Math.Max(1, state.AudioStretchJoinStep);
                 for (int i = 0; i < state.AudioUnderrunMs.Length; i++)
                     Debug.Log(FormattableString.Invariant($"ffx: media underrun {i + 1}: game update {state.AudioUnderrunUpdates[i]}, {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0:F2} s before the verdict (the sample's start {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0 - (now - _warmup):F2} s before it); stretch {(state.AudioStretchEnabled ? "on" : "off")}"));
                 for (int i = 0; i < state.AudioStretchStartMs.Length; i++)

@@ -312,7 +312,8 @@ struct StretchState {
     blocks: u64,
     busy_ns: u64,
     worst_ns: u64,
-    /// The largest gap between the game's clock and the sound's (wall seconds), two seconds after the stretch starts.
+    /// The largest gap between the game's clock and the sound's (wall seconds), two seconds after the stretch starts and
+    /// while the game updates (a stall's own first quarter second is not a sync error).
     worst_gap: f64,
     /// When the stretch last started (or changed speed), for that.
     engaged: Option<Instant>,
@@ -603,7 +604,10 @@ impl AudioQueue {
             st.engaged = None;
         } else {
             let since = *st.engaged.get_or_insert(now);
-            if now.duration_since(since).as_secs_f64() >= 2.0 {
+            // not while the updates have stopped (a stall before it is detected: the sound plays on for up to
+            // `GameRate::STALL`, whatever the stretch does), so the worst gap is the sync's in play
+            let waiting = st.rate.since_update(now.duration_since(st.start).as_secs_f64()) > 0.1;
+            if now.duration_since(since).as_secs_f64() >= 2.0 && !waiting {
                 st.worst_gap = st.worst_gap.max((st.rate.gap() / rate).abs());
             }
         }

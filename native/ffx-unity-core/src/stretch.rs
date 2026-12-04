@@ -463,6 +463,12 @@ impl GameRate {
         self.gap
     }
 
+    /// Seconds since the last observation that saw an update, at `now` (the time a stall has run, while it is detected).
+    #[must_use]
+    pub fn since_update(&self, now: f64) -> f64 {
+        now - self.last_change
+    }
+
     /// Keeps the sound at 1× for now (the stretch may not start yet): the clocks start again at the next observation.
     pub fn hold(&mut self) -> f64 {
         self.anchor = None;
