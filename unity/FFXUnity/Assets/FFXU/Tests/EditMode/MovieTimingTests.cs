@@ -10,6 +10,45 @@ namespace FFXU.Tests.EditMode
     {
         private const double NativeFps = 30000.0 / 1001;
 
+        /// <summary>The stock movie's picture follows the heard sound: the game's movie time less the mix behind the ears
+        /// (the native queue and the stretch, movie seconds) and Unity's buffer at the stretch's rate, played at that
+        /// rate. However the game's speed jumps, the picture is where the sound is.</summary>
+        [Test]
+        public void TheStockPictureIsWhereTheHeardSoundIs()
+        {
+            var (time, rate) = MovieView.SoundClock(10, false, .2, .085, 1.5, 1.15);
+            Assert.That(time, Is.EqualTo(10 - .2 - .085 * 1.5).Within(1e-9));
+            Assert.That(rate, Is.EqualTo(1.5), "the picture plays at the heard sound's rate, not the game's measured one");
+            (time, rate) = MovieView.SoundClock(10, false, .1, .085, 1, 1);
+            Assert.That(time, Is.EqualTo(10 - .185).Within(1e-9), "×1: the queue and the buffer");
+            Assert.That(MovieView.SoundClock(.05, false, .2, .085, 2, 2).time, Is.EqualTo(0), "never before the start");
+        }
+
+        /// <summary>A replacement with its own soundtrack is Unity's sound: the game's movie time and measured rate as
+        /// they are. A missing or bad rate from the native side falls back to 1×.</summary>
+        [Test]
+        public void AReplacementsOwnSoundtrackKeepsTheGamesTime()
+        {
+            var (time, rate) = MovieView.SoundClock(10, true, .2, .085, 1.5, 1.15);
+            Assert.That(time, Is.EqualTo(10));
+            Assert.That(rate, Is.EqualTo(1.15));
+            (time, rate) = MovieView.SoundClock(10, false, double.NaN, .085, double.NaN, 2);
+            Assert.That(rate, Is.EqualTo(1));
+            Assert.That(time, Is.EqualTo(10 - .085).Within(1e-9));
+        }
+
+        /// <summary>A movie the game ended plays its last frames out with their queued sound: what was behind, in wall
+        /// seconds at the movie's rate, at most half a second.</summary>
+        [Test]
+        public void AnEndedMoviePlaysOutWhatWasBehindAtMostHalfASecond()
+        {
+            Assert.That(MovieView.EndTail(.2, 2), Is.EqualTo(.1).Within(1e-9));
+            Assert.That(MovieView.EndTail(.15, 1), Is.EqualTo(.15).Within(1e-9));
+            Assert.That(MovieView.EndTail(3, 1), Is.EqualTo(.5));
+            Assert.That(MovieView.EndTail(double.NaN, 1), Is.EqualTo(0));
+            Assert.That(MovieView.EndTail(.2, 0), Is.EqualTo(.5), "a stopped rate counts as a quarter: still bounded");
+        }
+
         [Test]
         public void AtOtherSpeedsTheDecoderSeeksToCatchUpFromMoreThanASecondBehind()
         {

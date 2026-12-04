@@ -47,8 +47,9 @@ namespace FFXU.Runtime.Media
         private readonly SeekGate _seek = new();
         private double _prepareDeadline;
         private double _traceAt;
-        private double _latencyAt;
         private double _endedAt;
+        /// <summary>When a movie the game ended stops playing out its last frames (0: not ending).</summary>
+        private double _tailUntil;
         private const double SecondsPerFrame = 1001.0 / 30000;
         private readonly RateMeter _rate = new();
         /// <summary>The movie time (seconds) the picture should show, from the last update; for the self-test.</summary>
@@ -59,9 +60,9 @@ namespace FFXU.Runtime.Media
         /// <summary>Decoder seeks since start, and the wall seconds the last one at another speed took; for the self-test.</summary>
         internal int Seeks { get; private set; }
         internal double LastSeekTook => _seek.LastTook;
-        /// <summary>What lies between the game's movie frame and what is heard: the native queue's mean plus Unity's
-        /// DSP buffer, in seconds. The picture is shown that much later so it meets its sound.</summary>
-        private double _soundDelay;
+        /// <summary>Movie seconds the picture is held behind the game's movie frame for its sound (the heard sound's clock),
+        /// from the last update; for the self-test.</summary>
+        internal double HeardBehind { get; private set; }
         private float _master = 1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -158,7 +159,7 @@ namespace FFXU.Runtime.Media
             if (GameSettings.Flag("selftest-movie") && Time.realtimeSinceStartupAsDouble > _traceAt)
             {
                 _traceAt = Time.realtimeSinceStartupAsDouble + 2;
-                Debug.Log($"ffx: movie trace: native player={state.player:x}/{_active.player:x} open={state.seq}/{_active.seq} id={state.id} frame={state.frame} playing={state.playing} paused={state.paused} ended={state.ended} skip pending={state.skip_pending} applied={state.skip_applied} unity prepared={_video.isPrepared} frame={_video.frame} playing={_video.isPlaying} visible={_visible} delay={_soundDelay * 1000:F0}ms");
+                Debug.Log($"ffx: movie trace: native player={state.player:x}/{_active.player:x} open={state.seq}/{_active.seq} id={state.id} frame={state.frame} playing={state.playing} paused={state.paused} ended={state.ended} skip pending={state.skip_pending} applied={state.skip_applied} unity prepared={_video.isPrepared} frame={_video.frame} playing={_video.isPlaying} visible={_visible} behind={HeardBehind * 1000:F0}ms");
             }
             if (state.player != _active.player || state.seq != _active.seq) return;
             if (_skipping && (state.ended || !state.playing))
@@ -168,7 +169,17 @@ namespace FFXU.Runtime.Media
                 else if (Time.realtimeSinceStartupAsDouble - _endedAt > 2) Close();
                 return;
             }
-            if (state.ended || (!state.playing && _visible)) { Close(); return; }
+            if (state.ended || (!state.playing && _visible))
+            {
+                // The picture follows the heard sound, which is still in the queue when the game ends the movie: its last
+                // frames play out with it (at most what was behind, in wall seconds), then the view closes.
+                if (_tailUntil == 0 && _visible && !_failed && !_skipping && _video.isPlaying)
+                    _tailUntil = Time.realtimeSinceStartupAsDouble + EndTail(HeardBehind, _rate.Rate);
+                bool atLast = _video.frameCount > 0 && _video.frame >= (long)_video.frameCount - 1;
+                if (_tailUntil > 0 && Time.realtimeSinceStartupAsDouble < _tailUntil && !atLast) return;
+                Close();
+                return;
+            }
             if (_skipping)
             {
                 // The native side refused the request it had accepted (the movie forbids skips): picture and sound back.
@@ -224,20 +235,19 @@ namespace FFXU.Runtime.Media
                 OnError(_video, "decoder did not prepare within 10 seconds");
             if (_failed || !_video.isPrepared || !state.playing) return;
             bool paused = state.paused || host?.View.Current?.World.Paused == true || game.IsPaused;
-            if (Time.realtimeSinceStartupAsDouble >= _latencyAt)
-            {
-                _latencyAt = Time.realtimeSinceStartupAsDouble + .5;
-                _soundDelay = SoundDelay(game);
-            }
-            // The stock movie's sound comes through the game's mix (its queue and Unity's DSP buffer); the picture
-            // is shown that much behind the game's frame so the two meet. A replacement's own sound is Unity's.
+            // The stock movie's sound comes through the game's mix (the native queue, the time-stretch, Unity's DSP
+            // buffer): the heard sound is the picture's clock (B18), so lip-sync holds by construction whatever the
+            // game's speed does. A replacement with its own soundtrack is Unity's sound: the game's frame as it is.
             double speed = game.Speed;
             double now = Time.realtimeSinceStartupAsDouble;
-            double rate = _rate.Observe(state.frame, now, paused, speed);
+            double measured = _rate.Observe(state.frame, now, paused, speed);
             bool follow = speed != 1 && _video.canSetPlaybackSpeed;
-            double delay = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0 ? 0 : _soundDelay;
-            // Delay is measured in wall seconds; the playhead is in movie seconds.
-            double time = Math.Max(0, Math.Max(0, state.frame) * SecondsPerFrame - delay * rate);
+            bool ownSound = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0;
+            double behind = FfxGame.AudioHeardBehind(out double heardRate);
+            AudioSettings.GetDSPBufferSize(out int dspFrames, out int dspBuffers);
+            double dsp = (double)dspFrames * dspBuffers / Math.Max(1, AudioSettings.outputSampleRate);
+            var (time, rate) = SoundClock(state.frame * SecondsPerFrame, ownSound, behind, dsp, heardRate, measured);
+            HeardBehind = ownSound ? 0 : behind + dsp * heardRate;
             double last = _video.length > 0 ? Math.Max(0, _video.length - 1 / Math.Max(1, _video.frameRate)) : 0;
             if (_active.looping && _video.length > 0) time %= _video.length;
             else if (_video.length > 0) time = Math.Min(time, last);
@@ -280,6 +290,27 @@ namespace FFXU.Runtime.Media
                     _fade.style.backgroundColor = fade.Colour;
             }
         }
+
+        /// <summary>The movie time the picture shows and the rate it plays at. The stock movie's sound is the game's mix, so
+        /// the picture follows the heard sound (the master clock): the game's movie time <paramref name="game"/> less what
+        /// lies between the mixer and the ears, the native queue and the time-stretch's <paramref name="behind"/> (mix
+        /// seconds, which are movie seconds: the movie's sound plays in the mix at its own rate) and Unity's DSP buffer
+        /// <paramref name="dsp"/> (wall seconds, played at the stretch's <paramref name="heardRate"/>); the picture plays
+        /// at that rate too. A replacement with its own soundtrack (<paramref name="ownSound"/>) is Unity's sound: the
+        /// game's movie time as it is, at the native movie's <paramref name="measured"/> rate. Movie seconds.</summary>
+        internal static (double time, double rate) SoundClock(double game, bool ownSound, double behind, double dsp,
+            double heardRate, double measured)
+        {
+            if (ownSound) return (Math.Max(0, game), measured);
+            double rate = double.IsFinite(heardRate) && heardRate > 0 ? heardRate : 1;
+            double lag = Math.Max(0, (double.IsFinite(behind) ? behind : 0) + dsp * rate);
+            return (Math.Max(0, game - lag), rate);
+        }
+
+        /// <summary>Wall seconds a movie the game ended keeps playing (its last frames, whose sound is still queued):
+        /// <paramref name="behind"/> movie seconds at <paramref name="rate"/>, at most half a second.</summary>
+        internal static double EndTail(double behind, double rate)
+            => Math.Clamp((double.IsFinite(behind) ? behind : 0) / Math.Max(.25, double.IsFinite(rate) ? rate : 1), 0, .5);
 
         /// <summary>The decoder's playback speed: 1 at normal speed; otherwise the native movie's rate, trimmed by at most 8%
         /// against <paramref name="lead"/> (picture minus game, movie seconds). Trim rather than seek at nonstandard rates:
@@ -383,6 +414,8 @@ namespace FFXU.Runtime.Media
         internal sealed class RateMeter
         {
             private double _at, _rate = 1;
+            /// <summary>The last rate measured (movie seconds a wall second).</summary>
+            public double Rate => _rate;
             private long _frame;
             private bool _ready, _fresh = true;
 
@@ -412,22 +445,6 @@ namespace FFXU.Runtime.Media
                 }
                 return requested == 1 ? 1 : _rate;
             }
-        }
-
-        /// <summary>The native queue's mean delay, the time-stretch's delay at other speeds, and Unity's DSP buffer, in
-        /// seconds (capped at half a second).</summary>
-        private static double SoundDelay(FfxGame game)
-        {
-            AudioSettings.GetDSPBufferSize(out int frames, out int buffers);
-            double dsp = (double)frames * buffers / Math.Max(1, AudioSettings.outputSampleRate);
-            double queue = 0;
-            try
-            {
-                var state = game.State;
-                queue = (state.AudioMeanQueuedMs + state.AudioStretchMs) / 1000;
-            }
-            catch (InvalidOperationException) { }
-            return Math.Clamp(queue + dsp, 0, .5);
         }
 
         private void ImportStock()
@@ -502,7 +519,7 @@ namespace FFXU.Runtime.Media
             _stock = null;
             _replacement = null;
             _failed = _requested = _skipping = false;
-            _endedAt = 0;
+            _endedAt = _tailUntil = 0;
             Playback = new MoviePlayback();
         }
 

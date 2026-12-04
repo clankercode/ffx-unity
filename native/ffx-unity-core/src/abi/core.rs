@@ -260,6 +260,24 @@ pub extern "C" fn ffxu_audio_set_stretch(on: i32) -> i32 {
     crate::stretch::set_enabled(on != 0);
     i32::from(crate::stretch::enabled())
 }
+/// How far the heard sound is behind the game's mixer, in seconds of the mix (the native queue and the time-stretch,
+/// not Unity's own buffer), and in `rate` (when not null) the rate the mix is stretched at now (1: as it is): a stock
+/// movie's picture is shown that much behind the game's movie frame, at that rate (the heard sound is its clock). Cheap
+/// (no JSON); 0 and 1 before the output runs.
+///
+/// # Safety
+/// `rate` is null or points to a writable `f64`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_audio_heard_behind(rate: *mut f64) -> f64 {
+    let (behind, r) = BRIDGE
+        .get()
+        .map_or((0.0, 1.0), |b| (b.audio.heard_behind() / f64::from(crate::platform::AUDIO_RATE), b.audio.stretch_rate()));
+    if !rate.is_null() {
+        // SAFETY: the caller passes null or a writable f64
+        unsafe { rate.write(r) };
+    }
+    behind
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {
     unsafe { with_game(g, |g| g.speed()) }
