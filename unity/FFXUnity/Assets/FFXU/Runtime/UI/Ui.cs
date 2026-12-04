@@ -650,6 +650,9 @@ namespace FFXU.Runtime.UI
             else { _heldNotice = message; _heldSeconds = seconds; }
         }
 
+        /// <summary>The menu-over check: the save toast up, so its place in the draw order can be pictured.</summary>
+        internal void ShowNoticeForTest(string message) => ShowSaveNotice(message, 30);
+
         private void ShowSaveNotice(string message, double seconds)
         {
             _pageToast = false; // the Saves page's Quick save sets it again after this call
