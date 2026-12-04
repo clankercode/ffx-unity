@@ -737,6 +737,10 @@ pub enum MovieHeard {
     At(f64),
 }
 
+/// Reads whose delivered frames the movie clock keeps (about 2.7 s of the stream; what is heard is a few chunks behind
+/// the last read).
+const CLOCK_KEPT: usize = 32;
+
 /// The movie's sound in the game's mix, from its reads (B18). ffx-host mixes the movie's stream as one more voice at
 /// the mix's rate and reads its next chunk once the play position passes each multiple of [`CHUNK_FRAMES`]; the read
 /// runs in the next `EventSystem::update`, late when the game thread lags. So read `n` (from 1; `createSound` makes
@@ -744,6 +748,11 @@ pub enum MovieHeard {
 /// meets: the anchor is the lowest of the last reads' bounds, the next lowest really (a read can see the mix a block
 /// before the feeder counted it). The game's movie frame is not this: it follows the picture's decoder, which drifts
 /// from the sound by up to 160 ms above 1×.
+///
+/// A read is not always the movie's sound: the game's reader writes nothing while its player prebuffers (and
+/// `createSound`'s two reads come before it has a player at all), and stops short when its packet queue runs dry (its
+/// thread busy decoding the picture). The rest of the chunk stays silence. So the stream's position is mapped onto the
+/// movie's own sound through what each read delivered.
 #[derive(Debug, Default, Clone)]
 pub struct MovieClock {
     sound: u32,
@@ -752,6 +761,14 @@ pub struct MovieClock {
     /// Reads more than a chunk late: the stream had a chunk ahead, so its voice ran dry or its channel was paused, and
     /// its sound slipped against the mix.
     slips: u32,
+    /// The last reads: (the movie's frames delivered before it, frames it delivered), by read number modulo
+    /// [`CLOCK_KEPT`].
+    kept: [(f64, f64); CLOCK_KEPT],
+    /// The movie's frames delivered so far.
+    content: f64,
+    /// Silence in the stream after the movie's sound began: frames and the reads that came short.
+    gap_frames: f64,
+    short_reads: u32,
 }
 
 impl MovieClock {
@@ -760,15 +777,22 @@ impl MovieClock {
         *self = Self::default();
     }
 
-    /// Sound `sound`'s callback read a chunk with `mixed` frames of the game's mix pushed so far. The first sound read
-    /// is the movie's; others are ignored.
-    pub fn read(&mut self, sound: u32, mixed: f64) {
+    /// Sound `sound`'s callback read a chunk, delivering `delivered` frames of the movie's sound (the rest silence),
+    /// with `mixed` frames of the game's mix pushed so far. The first sound read is the movie's; others are ignored.
+    pub fn read(&mut self, sound: u32, mixed: f64, delivered: f64) {
         if self.reads == 0 {
             self.sound = sound;
         } else if sound != self.sound {
             return;
         }
         self.reads += 1;
+        let delivered = delivered.clamp(0.0, CHUNK_FRAMES);
+        if self.content > 0.0 && delivered < CHUNK_FRAMES {
+            self.gap_frames += CHUNK_FRAMES - delivered;
+            self.short_reads += 1;
+        }
+        self.kept[self.reads as usize % CLOCK_KEPT] = (self.content, delivered);
+        self.content += delivered;
         if self.reads > 2 {
             let played = f64::from(self.reads - 2) * CHUNK_FRAMES;
             let bound = mixed - played;
@@ -794,6 +818,12 @@ impl MovieClock {
         self.slips
     }
 
+    /// Silence in the stream after the movie's sound began: (frames, reads that came short).
+    #[must_use]
+    pub fn gaps(&self) -> (f64, u32) {
+        (self.gap_frames, self.short_reads)
+    }
+
     /// Where the stream's start is in the mix (frames), once it plays.
     fn anchor(&self) -> Option<f64> {
         let kept = (self.reads.checked_sub(2)? as usize).min(CLOCK_READS);
@@ -806,8 +836,9 @@ impl MovieClock {
         Some(if kept > 2 { b[1] } else { b[0] })
     }
 
-    /// The movie's frames heard when the mix's frame `heard` is (the mix as heard, in pushed frames), never past the
-    /// chunk the next read starts (a paused channel, a stalled read).
+    /// The movie's own sound heard when the mix's frame `heard` is (the mix as heard, in pushed frames): the stream's
+    /// position, never past the end of what was read (a paused channel, a stalled read: the voice holds still there),
+    /// mapped through what each read delivered.
     #[must_use]
     pub fn heard(&self, heard: f64) -> MovieHeard {
         match self.reads {
@@ -815,8 +846,15 @@ impl MovieClock {
             1 | 2 => MovieHeard::NotYet,
             n => {
                 let anchor = self.anchor().unwrap_or(heard);
-                let cap = f64::from(n - 1) * CHUNK_FRAMES;
-                MovieHeard::At((heard - anchor).clamp(0.0, cap))
+                let cap = f64::from(n) * CHUNK_FRAMES;
+                let at = (heard - anchor).clamp(0.0, cap);
+                // stream chunk k is read k + 1; older than the kept reads: the oldest kept one's start
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a chunk number
+                let chunk = (at / CHUNK_FRAMES).floor() as u32;
+                let read = (chunk + 1).max((n + 1).saturating_sub(CLOCK_KEPT as u32));
+                let within = (at - f64::from(read - 1) * CHUNK_FRAMES).max(0.0);
+                let (before, delivered) = self.kept[read as usize % CLOCK_KEPT];
+                MovieHeard::At(before + within.min(delivered))
             }
         }
     }
@@ -838,6 +876,12 @@ pub fn movie_heard(heard: f64) -> MovieHeard {
 #[must_use]
 pub fn movie_slips() -> u32 {
     movie_clock().lock().map_or(0, |c| c.slips())
+}
+
+/// Silence in the manager's movie's stream after its sound began: (frames, reads that came short).
+#[must_use]
+pub fn movie_gaps() -> (f64, u32) {
+    movie_clock().lock().map_or((0.0, 0), |c| c.gaps())
 }
 
 /// The skip asked for the manager's movie, and what became of it (the
@@ -1248,6 +1292,17 @@ fn movie_terminate(e: &mut Exec, args: &Args) -> Ret {
     ret
 }
 
+/// What the movie's read hook writes before the game's reader (an i16 the reader's clamped output rarely makes): the
+/// untouched tail is what the reader did not deliver.
+const SENTINEL: [u8; 2] = (-32_757_i16).to_le_bytes();
+
+/// The bytes at the end of `pcm` (whole stereo 16-bit frames) still [`SENTINEL`]: what the game's reader left.
+fn untouched_tail(pcm: &[u8]) -> u32 {
+    let (frames, _) = pcm.as_chunks::<4>();
+    let left = frames.iter().rev().take_while(|f| f[..2] == SENTINEL && f[2..] == SENTINEL).count();
+    u32::try_from(left * 4).unwrap_or(0)
+}
+
 /// The RMS (0..1) of 16-bit PCM.
 fn pcm_rms(bytes: &[u8]) -> f32 {
     let (samples, _) = bytes.as_chunks::<2>();
@@ -1265,22 +1320,54 @@ fn pcm_rms(bytes: &[u8]) -> f32 {
 }
 
 fn movie_read(e: &mut Exec, args: &Args) -> Ret {
-    let ret = e
-        .call_original(READ, Conv::Stdcall, args)
-        .unwrap_or(Ret::eax(0));
     let (data, len) = (
         args.stack.get(1).copied().unwrap_or(0),
         args.stack.get(2).copied().unwrap_or(0),
     );
-    if data == 0 || len == 0 || len > 1 << 20 {
+    let fits = data != 0 && len != 0 && len <= 1 << 20;
+    // FFXU's pause parks the game thread, not the FMOD thread that reads the movie's sound: the reader would go on
+    // pulling the movie's sound under the menu. Parked, the stream gets silence and the movie stays where it paused
+    // (its picture with it: nothing is delivered).
+    if fits && crate::game::parked() {
+        e.mem().write_bytes(data, &vec![0u8; len as usize]);
+        if let Some(b) = crate::game::BRIDGE.get()
+            && let Ok(mut c) = movie_clock().lock()
+        {
+            #[allow(clippy::cast_precision_loss)] // frames
+            c.read(args.stack.first().copied().unwrap_or(0), b.audio.mixed_frames() as f64, 0.0);
+        }
+        READ_LEVEL.store(0.0f32.to_bits(), Ordering::Release);
+        return Ret::eax(0);
+    }
+    // what the game's reader writes: it fills from the start and leaves the rest (a prebuffer, a dry packet queue)
+    if fits {
+        e.mem().write_bytes(data, &SENTINEL.repeat(len as usize / 2));
+    }
+    let ret = e
+        .call_original(READ, Conv::Stdcall, args)
+        .unwrap_or(Ret::eax(0));
+    if !fits {
         return ret;
     }
-    // where the mix is at this read: the movie's sound clock
-    if let Some(b) = crate::game::BRIDGE.get()
-        && let Ok(mut c) = movie_clock().lock()
     {
-        #[allow(clippy::cast_precision_loss)] // frames
-        c.read(args.stack.first().copied().unwrap_or(0), b.audio.mixed_frames() as f64);
+        let mut pcm = vec![0u8; len as usize];
+        e.mem().read_bytes(data, &mut pcm);
+        let left = untouched_tail(&pcm);
+        if left > 0 {
+            // the stream gets silence there, as before
+            e.mem().write_bytes(data + (len - left), &vec![0u8; left as usize]);
+        }
+        // where the mix is at this read, and how much of the movie's sound came: the movie's sound clock
+        if let Some(b) = crate::game::BRIDGE.get()
+            && let Ok(mut c) = movie_clock().lock()
+        {
+            #[allow(clippy::cast_precision_loss)] // frames
+            c.read(
+                args.stack.first().copied().unwrap_or(0),
+                b.audio.mixed_frames() as f64,
+                f64::from((len - left) / 4),
+            );
+        }
     }
     let skipped = SKIP_SILENCE.load(Ordering::Acquire);
     if MOVIE_MUTED.load(Ordering::Acquire) || skipped {
@@ -1411,35 +1498,35 @@ mod tests {
         let mut c = MovieClock::default();
         // nothing read: no sound track (the picture keeps the game's time)
         assert_eq!(c.heard(200_000.0), MovieHeard::NoSound);
-        // createSound's two reads say nothing about where it plays
-        c.read(sound, 40_000.0);
-        c.read(sound, 40_000.0);
+        // createSound's two reads say nothing about where it plays (full here: this test is the mix's anchor alone)
+        c.read(sound, 40_000.0, CHUNK_FRAMES);
+        c.read(sound, 40_000.0, CHUNK_FRAMES);
         assert_eq!(c.heard(200_000.0), MovieHeard::NotYet);
         // the reads as the play position passes each chunk: some late (a slow game update), one a block early (the
         // feeder mixed the block but had not pushed it yet)
         let late = [0.0, 3_000.0, 4_000.0, 400.0, 1_600.0, 0.0, 3_800.0, -1_600.0, 200.0, 2_500.0];
         for (k, l) in late.iter().enumerate() {
             let n = u32::try_from(k).unwrap() + 3;
-            c.read(sound, read_at(start, n, *l));
+            c.read(sound, read_at(start, n, *l), CHUNK_FRAMES);
         }
         // another stream's read is not this movie's
-        c.read(0x9_9901, 1e9);
+        c.read(0x9_9901, 1e9, CHUNK_FRAMES);
         // read 12 ran once the position passed 10 chunks; half a chunk on
         let heard = start + 10.5 * CHUNK_FRAMES;
         let MovieHeard::At(at) = c.heard(heard) else { panic!("anchored") };
         // within a mix block (33 ms) of the truth, never ahead of it by more than the early read's block
         let truth = heard - start;
         assert!((at - truth).abs() <= 1_600.0, "heard {at}, truth {truth}");
-        // never past the chunk the next read would start (11 chunks: 12 read), whatever the mix says (a paused
+        // never past the end of what was read (12 chunks), whatever the mix says (a paused
         // channel, a stalled game)
         let MovieHeard::At(capped) = c.heard(1e7) else { panic!("anchored") };
-        assert!((capped - 11.0 * CHUNK_FRAMES).abs() < 1e-9, "capped {capped}");
+        assert!((capped - 12.0 * CHUNK_FRAMES).abs() < 1e-9, "capped {capped}");
         // the late reads so far were within a chunk: no slip
         assert_eq!(c.slips(), 0);
         // the channel paused for 10 s of mix: the first read after it slips the anchor
         let resumed = start + 480_000.0;
         for n in 13..=22 {
-            c.read(sound, read_at(resumed, n, 0.0));
+            c.read(sound, read_at(resumed, n, 0.0), CHUNK_FRAMES);
         }
         let heard = resumed + 20.5 * CHUNK_FRAMES;
         let MovieHeard::At(after) = c.heard(heard) else { panic!("anchored") };
@@ -1447,7 +1534,7 @@ mod tests {
         assert!((after - truth).abs() <= 1_600.0, "heard {after}, truth {truth}");
         assert_eq!(c.slips(), 1);
         // a read two chunks late: the voice ran dry for one
-        c.read(sound, read_at(resumed, 23, 2.0 * CHUNK_FRAMES));
+        c.read(sound, read_at(resumed, 23, 2.0 * CHUNK_FRAMES), CHUNK_FRAMES);
         assert_eq!(c.slips(), 2);
         // it ran dry for a chunk: what is heard is a chunk behind where it was
         let MovieHeard::At(slipped) = c.heard(heard + 2.0 * CHUNK_FRAMES) else { panic!("anchored") };
@@ -1468,6 +1555,52 @@ mod tests {
             ended: false,
             no_skip: false,
         }
+    }
+
+    /// The game's reader delivers nothing in `createSound`'s reads and its prebuffer and comes short when its packets run
+    /// dry: what is heard is the movie's own sound, not the stream's position.
+    #[test]
+    fn the_heard_movie_skips_the_silence_its_reader_left() {
+        let (sound, start) = (0x1_2501, 96_000.0);
+        let mut c = MovieClock::default();
+        c.read(sound, 40_000.0, 0.0);
+        c.read(sound, 40_000.0, 0.0);
+        // read 3 (the prebuffer): nothing; 4 on full; 5 half; then full
+        let delivered = [0.0, CHUNK_FRAMES, 2_048.0, CHUNK_FRAMES, CHUNK_FRAMES, CHUNK_FRAMES];
+        for (k, d) in delivered.iter().enumerate() {
+            let n = u32::try_from(k).unwrap() + 3;
+            // on time, at the chunk's very frame (this test is the mapping alone)
+            c.read(sound, start + f64::from(n - 2) * CHUNK_FRAMES, *d);
+        }
+        let at = |stream: f64| match c.heard(start + stream) {
+            MovieHeard::At(f) => f,
+            h => panic!("{h:?}"),
+        };
+        // chunks 0..3 (reads 1-3) are silence: the movie's sound has not begun
+        assert!(at(2.5 * CHUNK_FRAMES).abs() < 1e-9);
+        // chunk 3 (read 4) is its first 4,096 frames
+        assert!((at(3.25 * CHUNK_FRAMES) - 1_024.0).abs() < 1e-9);
+        // chunk 4 (read 5) delivered half: its second half holds the sound where it stopped
+        assert!((at(4.25 * CHUNK_FRAMES) - (CHUNK_FRAMES + 1_024.0)).abs() < 1e-9);
+        assert!((at(4.75 * CHUNK_FRAMES) - (CHUNK_FRAMES + 2_048.0)).abs() < 1e-9);
+        assert!((at(5.5 * CHUNK_FRAMES) - (CHUNK_FRAMES + 2_048.0 + 2_048.0)).abs() < 1e-9);
+        // the short read after the sound began is a gap; the prebuffer before it is not
+        assert_eq!(c.gaps(), (2_048.0, 1));
+    }
+
+    #[test]
+    fn the_readers_untouched_tail_is_counted_in_whole_frames() {
+        let s = SENTINEL;
+        let mut pcm = vec![1u8, 2, 3, 4];
+        pcm.extend(s.repeat(6));
+        assert_eq!(untouched_tail(&pcm), 12);
+        // a sentinel sample in the delivered sound, not at the end, is sound
+        let mut pcm = [s, s].concat();
+        pcm.extend([1u8, 2, 3, 4]);
+        assert_eq!(untouched_tail(&pcm), 0);
+        // one channel's sentinel only: delivered
+        let pcm = [s, [0, 0]].concat();
+        assert_eq!(untouched_tail(&pcm), 0);
     }
 
     #[test]

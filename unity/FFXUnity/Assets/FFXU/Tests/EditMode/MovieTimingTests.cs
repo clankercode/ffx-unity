@@ -39,6 +39,37 @@ namespace FFXU.Tests.EditMode
             Assert.That(rate, Is.EqualTo(1.9));
         }
 
+        /// <summary>On the heard sound's clock the decoder runs at the sound's measured rate, closing its lead over a fifth
+        /// of a second (at most half the rate either way), and holds once a frame ahead.</summary>
+        [Test]
+        public void ThePictureFollowsTheHeardRateAndClosesItsLeadFast()
+        {
+            Assert.That(MovieView.FollowSpeed(1.5, 0), Is.EqualTo(1.5f).Within(1e-6));
+            Assert.That(MovieView.FollowSpeed(1.5, -.03), Is.EqualTo(1.65f).Within(1e-5), "30 ms behind: 10% faster");
+            Assert.That(MovieView.FollowSpeed(1.5, -.5), Is.EqualTo(2.25f).Within(1e-5), "at most half the rate faster");
+            Assert.That(MovieView.FollowSpeed(1, .5), Is.EqualTo(.5f).Within(1e-5), "at most half slower");
+            Assert.That(MovieView.FollowSpeed(double.NaN, double.NaN), Is.EqualTo(1f));
+            Assert.That(MovieView.HoldOnSound(false, .02, 30), Is.False);
+            Assert.That(MovieView.HoldOnSound(false, .04, 30), Is.True, "over a frame ahead: hold");
+            Assert.That(MovieView.HoldOnSound(true, .02, 30), Is.True, "held until half a frame");
+            Assert.That(MovieView.HoldOnSound(true, .01, 30), Is.False);
+            Assert.That(MovieView.HoldOnSound(false, 2, 30), Is.False, "a second ahead is a seek's, not a hold's");
+        }
+
+        /// <summary>The heard pace is the heard movie seconds over a third of a second; a pause, no sound or a restart
+        /// starts it again.</summary>
+        [Test]
+        public void TheHeardPaceIsTheSoundsRateOverAThirdOfASecond()
+        {
+            var pace = new MovieView.HeardPace();
+            double rate = 0;
+            for (int i = 0; i <= 30; i++) rate = pace.Observe(1.5 * i / 60.0, i / 60.0, false);
+            Assert.That(rate, Is.EqualTo(1.5).Within(1e-9));
+            Assert.That(pace.Observe(.5, .52, true), Is.Zero, "paused");
+            Assert.That(pace.Observe(.6, .55, false), Is.Zero, "too little since the pause");
+            Assert.That(pace.Observe(-1, .6, false), Is.Zero, "no sound track");
+        }
+
         /// <summary>A replacement with its own soundtrack is Unity's sound: the game's movie time and measured rate as
         /// they are. A missing or bad rate from the native side falls back to 1×.</summary>
         [Test]
