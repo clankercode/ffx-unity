@@ -39,6 +39,10 @@ entry, move it into that lane's brief and delete it here.
   shows the game loading `znkd10`'s `znkd10_sky.dds` and `znkd10_sky01.dds`, so the textures are read and the sky
   is lost in FFXU's drawing: a missing layer or mesh, or the draw order. Check every `znkd` room against the
   reference pictures and fix it in Classic and Remastered. Goes to the suborchestrator's queue (2026-12-04).
+  - **Owner's hint:** it may be clipping. Sometimes a dark green colour shows where the sky should be, and stars do
+    show in the flashback on the bridge with Bahamut's fayth after Sin attacks. So check first whether the sky
+    mesh or dome lies beyond the camera's far plane, or is culled by its bounds, before looking for a missing
+    layer. Compare the far-clip distance FFXU's camera uses in those rooms with the game's own.
 - **The game's text entry draws nothing** (owner, 2026-12-04, build 017, New Game: naming Tidus is a black screen).
   FFXU spots the game's name entry (menu slot 0xe, `PauseView.NameEntryMask`) and sends keys to it as letters, but
   never draws it. The owner wants FFXU's own text box instead: a modal over the scene with the default name filled
