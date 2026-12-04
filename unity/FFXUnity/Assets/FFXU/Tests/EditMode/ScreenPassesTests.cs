@@ -130,7 +130,7 @@ namespace FFXU.Tests
             b.AddRange(new[] { (byte)'B', (byte)'R', (byte)'K', (byte)'S' });
             void W(uint v) => b.AddRange(BitConverter.GetBytes(v));
             void F(float v) => b.AddRange(BitConverter.GetBytes(v));
-            W(update); W(1); W(1); W(1); W(0); F(opacity); W(1); W(0); W((uint)pieces);
+            W(update); W(1); W(1); W(1); W(0); F(opacity); W(1); W(0); W(1280); W(720); W((uint)pieces);
             for (int p = 0; p < pieces; p++)
                 for (int half = 0; half < 2; half++)
                 {
@@ -149,6 +149,7 @@ namespace FFXU.Tests
             var s = new BattleShatter();
             Assert.That(s.Decode(ShatterFrame(90, 0.5f, 2)), Is.True);
             Assert.That((s.Update, s.Renders, s.Captures, s.Armed, s.Once, s.Opacity, s.BattleStatus), Is.EqualTo((90u, 1u, 1u, true, false, 0.5f, 1u)));
+            Assert.That((s.TargetWidth, s.TargetHeight), Is.EqualTo((1280, 720)));
             Assert.That(s.Pieces.Count, Is.EqualTo(2));
             Assert.That(s.Drawn, Is.True);
             var first = s.Pieces[1].First;
