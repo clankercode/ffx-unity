@@ -19,11 +19,9 @@ namespace FFXU.Runtime.SelfTests
         private enum Phase { Settle, Shot, ShotWait, Done }
 
         private Phase _phase = Phase.Settle;
-        private double _changedAt;
-        private int _shotFrames, _wantW, _wantH, _seenW = -1, _seenH = -1;
+        private double _started;
+        private int _shotFrames, _wantW, _wantH;
         private bool _want, _resize;
-        // A slow frame on a shared GPU is not a failure. Fail only once the size has stopped changing.
-        private const double QuietSeconds = 5;
         private string _shot = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -35,6 +33,7 @@ namespace FFXU.Runtime.SelfTests
 
         private void Start()
         {
+            _started = Time.realtimeSinceStartupAsDouble;
             if (GameSettings.Arg("data-dir") == null) { Finish(false, "an explicit --data-dir is required"); return; }
             OptionsPanel.ReleasePrefsOnQuit = true;
             var resize = GameSettings.Arg("display-resize");
@@ -74,16 +73,11 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_phase == Phase.Done) return;
             double now = Time.realtimeSinceStartupAsDouble;
-            if (Screen.width != _seenW || Screen.height != _seenH)
-            { _seenW = Screen.width; _seenH = Screen.height; _changedAt = now; }
-            bool quiet = now - _changedAt >= QuietSeconds;
             if (_phase == Phase.Settle && _resize)
             {
-                bool window = Screen.width == _wantW && Screen.height == _wantH;
-                if (!window && !quiet) return;
                 var saved = UserSettings.Load(Paths.Data);
-                bool held = window && saved.Width == _wantW && saved.Height == _wantH;
-                if (window && !held && !quiet) return;
+                bool held = Screen.width == _wantW && Screen.height == _wantH && saved.Width == _wantW && saved.Height == _wantH;
+                if (!held && now - _started < 4) return;
                 Debug.Log($"ffx: display: window {Screen.width}x{Screen.height}; saved file {saved.Width}x{saved.Height}");
                 Finish(held, held ? "resize saved" : $"wanted {_wantW}x{_wantH} saved, file {saved.Width}x{saved.Height}");
                 return;
@@ -96,7 +90,7 @@ namespace FFXU.Runtime.SelfTests
                 int wantH = choice.SizeFromCommandLine ? choice.Height : _want ? _wantH : choice.Height;
                 bool must = choice.SizeFromCommandLine || _want || choice.ForcesSize;
                 bool matched = !must || Screen.width == wantW && Screen.height == wantH;
-                if (!matched && !quiet) return;
+                if (!matched && now - _started < 3) return;
                 var saved = UserSettings.Load(Paths.Data);
                 Debug.Log($"ffx: display: window {Screen.width}x{Screen.height} {Screen.fullScreenMode}; "
                     + $"saved file {saved.Width}x{saved.Height} mode {saved.WindowMode} monitor {saved.Monitor}");
