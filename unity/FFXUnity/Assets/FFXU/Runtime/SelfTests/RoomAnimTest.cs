@@ -22,15 +22,78 @@ namespace FFXU.Runtime
     /// <c>MapSelfTest.Walk</c>): a way over the walk mesh, the arrow keys held towards it.</item>
     /// <item><c>--room-anim-fps=30,144</c>: the frame rate caps to measure at, one after another (0: uncapped).</item>
     /// <item><c>--room-anim-seconds=5</c>: how long each lasts; <c>--room-anim-shots=6</c>: frames in a row kept
-    /// as pictures at the end of each.</item>
+    /// as pictures at the end of each (up to 600: at a cap of 60 that is a clip of every rendered frame).</item>
+    /// <item><c>--room-anim-expect-frames=N</c>: fail unless some texture animation of the room showed N different
+    /// frames within one measurement (the room's animations stand still otherwise), and unless they stand still
+    /// while the game is held for 1.5 s and go on when it is let go.</item>
+    /// <item><c>--room-anim-shot-scale=N</c>: keep every Nth pixel of the kept pictures each way (a clip of
+    /// hundreds of pictures).</item>
+    /// <item><c>--room-anim-expect-map=N</c> (with <c>--minimap=on</c>): fail unless the minimap's own materials
+    /// took another texture N times within one measurement (an animated surface moves on the minimap too).</item>
     /// <item><c>--room-anim-picture-every=N</c>: read the picture back only every Nth frame (reading every frame
     /// holds the frame rate down; the cells of a frame not read are 0).</item>
     /// </list>
     /// Per frame, in <c>DIR/fps-N.csv</c> (a relative DIR is under the run's data folder): the game's update, the
-    /// effect capture shown (its update, draws, vertices and a sum over them), what of it was drawn, and the picture's
-    /// mean brightness in a 16 x 9 grid. Fails when Unity refused a mesh upload on the way (an effect capture drawn
-    /// with the last capture's vertices).
+    /// effect capture shown (its update, draws, vertices and a sum over them), what of it was drawn, the frame each of
+    /// the room's texture animations shows (<c>tex_frames</c>) and the picture's mean brightness in a 16 x 9 grid.
+    /// Fails when Unity refused a mesh upload on the way (an effect capture drawn with the last capture's vertices).
     /// </summary>
+    /// <summary>
+    /// Stops a walk that cannot arrive, at once (the owner, 2026-12-04: a walk pressed at a story's gate for
+    /// minutes). The walk tells it every frame whether the player has the control and how far is left.
+    /// <list type="bullet">
+    /// <item>No nearer for <see cref="StallSeconds"/> of the player's own control: stuck. Scenes on the way do
+    /// not start the count again, so a guard who turns the player back each time ends the walk too.</item>
+    /// <item><see cref="Scenes"/> scenes that take the control with no step nearer between them: turned back.</item>
+    /// <item>One scene longer than <see cref="SceneSeconds"/>: not confirmed through.</item>
+    /// </list>
+    /// </summary>
+    internal sealed class WalkGuard
+    {
+        internal enum Stop { No, Stuck, TurnedBack, SceneTooLong }
+        internal const double StallSeconds = 5, SceneSeconds = 60;
+        internal const int Scenes = 3;
+        // a step nearer is this much of the way; the control held this long between two scenes makes them two
+        private const float Step = 1;
+        private const double Apart = .25;
+        private float _least = float.MaxValue;
+        private double _stalled, _scene, _control = Apart;
+        private int _scenes;
+
+        /// <summary>A frame of the player's own control, <paramref name="left"/> of the way to go.</summary>
+        internal Stop Walking(double dt, float left)
+        {
+            _control += dt;
+            if (left < _least - Step) { _least = left; _stalled = 0; _scenes = 0; }
+            else _stalled += dt;
+            return _stalled > StallSeconds ? Stop.Stuck : Stop.No;
+        }
+
+        /// <summary>A frame in which a scene has the control.</summary>
+        internal Stop Scene(double dt)
+        {
+            if (_control >= Apart)
+            {
+                _scene = 0;
+                if (++_scenes >= Scenes) return Stop.TurnedBack;
+            }
+            _control = 0;
+            _scene += dt;
+            return _scene > SceneSeconds ? Stop.SceneTooLong : Stop.No;
+        }
+
+        /// <summary>The walk tries another way (the keys the other way round): the count starts again from here.</summary>
+        internal void Again(float left) { _least = left; _stalled = 0; }
+
+        internal static string Why(Stop stop) => stop switch
+        {
+            Stop.Stuck => $"the player is stuck (no nearer for {StallSeconds:F0} s)",
+            Stop.TurnedBack => $"the player is turned back ({Scenes} scenes took the control with no step nearer: the story does not let the player through here)",
+            Stop.SceneTooLong => $"a scene held the player for {SceneSeconds:F0} s",
+            _ => "",
+        };
+    }
+
     internal sealed class RoomAnimTest : MonoBehaviour
     {
         private const int Columns = 16, Rows = 9;
@@ -42,6 +105,10 @@ namespace FFXU.Runtime
         // Unity's refusals of a mesh upload ("Mesh.vertices is too small..."): an effect capture drawn with the last
         // capture's vertices, which is what made build 011's lamps flicker
         private int _meshWarnings;
+        // the room's texture animations (its layers', its 3D map's), and the most frames one of them showed in a measurement
+        private readonly List<(string Kind, TextureAnimations Set)> _animations = new();
+        private int _mostFrames, _mapChanges;
+        private bool _heldOk;
 
         private void OnEnable() => Application.logMessageReceived += OnLog;
         private void OnDisable() => Application.logMessageReceived -= OnLog;
@@ -78,15 +145,42 @@ namespace FFXU.Runtime
                 if (targets.Count == 0) { Finish(false, $"--room-anim-walk: '{step}' is not a map number"); yield break; }
                 if (host.View.Current is { } now && targets.Contains(now.World.Map)) continue;
                 yield return Walk(host, targets, Late);
-                if (_error != null) { Finish(false, _error); yield break; }
+                if (_error != null)
+                {
+                    // where the walk stopped, as a picture (who or what is in the way)
+                    yield return new WaitForEndOfFrame();
+                    var stopped = ScreenCapture.CaptureScreenshotAsTexture();
+                    var rgb = new Texture2D(stopped.width, stopped.height, TextureFormat.RGB24, false);
+                    rgb.SetPixels32(stopped.GetPixels32());
+                    Directory.CreateDirectory(_dir);
+                    File.WriteAllBytes(Path.Combine(_dir, "walk-stopped.png"), rgb.EncodeToPNG());
+                    Destroy(rgb); Destroy(stopped);
+                    Finish(false, _error);
+                    yield break;
+                }
             }
             while (!Late() && (!Settled(host) || StateView3D.Instance?.ModelsPending != 0)) yield return null;
+            // the room's texture animations: their frames' textures are read after the room is shown
+            _animations.Clear();
+            if (StateView3D.Instance is { } world)
+            {
+                if (world.LayerAnimations is { } layers) _animations.Add(("2D", layers));
+                if (world.MapAnimations is { } map) _animations.Add(("3D", map));
+            }
+            while (!Late() && _animations.Exists(a => a.Set.Loading)) yield return null;
             if (Late()) { Finish(false, $"timed out before the room settled: {Where(host)}"); yield break; }
+            foreach (var (kind, set) in _animations)
+            {
+                var text = new StringBuilder($"ffx selftest room-anim: {kind} texture animations, {set.Loaded} of {set.Total} frame texture(s) read:");
+                foreach (var a in set.Animations) text.Append($"\n  {a.Name}: {a.Frames.Length} frames on {a.Materials.Count} material(s), first {a.Frames[0]}");
+                Debug.Log(text.ToString());
+            }
             foreach (var overlay in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
             foreach (var overlay in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
             Directory.CreateDirectory(_dir);
             float seconds = GameSettings.Int("room-anim-seconds", 5);
-            int shots = Mathf.Clamp(GameSettings.Int("room-anim-shots", 6), 0, 24);
+            // a clip: every rendered frame of the last stretch at a 60 fps cap (their pixels are kept until the end)
+            int shots = Mathf.Clamp(GameSettings.Int("room-anim-shots", 6), 0, 600);
             var summary = new StringBuilder();
             foreach (var word in (GameSettings.Arg("room-anim-fps") ?? "30,144").Split(','))
             {
@@ -96,7 +190,51 @@ namespace FFXU.Runtime
                 for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
                 yield return Measure(host, fps, seconds, shots, summary);
             }
-            Finish(_meshWarnings == 0, $"{Where(host)}:{summary} {_meshWarnings} refused mesh upload(s) since the start");
+            int expect = GameSettings.Int("room-anim-expect-frames", 0);
+            if (expect > 0 && _animations.Count > 0) yield return Held(host, summary);
+            string why = $"{Where(host)}:{summary} {_meshWarnings} refused mesh upload(s) since the start";
+            if (expect > 0 && _mostFrames < expect)
+            { Finish(false, $"no texture animation showed {expect} frames (the most was {_mostFrames}); {why}"); yield break; }
+            if (expect > 0 && !_heldOk) { Finish(false, $"the texture animations did not stop and go on with the game; {why}"); yield break; }
+            int expectMap = GameSettings.Int("room-anim-expect-map", 0);
+            if (expectMap > 0 && _mapChanges < expectMap)
+            { Finish(false, $"the minimap's materials took another texture {_mapChanges} time(s) at most, not {expectMap} (is --minimap=on, and is an animated surface on the map?); {why}"); yield break; }
+            Finish(_meshWarnings == 0, why);
+        }
+
+        /// <summary>
+        /// The texture animations run on the game's clock: with the game held at its frame boundary no frame changes,
+        /// and they go on once it is let go.
+        /// </summary>
+        private IEnumerator Held(GameHost host, StringBuilder summary)
+        {
+            var all = new List<TextureAnimations.Animation>();
+            foreach (var (_, set) in _animations) all.AddRange(set.Animations);
+            var last = new int[all.Count];
+            bool Changed()
+            {
+                bool changed = false;
+                for (int i = 0; i < all.Count; i++) { changed |= all[i].Shown != last[i]; last[i] = all[i].Shown; }
+                return changed;
+            }
+            static double Now() => Time.realtimeSinceStartupAsDouble;
+            host.HoldPause(this, true);
+            double from = Now();
+            while (host.Game is { IsPaused: false } && Now() - from < 3) yield return null;
+            bool parked = host.Game is { IsPaused: true };
+            // the park's last update is shown a frame or two later
+            for (from = Now(); Now() - from < .3;) yield return null;
+            Changed();
+            long update = host.View.Current?.Update ?? 0;
+            int during = 0;
+            for (from = Now(); Now() - from < 1.5;) { yield return null; if (Changed()) during++; }
+            long updates = (host.View.Current?.Update ?? 0) - update;
+            host.HoldPause(this, false);
+            bool again = false;
+            for (from = Now(); Now() - from < 5 && !again;) { yield return null; again = Changed(); }
+            _heldOk = parked && during == 0 && updates == 0 && again;
+            summary.Append($" held for 1.5 s (parked {parked}): {during} change(s) of a frame over {updates} game update(s); let go: ")
+                .Append(again ? $"a frame changed after {Now() - from:F2} s;" : "no frame changed in 5 s;");
         }
 
         private static bool Settled(GameHost host) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
@@ -115,14 +253,24 @@ namespace FFXU.Runtime
         {
             var kept = new List<Texture2D>();
             var cells = new double[Columns * Rows];
-            var csv = new StringBuilder("frame,time,dt,update,decoded,alpha,revision,capture_update,capture_draws,capture_vertices,capture_sum,glow_after,shown_draws,shown_textured,pan,shift_x,shift_y");
+            var csv = new StringBuilder("frame,time,dt,update,decoded,alpha,revision,capture_update,capture_draws,capture_vertices,capture_sum,glow_after,shown_draws,shown_textured,pan,shift_x,shift_y,tex_frames");
             for (int i = 0; i < cells.Length; i++) csv.Append(",c").Append(i);
             csv.Append('\n');
+            // per texture animation: the frames it showed, and how often the frame shown changed
+            var seen = new List<(TextureAnimations.Animation Animation, HashSet<int> Frames)>();
+            foreach (var (_, set) in _animations)
+                foreach (var a in set.Animations) seen.Add((a, new HashSet<int>()));
+            var last = new int[seen.Count];
+            int changes = 0;
             var draw = EffectsRuntime.Instance?.Draw;
             if (draw != null) Describe(draw, fps);
             // a picture read back every frame holds the frame rate down: --room-anim-picture-every=N reads every Nth
             int every = Mathf.Max(GameSettings.Int("room-anim-picture-every", 1), 1);
+            // a clip's pictures are kept until the end: every Nth pixel each way keeps hundreds of them small
+            int scale = Mathf.Clamp(GameSettings.Int("room-anim-shot-scale", 1), 1, 8);
             int frames = 0, empty = 0, behind = 0, warnings = _meshWarnings;
+            // with --minimap=on: how often the minimap's own materials took an animation's frame
+            int mapBefore = MapView.Instance?.TextureChanges ?? 0;
             double start = Time.realtimeSinceStartupAsDouble;
             long firstUpdate = host.View.Current?.Update ?? 0;
             while (Time.realtimeSinceStartupAsDouble - start < seconds || kept.Count < shots)
@@ -133,8 +281,8 @@ namespace FFXU.Runtime
                 {
                     var picture = ScreenCapture.CaptureScreenshotAsTexture();
                     Brightness(picture, cells);
-                    if (keep) kept.Add(picture);
-                    else Destroy(picture);
+                    if (keep) kept.Add(scale > 1 ? Smaller(picture, scale) : picture);
+                    if (!keep || scale > 1) Destroy(picture);
                 }
                 else Array.Clear(cells, 0, cells.Length);
                 var s = host.View.Current;
@@ -156,7 +304,17 @@ namespace FFXU.Runtime
                     .Append(',').Append(draw?.Shown.Draws ?? -1).Append(',').Append(draw?.Shown.Textured ?? -1)
                     .Append(',').Append((s?.Camera.Pan ?? 0).ToString("F5", CultureInfo.InvariantCulture))
                     .Append(',').Append((s?.Camera.ShiftX ?? 0).ToString("F5", CultureInfo.InvariantCulture))
-                    .Append(',').Append((s?.Camera.ShiftY ?? 0).ToString("F5", CultureInfo.InvariantCulture));
+                    .Append(',').Append((s?.Camera.ShiftY ?? 0).ToString("F5", CultureInfo.InvariantCulture)).Append(',');
+                // the frame each texture animation's materials show (-1: their own texture), '|' between them
+                for (int i = 0; i < seen.Count; i++)
+                {
+                    int shown = seen[i].Animation.Shown;
+                    if (i > 0) csv.Append('|');
+                    csv.Append(shown);
+                    if (shown >= 0) seen[i].Frames.Add(shown);
+                    if (frames > 0 && shown != last[i]) changes++;
+                    last[i] = shown;
+                }
                 foreach (double c in cells) csv.Append(',').Append(c.ToString("F2", CultureInfo.InvariantCulture));
                 csv.Append('\n');
                 frames++;
@@ -173,9 +331,41 @@ namespace FFXU.Runtime
                 File.WriteAllBytes(Path.Combine(_dir, $"fps-{fps}-frame-{i}.png"), rgb.EncodeToPNG());
                 Destroy(rgb); Destroy(kept[i]);
             }
-            string line = $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s);";
+            int most = 0;
+            foreach (var (_, shownFrames) in seen) most = Mathf.Max(most, shownFrames.Count);
+            _mostFrames = Mathf.Max(_mostFrames, most);
+            string line = $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s), "
+                + $"{seen.Count} texture animation(s) (the most frames one showed: {most}; {changes} change(s) of a frame);";
+            if (MapView.Instance is { Showing: true } map)
+            {
+                int mapChanges = map.TextureChanges - mapBefore;
+                _mapChanges = Mathf.Max(_mapChanges, mapChanges);
+                line += $" the minimap's materials took another texture {mapChanges} time(s);";
+            }
             summary.Append(line);
             Debug.Log($"ffx selftest room-anim:{line} {Path.Combine(_dir, $"fps-{fps}.csv")}");
+        }
+
+        /// <summary>Where a screenshot's colours are in a pixel: it is RGB24 or RGBA32 (ARGB32 and BGRA32 put them elsewhere).</summary>
+        private static (int R, int G, int B) Channels(TextureFormat format) =>
+            format == TextureFormat.ARGB32 ? (1, 2, 3) : format == TextureFormat.BGRA32 ? (2, 1, 0) : (0, 1, 2);
+
+        /// <summary>Every <paramref name="scale"/>th pixel of the picture each way, without its alpha.</summary>
+        private static Texture2D Smaller(Texture2D picture, int scale)
+        {
+            var raw = picture.GetRawTextureData<byte>();
+            int width = picture.width, height = picture.height, size = raw.Length / Mathf.Max(width * height, 1);
+            var (r, g, b) = Channels(picture.format);
+            int w = Mathf.Max(width / scale, 1), h = Mathf.Max(height / scale, 1);
+            var bytes = new byte[w * h * 3];
+            if (size >= 3)
+                for (int y = 0, to = 0; y < h; y++)
+                    for (int x = 0, at = y * scale * width * size; x < w; x++, at += scale * size)
+                    { bytes[to++] = raw[at + r]; bytes[to++] = raw[at + g]; bytes[to++] = raw[at + b]; }
+            var small = new Texture2D(w, h, TextureFormat.RGB24, false);
+            // read back from its own memory when it is written out: never uploaded
+            small.SetPixelData(bytes, 0);
+            return small;
         }
 
         /// <summary>The picture's mean brightness (0..255) per cell of the grid, from every second pixel each way.</summary>
@@ -183,9 +373,7 @@ namespace FFXU.Runtime
         {
             var raw = picture.GetRawTextureData<byte>();
             int width = picture.width, height = picture.height, size = raw.Length / Mathf.Max(width * height, 1);
-            // a screenshot is RGB24 or RGBA32 (ARGB32 and BGRA32 put the colours elsewhere)
-            int r = picture.format == TextureFormat.ARGB32 ? 1 : picture.format == TextureFormat.BGRA32 ? 2 : 0;
-            int g = picture.format == TextureFormat.ARGB32 ? 2 : 1, b = picture.format == TextureFormat.ARGB32 ? 3 : picture.format == TextureFormat.BGRA32 ? 0 : 2;
+            var (r, g, b) = Channels(picture.format);
             for (int cy = 0; cy < Rows; cy++)
                 for (int cx = 0; cx < Columns; cx++)
                 {
@@ -263,11 +451,17 @@ namespace FFXU.Runtime
             double progressed = Time.realtimeSinceStartupAsDouble, tapped = 0, moved = progressed, dodgeUntil = 0, told = 0;
             var last = at;
             int flips = 0, dodges = 0;
+            // the walk never presses on at something it cannot pass (a story gate, a person)
+            var guard = new WalkGuard();
+            string towardsMaps = string.Join("/", targets);
             while (!late() && host.View.Current is { } s && s.World.Level == from && !s.World.MapChange)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (!s.World.PlayerControl || Player(host) is not { } p)
                 {
+                    var held = guard.Scene(Time.unscaledDeltaTime);
+                    if (held != WalkGuard.Stop.No)
+                    { _error = $"{WalkGuard.Why(held)} at {last:F0} in {from} on the way to map {towardsMaps}: {Where(host)}"; break; }
                     // someone speaks on the way: let go, and confirm until control comes back
                     Steer(host, Vector3.zero, side);
                     if (now - tapped > .6) { host.TapUpdates(0x1c, 2); tapped = now; }
@@ -286,7 +480,10 @@ namespace FFXU.Runtime
                 while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36) aim++;
                 var towards = Flat(way[aim] - p);
                 float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
-                if (left < best - 1) { best = left; progressed = now; flips = 0; }
+                if (left < best - 1) { best = left; progressed = now; }
+                var stuck = guard.Walking(Time.unscaledDeltaTime, left);
+                if (stuck != WalkGuard.Stop.No)
+                { _error = $"{WalkGuard.Why(stuck)} at {p:F0} in {from}, step {aim} of {way.Count} on the way to map {towardsMaps}: {Where(host)}"; break; }
                 if (Flat(p - last).sqrMagnitude > 1) { last = p; moved = now; }
                 if (now >= dodgeUntil && now - moved > .7)
                 {
@@ -296,11 +493,12 @@ namespace FFXU.Runtime
                     dodgeUntil = now + .5 + .15 * (dodges / 2);
                     moved = now;
                 }
-                else if (now - progressed > 9)
+                else if (now - progressed > 2 && flips == 0)
                 {
-                    // no nearer for nine seconds: the keys' left and right are the other way round here
-                    if (++flips > 2) { _error = $"the player is stuck at {p:F0} in {from}, step {aim} of {way.Count}"; break; }
-                    side = -side; best = float.MaxValue; progressed = now;
+                    // no nearer for two seconds: the keys' left and right may be the other way round here. Tried
+                    // once, and the stall guard counts again from where that left the player.
+                    flips = 1; side = -side; best = float.MaxValue; progressed = now;
+                    guard.Again(left);
                 }
                 if (now - told > 3) { told = now; Debug.Log($"ffx selftest room-anim: at {p:F0}, step {aim} of {way.Count}, {towards.magnitude:F0} to it, {dodges} step(s) round something"); }
                 Steer(host, now < dodgeUntil ? Quaternion.Euler(0, dodge, 0) * towards : towards, side);
@@ -309,9 +507,15 @@ namespace FFXU.Runtime
             Steer(host, Vector3.zero, side);
             host.Capture(this, false);
             if (_error != null) yield break;
-            double arrive = Time.realtimeSinceStartupAsDouble;
+            double arrive = Time.realtimeSinceStartupAsDouble, since = arrive;
+            (string Level, int Story) seen = ("", -1);
             while (!late() && !(Settled(host) && host.View.Current!.World.Level != from))
             {
+                // a scene on the way in may go through rooms and story points; one that stands still does not end
+                if (host.View.Current is { } w && (w.World.Level, (int)w.World.Story) != seen)
+                { seen = (w.World.Level, (int)w.World.Story); since = Time.realtimeSinceStartupAsDouble; }
+                if (Time.realtimeSinceStartupAsDouble - since > WalkGuard.SceneSeconds)
+                { _error = $"the scene after {from} stood still for {WalkGuard.SceneSeconds:F0} s: {Where(host)}"; yield break; }
                 // a scene on the way in: confirm its lines
                 if (host.View.Current is { } s && !s.World.MapChange && !s.World.PlayerControl && Time.realtimeSinceStartupAsDouble - arrive > .6)
                 { host.TapUpdates(0x1c, 2); arrive = Time.realtimeSinceStartupAsDouble; }
