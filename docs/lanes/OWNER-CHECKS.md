@@ -1,0 +1,56 @@
+# Things for the owner to try
+
+The owner works through this list in one sitting (asked 2026-12-05). Every item is something to try in a progress
+build, and only the owner can do it: it needs their own saves, their eyes or a full play-through. The status
+report's "Unblock Me" gives only the count of open items here.
+
+**How to keep this list**
+- Add an item when a build's README asks the owner to try something, or when a lane can't check something itself.
+- Each item names its build, says exactly what to do and what to look for, and has a `Result:` line.
+- When the owner reports back, write the result in. A pass moves the item to "Done". A fail goes in as a new
+  BACKLOG item, linked from here.
+- Questions and choices go to the owner in "Unblock Me", not here.
+
+The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
+
+## Open
+
+1. **Opening movie at ×2** (from build 028). Start a new game with "Skip intro" off, set the speed to ×2, and watch
+   the opening movie through. Look for the picture and voice staying together, and your speed coming back after it.
+   It has never been run end to end: no developer save reaches it.
+   Result:
+2. **Klikk's cutscene, your save 19** (from build 028). Play through the Klikk fight. In the cutscene after it,
+   check that Klikk is the right size, the Al Bhed hold rifles, and Rikku takes her goggles off. That cutscene
+   hasn't been seen yet; the goggles were checked on a developer save.
+   Result:
+3. **Movies at ×4 or ×8** (from build 028). Play into any movie at ×4 or ×8. It should play at ×2, and your speed
+   should come back after it.
+   Result:
+4. **Cutscene skip** (from build 029). In any in-engine cutscene, press Ctrl+Shift+Right. It should fast-forward
+   to where you have control. At a question with choices it must stop and pick nothing. Esc or a second
+   Ctrl+Shift+Right stops it. Stopping at a choice is covered by tests and a review, not by a live run.
+   Result:
+5. **Map 20's ground, your save 27** (from build 029, fixed since 028). Load save 27 and look at the middle of the
+   T intersection on map 20 (Besaid). There should be no square holes in the ground.
+   Result:
+6. **The cloister doors** (from build 017-020 reports). In the Cloister of Trials at Besaid, watch the doors as
+   Tidus runs through. In current builds they swing open before he reaches them. If you still see a wall, note the
+   camera angle and the moment it shows. (BACKLOG "Waiting for the owner to recheck".)
+   Result:
+7. **Battle-entry glass and the flashback filter** (landed 19c3808; in the first build after 029). Start any
+   battle from the field in each look (Classic and Remastered): the screen should crack into glass pieces showing
+   the field, which fall away to the battle. Then play into a flashback, such as Tidus's memories in Baaj or the
+   ones told at the campfire: the game's sepia, grain and vignette should cover the whole picture. The flashback
+   was checked only with an edited stand-in save, never on your own path.
+   Result:
+8. **Naming screens** (landed fed2676; in the first build after 030). FFXU now draws the game's naming screen
+   itself. Try it when the game asks for a name: Tidus at the start, and an aeon when you first get one (Valefor
+   after Besaid's Cloister). Type with the keyboard, then with a pad: the name should be kept in your save, and Esc
+   or Default gives the game's name. Naming an aeon hasn't been run live, because no developer save reaches one
+   without a Cloister or a boss. Tidus and the airship password were checked in English, Japanese, Korean and
+   Chinese.
+   Result:
+
+## Done
+
+(None yet.)

@@ -254,8 +254,8 @@ entry, move it into that lane's brief and delete it here.
   far×0.99, and znkd-sky raised the far clip to 65,536–200,000. On GLCore's D24 depth buffer at a far of 131,072,
   that 1% gap (1,311 units) is smaller than one depth step there (about 2,048 units), so layers can merge into the
   far plane in wide scenes. Vulkan is unaffected. Check a wide scene on GLCore. If the layers merge, put them at a
-  fixed depth or raise the near plane. Also from the review: a property test of `EffectiveRenderOrder` against a
-  port of ffx-prender's `sort.rs` `compare`.
+  fixed depth or raise the near plane. (The review's other item, a property test of `EffectiveRenderOrder` against a
+  port of ffx-prender's `sort.rs` `compare`, is done: `MapRenderOrderTests.cs`, landed f519b01 with bsil-holes.)
 - **Battle effects' animated textures lose frames at higher game speed** (owner, 2026-12-04: "the faster the
   speed, the fewer frames of the texture are drawn, so it gets more framier"). At x2 and 60 fps every game frame
   should still be drawn, at x4 and 120 fps the same, and so on. Likely cause: FFXU draws the effects only from the
@@ -279,8 +279,26 @@ entry, move it into that lane's brief and delete it here.
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
   Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
   placed.
+- **A faint green streak at the top of the battle intro** (screen-passes, 2026-12-05). In the devsave 7 battle
+  (3,0,0), during the battle camera's opening sweep, a thin green streak shows along the top. It shows in
+  Remastered around frames r116-132, and briefly in Classic around f108-112. It's part of the battle scene, not the
+  shatter: it was already there in round 8, before the smear fix. Pictures: `.scratch/landed/screen-passes/b23/tail/
+  sheet-green-streak-round8.png`. Check it against the game's own intro. If the game doesn't show it, it may be a
+  sky or far layer drawn past its range (see the GLCore far-plane item above).
+- **Cutscene skip follow-ups** (re-review of eb99f9f, landed 0a38773):
+  - **Medium, self-test only.** `CutsceneSkipSelfTest.cs:118`: the progress key hashes `World.EventFrame`, which
+    goes up every update while an event runs. A dialogue box that never advances still changes it, so the 5 s
+    stall check misses it and only the 180 s timeout fires. Drop EventFrame, or hash the event's id instead.
+  - **Checked by the lead:** a Confirm press held past its line can't pick a choice's default. The game's choice
+    handler `TOFuncPadMessageSelect` (0x008b64e0, ported `ffx_system::tolib::func_pad_message_select`) confirms
+    only on the trigger word `0x025d09d4`, a press edge, so a held key doesn't confirm again.
+  - **Nits:**
+    - choosing ×8 by hand during a skip still restores the earlier speed when the skip ends;
+    - while the window is unfocused, ×8 keeps running with no taps until control returns.
 
 ## Waiting for the owner to recheck
+
+Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.md`, the list they work through.
 
 - **The cloister doors' "wall"** (owner, build 017-020: "a wall there, and Tidus runs through it"). Lane
   `cloister-doors` (2026-12-04) found that stock ffxu-dev (5d4721e) swings both door panels (objects 6 and 7)

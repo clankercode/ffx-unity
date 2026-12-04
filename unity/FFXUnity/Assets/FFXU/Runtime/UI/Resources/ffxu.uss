@@ -78,3 +78,34 @@
 /* a number at a row's right: an item's count, a spell's MP (lane B21) */
 .ui-count { margin-left: auto; padding-left: 10px; -unity-text-align: middle-right; color: #e4d6f5; flex-shrink: 0; }
 .ui-row-selected > .ui-count { color: #ffe1aa; }
+
+/* Name-entry modal over the scene (Tidus, aeons, airship password). */
+.name-entry-dimmer { background-color: rgba(6, 21, 28, 0.58); justify-content: center; align-items: center; }
+.name-entry-panel { max-width: 740px; min-width: 560px; padding: 20px 24px 18px 24px; }
+.name-entry-header { margin-bottom: 10px; }
+.name-entry-title { color: #f1e9cd; font-size: 26px; -unity-font-style: bold; margin: 0 0 4px 0; }
+.name-entry-prompt { color: #b1dccc; font-size: 16px; margin: 0; white-space: normal; }
+.name-entry-input-row { flex-direction: row; align-items: center; margin-bottom: 6px; }
+.name-entry-input { flex-grow: 1; margin: 0 12px 0 0; font-size: 24px; }
+.name-entry-input .unity-base-text-field__input { color: #f4f5ec; background-color: #091f29; border-width: 2px; border-color: #84c8ba; border-radius: 4px; padding: 8px 12px; -unity-font-style: bold; }
+.name-entry-input:focus .unity-base-text-field__input { border-color: #f3c787; }
+.name-entry-counter { min-width: 64px; font-size: 17px; color: #b1dccc; -unity-text-align: middle-right; margin: 0; }
+.name-entry-counter-full { color: #f3c787; -unity-font-style: bold; }
+.name-entry-status { min-height: 24px; font-size: 15px; color: #c3ddd4; margin: 0 0 10px 2px; white-space: normal; }
+.name-entry-status-error { color: #f3c787; }
+.name-entry-tabs { flex-direction: row; margin-bottom: 8px; }
+.name-entry-tab { color: #c3ddd4; background-color: #142e38; border-width: 1px; border-bottom-width: 3px; border-color: #426a70; border-radius: 4px 4px 0 0; padding: 4px 14px; margin-right: 6px; font-size: 15px; }
+.name-entry-tab:hover { background-color: #27535b; color: #f4f5ec; }
+.name-entry-tab-selected { color: #ffe1aa; background-color: #21464d; border-color: #84c8ba; border-bottom-color: #f3c787; }
+.name-entry-grid-scroll { max-height: 316px; margin-bottom: 10px; flex-shrink: 1; }
+.name-entry-grid { flex-direction: row; flex-wrap: wrap; max-width: 644px; }
+.name-entry-grid-dense { max-width: 676px; }
+.name-entry-key { width: 60px; height: 42px; margin: 2px; padding: 0; font-size: 19px; color: #f4f5ec; background-color: #142e38; border-width: 1px; border-color: #345960; border-radius: 4px; -unity-text-align: middle-center; }
+.name-entry-key-dense { width: 50px; height: 34px; font-size: 16px; }
+.name-entry-key:hover { background-color: #27535b; border-color: #84c8ba; }
+.name-entry-selected, .name-entry-selected:hover { background-color: #326069; border-width: 2px; border-color: #f3c787; color: #ffe1aa; }
+.name-entry-actions { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 8px; flex-shrink: 0; }
+.name-entry-action { min-width: 96px; height: 38px; padding: 4px 14px; }
+.name-entry-confirm { margin-left: auto; background-color: #21464d; border-color: #84c8ba; color: #f1e9cd; -unity-font-style: bold; }
+.name-entry-confirm:hover { background-color: #2c5b63; border-color: #f3c787; color: #ffe1aa; }
+.name-entry-help { color: #ace0d4; font-size: 14px; margin: 2px 0 0 2px; white-space: normal; }
