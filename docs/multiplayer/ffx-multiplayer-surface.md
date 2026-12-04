@@ -342,8 +342,9 @@ lane's own review. The chat server is still on its relay branch (review round 3)
   - **The rule:** ids, message ids, sequence numbers and DM partner ids are valid within one boot only. On a fresh
     Welcome whose boot is missing or changed, drop them all. Key chat blocks by base name (the handle without `#n`,
     skeleton-folded), not by id.
-  - **How the browser client applies it:** on ResumeFailed `unknown` (the relay restarted), it drops the chat blocks
-    it was holding instead of re-sending them.
+  - **The browser client's stopgap until boot lands:** on ResumeFailed `unknown` (the relay restarted), it drops the
+    chat blocks it was holding instead of re-sending them. With boot, blocks stay keyed by base name and are re-resolved
+    to the ids seen in the current session.
 - **For a future FFXU client:** the WebSocket framing, Hello v2 with the resume token, and the boot rule replace the
   2026-12-04 rule of re-sending every Block after a fresh Welcome: a block is re-sent only by base name within the same
   boot. Nothing changes now.
