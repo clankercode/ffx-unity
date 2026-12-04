@@ -39,6 +39,8 @@ namespace FFXU.Runtime
         private readonly List<ushort> _missing = new();
         private readonly List<(string Name, ActorNode Node)> _actorPool = new();
         private readonly HiddenParts _hidden = new(); // lane B22
+        /// <summary>Lane B22, for before/after pictures: <c>--no-hidden-parts</c> draws every part, as before.</summary>
+        private readonly bool _noHiddenParts = GameSettings.Flag("no-hidden-parts");
         private long _decoded = -1;
         private float _globalTime = -1;
         private BesaidTest? _test;
@@ -53,6 +55,8 @@ namespace FFXU.Runtime
         public int ModelsPending { get; private set; }
         public static StateView3D? Instance { get; private set; }
         public static Camera? ClassicCamera => Instance?._camera;
+        /// <summary>Lane B22, for the checks only: when set, the camera looks from <c>From</c> at <c>At</c> instead of the game's view.</summary>
+        internal (Vector3 From, Vector3 At)? CloseUp;
         public bool HideCharacters { get; private set; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -124,6 +128,13 @@ namespace FFXU.Runtime
                 float dx = -c.Shift.x * w, dy = -(c.Shift.y * squeeze + (c.Squeezed ? c.OffsetY : 0)) * h;
                 _camera.projectionMatrix = Matrix4x4.Frustum(-w + dx, w + dx, -h + dy, h + dy, n, _camera.farClipPlane);
                 _layers.Tick(s, _camera.farClipPlane, c);
+                // lane B22, checks only (--pose-closeup): look at one character's part from close by instead
+                if (CloseUp is { } look)
+                {
+                    _camera.transform.SetPositionAndRotation(look.From, Quaternion.LookRotation(look.At - look.From, Vector3.up));
+                    _camera.fieldOfView = 30;
+                    _camera.ResetProjectionMatrix();
+                }
             }
             if (_decoded != view.Decoded)
             {
@@ -372,7 +383,7 @@ namespace FFXU.Runtime
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
                 n.Root.transform.localScale = size;
                 models++;
-                n.HiddenApplied = _hidden.Apply(n.Instance, _hidden.Mask(a.Slot), n.HiddenApplied);
+                if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance, _hidden.Mask(a.Slot), n.HiddenApplied);
                 posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha);
             }
             _missing.Clear();
