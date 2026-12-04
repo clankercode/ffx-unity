@@ -50,7 +50,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private GameObject? _world;
         private BoxCollider? _floor;
         private PhysicsMaterial? _material;
-        private bool _floorSet, _pushersAwake;
+        private bool _floorSet, _pushersAwake, _justFell;
+        /// <summary>For the checks: the time of the first two physics steps after the last fall, in ms.</summary>
+        public readonly double[] FirstStepMs = new double[2];
         private Vector3 _arenaCentre;
         private float _arenaRadius;
         private long _decoded = -1;
@@ -93,6 +95,25 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (w.Slot < 0 || !WeaponTip(world, (ushort)w.Slot, out var tip)) continue;
                 var hand = body.Bones[w.Bone];
                 most = Mathf.Max(most, (Quaternion.Inverse(hand.rotation) * (tip - hand.position) - w.Tip).magnitude);
+            }
+            return most;
+        }
+
+        /// <summary>
+        /// For the checks: each weapon's root-to-hand distance in the game's own pose (the frame before the fall) and as
+        /// drawn now, and the most they differ (-1: no weapon held).
+        /// </summary>
+        internal static float WeaponGrips(StateView3D world, RagdollBody body, System.Text.StringBuilder into)
+        {
+            float most = -1;
+            for (int i = 0; i < body.WeaponCount; i++)
+            {
+                var w = body.Weapons[i];
+                if (w.Slot < 0 || world.ActorRoot((ushort)w.Slot) is not { } root) continue;
+                float now = (root.position - body.Bones[w.Bone].position).magnitude;
+                most = Mathf.Max(most, Mathf.Abs(now - w.GameRootFromHand));
+                into.Append(i == 0 ? "" : "; ").Append(w.Model).Append(": the game's pose ").Append(w.GameRootFromHand.ToString("F2"))
+                    .Append(", lying ").Append(now.ToString("F2"));
             }
             return most;
         }
@@ -286,6 +307,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
             bool fresh = view.Decoded != _decoded;
             _decoded = view.Decoded;
             int steps = fresh ? _clock.Advance(s.GameTime) : 0;
+            // the first steps after a fall: PhysX meets the new bodies' contacts then (a dear step, one-off), so that
+            // frame takes at most two and drops the rest of the game time owed (the fall starts a step later)
+            bool first = _justFell && steps > 0;
+            if (first) { steps = Math.Min(steps, 2); _justFell = false; }
             bool built = false;
             if (fresh)
             {
@@ -301,9 +326,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 Bounds();
                 long t1 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Physics.Simulate(RagdollClock.Step);
-                if (Measure) { long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); _frameFollowTicks += t1 - t0; _frameStepTicks += t2 - t1; _frameSteps++; }
+                if (Measure)
+                {
+                    long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); _frameFollowTicks += t1 - t0; _frameStepTicks += t2 - t1; _frameSteps++;
+                    if (first) FirstStepMs[k - 1] = (t2 - t1) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                }
                 Stepped++;
             }
+            if (first && Measure)
+                Debug.Log($"ffx ragdolls: the first steps after the fall: {FirstStepMs[0]:F3} ms{(steps > 1 ? $" and {FirstStepMs[1]:F3} ms" : "")} "
+                    + $"({_bodies.Count} body(ies), {PushersAwake} pusher(s) awake)");
             if (steps > 0) foreach (var body in _bodies) body.Rig?.Stepped();
             else if (fresh) foreach (var body in _bodies) body.Rig?.Held();
             float alpha = view.Cut ? 1 : view.Alpha;
@@ -446,6 +478,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (!world.SetOverride(a.Slot, body.Over)) { rig.Destroy(); return false; }
             Hold(s, a, body, world);
             _bodies.Add(body);
+            _justFell = true;
             Falls++;
             if (_pushers.TryGetValue(a.Slot, out var own)) own.Rig.Reach(false);
             Debug.Log($"ffx ragdolls: {a.Model}#{a.Slot} (battler {battler}) falls at update {s.Update}: {plan.Bodies.Length} bodies, size {rig.Size:F1}, "
@@ -710,6 +743,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private static void Hold(Snapshot s, Actor a, RagdollBody body, StateView3D world)
         {
             body.WeaponCount = 0;
+            if (Instance is { Measure: true }) LogNearHand(s, a, body, world);
             foreach (var w in s.Actors)
             {
                 if (w.Kind != 4 || w.Parent != a.Slot || body.WeaponCount == RagdollBody.MostWeapons) continue;
@@ -724,6 +758,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 held.Over.RootPosition = weaponRoot.position; held.Over.RootRotation = weaponRoot.rotation;
                 if (!world.SetOverride(w.Slot, held.Over)) continue;
                 held.Slot = w.Slot; held.Bone = bone; held.Model = w.Model;
+                held.GameRootFromHand = (weaponRoot.position - hand.position).magnitude;
                 held.Tip = WeaponTip(world, w.Slot, out var tip) ? handTurn * (tip - hand.position) : Vector3.zero;
                 body.WeaponCount++;
                 int skinned = 0, rigid = 0;
@@ -731,6 +766,37 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}, {(weaponRoot.gameObject.activeInHierarchy ? "shown" : "not shown")}) on element {w.ParentBone}: "
                     + $"{skinned} skinned and {rigid} rigid part(s); its root {(weaponRoot.position - hand.position).magnitude:F1} from the hand, its far end {held.Tip.magnitude:F1}");
             }
+        }
+
+        /// <summary>
+        /// The checks only (allocates): what is drawn near the fighter's weapon hands at the fall and is not the
+        /// fighter's own model, with where it hangs in the scene. A weapon the snapshot does not bind to the fighter
+        /// (and so is not held) shows here.
+        /// </summary>
+        private static void LogNearHand(Snapshot s, Actor a, RagdollBody body, StateView3D world)
+        {
+            var own = world.ActorRoot(a.Slot);
+            var hands = new List<Vector3>();
+            foreach (var w in s.Actors)
+            {
+                if (w.Kind != 4 || w.Parent != a.Slot) continue;
+                int bone = Array.IndexOf(body.Elements, (int)w.ParentBone);
+                if (bone >= 0) hands.Add(body.Bones[bone].position);
+            }
+            if (hands.Count == 0) return;
+            var sb = new System.Text.StringBuilder();
+            foreach (var r in UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+                float near = float.MaxValue;
+                foreach (var h in hands) near = Mathf.Min(near, Mathf.Sqrt(r.bounds.SqrDistance(h)));
+                if (near > 6f) continue;
+                var path = r.name;
+                for (var t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                bool mine = own != null && r.transform.IsChildOf(own);
+                sb.Append($"\n  {(mine ? "own " : "")}{path} ({r.GetType().Name}, bounds {r.bounds.center:F1} size {r.bounds.size:F1}, {near:F1} from the hand)");
+            }
+            Debug.Log($"ffx ragdolls: drawn near {a.Model}'s weapon hand at the fall:{(sb.Length == 0 ? " nothing" : sb.ToString())}");
         }
 
         private static void Weapons(StateView3D world)

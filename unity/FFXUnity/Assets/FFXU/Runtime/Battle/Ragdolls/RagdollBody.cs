@@ -67,5 +67,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public Quaternion GripTurn = Quaternion.identity;
         /// <summary>The weapon's far end in the hand's frame at the fall: the check measures against it.</summary>
         public Vector3 Tip;
+        /// <summary>How far the weapon's root was from the hand in the game's own pose, the frame before the fall.</summary>
+        public float GameRootFromHand;
     }
 }
