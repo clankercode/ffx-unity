@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using FFXU.Runtime;
+using FFXU.Runtime.Saves;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
 
 namespace FFXU.Tests
@@ -98,6 +100,83 @@ namespace FFXU.Tests
             settings.Speed = 1.5;
             settings.Save(_dir);
             Assert.That(UserSettings.Load(_dir).Speed, Is.EqualTo(1.5));
+        }
+
+        [Test]
+        public void CommandLineScreenWinsForTheRunAndDoesNotReplaceTheSavedChoice()
+        {
+            var saved = UserSettings.Load(_dir);
+            saved.Width = 1280; saved.Height = 720; saved.WindowMode = 1; saved.Monitor = 0;
+            saved.Save(_dir);
+            var args = new[] { "player", "-screen-width", "1920", "-screen-height", "1080", "-screen-fullscreen", "0" };
+            var run = DisplayChoice.Resolve(saved.Width, saved.Height, saved.WindowMode, saved.Monitor, args);
+            Assert.That(run.Width, Is.EqualTo(1920));
+            Assert.That(run.Height, Is.EqualTo(1080));
+            Assert.That(run.WindowMode, Is.EqualTo(1), "-screen-fullscreen 0 is windowed");
+            Assert.That(run.SizeFromCommandLine, Is.True);
+            Assert.That(run.ModeFromCommandLine, Is.True);
+            Assert.That(run.Monitor, Is.EqualTo(0), "a monitor the command line did not set stays saved");
+            Assert.That(run.MonitorFromCommandLine, Is.False);
+            var again = UserSettings.Load(_dir);
+            Assert.That(again.Width, Is.EqualTo(1280));
+            Assert.That(again.Height, Is.EqualTo(720));
+            Assert.That(again.WindowMode, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ASavedDisplayIsWhatTheNextStartAppliesAndCurrentLeavesTheWindow()
+        {
+            var saved = UserSettings.Load(_dir);
+            saved.Width = 1600; saved.Height = 900; saved.WindowMode = 0; saved.Monitor = 1;
+            saved.Save(_dir);
+            var loaded = UserSettings.Load(_dir);
+            var run = DisplayChoice.Resolve(loaded.Width, loaded.Height, loaded.WindowMode, loaded.Monitor, new[] { "player" });
+            Assert.That(run.ForcesSize, Is.True);
+            Assert.That(run.Width, Is.EqualTo(1600));
+            Assert.That(run.Height, Is.EqualTo(900));
+            Assert.That(run.WindowMode, Is.EqualTo(0));
+            Assert.That(run.Monitor, Is.EqualTo(1));
+            Assert.That(run.AnyFromCommandLine, Is.False);
+            var current = DisplayChoice.Resolve(0, 0, -1, -1, new[] { "player", "--width=10" });
+            Assert.That(current.ForcesSize, Is.False, "a size outside 320×240 is ignored, so Current stays");
+            Assert.That(current.SizeFromCommandLine, Is.False);
+            var own = DisplayChoice.Resolve(1280, 720, -1, -1, new[] { "player", "--width=1920", "--height=1080", "--window-mode=windowed", "--monitor=2" });
+            Assert.That(own.Width, Is.EqualTo(1920));
+            Assert.That(own.Height, Is.EqualTo(1080));
+            Assert.That(own.WindowMode, Is.EqualTo(1));
+            Assert.That(own.Monitor, Is.EqualTo(2));
+            Assert.That(own.AnyFromCommandLine, Is.True);
+        }
+
+        [Test]
+        public void ALoadConfirmationStartsOnLoadAndASaveConfirmationDoesNot()
+        {
+            Assert.That(SaveLoadView.ConfirmCursor(0xb, 1), Is.EqualTo(0), "the title's load prompt selects Load");
+            Assert.That(SaveLoadView.ConfirmCursor(0x11, 1), Is.EqualTo(0));
+            Assert.That(SaveLoadView.ConfirmCursor(1, 1), Is.EqualTo(1), "a save overwrite keeps the game's Cancel");
+            Assert.That(SaveLoadView.ConfirmCursor(0xb, 0), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheLoadPromptSelectsLoadOnTheTitleScreenAndOnTheSavesPage()
+        {
+            var title = new AnywhereLoadView();
+            SaveEntry loaded = null;
+            title.Load += entry => loaded = entry;
+            title.Present(new[] { new SaveEntry { id = "1", label = "Besaid" } });
+            title.Submit();
+            Assert.That(title.Confirming, Is.True);
+            Assert.That(title.ConfirmAccepts, Is.True);
+            Assert.That(title.ConfirmVerb, Is.EqualTo("Load"));
+            title.Navigate(false, false, true, false, false); // Left: Cancel
+            Assert.That(title.ConfirmAccepts, Is.False);
+            title.Navigate(false, false, false, true, false); // Right: Load again
+            title.GoBack();
+            Assert.That(title.Confirming, Is.False, "Esc still cancels");
+            Assert.That(loaded, Is.Null);
+            title.Submit();
+            title.Navigate(false, false, false, false, true);
+            Assert.That(loaded, Is.Not.Null);
         }
 
         [Test]

@@ -426,8 +426,7 @@ namespace FFXU.Runtime.UI
             if (_externalBusy || _busy || !_active) return;
             if (Confirming)
             {
-                bool accept = _menu ? _confirmAccept : _accept.focusController?.focusedElement == _accept;
-                if (accept) Accept(); else Cancel();
+                if (_confirmAccept) Accept(); else Cancel();
                 return;
             }
             var entry = Entry(_list.selectedIndex);
@@ -445,7 +444,7 @@ namespace FFXU.Runtime.UI
             if (entry.Damaged) { _status.text = DamagedText + ". It cannot be loaded."; return; }
             if (_menu && _loadReason.Length != 0) { _status.text = SaveRules.Refusal("Loading", _loadReason); return; }
             string prompt = _menu && LoadPrompt != null ? LoadPrompt(entry) : "Load this save? Unsaved progress will be lost.";
-            Ask(prompt, "Load save", () => Load?.Invoke(entry));
+            Ask(prompt, "Load", () => Load?.Invoke(entry), acceptFirst: true);
         }
 
         internal const string DamagedText = "The file is empty or cut short, and there is no backup";
@@ -611,6 +610,9 @@ namespace FFXU.Runtime.UI
         internal int QuickCount => _quick.Count;
         internal int SlotCount => _slots.Count;
         internal string Prompt => _prompt.text;
+        /// <summary>The confirmation's selected button is the action (Load), not Cancel.</summary>
+        internal bool ConfirmAccepts => _confirmAccept;
+        internal string ConfirmVerb => _accept.text;
         internal string ZoneName => _zone.ToString();
         internal string LastSavedText => _lastSaved.text;
         /// <summary>A button by its place: 0 Load, 1 Keep as a save, 2 Rename, 3 Pin, 4 Delete, 5 Quick save, 6 Load the
@@ -709,15 +711,20 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        private void Ask(string text, string verb, Action action)
+        private void Ask(string text, string verb, Action action, bool acceptFirst = false)
         {
             _confirm = action; _prompt.text = text; _accept.text = verb;
-            _confirmAccept = false;
+            // A load starts on Load, on keyboard, mouse and pad. Delete, overwrite and rename stay on Cancel.
+            _confirmAccept = acceptFirst;
             _confirmation.style.display = DisplayStyle.Flex;
             // on the Saves page the question takes the place of the save's actions and the status line
             if (_menu) { Show(_actionBar, false); Show(_status, false); }
             _list.SetEnabled(false); UpdateActions();
-            if (!_menu) _cancel.Focus();
+            if (!_menu) (_confirmAccept ? _accept : _cancel).Focus();
+            // A click on the selected button does what it says. The list's own double-click never reaches these.
+            _cancel.clickable = new Clickable(Cancel);
+            _accept.clickable = new Clickable(Accept);
+            Highlight();
         }
         internal void Accept() { var action = _confirm; Cancel(); action?.Invoke(); }
         internal void Cancel()
@@ -725,6 +732,8 @@ namespace FFXU.Runtime.UI
             bool wasConfirming = Confirming;
             _confirm = null;
             _confirmation.style.display = DisplayStyle.None;
+            _cancel.clickable = null;
+            _accept.clickable = null;
             if (_renaming) { _renaming = false; _name.style.display = DisplayStyle.None; _name.Blur(); }
             Show(_actionBar, true); Show(_status, true);
             _list.SetEnabled(true);
@@ -750,14 +759,12 @@ namespace FFXU.Runtime.UI
             if (Confirming)
             {
                 if (_renaming) return; // the owner sends Enter as Accept and Escape as Cancel
-                if (_menu)
+                if (left || right)
                 {
-                    if (left || right) { _confirmAccept = right; Highlight(); }
-                    else if (confirm) Submit();
-                    return;
+                    _confirmAccept = right;
+                    if (!_menu) (_confirmAccept ? _accept : _cancel).Focus();
+                    Highlight();
                 }
-                if (left) _cancel.Focus();
-                else if (right) _accept.Focus();
                 else if (confirm) Submit();
                 return;
             }
@@ -823,8 +830,8 @@ namespace FFXU.Runtime.UI
                 _barItems[i].Button.EnableInClassList("save-button-selected", _menu && !Confirming && _zone == Zone.Bar && i == _zoneIndex);
             for (int i = 0; i < _actionItems.Count; i++)
                 _actionItems[i].Button.EnableInClassList("save-button-selected", _menu && !Confirming && _zone == Zone.Actions && i == _zoneIndex);
-            _cancel.EnableInClassList("save-button-selected", _menu && Confirming && !_renaming && !_confirmAccept);
-            _accept.EnableInClassList("save-button-selected", _menu && Confirming && !_renaming && _confirmAccept);
+            _cancel.EnableInClassList("save-button-selected", Confirming && !_renaming && !_confirmAccept);
+            _accept.EnableInClassList("save-button-selected", Confirming && !_renaming && _confirmAccept);
             string hint = (_pad ? PadHints : KeyHints)[_renaming ? 3 : Confirming ? 2 : _zone == Zone.List ? 0 : 1];
             if (_hint.text != hint) _hint.text = hint;
         }
