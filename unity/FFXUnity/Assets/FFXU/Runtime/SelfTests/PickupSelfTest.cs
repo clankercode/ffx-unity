@@ -69,12 +69,21 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_done) return;
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _started > GameSettings.Int("selftest-timeout", 200)) { Finish(false, $"timed out in phase {_phase}; {_log}"); return; }
+            if (now - _started > GameSettings.Int("selftest-timeout", 120)) { Finish(false, $"timed out in phase {_phase}; {_log}"); return; }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s || Ui.Instance is not { } ui)
                 return;
+            // Stuck: the game's update hasn't moved for 5 s once the check has begun (RULES.md: stop at once and say where).
+            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _updateMoved = now; }
+            else if (_phase > 0 && now - _updateMoved > 5) { Finish(false, $"the game stopped at update {s.Update} in phase {_phase}; {_log}"); return; }
             switch (_phase)
             {
                 case 0: // free control in the field for 3 s
+                    if (Free(s) && s.World.Map != 70)
+                    {
+                        if (_wrongMap == 0) _wrongMap = now;
+                        else if (now - _wrongMap > 5) { Finish(false, $"free in map {s.World.Map}, not Besaid's beach (70): use --devsave=6"); return; }
+                    }
+                    else _wrongMap = 0;
                     if (!Free(s) || s.World.Map != 70) { _settled = 0; return; }
                     if (_settled == 0) _settled = now;
                     if (now - _settled < 3) return;
@@ -87,7 +96,20 @@ namespace FFXU.Runtime.SelfTests
                     return;
                 case 1: // the window opens (Classic: shown; Toast: claimed and never drawn)
                     if (_windowUpdate < 0 && Open(s) > 0) _windowUpdate = (int)s.Update;
-                    if (_windowUpdate < 0) { if (now - _askedAt > 20) Finish(false, "no message window opened: " + _log); return; }
+                    if (_toast && s.Update != _checkedUpdate)
+                    {
+                        // never drawn: every open field window of every snapshot is one the core hides
+                        _checkedUpdate = s.Update;
+                        uint hidden = game.PickupHidden(s.Update);
+                        foreach (var m in s.Messages)
+                            if (m.State != 0 && (m.Window >= 32 || (hidden & (1u << m.Window)) == 0))
+                            {
+                                Finish(false, $"window {m.Window} (state {m.State}) drawn in snapshot {s.Update}: " + _log);
+                                return;
+                            }
+                    }
+                    if (_windowUpdate < 0) { if (now - _askedAt > 5) Finish(false, "no message window opened in 5 s (the chest already opened?): " + _log); return; }
+                    if (now - _askedAt > 8) { Finish(false, $"no control 8 s after the request (window {_windowUpdate}, closed {_closedUpdate}, open now {Open(s)}): " + _log); return; }
                     if (!_toast)
                     {
                         // Press confirm the moment the text is fully shown (state 2), and again every 10 updates while
@@ -128,6 +150,9 @@ namespace FFXU.Runtime.SelfTests
                     _log.Append("; ");
                     Debug.Log("ffx pickup check: " + timing);
                     if (got != 2) { Finish(false, "the inventory did not gain two antidotes: " + _log); return; }
+                    // The game's own tail after the close (the native's poll, the chest script's last steps) is about
+                    // four updates; the toast must add nothing to it (Classic: the read and the press besides).
+                    if (_toast && _controlUpdate - _windowUpdate > 8) { Finish(false, "control came back late: " + _log); return; }
                     if (_toast && ui.Pickups.Count == 0) { Finish(false, "no toast: " + _log); return; }
                     if (_toast && !string.IsNullOrEmpty(_shots))
                     {
@@ -146,7 +171,7 @@ namespace FFXU.Runtime.SelfTests
                         for (int i = 0; i < ui.Pickups.Count; i++) if (ui.Pickups[i].Kind == 10) key = i;
                         if (key < 0)
                         {
-                            if (now - _stage > 10) Finish(false, "the second chest gave no toast: " + _log);
+                            if (now - _stage > 5) Finish(false, "the second chest gave no toast in 5 s: " + _log);
                             return;
                         }
                         _added = true;
@@ -173,7 +198,7 @@ namespace FFXU.Runtime.SelfTests
                 case 5: // an opened chest gives nothing
                     if (_beforeCount2 < 0)
                     {
-                        if (!Free(s)) return;
+                        if (!Free(s)) { if (now - _stage > 5) Finish(false, "no free control 5 s after the second chest: " + _log); return; }
                         _beforeCount2 = Count(s, 0x200a);
                         if (!game.PickupTestTalk(_worker)) { Finish(false, "the repeat talk request was refused"); return; }
                         _stage = now;
@@ -221,6 +246,8 @@ namespace FFXU.Runtime.SelfTests
 
         private int _bench;
         private bool _benchOpen;
+        private uint _lastUpdate, _checkedUpdate;
+        private double _updateMoved, _wrongMap;
         private PcMenuMeasurements _metrics;
 
         private void Finish(bool ok, string why)

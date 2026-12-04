@@ -62,6 +62,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ACoveredFeedKeepsItsRowsTime()
+        {
+            var feed = Feed();
+            feed.Add(2, 0x2000, 1, "Potion", 0);
+            feed.Cover(true, 1);
+            feed.Render(30); // a long menu: nothing is dropped while covered
+            Assert.That(feed.Count, Is.EqualTo(1));
+            feed.Cover(false, 31); // the 2 s it had left start again
+            feed.Render(31 + PickupFeed.Stay - 1 - 0.01);
+            Assert.That(feed.Count, Is.EqualTo(1));
+            feed.Render(31 + PickupFeed.Stay - 1 + 0.01);
+            Assert.That(feed.Count, Is.EqualTo(0));
+        }
+
+        [Test]
         public void TheCoresClaimsParse()
         {
             var bytes = new byte[2 * 24];

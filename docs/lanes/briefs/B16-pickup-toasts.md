@@ -11,14 +11,16 @@ The owner, 2026-12-04:
 
 ## What exists
 
-- **The game's own flow.** Opening a chest runs the chest's script: it gives the treasure (`msFieldItemGet`,
-  `0x00799420`: kind 0 gil = amount × 100, 2 item, 5 equipment from `buki_get`, 10 key item; ffx-rust
-  `docs/formats/kernel.md` "Treasure") and opens an ordinary message window, "Obtained X!", that waits for confirm.
-  The player gets control back only once the window closes.
-- **How to recognise that window** (ff33 research `research/ffx/2026-11-22-dialog-text-capture.md` §10, verified):
-  field "obtained" windows are normal message windows whose text contains `{VAR:n}` with a variable of kind `0x37`
-  (the field pickup record: kind, id, count) or `0x33` (an item name). Lane B13 (text-vars) already expands these
-  variables, in `native/ffx-unity-core/src/abi/message_text.rs` and `MessageView`.
+- **The game's own flow** (corrected in slice 1; see "What slice 1 found and built"). Opening a chest runs the
+  chest's talk entry, which calls the field reward native `0x015b` (`0x0085a8a0`) with the treasure's number. In one
+  update that native gives the treasure (`MsFieldItemGet`, `0x00798fd0`: kind 0 gil = amount × 100, 2 item,
+  5 equipment, 10 key item; ffx-rust `docs/formats/kernel.md` "Treasure"), picks the "Obtained X!" text
+  (`TkBtlEndGetText`) and opens an ordinary message window that waits for confirm. Its poll returns once the window
+  closes (then, for equipment that did not fit, the discard menu). The player gets control back only after that and
+  the script's last steps.
+- **How to recognise that window:** by the call that opened it, not by its text. The first assumption (ff33 research
+  `research/ffx/2026-11-22-dialog-text-capture.md` §10: a `{VAR:n}` of kind `0x37` or `0x33` in the text) does not hold
+  for chests: no event script's chest uses those variables, and the reward texts' variables are kinds 0 and 1.
 - **Inventory changes** can be read directly (ff33 `mod/control/InvWatch.Pure.cs`: item counts, eight key-item
   words, 200 equipment records of 22 bytes, gil). Their notes: two identical samples make a change stable, and a
   load, the title or a menu re-baselines.
@@ -26,11 +28,11 @@ The owner, 2026-12-04:
 
 ## Design
 
-1. **Recognise a pickup window, precisely.** A message window in the field whose text holds a pickup variable
-   (kind `0x37`, or `0x33` in an "obtained" line), opened while the treasure was just given. Use the game's own
-   data for what was given (the pickup record, or the treasure the script just handed out), not the window's text.
-   Never match on English words. Story messages, choices, shops, and windows with more than the pickup line are
-   never touched.
+1. **Recognise a pickup window, precisely.** The window the reward native `0x015b` opens: a bank 0 window opened in
+   the same update (and by the same call) that gave the treasure and picked one of its reward texts. What was given
+   comes from the spoils record the native fills, not from the window's text. Never match on text or English words.
+   Story messages, choices, shops, the ability teacher (`0x0216`) and windows a script opens itself are never
+   touched.
 2. **Don't block.** When a pickup window opens:
    - close it the way the confirm would, at once: the game's own window-close path at a frame boundary
      (`enqueue_boundary_job`), so the script continues exactly as it does after a press. Prefer that to faking a
@@ -38,6 +40,9 @@ The owner, 2026-12-04:
    - don't draw the window at all (not even for one frame);
    - the player has control back as soon as the script returns it, with no wait.
    Check what the confirm does besides closing (a sound, a flag, the script's next step) and keep it.
+   "Control within two frames of the window" is not reachable on the game's own path: after the close the native's
+   poll and the chest script's last steps take about four updates. The lead agreed (2026-12-04) to measure window →
+   control with the toast and press → control in Classic; the gain is that nobody waits to read and press.
 3. **The toast feed.** FFXU's own UI, bottom left above the minimap's reach (or where the B11 safe area puts it):
    - one row per pickup: a small icon by kind (gil, item, equipment, key item), the name from the game's text in the
      game's language, and the count ("Potion ×2", "1,000 gil");

@@ -170,6 +170,8 @@ namespace FFXU.Runtime.UI
         private void LateUpdate()
         {
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
+            // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
+            TickPickups(host, game);
             try
             {
                 if (!_startup)
@@ -216,7 +218,6 @@ namespace FFXU.Runtime.UI
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
-                TickPickups(game, now, s.Menus.MainMask != 0 || s.Menus.EscMenu || Pause.Blocking || game.SaveScreen != 0);
                 if (!saveBlocking) Pause.Tick(host, game, s, _text);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
@@ -231,16 +232,37 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        /// <summary>Lane B16: the setting into the core, the core's claims into the feed (which closes the window).</summary>
-        private void TickPickups(FfxGame game, double now, bool covered)
+        /// <summary>
+        /// Lane B16: the setting into the core, the core's claims into the feed (which closes the window). Runs each
+        /// frame before the rest of the UI, in its own try: the core gives an untaken claim's window back after 60
+        /// updates, but nothing else should hold the close up. While a menu or the pause screen covers the field the
+        /// feed is hidden.
+        /// </summary>
+        private void TickPickups(GameHost host, FfxGame game)
         {
-            bool on = PickupToasts.Active;
-            if (_pickupToasts != on) { _pickupToasts = on; game.SetPickupToasts(on); }
-            _pickups.Tick(game, PickupName, now, covered);
+            try
+            {
+                bool on = PickupToasts.Active;
+                if (_pickupToasts != on) { _pickupToasts = on; game.SetPickupToasts(on); }
+                bool covered = host.View.Current is not { } s || s.Menus.MainMask != 0 || s.Menus.EscMenu ||
+                    Pause.Blocking || game.SaveScreen != 0;
+                if (host.View.Current is { } v) _text.Bind(game, v.World.Language); // names in the game's language
+                _pickupName ??= PickupName; // one delegate, not one a frame
+                _pickups.Tick(game, _pickupName, Time.realtimeSinceStartupAsDouble, covered);
+            }
+            catch (Exception e)
+            {
+                if (_reportedPickupFailure) return;
+                _reportedPickupFailure = true;
+                Debug.LogException(e);
+            }
         }
 
+        private Func<PickupClaim, string> _pickupName;
+        private bool _reportedPickupFailure;
+
         // The game's own name for what was given, in the game's language (gil has none: the row says the amount).
-        private string PickupName(PickupClaim c) => c.Kind == 0 ? "" : _text.Raw(c.Name);
+        private string PickupName(PickupClaim c) => c.Kind == 0 || _text.Game == null ? "" : _text.Raw(c.Name);
 
         private bool TickOwnedSave(GameHost host, FfxGame game, double now)
         {

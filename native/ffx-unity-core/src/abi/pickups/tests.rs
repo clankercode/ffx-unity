@@ -184,8 +184,66 @@ fn other_windows_are_never_claimed() {
     s.end_text(15, 0x4018);
     let claim = s.opened(15, 2, 1, 0x7100, true, |_, _| given()).unwrap();
     assert!(s.pending.is_none(), "{claim:?}: only bank 0 is closed");
+    assert!(!claim.toast, "a window left to the game gives no toast as well");
     assert_eq!(s.hidden(16), 0);
     assert!(s.events.len() == 1);
+}
+
+fn antidote() -> Option<Given> {
+    Some(Given {
+        kind: Kind::Item,
+        id: 0x200a,
+        count: 1,
+        name: Vec::new(),
+        full: false,
+    })
+}
+
+#[test]
+fn a_new_claim_keeps_another_window_hidden() {
+    let mut s = State::new();
+    s.item_get(60, 9);
+    s.end_text(60, 0x4018);
+    assert!(s.opened(60, 1, 0, 0x7001, true, |_, _| antidote()).is_some());
+    s.pending = None; // its close asked for
+    // window 1 still closing when another reward opens window 2
+    s.observe(62, |w| (w == 1).then_some(0x7001));
+    s.item_get(63, 10);
+    s.end_text(63, 0x4018);
+    assert!(s.opened(63, 2, 0, 0x7002, true, |_, _| antidote()).is_some());
+    assert_eq!(s.hidden(64), 0b110, "window 1 stays hidden while it closes");
+}
+
+#[test]
+fn an_untaken_claim_gives_its_window_back() {
+    let mut s = State::new();
+    s.item_get(70, 9);
+    s.end_text(70, 0x4018);
+    assert!(s.opened(70, 1, 0, 0x7001, true, |_, _| antidote()).is_some());
+    s.observe(71, |w| (w == 1).then_some(0x7001));
+    assert_eq!(s.hidden(71), 0b10);
+    // nobody asks for its close: shown again, and no toast for it
+    s.observe(70 + UNTAKEN + 1, |w| (w == 1).then_some(0x7001));
+    assert!(s.pending.is_none());
+    assert_eq!((s.hidden(71), s.hidden(70 + UNTAKEN + 1)), (0, 0));
+    assert!(s.events.iter().all(|e| !e.toast));
+}
+
+#[test]
+fn turning_the_toasts_off_keeps_a_window_whose_close_was_asked_hidden() {
+    let mut s = State::new();
+    s.item_get(80, 9);
+    s.end_text(80, 0x4018);
+    let claim = s.opened(80, 1, 0, 0x7001, true, |_, _| antidote()).unwrap();
+    s.pending = None; // its close asked for
+    s.unclaim(); // the setting off
+    assert_eq!(s.hidden(81), 0b10, "the closing window is not drawn");
+    assert!(s.still_hidden(&claim));
+    // a later reward window in the same record ends the first claim's
+    s.item_get(90, 9);
+    s.end_text(90, 0x4018);
+    assert!(s.opened(90, 1, 0, 0x7001, true, |_, _| antidote()).is_some());
+    assert!(!s.still_hidden(&claim), "a late close must not close the newer window");
 }
 
 #[test]
