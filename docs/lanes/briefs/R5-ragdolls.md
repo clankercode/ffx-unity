@@ -78,6 +78,10 @@ never the other way round.
      after B7 lands; until then, a `--ragdolls=on|off` flag.
 8. **Cost.** Physics for up to three ragdolls and their colliders: under 0.3 ms a frame on x-left at 1920×1080,
    nothing allocated per frame, and nothing at all when no one is KO'd. The >100 fps floor stays.
+   - **Accepted by the owner, 2026-12-04:** the cost as measured. Three bodies falling took 0.316 ms a frame at 60 fps
+     (cost run 3, 20261204-181024, with 8 and 2 solver iterations), 0.344 ms with the 12 and 4 the fall was reviewed
+     with and keeps (cost run 2, 20261204-180650); `Physics.Simulate` was 0.25 to 0.28 of it. Lying: 0.16 to 0.17 ms.
+     Nothing allocated. `--ragdoll-cost`'s limit is 0.4 ms.
 
 ## Out of scope (first slice)
 

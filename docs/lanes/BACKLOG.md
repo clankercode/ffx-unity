@@ -8,10 +8,6 @@ entry, move it into that lane's brief and delete it here.
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
   bugs and status lines below, which touch the same files.
-- **Game messages draw over the Esc menu** (owner, 2026-12-04, build 020, with a picture: a tutorial line over the
-  Saves page; B14's review had suspected it for battle lines): given to grok-4.7 lane `display-saves`
-  (`docs/lanes/briefs/BATCH-grok-2026-12-04.md`, section 1).
-
 - **Overdrive interfaces** (owner, 2026-12-04: "implement overdrive interfaces"). agy1's `battle-ui-3` adds the
   gauge and the Overdrive command; this is the next step, each character's own Overdrive screen drawn by FFXU in
   both looks: Tidus's Swordplay timing bar, Wakka's Slots reels, Lulu's Fury (stick turns), Auron's Bushido
@@ -141,6 +137,13 @@ entry, move it into that lane's brief and delete it here.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
+- **A movie Unity can't play, and the game won't let FFXU skip, stays black with its sound** (movie-speed,
+  2026-12-04). When Unity can't play a movie (no file for it, a decode error, or 10 s without preparing),
+  `MovieView` marks it failed and skips it as soon as the game allows (`MovieView.cs` ~211-215, 242-244,
+  580-586). A movie the game won't let anyone skip plays to its end on a black screen. This was true before
+  slice 3 too. Find which movies are unskippable. For those, draw a fallback: the game's own decoded picture for
+  that one movie (slice 3's `--game-movie-decode` path, switched on per movie), or at least a still with the
+  subtitles.
 - **Movies upscaled live on the GPU** (owner, 2026-12-04: "I was using FSR for upscaling on the GPU live. Can we
   do that too?"). No full offline upscale is wanted: the native-size AV1 set plays, and FFXU upscales each movie
   frame on the GPU as it's shown (AMD FSR 1's EASU and RCAS passes, MIT-licensed, as a compute or fragment pass
@@ -257,6 +260,16 @@ entry, move it into that lane's brief and delete it here.
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
   Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
   placed.
+
+## Waiting for the owner to recheck
+
+- **The cloister doors' "wall"** (owner, build 017-020: "a wall there, and Tidus runs through it"). Lane
+  `cloister-doors` (2026-12-04) found that stock ffxu-dev (5d4721e) swings both door panels (objects 6 and 7)
+  open about their hinges, on the game's own matrix, within one update. Tidus crosses the doorway 0.37 s after
+  they're fully open, so it couldn't reproduce the wall. Build 020's player has no doorway capture, so whether
+  020 showed it is unknown. Its notes, stills and diagnostics patch are in `.scratch/landed/cloister-doors`.
+  **Next:** the owner rechecks in a current build. If the wall is still there, reopen this with the camera angle
+  and the moment it shows.
 
 ## Assigned elsewhere (kept here until landed)
 

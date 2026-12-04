@@ -242,13 +242,84 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   follows the models, not the number of battlers: four piranhas with the party
   (6 avatars) took 0.093 ms, Sahagin Chiefs (5) 0.082 ms, and the Sinscales
   of field 85 (5) 0.168 ms, the dearest seen and not looked into.
-- **The command window** names who is choosing, lists the game's commands or
-  targets with the game's own cursor, and ends with the game's help line for
-  what the cursor is on (`UiText.BattleHelp`). Under "Target" it names the one
-  battler aimed at, or "All enemies" / "All allies". A list longer than eight
-  rows (items, magic) shows eight around the cursor (`ListWindow.Top`) with a
-  line above and below saying how many more there are, so the window never
-  grows off the screen.
+- **The command window** names who is choosing and lists the game's commands or
+  targets with the game's own cursor. Under "Target" it names the one battler
+  aimed at, or "All enemies" / "All allies". Lane B21:
+  - **The game's grid.** The list is the open level's record as the native
+    battle view reads it (`ffxu_battle_view` version 3: the columns, each cell,
+    whether the game greys it, and the number it draws). Lists the game lays out
+    in two columns (Item, Magic, Skill) are drawn in two columns, because the
+    keys go to the game as they are: Down moves its cursor a whole line of
+    entries and Right one (ffx-rust's `dpad_move`). A long list shows whole lines
+    around the cursor (`ListWindow.Top`: eight rows, or five lines of a grid)
+    with a line above and below saying how many more there are.
+  - **Picks by pointer** walk the game's cursor from where the game has it
+    (`CommandList.Step`: the column first while the cell it reaches exists, then
+    the rows). Each tap is planned again from the game's cursor; a tap that took
+    it further from the row asked for ends the walk instead of swinging. A hover
+    picks only when the pointer itself moves (`PointerMoveEvent`), never when rows
+    move or change under a still pointer.
+  - **Empty cells** (`0x00ff`, and `0xffff`/`0xfffe`) are blank and can't be
+    picked. A kernel id with no name reads as hex only in development builds
+    (`UiText.Kernel`).
+  - **Counts.** An item's count (or a spell's MP, by the list's own part) sits at
+    the row's right, as the game draws it; no count where the game draws none.
+  - **The help line** for what the cursor is on (`UiText.BattleHelp`) is a box of
+    its own above the window, always two lines high, so the window never changes
+    size as the cursor moves.
+  - **Greyed rows** are the cells the game greys (`TOCheckBtlCommandUse` below
+    0: a tutorial's locked command, too little MP, nothing left). They can be
+    hovered but not confirmed.
+  - **The status line** at the top centre is the game's `g_BtlSimpleHelpMes`:
+    line 0, its message cue ("Stole Grenade!", first strike, gil), else line 1,
+    the sign window naming the item or ability in use. It lives in the battle's
+    safe area, so it hides under the Esc menu with the rest of the battle UI.
+  - **Overdrive and Trigger.** Each party row has an Overdrive gauge (the battle
+    actor's `+0x5bc` of `+0x5bd`) that glows when full. When the game would open
+    its left page for the one choosing (`MsCheckLeftWindow`), a tab over the
+    window says "Overdrive", "Trigger" or both; Left, or a click on the tab,
+    opens it. On that page each row says whether it is an Overdrive (it costs
+    the gauge) or a Trigger Command. Proven in play: the Overdrive tab in the
+    Sinspawn tutorial (field 86 from developer save 1, where the game fills
+    Tidus's gauge). The Trigger half is proven only by the native and EditMode
+    tests: at Tros (developer save 4, `--battle=4,0,0`) the game did not offer
+    Pincer Attack (`MsCheckLeftWindow` 2, not 3), and no developer save tried
+    reaches a Trigger battle.
+  - **Cost.** The help and status lines are read again only when the game's
+    update changes. `--battle-ui-profile` logs the native battle read's
+    game-thread time. Measured on x-left (exclusive, Tros, save 4) with the
+    20-cell Item list open: the whole read averaged 249-284 µs a game update
+    (375 µs at most). The list's per-cell checks were 24-27 µs (45 µs at most)
+    and `MsCheckLeftWindow` 8-9 µs. With no list open the read is 120-150 µs:
+    the turn order and the preview were there before this lane.
+  - **Checks.** `--selftest-battle-ui --battle-ui-walk` walks the lists in
+    columns. `--battle-ui-item` adds an item use, and `--battle-ui-command=Steal`
+    uses that command instead, found among the top commands or in their lists.
+    The pass needs proof the action ran, and every status line is logged and
+    pictured ("Steal", then "Stole Grenade x3!" at Tros, developer save 4,
+    `--battle=4,0,0`). `--battle-ui-full-gauge=N` has the native library fill
+    party actor N's gauge at the first turn menu. That is for self-checks only:
+    it is refused without a `--selftest-` argument (no developer save has one
+    full). `--battle-ui-stop-after-item` ends the check there.
+  - **Known issues** (lane B21's re-review, for later):
+    - The profile's `left` timer also covers growth, gear and the CTB window
+      (`battle::read`), so it overstates `MsCheckLeftWindow` a little.
+    - A click on the Overdrive/Trigger tab taps Left directly, outside
+      `MenuList`'s blocked and intent path, so it can interleave with a walk
+      the pointer started.
+    - `first_turn_menu` is any top-page menu, not only the battle's first.
+    - A deferred full-gauge job waits for as long as no battle runs.
+    - `MenuList.Pump`'s exits (wrong way, stall) have no EditMode test; the
+      live walk check covers them.
+    - Opening battles whose results list no character (field 85) end the
+      battle check by timing out on the results, and a battle the Attack-only
+      check loses (battle 34 from developer save 12, the summon fight) times
+      out on the title after its walk passed.
+  - **Check:** `--selftest-battle-ui --battle-ui-walk --devsave=7` opens every
+    top command and, in each list in columns, picks the 1st, 2nd, 3rd and last
+    entries by key and by pointer, holds the pointer still while the keys move
+    the cursor away, and checks every shown cell; it fails 5 s after the walk
+    stops moving, saying where.
 - **The results** (`BattleEndView`) follow the game's own count, so Confirm, a
   click or a tap skips it as in the game. Each character has the bar to the
   next sphere level with a pip per level gained; "+N AP" and "+N gil" stay on

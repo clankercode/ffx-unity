@@ -14,23 +14,62 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class BattleMenuView
     {
-        private readonly VisualElement _root, _panel;
-        private readonly Label _who, _title, _target, _help;
+        private readonly VisualElement _root, _panel, _helpBox;
+        private readonly Label _who, _title, _target, _help, _specials;
+        private int _specialsKey = -1;
+        /// <summary>The tab over the top page for the game's left page: "Overdrive", "Trigger" or both ("" none).</summary>
+        internal string Specials { get; private set; } = "";
         private readonly MenuList _commands, _targets;
         private readonly List<string> _rows = new(), _targetNames = new();
+        private readonly List<bool> _enabled = new(), _greyed = new();
+        private readonly List<string> _counts = new();
+        private static readonly string[] Numbers = MakeNumbers();
+        private static string[] MakeNumbers()
+        {
+            var n = new string[256];
+            for (int i = 0; i < n.Length; i++) n[i] = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return n;
+        }
+        /// <summary>Numbers past 255 (HP, MP), made once each: a list redrawn every frame allocates nothing.</summary>
+        private readonly Dictionary<uint, string> _bigNumbers = new();
+        private string Number(uint v)
+        {
+            if (v < Numbers.Length) return Numbers[v];
+            if (_bigNumbers.TryGetValue(v, out var s)) return s;
+            if (_bigNumbers.Count >= 1024) _bigNumbers.Clear();
+            return _bigNumbers[v] = v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
         private readonly List<int> _targetIds = new();
         private readonly List<(VisualElement Mark, Vector3 Point)> _hands = new();
         private readonly BattleEndView _end;
+        private readonly BattleStatusLine _status;
+        internal BattleStatusLine Status => _status;
         private int _handsOpen, _top, _aboveKey = -1, _belowKey = -1;
         private readonly Label _above, _below;
         /// <summary>The rows of commands shown at once: the game's longer lists (items, magic) scroll under the cursor.</summary>
         private const int MaxRows = 8;
+        /// <summary>The lines of a list laid out in columns shown at once (the game shows three).</summary>
+        private const int MaxGridLines = 5;
+        /// <summary>The command window's width for one column and for the game's grids (items, magic, skills).</summary>
+        private const float Width = 310, GridWidth = 600;
+        private int _columnsShown = -1;
         /// <summary>
         /// For the layout check: a made-up command list (two bytes an id, as the game's) and cursor shown instead of
         /// the game's. No developer save has a command list longer than the window.
         /// </summary>
         internal byte[] StagedIds;
         internal int StagedCursor;
+        /// <summary>The staged list's columns (0: one).</summary>
+        internal int StagedColumns;
+        /// <summary>The columns the list shown is laid out in (1: a plain list).</summary>
+        internal int ColumnsShown => Math.Max(1, _columnsShown);
+        /// <summary>The game's index of the first entry shown.</summary>
+        internal int Top => _top;
+        /// <summary>The command window, for the layout checks: its box must not move while its cursor does.</summary>
+        internal VisualElement Panel => _panel;
+        /// <summary>The entries that show something above and below the window (for the checks).</summary>
+        internal int AboveCount { get; private set; }
+        internal int BelowCount { get; private set; }
         internal MenuList Commands => _commands;
         /// <summary>Who the game aims at: a battler's name, or the side when the command takes all of it.</summary>
         internal string Target { get; private set; } = "";
@@ -42,14 +81,26 @@ namespace FFXU.Runtime.UI
         {
             _root = root;
             var safe = BattleLayout.Container(root);
-            _panel = Ui.Panel(safe, "battle-command", 310);
+            _panel = Ui.Panel(safe, "battle-command", Width);
             _panel.style.left = BattleLayout.Margin; _panel.style.bottom = BattleLayout.Margin;
+            // battle-ui-3: the game's left page (Overdrive, Trigger Commands) when it would open it, as a tab on the
+            // window's top edge; a click is the game's own Left
+            _specials = Ui.Label(_panel, "battle-specials");
+            _specials.pickingMode = PickingMode.Position;
+            _specials.RegisterCallback<ClickEvent>(e => { GameHost.Instance?.TapUpdates(CommandList.Left, 2); e.StopPropagation(); });
+            Ui.Show(_specials, false);
             _who = Ui.Label(_panel, "battle-who");
             _title = Ui.Label(_panel, "ui-title");
             _above = Ui.Label(_panel, "battle-more"); _commands = ui.Menu(_panel, "commands"); _below = Ui.Label(_panel, "battle-more");
             _target = Ui.Label(_panel, "battle-target"); _targets = ui.Menu(_panel, "targets");
-            _help = Ui.Label(_panel, "battle-help");
+            // The help line in a box of its own above the window, two lines high whatever it says (lane B21): as the
+            // window's last child a help of another line count moved every row under a still pointer.
+            _helpBox = new VisualElement { name = "battle-help-box", pickingMode = PickingMode.Ignore };
+            _helpBox.AddToClassList("battle-help-box");
+            safe.Add(_helpBox);
+            _help = Ui.Label(_helpBox, "battle-help");
             _end = new BattleEndView(root, ui);
+            _status = new BattleStatusLine(root);
             Ui.Show(_panel, false);
             BattleData.Shared.PickTarget = (actor, confirm) =>
             {
@@ -61,6 +112,7 @@ namespace FFXU.Runtime.UI
         internal void Render(Snapshot s, UiText text)
         {
             _end.Render(s, text);
+            _status.Render(s, text);
             var m = s.Menus;
             var target = m.BattleTarget;
             bool targeting = target.Open && !s.Boosters.AutoBattle;
@@ -69,24 +121,79 @@ namespace FFXU.Runtime.UI
             if (BattleData.Shared.View.ActingActor != BattleView.NoActor) open = false;
             PanelOpen = open;
             Ui.Show(_panel, open);
+            Ui.Show(_helpBox, open);
             _handsOpen = 0;
             if (!open) return;
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
+            // MsCheckLeftWindow for the one choosing: Left on the top page opens the specials page only when it is set
+            int left = !targeting && m.BattleDepth == 0 && BattleData.Shared.View.Find(m.BattleCharacter) is { } chooser ? chooser.Left & 3 : 0;
+            if (left != _specialsKey)
+            {
+                _specialsKey = left;
+                Specials = left == 3 ? "Overdrive · Trigger" : left == 2 ? "Overdrive" : left == 1 ? "Trigger" : "";
+                Ui.Text(_specials, "◂  " + Specials);
+                _specials.EnableInClassList("battle-specials-overdrive", (left & 2) != 0);
+                Ui.Show(_specials, left != 0);
+            }
             Ui.Text(_title, targeting ? "Target" : m.BattleDepth == 0 ? "Commands" : m.BattleDepth == 1 ? "Choose" : "Choose (level " + m.BattleDepth + ")");
-            // A window of the list around the game's cursor, so a long list never grows off the screen. The window
-            // is part of the list's scope: a row asked for with the pointer is forgotten when the list scrolls.
-            byte[] ids = StagedIds ?? m.BattleIds;
-            int total = ids.Length / 2, cursor = targeting ? -1 : StagedIds != null ? StagedCursor : m.BattleCursor;
-            _top = ListWindow.Top(_top, cursor, total, MaxRows);
-            _rows.Clear();
-            for (int i = _top; i < total && i < _top + MaxRows; i++)
-                _rows.Add(text.Kernel(ids[2 * i] | ids[2 * i + 1] << 8));
-            _commands.Present(_rows, cursor < 0 ? -1 : cursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096);
-            int above = _top, below = Math.Max(0, total - _top - MaxRows);
+            // The list as the game lays it out (lane B21): its columns from the battle view's record of the open level,
+            // with each cell's id, whether the game greys it and its number. Down moves the game's cursor a whole line
+            // of entries and Right one, so the rows are drawn as that grid and the keys move over them as in the game.
+            var list = BattleData.Shared.View.List;
+            bool known = StagedIds == null && list.Open && list.Depth == m.BattleDepth && list.Count > 0;
+            int total = StagedIds != null ? StagedIds.Length / 2 : known ? list.Count : m.BattleIds.Length / 2;
+            int columns = StagedIds != null ? Math.Max(1, StagedColumns) : known ? Math.Max(1, list.Columns) : 1;
+            int cursor = targeting ? -1 : StagedIds != null ? StagedCursor : known ? list.Cursor : m.BattleCursor;
+            if (cursor >= total) cursor = total - 1;
+            if (columns != _columnsShown)
+            {
+                _columnsShown = columns;
+                _commands.SetColumns(columns);
+                _panel.style.width = columns > 1 ? GridWidth : Width;
+                _panel.EnableInClassList("battle-grid", columns > 1);
+            }
+            // A window of the list around the game's cursor, whole lines at a time, so a long list never grows off the
+            // screen. The window is part of the list's scope: a row asked for with the pointer is forgotten when the
+            // list scrolls.
+            int lines = (total + columns - 1) / columns, shown = columns > 1 ? MaxGridLines : MaxRows;
+            int topLine = ListWindow.Top(_top / columns, cursor < 0 ? -1 : cursor / columns, lines, shown);
+            _top = topLine * columns;
+            _rows.Clear(); _enabled.Clear(); _counts.Clear(); _greyed.Clear();
+            int cells = Math.Min(lines, shown) * columns;
+            for (int i = _top; i < _top + cells; i++)
+            {
+                // a grid keeps every cell of its last line (blank past the list's end), so the box keeps its size
+                if (i >= total) { _rows.Add(""); _enabled.Add(false); _counts.Add(""); _greyed.Add(false); continue; }
+                int id = StagedIds != null ? StagedIds[2 * i] | StagedIds[2 * i + 1] << 8
+                    : known ? list.Cells[i].Id : m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8;
+                bool blank = id == ListCell.Empty || known && list.Cells[i].Blank;
+                _rows.Add(blank ? "" : text.Kernel(id));
+                _enabled.Add(!blank);
+                // battle-ui-3: what the game greys (TOCheckBtlCommandUse below 0: a tutorial's locked command, too
+                // little MP, nothing left to throw)
+                _greyed.Add(!blank && known && list.Cells[i].Locked);
+                // the number the game draws at the cell's right: an item's count, a spell's MP; on the left page each
+                // row says what it is, an Overdrive (it costs the gauge) or a Trigger Command
+                string count = !blank && known && list.Cells[i].HasValue ? Number(list.Cells[i].Value) : "";
+                if (!blank && known && count.Length == 0 && list.Window == SpecialsWindow) count = list.Cells[i].Overdrive ? "Overdrive" : "Trigger";
+                _counts.Add(count);
+            }
+            _commands.Base = _top; _commands.Total = total;
+            _commands.Present(_rows, cursor < 0 ? -1 : cursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096, _enabled, null, _counts, _greyed);
+            // what is above and below the window: entries that show something (the game's grids pad with empty cells)
+            int above = 0, below = 0;
+            for (int i = 0; i < total; i++)
+            {
+                if (i >= _top && i < _top + cells) continue;
+                bool shownCell = StagedIds != null || (known ? !list.Cells[i].Blank : !UiText.Empty(m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8));
+                if (!shownCell) continue;
+                if (i < _top) above++; else below++;
+            }
             // a list that scrolls keeps both lines' height (one is hidden at each end), so its rows never jump
-            Ui.Show(_above, total > MaxRows); Ui.Show(_below, total > MaxRows);
+            Ui.Show(_above, lines > shown); Ui.Show(_below, lines > shown);
+            AboveCount = above; BelowCount = below;
             if (above != _aboveKey)
             {
                 _aboveKey = above; _above.text = "↑  " + above + " more";
@@ -101,8 +208,10 @@ namespace FFXU.Runtime.UI
             // the game's help line for the command under its cursor (empty while the game shows none). For a target
             // the game's line only names it again ("A: Piranha"), which the list already does.
             string help = targeting ? "" : text.BattleHelp(s);
-            Ui.Show(_help, help.Length > 0);
+            // the box keeps its place and size; an empty help hides only its text
+            _helpBox.style.visibility = help.Length > 0 ? Visibility.Visible : Visibility.Hidden;
             Ui.Text(_help, help);
+            PlaceHelp();
             if (!targeting) return;
             _targetNames.Clear(); _targetIds.Clear();
             int active = -1;
@@ -137,9 +246,30 @@ namespace FFXU.Runtime.UI
                 }
                 var hand = _hands[_handsOpen].Mark;
                 hand.userData = i; hand.EnableInClassList("target-mark-on", i == target.Character);
-                _hands[_handsOpen++] = (hand, GameStateView.FieldPoint(a.Position) + 16 * Vector3.up);
+                // lane R5: over the body where it is drawn (a KO'd fighter's ragdoll lies where it fell)
+                _hands[_handsOpen++] = (hand, StateView3D.BodyPoint(a) + 16 * Vector3.up);
             }
         }
+
+        /// <summary>
+        /// The help box sits on the window's top edge, as wide as it: pinned to the same bottom-left corner of the
+        /// safe area, raised by the window's height, so it moves only when the window's size does.
+        /// </summary>
+        private void PlaceHelp()
+        {
+            float height = _panel.resolvedStyle.height, width = _panel.resolvedStyle.width;
+            if (float.IsNaN(height) || height <= 0) return;
+            _helpBox.style.left = BattleLayout.Margin;
+            _helpBox.style.width = width;
+            _helpBox.style.bottom = BattleLayout.Margin + height + HelpGap;
+        }
+
+        private const float HelpGap = 8;
+        /// <summary>The window kind of the game's left page (<c>TOBtlSetCommand</c> with 0xffff).</summary>
+        internal const int SpecialsWindow = 0xc;
+
+        /// <summary>The help box, for the layout checks.</summary>
+        internal VisualElement HelpBox => _helpBox;
 
         /// <summary>Lane B14: the target marks draw above the Esc menu, so they are hidden while it is open.</summary>
         internal void Cover()
