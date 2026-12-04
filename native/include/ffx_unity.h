@@ -30,6 +30,7 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_map.h"
 #include "ffx_unity_texanim.h"
 #include "ffx_unity_screen.h"
+#include "ffx_unity_parts.h"
 #include "ffx_unity_pickups.h"
 
 /* Pre-game setup: safe on a worker. Optional callback runs synchronously on the

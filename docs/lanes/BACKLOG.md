@@ -179,6 +179,10 @@ entry, move it into that lane's brief and delete it here.
       `research/ffx/2026-12-04-audio-speedup.md` ("Stock FMV").
   - **The Otherworld opening was always skipped** (owner, 2026-12-04): "Skip intro" also skipped the opening story
     movie (`OPN_us`). Fixed in lane `cursor-menus`: Skip intro skips only the start-up; automated runs still skip it.
+- **Music and ambience at 1×, the rest at game speed** (owner, 2026-12-05: "the bg music is sped up which it
+  should not be"; a setting for players; no FMOD-style pitch artifacts). Slice 2's stretch runs on the whole mix,
+  so the music is sped with it. Brief: `briefs/B24-audio-buses.md` (buses out of ffx-rust's mixer, music and
+  ambience on the wall clock, a per-bus stretch, Signalsmith Stretch against WSOLA).
 - **Movies at the game's speed, with pitch-true sound** (owner, 2026-12-04: Yuna's movie after the cloister played
   at ×1, jumping half a second every half second, at game speed ×2). `MovieView` plays at ×1 and only seeks to
   follow. Brief: `briefs/B18-movie-speed.md` (high-quality time-stretch, no GPL/LGPL).
@@ -210,22 +214,18 @@ entry, move it into that lane's brief and delete it here.
   breaks or swirls the field picture into the battle. Find the effect's state (the battle start transition: its
   start, progress and kind) and draw it as a full-screen pass over the last field frame, Classic and Remastered.
   **Group with:** the sepia item above.
-- **Klikk is not drawn in its battle** (owner, 2026-12-04; the owner's own save 19, a game save, not developer
-  save 19: a read-only copy is in the main tree's `.scratch/owner-2026-12-04/baaj/ffx_019-klikk`; load it with
-  `--loadpack`, never write to it, and delete any copies on x-left afterwards). The cutscene's Klikk and the CTB
-  portrait show it, and some particles play, but the battle model is missing from the near cameras; a far camera
-  showed Klikk's body at about twice its size. So the model loads, but with a wrong scale (and maybe position):
-  likely a battle model scale field FFXU doesn't apply, or applies twice, for this monster. Log Klikk's actor
-  scale and world matrix in battle against the cutscene's, then fix the scale path for every monster that sets it.
-  **Group with:** the CTB framing item (both read monster models in battle) or the next world/battle model lane.
-- **Rikku keeps her goggles on, and the Al Bhed have no guns, in Baaj** (owner, 2026-12-04, the cutscene after
-  Klikk). Rikku takes her goggles off in that scene, and FFXU still draws them; several Al Bhed hold their hands
-  as if holding guns, and no gun is drawn. Both look like parts of a model the game switches on or off, or
-  attaches, during an event: a mesh group or texture the event's model commands hide or show (goggles), and a
-  weapon model attached to a bone (guns). Log the event's model and part commands for those actors against
-  what FFXU draws, then honour them (hidden parts, attached props) for every character. Use the owner's save 19
-  above and play on past Klikk. **Group with:** Klikk's scale (same scene and save) and the "hair, tassels,
-  sleeves and weapons" item (props attached to bones).
+- **Klikk is not drawn in its battle** — fixed on lane `baaj-models` (B22). Not a scale field: Klikk's root
+  matrix gives 1.00 everywhere. The game poses its element 1 in the cutscene and leaves it unposed (the identity) in
+  battle, and FFXU kept that bone's stale pose while placing its children as if it were at rest, so the whole body
+  was moved and scaled. A bone the game leaves unposed now goes back to its rest pose (`StateView3D.BoneDriver`), and
+  `--pose-size` checks every fiend's and aeon's drawn size against the game's (10%). The same bug drew the Al Bhed's
+  guns (weapon models whose bones the game never poses) only in part: short pieces at some hands, not the rifles.
+- **Rikku keeps her goggles on, and the Al Bhed have no guns, in Baaj** — fixed on lane `baaj-models` (B22). The
+  guns: the bone fix above (all four now hold full rifles). The goggles: the game hides a model part with its hide flag (`Ch_ModelSetHide`); the
+  native core now reads it (`ffxu_hidden_parts`) and `HiddenParts` cuts away those submeshes, for every character.
+  Proven on developer save 3 (Rikku without goggles on the salvage ship, both looks). Not yet seen in the owner's
+  own cutscene: the watch can't get through Klikk's battle on its own (`--pose-fight` stalls at Rikku's command
+  window); the owner should play on past Klikk to confirm.
 - **Pausing a cutscene leaves its sound playing** (owner, 2026-12-04). The Esc menu sets
   `AudioListener.pause` (Unity's own sources) and parks the game, but the game's own sound comes through FFXU's
   native mix, which keeps playing what's queued (and movie-speed found the movie's reader kept running under the
@@ -237,6 +237,25 @@ entry, move it into that lane's brief and delete it here.
   textures: moving 3D objects show it too. Likely the same cause as the item below (FFXU draws the newest game
   update, and interpolates characters but maybe not map objects or effects). Measure with save 15 at x1/x2/x4 on
   x-left. **Group with:** the effect texture frames item below.
+- **Opening movie (OPN, room 371) at ×2: not run live; needs the prologue walked or a save before it**
+  (movie-speed slice 3, 2026-12-05). The self-test's `--movie-from-title` gets from the title through the
+  campfire to znkd06/znkd10/znkd05, then stalls: the Zanarkand prologue needs Tidus walked, Confirm taps can't
+  do it, no developer save is before OPN, and map jump is disabled. OPN takes the same decode-skip and ×2 cap path
+  as every other full-screen movie. The lead asks the owner to watch it at ×2 in the next build. To run it live:
+  walk the prologue with `MapSelfTest`'s exit walker, or use a save from before the opening.
+- **Movies above ×2 (B18 slice 4)** (movie-speed slice 3's report, 2026-12-05). Slice 3 caps full-screen movies
+  at ×2 (`MOVIE_SPEED_CAP`, media.rs). Before lifting the cap, three problems need fixing:
+  - at ×3 the movie's voice runs about 4% behind the mix; check whether the movie's end waits for the voice or
+    cuts it off;
+  - at ×4 the cadence check fails: the display steps 13–14 frames at a time;
+  - the host's notes from around a movie's opening don't reach the log.
+  Lip figures must come from the one offline scorer (`liptwo.py`).
+- **Map layers near the far plane on GLCore** (znkd-sky review, 2026-12-05). `MapLayers.cs:99` places layers at
+  far×0.99, and znkd-sky raised the far clip to 65,536–200,000. On GLCore's D24 depth buffer at a far of 131,072,
+  that 1% gap (1,311 units) is smaller than one depth step there (about 2,048 units), so layers can merge into the
+  far plane in wide scenes. Vulkan is unaffected. Check a wide scene on GLCore. If the layers merge, put them at a
+  fixed depth or raise the near plane. (The review's other item, a property test of `EffectiveRenderOrder` against a
+  port of ffx-prender's `sort.rs` `compare`, is done: `MapRenderOrderTests.cs`, landed f519b01 with bsil-holes.)
 - **Battle effects' animated textures lose frames at higher game speed** (owner, 2026-12-04: "the faster the
   speed, the fewer frames of the texture are drawn, so it gets more framier"). At x2 and 60 fps every game frame
   should still be drawn, at x4 and 120 fps the same, and so on. Likely cause: FFXU draws the effects only from the
@@ -260,6 +279,16 @@ entry, move it into that lane's brief and delete it here.
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
   Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
   placed.
+- **Cutscene skip follow-ups** (re-review of eb99f9f, landed 0a38773):
+  - **Medium, self-test only.** `CutsceneSkipSelfTest.cs:118`: the progress key hashes `World.EventFrame`, which
+    goes up every update while an event runs. A dialogue box that never advances still changes it, so the 5 s
+    stall check misses it and only the 180 s timeout fires. Drop EventFrame, or hash the event's id instead.
+  - **Checked by the lead:** a Confirm press held past its line can't pick a choice's default. The game's choice
+    handler `TOFuncPadMessageSelect` (0x008b64e0, ported `ffx_system::tolib::func_pad_message_select`) confirms
+    only on the trigger word `0x025d09d4`, a press edge, so a held key doesn't confirm again.
+  - **Nits:**
+    - choosing ×8 by hand during a skip still restores the earlier speed when the skip ends;
+    - while the window is unfocused, ×8 keeps running with no taps until control returns.
 
 ## Waiting for the owner to recheck
 

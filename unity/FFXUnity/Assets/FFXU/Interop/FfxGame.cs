@@ -159,6 +159,8 @@ namespace FFXU.Interop
 
         public bool RequestBattle(int field, int group, int formation) => ffxu_request_battle(_game, field, group, formation) != 0;
         public bool SetBattleParty(byte[] party) => ffxu_set_battle_party(_game, party, (uint)party.Length) != 0;
+        /// <summary>Self-checks only: party actor <paramref name="actor"/>'s Overdrive gauge full at the first turn menu.</summary>
+        public bool SelfCheckFullGauge(int actor) => ffxu_selfcheck_full_gauge(_game, (uint)actor) != 0;
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
@@ -186,6 +188,15 @@ namespace FFXU.Interop
         /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
         public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
         public double Speed => ffxu_speed(_game);
+        /// <summary>The speed the game runs at now: <see cref="Speed"/>, or a full-screen movie's cap below it (B18).</summary>
+        public double RunningSpeed
+        {
+            get
+            {
+                try { return ffxu_speed_running(_game); }
+                catch (EntryPointNotFoundException) { return Speed; }
+            }
+        }
         public bool SetPaused(bool on) => ffxu_set_paused(_game, Bit(on)) != 0;
         public bool IsPaused => ffxu_is_paused(_game) != 0;
         public bool Step(uint updates = 1) => ffxu_step(_game, updates) != 0;
@@ -342,6 +353,10 @@ namespace FFXU.Interop
         [SerializeField] private long[] audio_underrun_had = Array.Empty<long>(), audio_underrun_asked = Array.Empty<long>(), audio_underrun_since_push_us = Array.Empty<long>();
         [SerializeField] private long[] snapshot_updates = Array.Empty<long>(), snapshot_ticks = Array.Empty<long>();
         [SerializeField] private long movie_slips;
+        [SerializeField] private long movie_undecoded_packets;
+        [SerializeField] private double movie_gap_frames;
+        [SerializeField] private long movie_short_reads;
+        [SerializeField] private long movie_undecoded_frames;
         [SerializeField] private long[] audio_stretch_start_ms = Array.Empty<long>(), audio_stretch_start_updates = Array.Empty<long>(), audio_stretch_start_queued = Array.Empty<long>();
         [SerializeField] private double audio_stretch_switch_step, audio_stretch_join_step, audio_stretch_gap_ms, audio_stretch_worst_gap_ms;
         [SerializeField] private int map, previous_map, entrance, story;
@@ -405,6 +420,13 @@ namespace FFXU.Interop
         public long[] SnapshotTicks => snapshot_ticks;
         /// <summary>The manager movie's sound reads that came more than a chunk late: its voice ran dry or was paused.</summary>
         public long MovieSlips => movie_slips;
+        /// <summary>The full-screen movie's packets the game passed over undecoded, and the frames it took from them
+        /// (B18 slice 3; 0 with --game-movie-decode).</summary>
+        public long MovieUndecodedPackets => movie_undecoded_packets;
+        public long MovieUndecodedFrames => movie_undecoded_frames;
+        /// <summary>Silence the movie's reader left in its stream after its sound began: frames, and reads that came short.</summary>
+        public double MovieGapFrames => movie_gap_frames;
+        public long MovieShortReads => movie_short_reads;
         /// <summary>The stretch's first starts: times (ms on <see cref="AudioClockMs"/>'s clock), game updates, and frames
         /// queued after the starting push.</summary>
         public long[] AudioStretchStartMs => audio_stretch_start_ms;

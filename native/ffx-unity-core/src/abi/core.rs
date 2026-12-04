@@ -211,6 +211,12 @@ pub unsafe extern "C" fn ffxu_set_battle_party(g: *mut Game, party: *const u8, l
         })
     }
 }
+/// The self-check's full Overdrive gauge for party actor `actor` at the
+/// battle's first turn menu (lane B21); refused outside a self-check.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.fill_gauge_for_self_check(actor))) }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32 {
     unsafe {
@@ -308,6 +314,11 @@ pub unsafe extern "C" fn ffxu_movie_heard(rate: *mut f64) -> f64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {
     unsafe { with_game(g, |g| g.speed()) }
+}
+/// The speed the game runs at now: [`ffxu_speed`] (what was asked), or a full-screen movie's cap below it (B18).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_speed_running(g: *mut Game) -> f64 {
+    unsafe { with_game(g, |g| g.running_speed()) }
 }
 
 #[unsafe(no_mangle)]
