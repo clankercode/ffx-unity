@@ -36,6 +36,9 @@ namespace FFXU.Runtime.Operations
 
         private static StateOverlay? Overlay() => GameHost.Instance != null ? GameHost.Instance.GetComponent<StateOverlay>() : null;
 
+        /// <summary>The host goes away (its holds go with it): the Pause row starts again from Running.</summary>
+        internal static void Forget() => _paused = false;
+
         private static void StepSpeed(int direction)
         {
             if (GameHost.Instance?.Game is not { } game) return;
@@ -73,6 +76,10 @@ namespace FFXU.Runtime.Operations
         private static void Load()
         {
             if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
+            // a load is taken at a native frame boundary too: one picked while this menu's pause or the free camera holds
+            // the game would wait unseen behind the Esc menu
+            if (_paused || Cameras.CameraModes.Instance?.HoldsPause == true)
+            { OperationRows.Say("Loading needs the game running: let go of Pause (and leave the free camera) first."); return; }
             if (OperationsMenu.Instance is { } menu) menu.Close(host);
             // the Esc menu's Saves page: the player picks the save
             ui.Pause.Open(host, game, false);
