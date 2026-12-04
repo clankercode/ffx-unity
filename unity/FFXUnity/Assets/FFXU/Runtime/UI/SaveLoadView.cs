@@ -27,6 +27,10 @@ namespace FFXU.Runtime.UI
             Ui.Show(_dim, false);
         }
 
+        /// <summary>Loading (0xb..0x11) confirms on the first button (Yes / Load). Saving keeps the game's button.</summary>
+        internal static int ConfirmCursor(uint saveState, int gameButton) =>
+            saveState is >= 0xb and <= 0x11 ? 0 : gameButton;
+
         internal void Render(Snapshot s, FlashScreens flash)
         {
             bool open = s.Menus.SaveState is not (0 or 0xa) && flash.Shown > 0;
@@ -51,6 +55,10 @@ namespace FFXU.Runtime.UI
             {
                 Ui.Text(_message, MessageView.Clean(q.Text.Replace("@el@", "\n")));
                 _answers[0] = q.Yes; _answers[1] = q.No;
+                // A load confirmation starts on Yes (Load). Ask the game to move there; the mark follows its cursor,
+                // so Confirm still does what the game has selected. Esc and B stay the game's cancel.
+                int want = ConfirmCursor(s.Menus.SaveState, flash.Button);
+                if (want != flash.Button) _buttons.Select(want, false);
                 _buttons.Present(_answers, flash.Button, flash.Shown);
             }
             else Ui.Text(_message, MessageView.Clean(flash.Message.Replace("@el@", "\n")));
