@@ -19,14 +19,19 @@ namespace FFXU.Tests
             public uint Targets, OverkillAp;
             public readonly List<(int Id, int Name, int InUse, int Character, int WornBy)> Gear = new();
             public readonly List<(int Actor, int Ticks)> Window = new();
-            public int Version = 2;
+            public readonly List<(int Id, int Usable, int Value)> Cells = new();
+            public readonly HashSet<int> OverdriveCells = new();
+            public readonly Dictionary<int, (int Limit, int Max, int Left)> Limits = new();
+            public bool ListOpen;
+            public int Columns = 2, ListCursor, ListDepth = 1;
+            public int Version = 3;
 
             public byte[] Bytes()
             {
                 var b = new List<byte>();
                 void U16(int v) { b.Add((byte)v); b.Add((byte)(v >> 8)); }
                 void U32(uint v) { U16((int)(v & 0xffff)); U16((int)(v >> 16)); }
-                U32(0x56425846); U16(Version); U16(Version >= 2 ? 52 : 48); U32(77);
+                U32(0x56425846); U16(Version); U16(Version >= 3 ? 68 : Version >= 2 ? 52 : 48); U32(77);
                 b.Add((byte)(InBattle ? 1 : 0)); b.Add((byte)(HasPreview ? 1 : 0)); b.Add((byte)PreviewActor); b.Add((byte)Rank);
                 U32(Targets); U16(0x3000); b.Add((byte)Acting); b.Add(0);
                 U32(0); U16(0xffff); b.Add((byte)Battlers.Count); b.Add(32);
@@ -34,12 +39,21 @@ namespace FFXU.Tests
                 U16(Overkills); U16(gear ? Gear.Count : 0); U32(OverkillAp); b.Add(56); b.Add((byte)Growth.Count);
                 b.Add(0); b.Add((byte)(gear ? 8 : 0)); U32(0);
                 if (gear) { b.Add((byte)Window.Count); b.Add(0); U16(0); }
+                bool hasList = Version >= 3;
+                if (hasList)
+                {
+                    b.Add((byte)(ListOpen ? 1 : 0)); b.Add((byte)ListDepth); b.Add(0); b.Add(6); b.Add(0); b.Add((byte)Columns); b.Add(4); b.Add(2);
+                    U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add(8); b.Add(0);
+                }
                 foreach (var x in Battlers)
                 {
                     int start = b.Count;
                     b.Add((byte)x.Index); b.Add((byte)x.Flags); b.Add(0x14); b.Add((byte)x.IconNumber);
                     U16(x.Id); U16(x.Slot); b.Add(0); b.Add((byte)x.Name.Length); b.Add((byte)x.Tick); b.Add(0);
                     foreach (char c in x.Name) b.Add((byte)c);
+                    while (b.Count < start + 52) b.Add(0);
+                    var lim = Limits.TryGetValue(x.Index, out var l) ? l : (0, 0, 0);
+                    b.Add((byte)lim.Item1); b.Add((byte)lim.Item2); b.Add((byte)lim.Item3);
                     while (b.Count < start + 56) b.Add(0);
                 }
                 foreach (var list in new[] { Order, HasPreview ? Preview : Order })
@@ -54,6 +68,13 @@ namespace FFXU.Tests
                     foreach (var g in Gear)
                     {
                         U16(g.Id); U16(g.Name); b.Add((byte)g.InUse); b.Add(0); b.Add((byte)g.Character); b.Add((byte)g.WornBy);
+                    }
+                if (hasList && ListOpen)
+                    for (int k = 0; k < Cells.Count; k++)
+                    {
+                        var c = Cells[k];
+                        U16(c.Id); b.Add((byte)(sbyte)c.Usable);
+                        b.Add((byte)((c.Value >= 0 ? 1 : 0) | (OverdriveCells.Contains(k) ? 2 : 0))); U32((uint)Math.Max(0, c.Value));
                     }
                 return b.ToArray();
             }
@@ -324,6 +345,121 @@ namespace FFXU.Tests
             Assert.That((m.Progress, m.Fill, m.ToNext), Is.EqualTo((1f, 1f, 0L)), "no growth record: the bar is full, nothing to count");
             Assert.That(model.GilProgress, Is.EqualTo(1f));
             Assert.That(model.Done);
+        }
+
+        [Test]
+        public void TheOpenListIsDecodedWithItsColumnsCellsAndCounts()
+        {
+            var r = Battle();
+            r.ListOpen = true; r.ListCursor = 3;
+            r.Cells.Add((0x2000, 6, 12)); r.Cells.Add((0x2001, 6, 3)); r.Cells.Add((0xff, -4, -1)); r.Cells.Add((0x3005, -1, -1));
+            r.Gear.Add((0x5002, 0x1234, 1, 1, 1));
+            var v = Parse(r);
+            var l = v.List;
+            Assert.That((l.Open, l.Depth, l.Columns, l.Cursor, l.Count, l.ValuePart, l.Window), Is.EqualTo((true, 1, 2, 3, 4, 2, 6)));
+            Assert.That((l.Cells[0].Id, l.Cells[0].HasValue, l.Cells[0].Value, l.Cells[0].Blank, l.Cells[0].Locked), Is.EqualTo((0x2000, true, 12u, false, false)));
+            Assert.That((l.Cells[2].Blank, l.Cells[2].HasValue), Is.EqualTo((true, false)), "the game's empty cell");
+            Assert.That((l.Cells[3].Locked, l.Cells[3].Blank), Is.EqualTo((true, false)), "a command the game greys");
+            Assert.That(v.GearCount, Is.EqualTo(1), "the cells come after the gear");
+            // cut off inside the cells: refused
+            var bytes = r.Bytes();
+            Assert.That(new BattleView().Parse(bytes, bytes.Length - 1), Is.False);
+            // closed, and an older view: no list
+            r.ListOpen = false;
+            Assert.That(Parse(r).List.Open, Is.False);
+            r.ListOpen = true; r.Version = 2;
+            Assert.That(Parse(r).List.Open, Is.False);
+        }
+
+        [Test]
+        public void TheOverdriveGaugeAndTheLeftPageAreDecoded()
+        {
+            var r = Battle();
+            r.Limits[0] = (100, 100, 3); r.Limits[4] = (37, 100, 0);
+            r.ListOpen = true; r.ListDepth = 1;
+            r.Cells.Add((0x3119, 0, -1)); r.Cells.Add((0x3101, 0, -1));
+            r.OverdriveCells.Add(0);
+            var v = Parse(r);
+            var hero = v.Find(0)!;
+            Assert.That((hero.Limit, hero.LimitMax, hero.LimitFull, hero.OverdriveReady, hero.TriggerReady), Is.EqualTo((100, 100, true, true, true)));
+            var mage = v.Find(4)!;
+            Assert.That((mage.LimitFull, mage.OverdriveReady, mage.TriggerReady), Is.EqualTo((false, false, false)));
+            Assert.That((v.List.Cells[0].Overdrive, v.List.Cells[0].HasValue, v.List.Cells[1].Overdrive), Is.EqualTo((true, false, false)));
+            // a fiend has no gauge
+            Assert.That(v.Find(20)!.LimitMax, Is.EqualTo(0));
+        }
+
+        [TestCase(0, 1, 2, CommandList.Right)]
+        [TestCase(1, 0, 2, CommandList.Left)]
+        [TestCase(0, 2, 2, CommandList.Down)]
+        [TestCase(0, 3, 2, CommandList.Right)]
+        [TestCase(1, 2, 2, CommandList.Left)]
+        [TestCase(5, 0, 2, CommandList.Left)]
+        [TestCase(4, 0, 2, CommandList.Up)]
+        [TestCase(0, 3, 1, CommandList.Down)]
+        [TestCase(3, 3, 2, 0)]
+        public void AStepTowardACellTakesTheColumnThenTheRow(int from, int to, int columns, int scan)
+        {
+            Assert.That(CommandList.Step(from, to, columns), Is.EqualTo(scan));
+        }
+
+        [Test]
+        public void TheGamesEmptyIdsReadAsBlankWithoutAskingTheGame()
+        {
+            Assert.That(FFXU.Runtime.UI.UiText.Empty(0x00ff) && FFXU.Runtime.UI.UiText.Empty(0xffff) && FFXU.Runtime.UI.UiText.Empty(0xfffe), Is.True);
+            Assert.That(FFXU.Runtime.UI.UiText.Empty(0x3119) || FFXU.Runtime.UI.UiText.Empty(0), Is.False, "real ids are looked up");
+            // no game bound: an empty id never reaches it, in a development build (hex) or a release one
+            var text = new FFXU.Runtime.UI.UiText();
+            foreach (int id in new[] { 0x00ff, 0xffff, 0xfffe })
+            {
+                Assert.That(text.Kernel(id, true), Is.Empty, $"0x{id:x4}, hex on");
+                Assert.That(text.Kernel(id, false), Is.Empty, $"0x{id:x4}, hex off");
+            }
+        }
+
+        [Test]
+        public void AClickOnAGreyedRowMovesTheCursorButDoesNotConfirm()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "test", false);
+            var picks = new List<(int Row, bool Confirm)>();
+            list.Present(new[] { "Attack", "Steal", "Item" }, 0, 0, null, (row, confirm) => picks.Add((row, confirm)),
+                null, new[] { false, true, false });
+            list.Select(1, true);
+            list.Select(2, true);
+            list.Select(1, false);
+            Assert.That(picks, Is.EqualTo(new List<(int, bool)> { (1, false), (2, true), (1, false) }));
+        }
+
+        [Test]
+        public void InAShortLastLineTheRowGoesFirst()
+        {
+            // 11 entries in two columns: entry 10 is alone on its line, so Right there would be clamped
+            Assert.That(CommandList.Step(10, 1, 2, 11), Is.EqualTo(CommandList.Up));
+            Assert.That(CommandList.Step(8, 1, 2, 11), Is.EqualTo(CommandList.Right));
+        }
+
+        [Test]
+        public void AWalkInTheGamesGridReachesEveryCellInTheFewestTaps()
+        {
+            // the game's d-pad in a list of 11 in two columns (ffx-rust tolib's dpad_move, without wrapping)
+            for (int from = 0; from < 11; from++)
+                for (int to = 0; to < 11; to++)
+                {
+                    int at = from, taps = 0;
+                    var intent = new FFXU.Runtime.UI.CursorIntent();
+                    intent.Set(to, true);
+                    int scan;
+                    while ((scan = intent.Next(at, 2, 11)) != 0x1c)
+                    {
+                        Assert.That(scan, Is.Not.Zero);
+                        at = scan == CommandList.Down ? at + 2 : scan == CommandList.Up ? at - 2 : scan == CommandList.Right ? at + 1 : at - 1;
+                        Assert.That(at, Is.InRange(0, 10), $"{from} to {to} left the list");
+                        Assert.That(++taps, Is.LessThanOrEqualTo(12));
+                    }
+                    Assert.That(at, Is.EqualTo(to));
+                    Assert.That(taps, Is.EqualTo(CommandList.Distance(from, to, 2)), $"{from} to {to}");
+                }
         }
     }
 }

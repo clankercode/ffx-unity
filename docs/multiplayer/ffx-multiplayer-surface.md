@@ -512,6 +512,13 @@ protocol 2 handshake is otherwise the same.
   built now.
 - **For a future FFXU client:** follow the mod's chat design (its `docs/design.md`, the chat sections). Nothing
   changes now.
+- **Browser chat UI (browser MP #247, design stage, 2026-12-05; merges after browser #252):** browser clients will
+  send Hello features CHAT|BOOT with client `ffxmp-web/<version>`; ChatSub on Welcome and on changes (listen bits
+  from settings, region from the chat vectors' `by_place` with a 3 s hold, the FFX room id); Say to party, region,
+  world and DM with flags 0 (no spots, no quick tails in v1); Who for `/who` and `/w`; block by base name; no Admin.
+  So browser players show in Who with bit 2 (web), and their lines are plain Said frames with no spot. The relay
+  contract is unchanged (§6 and `docs/chat-vectors.json`). Spec and test plan: ff33's
+  `notes/mpws/chat-247-test-plan.md`.
 
 ## 2026-12-04: confirmed host handover (design only)
 
@@ -580,3 +587,8 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   - parse a Start with or without the byte;
   - advertise `PARITY_RULES` only once FFXU follows both rules.
   - Nothing changes now: FFXU takes no battle seat.
+- **ParityV2 (design, 2026-12-05; ffx-multiplayer implementing, the browser next):** a new pose capability
+  `PARITY_RULES2 = 4`. BattleStart rules **bit 1 (`2`)** is set only when every member advertises it, and it
+  requires bit 0 (V1). With it on, the monster AI turn workers' `Random`/`Random16` draws come from a private stream
+  seeded from the Start's `brnd[2]`; nothing else changes on the wire. Spec: ff33's
+  `notes/mp-battleparity/brnd2-findings.md` §3. Only a client that joins shared battles needs it.

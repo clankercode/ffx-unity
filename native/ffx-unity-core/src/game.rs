@@ -21,6 +21,9 @@ pub(crate) static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
 enum Job {
     Party([u8; 8]),
     Request(Request),
+    /// The self-check's full Overdrive gauge for this actor, at the battle's
+    /// first turn menu (`crate::battle::fill_gauge_for_self_check`).
+    FullGauge(u32, u32),
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -570,6 +573,16 @@ impl Game {
     pub(crate) fn set_battle_party(&mut self, party: [u8; 8]) -> bool {
         self.enqueue(Job::Party(party))
     }
+
+    /// Queues the self-check's full Overdrive gauge for `actor`; refused at
+    /// once outside a self-check (lane B21).
+    pub(crate) fn fill_gauge_for_self_check(&mut self, actor: u32) -> bool {
+        if !crate::battle::self_check_running(std::env::args_os()) {
+            eprintln!("ffx: full Overdrive gauge refused: no self-check is running");
+            return self.fail("full Overdrive gauge refused: no self-check is running");
+        }
+        self.enqueue(Job::FullGauge(actor, 0))
+    }
 }
 
 /// Why the game failed to boot or ended with an error, else the last rejected
@@ -615,8 +628,41 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         let Some(shared) = weak.upgrade() else { return };
+        // a full gauge waits for the battle's first turn menu (its depth byte 0)
+        let (jobs, later): (Vec<Job>, Vec<Job>) = jobs.into_iter().partition(|j| {
+            !matches!(j, Job::FullGauge(..)) || crate::battle::first_turn_menu(shared.arena())
+        });
+        if !later.is_empty() {
+            inbox
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(later);
+        }
         for job in jobs {
             match job {
+                Job::FullGauge(actor, tries) => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let done = crate::battle::fill_gauge_for_self_check(
+                        &mut mem,
+                        crate::battle::self_check_running(std::env::args_os()),
+                        actor,
+                    );
+                    // the actor's record may still be filling in at the first menu: asked again for 600 updates
+                    if done.as_ref().is_err_and(|e| e.contains("no full mark")) && tries < 600 {
+                        inbox
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(Job::FullGauge(actor, tries + 1));
+                        continue;
+                    }
+                    let line = done.unwrap_or_else(|e| e);
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
                 Job::Party(party) => {
                     shared.arena().write_bytes(0x0113_07e8, &party);
                     if let Ok(mut v) = results.lock() {
