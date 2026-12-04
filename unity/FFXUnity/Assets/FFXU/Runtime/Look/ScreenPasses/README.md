@@ -79,7 +79,7 @@ ffx-rust's map: `ffx-glue-other` `h4_k3::broken_render`, `ffx-vfx` `opus.rs` and
 
 | Part | File | What it does |
 | --- | --- | --- |
-| Capture | `native/ffx-unity-core/src/shatter.rs` | Chained hooks on `render` (thiscall; read after the game's own call, when `+0x75` says it drew), `captureFrame`, and the glass's set-up (`graphicBrokenScreenInitializeBlockDataWithGivenBuffer` 0x00639470, from `opus_encount4_init`). Notes each piece's halves (vertex count, matrix, positions, UVs, colours), the flags and opacity, and at each update boundary the battle status and request bytes. Reads only. |
+| Capture | `native/ffx-unity-core/src/shatter.rs` | Chained hooks on `render` (thiscall; read after the game's own call, when `+0x75` says it drew), `captureFrame`, and the glass's set-up (`graphicBrokenScreenInitializeBlockDataWithGivenBuffer` 0x00639470, from `opus_encount4_init`). Notes each piece's halves (vertex count, matrix, positions, UVs, colours), the flags and opacity, and at each update boundary the battle status and pause. Reads only. |
 | ABI | `native/include/ffx_unity_screen.h` | `ffxu_battle_shatter(g, update, out)`: the "BRKS" encoding. |
 | Decode | `BattleShatter.cs` | The pieces, and the game's triangle lists for 6- and 8-vertex shapes. |
 | Copy | `ShatterCopy.cs` | When FFXU copies its picture for the glass (below). |
@@ -102,7 +102,14 @@ So FFXU copies every field frame, scaled to the game's own glass: its render tar
 every window size measured (1280×720 and 1861×1024 windows), so the copy is that size (the picture's aspect kept), or
 the picture's own size when smaller. The pieces sample nothing finer in the game.
 `--shatter-copy=full` copies at the picture's size (the first fix) and `--shatter-copy=off` never copies (the glass
-is then black); both are for the cost run.
+is then black); both are for the cost run. A copy taken more than 30 updates before the first piece (a battle that
+starts from a cutscene, another game) is not drawn: the battle shows instead of an old picture.
+
+The game's glass UVs run a little wider than its pieces' places: at rest `u = 0.5 + 0.566 x`, `v = 0.5 + 0.424 y`
+(clip space, at every window size measured), not `0.5 + p / 2`. Drawn as they are, the edge pieces sampled past the
+copy and the clamp smeared its border column into a strip, and the whole glass jumped (0.88 times across, 1.18 times
+up) on the first frame. The pass reads the slope from the first update's pieces (`BattleShatter.UvSlope`) and scales
+the UVs about the middle so the resting glass is the field where it was.
 
 ### The cost run
 

@@ -9,28 +9,30 @@ using UnityEngine.Rendering.Universal;
 namespace FFXU.Runtime.Looks.ScreenPasses
 {
     /// <summary>
-    /// The battle-entry transition's full-screen pass on the world camera. On the update the game grabs its frame
-    /// (<c>BrokenScreenEffect_captureFrame</c>) the pass copies FFXU's picture; while the game draws the pieces it
-    /// draws them over the picture with that copy as their glass, where the game put them this update (so they move
-    /// at the game's pace, and hold while it is held).
+    /// The battle-entry transition's full-screen pass on the world camera. On every field frame it copies FFXU's
+    /// picture (<see cref="ShatterCopy"/>: the game grabs its own on the update it first draws the pieces, when FFXU
+    /// already draws the battle); while the game draws the pieces it draws them over the picture with the last copy
+    /// as their glass, where the game put them this update (so they move at the game's pace, and hold while it is
+    /// held). A copy older than the transition's start (<see cref="ScreenPassesRuntime.GlassFresh"/>) is not used.
+    /// The game's UVs run a little wider than its pieces' places (<see cref="BattleShatter.UvSlope"/>); both looks
+    /// scale them about the middle so the resting glass is the field where it was: the first frame does not jump, and
+    /// the edge pieces do not sample past the copy (the clamp smeared its border column into a strip).
     /// <list type="bullet">
     /// <item>Classic: as the game draws them. The background is darkened by the opacity (the game's frame quad with
     /// <c>OutputScale</c> (0, 0, 0, opacity)); each piece's first half shows the frame at its UVs with the game's
     /// lighting and the alpha <c>1.25 - (1 - opacity)^2</c> (<c>BrokenScreenEffect_setColour</c>), its second half
     /// adds the glints.</item>
-    /// <item>Remastered: the same pieces, with the glints softer, the background eased rather than cut, and the
-    /// edges of the glass lit a little.</item>
+    /// <item>Remastered: the same pieces, with the glints softer and the background eased rather than cut.</item>
     /// </list>
     /// </summary>
     internal sealed class ShatterPass : ScriptableRenderPass, IDisposable
     {
         private static readonly int FrameId = Shader.PropertyToID("_ShatterFrame"), OpacityId = Shader.PropertyToID("_ShatterOpacity"),
-            AlphaId = Shader.PropertyToID("_ShatterAlpha"), FlipId = Shader.PropertyToID("_ShatterFlip"), RemasterId = Shader.PropertyToID("_ShatterRemaster");
+            AlphaId = Shader.PropertyToID("_ShatterAlpha"), UvScaleId = Shader.PropertyToID("_ShatterUvScale"), RemasterId = Shader.PropertyToID("_ShatterRemaster");
         private readonly Material _material;
         private readonly Mesh _mesh;
         private RTHandle? _frame;
         private uint _meshUpdate = uint.MaxValue;
-        private bool _hasFrame;
         private readonly List<Vector3> _pos = new List<Vector3>(4096);
         private readonly List<Vector2> _uv = new List<Vector2>(4096);
         private readonly List<Color> _col = new List<Color>(4096);
@@ -115,32 +117,32 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             runtime.FrameFormat = desc.colorFormat;
             // the glass: FFXU's picture as the game grabs its frame. The game grabs it on the update it first draws the
             // pieces, when FFXU already draws the battle, and nothing tells the update before; so every field frame is
-            // copied, at the game's own glass size (ShatterCopy), and the copy is kept while the pieces draw
-            var size = runtime.Copy.Size(desc.width, desc.height);
-            if (_frame == null || _frame.rt == null || _frame.rt.width != size.x || _frame.rt.height != size.y)
-            {
-                _frame?.Release();
-                _frame = RTHandles.Alloc(size.x, size.y, colorFormat: desc.colorFormat, filterMode: FilterMode.Bilinear, name: "FFX shatter frame");
-                _hasFrame = false;
-            }
-            var frame = graph.ImportTexture(_frame);
+            // copied, at the game's own glass size (ShatterCopy), and the copy is kept while the pieces draw (never
+            // reallocated then: the battle's picture may differ in size, and the pieces sample by UV)
             if (runtime.CopyThisFrame && !s.Drawn)
             {
-                _hasFrame = true;
+                var size = runtime.Copy.Size(desc.width, desc.height);
+                if (_frame == null || _frame.rt == null || _frame.rt.width != size.x || _frame.rt.height != size.y || _frame.rt.graphicsFormat != desc.colorFormat)
+                {
+                    _frame?.Release();
+                    _frame = RTHandles.Alloc(size.x, size.y, colorFormat: desc.colorFormat, filterMode: FilterMode.Bilinear, name: "FFX shatter frame");
+                }
                 runtime.CopiedUpdate = s.Update != 0 ? s.Update : runtime.CopiedUpdate;
                 runtime.CopiesMade++;
                 using var copy = graph.AddRasterRenderPass<CopyData>("FFX shatter capture", out var c);
                 c.Source = source;
                 copy.UseTexture(source);
-                copy.SetRenderAttachment(frame, 0, AccessFlags.WriteAll);
+                copy.SetRenderAttachment(graph.ImportTexture(_frame), 0, AccessFlags.WriteAll);
                 copy.SetRenderFunc(static (CopyData d, RasterGraphContext ctx) => Blitter.BlitTexture(ctx.cmd, d.Source, new Vector4(1, 1, 0, 0), 0, true));
             }
-            if (!s.Drawn || !_hasFrame) return;
+            if (!s.Drawn || _frame == null || !runtime.GlassFresh) return;
+            var frame = graph.ImportTexture(_frame);
             Build(s);
             bool remaster = !runtime.Classic;
             _material.SetFloat(OpacityId, Mathf.Clamp01(s.Opacity));
             _material.SetFloat(AlphaId, Mathf.Min(1f, 1.25f - (1 - s.Opacity) * (1 - s.Opacity)));
-            _material.SetFloat(FlipId, runtime.ShatterFlipY ? -1f : 1f);
+            var k = runtime.GlassUvSlope;
+            _material.SetVector(UvScaleId, new Vector4(0.5f / k.x, 0.5f / k.y, 0, 0));
             _material.SetFloat(RemasterId, remaster ? 1f : 0f);
             using (var builder = graph.AddRasterRenderPass<DrawData>("FFX battle shatter", out var data))
             {

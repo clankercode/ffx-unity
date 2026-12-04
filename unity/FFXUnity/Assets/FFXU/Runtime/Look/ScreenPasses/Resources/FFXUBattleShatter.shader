@@ -12,7 +12,8 @@ Shader "Hidden/FFXU/BattleShatter"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
         TEXTURE2D(_ShatterFrame);
-        float _ShatterOpacity, _ShatterAlpha, _ShatterFlip, _ShatterRemaster;
+        float _ShatterOpacity, _ShatterAlpha, _ShatterRemaster;
+        float4 _ShatterUvScale;
 
         struct Attributes { float3 position : POSITION; float2 uv : TEXCOORD0; float4 colour : COLOR; uint id : SV_VertexID; };
         struct Varyings { float4 position : SV_POSITION; float2 uv : TEXCOORD0; float4 colour : COLOR; };
@@ -20,15 +21,14 @@ Shader "Hidden/FFXU/BattleShatter"
         // the game's clip space (y up) into this target's (flipped where Unity renders textures upside down)
         float4 Clip(float2 p)
         {
-            return float4(p.x, p.y * _ProjectionParams.x * _ShatterFlip, 0.5, 1);
+            return float4(p.x, p.y * _ProjectionParams.x, 0.5, 1);
         }
 
-        // the game's UVs follow its clip space (v rises with y: 0.5 + y / 2, measured on x-left), as a Unity texture's
-        // v does; flipped with the y flip switch
+        // the game's UVs rise with its clip space's y, as a Unity texture's v does (about 0.5 + 0.57 x, 0.5 + 0.42 y
+        // at rest, measured on x-left); scaled about the middle by _ShatterUvScale so the resting glass is 0.5 + p / 2
         float2 FrameUv(float2 uv)
         {
-            if (_ShatterFlip < 0) uv.y = 1 - uv.y;
-            return uv;
+            return 0.5 + (uv - 0.5) * _ShatterUvScale.xy;
         }
 
         Varyings VertBackground(uint id : SV_VertexID)
