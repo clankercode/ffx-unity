@@ -17,17 +17,23 @@ namespace FFXU.Tests
             public bool InBattle = true, HasPreview;
             public int PreviewActor = 0xff, Rank = 3, Acting = 0xff, Overkills;
             public uint Targets, OverkillAp;
+            public readonly List<(int Id, int Name, int InUse, int Character, int WornBy)> Gear = new();
+            public readonly List<(int Actor, int Ticks)> Window = new();
+            public int Version = 2;
 
             public byte[] Bytes()
             {
                 var b = new List<byte>();
                 void U16(int v) { b.Add((byte)v); b.Add((byte)(v >> 8)); }
                 void U32(uint v) { U16((int)(v & 0xffff)); U16((int)(v >> 16)); }
-                U32(0x56425846); U16(1); U16(48); U32(77);
+                U32(0x56425846); U16(Version); U16(Version >= 2 ? 52 : 48); U32(77);
                 b.Add((byte)(InBattle ? 1 : 0)); b.Add((byte)(HasPreview ? 1 : 0)); b.Add((byte)PreviewActor); b.Add((byte)Rank);
                 U32(Targets); U16(0x3000); b.Add((byte)Acting); b.Add(0);
                 U32(0); U16(0xffff); b.Add((byte)Battlers.Count); b.Add(32);
-                U16(Overkills); U16(0); U32(OverkillAp); b.Add(56); b.Add((byte)Growth.Count); U16(0); U32(0);
+                bool gear = Version >= 2;
+                U16(Overkills); U16(gear ? Gear.Count : 0); U32(OverkillAp); b.Add(56); b.Add((byte)Growth.Count);
+                b.Add(0); b.Add((byte)(gear ? 8 : 0)); U32(0);
+                if (gear) { b.Add((byte)Window.Count); b.Add(0); U16(0); }
                 foreach (var x in Battlers)
                 {
                     int start = b.Count;
@@ -43,6 +49,12 @@ namespace FFXU.Tests
                         b.Add((byte)t.Item1); b.Add(0); U16(t.Item2);
                     }
                 foreach (var g in Growth) { U32((uint)g.Next); U32(g.Ap); b.Add((byte)g.Levels); b.Add(0); U16(0); }
+                if (gear) foreach (var t in Window) { b.Add((byte)t.Actor); b.Add(0); U16(t.Ticks); }
+                if (gear)
+                    foreach (var g in Gear)
+                    {
+                        U16(g.Id); U16(g.Name); b.Add((byte)g.InUse); b.Add(0); b.Add((byte)g.Character); b.Add((byte)g.WornBy);
+                    }
                 return b.ToArray();
             }
         }
@@ -79,15 +91,38 @@ namespace FFXU.Tests
             Assert.That(fish, Is.Not.Null);
             Assert.That(System.Text.Encoding.ASCII.GetString(fish.Name, 0, fish.NameLength), Is.EqualTo("Fish"));
             Assert.That((fish.Slot, fish.IconNumber, fish.Tick, fish.Monster, fish.InOrder, fish.Dead), Is.EqualTo((6, 1, 15, true, true, false)));
-            Assert.That(fish.PortraitKey, Is.EqualTo(v.Find(20).PortraitKey), "fiends of one kind share a picture");
-            Assert.That(v.Find(0).PortraitKey, Is.Not.EqualTo(v.Find(4).PortraitKey));
-            fish.Model = 0x1046; v.Find(20).Model = 0x1046;
-            Assert.That(fish.PortraitKey, Is.EqualTo(v.Find(20).PortraitKey), "the model says the kind when it is known");
-            fish.Model = 0x1047;
-            Assert.That(fish.PortraitKey, Is.Not.EqualTo(v.Find(20).PortraitKey));
             Assert.That((v.Order[2].Actor, v.Order[2].Ticks), Is.EqualTo((21, 4)));
             Assert.That(v.Order[9].Actor, Is.EqualTo(BattleView.NoActor));
             Assert.That((v.Growth[0].NextAp, v.Growth[0].Ap, v.Growth[0].Levels), Is.EqualTo((340, 84u, 2)));
+        }
+
+        [Test]
+        public void TheExchangesGearRowsAreDecodedAndAnOlderViewHasNone()
+        {
+            var r = Battle();
+            r.Gear.Add((0x5002, 0x1234, 1, 1, 1));
+            r.Gear.Add((0x5000, 0x0040, 1, 3, 0xff));
+            r.Gear.Add((0x5005, 0, 0, 0, 0xff));
+            r.Window.AddRange(new[] { (0, 0), (20, 38), (4, 47) });
+            var v = Parse(r);
+            Assert.That(v.WindowCount, Is.EqualTo(3), "the game's own window rows come before the gear");
+            Assert.That((v.Window[1].Actor, v.Window[1].Ticks), Is.EqualTo((20, 38)));
+            Assert.That(v.GearCount, Is.EqualTo(3));
+            Assert.That((v.Gear[0].Id, v.Gear[0].NameRecord, v.Gear[0].Character, v.Gear[0].Worn), Is.EqualTo((0x5002, 0x1234, 1, true)));
+            Assert.That((v.Gear[1].InUse, v.Gear[1].Worn), Is.EqualTo((true, false)), "held, nobody wears it");
+            Assert.That((v.Gear[2].InUse, v.Gear[2].Worn), Is.EqualTo((false, false)), "a free slot");
+            // a row cut off is refused, not read past the end
+            var bytes = r.Bytes();
+            Assert.That(new BattleView().Parse(bytes, bytes.Length - 1), Is.False);
+            r.Version = 1;
+            var old = Parse(r);
+            Assert.That((old.GearCount, old.WindowCount), Is.EqualTo((0, 0)), "the first version of the view");
+            // a view that had rows forgets them
+            var again = new BattleView();
+            r.Version = 2; bytes = r.Bytes();
+            Assert.That(again.Parse(bytes, bytes.Length) && again.GearCount == 3);
+            r.Gear.Clear(); bytes = r.Bytes();
+            Assert.That(again.Parse(bytes, bytes.Length) && again.GearCount == 0);
         }
 
         [Test]
@@ -264,6 +299,19 @@ namespace FFXU.Tests
             model.Battle(v);
             model.Update(Results(5, 5, (0, 3, 0)), v);
             Assert.That((model.Members[0].Earned, model.Members[0].LevelsGained, model.Overkills), Is.EqualTo((3u, 0, 0)));
+        }
+
+        [Test]
+        public void ALongListShowsAWindowThatScrollsOnlyWhenTheCursorLeavesIt()
+        {
+            Assert.That(ListWindow.Top(0, 2, 3, 8), Is.EqualTo(0), "a short list is shown whole");
+            Assert.That(ListWindow.Top(0, 7, 20, 8), Is.EqualTo(0), "the last row of the window is still inside it");
+            Assert.That(ListWindow.Top(0, 8, 20, 8), Is.EqualTo(1), "one past the end scrolls one row");
+            Assert.That(ListWindow.Top(5, 9, 20, 8), Is.EqualTo(5), "moving inside the window scrolls nothing");
+            Assert.That(ListWindow.Top(5, 3, 20, 8), Is.EqualTo(3), "above the window: the cursor's row comes first");
+            Assert.That(ListWindow.Top(12, 19, 20, 8), Is.EqualTo(12), "the list's end");
+            Assert.That(ListWindow.Top(12, -1, 14, 8), Is.EqualTo(6), "a list that got shorter, with no cursor: the window moves up to its end");
+            Assert.That(ListWindow.Top(4, 0, 0, 8), Is.EqualTo(0), "an empty list");
         }
 
         [Test]

@@ -2,8 +2,8 @@
 
 //! What FFXU's battle UI needs beyond the game-state API's snapshot (lane
 //! B10): the turn order as the game's own CTB window computes it, who is
-//! acting on whom, the battlers' names, and what the results screen counts
-//! toward.
+//! acting on whom, the battlers' names, what the results screen counts
+//! toward, and the gear its exchange lists.
 //!
 //! The snapshot's schema is ffx-rust's, so this is read beside it: an
 //! observer runs on the game's main thread at each update's boundary, reads
@@ -54,10 +54,29 @@ const CHR_SIZE: u32 = 0x880;
 /// (`TOBtlCtrlCtbWindow`'s mask).
 const CTB_HIDDEN: u32 = 0x0133_d6e0;
 const CTB_WINDOW_MASK: u32 = 0x0134_0470;
+/// The game's own CTB window (`TOBtlCtrlCtbWindow`): pointers to its 16 shown
+/// rows (0x18 bytes: `+0` in use, `+1` the actor, `i32 +8` the ticks it
+/// settles on). What the game itself lists, for checking the bar against.
+const CTB_WINDOW_SLOTS: u32 = 0x0134_0478;
+pub const WINDOW_ROWS: usize = 16;
 /// `g_PlySave` (0x94 bytes a character): `+0x18` AP toward the next sphere
 /// level, `+0x3b` levels available, `+0x3c` levels spent.
 const PLY_SAVE: u32 = 0x0113_205c;
 const PLY_SAVE_SIZE: u32 = 0x94;
+/// The results screen (`TkBtlEndInit`, docs/formats/menu.md "Battle end"):
+/// it runs while the main mask has its bit; when the spoils don't fit
+/// (`0x0186a184`) it lists the gear held for an exchange, `u16` IDs
+/// (`MsGetSaveWeaponList`) at the pointer in `0x025cc580`, `0x0186a188` of
+/// them.
+const MENU_MAIN_MASK: u32 = 0x0184_08ec;
+const MENU_BATTLE_END: u32 = 0x2_0000;
+const END_GEAR_FULL: u32 = 0x0186_a184;
+const END_GEAR_COUNT: u32 = 0x0186_a188;
+const END_GEAR_LIST: u32 = 0x025c_c580;
+/// The most rows kept: every equipment slot.
+pub const GEAR_ROWS: u32 = 200;
+/// The save's menu flags: bit 3 names in kana (`MsGetSaveConfigHiragana`).
+const SAVE_MENU: u32 = 0x0113_079c;
 /// Where the port's locals go: never mapped by the game (the kernel's
 /// half), like ffx-rust's own frames (`ffx_battle::command::COST_FRAME`).
 const FRAME_AT: u32 = 0xfe00_0000;
@@ -223,6 +242,24 @@ pub struct Growth {
     pub levels_spent: u8,
 }
 
+/// A row of the results screen's exchange list: a slot of the gear held
+/// (`MsGetSaveWeapon`'s 22-byte record).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Gear {
+    /// The ID the game lists (`0x5000 +` the slot).
+    pub id: u16,
+    /// `+0`: its name's record (`MsWeaponName`'s, with `character`).
+    pub name: u16,
+    /// `+2`: the slot holds gear (0: a free slot).
+    pub in_use: u8,
+    /// `+3`: bit 2 hidden, bits `0xd` lit by the exchange page.
+    pub flags: u8,
+    /// `+4`: whose it is.
+    pub character: u8,
+    /// `+6`: who wears it, `0xff` nobody.
+    pub worn_by: u8,
+}
+
 /// What the battle UI shows of one update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
@@ -237,6 +274,8 @@ pub struct View {
     pub turns: [Turn; TURNS],
     /// The order with the menu command applied (`turns` without one).
     pub preview_turns: [Turn; TURNS],
+    /// The rows of the game's own CTB window as it last arranged them.
+    pub window: [Turn; WINDOW_ROWS],
     /// The menu command the preview is for and its CTB rank.
     pub preview: Option<(Action, u8)>,
     /// The command running now.
@@ -246,6 +285,10 @@ pub struct View {
     pub overkills: u16,
     pub overkill_ap: u32,
     pub growth: Vec<Growth>,
+    /// The gear the results screen's exchange lists, in the game's order
+    /// (empty unless the spoils don't fit), and whether names are in kana.
+    pub gear: Vec<Gear>,
+    pub kana: bool,
 }
 
 impl Default for View {
@@ -258,11 +301,14 @@ impl Default for View {
             battlers: Vec::new(),
             turns: [Turn::NONE; TURNS],
             preview_turns: [Turn::NONE; TURNS],
+            window: [Turn::NONE; WINDOW_ROWS],
             preview: None,
             acting: Action::NONE,
             overkills: 0,
             overkill_ap: 0,
             growth: Vec::new(),
+            gear: Vec::new(),
+            kana: false,
         }
     }
 }
@@ -286,6 +332,22 @@ fn list(mem: &mut impl Mem) -> [Turn; TURNS] {
         };
     }
     turns
+}
+
+fn window(mem: &impl Mem) -> [Turn; WINDOW_ROWS] {
+    let mut rows = [Turn::NONE; WINDOW_ROWS];
+    for (k, t) in (0u32..).zip(rows.iter_mut()) {
+        let row: u32 = mem.read(CTB_WINDOW_SLOTS + 4 * k);
+        if row == 0 || mem.read::<u8>(row) == 0 {
+            continue;
+        }
+        let ticks = mem.read::<i32>(row.wrapping_add(8)).clamp(0, 0xffff);
+        *t = Turn {
+            actor: mem.read(row.wrapping_add(1)),
+            ticks: u16::try_from(ticks).unwrap_or(u16::MAX),
+        };
+    }
+    rows
 }
 
 fn action(mem: &impl Mem, entry: u32) -> Action {
@@ -364,6 +426,44 @@ fn growth(mem: &mut impl Mem) -> Vec<Growth> {
         .collect()
 }
 
+/// The exchange list of the results screen while it is open and the spoils
+/// don't fit.
+fn gear(mem: &mut impl Mem) -> Vec<Gear> {
+    if mem.read::<u32>(MENU_MAIN_MASK) & MENU_BATTLE_END == 0 || mem.read::<u32>(END_GEAR_FULL) == 0
+    {
+        return Vec::new();
+    }
+    let list: u32 = mem.read(END_GEAR_LIST);
+    if list == 0 {
+        return Vec::new();
+    }
+    let n = mem
+        .read::<i32>(END_GEAR_COUNT)
+        .clamp(0, GEAR_ROWS.cast_signed());
+    (0..n.cast_unsigned())
+        .map(|k| {
+            let id: u16 = mem.read(list.wrapping_add(2 * k));
+            let slot = ffx_battle::save::bridge::ms_get_save_weapon(mem, u32::from(id), 0);
+            if slot == 0 {
+                return Gear {
+                    id,
+                    worn_by: 0xff,
+                    ..Gear::default()
+                };
+            }
+            let b = |o: u32| mem.read::<u8>(slot.wrapping_add(o));
+            Gear {
+                id,
+                name: mem.read(slot),
+                in_use: b(2),
+                flags: b(3),
+                character: b(4),
+                worn_by: b(6),
+            }
+        })
+        .collect()
+}
+
 /// The view of the game's memory now. `overkills` is carried from update to
 /// update of one battle.
 pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> View {
@@ -374,6 +474,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         return View {
             update,
             growth: growth(&mut mem),
+            gear: gear(&mut mem),
+            kana: mem.read::<u32>(SAVE_MENU) & 8 != 0,
             ..View::default()
         };
     }
@@ -406,8 +508,11 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     };
     let battlers = battlers(&mut mem);
     let growth = growth(&mut mem);
+    let gear = gear(&mut mem);
+    let kana = mem.read::<u32>(SAVE_MENU) & 8 != 0;
     let ctb_hidden = mem.read::<u32>(CTB_HIDDEN) == 1;
     let window_targets = mem.read::<u32>(CTB_WINDOW_MASK);
+    let window = window(&mem);
     // the order as it stands: the port without the menu command
     MENU_COMMAND_SET.set(&mut mem, 0);
     let turns = list(&mut mem);
@@ -430,24 +535,35 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         battlers,
         turns,
         preview_turns,
+        window,
         preview,
         acting: running,
         overkills: overkills.count,
         overkill_ap: overkills.ap,
         growth,
+        gear,
+        kana,
     }
 }
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
-pub const VERSION: u16 = 1;
-const HEADER: usize = 48;
+pub const VERSION: u16 = 2;
+const HEADER: usize = 52;
 const BATTLER: usize = 56;
+const GEAR: usize = 8;
 
 /// The view as bytes (little-endian; `native/include/ffx_unity_battle.h`).
 #[must_use]
 pub fn encode(v: &View) -> Vec<u8> {
     let (action, rank) = v.preview.unwrap_or((Action::NONE, 0));
-    let mut b = Vec::with_capacity(HEADER + BATTLER * v.battlers.len() + 8 * TURNS + 12 * 18);
+    let mut b = Vec::with_capacity(
+        HEADER
+            + BATTLER * v.battlers.len()
+            + 8 * TURNS
+            + 12 * 18
+            + 4 * WINDOW_ROWS
+            + GEAR * v.gear.len(),
+    );
     b.extend(MAGIC.to_le_bytes());
     b.extend(VERSION.to_le_bytes());
     b.extend((HEADER as u16).to_le_bytes());
@@ -465,12 +581,14 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.push(u8::try_from(v.battlers.len()).unwrap_or(0));
     b.push(TURNS as u8);
     b.extend(v.overkills.to_le_bytes());
-    b.extend(0u16.to_le_bytes());
+    b.extend(u16::try_from(v.gear.len()).unwrap_or(0).to_le_bytes());
     b.extend(v.overkill_ap.to_le_bytes());
     b.push(BATTLER as u8);
     b.push(u8::try_from(v.growth.len()).unwrap_or(0));
-    b.extend(0u16.to_le_bytes());
+    b.push(u8::from(v.kana));
+    b.push(GEAR as u8);
     b.extend(v.window_targets.to_le_bytes());
+    b.extend([WINDOW_ROWS as u8, 0, 0, 0]);
     debug_assert_eq!(b.len(), HEADER);
     for x in &v.battlers {
         let start = b.len();
@@ -490,6 +608,15 @@ pub fn encode(v: &View) -> Vec<u8> {
         b.extend(g.next_ap.to_le_bytes());
         b.extend(g.ap.to_le_bytes());
         b.extend([g.levels, g.levels_spent, 0, 0]);
+    }
+    for t in &v.window {
+        b.extend([t.actor, 0]);
+        b.extend(t.ticks.to_le_bytes());
+    }
+    for g in &v.gear {
+        b.extend(g.id.to_le_bytes());
+        b.extend(g.name.to_le_bytes());
+        b.extend([g.in_use, g.flags, g.character, g.worn_by]);
     }
     b
 }
@@ -688,11 +815,79 @@ mod tests {
         assert_eq!((b[12], b[13], b[14], b[15]), (1, 1, 0, 3));
         assert_eq!(u32::from_le_bytes(b[16..20].try_into().unwrap()), 1 << 20);
         assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 56, 18));
-        assert_eq!(b.len(), HEADER + 4 * BATTLER + 8 * TURNS + 12 * 18);
+        assert_eq!(
+            b.len(),
+            HEADER + 4 * BATTLER + 8 * TURNS + 12 * 18 + 4 * WINDOW_ROWS
+        );
         let wolf = &b[HEADER + 3 * BATTLER..];
         assert_eq!((wolf[0], wolf[2], wolf[3], wolf[9]), (21, 0x16, 1, 4));
         assert_eq!(&wolf[12..16], b"Wolf");
         let turns = &b[HEADER + 4 * BATTLER..];
         assert_eq!((turns[4], turns[6]), (20, 3));
+        assert_eq!((b[4], b[34], b[42], b[43], b[48]), (2, 0, 0, 8, 16));
+    }
+
+    #[test]
+    fn the_games_own_window_rows_are_read_as_it_arranged_them() {
+        let m = battle();
+        let rows = 0x3200_0000;
+        // two rows in use (actor 20 at 3 ticks, actor 0 at 60), one freed,
+        // the rest never set
+        m.put(rows, &[1, 20]);
+        m.u32(rows + 8, 3);
+        m.put(rows + 0x18, &[1, 0]);
+        m.u32(rows + 0x18 + 8, 60);
+        m.put(rows + 0x30, &[0, 4]);
+        for k in 0..3 {
+            m.u32(CTB_WINDOW_SLOTS + 4 * k, rows + 0x18 * k);
+        }
+        let v = read(&m, 0, &mut Overkills::default());
+        let seen: Vec<_> = v.window[..4].iter().map(|t| (t.actor, t.ticks)).collect();
+        assert_eq!(seen, [(20, 3), (0, 60), (0xff, 0), (0xff, 0)]);
+        let b = encode(&v);
+        let at = HEADER + 4 * BATTLER + 8 * TURNS + 12 * 18;
+        assert_eq!(&b[at..at + 8], [20, 0, 3, 0, 0, 0, 60, 0]);
+    }
+
+    #[test]
+    fn the_exchange_lists_the_gear_held_only_while_the_spoils_dont_fit() {
+        // after the battle (its status cleared), the results screen open
+        let m = Fake::default();
+        let (list, equipment) = (0x3100_0000, 0x0113_0f2c);
+        m.u32(END_GEAR_LIST, list);
+        m.u32(END_GEAR_COUNT, 3);
+        m.put(list, &[0x02, 0x50, 0x00, 0x50, 0x05, 0x50]);
+        // slot 2: a weapon of character 1 that it wears; slot 0: armor nobody
+        // wears; slot 5 free
+        m.put(equipment + 2 * 22, &[0x34, 0x12, 1, 0, 1, 0, 1]);
+        m.put(equipment, &[0x40, 0x00, 1, 4, 3, 1, 0xff]);
+        m.put(equipment + 5 * 22 + 6, &[0xff]);
+        m.u32(SAVE_MENU, 8);
+        let mut seen = Overkills::default();
+        assert!(read(&m, 0, &mut seen).gear.is_empty(), "no results screen");
+        m.u32(MENU_MAIN_MASK, MENU_BATTLE_END);
+        assert!(read(&m, 1, &mut seen).gear.is_empty(), "the spoils fit");
+        m.u32(END_GEAR_FULL, 1);
+        let v = read(&m, 2, &mut seen);
+        assert!(!v.in_battle && v.kana);
+        let rows: Vec<_> = v
+            .gear
+            .iter()
+            .map(|g| (g.id, g.name, g.in_use, g.flags, g.character, g.worn_by))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (0x5002, 0x1234, 1, 0, 1, 1),
+                (0x5000, 0x0040, 1, 4, 3, 0xff),
+                (0x5005, 0, 0, 0, 0, 0xff)
+            ]
+        );
+        let b = encode(&v);
+        assert_eq!((b[34], b[42], b[43]), (3, 1, 8));
+        // no battlers; the turn lists are always there
+        let at = HEADER + 8 * TURNS + 12 * 18 + 4 * WINDOW_ROWS;
+        assert_eq!(b.len(), at + 3 * GEAR);
+        assert_eq!(&b[at..][..8], [0x02, 0x50, 0x34, 0x12, 1, 0, 1, 1]);
     }
 }

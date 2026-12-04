@@ -57,6 +57,19 @@ namespace FFXU.Interop
             return (requested, finished, bytes);
         }
 
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_classic_recent(out NativeMethods.Buffer result);
+
+        /// <summary>
+        /// The classic importer's latest imports (at most 256, oldest first) as JSON rows
+        /// <c>{"seq","kind","name","state"}</c>; "[]" before the archive is open. Any thread.
+        /// </summary>
+        public static string ClassicRecentJson()
+        {
+            var bytes = Bytes(ffxu_classic_recent(out var result), result);
+            return bytes.Length == 0 ? "[]" : Encoding.UTF8.GetString(bytes);
+        }
+
         private static T SetupJson<T>(int status, NativeMethods.Buffer result)
         {
             var bytes = Bytes(status, result);

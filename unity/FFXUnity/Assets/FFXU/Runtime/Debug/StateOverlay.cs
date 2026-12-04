@@ -23,8 +23,9 @@ namespace FFXU.Runtime
         private readonly StringBuilder _text = new();
         private readonly Dictionary<Type, FieldInfo[]> _fields = new();
         private string _page = "Actors", _section = "World", _response = "";
-        private bool _compact, _full, _held, _request, _automation;
+        private bool _compact, _full, _held, _request, _battleAsked, _automation;
         private double _next, _requestDeadline;
+        private long _requestUpdate;
         private int _saveNoticeSeq;
         /// <summary>The Snapshot page's text is bounded (the owner, 2026-12-04: Snapshot › Actors took about a second a
         /// frame, every bone's 16 floats on their own line for every actor). Lists show <see cref="ListPreview"/> records
@@ -52,16 +53,21 @@ namespace FFXU.Runtime
             _next = now + .25;
             if (_request)
             {
+                bool started = false;
                 foreach (var response in game.RequestResults())
                 {
                     SetStatus(response);
                     _request = false;
+                    started = _battleAsked && BattleStarted(response);
                 }
                 if (_request && now > _requestDeadline)
                 {
                     _request = false;
-                    SetStatus("No request result before timeout.");
+                    SetStatus(NoResult(_requestUpdate, host.View.Current?.Update ?? -1L));
                 }
+                // The open panel holds the player's keys, so a battle started from it could not be played. It closes
+                // once the battle runs; a request that failed leaves it open with the reason.
+                if (started && _full) SetMode(host, false, false);
             }
             if (!_compact && !_full) return;
             if (_full && UI.Ui.Instance is { } ui && ui.SaveNoticeSeq != _saveNoticeSeq)
@@ -73,7 +79,8 @@ namespace FFXU.Runtime
             var w = s.World;
             _summary!.text = $"Map {w.Map}  {w.Level}\nEntrance {w.Entrance}   ·   Story {w.Story}   ·   Update {s.Update}\n"
                 + $"{(w.Battle ? "Battle" : "Field")}   ·   {(w.PlayerControl ? "Player control" : "Script control")}   ·   {game.Speed:G}×"
-                + (game.IsPaused ? "   ·   Native updates parked" : "") + $"\n{s.Actors.Count} actors   ·   Game time {s.GameTime:F2} s";
+                + (game.IsPaused ? "   ·   Native updates parked" : "") + $"\n{s.Actors.Count} actors   ·   Game time {s.GameTime:F2} s"
+                + (HostMemoryWatch.Last is { } memory ? $"\nHost memory: {HostMemoryWatch.Line}{(HostMemoryWatch.Level(memory) switch { 2 => "   ·   FULL: save and restart", 1 => "   ·   filling up: restart soon", _ => "" })}" : "");
             if (!_full) return;
             _text.Clear();
             if (_page == "Actors")
@@ -164,7 +171,7 @@ namespace FFXU.Runtime
             {
                 var parts = battle.value.Split(',');
                 if (parts.Length == 3 && int.TryParse(parts[0], out int field) && int.TryParse(parts[1], out int group)
-                    && int.TryParse(parts[2], out int form)) Request(g => g.RequestBattle(field, group, form));
+                    && int.TryParse(parts[2], out int form)) Request(g => g.RequestBattle(field, group, form), battle: true);
                 else _status!.text = "Enter three integers: field, group, formation.";
             });
             var speed = new FloatField("Core speed (0.25–8×)") { value = (float)(GameHost.Instance?.Game?.Speed ?? 1) };
@@ -258,15 +265,33 @@ namespace FFXU.Runtime
             row.Add(new Button(action) { text = text }); parent.Add(row);
         }
 
-        private void Request(Func<FfxGame, bool> send)
+        private void Request(Func<FfxGame, bool> send, bool battle = false)
         {
             if (_request || GameHost.Instance?.Game is not { } game) return;
             if (!send(game)) { SetStatus(game.LastError); return; }
             if (_held) { ResumeNative(); SetMode(GameHost.Instance!, false, true); }
-            _request = true;
-            _requestDeadline = Time.realtimeSinceStartupAsDouble + 10;
+            _request = true; _battleAsked = battle;
+            _requestUpdate = GameHost.Instance!.View.Current?.Update ?? -1L;
+            // the game answers a battle request within 600 of its updates (20 s at full speed)
+            _requestDeadline = Time.realtimeSinceStartupAsDouble + (battle ? 30 : 10);
             SetStatus("Request queued");
         }
+
+        /// <summary>
+        /// Whether a battle request's answer says the battle runs. The native library prefixes every failure with
+        /// "err " ("err no battle after 600 updates", "err a battle is running").
+        /// </summary>
+        public static bool BattleStarted(string? result) =>
+            !string.IsNullOrEmpty(result) && !result!.StartsWith("err", StringComparison.Ordinal);
+
+        /// <summary>
+        /// What the panel says when a request got no answer in time: the game's update number when it was asked and
+        /// now (-1: no state yet). A game that did not move at all is frozen or held, and the request still waits.
+        /// </summary>
+        public static string NoResult(long askedAt, long now) =>
+            now < 0 || now == askedAt
+                ? "The game is not updating, so the request is still waiting. Nothing was started."
+                : "No request result before timeout.";
 
         private void SetStatus(string message)
         {

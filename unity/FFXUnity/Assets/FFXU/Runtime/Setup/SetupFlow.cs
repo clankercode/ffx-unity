@@ -18,11 +18,13 @@ namespace FFXU.Runtime.Setup
     public sealed class SetupFlow : MonoBehaviour
     {
         internal static SetupFlow? Instance { get; private set; }
+        /// <summary>The welcome covers the screen (first run, loading, or the folder screens); the loading screen stays away.</summary>
+        internal bool Covering => _active || _changing;
         private static readonly string[] Languages = { "Japanese", "English", "French", "German", "Italian", "Spanish", "Korean", "Chinese" };
         private GameHost _host = null!;
         private PanelSettings _settings = null!;
         private VisualElement _root = null!, _card = null!;
-        private Label _title = null!, _copy = null!, _status = null!, _map = null!;
+        private Label _title = null!, _copy = null!, _status = null!;
         private ProgressBar _progress = null!;
         private ScrollView _body = null!;
         // Below the scrolling body: the screen's main action and its check, always in view.
@@ -30,19 +32,24 @@ namespace FFXU.Runtime.Setup
         private Material? _sea;
         private RenderTexture? _seaTexture;
         private Texture2D? _seaStill;
-        private VisualElement _horizon = null!;
+        private VisualElement _horizon = null!, _horizonStill = null!;
+        // the live sea's own clock (it starts where the still was taken) and the still's fade over it
+        private double _seaStart = -1, _seaShown = -1;
+        private float _stillOpacity = 1;
+        private const float SeaFade = 0.3f;
         private SetupChoice? _saved;
         private SetupDiscovery.Candidate? _candidate;
         private IReadOnlyList<SetupDiscovery.Candidate> _candidates = Array.Empty<SetupDiscovery.Candidate>();
-        private bool _selfTest, _badTest, _missingRuntimeTest, _bootErrorTest, _changing, _loading, _preferredInvalid, _mapVisible;
+        private bool _selfTest, _badTest, _missingRuntimeTest, _bootErrorTest, _changing, _loading, _preferredInvalid;
         // --selftest-firstrun=shots --firstrun-shot-dir=DIR [--firstrun-browse=FOLDER]: walk the welcome's screens without choosing, saving a picture of each.
         private bool _shotsTest;
         private string? _shotDir;
         private bool _firstFrame, _active, _finished;
-        private int _welcomeFrames;
+        private int _welcomeFrames, _steadyFrames = -1;
+        private double _steadyFrom;
         private bool _uiWarmed;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
-        private double _accept, _welcome, _testDeadline, _nextMapProgress, _bootDeadline;
+        private double _accept, _welcome, _testDeadline, _bootDeadline;
         private string _data = "", _cache = "", _documents = "";
 
         internal static void Begin(GameHost host)
@@ -92,7 +99,7 @@ namespace FFXU.Runtime.Setup
             if (host.Started) { BuildPanel(); return; }
             _active = true;
             _host.Capture(this, true);
-            _seaStill = Resources.Load<Texture2D>("SetupSeaStill");
+            _seaStill = Resources.Load<Texture2D>(SetupSea.StillFor(UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height)));
             // The still is drawn by IMGUI until the panel exists; an OnGUI left enabled afterwards runs every frame.
             if (_seaStill != null) gameObject.AddComponent<SeaStill>().Texture = _seaStill;
         }
@@ -118,8 +125,9 @@ namespace FFXU.Runtime.Setup
             _root.AddToClassList("setup-root");
             _horizon = new VisualElement { pickingMode = PickingMode.Ignore };
             _horizon.AddToClassList("setup-horizon"); _root.Add(_horizon); Ui.Show(_horizon, false);
-            _map = new Label("Preparing the next area…") { pickingMode = PickingMode.Ignore };
-            _map.AddToClassList("setup-map"); _root.Add(_map); Ui.Show(_map, false);
+            // the still over the live sea until the sea has drawn, then faded out (SeaFade)
+            _horizonStill = new VisualElement { pickingMode = PickingMode.Ignore };
+            _horizonStill.AddToClassList("setup-horizon-still"); _horizon.Add(_horizonStill);
             _card = new VisualElement(); _card.AddToClassList("setup-frame"); _root.Add(_card);
             var brand = new Label("FFX Unity") { pickingMode = PickingMode.Ignore };
             brand.AddToClassList("setup-brand"); _card.Add(brand);
@@ -166,7 +174,9 @@ namespace FFXU.Runtime.Setup
             private void OnGUI()
             {
                 if (Texture == null || Event.current.type != EventType.Repaint) return;
-                GUI.DrawTexture(new Rect(0, 0, UnityEngine.Screen.width, UnityEngine.Screen.height), Texture, ScaleMode.StretchToFill);
+                // cropped to the window's aspect, as the panel shows it (never stretched)
+                var crop = SetupSea.Crop(Texture.width / (float)Texture.height, UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height));
+                GUI.DrawTextureWithTexCoords(new Rect(0, 0, UnityEngine.Screen.width, UnityEngine.Screen.height), Texture, crop);
             }
         }
 
@@ -180,17 +190,31 @@ namespace FFXU.Runtime.Setup
             _host.Capture(this, true);
         }
 
+        /// <summary><c>--no-setup-sea</c> (timing only): the still stays and the live sea is not drawn.</summary>
+        private static readonly bool NoLiveSea = GameSettings.Flag("no-setup-sea");
+
         private void DrawSea()
         {
+            if (NoLiveSea) return;
             if (!_active || _sea == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null) return;
-            if (_seaTexture == null)
+            float aspect = UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height);
+            // Low-frequency scenery at the stills' height, full-resolution UI; the texture has the window's aspect.
+            int width = Mathf.Clamp(Mathf.RoundToInt(SetupSea.Height * aspect), 160, 2048);
+            if (_seaTexture == null || _seaTexture.width != width)
             {
-                // Low-frequency scenery, full-resolution UI. Its aspect is independent of this texture.
-                _seaTexture = new RenderTexture(640, 360, 0, RenderTextureFormat.ARGB32);
+                if (_seaTexture != null) Destroy(_seaTexture);
+                _seaTexture = new RenderTexture(width, SetupSea.Height, 0, RenderTextureFormat.ARGB32) { name = "FFXU setup sea", wrapMode = TextureWrapMode.Clamp };
                 _horizon.style.backgroundImage = Background.FromRenderTexture(_seaTexture);
             }
-            _sea.SetFloat("_Aspect", UnityEngine.Screen.width / (float)Math.Max(1, UnityEngine.Screen.height));
-            Graphics.Blit(null, _seaTexture, _sea);
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (_seaStart < 0) _seaStart = now;
+            SetupSea.Draw(_sea, _seaTexture, aspect, (float)(now - _seaStart));
+            // the still stays over the sea for its first frame, then fades out
+            if (_seaShown < 0) { _seaShown = now; return; }
+            if (_stillOpacity <= 0) return;
+            _stillOpacity = Mathf.Clamp01(1 - (float)(now - _seaShown) / SeaFade);
+            _horizonStill.style.opacity = _stillOpacity;
+            if (_stillOpacity <= 0) Ui.Show(_horizonStill, false);
         }
 
         private void Hide()
@@ -661,7 +685,8 @@ namespace FFXU.Runtime.Setup
                 _uiWarmed = true;
                 BuildPanel();
                 Show();
-                if (_seaStill != null) _horizon.style.backgroundImage = Background.FromTexture2D(_seaStill);
+                if (_seaStill != null) _horizonStill.style.backgroundImage = Background.FromTexture2D(_seaStill);
+                if (_selfTest && GameSettings.Flag("firstrun-sea-check")) StartCoroutine(SeaCheck());
                 Ui.Show(_card, false);
                 Discover();
                 Ui.BuildDeferred();
@@ -670,6 +695,14 @@ namespace FFXU.Runtime.Setup
             {
                 Debug.Log($"FFXU setup: welcome {_welcomeFrames / (Time.realtimeSinceStartupAsDouble - _welcome):F1} fps");
                 _welcomeFrames = -1;
+                // then the welcome at rest (built, found, faded in): five seconds more
+                _steadyFrames = 0; _steadyFrom = Time.realtimeSinceStartupAsDouble;
+            }
+            else if (_active && _steadyFrames >= 0 && ++_steadyFrames > 1 && Time.realtimeSinceStartupAsDouble - _steadyFrom >= 5)
+            {
+                Debug.Log($"FFXU setup: welcome at rest {_steadyFrames / (Time.realtimeSinceStartupAsDouble - _steadyFrom):F1} fps"
+                    + $"{(NoLiveSea ? " (the live sea off)" : "")}, frame budget: {Time.unscaledDeltaTime * 1000:F2} ms last");
+                _steadyFrames = -1;
             }
             if (_selfTest && !_finished && Time.realtimeSinceStartupAsDouble > _testDeadline) FinishTest(false);
             if (_loading && _host.Started && _host.Game is { } game)
@@ -686,15 +719,60 @@ namespace FFXU.Runtime.Setup
                     if (_selfTest) FinishTest(opening.Waiting);
                 }
             }
-            bool map = !_active && !_changing && _host.View.Current is { } snapshot && StateView3D.Instance is { } world
-                && MapPrefetch.IsMapLevel(snapshot.World.Level) && world.MapLevel != snapshot.World.Level;
-            if (_mapVisible != map) { _mapVisible = map; Ui.Show(_map, map); _nextMapProgress = 0; }
-            if (map && Time.realtimeSinceStartupAsDouble >= _nextMapProgress)
+        }
+
+        /// <summary>
+        /// <c>--firstrun-sea-check</c> (with a first-run self-test): the screen's left third (sea and sky, no card) from
+        /// the still through the fade to the live sea, frame after frame; logs the largest change between two frames
+        /// (a pop is one large step) and the change across the whole fade.
+        /// </summary>
+        private System.Collections.IEnumerator SeaCheck()
+        {
+            Color32[]? first = null, previous = null;
+            int worst = 0, frames = 0, resized = 0, w = 0, h = 0;
+            double start = Time.realtimeSinceStartupAsDouble;
+            Texture2D? grab = null;
+            // the largest change of one pixel's channel (single motes move: large), and the mean (a pop moves them all)
+            int Most(Color32[] a, Color32[] b)
             {
-                _nextMapProgress = Time.realtimeSinceStartupAsDouble + 0.25;
-                var (requested, finished, _) = FfxGame.ClassicProgress();
-                _map.text = requested > finished ? $"Preparing the next area… {finished:N0}/{requested:N0} files" : "Preparing the next area…";
+                int most = 0;
+                for (int i = 0; i < a.Length; i++)
+                    most = Math.Max(most, Math.Max(Math.Abs(a[i].r - b[i].r), Math.Max(Math.Abs(a[i].g - b[i].g), Math.Abs(a[i].b - b[i].b))));
+                return most;
             }
+            double Mean(Color32[] a, Color32[] b)
+            {
+                long sum = 0;
+                for (int i = 0; i < a.Length; i++) sum += Math.Abs(a[i].r - b[i].r) + Math.Abs(a[i].g - b[i].g) + Math.Abs(a[i].b - b[i].b);
+                return sum / (3.0 * a.Length);
+            }
+            double worstMean = 0;
+            while (Time.realtimeSinceStartupAsDouble - start < SeaFade + 0.4)
+            {
+                yield return new WaitForEndOfFrame();
+                // a window the desktop resized is a new picture, not a step of the sea: start the comparison again
+                if (grab == null || w != UnityEngine.Screen.width / 3 || h != UnityEngine.Screen.height)
+                {
+                    if (grab != null) { Destroy(grab); resized++; }
+                    w = UnityEngine.Screen.width / 3; h = UnityEngine.Screen.height;
+                    grab = new Texture2D(w, h, TextureFormat.RGB24, false);
+                    previous = first = null;
+                }
+                grab.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+                var pixels = grab.GetPixels32();
+                int step = previous == null ? 0 : Most(previous, pixels);
+                double mean = previous == null ? 0 : Mean(previous, pixels);
+                worst = Math.Max(worst, step); worstMean = Math.Max(worstMean, mean);
+                Debug.Log($"FFXU setup: sea check frame {frames} at {Time.realtimeSinceStartupAsDouble - start:F3}s ({UnityEngine.Screen.width}x{UnityEngine.Screen.height}): "
+                    + $"still {_stillOpacity:F2}, sea drawn {_seaShown >= 0}, change {step}/255 at most, {mean:F2}/255 on average");
+                if (_shotDir != null) { Directory.CreateDirectory(_shotDir); File.WriteAllBytes(Path.Combine(_shotDir, $"sea-{frames}-{UnityEngine.Screen.width}x{UnityEngine.Screen.height}.png"), grab.EncodeToPNG()); }
+                first ??= pixels;
+                previous = pixels; frames++;
+            }
+            Debug.Log($"FFXU setup: sea check over {frames} frames ({SeaFade:F1}s fade, still {_seaStill?.name}, {UnityEngine.Screen.width}x{UnityEngine.Screen.height}, "
+                + $"{resized} resize(s) skipped): largest change between frames {worst}/255 at most and {worstMean:F2}/255 on average; "
+                + $"still to live sea {(first != null && previous != null ? Most(first, previous) : 0)}/255 at most, {(first != null && previous != null ? Mean(first, previous) : 0):F2}/255 on average");
+            if (grab != null) Destroy(grab);
         }
 
         private System.Collections.IEnumerator Shots(string game)
