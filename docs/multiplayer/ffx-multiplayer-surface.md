@@ -298,6 +298,15 @@ marks, using B12's existing marker placement. Nothing changes now.
     draws on the game's own minimap. FFXU draws its own (B12), so it wouldn't need them.
 - **The browser's MapMark v1 is merged** (ffx-wasm, `merge-perf1` at `5cc847d`, opt-in), on the same wire and
   fairness rules. Its review notes are a reference for a future FFXU implementation (ffx-wasm's `mapmark-review`).
+- **Two host room rules** (design stage, ffx-multiplayer, 2026-12-04; being built on the mod's `minimap` branch, not
+  merged; they'll resend at merge). Max decided these are per-lobby options the host picks. They are new snake_case
+  fields in the RoomSettings JSON, and old clients ignore unknown fields. The spec is the same design.md: D15, section
+  5 (room rules) and section 6 (fairness).
+  - `minimap_fiends` (bool, default true): false means no fiend blips on anyone's minimap. World marks are unchanged.
+  - `minimap_prey` (bool, default false): true lets the Hunt hunter see prey blips, in the same room only, never
+    with their labels, pings or chevrons.
+  - **For a future FFXU client:** decode both with these defaults, and apply them only to B12's own minimap and
+    room map.
 
 ## 2026-12-04: world indicators (merged)
 
