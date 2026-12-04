@@ -62,8 +62,24 @@ entry, move it into that lane's brief and delete it here.
   the sound, with progress shown in B8's first-run screen. Nothing is shipped; the cache lives in the player's
   data folder. Check first whether Unity's own VP8 path already shows every movie on Linux and Windows (the
   owner's "skipped" opening was the intro option, not a decode failure). Goes to B6's follow-up or B8 part 2.
-  - **The owner's upscaled AV1 set** (owner, 2026-12-04: "might be a good idea to fix this when we replace the
-    videos with the upscaled av1 versions"): asked exe-wasm-conversion-ffx-test for the paths, format and sound.
+  - **The owner's AV1 set** (owner, 2026-12-04: "might be a good idea to fix this when we replace the videos with
+    the upscaled av1 versions"). exe-wasm-conversion-ffx-test's answer (2026-12-04):
+    - **There is no full upscaled set.** The complete AV1 set is at the native size; upscales exist only as three
+      comparison clips (`upscale-private/`: syuin_us, ill_us, bts_us). A full upscale would be a new job for the owner.
+    - **Where:** the `fullenc` folder of the owner's extract (exe-wasm-conversion-ffx-test has the path; it is from
+      the owner's own install: never in the repo, never shipped).
+      `native-crf30/picture/<name>.webm` (64 pictures, silent AV1 Main, yuv420p, CRF 30, 1280x720 at 30000/1001; six
+      at 640x480), each with a `<name>.json` ledger (frames, fps, size, `source_picture_start_ms`, `duration_ms`).
+      `movie-audio/<name>.opus` (89, Ogg Opus 48 kHz stereo, plus 6 silent ledger-only entries).
+      `native-crf30-handoff.json` (schema `ff33-fullenc-handoff-v1`) maps each game movie name to its picture and
+      sound; names are lowercase (`OPN_us` is `opn_us.webm` + `opn_us.opus`). 95 game names share 31 pictures (US and
+      JP share a picture when only speech differs); the English list plays `*_jp` for 22 movies with no `_us`.
+    - **Timing:** the same frame counts as the originals, drift at most 2 ms; apply both ledgers' start offsets
+      (picture `source_picture_start_ms`, sound `source_audio_start`) or sync drifts by a few ms.
+    - **Playback lessons:** the game has no real seek (`PVideoPlaybackWin32_seek` returns 1; used only to skip to the
+      end); above x1, gate the picture on the sound's consumed position. Unity's VideoPlayer AV1 support depends on
+      the platform: check Linux and Windows before relying on it. More in ff33's research note
+      `research/ffx/2026-12-04-audio-speedup.md` ("Stock FMV").
   - **The Otherworld opening was always skipped** (owner, 2026-12-04): "Skip intro" also skipped the opening story
     movie (`OPN_us`). Fixed in lane `cursor-menus`: Skip intro skips only the start-up; automated runs still skip it.
 - **Movies at the game's speed, with pitch-true sound** (owner, 2026-12-04: Yuna's movie after the cloister played
