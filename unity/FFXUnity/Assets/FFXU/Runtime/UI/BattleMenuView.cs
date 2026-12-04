@@ -15,7 +15,10 @@ namespace FFXU.Runtime.UI
     internal sealed class BattleMenuView
     {
         private readonly VisualElement _root, _panel, _helpBox;
-        private readonly Label _who, _title, _target, _help;
+        private readonly Label _who, _title, _target, _help, _specials;
+        private int _specialsKey = -1;
+        /// <summary>The tab over the top page for the game's left page: "Overdrive", "Trigger" or both ("" none).</summary>
+        internal string Specials { get; private set; } = "";
         private readonly MenuList _commands, _targets;
         private readonly List<string> _rows = new(), _targetNames = new();
         private readonly List<bool> _enabled = new(), _greyed = new();
@@ -72,6 +75,12 @@ namespace FFXU.Runtime.UI
             var safe = BattleLayout.Container(root);
             _panel = Ui.Panel(safe, "battle-command", Width);
             _panel.style.left = BattleLayout.Margin; _panel.style.bottom = BattleLayout.Margin;
+            // battle-ui-3: the game's left page (Overdrive, Trigger Commands) when it would open it, as a tab on the
+            // window's top edge; a click is the game's own Left
+            _specials = Ui.Label(_panel, "battle-specials");
+            _specials.pickingMode = PickingMode.Position;
+            _specials.RegisterCallback<ClickEvent>(e => { GameHost.Instance?.TapUpdates(CommandList.Left, 2); e.StopPropagation(); });
+            Ui.Show(_specials, false);
             _who = Ui.Label(_panel, "battle-who");
             _title = Ui.Label(_panel, "ui-title");
             _above = Ui.Label(_panel, "battle-more"); _commands = ui.Menu(_panel, "commands"); _below = Ui.Label(_panel, "battle-more");
@@ -110,6 +119,16 @@ namespace FFXU.Runtime.UI
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
+            // MsCheckLeftWindow for the one choosing: Left on the top page opens the specials page only when it is set
+            int left = !targeting && m.BattleDepth == 0 && BattleData.Shared.View.Find(m.BattleCharacter) is { } chooser ? chooser.Left & 3 : 0;
+            if (left != _specialsKey)
+            {
+                _specialsKey = left;
+                Specials = left == 3 ? "Overdrive · Trigger" : left == 2 ? "Overdrive" : left == 1 ? "Trigger" : "";
+                Ui.Text(_specials, "◂  " + Specials);
+                _specials.EnableInClassList("battle-specials-overdrive", (left & 2) != 0);
+                Ui.Show(_specials, left != 0);
+            }
             Ui.Text(_title, targeting ? "Target" : m.BattleDepth == 0 ? "Commands" : m.BattleDepth == 1 ? "Choose" : "Choose (level " + m.BattleDepth + ")");
             // The list as the game lays it out (lane B21): its columns from the battle view's record of the open level,
             // with each cell's id, whether the game greys it and its number. Down moves the game's cursor a whole line
@@ -147,8 +166,11 @@ namespace FFXU.Runtime.UI
                 // battle-ui-3: what the game greys (TOCheckBtlCommandUse below 0: a tutorial's locked command, too
                 // little MP, nothing left to throw)
                 _greyed.Add(!blank && known && list.Cells[i].Locked);
-                // the number the game draws at the cell's right: an item's count, a spell's MP
-                _counts.Add(!blank && known && list.Cells[i].HasValue ? Number(list.Cells[i].Value) : "");
+                // the number the game draws at the cell's right: an item's count, a spell's MP; on the left page each
+                // row says what it is, an Overdrive (it costs the gauge) or a Trigger Command
+                string count = !blank && known && list.Cells[i].HasValue ? Number(list.Cells[i].Value) : "";
+                if (!blank && known && count.Length == 0 && list.Window == SpecialsWindow) count = list.Cells[i].Overdrive ? "Overdrive" : "Trigger";
+                _counts.Add(count);
             }
             _commands.Base = _top; _commands.Total = total;
             _commands.Present(_rows, cursor < 0 ? -1 : cursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096, _enabled, null, _counts, _greyed);
@@ -234,6 +256,8 @@ namespace FFXU.Runtime.UI
         }
 
         private const float HelpGap = 8;
+        /// <summary>The window kind of the game's left page (<c>TOBtlSetCommand</c> with 0xffff).</summary>
+        internal const int SpecialsWindow = 0xc;
 
         /// <summary>The help box, for the layout checks.</summary>
         internal VisualElement HelpBox => _helpBox;

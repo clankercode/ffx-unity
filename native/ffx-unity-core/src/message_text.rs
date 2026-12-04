@@ -210,6 +210,8 @@ pub(crate) struct TextCache {
     // Set once a panic escaped the expansion itself (reading the game's
     // memory): expansion stays off for the session.
     disabled: bool,
+    // The status lines' words last logged (shown, table, text of lines 0 and 1).
+    status_seen: [u32; 6],
 }
 
 struct Cached {
@@ -418,6 +420,17 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
     // command being used (`TOBtlOpenSignWindow`, a Potion, an ability). The game draws both in the same place and
     // closes the sign before it cues a line, so line 0 wins when both are shown.
     if snapshot.world.battle {
+        let words: [u32; 6] = core::array::from_fn(|k| {
+            let k = k as u32;
+            mem.read::<u32>(SIMPLE_HELP + ((k / 3) << 4) + [0, 4, 8][(k % 3) as usize])
+        });
+        if words != cache.status_seen {
+            cache.status_seen = words;
+            eprintln!(
+                "FFXU text: battle status lines: 0 shown {} table {} at {:#x}; 1 shown {} table {} at {:#x}",
+                words[0], words[1], words[2], words[3], words[4], words[5]
+            );
+        }
         for line in 0..2u32 {
             let entry = SIMPLE_HELP + (line << 4);
             if mem.read::<u32>(entry) == 0 {

@@ -39,7 +39,7 @@ namespace FFXU.Runtime.UI.Battle
         private bool _item;
         private int _itemRow, _itemStep;
         private double _statusAt;
-        private string _itemSummary = "", _statusSeen = "";
+        private string _itemSummary = "", _statusSeen = "", _overdriveSummary = "";
         private string? _clipDir;
         private int _clipFrames;
         private string _walkSummary = "";
@@ -117,6 +117,7 @@ namespace FFXU.Runtime.UI.Battle
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                     && now - _entered > 1.5 && (hud.Portraits.Pending == 0 || now - _entered > 25):
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
+                    if (!CheckOverdrive(ui, hud, data, out _overdriveSummary)) { Finish(false, _overdriveSummary); break; }
                     Shot("bar-choosing");
                     if (_walk != null) { _phase = 40; _entered = now; break; }
                     if (_shotDir != null) { _phase = 30; _entered = now; break; }
@@ -266,7 +267,7 @@ namespace FFXU.Runtime.UI.Battle
                 case 6 when !end.Open && (_staged || _shotDir == null):
                     Finish(true, $"battle UI: the bar ({_rowsSeen} rows, {_portraitsSeen} avatars{(_sawLetters ? ", lettered fiends" : "")}), "
                         + $"{(_sawTarget ? "the target preview, " : "")}the results ({_summary}); {_shots} picture(s)"
-                        + (_walk != null ? $"; {_walkSummary}" : "") + (_item ? $"; {_itemSummary}" : "")); break;
+                        + (_walk != null ? $"; {_walkSummary}" : "") + (_item ? $"; {_itemSummary}" : "") + $"; {_overdriveSummary}"); break;
                 case 6 when (int)end.State != _resultState && now - _entered > 0.7:
                     _resultState = (int)end.State;
                     Debug.Log($"ffx battle-ui: results state {end.State}: {end.Items.Count} item(s), gear full {end.GearFull}");
@@ -413,6 +414,35 @@ namespace FFXU.Runtime.UI.Battle
                 default:
                     return null;
             }
+        }
+
+        /// <summary>
+        /// battle-ui-3: each party row's Overdrive gauge drawn as the battle actor's own (<c>+0x5bc</c> of <c>+0x5bd</c>),
+        /// glowing exactly when full, and the left page's tab shown exactly when the game would open it for the one
+        /// choosing (<c>MsCheckLeftWindow</c>).
+        /// </summary>
+        private static bool CheckOverdrive(Ui ui, BattleHudView hud, BattleData data, out string why)
+        {
+            var parts = new System.Text.StringBuilder();
+            int rows = 0;
+            foreach (var (actor, fill, glows) in hud.Overdrives())
+            {
+                var b = data.View.Find(actor);
+                if (b == null) { why = $"party row {actor} has no battle actor"; return false; }
+                float want = b.LimitMax <= 0 ? 0 : Math.Min(1f, (float)b.Limit / b.LimitMax);
+                if (Math.Abs(fill - want) > 0.001f || glows != b.LimitFull)
+                {
+                    why = $"actor {actor}'s Overdrive gauge drawn at {fill:0.###} (glow {glows}), the game's {b.Limit}/{b.LimitMax}";
+                    return false;
+                }
+                parts.Append(rows++ == 0 ? "" : ", ").Append($"actor {actor} {b.Limit}/{b.LimitMax}{(glows ? " glowing" : "")}{(b.Left != 0 ? $" left {b.Left}" : "")}");
+            }
+            var chooser = data.View.Find(GameHost.Instance?.View.Current?.Menus.BattleCharacter ?? -1);
+            int left = chooser?.Left ?? 0;
+            bool tab = ui.Battle.Specials.Length > 0;
+            if (tab != (left != 0)) { why = $"the left page's tab is {(tab ? "shown" : "hidden")} with MsCheckLeftWindow {left}"; return false; }
+            why = $"Overdrive gauges: {(rows == 0 ? "none" : parts.ToString())}; left tab \"{ui.Battle.Specials}\"";
+            return true;
         }
 
         private void Move(GameHost host, int scan, double now)
