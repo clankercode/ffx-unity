@@ -63,6 +63,29 @@ namespace FFXU.Runtime.Cameras
         internal float Zoom { get => _zoom; set => _zoom = Mathf.Clamp(value, MinZoom, MaxZoom); }
         /// <summary>The walk mesh's floor field of the room is known (the boom's wall clamp works).</summary>
         internal bool HasWalls => _walk != null;
+        /// <summary>For the self-check: how far the open floor runs from <paramref name="from"/> along the ground
+        /// direction <paramref name="dir"/> (up to <paramref name="max"/>); -1 while the room's walk mesh is not read.</summary>
+        internal float OpenRun(Vector3 from, Vector2 dir, float max)
+        {
+            if (_walk == null) return -1;
+            if (_walk.SampleField(from.x, from.z).x > 6) Debug.Log($"ffx cameras: the leader at {from:F0} is {_walk.SampleField(from.x, from.z).x:F1} units off the walk mesh's floor (field {_walk.FieldRect}, bounds {_walk.Bounds})");
+            // the field is coarse (a few units a texel): count a point within 6 units of the floor as on it
+            for (float d = 0; d <= max; d += 2)
+            {
+                float x = from.x + dir.x * d, z = from.z + dir.y * d;
+                if (_walk.SampleField(x, z).x > 6) return d;
+                // an exit ahead ends the run too (the walk would leave the room); not one the leader stands at
+                if (d >= 20)
+                foreach (var e in _exits)
+                {
+                    var a = new Vector2(e.A.x, e.A.z); var b = new Vector2(e.B.x, e.B.z); var p = new Vector2(x, z);
+                    var ab = b - a;
+                    float t = ab.sqrMagnitude > 1e-4f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0;
+                    if ((a + ab * t - p).magnitude < 20) return d;
+                }
+            }
+            return max;
+        }
 
         internal const string Section = "Camera";
         private const float DefaultHeight = 18, FreeSpeed = 60, FastFactor = 4, LookDegreesPerPixel = .14f, PadLookDegrees = 150;
@@ -76,10 +99,11 @@ namespace FFXU.Runtime.Cameras
         private CameraMode _was = CameraMode.Game;
         private double _clearSince = -1;
         // the room's walk mesh, read off the main thread as the room map reads it
-        private Task<WalkGeometry?>? _walkLoading;
+        private Task<(WalkGeometry?, MapExit[])>? _walkLoading;
         private string _walkLevel = "";
         private int _walkMap = -1;
         private WalkGeometry? _walk;
+        private MapExit[] _exits = Array.Empty<MapExit>();
         private readonly Func<float, float, Vector2> _floor;
         private readonly List<Renderer> _hidden = new List<Renderer>(), _scan = new List<Renderer>();
         private int _hiddenSlot = -1, _hideScanFrame;
@@ -107,6 +131,7 @@ namespace FFXU.Runtime.Cameras
             if (mode == Asked) return;
             Asked = mode;
             _clearSince = -1;
+            Suspended = "";
             Debug.Log($"ffx cameras: mode {CameraMath.Names[(int)mode]} asked");
             OperationRows.Say(mode switch
             {
@@ -152,7 +177,10 @@ namespace FFXU.Runtime.Cameras
             };
             double now = Time.realtimeSinceStartupAsDouble;
             var effective = CameraMath.Settled(Asked, CameraMath.Effective(Asked, scene), now, SettleSeconds, ref _clearSince);
-            Suspended = effective != Asked ? Why(scene) : "";
+            var why = CameraMath.Effective(Asked, scene) != Asked ? Why(scene) : effective != Asked ? "settling" : "";
+            if (why != Suspended && why != "settling")
+                Debug.Log(why.Length > 0 ? $"ffx cameras: {CameraMath.Names[(int)Asked]} gives way to the game's camera: {why}" : $"ffx cameras: {CameraMath.Names[(int)Asked]} may come back");
+            Suspended = why;
             if (effective != _was) { Leave(effective); Enter(effective, camera); }
             Drawn = effective;
             float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
@@ -162,7 +190,7 @@ namespace FFXU.Runtime.Cameras
             {
                 case CameraMode.Free: Free(camera, dt, input); break;
                 case CameraMode.Third: Third(camera, dt, input, s); break;
-                case CameraMode.First: First(camera, dt, input, view); break;
+                case CameraMode.First: EnsureWalk(s); First(camera, dt, input, view); break;
             }
             // the input turn for the next frame's poll: the view's forward taken into the game camera's
             GameInput.Turn = effective is CameraMode.Third or CameraMode.First
@@ -397,17 +425,19 @@ namespace FFXU.Runtime.Cameras
             {
                 if (_walkLoading is { IsCompleted: true } done)
                 {
-                    _walk = done.IsCompletedSuccessfully ? done.Result : null;
+                    (_walk, _exits) = done.IsCompletedSuccessfully ? done.Result : (null, Array.Empty<MapExit>());
                     _walkLoading = null;
+                    Debug.Log(_walk != null ? $"ffx cameras: {level}: the walls are the walk mesh's ({_walk.OpenTriangles} open triangles, {_exits.Length} exits)"
+                        : $"ffx cameras: {level}: no walk mesh ({done.Exception?.GetBaseException().Message ?? "none in the map's data"}): the boom is not clamped");
                 }
                 return;
             }
-            _walkLevel = level; _walkMap = map; _walk = null;
+            _walkLevel = level; _walkMap = map; _walk = null; _exits = Array.Empty<MapExit>();
             if (GameHost.Instance?.Game is not { } game || level.Length == 0) return;
             _walkLoading = Task.Run(() =>
             {
                 var data = MapData.Parse(game.ClassicMapGameData(level), map);
-                return data?.Walk != null ? WalkGeometry.Build(data.Walk, null, 96) : null;
+                return (data?.Walk != null ? WalkGeometry.Build(data.Walk, null, 96) : null, data?.Exits ?? Array.Empty<MapExit>());
             });
         }
 
