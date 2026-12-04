@@ -1,6 +1,22 @@
-//! Development diagnostics configured before the host starts.
+//! Development diagnostics: one configured before the host starts, and
+//! what the host has used of the game's memory.
 
+use std::ffi::c_char;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+#[cfg(not(ffx_host_heap_used))]
+use ffx_bridge::Mem as _;
+use ffx_host::arena::Arena;
+#[cfg(not(ffx_host_heap_used))]
+use ffx_host::arena::ArenaMem;
+use ffx_host::exec::Shared;
+use ffx_host::imports::Heap;
+use serde_json::json;
+
+use super::{with_game, write_text};
+use crate::game::Game;
 
 static ATEL_STALL: AtomicBool = AtomicBool::new(false);
 
@@ -12,4 +28,219 @@ pub extern "C" fn ffxu_enable_atel_stall_check() {
 
 pub(crate) fn atel_stall_enabled() -> bool {
     ATEL_STALL.swap(false, Relaxed)
+}
+
+/// The host heap's region in the arena, as ffx-host names it.
+const HEAP: &str = "heap";
+
+/// What is read of the heap: its size, where its last block ends, and (from
+/// a walk only) its blocks and the largest one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct HeapReading {
+    size: u32,
+    used: u32,
+    blocks: u32,
+    largest: u32,
+}
+
+/// Each heap block's header, its size in the last word (ffx-host's
+/// `imports.rs`: blocks are laid one after another and never split or
+/// joined, so the walk from the region's start ends at the high-water mark).
+#[cfg(not(ffx_host_heap_used))]
+const HEADER: u32 = 16;
+
+/// Where a walk of the heap has got to: the region's start, the first
+/// address past the last block, the blocks counted and the largest one.
+#[cfg(not(ffx_host_heap_used))]
+#[derive(Debug, Default)]
+struct Walk {
+    start: u32,
+    end: u32,
+    blocks: u32,
+    largest: u32,
+}
+
+#[cfg(not(ffx_host_heap_used))]
+static WALKED: Mutex<Walk> = Mutex::new(Walk {
+    start: 0,
+    end: 0,
+    blocks: 0,
+    largest: 0,
+});
+
+/// The heap as a walk of its blocks finds it (live and freed alike), going on
+/// from where the last walk ended. Right only for a heap that never changes a
+/// block once it is made: ffx-host's as pinned.
+#[cfg(not(ffx_host_heap_used))]
+fn walk(arena: &Arc<Arena>, w: &mut Walk) -> Option<HeapReading> {
+    let region = arena.regions().into_iter().find(|r| r.name == HEAP)?;
+    let end = u64::from(region.start) + u64::from(region.size);
+    let mem = ArenaMem {
+        arena: Arc::clone(arena),
+    };
+    if w.start != region.start {
+        *w = Walk {
+            start: region.start,
+            end: region.start,
+            ..Walk::default()
+        };
+    }
+    loop {
+        let at = w.end;
+        if u64::from(at) + u64::from(HEADER) > end {
+            break;
+        }
+        let size: u32 = mem.read(at + HEADER - 4);
+        // an unwritten header: the heap has given nothing past here yet
+        if size == 0
+            || !size.is_multiple_of(16)
+            || u64::from(at) + u64::from(HEADER) + u64::from(size) > end
+        {
+            break;
+        }
+        w.end = at + HEADER + size;
+        w.blocks += 1;
+        w.largest = w.largest.max(size);
+    }
+    Some(HeapReading {
+        size: region.size,
+        used: w.end - region.start,
+        blocks: w.blocks,
+        largest: w.largest,
+    })
+}
+
+/// The heap's reading, and where it comes from. ffx-host as pinned has no
+/// call for it, so its blocks are walked (`"walk"`: the high-water mark).
+/// With docs/upstream/ffx-host-resource-leak.patch the heap splits and joins
+/// its blocks and gives its end back, which a walk cannot follow (it read
+/// 62 MB of a heap at 107 to 129 MB, 2026-12-04); that heap says where its
+/// last block ends itself (`"host"`: it falls when the last blocks are
+/// freed). The build script picks the one the host has.
+#[cfg(not(ffx_host_heap_used))]
+fn heap(arena: &Arc<Arena>, _heap: &Mutex<Heap>) -> (HeapReading, &'static str) {
+    let reading = WALKED.lock().ok().and_then(|mut w| walk(arena, &mut w));
+    (reading.unwrap_or_default(), "walk")
+}
+
+#[cfg(ffx_host_heap_used)]
+fn heap(arena: &Arc<Arena>, heap: &Mutex<Heap>) -> (HeapReading, &'static str) {
+    let size = arena
+        .regions()
+        .into_iter()
+        .find(|r| r.name == HEAP)
+        .map_or(0, |r| r.size);
+    let used = heap.lock().map_or(0, |h| h.used());
+    let reading = HeapReading {
+        size,
+        used,
+        ..HeapReading::default()
+    };
+    (reading, "host")
+}
+
+/// The host's memory use as JSON (see [`ffxu_host_memory`]).
+pub(crate) fn host_memory(shared: &Shared) -> String {
+    let arena = shared.arena();
+    let regions = arena.regions();
+    let mapped: u64 = regions.iter().map(|r| u64::from(r.size)).sum();
+    let (mut gap, mut at) = (0u64, 0x1_0000u64);
+    for r in &regions {
+        gap = gap.max(u64::from(r.start).saturating_sub(at));
+        at = at.max(r.end());
+    }
+    gap = gap.max((1u64 << 32).saturating_sub(at));
+    let named = |what: &str| regions.iter().filter(|r| r.name == what).count();
+    let overlays = regions
+        .iter()
+        .filter(|r| r.name.to_ascii_lowercase().starts_with("magic_"))
+        .count();
+    let (h, from) = heap(arena, &shared.heap);
+    let (cloth_setups, cloth_empty) = crate::cloth_note::counts();
+    json!({
+        "heap_size": h.size, "heap_used": h.used, "heap_from": from,
+        "heap_blocks": h.blocks, "heap_largest": h.largest,
+        "regions": regions.len(), "mapped": mapped, "largest_gap": gap,
+        "overlays": overlays, "virtual_allocs": named("VirtualAlloc"),
+        "cloth_setups": cloth_setups, "cloth_empty": cloth_empty,
+    })
+    .to_string()
+}
+
+/// What the host has used of the game's memory, as JSON: the heap
+/// (`heap_size`; `heap_used`, where its last block ends; `heap_from`,
+/// `"walk"` when that is a walk of its blocks, which gives the high-water
+/// mark with `heap_blocks` and `heap_largest`, or `"host"` when the heap
+/// says it itself, those two then 0) and the 4 GB address space (`regions`,
+/// `mapped` bytes, `largest_gap`, `overlays` mapped so far,
+/// `virtual_allocs`), and the cloth set-ups the game has built
+/// (`cloth_setups`, `cloth_empty` those with a piece without vertices).
+/// Empty before the game runs; still answered after the game thread has
+/// ended, which a full heap brings about. A walk goes on from where the last
+/// one ended and the host's own figure is one lock: cheap, but meant for a
+/// reading every few seconds, not every frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_host_memory(g: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
+    let text = unsafe {
+        with_game(g, |g| {
+            g.shared().map_or_else(String::new, |s| host_memory(&s))
+        })
+    };
+    unsafe { write_text(buf, cap, &text) }
+}
+
+#[cfg(test)]
+mod tests {
+    use ffx_host::arena::ArenaRef;
+
+    use super::*;
+
+    fn free(heap: &Mutex<Heap>, mem: &mut ArenaRef<'_>, p: u32) {
+        #[cfg(ffx_host_heap_used)]
+        heap.lock().unwrap().release(mem, p);
+        #[cfg(not(ffx_host_heap_used))]
+        heap.lock().unwrap().release(&*mem, p);
+    }
+
+    /// The reading the memory warnings go by, on the heap the host has:
+    /// where its last block ends. As pinned that only grows; with the heap
+    /// of docs/upstream/ffx-host-resource-leak.patch it comes back when the
+    /// last blocks are freed, where a walk of the blocks stayed behind.
+    #[test]
+    fn the_heaps_reading_is_where_its_last_block_ends() {
+        let arena = Arc::new(Arena::new().unwrap());
+        let host = Mutex::new(Heap::new(&arena).unwrap());
+        let mut mem = ArenaRef(&arena);
+        let read = || heap(&arena, &host);
+        assert_eq!(read().0.used, 0);
+        let a = host.lock().unwrap().alloc(&mut mem, 4096);
+        let b = host.lock().unwrap().alloc(&mut mem, 65536);
+        let c = host.lock().unwrap().alloc(&mut mem, 1024);
+        assert!(a != 0 && b != 0 && c != 0);
+        let (first, from) = read();
+        assert_eq!(first.size, 0x2000_0000);
+        assert_eq!(first.used, 3 * 16 + 4096 + 65536 + 1024);
+        // the last block freed and a smaller one made
+        free(&host, &mut mem, c);
+        let d = host.lock().unwrap().alloc(&mut mem, 48);
+        assert_ne!(d, 0);
+        let (then, _) = read();
+        #[cfg(not(ffx_host_heap_used))]
+        {
+            // the freed block serves only its own size: new space
+            assert_eq!(from, "walk");
+            assert_eq!((first.blocks, first.largest), (3, 65536));
+            assert_eq!(then.used, first.used + 16 + 48);
+            assert_eq!((then.blocks, then.largest), (4, 65536));
+        }
+        #[cfg(ffx_host_heap_used)]
+        {
+            // the heap's end came back, and the new block lies where the freed one did
+            assert_eq!(from, "host");
+            assert_eq!(then.used, 3 * 16 + 4096 + 65536 + 48);
+            assert_eq!(then.used, host.lock().unwrap().used());
+            assert!(then.used < first.used);
+        }
+        let _ = (a, b);
+    }
 }

@@ -30,7 +30,6 @@ namespace FFXU.Runtime.UI.Battle
         private readonly byte[]?[] _raw = new byte[]?[BattleView.MaxBattlers];
         private readonly string?[] _plain = new string?[BattleView.MaxBattlers];
         private readonly string?[] _shown = new string?[BattleView.MaxBattlers];
-        private readonly System.Collections.Generic.List<string> _models = new();
         private string? _language;
         private bool _wasBattle;
 
@@ -48,17 +47,6 @@ namespace FFXU.Runtime.UI.Battle
                 for (int i = 0; i < View.BattlerCount; i++)
                 {
                     var b = View.Battlers[i];
-                    // its model, for the avatars: fiends of one model share a still
-                    b.Model = -1;
-                    if (b.Slot >= 0)
-                        foreach (var a in s.Actors)
-                        {
-                            if (a.Slot != b.Slot) continue;
-                            if (a.Model.Length == 0) break;
-                            b.Model = _models.IndexOf(a.Model);
-                            if (b.Model < 0) { b.Model = _models.Count; _models.Add(a.Model); }
-                            break;
-                        }
                     if (b.Index >= BattleView.MaxBattlers || Same(b)) continue;
                     var raw = new byte[b.NameLength];
                     Array.Copy(b.Name, raw, b.NameLength);
@@ -98,7 +86,6 @@ namespace FFXU.Runtime.UI.Battle
             Array.Clear(_plain, 0, _plain.Length);
             Array.Clear(_shown, 0, _shown.Length);
             Letters.Reset();
-            _models.Clear();
             NamesVersion++;
         }
 

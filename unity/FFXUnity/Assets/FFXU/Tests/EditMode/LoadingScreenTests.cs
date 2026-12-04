@@ -1,0 +1,181 @@
+using System.Linq;
+using FFXU.Api;
+using FFXU.Runtime.Setup;
+using NUnit.Framework;
+
+namespace FFXU.Tests
+{
+    public sealed class LoadingScreenTests
+    {
+        private static RecentImport Row(long seq, string kind, string name, string state) =>
+            new RecentImport { seq = seq, kind = kind, name = name, state = state };
+
+        [Test]
+        public void ListsSplitByStateNewestFirst()
+        {
+            var rows = new[] {
+                Row(2, "map", "/map/bsil/bsil02/", "running"),
+                Row(3, "map2d", "/map/bsil/bsil02/", "done"),
+                Row(4, "chr", "w041", "done"),
+                Row(5, "chr", "c001", "asked"),
+                Row(6, "chr", "m334", "failed"),
+            };
+            var lists = LoadingList.Split(rows, 8, 8);
+            Assert.That(lists.Loading.Select(r => r.seq), Is.EqualTo(new long[] { 2, 5 }), "in progress first, then the queue");
+            Assert.That(lists.Loaded.Select(r => r.seq), Is.EqualTo(new long[] { 6, 4, 3 }));
+            Assert.That((lists.MoreLoading, lists.MoreLoaded), Is.EqualTo((0, 0)));
+        }
+
+        [Test]
+        public void TheQueueFollowsWhatIsInProgressInTheOrderItWillBeRead()
+        {
+            var rows = new[] {
+                Row(1, "texture", "a", "done"), Row(2, "texture", "b", "running"),
+                Row(3, "texture", "c", "asked"), Row(4, "texture", "d", "asked"), Row(5, "texture", "e", "asked"),
+            };
+            var lists = LoadingList.Split(rows, 3, 8);
+            Assert.That(lists.Loading.Select(r => r.name), Is.EqualTo(new[] { "b", "c", "d" }));
+            Assert.That(lists.MoreLoading, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void HundredsOfFilesKeepTheNewestAndCountTheRest()
+        {
+            var rows = Enumerable.Range(1, 300).Select(i => Row(i, "chr", $"m{i:000}", i % 3 == 0 ? "running" : "done")).ToArray();
+            var lists = LoadingList.Split(rows, LoadingView.LoadingRoom, LoadingView.LoadedRoom);
+            Assert.That(lists.Loading.Count, Is.EqualTo(LoadingView.LoadingRoom));
+            Assert.That(lists.Loading[0].seq, Is.EqualTo(300));
+            Assert.That(lists.MoreLoading, Is.EqualTo(100 - LoadingView.LoadingRoom));
+            Assert.That(lists.Loaded.Count, Is.EqualTo(LoadingView.LoadedRoom));
+            Assert.That(lists.MoreLoaded, Is.EqualTo(200 - LoadingView.LoadedRoom));
+        }
+
+        [Test]
+        public void TheLoadLogListsAFileAskedAgainAnew()
+        {
+            var log = new LoadLog();
+            log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "asked");
+            log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "done");
+            var scope = new WaitScope();
+            scope.Begin(log.Rows);
+            Assert.That(scope.Includes(log.Rows[0]), Is.False, "finished before the wait");
+            log.Note("texture", "PS3Data/map/bsil/bsil06/tex/b.dds", "asked");
+            log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "asked"); // shared with the next map
+            Assert.That(log.Rows.Select(r => (r.seq, r.state)), Is.EqualTo(new[] { (2L, "asked"), (3L, "asked") }));
+            Assert.That(log.Rows.All(scope.Includes), Is.True, "both asked this wait");
+            Assert.That(log.Unfinished("texture", "PS3Data/map/bsil/bsil00/tex/a.dds"), Is.True);
+            log.Note("texture", "PS3Data/map/bsil/bsil00/tex/a.dds", "done");
+            Assert.That(log.Rows[1].Path, Is.EqualTo("map/bsil/bsil00/tex/a"));
+            Assert.That(log.Rows[1].KindLabel, Is.EqualTo("texture"));
+        }
+
+        [Test]
+        public void AWaitHoldsWhatWasUnfinishedWhenItBeganAndWhatCameAfterNotWhatFinishedBefore()
+        {
+            // a prefetch (seq 1) still importing, and room models (2, 3) that finished after it, before the wait
+            var ring = new[] { Row(1, "map", "/map/bsil/bsil07/", "running"), Row(2, "chr", "c001", "done"), Row(3, "chr", "w041", "done") };
+            var scope = new WaitScope();
+            scope.Begin(ring);
+            ring[0].state = "done"; // finishes during the wait, in place
+            var later = Row(4, "map", "/map/bsil/bsil06/", "asked");
+            Assert.That(ring.Concat(new[] { later }).Where(scope.Includes).Select(r => r.seq), Is.EqualTo(new long[] { 1, 4 }));
+        }
+
+        [Test]
+        public void NewestFirstHoldsAcrossTheNativeImportsAndUnitysReads()
+        {
+            var native = new System.Collections.Generic.List<RecentImport> { Row(7, "map", "/map/bsil/bsil06/", "running") };
+            var unity = new System.Collections.Generic.List<RecentImport>();
+            var wait = new LoadingWait();
+            wait.Begin(native, unity);
+            Assert.That(wait.Rows(native, unity).Select(r => r.name), Is.EqualTo(new[] { "/map/bsil/bsil06/" }));
+            // Unity reads two textures; then a weapon's native import ends, after them
+            unity.Add(Row(1, "texture", "t1", "done"));
+            unity.Add(Row(2, "texture", "t2", "done"));
+            Assert.That(wait.Rows(native, unity).Select(r => r.name), Is.EqualTo(new[] { "/map/bsil/bsil06/", "t1", "t2" }));
+            native.Add(Row(8, "chr", "w041", "done"));
+            var lists = LoadingList.Split(wait.Rows(native, unity), 8, 8);
+            Assert.That(lists.Loaded.Select(r => r.name), Is.EqualTo(new[] { "w041", "t2", "t1" }), "the newest change first, whatever its source");
+            // Unity reads the map's model: listed once, at Unity's state
+            unity.Add(Row(3, "map", "/map/bsil/bsil06/", "running"));
+            Assert.That(wait.Rows(native, unity).Count(r => r.name == "/map/bsil/bsil06/"), Is.EqualTo(1));
+            Assert.That(wait.Rows(native, unity).Last().seq, Is.EqualTo(3));
+        }
+
+        [TestCase("--map-shots=/tmp/x")]
+        [TestCase("--look-shot=/tmp/x.png")]
+        [TestCase("--battle-ui-shots=/tmp/x")]
+        [TestCase("--map-bench=/tmp/x.json")]
+        [TestCase("--selftest-firstrun")]
+        public void PictureRunsNeverShowTheScreen(string flag) =>
+            Assert.That(LoadingScreen.IsAutomated(new[] { "FFXUnity", flag }, 0), Is.True);
+
+        [Test]
+        public void PlayHasTheScreenAndDeveloperSavesDoNot()
+        {
+            Assert.That(LoadingScreen.IsAutomated(new[] { "FFXUnity", "--language=en" }, 0), Is.False);
+            Assert.That(LoadingScreen.IsAutomated(new[] { "FFXUnity", "--devsave=7" }, 7), Is.True);
+        }
+
+        [TestCase(16f / 9, "SetupSeaStill")]
+        [TestCase(4f / 3, "SetupSeaStill")]
+        [TestCase(16f / 10, "SetupSeaStill")]
+        [TestCase(2560f / 1080, "SetupSeaStillWide")]
+        [TestCase(3440f / 1440, "SetupSeaStillWide")]
+        [TestCase(32f / 9, "SetupSeaStillWide")]
+        public void TheWelcomePicksTheStillNearestTheWindowsAspect(float aspect, string still) =>
+            Assert.That(SetupSea.StillFor(aspect), Is.EqualTo(still));
+
+        [Test]
+        public void TheStillIsCroppedToTheWindowNeverStretched()
+        {
+            var narrower = SetupSea.Crop(16f / 9, 4f / 3); // a 4:3 window: the middle of the width, full height
+            Assert.That(narrower.height, Is.EqualTo(1).Within(1e-6));
+            Assert.That(narrower.width, Is.EqualTo(0.75f).Within(1e-6));
+            Assert.That(narrower.x, Is.EqualTo(0.125f).Within(1e-6));
+            var wider = SetupSea.Crop(840f / 360, 32f / 9); // wider than the still: the middle band, full width
+            Assert.That(wider.width, Is.EqualTo(1).Within(1e-6));
+            Assert.That(wider.height * (32f / 9), Is.EqualTo(840f / 360).Within(1e-4));
+            Assert.That(wider.y + wider.height / 2, Is.EqualTo(0.5f).Within(1e-6));
+            Assert.That(SetupSea.Crop(16f / 9, 16f / 9), Is.EqualTo(new UnityEngine.Rect(0, 0, 1, 1)));
+        }
+
+        [TestCase("map", "/map/bsil/bsil02/", "map", "map/bsil/bsil02")]
+        [TestCase("map2d", "/map/kami/kami01/", "map layers", "map/kami/kami01")]
+        [TestCase("chr", "w041", "weapon", "chr/w041")]
+        [TestCase("chr", "c001", "character", "chr/c001")]
+        [TestCase("chr", "f002", "object", "chr/f002")]
+        [TestCase("chr-motions", "c001", "motion", "chr/c001")]
+        public void RowsReadAsKindAndGamePath(string kind, string name, string label, string path)
+        {
+            var row = Row(1, kind, name, "running");
+            Assert.That((row.KindLabel, row.Path), Is.EqualTo((label, path)));
+        }
+
+        private static Actor Actor(ushort slot, string model, short parent = -1) => new Actor { Slot = slot, Model = model, Parent = parent };
+
+        [Test]
+        public void ShowcaseRemembersWeaponsAndObjectsAndPrefersANamedHeldWeapon()
+        {
+            var memory = new ShowcaseMemory();
+            var room = new[] { Actor(0, "c001"), Actor(1, "m334"), Actor(2, "f002"), Actor(3, "w041", 0), Actor(4, "w042", 1) };
+            memory.Note(room, member => member == 0 ? "Brotherhood" : "");
+            Assert.That(memory.Entries.Select(e => e.Model), Is.EquivalentTo(new[] { "f002", "w041", "w042" }), "people and monsters are not kept");
+            Assert.That(memory.Pick(_ => true)!.Name, Is.EqualTo("Brotherhood"), "a named weapon first");
+            Assert.That(memory.Pick(model => model != "w041")!.Model, Is.EqualTo("w042"), "then a weapon the library holds");
+            Assert.That(memory.Pick(model => model == "f002")!.Model, Is.EqualTo("f002"), "then an object");
+            Assert.That(memory.Pick(_ => false), Is.Null, "nothing held: the list alone");
+            Assert.That(ShowcaseMemory.Owner(room[4], room), Is.EqualTo(-1), "bound to a monster: no name");
+        }
+
+        [Test]
+        public void ShowcaseMemoryIsBoundedAndKeepsTheLatestSeen()
+        {
+            var memory = new ShowcaseMemory();
+            for (int i = 0; i < ShowcaseMemory.Kept + 5; i++) memory.Note(new[] { Actor(0, $"f{i:000}") }, _ => "");
+            Assert.That(memory.Entries.Count, Is.EqualTo(ShowcaseMemory.Kept));
+            Assert.That(memory.Entries.Any(e => e.Model == "f000"), Is.False, "the oldest seen dropped off");
+            Assert.That(memory.Pick(_ => true)!.Model, Is.EqualTo($"f{ShowcaseMemory.Kept + 4:000}"), "the latest seen first");
+        }
+    }
+}
