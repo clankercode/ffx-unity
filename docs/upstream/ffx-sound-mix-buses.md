@@ -56,11 +56,13 @@ Changed: `crates/ffx-sound/src/mixer.rs` (+33), `crates/ffx-sound/src/replay.rs`
 With the patch applied (and the resource-leak patch before it):
 - `cargo test -p ffx-sound -p ffx-host --no-default-features`: 177 passed, 0 failed (ffx-host 157,
   ffx-sound 6 + 2 game-data, the rest integration tests);
-- `cargo clippy -p ffx-sound --all-targets -- -D warnings`: clean.
+- `cargo clippy -p ffx-sound -p ffx-host --all-targets -- -D warnings`: clean.
 
-`cargo clippy -p ffx-host --all-targets` has one error, and it is not from this patch: the carried
-resource-leak patch's test `imports.rs:1389` trips `many_single_char_names` on the current toolchain.
-FFXU's gate (`tools/native.sh clippy`) lints `ffx-unity-core` only.
+The same lane added one line to the carried resource-leak patch: an
+`#[allow(clippy::many_single_char_names)]` on its test `freed_blocks_serve_requests_of_other_sizes`
+(`imports.rs`), whose blocks `a`..`e` tripped the lint on the current toolchain. FFXU's gate
+(`tools/native.sh clippy`) lints `ffx-unity-core` only, so this was the only clippy error in the
+patched crates.
 
 ## Dropping it
 

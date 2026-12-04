@@ -101,7 +101,7 @@ namespace FFXU.Runtime
         private long _pulled, _underruns, _dropped, _firstFrame, _stretchIn, _stretchOut, _switches;
         // lane B24 (--media-buses): the music bus's frames mixed at the sample's start, and when it first played
         private bool _buses;
-        private long _musicMixed0 = -1, _ambienceMixed0 = -1;
+        private long _musicMixed0 = -1, _ambienceMixed0 = -1, _musicPulled0, _ambiencePulled0;
         private double _musicAt0, _ambienceAt0;
         /// <summary>--media-stall: a stall in play (B18), the game parked for <see cref="StallSeconds"/> halfway through
         /// the sample: 0 not yet, 1 parked, 2 resumed.</summary>
@@ -164,8 +164,9 @@ namespace FFXU.Runtime
         private void TrackBuses(Interop.GameState s, double now)
         {
             if (s.AudioBusMixed.Length < 2 || s.AudioBusLevelIn.Length < 2) return;
-            if (_musicMixed0 < 0 && s.AudioBusLevelIn[0] > 1e-4) (_musicMixed0, _musicAt0) = (s.AudioBusMixed[0], now);
-            if (_ambienceMixed0 < 0 && s.AudioBusLevelIn[1] > 1e-4) (_ambienceMixed0, _ambienceAt0) = (s.AudioBusMixed[1], now);
+            long pulled = GameHost.Instance?.AudioFrames ?? 0;
+            if (_musicMixed0 < 0 && s.AudioBusLevelIn[0] > 1e-4) (_musicMixed0, _musicAt0, _musicPulled0) = (s.AudioBusMixed[0], now, pulled);
+            if (_ambienceMixed0 < 0 && s.AudioBusLevelIn[1] > 1e-4) (_ambienceMixed0, _ambienceAt0, _ambiencePulled0) = (s.AudioBusMixed[1], now, pulled);
         }
 
         /// <summary>
@@ -179,16 +180,21 @@ namespace FFXU.Runtime
             bool ok = s.AudioBusMode;
             if (!ok) sb.Append("not one bus at a time; ");
             bool[] settings = s.AudioBusSettings;
-            double Pace(long mixed0, double at0, int bus) =>
-                mixed0 < 0 || now - at0 < 1 ? double.NaN : (s.AudioBusMixed[bus] - mixed0) / (now - at0) / 48000.0;
-            double music = Pace(_musicMixed0, _musicAt0, 0), ambience = Pace(_ambienceMixed0, _ambienceAt0, 1);
+            // the bus's frames mixed for each frame the device played (the wall clock at the device's own rate), over at
+            // least 3 s from when it was first heard: a real-time bus mixes up to its reserve (640 frames) ahead, which a
+            // shorter span would read as a percent off
+            long pulledNow = GameHost.Instance?.AudioFrames ?? 0;
+            double Pace(long mixed0, double at0, long pulled0, int bus) =>
+                mixed0 < 0 || now - at0 < 3 || pulledNow - pulled0 <= 0 ? double.NaN
+                    : (double)(s.AudioBusMixed[bus] - mixed0) / (pulledNow - pulled0);
+            double music = Pace(_musicMixed0, _musicAt0, _musicPulled0, 0), ambience = Pace(_ambienceMixed0, _ambienceAt0, _ambiencePulled0, 1);
             bool Check(string name, double pace, bool realtime)
             {
-                if (double.IsNaN(pace)) { sb.Append(name).Append(" not heard; "); return true; }
+                if (double.IsNaN(pace)) { sb.Append(name).Append(" not heard for 3 s; "); return true; }
                 // Normal: 1× within 0.5 %; Game speed: above 1× when the game is (the stretch follows the game's measured
                 // speed, which is below the request on a slow box)
                 bool good = realtime ? Math.Abs(pace - 1) <= .005 : speed <= 1 || pace > 1.05;
-                sb.Append(FormattableString.Invariant($"{name} ×{pace:F4} of the wall clock ({(realtime ? "Normal" : "Game speed")}{(good ? "" : ", WRONG")}); "));
+                sb.Append(FormattableString.Invariant($"{name} ×{pace:F4} of the frames played ({(realtime ? "Normal" : "Game speed")}{(good ? "" : ", WRONG")}); "));
                 return good;
             }
             ok &= Check("music", music, settings.Length > 1 ? settings[1] : true);
