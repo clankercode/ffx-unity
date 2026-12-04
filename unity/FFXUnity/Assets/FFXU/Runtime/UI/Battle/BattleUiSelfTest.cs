@@ -382,10 +382,10 @@ namespace FFXU.Runtime.UI.Battle
                 Shot("status-line");
                 Debug.Log($"ffx battle-ui: status line \"{status}\"");
             }
-            if (_statusSeen.Length > 0 && _itemStep >= 3) return (true, $"item used, the status line read \"{_statusSeen}\"");
+            if (_statusSeen.Length > 0 && _itemStep == 3) return (true, $"item used, the status line read \"{_statusSeen}\"");
             // slice 5 is still open: the item is used, but a status line the game doesn't show is noted, not failed
-            if (_itemStep >= 3 && now - _statusAt > 12) return (true, "item used; no status line seen in 12 s");
-            if (now - _statusAt > 5)
+            if (_itemStep == 3 && now - _statusAt > 12) return (true, "item used; no status line seen in 12 s");
+            if (_itemStep != 3 && now - _statusAt > 5)
                 return (false, $"item use stuck at step {_itemStep} (list {(list.Open ? $"level {list.Depth} cursor {list.Cursor} part {list.ValuePart}" : "closed")}, target {s.Menus.BattleTarget.Open}, status \"{status}\")");
             if (now < _nextTap) return null;
             switch (_itemStep)
