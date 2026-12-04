@@ -81,6 +81,8 @@ namespace FFXU.Runtime
         /// is about a second behind the game, so its last samples come after the game's movie ended and the request is back:
         /// the median, not the highest, is the speed the movie ran at.</summary>
         private readonly List<double> _movieRan = new();
+        /// <summary>The lip figures had no running-speed samples to be scored at: the speed check fails.</summary>
+        private bool _lipUnscored;
         private double _titleTap;
         private int _titleKey;
         private int _menuStep;
@@ -357,6 +359,11 @@ namespace FFXU.Runtime
                         ReportSoundSync(game);
                         Debug.Log(FormattableString.Invariant($"ffx: movie speed check: active picture {visible:F3}s (clip {_clipLength:F3}s; ideal {(_liveSpeed ? "variable" : FormattableString.Invariant($"{_clipLength / game.Speed:F3}s"))}), native {(_lastNativeFrame - _startNativeFrame) / Math.Max(.001, visible):F2} frames/s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest display step {_maxPictureStep} frames, excused steps {_excusedPictureSteps}/{_largePictureSteps}, longest still picture while the movie ran {_longestStill:F3}s (at movie {_longestStillAt:F2}s)"));
                     }
+                    if (_speedCheck && _lipUnscored)
+                    {
+                        Finish(false, "lip sync unscored: no running-speed samples while the movie played");
+                        break;
+                    }
                     if (_speedCheck && (_maxUnexplainedStep > 2 || _pauseCheck && _pausePhase != 4))
                     {
                         Finish(false, $"movie cadence: largest step {_maxPictureStep}, largest unexplained step {_maxUnexplainedStep}, pause phase {_pausePhase}");
@@ -499,7 +506,8 @@ namespace FFXU.Runtime
                     lip.Sort();
                     double med = lip[lip.Count / 2];
                     double ran = MedianOf(_movieRan);
-                    double pace = LipPace(game.Speed, ran);
+                    double pace = LipPace(ran);
+                    if (double.IsNaN(pace)) _lipUnscored = true;
                     Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; picture holds {MovieView.Instance?.HoldsForTest}; reader gaps {game.State.MovieGapFrames / 48.0:F0} ms in {game.State.MovieShortReads} short reads; game speed asked ×{game.Speed:G}, ran ×{ran:G} in the movie (median); game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
                 }
             }
@@ -509,9 +517,9 @@ namespace FFXU.Runtime
         /// <summary>The game ticks Unity draws: the ticks when the previous and current snapshots came, <paramref name="alpha"/>
         /// of the way between (null when either snapshot is no longer in the native record).</summary>
         /// <summary>What a lip figure's movie seconds are divided by to give wall seconds: the speed the game ran at
-        /// while the movie played (a capped movie's ×2, not the ×8 asked for), the request when no sample saw it run, and
-        /// ×1 at least.</summary>
-        internal static double LipPace(double asked, double ran) => Math.Max(1, ran > 0 ? ran : asked);
+        /// while the movie played (a capped movie's ×2, not the ×8 asked for), ×1 at least. NaN when no sample saw it run
+        /// (0): the figures can't be scored, and the run fails rather than fall back to the speed asked.</summary>
+        internal static double LipPace(double ran) => ran > 0 ? Math.Max(1, ran) : double.NaN;
 
         /// <summary>The median of <paramref name="values"/> (0 when empty).</summary>
         internal static double MedianOf(List<double> values)
