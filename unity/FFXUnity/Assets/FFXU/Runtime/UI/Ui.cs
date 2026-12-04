@@ -46,6 +46,9 @@ namespace FFXU.Runtime.UI
         private readonly Dictionary<int, string> _savePlaces = new();
         private OpeningView _opening;
         private BoosterView _boosters;
+        private PickupFeed _pickups;
+        internal PickupFeed Pickups => _pickups;
+        private bool? _pickupToasts;
         private long _decoded = -1;
         private bool _reportedFailure, _startup;
         private readonly List<MenuList> _menus = new();
@@ -108,6 +111,7 @@ namespace FFXU.Runtime.UI
             _legacySaves = new SaveLoadView(root, this);
             Messages = new MessageView(root, this);
             _boosters = new BoosterView(root);
+            _pickups = new PickupFeed(root);
             _opening = new OpeningView(root);
             Pause = new PauseView(root, this);
             root.Add(_saves = new AnywhereLoadView());
@@ -190,7 +194,7 @@ namespace FFXU.Runtime.UI
                     _hud.Render(s, _text);
                     _field.Render(s, _text);
                     Battle.Render(s, _text);
-                    Messages.Render(s, _text);
+                    Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                 }
                 if (!Pause.Blocking)
                 {
@@ -212,6 +216,7 @@ namespace FFXU.Runtime.UI
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
+                TickPickups(game, now, s.Menus.MainMask != 0 || s.Menus.EscMenu || Pause.Blocking || game.SaveScreen != 0);
                 if (!saveBlocking) Pause.Tick(host, game, s, _text);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
@@ -225,6 +230,17 @@ namespace FFXU.Runtime.UI
                 Debug.LogException(e);
             }
         }
+
+        /// <summary>Lane B16: the setting into the core, the core's claims into the feed (which closes the window).</summary>
+        private void TickPickups(FfxGame game, double now, bool covered)
+        {
+            bool on = PickupToasts.Active;
+            if (_pickupToasts != on) { _pickupToasts = on; game.SetPickupToasts(on); }
+            _pickups.Tick(game, PickupName, now, covered);
+        }
+
+        // The game's own name for what was given, in the game's language (gil has none: the row says the amount).
+        private string PickupName(PickupClaim c) => c.Kind == 0 ? "" : _text.Raw(c.Name);
 
         private bool TickOwnedSave(GameHost host, FfxGame game, double now)
         {

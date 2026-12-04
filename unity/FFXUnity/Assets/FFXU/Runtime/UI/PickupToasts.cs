@@ -1,0 +1,24 @@
+namespace FFXU.Runtime.UI
+{
+    /// <summary>
+    /// Lane B16 (pickup-toasts): whether what a chest gives shows as a toast (the game's "Obtained X!" window closed at
+    /// once) or as the game's own window. The Game page's "Item pickups" (<see cref="UserSettings.ClassicPickups"/>,
+    /// default Toast); <c>--look=classic</c> (and so the sweep) keeps the game's own unless <c>--pickups=toast</c>
+    /// asks for the toast; <c>--pickups=classic</c> forces the game's own.
+    /// </summary>
+    internal static class PickupToasts
+    {
+        /// <summary>This run's override, or null: <c>--pickups=toast|classic</c>, else Classic under <c>--look=classic</c>.</summary>
+        internal static bool? Forced => Override(GameSettings.Arg("pickups"), GameSettings.ForceClassic);
+
+        internal static bool? Override(string arg, bool forceClassic) => arg switch
+        {
+            "toast" or "toasts" or "on" => true,
+            "classic" or "off" => false,
+            _ => forceClassic ? false : (bool?)null,
+        };
+
+        /// <summary>Whether the toasts replace the game's window now (read each frame: the menu can flip it).</summary>
+        internal static bool Active => Forced ?? !UserSettings.Current.ClassicPickups;
+    }
+}
