@@ -648,11 +648,13 @@ impl AudioQueue {
         if self.paused.swap(on, Ordering::AcqRel) == on {
             return;
         }
+        // the gain carries over a toggle mid-fade: no step either way
         if on {
-            r.fade_out = PAUSE_FADE;
+            r.fade_out = PAUSE_FADE - r.fade_in;
+            r.fade_in = 0;
         } else {
+            r.fade_in = PAUSE_FADE - r.fade_out;
             r.fade_out = 0;
-            r.fade_in = PAUSE_FADE;
         }
     }
 
@@ -859,6 +861,8 @@ impl AudioQueue {
                 *d = s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
             }
             r.fade_out = fade - n;
+            // the queue's time average skips the hold (the queue stands still, nothing played)
+            r.since = Some(now);
             drop(r);
             out[2 * n..].fill(0.0);
             self.pulled.fetch_add(n as u64, Ordering::Relaxed);
@@ -1882,6 +1886,29 @@ mod tests {
         assert!(back[0].abs() < back[2 * PAUSE_FADE], "faded back in");
         assert!((back[2 * PAUSE_FADE + 2] - 0.1).abs() < 1e-6, "the frame after the fade-out's, unchanged");
         assert_eq!(q.feed_queued(), q.queued().min(q.feed_queued()), "the feeder tops up again");
+    }
+
+    /// A pause let go of half way through its fade out comes back from the gain it had reached: no step.
+    #[test]
+    fn a_pause_toggled_mid_fade_carries_its_gain() {
+        let q = running_queue();
+        for _ in 0..4 {
+            q.push(&block(0.5));
+        }
+        let mut out = [0.0f32; 64];
+        q.fill(&mut out);
+        q.set_paused(true);
+        let mut half = [0.0f32; PAUSE_FADE];
+        q.fill(&mut half);
+        let last_out = half[PAUSE_FADE - 2];
+        q.set_paused(false);
+        let mut back = [0.0f32; 4];
+        q.fill(&mut back);
+        assert!((back[0] - last_out).abs() <= 0.5 * 2.0 / PAUSE_FADE as f32, "out {last_out}, back {}", back[0]);
+        q.set_paused(true);
+        let mut again = [0.0f32; 4];
+        q.fill(&mut again);
+        assert!((again[0] - back[2]).abs() <= 0.5 * 2.0 / PAUSE_FADE as f32, "in {}, out again {}", back[2], again[0]);
     }
 
     #[test]

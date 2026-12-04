@@ -279,7 +279,7 @@ namespace FFXU.Runtime.Media
                 _video.playbackSpeed = playbackSpeed;
             // A movie that does not loop holds its last frame: a VideoPlayer past its end would start over.
             bool atEnd = !_active.looping && _video.frameCount > 0 && _video.frame >= (long)_video.frameCount - 1;
-            _ahead = onSound ? HoldOnSound(_ahead, lead, _video.frameRate) : HoldAhead(follow, _ahead, lead);
+            _ahead = onSound ? HoldOnSound(_ahead, lead, _video.frameRate, rate) : HoldAhead(follow, _ahead, lead);
             if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)
@@ -374,11 +374,14 @@ namespace FFXU.Runtime.Media
         }
 
         /// <summary>On the heard sound's clock the picture holds once it is a frame ahead of the sound (until it is half a
-        /// frame ahead): it never shows a mouth before its sound.</summary>
-        internal static bool HoldOnSound(bool held, double lead, double frameRate)
+        /// frame ahead): it never shows a mouth before its sound. Further ahead than the seek's threshold at
+        /// <paramref name="rate"/> (<see cref="SeekGate.Due"/>), a seek brings it back instead; the two meet, so no lead
+        /// is left to the follower's halved rate alone.</summary>
+        internal static bool HoldOnSound(bool held, double lead, double frameRate, double rate = 1)
         {
             double frame = 1 / (double.IsFinite(frameRate) && frameRate > 0 ? frameRate : 30);
-            return lead > (held ? frame / 2 : frame) && lead < 1;
+            double r = double.IsFinite(rate) && rate > 0 ? rate : 1;
+            return lead > (held ? frame / 2 : frame) && lead <= Math.Max(SeekGate.CatchUp, r * SeekGate.MostAhead);
         }
 
         /// <summary>The rate the movie's sound is heard at: its heard movie seconds over the last third of a second of wall
