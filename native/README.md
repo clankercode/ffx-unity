@@ -84,7 +84,9 @@ headers are the reference for each function and its JSON fields.
   `ffxu_request_results` drains completion strings. `ffxu_set_battle_party`
   queues eight party slots to update at the game-thread frame boundary
   before a subsequent battle request. An empty slot is `0xff`.
-  `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×.
+  `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×;
+  the game's mix follows it, time-stretched at its own pitch
+  (`ffxu_audio_set_stretch(0)` turns that off: the mix as it is).
 - `ffxu_request_map_jump` returns an error. The pinned host has no map-jump
   request at the main-thread frame boundary. Its script-native transition
   assumes an active event/worker and managed transition state. Exposing it

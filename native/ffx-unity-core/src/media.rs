@@ -1180,6 +1180,13 @@ fn count_loop() {
     LOOPS.fetch_add(1, Ordering::AcqRel);
 }
 
+/// The game's updates (`Sg_MainLoop`) so far, wrapping: 30 a second at 1× (the mix's time-stretch follows them,
+/// [`crate::stretch::GameRate`]).
+#[must_use]
+pub fn updates() -> u32 {
+    LOOPS.load(Ordering::Acquire)
+}
+
 /// Where the manager's movie is.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MovieState {

@@ -142,6 +142,8 @@ namespace FFXU.Interop
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
+        /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
+        public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
         public double Speed => ffxu_speed(_game);
         public bool SetPaused(bool on) => ffxu_set_paused(_game, Bit(on)) != 0;
         public bool IsPaused => ffxu_is_paused(_game) != 0;
@@ -290,7 +292,12 @@ namespace FFXU.Interop
         [SerializeField] private bool running, booted, focused, audio_running;
         [SerializeField] private string outcome = "", stopped = "", error = "";
         [SerializeField] private double seconds, game_time, audio_queued_ms, audio_mean_queued_ms, audio_output_latency_ms, audio_latency_ms;
+        [SerializeField] private double audio_stretch_rate = 1, audio_stretch_ms, audio_stretch_max_ms, audio_stretch_mean_us, audio_stretch_worst_us;
         [SerializeField] private long updates, flips, event_frame, audio_queued, audio_mean_queued, audio_underruns, audio_pulled, audio_dropped;
+        [SerializeField] private long audio_stretch_in, audio_stretch_out, audio_stretch_blocks, audio_stretch_held, audio_stretch_switches, audio_clock_ms;
+        [SerializeField] private bool audio_stretch_enabled = true;
+        [SerializeField] private long[] audio_underrun_ms = Array.Empty<long>(), audio_underrun_updates = Array.Empty<long>();
+        [SerializeField] private double audio_stretch_switch_step, audio_stretch_join_step, audio_stretch_gap_ms, audio_stretch_worst_gap_ms;
         [SerializeField] private int map, previous_map, entrance, story;
         [SerializeField] private int[] keys = Array.Empty<int>();
         [SerializeField] private string[] message_boxes = Array.Empty<string>();
@@ -321,6 +328,36 @@ namespace FFXU.Interop
         public double AudioLatencyMs => audio_latency_ms;
         public long AudioPulled => audio_pulled;
         public long AudioDropped => audio_dropped;
+        /// <summary>The rate the game's mix was last time-stretched at (1: bypassed, at the game's 1×), its mean delay on
+        /// the sound in ms (0 bypassed) and its bound, and the mixed frames that went in and played frames that came
+        /// out since the start.</summary>
+        public double AudioStretchRate => audio_stretch_rate;
+        public double AudioStretchMs => audio_stretch_ms;
+        public double AudioStretchMaxMs => audio_stretch_max_ms;
+        public long AudioStretchIn => audio_stretch_in;
+        public long AudioStretchOut => audio_stretch_out;
+        /// <summary>Mixed frames the stretch holds now, not yet queued.</summary>
+        public long AudioStretchHeld => audio_stretch_held;
+        /// <summary>The stretch's switches on and off, and the largest step across a join where it switched and across
+        /// any other join (second difference over the block's mean; a click shows as a switch step well above the
+        /// join step).</summary>
+        public long AudioStretchSwitches => audio_stretch_switches;
+        public bool AudioStretchEnabled => audio_stretch_enabled;
+        /// <summary>The first underruns' times (ms on <see cref="AudioClockMs"/>'s clock) and game updates.</summary>
+        public long[] AudioUnderrunMs => audio_underrun_ms;
+        public long[] AudioUnderrunUpdates => audio_underrun_updates;
+        public long AudioClockMs => audio_clock_ms;
+        /// <summary>The game's clock less the sound's while the stretch runs, now and at most (two seconds after each
+        /// start), in wall milliseconds; 0 at 1×.</summary>
+        public double AudioStretchGapMs => audio_stretch_gap_ms;
+        public double AudioStretchWorstGapMs => audio_stretch_worst_gap_ms;
+        public double AudioStretchSwitchStep => audio_stretch_switch_step;
+        public double AudioStretchJoinStep => audio_stretch_join_step;
+        /// <summary>Blocks stretched since the start, and the mean and longest time one took on the mixer's thread
+        /// (µs; a 1,600-frame block is 33,333 µs of sound).</summary>
+        public long AudioStretchBlocks => audio_stretch_blocks;
+        public double AudioStretchMeanUs => audio_stretch_mean_us;
+        public double AudioStretchWorstUs => audio_stretch_worst_us;
     }
 #pragma warning restore CS0649
 }

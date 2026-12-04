@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -26,6 +27,9 @@ namespace FFXU.Runtime
         /// <summary>The longest wall time the decoder's frame stood still while the game's movie went on (not paused, the
         /// native frame advancing): a hold because the picture ran ahead, or a seek in flight.</summary>
         private double _stillSince = -1, _longestStill, _longestStillAt;
+        /// <summary>The sound's lead on the picture while the movie plays (B18): wall seconds and the mix seconds heard
+        /// minus the native movie's seconds, sampled each Unity frame.</summary>
+        private readonly List<(double at, double lead)> _soundLead = new();
         private long _stillNativeFrom;
         private long _maxUnexplainedStep;
         private bool _speedCheck, _liveSpeed;
@@ -54,7 +58,15 @@ namespace FFXU.Runtime
         private UnityEngine.InputSystem.Keyboard? _movieKeys;
         private int _moviePhase, _requestFrame, _traced;
         private long _requestUpdate;
-        private long _pulled, _underruns, _dropped, _firstFrame;
+        private long _pulled, _underruns, _dropped, _firstFrame, _stretchIn, _stretchOut, _switches;
+        /// <summary>--media-stall: a stall in play (B18), the game parked for <see cref="StallSeconds"/> halfway through
+        /// the sample: 0 not yet, 1 parked, 2 resumed.</summary>
+        private int _stallPhase;
+        private double _stallFrom;
+        private const double StallSeconds = .4;
+        /// <summary>(wall seconds, mixed frames, played frames) each Unity frame of the audio sample: the sound's steady
+        /// speed over its last seconds (B18).</summary>
+        private readonly List<(double at, long mixed, long played)> _stretchTrace = new();
         private uint _initialMap, _skippedSeq;
         private float _readPeakAfter, _readPeakBefore;
         private string _skippedName = "", _secondMovie = "";
@@ -82,6 +94,8 @@ namespace FFXU.Runtime
             else if (test._catchUp && (!test._natural || test._speedCheck))
                 test._misuse = "--movie-catch-up needs --movie-natural and runs without --movie-speed-check";
             test._started = Time.realtimeSinceStartupAsDouble;
+            // the baseline without the mix's time-stretch (B18): the mix as it is at every speed
+            if (GameSettings.Flag("media-no-stretch")) Interop.FfxGame.SetAudioStretch(false);
             if (!audio || GameSettings.Flag("media-battle")) return;
             test._tone = AudioClip.Create("Synthetic sea stand-in", 48000, 1, 48000, false);
             var samples = new float[48000];
@@ -117,9 +131,19 @@ namespace FFXU.Runtime
                     var s = game.State;
                     _warmup = now;
                     (_pulled, _underruns, _dropped) = (host.AudioFrames, s.AudioUnderruns, s.AudioDropped);
+                    (_stretchIn, _stretchOut, _switches) = (s.AudioStretchIn, s.AudioStretchOut, s.AudioStretchSwitches);
                 }
                 _maxMix = Math.Max(_maxMix, game.AudioMixLevel());
-                if (now - _warmup < seconds) return;
+                if (GameSettings.Flag("media-stall"))
+                {
+                    if (_stallPhase == 0 && now - _warmup >= seconds / 2) { game.SetPaused(true); (_stallPhase, _stallFrom) = (1, now); }
+                    else if (_stallPhase == 1 && now - _stallFrom >= StallSeconds) { game.SetPaused(false); _stallPhase = 2; }
+                }
+                {
+                    var t = game.State;
+                    _stretchTrace.Add((now, t.AudioStretchIn, t.AudioStretchOut));
+                }
+                if (now - _warmup < seconds || _stallPhase == 1) return;
                 var state = game.State;
                 AudioSettings.GetDSPBufferSize(out int frames, out int buffers);
                 double dsp = 1000.0 * frames * buffers / Math.Max(1, AudioSettings.outputSampleRate);
@@ -128,8 +152,27 @@ namespace FFXU.Runtime
                 long pulled = host.AudioFrames - _pulled;
                 long underruns = state.AudioUnderruns - _underruns;
                 string scene = battle ? "battle" : "Besaid";
-                Finish(pulled > 0 && _maxMix > 1e-4 && underruns == 0 && (battle || sea && volume > .05f),
-                    FormattableString.Invariant($"{scene}, {seconds}s, {pulled} pulled frames, {underruns} underruns, {state.AudioDropped - _dropped} dropped frames, mix peak {_maxMix:F5} RMS, native mean queue {state.AudioMeanQueuedMs:F2} ms; Unity DSP capacity {dsp:F2} ms ({frames} x {buffers} @ {AudioSettings.outputSampleRate} Hz; not measured device latency)"));
+                // the stretch (B18): mixed frames in for each played frame out is the sound's speed
+                long stretchIn = state.AudioStretchIn - _stretchIn, stretchOut = state.AudioStretchOut - _stretchOut;
+                double soundSpeed = stretchOut > 0 ? (double)stretchIn / stretchOut : 0;
+                // the steady speed: the last 3 s (or what there is after the first second), past any start-up
+                var last = _stretchTrace[^1];
+                var from = _stretchTrace.Find(x => x.at >= Math.Max(last.at - 3, _warmup + 1));
+                long steadyIn = last.mixed - from.mixed, steadyOut = last.played - from.played;
+                double steady = steadyOut > 0 ? (double)steadyIn / steadyOut : 0;
+                // the stretch turned off (--media-no-stretch, the baseline): the mix as it is at every speed
+                bool stretched = !state.AudioStretchEnabled || game.Speed == 1 ? Math.Abs(soundSpeed - 1) < .001
+                    : game.Speed > 1 ? soundSpeed > 1.05 : soundSpeed < .95;
+                // a stall at a speed other than 1× switches the stretch off and back on, each without a click: the step across a
+                // switch's join no larger than twice the largest across any other join
+                long switches = state.AudioStretchSwitches - _switches;
+                bool stall = _stallPhase != 2 || game.Speed == 1 || switches >= 2 && state.AudioStretchSwitchStep <= 2 * Math.Max(1, state.AudioStretchJoinStep);
+                for (int i = 0; i < state.AudioUnderrunMs.Length; i++)
+                    Debug.Log(FormattableString.Invariant($"ffx: media underrun {i + 1}: game update {state.AudioUnderrunUpdates[i]}, {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0:F2} s before the verdict (the sample's start {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0 - (now - _warmup):F2} s before it); stretch {(state.AudioStretchEnabled ? "on" : "off")}"));
+                if (_stallPhase == 2)
+                    Debug.Log(FormattableString.Invariant($"ffx: media stall: parked {StallSeconds:F1} s at ×{game.Speed:G}; {switches} stretch switches, largest step across a switch {state.AudioStretchSwitchStep:F2}, across any other join {state.AudioStretchJoinStep:F2} (second difference over the block's mean)"));
+                Finish(pulled > 0 && _maxMix > 1e-4 && underruns == 0 && (battle || sea && volume > .05f) && stretched && stall,
+                    FormattableString.Invariant($"{scene}, {seconds}s, {pulled} pulled frames, {underruns} underruns, {state.AudioDropped - _dropped} dropped frames, mix peak {_maxMix:F5} RMS, native mean queue {state.AudioMeanQueuedMs:F2} ms; Unity DSP capacity {dsp:F2} ms ({frames} x {buffers} @ {AudioSettings.outputSampleRate} Hz; not measured device latency); speed ×{game.Speed:G}, sound ×{soundSpeed:F3} ({stretchIn} mixed / {stretchOut} played frames; steady ×{steady:F3} over the last {last.at - from.at:F1} s), game less sound clock {state.AudioStretchGapMs:F1} ms (worst {state.AudioStretchWorstGapMs:F1} ms), stretch rate {state.AudioStretchRate:F3}, delay {state.AudioStretchMs:F1} ms (bound {state.AudioStretchMaxMs:F1}), {state.AudioStretchBlocks} blocks at {state.AudioStretchMeanUs:F1} µs mean, {state.AudioStretchWorstUs:F1} µs worst"));
                 return;
             }
             var movie = MovieView.Instance;
@@ -173,6 +216,7 @@ namespace FFXU.Runtime
                 _lastPictureAt = now;
                 _videoFrame = video.frame;
                 _lastNativeFrame = playback.frame;
+                if (!game.IsPaused && !playback.paused) SampleSoundLead(game, playback.frame, now);
             }
             if (_pauseCheck && _moviePhase == 2 && movie.PictureVisible && !CheckMoviePause(game, movie, now)) return;
             if (_catchUp && _moviePhase >= 1 && _moviePhase != 3 && !CheckCatchUp(game, movie, playback, now)) return;
@@ -227,6 +271,7 @@ namespace FFXU.Runtime
                     if (_speedCheck)
                     {
                         double visible = now - _pictureAt - _heldSeconds;
+                        ReportSoundSync(game);
                         Debug.Log(FormattableString.Invariant($"ffx: movie speed check: active picture {visible:F3}s (clip {_clipLength:F3}s; ideal {(_liveSpeed ? "variable" : FormattableString.Invariant($"{_clipLength / game.Speed:F3}s"))}), native {(_lastNativeFrame - _startNativeFrame) / Math.Max(.001, visible):F2} frames/s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest display step {_maxPictureStep} frames, excused steps {_excusedPictureSteps}/{_largePictureSteps}, longest still picture while the movie ran {_longestStill:F3}s (at movie {_longestStillAt:F2}s)"));
                     }
                     if (_speedCheck && (_maxUnexplainedStep > 2 || _pauseCheck && _pausePhase != 4))
@@ -287,6 +332,52 @@ namespace FFXU.Runtime
                 _trace.Append($" movie {(_skippedName.Length > 0 ? _skippedName : "-")} gone (open now {p.seq}) updates={game.SnapshotUpdate - _requestUpdate}");
             Debug.Log(_trace.ToString());
             _traced++;
+        }
+
+        /// <summary>One sample of the sound's lead on the picture: the mixed seconds heard so far (mixed, less what the
+        /// stretch holds and what is queued, at the rate it plays) minus the native movie's time. Only its change over
+        /// the movie means anything (the mix started before the movie).</summary>
+        private void SampleSoundLead(Interop.FfxGame game, long frame, double now)
+        {
+            var s = game.State;
+            double rate = s.AudioStretchRate > 0 ? s.AudioStretchRate : 1;
+            double heard = (s.AudioStretchIn - s.AudioStretchHeld - s.AudioQueued * rate) / 48000.0;
+            _soundLead.Add((now, heard - frame * 1001.0 / 30000));
+        }
+
+        /// <summary>Logs how the sound's lead on the picture moved over the movie: the medians of half-second windows after
+        /// the first two seconds (a block is 33 ms of mix, so single samples step), their range and their drift per
+        /// minute. Logged for comparison between speeds (a ×1 run is the baseline).</summary>
+        private void ReportSoundSync(Interop.FfxGame game)
+        {
+            if (_soundLead.Count < 2) { Debug.Log("ffx: movie sound sync: no samples"); return; }
+            double start = _soundLead[0].at + 2;
+            var medians = new List<(double at, double lead)>();
+            var window = new List<double>();
+            double from = start;
+            foreach (var (at, lead) in _soundLead)
+            {
+                if (at < start) continue;
+                if (at >= from + .5 && window.Count > 0)
+                {
+                    window.Sort();
+                    medians.Add((from + .25, window[window.Count / 2]));
+                    window.Clear();
+                    from += .5 * Math.Floor((at - from) / .5);
+                }
+                window.Add(lead);
+            }
+            if (medians.Count < 2) { Debug.Log("ffx: movie sound sync: too short"); return; }
+            double lo = double.MaxValue, hi = double.MinValue;
+            foreach (var (_, lead) in medians) { lo = Math.Min(lo, lead); hi = Math.Max(hi, lead); }
+            // least-squares drift
+            double n = medians.Count, sx = 0, sy = 0, sxx = 0, sxy = 0;
+            foreach (var (at, lead) in medians) { sx += at; sy += lead; sxx += at * at; sxy += at * lead; }
+            double slope = (n * sxy - sx * sy) / Math.Max(1e-9, n * sxx - sx * sx);
+            double worst = 0;
+            foreach (var (at, lead) in medians) worst = Math.Max(worst, Math.Abs(lead - (sy / n + slope * (at - sx / n))));
+            var st = game.State;
+            Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
         }
 
         private void Finish(bool pass, string note)

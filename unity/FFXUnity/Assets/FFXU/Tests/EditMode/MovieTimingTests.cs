@@ -87,7 +87,20 @@ namespace FFXU.Tests.EditMode
             gate.Landed(1.7);
             Assert.That(gate.Due(-.4, 2.2, true, false, 2), Is.True, "and gets its own refine");
             gate.Landed(2.4);
+            Assert.That(gate.Due(-.4, 2.8, true, false, 2), Is.False, "the refine's landing opens no window");
             Assert.That(gate.Due(-.4, 6, true, false, 2), Is.False, "outside any window");
+        }
+
+        [Test]
+        public void ARefineThatNeverLandsStartsNoOther()
+        {
+            var gate = new MovieView.SeekGate();
+            Assert.That(gate.Due(-12, 0, true, false, 2), Is.True);
+            gate.Landed(.35);
+            Assert.That(gate.Due(-.4, .5, true, false, 2), Is.True, "refine");
+            // no seekCompleted: after the in-flight second, still inside the 2 s window of the catch-up's landing
+            Assert.That(gate.Due(-.4, 1.6, true, false, 2), Is.False, "no second refine");
+            Assert.That(gate.Due(-1.5, 1.6, true, false, 2), Is.True, "a real catch-up still seeks");
         }
 
         /// <summary>The original bug: the call site skipped every seek at speeds other than 1×. Decide is that call site's
