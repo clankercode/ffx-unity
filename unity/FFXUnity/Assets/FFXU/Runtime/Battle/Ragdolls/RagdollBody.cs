@@ -1,4 +1,5 @@
 #nullable enable
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace FFXU.Runtime.Battle.Ragdolls
@@ -106,38 +107,138 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public bool Laid, Switching;
         /// <summary>For the checks: the far end's move at the switch, with the grip's correction (-1: not measured).</summary>
         public float SwitchMove = -1;
+        /// <summary>
+        /// On the way back: held in the lying pose (Direct, kept drawn) until the game first shows it after the rise (the
+        /// game hid it with its fighter): then the game poses it, and its hiding shows. No blink at the rise.
+        /// </summary>
+        public bool HoldUntilShown;
+        /// <summary>Taken up on the way back (hidden until then): the game poses its parts; it never lay in the hand.</summary>
+        public bool Following;
 
         /// <summary>What to do with a weapon bound to a KO'd fighter (<see cref="Decide"/>).</summary>
         public enum Hold
         {
-            /// <summary>Leave it to the game (it is the game's now, or stays so).</summary>
-            Game,
-            /// <summary>Hold it now by its grip as drawn (the game showed it: its drawn place is the game's).</summary>
-            Drawn,
             /// <summary>Hold it later, once the game shows it (hidden: its drawn place is stale; the game does not place it).</summary>
             Wait,
-            /// <summary>Hold it now by the grip from the game's own matrices (hidden until now, shown this frame).</summary>
+            /// <summary>Hold it now by its grip as drawn (the game showed it at the fall: its drawn place is the game's).</summary>
+            Drawn,
+            /// <summary>Hold it now in the lying hand by the grip from the game's own matrices (hidden until now, shown this frame).</summary>
             GameGrip,
+            /// <summary>
+            /// Shown first on the way back: follow the drawn body by the grip from the game's own matrices, its parts the
+            /// game's, onto the game's placement moved by Δ by the body's weight, as every held weapon on the way back.
+            /// </summary>
+            Follow,
         }
 
         /// <summary>
         /// A weapon at the fall (<paramref name="pending"/> false) or one waiting since (true), shown by the game now or
-        /// not, its fighter lying or on the way back: what is done with it. A hidden weapon's drawn place is never used.
+        /// not, its fighter lying or on the way back: what is done with it. A hidden weapon's drawn place is never used,
+        /// and a weapon is never left at the game's standing fighter while the body is drawn elsewhere.
         /// </summary>
         public static Hold Decide(bool pending, bool shown, bool returning)
         {
-            if (!pending) return shown ? Hold.Drawn : Hold.Wait;
-            // on the way back the game poses the fighter again: a weapon it shows is the game's
-            if (returning) return Hold.Game;
-            return shown ? Hold.GameGrip : Hold.Wait;
+            if (!shown) return Hold.Wait;
+            if (!pending) return Hold.Drawn;
+            return returning ? Hold.Follow : Hold.GameGrip;
         }
+
+        /// <summary>Whether the hand-back hands it over and judges it: every weapon held (not one still waiting to be shown).</summary>
+        public bool HandedBack => Slot >= 0 && !Pending;
 
         /// <summary>Back to unused (a new fall fills it).</summary>
         public void Clear()
         {
             Slot = Bone = Element = Parent = -1; ActorId = 0; Model = "";
-            Pending = Laid = Switching = TipKnown = GameGripKnown = false;
+            Pending = Laid = Switching = TipKnown = GameGripKnown = HoldUntilShown = Following = false;
             TipPart = Reference = null; TipFromGame = SwitchMove = -1;
+        }
+    }
+
+    /// <summary>
+    /// Where a held weapon is drawn on the way back (lane R5): between the hand (by its grip) and the game's own placement
+    /// of it, moved as the body is moved off the game's place (Δ), by the body's weight. Pure: the director and the tests
+    /// use it.
+    /// </summary>
+    internal static class RagdollPlacement
+    {
+        /// <summary>Δ: what takes the game's root of the fighter to where its body is drawn.</summary>
+        public static (Vector3 At, Quaternion Turn) Delta(Vector3 bodyAt, Quaternion bodyTurn, Vector3 gameAt, Quaternion gameTurn)
+        {
+            var turn = bodyTurn * Quaternion.Inverse(gameTurn);
+            return (bodyAt - turn * gameAt, turn);
+        }
+
+        /// <summary>
+        /// The weapon's root: the game's placement of it moved by Δ, mixed towards the hand by the body's weight (1: in the
+        /// hand; 0: exactly the game's placement moved by Δ).
+        /// </summary>
+        public static (Vector3 At, Quaternion Turn) Weapon((Vector3 At, Quaternion Turn) delta, Vector3 gameAt, Quaternion gameTurn,
+            Vector3 handAt, Quaternion handTurn, float weight)
+        {
+            var target = delta.At + delta.Turn * gameAt;
+            var targetTurn = delta.Turn * gameTurn;
+            return (Vector3.Lerp(target, handAt, weight), Quaternion.Slerp(targetTurn, handTurn, weight));
+        }
+    }
+
+    /// <summary>
+    /// The hand-back's verdict on the weapons (lane R5): each held weapon on its own, by its far end's jump and its
+    /// distance from the game's placement the frame before. A weapon without a figure (-1: not measured) fails it, by
+    /// name. Pure: the self-check and the tests use it.
+    /// </summary>
+    internal static class WeaponVerdict
+    {
+        public const float JumpLimit = 1.5f, FromGameLimit = 1f, SwitchLimit = .5f, DriftLimit = 3f, GripLimit = .5f;
+
+        /// <summary>
+        /// While the body lies: each weapon (name, its far end's drift in the hand, its grip against the game's, waiting):
+        /// one waiting (hidden at the fall) is the game's and passes; a held one without a figure (below 0) fails by name.
+        /// </summary>
+        public static bool Lying(IReadOnlyList<(string Name, float Drift, float Grip, bool Waiting)> figures, System.Text.StringBuilder failing)
+        {
+            bool pass = true;
+            foreach (var (name, drift, grip, waiting) in figures)
+            {
+                if (waiting) continue;
+                string? why = drift < 0 || grip < 0 ? "not measured" : drift >= DriftLimit || grip >= GripLimit ? "over its limit" : null;
+                if (why == null) continue;
+                pass = false;
+                failing.Append(failing.Length == 0 ? "" : ", ").Append(name).Append(' ').Append(why);
+            }
+            return pass;
+        }
+
+        /// <summary>
+        /// Whether every weapon passes: <paramref name="figures"/> one (name, jump, from the game's placement) per held
+        /// weapon. False with the failing ones' names in <paramref name="failing"/> (a figure below 0 was not measured).
+        /// No weapon: passes.
+        /// </summary>
+        public static bool HandBack(IReadOnlyList<(string Name, float Jump, float FromGame)> figures, System.Text.StringBuilder failing)
+        {
+            bool pass = true;
+            foreach (var (name, jump, fromGame) in figures)
+            {
+                string? why = jump < 0 || fromGame < 0 ? "not measured" : jump >= JumpLimit || fromGame >= FromGameLimit ? "over its limit" : null;
+                if (why == null) continue;
+                pass = false;
+                failing.Append(failing.Length == 0 ? "" : ", ").Append(name).Append(' ').Append(why);
+            }
+            return pass;
+        }
+
+        /// <summary>The switch to the game's pose of the parts: one figure per weapon that lay in the hand; -1 fails by name.</summary>
+        public static bool Switch(IReadOnlyList<(string Name, float Move)> figures, System.Text.StringBuilder failing)
+        {
+            bool pass = true;
+            foreach (var (name, move) in figures)
+            {
+                string? why = move < 0 ? "not measured" : move >= SwitchLimit ? "over its limit" : null;
+                if (why == null) continue;
+                pass = false;
+                failing.Append(failing.Length == 0 ? "" : ", ").Append(name).Append(' ').Append(why);
+            }
+            return pass;
         }
     }
 }

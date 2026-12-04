@@ -43,7 +43,8 @@ namespace FFXU.Runtime
         private uint _tapAt, _lastUpdate;
         private string _progress = "", _menuSeen = "", _menuState = "";
         private string? _shotDir, _clipDir, _battle, _party;
-        private int _ko, _shots, _switches, _rights, _rightsFor = -1;
+        private int _ko, _shots, _switches, _rights, _rightsFor = -1, _hideWeapon = -1;
+        private string _hiddenModel = "";
         private bool _finish, _waitingOnGame;
         private readonly StringBuilder _line = new();
         private Vector3 _restAt;
@@ -195,14 +196,21 @@ namespace FFXU.Runtime
                     // the weapon in the hand: the blade's tip, as drawn, where the hand held it at the fall (a weapon drifting
                     // off the hand while the body lies). And the grip it was taken with against the grip from the game's own
                     // matrices (its weapon's root against its hand): the one a weapon the game hides at the fall is taken up
-                    // by once shown. Each at the far end, in units; both limits fixed.
-                    const float drift = 3f, gripLimit = .5f;
-                    float weapon = RagdollDirector.WeaponFromHand(body);
-                    var grips = new StringBuilder();
-                    float gripApart = RagdollDirector.WeaponGrips(body, grips);
-                    Verdict(body.WeaponCount == 0 || weapon >= 0 && weapon < drift && gripApart >= 0 && gripApart < gripLimit, body.WeaponCount == 0 ? "no weapon held"
-                        : $"its weapons ({RagdollDirector.WeaponNames(body)}) stayed in its hand: their far ends at most {weapon:F2} units from where "
-                        + $"the hand held them (limit {drift:F1}); the grip as drawn against the game's own grip, at the far end: {grips} (limit {gripLimit:F1}; a fighter is about 18 tall)");
+                    // by once shown. Each weapon on its own, at the far end, in units, by fixed limits; one held without a
+                    // figure fails by name; one hidden at the fall is the game's
+                    var lying = RagdollDirector.LyingFigures(body);
+                    // the first fall's last weapon is hidden in the drawing for the re-fall: held back while the body lies,
+                    // taken up on the way back (a weapon the game hides with its fighter and shows at the revive)
+                    if (_step == Step.Fall)
+                        for (int i = 0; i < body.WeaponCount; i++) if (body.Weapons[i].Slot >= 0) { _hideWeapon = body.Weapons[i].Slot; _hiddenModel = body.Weapons[i].Model; }
+                    var lyingWhy = new StringBuilder();
+                    var each = new StringBuilder();
+                    foreach (var (name, drift, grip, waiting) in lying)
+                        each.Append(each.Length == 0 ? "" : "; ").Append(name).Append(waiting ? ": hidden at the fall, left to the game"
+                            : $": drift {drift:F2}, grip against the game's {grip:F2}");
+                    Verdict(WeaponVerdict.Lying(lying, lyingWhy), lying.Count == 0 ? "no weapon held"
+                        : $"its weapons stayed in its hand ({each}; limits: drift {WeaponVerdict.DriftLimit:F1}, grip {WeaponVerdict.GripLimit:F1}; a fighter is about 18 tall)"
+                        + (lyingWhy.Length > 0 ? $"; failing: {lyingWhy}" : ""));
                     Shot(_step == Step.Refall ? "lying-again" : "lying", s);
                     Next(_step == Step.Refall ? Step.Summon : Step.Switch, now);
                     break;
@@ -227,9 +235,12 @@ namespace FFXU.Runtime
                             $"switched off: every body handed back; the game ran on (updates {_switchUpdate} to {s.Update}), its clock at {pace:F2} "
                             + $"(it ran at {_paceBefore:F2} before the switch)");
                         Shot("switched-off", s);
+                        // drawing only: the re-fall treats this weapon as hidden by the game until the revive
+                        if (_hideWeapon >= 0 && !GameSettings.Flag("ragdoll-no-hidden-weapon")) RagdollDirector.SimulatedHiddenWeapon = _hideWeapon;
                         RagdollDirector.Forced = true; _switches = 2; _onUpdate = s.Update; _switchTime = s.GameTime; _switchAt = now;
                         _clip?.Start("refall", 120);
-                        Debug.Log($"ffx selftest ragdolls: ragdolls switched ON at update {s.Update} (game time {s.GameTime:F2})");
+                        Debug.Log($"ffx selftest ragdolls: ragdolls switched ON at update {s.Update} (game time {s.GameTime:F2})"
+                            + (RagdollDirector.SimulatedHiddenWeapon >= 0 ? $"; weapon #{_hideWeapon} ({_hiddenModel}) treated as hidden by the game until the revive (drawing only)" : ""));
                     }
                     else if (_switches == 2 && now - _switchAt > 2)
                     {
@@ -330,24 +341,45 @@ namespace FFXU.Runtime
                     Progress(body == null ? "handed back" : "running back");
                     if (body != null || director.LastHandBack < 0) break;
                     uint at = director.LastHandBackUpdate;
+                    // at the way back's start the game poses the weapon's parts again: each far end's move then, the grip's
+                    // correction taken in (a part the game does not pose, or none to correct by, would show here). One figure
+                    // per weapon that lay in the hand; one without a figure fails, by name
+                    var why = new StringBuilder();
+                    var switches = new StringBuilder();
+                    foreach (var (name, move) in director.SwitchFigures) switches.Append(switches.Length == 0 ? "" : "; ").Append(name).Append(' ').Append(move.ToString("F2"));
+                    bool switched = WeaponVerdict.Switch(director.SwitchFigures, why);
+                    Verdict(switched, director.HandBackWeaponCount == 0 ? "no weapon held: nothing to switch to the game's pose of its parts"
+                        : (director.SwitchFigures.Count > 0 ? $"the weapons' parts went back to the game's pose without a jump: each far end moved {switches} (limit {WeaponVerdict.SwitchLimit:F1})"
+                            : "no weapon lay in the hand to switch")
+                        + (director.KeptAsItLay.Length > 0 ? $"; kept as it lay, the game never showing it: {director.KeptAsItLay}" : "")
+                        + (why.Length > 0 ? $"; failing: {why}" : ""));
                     // the bones against their motion the frame before. Each weapon on its own, by fixed limits a pop can't
                     // hide in: on the last frame of the way back, its far end's distance from where the game's placement moved
-                    // by Δ puts it (about 0: the weight is about 0 then), and its far end's jump at the hand-back
-                    const float fromGameLimit = 1f, jumpLimit = 1.5f, switchLimit = .5f;
-                    // at the way back's start the game poses the weapon's parts again: each far end's move then, the
-                    // grip's correction taken in (a part the game does not pose, or none to correct by, would show here)
-                    Verdict(director.LastSwitches.Length == 0 || director.LastSwitch >= 0 && director.LastSwitch < switchLimit,
-                        director.LastSwitches.Length == 0 ? "no held weapon to switch to the game's pose of its parts"
-                        : $"the weapons' parts went back to the game's pose without a jump: each far end moved {director.LastSwitches} (limit {switchLimit:F1})");
+                    // by Δ puts it (about 0: the weight is about 0 then), and its far end's jump at the hand-back. Every
+                    // weapon handed back gives both figures, or fails by name
+                    why.Clear();
                     bool bones = director.LastHandBack < 2f + 1.5f * director.LastHandBackMotion;
-                    bool held = director.LastHandBackWeapon < jumpLimit && director.LastHandBackWeaponFromGame < fromGameLimit;
+                    bool held = WeaponVerdict.HandBack(director.HandBackFigures, why);
                     Verdict(bones && held,
                         $"handed back to the game's pose at update {at}: the bones moved at most {director.LastHandBack:F2} units into it "
                         + $"(the frame before, {director.LastHandBackMotion:F2}); "
-                        + (director.LastHandBackWeapons.Length > 0
-                            ? $"each weapon's far end ({director.LastHandBackWeapons}; limits: jump {jumpLimit:F1}, from the game's placement {fromGameLimit:F1})"
-                            : "no weapon held")
+                        + (director.HandBackWeaponCount == 0 ? "no weapon held"
+                            : $"each weapon's far end ({(director.LastHandBackWeapons.Length > 0 ? director.LastHandBackWeapons.ToString() : "none handed back")}; "
+                              + $"limits: jump {WeaponVerdict.JumpLimit:F1}, from the game's placement {WeaponVerdict.FromGameLimit:F1})"
+                              + (director.PendingAtHandBack.Length > 0 ? $"; hidden all the way back, left to the game: {director.PendingAtHandBack}" : "")
+                              + (why.Length > 0 ? $"; failing: {why}" : ""))
                         + "; a fighter is about 18 tall");
+                    // the weapon hidden (in the drawing) since the re-fall: taken up on the way back, it followed the body
+                    // and the hand-back judged it (one of the figures above, by name)
+                    if (RagdollDirector.SimulatedHiddenWeapon >= 0)
+                    {
+                        bool followed = false;
+                        foreach (var (name, _, _) in director.HandBackFigures) if (name.StartsWith(_hiddenModel + " (taken on the way back)", StringComparison.Ordinal)) followed = true;
+                        Verdict(followed, followed
+                            ? $"the weapon hidden at the fall ({_hiddenModel}) followed the body on its way back once the game showed it, and the hand-back judged it"
+                            : $"the weapon hidden at the fall ({_hiddenModel}) was not taken up on the way back"
+                              + (director.PendingAtHandBack.Length > 0 ? " (the game did not show it before the hand-back)" : ""));
+                    }
                     Verdict(_commandUpdate == 0 || at <= _commandUpdate + 8, _commandUpdate == 0 ? "handed back before the fighter's next command window"
                         : $"the fighter's command window opened at update {_commandUpdate}, the hand-back came at {at}");
                     Shot("back", s);
@@ -710,6 +742,7 @@ namespace FFXU.Runtime
             if (_finish) return;
             _finish = true;
             RagdollDirector.SimulatedKo = 0;
+            RagdollDirector.SimulatedHiddenWeapon = -1;
             foreach (var v in _verdicts) Debug.Log($"ffx selftest ragdolls: {v}");
             Debug.Log($"ffx selftest ragdolls: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
