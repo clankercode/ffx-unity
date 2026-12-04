@@ -65,6 +65,9 @@ namespace FFXU.Runtime.Media
         private readonly RateMeter _rate = new();
         /// <summary>The movie time (seconds) the picture should show, from the last update; for the self-test.</summary>
         internal double TargetTime { get; private set; }
+        /// <summary>For the checks: the movie sound heard (seconds) and the rate it is heard at, as the follower last used them.</summary>
+        internal double HeardForTest { get; private set; }
+        internal double HeardRateForTest { get; private set; }
         /// <summary>The decoder's frame minus <see cref="TargetTime"/> in movie seconds, both from the last update (0 before
         /// the first frame); for the self-test.</summary>
         internal double ShownLead { get; private set; }
@@ -279,6 +282,7 @@ namespace FFXU.Runtime.Media
             if (follow && _active.looping && _video.length > 0)
                 lead -= Math.Round(lead / _video.length) * _video.length;
             TargetTime = time;
+            (HeardForTest, HeardRateForTest) = (heard, heardRate);
             ShownLead = _video.frame >= 0 && _video.frameRate > 0 ? Wrap(_video.frame / _video.frameRate - time) : 0;
             if (_seek.Decide(_video.frame >= 0, _video.canSetTime, time, lead, now, follow, paused, rate, _active.looping,
                     _video.length, last) is double to)
