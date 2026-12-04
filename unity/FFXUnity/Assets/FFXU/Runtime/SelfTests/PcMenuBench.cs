@@ -104,7 +104,7 @@ namespace FFXU.Runtime
                     Next(Step.Reference);
                     break;
                 case Step.Reference:
-                    // One press of a key neither FFXU nor the game binds (F6, DIK 0x40) warms the new device's event path, as a keyboard
+                    // One press of F6 (FFXU's quick save key, off in self-ending runs like this one; the game binds nothing to it) warms the new device's event path, as a keyboard
                     // in use already is; the first Escape then measures the menu, not the device's first event.
                     if (_frames == 2) InputSystem.QueueStateEvent(_keys, _warmKey);
                     if (_frames == 4) InputSystem.QueueStateEvent(_keys, _none);
@@ -180,7 +180,7 @@ namespace FFXU.Runtime
                     InputSystem.QueueStateEvent(_keys, _none);
                     Gate("navigate_home", m.EndWindow("navigate_home"), Window / 2);
                     // Start the Settings cycle from Home's first row.
-                    for (int i = 0; i < 8 && ui.Pause.Cursor != 0; i++) ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true });
+                    for (int i = 0; i < 8 && ui.Pause.Cursor != AboveSettings; i++) ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true });
                     m.BeginWindow();
                     Next(Step.Navigate);
                     break;
@@ -189,7 +189,7 @@ namespace FFXU.Runtime
                     if (_frames % 2 == 1) { InputSystem.QueueStateEvent(_keys, _none); break; }
                     // Each cycle starts on Home's first row, whatever row Back returned to (so Enter opens Settings).
                     if (_nav % 24 == 0)
-                        for (int i = 0; i < 8 && ui.Pause.Cursor != 0; i++) ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true });
+                        for (int i = 0; i < 8 && ui.Pause.Cursor != AboveSettings; i++) ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true });
                     if (!ui.Pause.Blocking) { Finish(false, "the navigation cycle closed the menu"); return; }
                     InputSystem.QueueStateEvent(_keys, NavigationKey(_nav++));
                     if (_frames < Window) break;
@@ -214,6 +214,9 @@ namespace FFXU.Runtime
                     break;
             }
         }
+
+        /// <summary>The Home row above Settings (lane B14 put Saves between Resume and Settings): one Down from it is Settings.</summary>
+        private const int AboveSettings = (int)PauseView.HomeRow.Settings - 1;
 
         private KeyboardState NavigationKey(int n)
         {

@@ -42,6 +42,44 @@ tools/sweep.sh all
 
 The sweep runs once per save, serially in CPU-rendered Xvfb. The local Markdown and JSON reports (`.scratch/sweep/`) distinguish successful captures from exact map/update matches. Mean difference is a diagnostic, not a PASS threshold; compare exact matches first. Missing images and timed-out games are reported, not silently skipped. Use `--timeout SECONDS` to change the per-player deadline.
 
+## Load from a title reached after play
+
+`--selftest-title-reload --devsave=7` (with `--language=en --assume-focus` and a fresh `--data-dir`, as `tools/test-box.sh (not published) run` gives) checks the owner's bug of 2026-12-04: Load refused on a title reached again after play.
+
+1. In the field it makes a Classic save and an Anywhere quick save, and loads each there, so both books also get an autosave. (The game skips the autosave of the first map entry after a visit to the title.)
+2. Four times over it returns to the title the way a game over does (`FfxGame.SavesTestHook(1)`: the title's first visit, the logo, the opening, Start), opens the title's own Load page and loads through FFXU's save screen: Classic slot 1, the Anywhere quick save, the Anywhere autosave, the Classic autosave.
+3. Every load must be accepted and reach the save's map with the right book active. A refusal prints the native reason.
+
+It takes about four minutes; `--selftest-timeout=S` changes its 420 s limit. The native test `headless_real_clock_and_besaid_devsave` covers the same path without a player: three titles, both books, through the title's Load screen and from the idle menu, and it checks that nothing is loadable while the title is on its way in.
+
+## A save is never left empty
+
+The game writes a save by opening it, which empties the file, and then writing it. The owner's Classic autosave was 0 bytes after a session of build 011 (2026-12-04). Three things now protect a slot:
+
+- **A backup before every write of the game's.** The native guard copies the slot to `ffx_NNN.bak` (one per slot, beside it) when it holds a good save, before the game's writer opens it. A write that leaves the slot empty or short gets that copy back at once, with a notice over the game.
+- **A repair at start-up and whenever the save list is read** (`SaveLibrary.Repair`). A slot that is empty or not 26,880 bytes long is restored from its `.bak`, with a notice. A slot with no usable backup stays in the list as "Damaged" and can't be loaded.
+- **FFXU's own writes go through a temporary file and a rename** (numbered saves, autosave copies, quick saves, pins): flushed to the disk first, so a stop leaves the old save or the new one. Saving over a numbered save keeps the old one as the slot's `.bak`.
+
+The checks, on a box (`tools/test-box.sh (not published) run --headless`), with one data folder for both stages:
+
+1. `--selftest-save-guard=stop --devsave=7 --language=en --assume-focus`: makes Classic save 1 and loads it four times. It checks the backup before the second autosave, makes the third write fail after its open (the autosave must come back, with a notice), and stops the game between the open and the write of the fourth: the autosave is then 0 bytes on disk and `ffx_000.bak` is the save from before. It also leaves an empty `ffx_005` with no backup.
+2. `--selftest-save-guard=restart --language=en --assume-focus --data-dir=<the same folder>`: the autosave must be restored at start-up with a notice, the title's Load page must list save 5 as damaged and refuse to load it, and loading the restored autosave must reach its map.
+
+Pictures of the notices and the damaged row go to `selftest-shots/` in the data folder. The native test `tests/save_guard.rs` is the same gate without a player.
+
+## The Esc menu's Saves page
+
+Two checks, each on a fresh data folder (`tools/test-box.sh (not published) run --headless -- ...` gives one), with `--language=en --assume-focus`. They drive the page with the menu's own presses (`PauseView.HandleOpenInput`).
+
+1. `--selftest-saves-menu --devsave=7 --battle=3,0,0`:
+   - In the field: the quick save key (its notice must carry the save's picture), then Esc → Saves → Quick save → Keep as a save → Load. The kept save must be Anywhere save 1, byte-identical to the quick save, with its sidecar and picture. That load asks "Nothing has changed since your last save" and makes no extra save.
+   - After a few seconds of play, the same load again: the confirmation must say the progress is kept, and a quick save "Before loading Save 1" must be there afterwards.
+   - In the battle: the key and the page refuse with "Not in battle" (Load, Quick save, Load the latest quick save), and Keep as a save, Rename and Delete still work. With "Save anywhere" off, Quick save and Keep are hidden and the list, Load and Rename stay. The Quit page has no "Quick save and quit" row there.
+   - Without `--battle` the run ends after the field part.
+2. `--selftest-saves-menu=quit --devsave=7`: the Quit page's third row, "Quick save and quit", must write one quick save and end the run.
+
+Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
+
 ## Room animation check
 
 `--selftest-room-anim=DIR` (with `--devsave=N`) walks to a room and writes what every drawn frame showed, at each frame rate cap asked for. Room 146 (bsyt03, the Monks' Chamber and its lamps) from developer save 8, on the test box's GPU:

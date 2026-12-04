@@ -37,6 +37,63 @@ namespace FFXU.Runtime.UI
         internal string SaveNotice { get; private set; } = "";
         internal int SaveNoticeSeq { get; private set; }
         internal AutosaveKeeper Autosaves => _autosaves;
+        /// <summary>Slots found empty or short in this run: restored from their backups, or left damaged (each
+        /// damaged slot once).</summary>
+        internal IReadOnlyList<SaveRepair> Repairs => _repairs;
+        private readonly List<SaveRepair> _repairs = new();
+        private readonly HashSet<int> _damagedSeen = new();
+        /// <summary>The game's own save writes in this run (autosaves, and the game's save menu when it is used): how
+        /// many, and the latest.</summary>
+        internal int GameSaves { get; private set; }
+        internal GameSaveEvent LastGameSave { get; private set; }
+        /// <summary>The save notice over the game (top right, about 5 s): what the F12 panel's status also shows. A
+        /// quick save's notice carries its picture.</summary>
+        private Label _saveNoticeLabel;
+        private VisualElement _saveNoticeBox;
+        private Image _saveNoticePicture;
+        internal bool SaveNoticeHasPicture => _saveNoticeUntil > 0 && _saveNoticePicture.image != null;
+
+        // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
+        private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
+        private bool _menuSaves, _loadAfterSave, _quitAfterSave;
+        // the notice up is the Saves page's own Quick save toast (the only one shown over the page)
+        private bool _pageToast;
+        // when the game was last saved (or loaded): in play time for the "Last saved" line, and in game updates for
+        // "is there progress to keep"
+        private readonly SaveProgress _progress = new();
+        private long _lastSavedMinutes = -2;
+        private int _lastSavedChanges = -1;
+        private string _lastSavedText = "";
+        /// <summary>The Esc menu's Saves page is up.</summary>
+        internal bool SavesPageOpen => _menuSaves;
+        /// <summary>Whether the game was played since its last save (not the autosave) or load.</summary>
+        internal bool UnsavedProgress => _progress.Unsaved;
+        internal string LastSavedKind => _progress.Kind;
+        private double _saveNoticeUntil;
+        private const double SaveNoticeSeconds = 5, RepairNoticeSeconds = 10;
+        // a notice from before the game's first picture (the start-up repair) waits for the boot curtain to lift:
+        // the curtain covers everything until then
+        private string _heldNotice;
+        private double _heldSeconds;
+        private VisualElement _bootCurtain;
+        /// <summary>The boot curtain (OpeningView's "opening" layer) is gone: the game's picture is on screen.</summary>
+        private bool PictureUp => _bootCurtain == null || _bootCurtain.style.display.value == DisplayStyle.None;
+        internal bool SaveNoticeShown => _saveNoticeUntil > 0;
+        /// <summary>For the checks: where the notice is on screen, and whether the battle's screen UI is on screen.</summary>
+        internal Rect SaveNoticeBounds => _saveNoticeBox.worldBound;
+        internal bool BattleHudShown => _hud.Shown;
+        /// <summary>A save, a load or their file work is in progress.</summary>
+        internal bool SaveBusy => _saveController.Busy;
+        internal SaveLibrary SaveLibrary => _saveController.Library;
+
+        /// <summary>Loads a save where the game allows it (the native load checks: free control in the field, or the
+        /// title). The outcome arrives through <see cref="SaveNotice"/>. False while another save or load runs.</summary>
+        internal bool LoadSave(SaveEntry entry)
+        {
+            if (_saveController.Busy) return false;
+            _saveController.Load(entry);
+            return true;
+        }
         internal SaveThumbnail SaveCapture { get; } = new();
         private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
         private string _thumbnailLevel;
@@ -121,10 +178,34 @@ namespace FFXU.Runtime.UI
                 if (GameSettings.Flag("selftest-saves") || GameSettings.Arg("selftest-saves") != null)
                     Debug.Log($"ffx selftest: save operation: {message}");
             };
+            _bootCurtain = root.Q<VisualElement>("opening");
+            _saveNoticeBox = new VisualElement { name = "save-notice", pickingMode = PickingMode.Ignore };
+            _saveNoticeBox.AddToClassList("save-notice");
+            root.Add(_saveNoticeBox);
+            _saveNoticePicture = new Image { scaleMode = ScaleMode.ScaleAndCrop, pickingMode = PickingMode.Ignore };
+            _saveNoticePicture.AddToClassList("save-notice-picture");
+            _saveNoticeBox.Add(_saveNoticePicture);
+            _saveNoticeLabel = Label(_saveNoticeBox, "save-notice-text");
+            Show(_saveNoticeBox, false); Show(_saveNoticePicture, false);
+            _saveController.Repaired += OnRepaired;
+            _saveController.GameSaved += e =>
+            {
+                GameSaves++; LastGameSave = e;
+                // the game's own writers: the autosave on a map entry, and its save menu at a sphere
+                if (e.kind == "saved") _progress.Saved(e.slot == 0 ? SaveRules.AutosaveKind : "sphere save", e.playSeconds);
+            };
+            InstallSavesMenu();
+            _saves.Repaired += OnRepaired;
+            // a slot left empty by a stop between the game's open and its write gets its last good copy back
+            _saveController.Repair();
             _saveController.LoadQueued += CloseOwnedSave;
             _saveController.NumberedSaved += CloseOwnedSave;
-            _saves.Closed += CloseOwnedSave;
-            _saves.Load += entry => { _saves.Operation(true, "Loading save…"); _saveController.Load(entry); };
+            _saves.Closed += () => { if (_menuSaves) Pause.CloseSaves(); else CloseOwnedSave(); };
+            _saves.Load += entry =>
+            {
+                if (_menuSaves) { LoadFromMenu(entry); return; }
+                _saves.Operation(true, "Loading save…"); _saveController.Load(entry);
+            };
             _saves.Save += entry => {
                 if (GameHost.Instance?.Game is not { } game) return;
                 _saves.Operation(true, "Saving game…");
@@ -165,6 +246,16 @@ namespace FFXU.Runtime.UI
 
         private void LateUpdate()
         {
+            // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
+            // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
+            // with the page
+            if (_saveNoticeUntil > 0 && (Time.realtimeSinceStartupAsDouble >= _saveNoticeUntil || _saveScreen != 0
+                || _menuSaves != _pageToast))
+            {
+                _saveNoticeUntil = 0; _pageToast = false;
+                Show(_saveNoticeBox, false);
+                ClearNoticePicture();
+            }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
             try
             {
@@ -175,6 +266,7 @@ namespace FFXU.Runtime.UI
                     _ownSaves = !GameSettings.Flag("selftest-legacy-save-screen") && game.OwnSaveScreen();
                 }
                 double now = Time.realtimeSinceStartupAsDouble;
+                _saveController.TickGuard(game);
                 if (!Pause.Blocking)
                 {
                     Flash.Poll(game, now);
@@ -182,6 +274,15 @@ namespace FFXU.Runtime.UI
                 }
                 Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
                 if (host.StartupPackPending || host.View.Current is not { } s) return;
+                if (_heldNotice != null && PictureUp)
+                {
+                    ShowSaveNotice(_heldNotice, _heldSeconds);
+                    _heldNotice = null;
+                }
+                // a load puts the save's state in place: once the player has control there, nothing is unsaved
+                // until the game is played
+                _progress.Tick(s.Update, s.Save.Valid ? s.Save.PlayTime : -1,
+                    s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange);
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
                 if (_decoded != host.View.Decoded)
@@ -208,11 +309,19 @@ namespace FFXU.Runtime.UI
                 _thumbnailLevel = s.World.Level;
                 _saveThumbnailTracking = field;
                 SaveCapture.Track(field);
+                _saveController.Tick(game);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
+                if (_menuSaves) UpdateSavesPage(game);
+                else if (!SelfEnding && host.Focused && !host.Captured && !PcMenuRouting.Claimed
+                    && Keyboard.current?.f6Key.wasPressedThisFrame == true)
+                    QuickSaveKey(game, s.Menus.MainMask != 0 || s.Menus.EscMenu);
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
                 if (!saveBlocking) Pause.Tick(host, game, s, _text);
+                // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
+                _hud.Cover(Pause.Blocking);
+                if (Pause.Blocking) Battle.Cover();
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
@@ -228,7 +337,6 @@ namespace FFXU.Runtime.UI
 
         private bool TickOwnedSave(GameHost host, FfxGame game, double now)
         {
-            _saveController.Tick(game);
             int kind = game.SaveScreen;
             if (kind != 0 && _saveScreen == 0)
             {
@@ -236,15 +344,7 @@ namespace FFXU.Runtime.UI
                 _saveScreen = kind;
                 host.Capture(_saves, true);
                 _savePlaces.Clear();
-                _saves.Open(_saveController.Library, !game.AnywhereActive, kind == 2,
-                    place => _savePlaces.TryGetValue(place, out var name) ? name :
-                        _savePlaces[place] = MessageView.Clean(game.PlaceName(place, _text.Language)),
-                    member =>
-                    {
-                        string language = MessageView.LanguageCode(member.Language);
-                        LoadCjkFonts(language);
-                        return MessageView.Clean(game.DecodeText(member.Name, language));
-                    }, _text.Language == "jp");
+                _saves.Open(_saveController.Library, !game.AnywhereActive, kind == 2, PlaceName, MemberName, _text.Language == "jp");
                 return true;
             }
             if (_saveScreen == 0) return false;
@@ -297,8 +397,179 @@ namespace FFXU.Runtime.UI
             _saves.Operation(true, "Closing…");
         }
 
+        private string PlaceName(int place)
+        {
+            if (_savePlaces.TryGetValue(place, out var name)) return name;
+            return _savePlaces[place] = GameHost.Instance?.Game is { } game ? MessageView.Clean(game.PlaceName(place, _text.Language)) : "";
+        }
+
+        private string MemberName(SavedPartyMember member)
+        {
+            if (GameHost.Instance?.Game is not { } game) return "";
+            string language = MessageView.LanguageCode(member.Language);
+            LoadCjkFonts(language);
+            return MessageView.Clean(game.DecodeText(member.Name, language));
+        }
+
         // B7 calls this from Save here; eligibility and toast remain with the menu integration.
-        internal void SaveHere(FfxGame game) => _saveController.Save(game, _pauseThumbnail);
+        internal void SaveHere(FfxGame game) => StartQuickSave(game);
+
+        // ---- lane B14, addendum 2: the Esc menu's Saves page ----
+
+        /// <summary>The hooks B7's menu calls: its Saves row shows FFXU's save screen in menu mode while the menu
+        /// stays open (the game held, the input captured, the backdrop up); its Quit page gets "Quick save and quit".</summary>
+        private void InstallSavesMenu()
+        {
+            Pause.SavesPage = on =>
+            {
+                if (!on) { if (_menuSaves) { _menuSaves = false; _saves.Hide(); } return true; }
+                if (GameHost.Instance?.Game is not { } game) return false;
+                _menuSaves = true;
+                _savePlaces.Clear();
+                _saves.OpenMenu(_saveController.Library, !game.AnywhereActive, PlaceName, MemberName, _text.Language == "jp");
+                UpdateSavesPage(game);
+                return true;
+            };
+            Pause.SavesBusy = () => _saveController.Busy;
+            Pause.LeftQuit = () => _quitAfterSave = false;
+            // The same controls as the save screen's: arrows or d-pad move, C / Enter / pad South choose, X / Esc / pad
+            // East go back. While a name is typed, letters are the box's: only Enter and Escape (or the pad) act.
+            Pause.SavesInput = i =>
+            {
+                if (!_menuSaves) return;
+                if (_saves.Renaming)
+                {
+                    var k = Keyboard.current;
+                    if (i.Escape || i.Pad == 8192) _saves.Cancel();
+                    else if (i.Pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true) _saves.Accept();
+                    return;
+                }
+                if (i.Pad != 0) _saves.SetPad(true); else if (i.AnyKey) _saves.SetPad(false);
+                if (i.Back) _saves.GoBack();
+                else if (i.Up || i.Down || i.Left || i.Right || i.Confirm) _saves.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm);
+            };
+            Pause.CanQuickSave = () => UserSettings.Current.AnywhereSaves && GameHost.Instance?.Game is { } game && game.SaveAvailability == 1;
+            Pause.QuickSaveAndQuit = () =>
+            {
+                if (GameHost.Instance?.Game is not { } game || !StartQuickSave(game)) return false;
+                _quitAfterSave = true;
+                return true;
+            };
+            _saves.QuickSave += () =>
+            {
+                if (GameHost.Instance?.Game is not { } game || _saveController.Busy) return;
+                _saves.Operation(true, "Saving…");
+                StartQuickSave(game);
+            };
+            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(PromptName(entry), KeepsProgress(), UnsavedProgress);
+            _saveController.NumberedSaved += () => _progress.Saved(_saveScreen == 2 ? "sphere save" : "save", -1);
+            _saveController.LoadQueued += () =>
+            {
+                _progress.LoadQueued();
+                if (_menuSaves) Pause.Resume();
+            };
+            _saveController.QuickSaveDone += entry =>
+            {
+                if (entry != null) _progress.Saved("quick save", -1);
+                if (_quitAfterSave)
+                {
+                    _quitAfterSave = false;
+                    if (entry == null) { Pause.QuitNote(SaveNotice); return; }
+                    Debug.Log("ffx: saves: quick save made; quitting");
+                    Application.Quit();
+                    return;
+                }
+                if (_loadAfterSave)
+                {
+                    // the progress is kept: the load follows (SaveController.SaveThenLoad); without it, nothing loads
+                    _loadAfterSave = false;
+                    if (entry != null) _saves.Operation(true, "Loading save…");
+                    return;
+                }
+                if (entry == null) return;
+                if (_menuSaves)
+                {
+                    // the page highlights the new row; the toast with its picture shows over the page as well
+                    _saves.ShowQuick(entry.Id, "Saved here.");
+                    ShowSaveNotice("Saved here.", SaveNoticeSeconds);
+                    _pageToast = true;
+                    PlaceNotice(_saves.PanelBounds);
+                }
+                ShowNoticePicture(_saveController.LastPicture);
+            };
+        }
+
+        private static string PromptName(SaveEntry entry) =>
+            entry is { Stock: true, Id: "0" } ? "the autosave" : entry.Label == SaveLibrary.QuickLabel ? "this quick save" : $"“{entry.Label}”";
+
+        /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
+        private bool KeepsProgress() => GameHost.Instance?.Game is { } game
+            && SaveRules.KeepsProgress(UserSettings.Current.AnywhereSaves, game.SaveAvailability, UnsavedProgress);
+
+        private void LoadFromMenu(SaveEntry entry)
+        {
+            if (GameHost.Instance?.Game is not { } game || _saveController.Busy) return;
+            if (!KeepsProgress()) { _saves.Operation(true, "Loading save…"); _saveController.Load(entry); return; }
+            _saves.Operation(true, "Keeping your progress…");
+            _saveController.Library.QuickSlots = UserSettings.Current.QuickSlots;
+            _loadAfterSave = true;
+            _saveController.SaveThenLoad(game, MenuPicture, SaveRules.BeforeLoadingLabel(entry.Label), entry);
+            if (!_saveController.Busy) _loadAfterSave = false; // refused: the notice says why, and nothing is loaded
+        }
+
+        /// <summary>The picture of the game from before the Esc menu covered it (frozen at the last playable frame).</summary>
+        private System.Threading.Tasks.Task<byte[]?> MenuPicture => _pauseThumbnail ?? _lastFieldThumbnail;
+
+        /// <summary>A quick save: a rotating save in the Anywhere book, written on a worker (never blocks a frame). Its
+        /// outcome arrives through <see cref="SaveNotice"/>. False when it could not start.</summary>
+        private bool StartQuickSave(FfxGame game)
+        {
+            if (_saveController.Busy) return false;
+            _saveController.Library.QuickSlots = UserSettings.Current.QuickSlots;
+            _saveController.Save(game, MenuPicture ?? SaveCapture.Freeze());
+            return _saveController.Busy;
+        }
+
+        /// <summary>The quick save key (F6) during play: saves where the game allows it, with a notice that carries the
+        /// save's picture; elsewhere the notice says why not. Off with Anywhere saves off (a pure run), while the PC
+        /// menu or a save screen is up, and in self-ending runs (their keys are injected).</summary>
+        internal void QuickSaveKey(FfxGame game, bool gameMenu = false)
+        {
+            if (!UserSettings.Current.AnywhereSaves || Pause.Blocking || _saveScreen != 0 || _saveController.Busy) return;
+            if (game.SaveAvailability == 0) return; // before the game's first frame: nothing to say yet
+            string reason = gameMenu ? "Not while a menu is open" : SaveRules.SaveReason(game.SaveAvailability);
+            if (reason.Length != 0) { SetSaveNotice(SaveRules.Refusal("Saving", reason)); return; }
+            StartQuickSave(game);
+        }
+
+        /// <summary>Every frame the Saves page is up: what this place allows, and the "Last saved" line (rebuilt only
+        /// when its minute changes).</summary>
+        private void UpdateSavesPage(FfxGame game)
+        {
+            long minutes = _progress.SavedAtPlay < 0 || _progress.Play < 0 ? -1 : Math.Max(0, _progress.Play - _progress.SavedAtPlay) / 60;
+            if (minutes != _lastSavedMinutes || _progress.Changes != _lastSavedChanges)
+            {
+                _lastSavedMinutes = minutes; _lastSavedChanges = _progress.Changes;
+                _lastSavedText = SaveRules.LastSaved(_progress.Play, _progress.SavedAtPlay, _progress.Kind);
+            }
+            _saves.SetPlace(SaveRules.LoadReason(game.LoadAvailability), SaveRules.SaveReason(game.SaveAvailability),
+                UserSettings.Current.AnywhereSaves, _lastSavedText);
+        }
+
+        private void ShowNoticePicture(byte[] png)
+        {
+            if (_saveNoticeUntil <= 0 || SaveThumbnail.Decode(png) is not { } picture) return;
+            ClearNoticePicture();
+            _saveNoticePicture.image = picture;
+            Show(_saveNoticePicture, true);
+        }
+
+        private void ClearNoticePicture()
+        {
+            if (_saveNoticePicture.image is Texture2D old) Destroy(old);
+            _saveNoticePicture.image = null;
+            Show(_saveNoticePicture, false);
+        }
 
         /// <summary>The F12 panel's "Save now": a new numbered save in the active book, where the game allows saving
         /// (the native pack refuses elsewhere, with its reason, through <see cref="SaveNotice"/>). Returns what to show
@@ -311,15 +582,65 @@ namespace FFXU.Runtime.UI
             return _saveController.Busy ? "Saving…" : (game.LastError.Length != 0 ? game.LastError : "Could not start the save.");
         }
 
-        private void SetSaveNotice(string message)
+        private void SetSaveNotice(string message) => SetSaveNotice(message, SaveNoticeSeconds);
+        private void SetSaveNotice(string message, double seconds)
         {
             SaveNotice = message;
             SaveNoticeSeq++;
+            // FFXU's save screen (and the Esc menu's Saves page) shows the same message in its own status line
+            if (_saveScreen != 0 || _menuSaves || string.IsNullOrEmpty(message)) return;
+            if (PictureUp) ShowSaveNotice(message, seconds);
+            else { _heldNotice = message; _heldSeconds = seconds; }
+        }
+
+        private void ShowSaveNotice(string message, double seconds)
+        {
+            _pageToast = false; // the Saves page's Quick save sets it again after this call
+            PlaceNotice(null);
+            ClearNoticePicture();
+            Text(_saveNoticeLabel, message);
+            Show(_saveNoticeBox, true);
+            _saveNoticeUntil = Time.realtimeSinceStartupAsDouble + seconds;
+        }
+
+        /// <summary>
+        /// Where the notice sits: its stylesheet place (top right of the screen), or for the Saves page's own toast the
+        /// right end of the page's title row, inside the panel's content edge (its border and padding: 3 + 12 at the
+        /// top, 1 + 20 at the right). There it is smaller (save-notice-page) so it ends above the page's action bar at
+        /// any UI scale, and covers neither the panel's edge nor its text.
+        /// </summary>
+        private void PlaceNotice(Rect? panel)
+        {
+            var root = _saveNoticeBox.parent;
+            bool onPage = panel != null && root != null;
+            _saveNoticeBox.EnableInClassList("save-notice-page", onPage);
+            if (!onPage)
+            {
+                _saveNoticeBox.style.top = StyleKeyword.Null; _saveNoticeBox.style.right = StyleKeyword.Null;
+                return;
+            }
+            var at = panel!.Value;
+            _saveNoticeBox.style.top = at.yMin - root!.worldBound.yMin + 15;
+            _saveNoticeBox.style.right = root.worldBound.xMax - at.xMax + 21;
+        }
+
+        private void OnRepaired(IReadOnlyList<SaveRepair> repairs)
+        {
+            // a damaged slot is found again each time the list is read: say it once
+            var fresh = new List<SaveRepair>();
+            foreach (var repair in repairs)
+                if (repair.Restored || _damagedSeen.Add((repair.Classic ? 1 << 20 : 0) | repair.Slot)) fresh.Add(repair);
+            if (fresh.Count == 0) return;
+            _repairs.AddRange(fresh);
+            string text = SaveRepair.Describe(fresh);
+            Debug.Log($"ffx: saves: {text}");
+            SetSaveNotice(text, RepairNoticeSeconds);
         }
 
         private void OnDestroy()
         {
             SaveCapture.Dispose();
+            if (_saveNoticePicture?.image is Texture2D picture) Destroy(picture);
             if (Instance == this) Instance = null;
             Pause?.Dispose();
             GameHost.Instance?.Capture(_saves, false);
