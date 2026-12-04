@@ -36,7 +36,7 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(210)]
     internal sealed class RagdollSelfTest : MonoBehaviour
     {
-        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0, Right = 0xcd, F2 = 0x3c, F4 = 0x3e;
+        private const int Confirm = 0x1c, Cancel = 0x2d, Up = 0xc8, Down = 0xd0, Right = 0xcd, F2 = 0x3c, F4 = 0x3e;
         private enum Step { Field, Battle, Fall, Switch, Refall, Summon, Arrive, Dismiss, Back, Revive, Return, Finish, Cost, Done }
         private Step _step;
         private double _started, _since, _lastProgress, _nextLog, _nextTap, _deadline;
@@ -272,7 +272,7 @@ namespace FFXU.Runtime
                     if (_deadline <= 0) _deadline = now + 60;
                     var aeon = Aeon(s);
                     Progress("dismissing the aeon");
-                    if (aeon == null || !GameStateView.Drawn(aeon) && _dismissPresses >= 5) { Next(Step.Back, now); break; }
+                    if (aeon == null || !GameStateView.Drawn(aeon) && _dismissPresses > 0) { Next(Step.Back, now); break; }
                     Dismiss(host, s, now);
                     break;
                 }
@@ -546,7 +546,7 @@ namespace FFXU.Runtime
             var m = s.Menus;
             string state = $"{m.BattleWindow:x}/{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
             if (state != _menuState) { _menuState = state; _lastProgress = now; Debug.Log($"ffx selftest ragdolls: dismiss: after {_dismissPresses} press(es) the window shows {state}: {Rows(m)}"); }
-            if (_dismissPresses >= 5) { _waitingOnGame = true; return; }
+            if (_dismissPresses >= 12) { _waitingOnGame = true; return; }
             // only on the aeon's own window, nobody acting
             if (m.BattleWindow == 0 || BattleData.Shared.View.ActingActor != BattleView.NoActor || BattleHudView.ActorOf(s, m.BattleCharacter) is not { Kind: 3 })
             { _waitingOnGame = true; return; }
@@ -556,7 +556,14 @@ namespace FFXU.Runtime
             _dismissSeen = state;
             _nextTap = now + .5;
             if (!settled) return;
-            int press = _dismissPresses switch { 0 => Right, 1 or 2 => Down, _ => Confirm };
+            // by what the window shows (a press the game drops is pressed again): the side list from the top level
+            // (Right), Dismiss in it by name, then the target (Confirm). A list without Dismiss: back (Cancel).
+            int dismiss = Row(m, "Dismiss");
+            int press;
+            if (m.BattleTarget.Open) press = Confirm;
+            else if (dismiss >= 0) press = m.BattleCursor < dismiss ? Down : m.BattleCursor > dismiss ? Up : Confirm;
+            else if (m.BattleDepth == 0) press = m.BattleCursor != 0 ? Up : Right;
+            else press = Cancel;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
             _dismissPresses++;
