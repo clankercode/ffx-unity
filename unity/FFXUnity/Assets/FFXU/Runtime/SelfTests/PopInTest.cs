@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.IO;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.Setup;
-using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -49,7 +48,7 @@ namespace FFXU.Runtime
 
         private IEnumerator Run(GameHost host)
         {
-            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 420);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
             while (!Late() && !Settled(host)) yield return null;
             if (Late()) { Finish(false, "the field never settled"); yield break; }
@@ -60,36 +59,35 @@ namespace FFXU.Runtime
                 yield return null;
             Debug.Log($"ffx popin: spare '{screen?.SpareReady}' staged in {screen?.SpareMs:F1} ms, "
                 + $"memory {((screen?.SpareBytes ?? 0) / 1048576.0):F1} MB (delta {((screen?.SpareDelta ?? 0) / 1048576.0):F1} MB)");
-            if (host.Game?.ClassicMapCatalogue("us") is not { Length: > 2 } json) { Finish(false, "no map catalogue"); yield break; }
-            JObject cat;
-            try { cat = JObject.Parse(json); }
-            catch (Exception e) { Finish(false, "the catalogue could not be read: " + e.Message); yield break; }
-            if (Find(cat, "bsvr", false) is not { } hut) { Finish(false, "no Besaid hut in the catalogue"); yield break; }
-            if (Find(cat, "bsvr", true) is not { } village) { Finish(false, "no Besaid village in the catalogue"); yield break; }
-            if (Find(cat, "bsyt", false) is not { } side) { Finish(false, "no temple side room in the catalogue"); yield break; }
-            if (Find(cat, "bsyt", true) is not { } temple) { Finish(false, "no temple hall in the catalogue"); yield break; }
-            yield return Enter(host, "hut", village, hut, Late);
+            yield return Measure(host, "play-after-spare", 3f);
+            // Map jumps are refused. Developer save 8 is the lodge. The classic walk mesh (the room-animation
+            // check's) leaves it for the village, a hut, then a temple side room (42/84, then 146).
+            Debug.Log($"ffx popin: settled in {host.View.Current?.World.Level} (map {host.View.Current?.World.Map})");
+            StateView3D.Instance?.PopIns.Clear();
+            yield return WalkTo(host, "hut", level => level.Contains("/bsvr/") && !level.Contains("bsvr00") && !level.Contains("bsvr02"), Late);
             if (_error != null) { Finish(false, _error); yield break; }
-            yield return Enter(host, "temple", temple, side, Late);
+            yield return WalkTo(host, "temple", level => level.Contains("/bsyt/") && !level.Contains("bsyt00"), Late);
             if (_error != null) { Finish(false, _error); yield break; }
-            // A room far from Besaid, so the loading screen comes up, and its first frame must already show the model.
-            var far = Find(cat, "luca", true) ?? Find(cat, "mihn", true);
+            // A developer save far from Besaid (not a map jump, which the game refuses): the loading screen comes up,
+            // and its first frame must already show the model staged during play.
             bool screenOk = true;
-            string screenWhy = "the loading screen did not come up (the jump was quicker than its delay)";
-            if (far is { } dest)
+            string screenWhy = "the loading screen did not come up";
+            string left = host.View.Current?.World.Level ?? "";
+            if (host.Game!.RequestDevSave(33))
             {
-                yield return Jump(host, dest, Late, "loading", false);
+                yield return Watch(host, left, "loading", Late, false);
                 if (_error != null) { Finish(false, _error); yield break; }
-                if (_sawScreen)
-                {
-                    screenOk = _screenHadModel && _screenModel.Length > 0;
-                    screenWhy = $"first frame model {(_screenHadModel ? "drawn" : "missing")} ('{_screenModel}')";
-                }
+                screenOk = _sawScreen && _screenHadModel && _screenModel.Length > 0;
+                screenWhy = _sawScreen ? $"first frame model {(_screenHadModel ? "drawn" : "missing")} ('{_screenModel}')" : "the screen never came up";
             }
+            else screenWhy = "developer save 33 was refused: " + host.Game.LastError;
             var world = StateView3D.Instance;
             bool rooms = world != null && world.PopIns.Count == 0;
             Finish(rooms && screenOk, $"{(rooms ? "rooms drew their characters on the first frame" : string.Join("; ", world?.PopIns ?? new List<string>()))}; {screenWhy}");
         }
+
+        private static bool IsHut(string level) => level.Contains("/bsvr/") && !level.Contains("bsvr00") && !level.Contains("bsvr02");
+        private static bool IsTemple(string level) => level.Contains("/bsyt/") && !level.Contains("bsyt00");
 
         private static bool Settled(GameHost host) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
             && !s.World.SceneLoading && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
@@ -114,109 +112,138 @@ namespace FFXU.Runtime
             Debug.Log($"ffx popin: frame times during {name}: mean {mean:F2} ms ({(mean > 0 ? 1000 / mean : 0):F0} fps), worst {worst:F2} ms");
         }
 
-        private readonly struct Room
+        /// <summary>
+        /// Walks the classic map's exits until <paramref name="want"/> matches. The minimap's room data has no door
+        /// out of the lodge; the room-animation check leaves it on this mesh. No movement for 5 s fails, including
+        /// while a line of dialog is up (confirming does not count as progress).
+        /// </summary>
+        private IEnumerator WalkTo(GameHost host, string name, Func<string, bool> want, Func<bool> late)
         {
-            public readonly int Map;
-            public readonly string Level;
-            public Room(int map, string level) { Map = map; Level = level; }
-        }
-
-        /// <summary>A Besaid room from the catalogue: the hall (<paramref name="hall"/>, key ending 00) or a side room.</summary>
-        private static Room? Find(JObject cat, string code, bool hall)
-        {
-            if (cat["levels"] is not JArray levels) return null;
-            Room? fallback = null;
-            foreach (var level in levels)
+            double walkDeadline = Time.realtimeSinceStartupAsDouble + 180;
+            bool WalkLate() => late() || Time.realtimeSinceStartupAsDouble > walkDeadline;
+            for (int steps = 0; steps < 8 && !WalkLate(); steps++)
             {
-                string path = (string?)level["level"] ?? "";
-                string key = (string?)level["key"] ?? "";
-                if (path.IndexOf("/" + code + "/", StringComparison.Ordinal) < 0 && !key.StartsWith(code, StringComparison.Ordinal)) continue;
-                if (level["events"] is not JArray events || events.Count == 0 || (int?)events[0]?["map"] is not int map) continue;
-                bool isHall = key.EndsWith("00", StringComparison.Ordinal) || path.Contains(code + "00");
-                var room = new Room(map, path);
-                if (isHall == hall)
+                var s = host.View.Current;
+                if (s == null) { _error = name + ": no snapshot"; yield break; }
+                if (want(s.World.Level)) { Debug.Log($"ffx popin: {name} is {s.World.Level}"); yield break; }
+                var targets = new List<int>();
+                var toward = new List<string>();
+                Candidates(host, want, name, targets, toward);
+                if (targets.Count == 0) { _error = $"{name}: {s.World.Level} has no exit onward ({string.Join(", ", toward)})"; yield break; }
+                string from = s.World.Level;
+                string missed = "";
+                for (int i = 0; i < targets.Count; i++)
                 {
-                    // prefer the weavers' hut and the monks' chamber, the rooms the owner named
-                    if (!hall && (key.Contains("05") || key.Contains("03") || path.Contains("05") || path.Contains("03"))) return room;
-                    fallback ??= room;
+                    Debug.Log($"ffx popin: {name} walking {from} -> {toward[i]} (map {targets[i]})");
+                    yield return WalkMesh(host, targets[i], name, WalkLate);
+                    if (_error == null) break;
+                    // Another door in this room may be the one the mesh can reach.
+                    if (host.View.Current?.World.Level != from) break;
+                    missed = _error;
+                    if (_error.IndexOf("no walk", StringComparison.Ordinal) < 0 && _error.IndexOf("no open floor", StringComparison.Ordinal) < 0)
+                        yield break;
+                    _error = null;
                 }
-            }
-            return fallback;
-        }
-
-        private IEnumerator Enter(GameHost host, string name, Room hall, Room room, Func<bool> late)
-        {
-            var here = host.View.Current?.World.Level ?? "";
-            if (here == room.Level) yield break;
-            var map = MapView.Instance;
-            bool canWalk = map != null && map.Level == hall.Level && map.RoomData != null && HasExit(map, room.Map);
-            if (!canWalk && here != hall.Level)
-            {
-                yield return Jump(host, hall, late, name + "-hall");
+                if (_error != null) yield break;
+                if (missed.Length > 0 && host.View.Current?.World.Level == from)
+                { _error = missed; yield break; }
+                bool entering = want(host.View.Current?.World.Level ?? "");
+                yield return Watch(host, from, entering ? name : name + "-step", WalkLate, true);
                 if (_error != null) yield break;
             }
-            map = MapView.Instance;
-            for (double until = Time.realtimeSinceStartupAsDouble + 8; !late() && (map == null || !map.RoomReady || map.Level != host.View.Current?.World.Level);)
+            if (WalkLate()) _error = name + ": timed out walking";
+            else if (!want(host.View.Current?.World.Level ?? "")) _error = $"{name}: did not arrive ({host.View.Current?.World.Level})";
+        }
+
+        /// <summary>Doors to try: ones <paramref name="want"/> names, else the way toward a hut or the temple.</summary>
+        private static void Candidates(GameHost host, Func<string, bool> want, string name, List<int> mapsOut, List<string> whyOut)
+        {
+            mapsOut.Clear();
+            whyOut.Clear();
+            if (host.View.Current is not { } s || host.Game?.MapExits(s.World.Map) is not { } exits)
+            { whyOut.Add("the exit list is not ready"); return; }
+            var maps = exits.Maps;
+            var levels = exits.Levels;
+            for (int i = 0; i < levels.Length; i++)
+                if (want(levels[i])) { mapsOut.Add(maps[i]); whyOut.Add(levels[i]); }
+            if (mapsOut.Count > 0) return;
+            int[] toward = name == "temple" ? new[] { 146, 84, 42, 17 } : new[] { 17 };
+            for (int t = 0; t < toward.Length; t++)
             {
-                yield return null;
-                map = MapView.Instance;
+                if (toward[t] == s.World.Map) continue;
+                for (int i = 0; i < maps.Length; i++)
+                    if (maps[i] == toward[t]) { mapsOut.Add(maps[i]); whyOut.Add(levels[i]); }
             }
-            if (map != null && map.RoomData != null && HasExit(map, room.Map))
-                yield return Walk(host, map, room.Map, name, late);
-            if (_error == null && host.View.Current?.World.Level != room.Level)
-                yield return Jump(host, room, late, name);
+            if (mapsOut.Count > 0) return;
+            for (int i = 0; i < levels.Length; i++)
+                if (levels[i].StartsWith("/map/", StringComparison.Ordinal) && maps[i] != s.World.Map)
+                { mapsOut.Add(maps[i]); whyOut.Add(levels[i]); }
+            if (mapsOut.Count == 0) whyOut.Add(levels.Length == 0 ? "none" : string.Join(", ", levels));
         }
 
-        private static bool HasExit(MapView map, int target)
+        private static Vector3? PlayerAt(GameHost host)
         {
-            if (map.RoomData == null) return false;
-            foreach (var e in map.RoomData.Exits)
-                if (Array.IndexOf(e.Maps, target) >= 0) return true;
-            return false;
+            foreach (var actor in host.View.Actors())
+                if (actor.Actor.Player) return actor.Root.Origin;
+            return null;
         }
 
-        private IEnumerator Jump(GameHost host, Room room, Func<bool> late, string name, bool untilControl = true)
+        /// <summary>Holds the arrows along the classic walk mesh until the room changes. Stops for <see cref="Watch"/>.</summary>
+        private IEnumerator WalkMesh(GameHost host, int target, string name, Func<bool> late)
         {
-            string from = host.View.Current?.World.Level ?? "";
-            if (from == room.Level) yield break;
-            Debug.Log($"ffx popin: jumping to {room.Level} (map {room.Map})");
-            if (!host.Game!.RequestMapJump(room.Map, 0)) { _error = $"the game refused the jump to {room.Level}: {host.Game.LastError}"; yield break; }
-            yield return Watch(host, from, name, late, untilControl);
-        }
-
-        private IEnumerator Walk(GameHost host, MapView map, int target, string name, Func<bool> late)
-        {
-            string from = map.Level;
-            MapExit? door = null;
-            foreach (var e in map.RoomData!.Exits)
-                if (Array.IndexOf(e.Maps, target) >= 0) { door = e; break; }
-            if (door is not { } exit || map.RoomData.Walk == null) { Debug.Log($"ffx popin: {from} has no walk to map {target}; jumping"); yield break; }
-            var way = MapRoute.Find(map.RoomData.Walk, map.PlayerAt, exit.Middle);
-            if (way.Count == 0) { Debug.Log($"ffx popin: no open floor to map {target}; jumping"); yield break; }
-            var before = way.Count > 1 ? way[way.Count - 2] : map.PlayerAt;
-            var through = exit.Middle - before;
-            through.y = 0;
+            if (host.View.Current is not { } here || host.Game is not { } game) { _error = name + ": no snapshot"; yield break; }
+            string from = here.World.Level;
+            var data = MapData.Parse(game.ClassicMapGameData(from), here.World.Map);
+            MapExit? found = null;
+            var leads = new List<string>();
+            if (data != null)
+                foreach (var e in data.Exits)
+                {
+                    leads.Add(string.Join("/", e.Maps));
+                    if (found == null && Array.IndexOf(e.Maps, target) >= 0) found = e;
+                }
+            if (data?.Walk == null || found is not { } exit || PlayerAt(host) is not { } at)
+            {
+                _error = $"{name}: {from} has no walk to map {target} (exits lead to {string.Join(", ", leads)})";
+                yield break;
+            }
+            var way = MapRoute.Find(data.Walk, at, exit.Middle);
+            if (way.Count == 0)
+            {
+                _error = $"{name}: no open floor from {at:F0} to the exit at {exit.Middle:F0} in {from}";
+                yield break;
+            }
+            var through = Flat(exit.Middle - (way.Count > 1 ? way[way.Count - 2] : at));
             way.Add(exit.Middle + (through.sqrMagnitude > 1e-4f ? through.normalized : Vector3.forward) * 40);
-            Debug.Log($"ffx popin: walking to map {target} from {map.PlayerAt:F0}");
+            Debug.Log($"ffx popin: {name} mesh {way.Count} step(s) from {at:F0} to map {target} at {exit.Middle:F0}");
             host.Capture(this, true);
-            double moved = Time.realtimeSinceStartupAsDouble;
-            var last = map.PlayerAt;
+            float side = 1, best = float.MaxValue;
+            double moved = Time.realtimeSinceStartupAsDouble, tapped = 0, told = 0, nearer = Time.realtimeSinceStartupAsDouble;
+            uint lastFrame = here.World.EventFrame;
+            var last = at;
+            int flips = 0;
             while (!late() && host.View.Current is { } s && s.World.Level == from && !s.World.MapChange)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (!s.World.PlayerControl)
+                if (!s.World.PlayerControl || PlayerAt(host) is not { } p)
                 {
-                    Steer(host, Vector3.zero);
-                    if (now - moved > 0.6) host.TapUpdates(0x1c, 2);
-                    moved = now;
+                    Steer(host, Vector3.zero, side);
+                    // A line that is not advancing is not progress. Confirming does not reset the clock.
+                    if (s.World.EventFrame != lastFrame) { lastFrame = s.World.EventFrame; moved = now; }
+                    else if (now - moved > Stuck)
+                    {
+                        var stood = PlayerAt(host);
+                        _error = $"{name}: stuck in a scene at {(stood.HasValue ? stood.Value.ToString("F0") : "?")} in {from} (no progress for {Stuck:F0}s)";
+                        break;
+                    }
+                    if (now - tapped > 0.6) { host.TapUpdates(0x1c, 2); tapped = now; }
                     yield return null;
                     continue;
                 }
-                var p = map.PlayerAt;
                 if (Flat(p - last).sqrMagnitude > 1) { last = p; moved = now; }
                 else if (now - moved > Stuck)
                 {
-                    _error = $"stuck at {p:F0} on the way into map {target} (no movement for {Stuck:F0}s)";
+                    _error = $"{name}: stuck at {p:F0} in {from} on the way to map {target} (no movement for {Stuck:F0}s)";
                     break;
                 }
                 int near = 0;
@@ -227,24 +254,36 @@ namespace FFXU.Runtime
                     if (d < nearest) { nearest = d; near = i; }
                 }
                 int aim = Mathf.Min(near + 1, way.Count - 1);
-                Steer(host, Flat(way[aim] - p));
+                while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36) aim++;
+                var towards = Flat(way[aim] - p);
+                float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
+                if (left < best - 1) { best = left; flips = 0; nearer = now; }
+                else if (now - nearer > 4)
+                {
+                    // Moving, but no nearer: the camera's left and right are the other way round here.
+                    if (++flips > 2) { _error = $"{name}: no nearer than {p:F0} in {from}, step {aim} of {way.Count}"; break; }
+                    side = -side; best = float.MaxValue; nearer = now;
+                    Debug.Log($"ffx popin: {name} steering mirrored ({side}) at {p:F0}");
+                }
+                if (now - told > 3) { told = now; Debug.Log($"ffx popin: {name} at {p:F0} in {from}, step {aim} of {way.Count}"); }
+                Steer(host, towards, side);
                 yield return null;
             }
-            Steer(host, Vector3.zero);
+            Steer(host, Vector3.zero, side);
             host.Capture(this, false);
-            if (_error != null) yield break;
-            yield return Watch(host, from, name, late, true);
+            if (_error == null && late()) _error = name + ": timed out walking";
         }
 
         private IEnumerator Watch(GameHost host, string from, string name, Func<bool> late, bool untilControl)
         {
-            bool clip = name == "hut" || name == "temple";
-            if (clip) { Application.targetFrameRate = 60; QualitySettings.vSyncCount = 0; }
+            Application.targetFrameRate = 60;
+            QualitySettings.vSyncCount = 0;
             var frames = new List<Texture2D>();
             bool shotScreen = false;
             var placed = new HashSet<string>();
+            var lateNames = new List<string>();
             bool noted = false;
-            int lateActors = 0;
+            string arrived = "";
             double revealed = -1;
             while (!late())
             {
@@ -254,6 +293,7 @@ namespace FFXU.Runtime
                 if (showing && !noted)
                 {
                     noted = true;
+                    arrived = s.World.Level;
                     revealed = Time.realtimeSinceStartupAsDouble;
                     int drawn = 0;
                     foreach (var a in s!.Actors)
@@ -269,7 +309,7 @@ namespace FFXU.Runtime
                     foreach (var a in s!.Actors)
                     {
                         if (a.Kind != 2 || !GameStateView.Drawn(a) || a.Model.Length == 0) continue;
-                        if (placed.Add($"{a.Model}#{a.Slot}")) lateActors++;
+                        if (placed.Add($"{a.Model}#{a.Slot}")) lateNames.Add($"{a.Model}#{a.Slot}");
                     }
                 }
                 if (!shotScreen && LoadingScreen.Instance is { Shown: true } screen)
@@ -281,6 +321,7 @@ namespace FFXU.Runtime
                     yield return Shot(Path.Combine(_dir, $"{name}-loading-first.png"));
                     Debug.Log($"ffx popin: {name} loading screen first frame, model {(screen.ModelOnFirstFrame ? "drawn" : "not drawn")} '{screen.ShowcaseShown}'");
                 }
+                bool clip = IsHut(arrived) || IsTemple(arrived);
                 if (clip && showing && frames.Count < 60)
                 {
                     yield return new WaitForEndOfFrame();
@@ -293,15 +334,16 @@ namespace FFXU.Runtime
             }
             Application.targetFrameRate = -1;
             if (late()) { _error = $"{name}: timed out entering (left {from})"; yield break; }
-            if (lateActors > 0)
-                StateView3D.Instance?.PopIns.Add($"{name}: {lateActors} character(s) the game placed after the room's first frame");
+            string label = IsHut(arrived) ? "hut" : IsTemple(arrived) ? "temple" : name;
+            if (lateNames.Count > 0)
+                StateView3D.Instance?.PopIns.Add($"{label}: {string.Join(", ", lateNames)} placed after the room's first frame");
             for (int i = 0; i < frames.Count; i++)
             {
-                var file = Path.Combine(_dir, $"{name}-{i:00}.png");
+                var file = Path.Combine(_dir, $"{label}-{i:00}.png");
                 File.WriteAllBytes(file, frames[i].EncodeToPNG());
                 Destroy(frames[i]);
             }
-            Debug.Log($"ffx popin: {name} clip {frames.Count} frame(s) at 60 fps");
+            Debug.Log($"ffx popin: {label} clip {frames.Count} frame(s) at 60 fps");
         }
 
         private static IEnumerator Shot(string file)
@@ -314,14 +356,14 @@ namespace FFXU.Runtime
 
         private static Vector3 Flat(Vector3 v) => new(v.x, 0, v.z);
 
-        private void Steer(GameHost host, Vector3 direction)
+        private void Steer(GameHost host, Vector3 direction, float side)
         {
             float ahead = 0, across = 0;
             if (direction.sqrMagnitude > 1e-6f && StateView3D.ClassicCamera is { } camera)
             {
                 direction.Normalize();
                 ahead = Vector3.Dot(direction, Flat(camera.transform.forward).normalized);
-                across = Vector3.Dot(direction, Flat(camera.transform.right).normalized);
+                across = Vector3.Dot(direction, Flat(camera.transform.right).normalized) * side;
             }
             Hold(host, 0, ahead > .38f); Hold(host, 1, ahead < -.38f); Hold(host, 2, across < -.38f); Hold(host, 3, across > .38f);
         }

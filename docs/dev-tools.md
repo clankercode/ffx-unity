@@ -100,11 +100,11 @@ A hidden run on x-alpha draws about 4 frames a second, so measure frame rates on
 
 ## Characters ready before a room shows
 
-A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When nothing is missing the room shows on the same frame the map is ready. `--no-hold` is the old reveal, for comparison.
+A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.
 
 The loading screen keeps the next showcase model instantiated and hidden during play (one spare). The screen's first frame draws it. `--no-showcase-spare` loads it only when the screen appears, as before.
 
-`--selftest-popin --devsave=7 --language=en --assume-focus` (on x-left) enters a Besaid hut and a temple side room and fails if a placed character draws after the room's first frame. It also checks a long load's first frame. Pictures go to `--popin-dir` (under the run's data folder): one frame per picture at a 60 fps cap. A walk that does not move for 5 s fails at once.
+`--selftest-popin --devsave=8 --language=en --assume-focus` (on x-left) walks the classic map from the lodge into a Besaid hut and a temple side room, and fails if a placed character draws after the room's first frame. It also checks a long load's first frame. Pictures go to `--popin-dir` (under the run's data folder): one frame per picture at a 60 fps cap. A walk that does not move for 5 s fails at once.
 
 ## Manual save round trip
 

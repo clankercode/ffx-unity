@@ -191,11 +191,12 @@ namespace FFXU.Tests
         [Test]
         public void ARoomWaitsOnlyForCharactersStillComing()
         {
-            Assert.That(StateView3D.RevealNow(3, 3, 0, 0, false), Is.True, "every placed model is ready: show now");
-            Assert.That(StateView3D.RevealNow(0, 0, 0, 0, false), Is.True, "nothing placed: no slower than today");
-            Assert.That(StateView3D.RevealNow(4, 2, 1, 1, false), Is.False, "one still coming: hold the cover");
-            Assert.That(StateView3D.RevealNow(2, 1, 1, 0, false), Is.True, "a failed model is not waited on");
-            Assert.That(StateView3D.RevealNow(4, 0, 0, 4, true), Is.True, "--no-hold shows at once");
+            Assert.That(StateView3D.RevealNow(3, 3, 0, 0, false, false), Is.True, "every placed model is ready: show now");
+            Assert.That(StateView3D.RevealNow(0, 0, 0, 0, false, false), Is.True, "nothing placed and the game is done: no slower than today");
+            Assert.That(StateView3D.RevealNow(0, 0, 0, 0, true, false), Is.False, "the game is still placing characters: hold the cover");
+            Assert.That(StateView3D.RevealNow(4, 2, 1, 1, false, false), Is.False, "one still coming: hold the cover");
+            Assert.That(StateView3D.RevealNow(2, 1, 1, 0, false, false), Is.True, "a failed model is not waited on");
+            Assert.That(StateView3D.RevealNow(4, 0, 0, 4, true, true), Is.True, "--no-hold shows at once");
         }
     }
 }
