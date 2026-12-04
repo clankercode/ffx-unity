@@ -581,6 +581,18 @@ impl Stretcher {
         Self { stretch, active: false, out: Vec::with_capacity(2 * most) }
     }
 
+    /// The frames a push of `frames` at `rate` puts out now (all of them while it runs; at a start, what is left after
+    /// the window it holds back), for the start's check.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)] // small, >= 0
+    pub fn first_push_frames(&self, frames: usize, rate: f64) -> usize {
+        if self.active || (rate - 1.0).abs() < BYPASS_WITHIN {
+            return frames;
+        }
+        // what the stretch holds back at its start (its window), the rest stretched (a little less than it puts out)
+        (frames.saturating_sub(self.stretch.latency_frames()) as f64 / rate.clamp(*RATES.start(), *RATES.end())) as usize
+    }
+
     /// Stretches `block` at `rate` into [`Stretcher::out`] (cleared first).
     pub fn process(&mut self, block: &[f32], rate: f64) {
         self.out.clear();

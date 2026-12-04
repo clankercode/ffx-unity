@@ -169,6 +169,8 @@ namespace FFXU.Runtime
                 bool stall = _stallPhase != 2 || game.Speed == 1 || switches >= 2 && state.AudioStretchSwitchStep <= 2 * Math.Max(1, state.AudioStretchJoinStep);
                 for (int i = 0; i < state.AudioUnderrunMs.Length; i++)
                     Debug.Log(FormattableString.Invariant($"ffx: media underrun {i + 1}: game update {state.AudioUnderrunUpdates[i]}, {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0:F2} s before the verdict (the sample's start {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0 - (now - _warmup):F2} s before it); stretch {(state.AudioStretchEnabled ? "on" : "off")}"));
+                for (int i = 0; i < state.AudioStretchStartMs.Length; i++)
+                    Debug.Log(FormattableString.Invariant($"ffx: media stretch start {i + 1}: game update {state.AudioStretchStartUpdates[i]}, {(state.AudioClockMs - state.AudioStretchStartMs[i]) / 1000.0:F2} s before the verdict, {state.AudioStretchStartQueued[i]} frames queued after it"));
                 if (_stallPhase == 2)
                     Debug.Log(FormattableString.Invariant($"ffx: media stall: parked {StallSeconds:F1} s at ×{game.Speed:G}; {switches} stretch switches, largest step across a switch {state.AudioStretchSwitchStep:F2}, across any other join {state.AudioStretchJoinStep:F2} (second difference over the block's mean)"));
                 Finish(pulled > 0 && _maxMix > 1e-4 && underruns == 0 && (battle || sea && volume > .05f) && stretched && stall,
