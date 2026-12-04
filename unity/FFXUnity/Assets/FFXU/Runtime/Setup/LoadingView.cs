@@ -577,6 +577,8 @@ namespace FFXU.Runtime.Setup
                 _spareCancel = new CancellationTokenSource();
                 late.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } made) { made.DisposeCloth(); UnityEngine.Object.Destroy(made.Root); } },
                     TaskScheduler.FromCurrentSynchronizationContext());
+                // The name belonged to the task we just cancelled. Leaving it set makes WantSpare skip that model.
+                if (_spare == null) { _spareName = _spareLabel = ""; _spareStaged = false; }
             }
             // an instance that finished as the wait ended is dropped when it arrives
             _instancing?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); UnityEngine.Object.Destroy(late.Root); } },
