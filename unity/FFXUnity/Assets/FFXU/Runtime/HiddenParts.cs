@@ -1,0 +1,95 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Interop;
+using UnityEngine;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Lane B22 (baaj-models): the parts (models) of each character the game hides, as the game hides them.
+    /// <c>Ch_ModelSetHide</c> sets a model's hide flag and hides the render instance's mesh segments of that model id:
+    /// an event shows Rikku's face without goggles and hides the one with them (<c>Native_7080_ChrSetAltParts</c>),
+    /// another hides any part (<c>Native_5054_ChrSetPartHide</c>). The state API's snapshot does not carry the flag:
+    /// <see cref="FfxGame.HiddenPartsInto"/> reads it for the update drawn. A hidden submesh is cut away by its material's
+    /// own alpha test (<c>_AlphaThreshold</c> above any alpha, a per-renderer property block), so no material is swapped
+    /// and the look's materials stay as they are.
+    /// </summary>
+    internal sealed class HiddenParts
+    {
+        private static readonly int ThresholdId = Shader.PropertyToID("_AlphaThreshold");
+        /// <summary>Above any alpha: <c>clip(a - threshold)</c> drops every pixel.</summary>
+        internal const float CutAll = 2f;
+        private byte[] _buffer = new byte[256];
+        private readonly Dictionary<ushort, ulong> _masks = new();
+        private long _decoded = -1;
+        private readonly MaterialPropertyBlock _block = new();
+
+        /// <summary>The hidden models of each slot for the update drawn (read once per decoded snapshot).</summary>
+        public void Read(FfxGame game, long decoded, uint update)
+        {
+            if (decoded == _decoded) return;
+            _decoded = decoded;
+            int length = game.HiddenPartsInto(update, ref _buffer);
+            Parse(_buffer, length, _masks);
+        }
+
+        /// <summary>
+        /// <see cref="FfxGame.HiddenPartsInto"/>'s encoding into <paramref name="into"/> (cleared first): slot to mask.
+        /// Ignores a short or foreign buffer.
+        /// </summary>
+        internal static void Parse(byte[] b, int length, Dictionary<ushort, ulong> into)
+        {
+            into.Clear();
+            if (length < 12 || b[0] != (byte)'P' || b[1] != (byte)'R' || b[2] != (byte)'T' || b[3] != (byte)'H') return;
+            int count = BitConverter.ToInt32(b, 8);
+            for (int i = 0, at = 12; i < count && at + 12 <= length; i++, at += 12)
+                into[BitConverter.ToUInt16(b, at)] = BitConverter.ToUInt64(b, at + 4);
+        }
+
+        /// <summary>The hidden models of <paramref name="slot"/> (bit i: model i).</summary>
+        public ulong Mask(ushort slot) => _masks.TryGetValue(slot, out var m) ? m : 0;
+
+        /// <summary>
+        /// Shows or cuts away each submesh of <paramref name="model"/> by <paramref name="mask"/>, where it changed since
+        /// <paramref name="applied"/> (what was last applied to this model, returned updated). A model whose submeshes carry
+        /// no model id is left alone.
+        /// </summary>
+        public ulong Apply(ClassicLibrary.Instance model, ulong mask, ulong applied)
+        {
+            if (mask == applied) return applied;
+            foreach (var part in model.Parts)
+            {
+                var r = part.Renderer;
+                if (r == null) continue;
+                var ids = part.SubmeshModels;
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    int id = ids[i];
+                    if (id < 0 || id >= 64) continue;
+                    ulong bit = 1UL << id;
+                    if ((mask & bit) == (applied & bit)) continue;
+                    r.GetPropertyBlock(_block, i);
+                    if ((mask & bit) != 0) _block.SetFloat(ThresholdId, CutAll);
+                    else
+                    {
+                        // back to the material's own threshold: drop the override
+                        var material = i < r.sharedMaterials.Length ? r.sharedMaterials[i] : null;
+                        _block.SetFloat(ThresholdId, material != null && material.HasProperty(ThresholdId) ? material.GetFloat(ThresholdId) : 0);
+                    }
+                    r.SetPropertyBlock(_block, i);
+                }
+            }
+            return mask;
+        }
+
+        /// <summary>For the checks: the hidden models of a mask as a list ("2 5").</summary>
+        internal static string Describe(ulong mask)
+        {
+            if (mask == 0) return "none";
+            var parts = new List<string>();
+            for (int i = 0; i < 64; i++) if ((mask & (1UL << i)) != 0) parts.Add(i.ToString());
+            return string.Join(" ", parts);
+        }
+    }
+}

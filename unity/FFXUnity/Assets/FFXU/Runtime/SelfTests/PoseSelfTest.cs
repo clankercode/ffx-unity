@@ -26,12 +26,18 @@ namespace FFXU.Runtime
     /// <c>--pose-watch=S</c> instead follows the game for S seconds (a save pack's scene, with <c>--loadpack</c>): a
     /// report after each map change, whenever the count of unmatched cloth segments changes, and every ten seconds;
     /// <c>--pose-tap</c> presses Confirm meanwhile, to get through the talking.
+    /// <c>--pose-fight</c> (with <c>--pose-tap</c>, lane B22) also chooses each fighter's Attack on the first target in a battle,
+    /// to watch a scene past it: it changes what the game does, so only on a run's own data folder.
     /// <c>--pose-walk=MAP[,MAP...]</c> walks the player from the save's room through the exit to each map number in
     /// turn (a real room change, as a player makes it), with a report in each room.
     /// <c>--pose-repeat=N</c> runs the <c>--pose-then</c> list N times over (a long session in one process).
     /// Every report also logs the host's memory use (<c>ffx pose: ... memory</c>).
     /// In every mode, for the first ten seconds a room is shown, the cloth of each character is logged every 15
     /// updates (<c>ffx pose: trace</c>): whether segments without vertices last or recover.
+    /// <c>--pose-size</c> (lane B22) also measures, in every report, how large each shown monster and aeon is drawn
+    /// against the size the game poses it at (<see cref="StateView3D.MeasureSize"/>): the check fails when one differs by
+    /// more than <see cref="SizeTolerance"/>, when no monster was measured, or when the game's update stops for
+    /// <see cref="StallSeconds"/> seconds.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class PoseSelfTest : MonoBehaviour
@@ -47,7 +53,8 @@ namespace FFXU.Runtime
         private string _thenFrom = "";
         private uint _thenAt;
         private float _watch;
-        private bool _tap;
+        private bool _tap, _fight, _closing;
+        private string? _closeUp;
         private string _watchLevel = "";
         private int _watchUnmatched = -1;
         private double _watchSettle = -1;
@@ -61,6 +68,14 @@ namespace FFXU.Runtime
         private string? _walkError;
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private readonly bool[] _arrows = new bool[4];
+        // lane B22: the size check
+        internal const float SizeTolerance = .10f;
+        private const double StallSeconds = 5;
+        private bool _sizeCheck;
+        private readonly HashSet<string> _sized = new();
+        private readonly List<string> _sizeFails = new();
+        private uint _lastUpdate;
+        private double _updateSeen, _nextSize;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -77,6 +92,9 @@ namespace FFXU.Runtime
             _wait = GameSettings.Int("pose-wait", 0);
             _watch = GameSettings.Int("pose-watch", 0);
             _tap = GameSettings.Flag("pose-tap");
+            _fight = GameSettings.Flag("pose-fight");
+            _closeUp = GameSettings.Arg("pose-closeup");
+            _sizeCheck = GameSettings.Flag("pose-size");
             for (int round = Math.Max(1, GameSettings.Int("pose-repeat", 1)); round > 0; round--)
                 foreach (var part in (GameSettings.Arg("pose-then") ?? "").Split(','))
                     if (int.TryParse(part, out int save) && save > 0) _then.Enqueue(save);
@@ -98,8 +116,15 @@ namespace FFXU.Runtime
                 return;
             }
             if (host.Game == null || s == null || StateView3D.Instance is not { } world) return;
+            // lane B22: a size check whose game stops updating fails at once, where it is
+            if (_sizeCheck)
+            {
+                if (s.Update != _lastUpdate || _updateSeen == 0) { _lastUpdate = s.Update; _updateSeen = now; }
+                else if (now - _updateSeen > StallSeconds) { Report(host, s, "stalled"); Finish(false, $"the game stopped at update {s.Update} in {s.World.Level} (phase {_phase})"); return; }
+            }
             var m = s.Menus;
             Trace(world, s);
+            if (_sizeCheck && now >= _nextSize) { _nextSize = now + 2; SizeSweep(world, s); }
             if (_walkError != null) { Report(host, s, "walk-failed"); Finish(false, _walkError); return; }
             if (_walking) return;
             // a scene in the room walked into: confirm through its talking
@@ -206,7 +231,10 @@ namespace FFXU.Runtime
         {
             if (_entered == 0) { if (!Ready(world, s)) return; _entered = now; }
             if (now - _entered > _watch) { Report(host, s, "watch-end"); Finish(true, $"watched {_watch:F0} s, to {s.World.Level}: {_reports} report(s)"); return; }
-            if (_tap && now >= _nextTap && !s.World.PlayerControl) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 3); }
+            // --pose-fight chooses battle actions on purpose (in battle the game may report the player in control);
+            // --pose-tap alone stays as it was: Confirm whenever the player has no control
+            if (_tap && _fight && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
+            else if (_tap && now >= _nextTap && !s.World.PlayerControl) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 3); }
             if (!Ready(world, s)) { _watchSettle = -1; return; }
             int unmatched = EffectsRuntime.Instance?.Cloth.Shown.Unmatched ?? 0;
             string tag = s.World.Level != _watchLevel ? "watch-map" : unmatched != _watchUnmatched ? "watch-cloth" : now >= _nextReport ? "watch" : "";
@@ -216,6 +244,52 @@ namespace FFXU.Runtime
             if (now - _watchSettle < (tag == "watch" ? 0 : 1.0)) return;
             _watchSettle = -1; _watchLevel = s.World.Level; _watchUnmatched = unmatched; _nextReport = now + 10;
             Report(host, s, tag);
+            if (_closeUp != null && _shotDir != null && !_closing) CloseUp(world, s);
+        }
+
+        /// <summary>
+        /// Lane B22 (<c>--pose-closeup=MODEL</c>, with <c>--pose-shots</c>): after a watch report, pictures of that
+        /// character's head from the front and from behind, to show which of its parts are drawn (Rikku's goggles).
+        /// The camera is moved for those frames only.
+        /// </summary>
+        private void CloseUp(StateView3D world, Snapshot s)
+        {
+            foreach (var a in s.Actors)
+            {
+                if (a.Model != _closeUp || !GameStateView.Drawn(a) || world.ActorModel(a.Slot) is not { } model) continue;
+                var bounds = new Bounds();
+                bool any = false;
+                foreach (var part in model.Parts)
+                {
+                    if (part.Renderer == null || !part.Renderer.enabled) continue;
+                    if (!any) { bounds = part.Renderer.bounds; any = true; } else bounds.Encapsulate(part.Renderer.bounds);
+                }
+                if (!any) return;
+                // the head: the top sixth of the character, faced the way the character faces
+                float h = bounds.size.y;
+                var head = new Vector3(bounds.center.x, bounds.max.y - h / 12, bounds.center.z);
+                var facing = model.Root.transform.forward; facing.y = 0;
+                if (facing.sqrMagnitude < 1e-6f) facing = Vector3.forward;
+                facing.Normalize();
+                StartCoroutine(CloseUpShots(world, head, facing, h * .6f, $"closeup-{a.Model}-{++_shots:00}", s.Update));
+                return;
+            }
+        }
+        private IEnumerator CloseUpShots(StateView3D world, Vector3 head, Vector3 facing, float distance, string name, uint update)
+        {
+            _closing = true;
+            foreach (var (side, sign) in new[] { ("front", 1f), ("back", -1f) })
+            {
+                world.CloseUp = (head + facing * (sign * distance) + Vector3.up * distance * .1f, head);
+                yield return null; yield return null;
+                yield return new WaitForEndOfFrame();
+                string file = Path.Combine(Path.GetFullPath(_shotDir!), $"{name}-{side}.png");
+                ScreenCapture.CaptureScreenshot(file);
+                yield return null;
+                Debug.Log($"ffx pose: close-up {file} at update {update}");
+            }
+            world.CloseUp = null;
+            _closing = false;
         }
 
         private static Actor? FindAeon(Snapshot s)
@@ -223,6 +297,40 @@ namespace FFXU.Runtime
             foreach (var a in s.Actors) if (a.Kind == 3) return a;
             return null;
         }
+
+        /// <summary>
+        /// <c>--pose-fight</c> in a battle (lane B22: a scene past a battle, as Baaj's after Klikk): each fighter attacks
+        /// the first target. One short press at a time, a row confirmed once the cursor has been seen on it twice, as
+        /// the summon's walk does; Confirm through the battle's own talking.
+        /// </summary>
+        private void FightOn(GameHost host, Snapshot s, double now)
+        {
+            if (unchecked(s.Update - _tapAt) < 10) return;
+            var m = s.Menus;
+            _nextTap = now + 0.7;
+            int press = Confirm;
+            if (!m.BattleTarget.Open && m.BattleWindow != 0 && m.BattleIds.Length >= 2)
+            {
+                // the command list: its first row (Attack), which opens no list under it
+                if (m.BattleDepth == 0 && m.BattleCursor != 0) press = Up;
+            }
+            string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
+            bool settled = seen == _menuSeen;
+            _menuSeen = seen;
+            // RULES: a check that presses stops when stuck: a command window our presses no longer move (nobody acting)
+            if (m.BattleWindow == 0 || !settled || BattleData.Shared.View.ActingActor != BattleView.NoActor) _fightSince = now;
+            else if (now - _fightSince > StallSeconds) { Report(host, s, "fight-stuck"); Finish(false, $"--pose-fight stuck at window {m.BattleWindow}, {seen} in {s.World.Level} at update {s.Update}"); return; }
+            if (press == Confirm && m.BattleWindow != 0 && !settled) return;
+            if (seen != _fightLogged)
+            {
+                _fightLogged = seen;
+                Debug.Log($"ffx pose: fight at update {s.Update}: window {m.BattleWindow} of character {m.BattleCharacter}, level {m.BattleDepth}, cursor {m.BattleCursor}, target {(m.BattleTarget.Open ? "open" : "closed")}, control {s.World.PlayerControl}: {(press == Confirm ? "Confirm" : "Up")}");
+            }
+            host.TapUpdates(press, 1);
+            _tapAt = s.Update;
+        }
+        private string _fightLogged = "";
+        private double _fightSince;
 
         private static UiText? Text => BattleData.Shared.Text;
         private static int Id(Menus m, int row) => m.BattleIds[2 * row] | m.BattleIds[2 * row + 1] << 8;
@@ -296,6 +404,7 @@ namespace FFXU.Runtime
                     cloth.Describe(a.Slot, instance, _line);
                 }
                 Debug.Log(_line.ToString());
+                if (_sizeCheck && shown && model && (a.Kind == 1 || a.Kind == 3)) CheckSize(world, a, s, tag);
             }
             // the people and objects left out above, with the game's own flags: a model that is missing has its reason
             _line.Clear();
@@ -480,9 +589,44 @@ namespace FFXU.Runtime
         }
         private static float Side(Vector3 a, Vector3 b, Vector3 p) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
 
+        /// <summary>Lane B22: a shown monster's or aeon's drawn size against the game's (<c>--pose-size</c>).</summary>
+        private void CheckSize(StateView3D world, Actor a, Snapshot s, string tag)
+        {
+            if (world.MeasureSize(a) is not { } size) return;
+            _sized.Add(a.Model);
+            // a character placed somewhere else between the two updates (its bones moved more than its own size) is not a
+            // blend Tick shows for long: there the newest update alone is the measure
+            float judged = JudgedRatio(size.Ratio, size.Unblended, size.Speed);
+            bool ok = SizeMatches(judged);
+            Debug.Log($"ffx pose: size {tag} {a.Model}#{a.Slot} in {s.World.Level}{(s.World.Battle ? " (battle)" : "")} at update {s.Update}: game {size.Game:F2}, drawn {size.Drawn:F2}, ratio {size.Ratio:F2} over {size.Bones} bone(s)"
+                + $" (newest update alone {size.Unblended:F2}, blend {size.Blend:F2}, bones moved {size.Travel:F2} a update, {size.Speed:F2} of the size{(judged != size.Ratio ? ", judged on the newest update: a jump" : "")}): {(ok ? "ok" : "DIFFERS")}");
+            if (!ok && _sizeFails.Count < 20) _sizeFails.Add($"{a.Model}#{a.Slot} ratio {judged:F2} at update {s.Update}");
+        }
+        /// <summary>Every two seconds between reports: each shown monster and aeon whose pose is complete.</summary>
+        private void SizeSweep(StateView3D world, Snapshot s)
+        {
+            if (world.MapLevel != s.World.Level || world.ModelsPending != 0) return;
+            foreach (var a in s.Actors)
+                if ((a.Kind == 1 || a.Kind == 3) && GameStateView.Drawn(a) && world.ActorModel(a.Slot) != null) CheckSize(world, a, s, "sweep");
+        }
+        /// <summary>A drawn size within <see cref="SizeTolerance"/> of the game's.</summary>
+        internal static bool SizeMatches(float ratio) => Mathf.Abs(ratio - 1) <= SizeTolerance;
+        /// <summary>
+        /// The ratio the check judges: the blended one (as drawn), unless the bones moved more than the character's own size
+        /// in one update (a jump to another place, not a move; owner save 19, Klikk: 144 units in one update, blended 0.74,
+        /// newest update alone 0.93). Then the newest update alone.
+        /// </summary>
+        internal static float JudgedRatio(float blended, float newest, float speed) => speed > 1 ? newest : blended;
+
         private void Next(double now) { _phase++; _entered = now; _nextTap = now + 0.5; }
         private void Finish(bool pass, string why)
         {
+            if (_sizeCheck && pass)
+            {
+                if (_sizeFails.Count != 0) { pass = false; why += $"; drawn sizes differ from the game's: {string.Join(", ", _sizeFails)}"; }
+                else if (_sized.Count == 0) { pass = false; why += "; no monster or aeon was measured"; }
+                else why += $"; sizes match for {string.Join(", ", _sized)}";
+            }
             _finish = true;
             Debug.Log($"ffx selftest pose: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));

@@ -39,6 +39,9 @@ namespace FFXU.Runtime
         /// <summary>Half-second trace of the movie's sync: (wall time, sound lead on the picture, game updates less the movie
         /// frame times two-ish, stretch rate, game less sound clock in ms): which clock left which.</summary>
         private readonly List<(double at, double lead, double gameLead, double rate, double gap, string timing)> _syncTrace = new();
+        /// <summary>Per Unity frame (B18 slice 3's stall profile): wall time, heard less shown (ms), the decoder's speed,
+        /// the frame's own time (ms), the decoder frame.</summary>
+        private readonly List<(double at, double lip, float speed, float dt, long frame, bool held, double target, double clock, double rate)> _lipTrace = new();
         private double _syncTraceAt = double.NegativeInfinity;
         private long _syncUpdates0 = -1, _syncFrame0;
         private double _syncHeard0;
@@ -71,6 +74,17 @@ namespace FFXU.Runtime
         /// <summary>--media-menu-pause: the step, its start, the output peaks before, in and after the menu, the counters at
         /// its start, and the report.</summary>
         private bool _menuPause, _menuOk;
+        /// <summary>--movie-from-title (with --skip-intro=off): a new game from the title, to the opening story movie
+        /// (OPN, the one movie no developer save reaches).</summary>
+        private bool _fromTitle;
+        /// <summary>The speed the game ran at at each lip sample (a capped movie runs below the request). Unity's picture
+        /// is about a second behind the game, so its last samples come after the game's movie ended and the request is back:
+        /// the median, not the highest, is the speed the movie ran at.</summary>
+        private readonly List<double> _movieRan = new();
+        /// <summary>The lip figures had no running-speed samples to be scored at: the speed check fails.</summary>
+        private bool _lipUnscored;
+        private double _titleTap;
+        private int _titleKey;
         private int _menuStep;
         private double _menuAt;
         private float _menuPeakBefore, _menuPeakIn, _menuPeakAfter;
@@ -115,6 +129,7 @@ namespace FFXU.Runtime
             test._catchUp = GameSettings.Flag("movie-catch-up");
             test._ownerSteps = GameSettings.Flag("movie-owner-steps");
             test._menuPause = GameSettings.Flag("media-menu-pause");
+            test._fromTitle = GameSettings.Flag("movie-from-title");
             // Without --movie-natural the movie is skipped in the press frame, before the pause check's steps run; the
             // catch-up check restarts the decoder on purpose, which the cadence check would count as a jump.
             if (test._pauseCheck && (!test._speedCheck || !test._natural))
@@ -142,7 +157,8 @@ namespace FFXU.Runtime
             if (_misuse.Length > 0) { Finish(false, _misuse); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             int seconds = Math.Max(2, GameSettings.Int("media-seconds", 5));
-            double limit = _movie ? (_natural ? 300 : 180) : seconds + 90;
+            // From the title the prologue's scenes (campfire, Zanarkand) play out at ×1 before the opening movie.
+            double limit = _movie ? (_fromTitle ? 1200 : _natural ? 300 : 180) : seconds + 90;
             if (now - _started > limit) { Finish(false, $"timed out (movie phase {_moviePhase})"); return; }
             var host = GameHost.Instance;
             var game = host?.Game;
@@ -243,6 +259,7 @@ namespace FFXU.Runtime
             }
             var movie = MovieView.Instance;
             if (movie == null) return;
+            if (_fromTitle && _moviePhase == 0 && !movie.PictureVisible && !FromTitle(game, world, now)) return;
             var playback = movie.Playback;
             // the native state itself (MovieView resets its copy when it closes)
             var native = _moviePhase >= 2 ? game.MovieState() : playback;
@@ -342,6 +359,11 @@ namespace FFXU.Runtime
                         ReportSoundSync(game);
                         Debug.Log(FormattableString.Invariant($"ffx: movie speed check: active picture {visible:F3}s (clip {_clipLength:F3}s; ideal {(_liveSpeed ? "variable" : FormattableString.Invariant($"{_clipLength / game.Speed:F3}s"))}), native {(_lastNativeFrame - _startNativeFrame) / Math.Max(.001, visible):F2} frames/s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest display step {_maxPictureStep} frames, excused steps {_excusedPictureSteps}/{_largePictureSteps}, longest still picture while the movie ran {_longestStill:F3}s (at movie {_longestStillAt:F2}s)"));
                     }
+                    if (_speedCheck && _lipUnscored)
+                    {
+                        Finish(false, "lip sync unscored: no running-speed samples while the movie played");
+                        break;
+                    }
                     if (_speedCheck && (_maxUnexplainedStep > 2 || _pauseCheck && _pausePhase != 4))
                     {
                         Finish(false, $"movie cadence: largest step {_maxPictureStep}, largest unexplained step {_maxUnexplainedStep}, pause phase {_pausePhase}");
@@ -421,7 +443,14 @@ namespace FFXU.Runtime
             {
                 double shown = video.frame / video.frameRate;
                 if (double.IsNaN(_lip0)) (_lip0, _lipShown0) = (heard, shown);
-                else _lipSync.Add((now, (heard - _lip0) - (shown - _lipShown0)));
+                else
+                {
+                    _lipSync.Add((now, (heard - _lip0) - (shown - _lipShown0)));
+                    _movieRan.Add(game.RunningSpeed);
+                    if (_lipTrace.Count < 4000)
+                        _lipTrace.Add((now, ((heard - _lip0) - (shown - _lipShown0)) * 1000, video.playbackSpeed, Time.unscaledDeltaTime * 1000, video.frame, MovieView.Instance?.HoldingForTest == true,
+                            MovieView.Instance?.TargetTime ?? 0, MovieView.Instance?.HeardForTest ?? 0, MovieView.Instance?.HeardRateForTest ?? 0));
+                }
             }
             if (_syncUpdates0 < 0) { _syncUpdates0 = s.Updates; _syncFrame0 = frame; _syncHeard0 = heard; }
             if (now >= _syncTraceAt + .5)
@@ -465,6 +494,9 @@ namespace FFXU.Runtime
             double worst = 0;
             foreach (var (at, lead) in medians) worst = Math.Max(worst, Math.Abs(lead - (sy / n + slope * (at - sx / n))));
             var st = game.State;
+            if (GameSettings.Flag("movie-lip-trace"))
+                foreach (var t in _lipTrace)
+                    Debug.Log(FormattableString.Invariant($"ffx: movie lip trace: {t.at:F3} {t.lip:F1} {t.speed:F3} {t.dt:F1} {t.frame} {(t.held ? 1 : 0)} {t.target:F4} {t.clock:F4} {t.rate:F3}"));
             foreach (var t in _syncTrace)
                 Debug.Log(FormattableString.Invariant($"ffx: movie sync trace: {t.at:F2} s, sound less movie {t.lead * 1000:F1} ms, game less movie {t.gameLead * 1000:F1} ms, stretch rate {t.rate:F3}, game less sound clock {t.gap:F1} ms; host {t.timing}"));
             {
@@ -473,9 +505,10 @@ namespace FFXU.Runtime
                 {
                     lip.Sort();
                     double med = lip[lip.Count / 2];
-                    // in wall ms: movie seconds over the movie's pace (the game's speed, ×1 at most)
-                    double pace = Math.Max(1, game.Speed);
-                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}"));
+                    double ran = MedianOf(_movieRan);
+                    double pace = LipPace(ran);
+                    if (double.IsNaN(pace)) _lipUnscored = true;
+                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; picture holds {MovieView.Instance?.HoldsForTest}; reader gaps {game.State.MovieGapFrames / 48.0:F0} ms in {game.State.MovieShortReads} short reads; game speed asked ×{game.Speed:G}, ran ×{ran:G} in the movie (median); game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
                 }
             }
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
@@ -483,6 +516,20 @@ namespace FFXU.Runtime
 
         /// <summary>The game ticks Unity draws: the ticks when the previous and current snapshots came, <paramref name="alpha"/>
         /// of the way between (null when either snapshot is no longer in the native record).</summary>
+        /// <summary>What a lip figure's movie seconds are divided by to give wall seconds: the speed the game ran at
+        /// while the movie played (a capped movie's ×2, not the ×8 asked for), ×1 at least. NaN when no sample saw it run
+        /// (0): the figures can't be scored, and the run fails rather than fall back to the speed asked.</summary>
+        internal static double LipPace(double ran) => ran > 0 ? Math.Max(1, ran) : double.NaN;
+
+        /// <summary>The median of <paramref name="values"/> (0 when empty).</summary>
+        internal static double MedianOf(List<double> values)
+        {
+            if (values.Count == 0) return 0;
+            var sorted = new List<double>(values);
+            sorted.Sort();
+            return sorted[sorted.Count / 2];
+        }
+
         internal static double? DrawnTicks(Interop.GameState s, uint? previous, uint current, float alpha)
         {
             long? prev = null, cur = null;
@@ -793,6 +840,23 @@ namespace FFXU.Runtime
                 default:
                     return true;
             }
+            return false;
+        }
+
+        /// <summary>The title's way to a new game: Start through the campfire opening, New Game (row 0) on the title,
+        /// Confirm on what follows, until the opening movie shows. False while it is still on the way.</summary>
+        private bool FromTitle(Interop.FfxGame game, Api.World world, double now)
+        {
+            const int Confirm = 0x1c, Up = 0xc8, StartButton = 0x30, TitleMap = 0x17, OpeningMap = 0x15d;
+            if (_titleKey != 0 && now >= _titleTap - .45) { game.ScanInput(_titleKey, false); _titleKey = 0; }
+            if (now < _titleTap) return false;
+            if (world.Map == OpeningMap) _titleKey = StartButton;
+            else if (world.Map == TitleMap && UI.Ui.Instance?.Messages.TitleChoices is { Cursor: >= 0 } title)
+                _titleKey = title.Cursor == 0 ? Confirm : Up;
+            else if (game.MovieState().playing) return true;
+            else _titleKey = Confirm;
+            game.ScanInput(_titleKey, true);
+            _titleTap = now + .7;
             return false;
         }
 
