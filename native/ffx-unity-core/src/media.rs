@@ -744,7 +744,8 @@ const CLOCK_KEPT: usize = 32;
 /// The movie's sound in the game's mix, from its reads (B18). ffx-host mixes the movie's stream as one more voice at
 /// the mix's rate and reads its next chunk once the play position passes each multiple of [`CHUNK_FRAMES`]; the read
 /// runs in the next `EventSystem::update`, late when the game thread lags. So read `n` (from 1; `createSound` makes
-/// the first two) puts the stream's start at most its mix position less `(n - 2)` chunks, the bound a read on time
+/// the first two, which in the game come before the open's reset and so are not counted: the clock starts two chunks
+/// later, the reads delivered nothing there anyway) puts the stream's start at most its mix position less `(n - 2)` chunks, the bound a read on time
 /// meets: the anchor is the lowest of the last reads' bounds, the next lowest really (a read can see the mix a block
 /// before the feeder counted it). The game's movie frame is not this: it follows the picture's decoder, which drifts
 /// from the sound by up to 160 ms above 1×.
@@ -796,8 +797,9 @@ impl MovieClock {
         if self.reads > 2 {
             let played = f64::from(self.reads - 2) * CHUNK_FRAMES;
             let bound = mixed - played;
+            // the anchor over the bounds written before this one (its own slot is not yet)
             if self.reads > 5
-                && let Some(anchor) = self.anchor()
+                && let Some(anchor) = self.anchor_of((self.reads as usize - 3).min(CLOCK_READS))
                 && bound - anchor > CHUNK_FRAMES
             {
                 // the voice stopped (dry or paused) for what it waited past its last chunk: its sound is that much later
@@ -826,7 +828,11 @@ impl MovieClock {
 
     /// Where the stream's start is in the mix (frames), once it plays.
     fn anchor(&self) -> Option<f64> {
-        let kept = (self.reads.checked_sub(2)? as usize).min(CLOCK_READS);
+        self.anchor_of((self.reads.checked_sub(2)? as usize).min(CLOCK_READS))
+    }
+
+    /// The anchor over the first `kept` bound slots: the next lowest of them (the lowest with two or fewer).
+    fn anchor_of(&self, kept: usize) -> Option<f64> {
         if kept == 0 {
             return None;
         }

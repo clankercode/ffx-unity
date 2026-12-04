@@ -53,7 +53,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.HoldOnSound(false, .04, 30), Is.True, "over a frame ahead: hold");
             Assert.That(MovieView.HoldOnSound(true, .02, 30), Is.True, "held until half a frame");
             Assert.That(MovieView.HoldOnSound(true, .01, 30), Is.False);
-            Assert.That(MovieView.HoldOnSound(false, 2, 30), Is.False, "a second ahead is a seek's, not a hold's");
+            Assert.That(MovieView.HoldOnSound(false, 2, 30), Is.False, "two seconds ahead at 1×: a seek's, not a hold's");
+            Assert.That(MovieView.HoldOnSound(false, 2, 30, 8), Is.True, "at ×8 the seek waits until 8 s: the hold covers below");
+            Assert.That(MovieView.HoldOnSound(false, 8.5, 30, 8), Is.False);
         }
 
         /// <summary>The heard pace is the heard movie seconds over a third of a second; a pause, no sound or a restart
