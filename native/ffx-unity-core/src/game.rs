@@ -167,6 +167,9 @@ pub(crate) struct Game {
     pub(crate) bridge: Arc<Bridge>,
     pub(crate) error: String,
     pub(crate) held: Vec<u8>,
+    /// Lane B19: `ffxu_texture_animations`' result (asked for every update,
+    /// so it keeps its own storage).
+    pub(crate) texanim: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -321,6 +324,7 @@ impl Game {
             boot_speed,
             error: String::new(),
             held: Vec::new(),
+            texanim: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -678,6 +682,7 @@ fn run_game(
     crate::abi::pickups::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
+    crate::texanim::observe(s); // lane B19: the frame each texture animation shows
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
@@ -728,6 +733,7 @@ mod tests {
             boot_speed: Arc::new(Mutex::new(1.0)),
             error: String::new(),
             held: Vec::new(),
+            texanim: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
