@@ -11,6 +11,13 @@ entry, move it into that lane's brief and delete it here.
   Saves page; B14's review had suspected it for battle lines): given to grok-4.7 lane `display-saves`
   (`docs/lanes/briefs/BATCH-grok-2026-12-04.md`, section 1).
 
+- **Overdrive interfaces** (owner, 2026-12-04: "implement overdrive interfaces"). agy1's `battle-ui-3` adds the
+  gauge and the Overdrive command; this is the next step, each character's own Overdrive screen drawn by FFXU in
+  both looks: Tidus's Swordplay timing bar, Wakka's Slots reels, Lulu's Fury (stick turns), Auron's Bushido
+  (button entry), Kimahri's Ronso Rage list, Yuna's Grand Summon, Rikku's Mix grid. Find each one's state in the
+  snapshot (`docs/formats/battle.md` and ffx-rust's menu docs; add fields where missing) and its input timing.
+  **Group with:** `battle-ui-3`'s follow-up (one battle-UI lane, after agy1's lands).
+
 ## UI polish
 
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
@@ -49,6 +56,16 @@ entry, move it into that lane's brief and delete it here.
 - **Consistent mouse cursor** (owner, 2026-12-04): shown on every clickable menu, hidden in play after 2-3 s idle.
   The lead's first fix is lane `cursor-menus` (the load screen showed no cursor); a Sonnet survey lists every
   clickable surface and the open questions (pad use, movies, battle, focus) for the follow-up.
+
+- **Key and button prompts show no key** (owner, 2026-12-04, picture in the main tree's
+  `.scratch/owner-2026-12-04/key-prompt-missing.png`: a tutorial window reads ": Go down." with nothing before the
+  colon). The game's text has a button icon there (`{BTN:n}`, code `0x0b`, `docs/formats/text.md`), and FFXU's
+  message text drops it. Draw the icon for the player's current device: the key bound to that game button for
+  keyboard (from `GameInput`'s bindings), and the pad's glyph for a pad (Xbox or PlayStation by the pad), at the
+  text's size. The same in battle help, the field menu and every other text view. "For later" (owner).
+  **Group with:** the next `MessageView` lane (the new-game choice fade above, and any message-text work).
+- **Text input** (owner, 2026-12-04): given to ffx-unity-agy1 as lane `name-entry` (FFXU's own text box for the
+  game's name entry). Its follow-up covers any other place the game asks for text.
 
 ## World and movies
 
@@ -96,6 +113,17 @@ entry, move it into that lane's brief and delete it here.
   thread against the 0.3 ms aimed for. Numbers and method: the Cost section of `Runtime/Map/README.md`. Find the
   heaviest rooms first (bench a few large ones), then cut the redraw's cost (draw at a lower resolution while
   dragging, or cull parts outside the view). Goes to the next map round.
+
+- **Battle effects' animated textures lose frames at higher game speed** (owner, 2026-12-04: "the faster the
+  speed, the fewer frames of the texture are drawn, so it gets more framier"). At x2 and 60 fps every game frame
+  should still be drawn, at x4 and 120 fps the same, and so on. Likely cause: FFXU draws the effects only from the
+  newest game update it decoded (`EffectDrawView.Tick`, `fresh = decoded != _seen`), so at xN with N game updates
+  between two drawn frames, N-1 texture frames are never shown; the game's own texture-animation step may also be
+  tied to its update, not to time. Find out which: count the game updates between drawn frames at x1/x2/x4 on
+  x-left with the fps limit at 60/120/240, and the texture frame drawn each time. The fix makes texture animation
+  frames follow the game's time and drawn time together (drawn at the frame that matches each drawn moment), or
+  shows each game update when the frame budget allows. **Group with:** B19 room-animations' follow-up (the same
+  `textureAnimation` timing for rooms) or the movie-speed lane's time work.
 
 ## The game's memory
 
