@@ -335,7 +335,8 @@ lane's own review. The chat server is still on its relay branch (review round 3)
 - **The browser FFX client** (ffx-wasm, merged as uewasm `eb70302`) connects to the relay over WebSocket. The
   contract is the relay's `docs/protocol.md`: §1.1 for WebSocket (subprotocol `ffxmp.v2`, falling back to `v1`), §5 for
   resume and §6 for chat. It is tested against real relays; the public endpoint isn't live yet.
-- **Coming, at design stage:** the boot id, on relay branch `welcome-boot`.
+- **Coming:** the boot id. Its spec landed in relay commit `0387818` (branch `welcome-boot`; `docs/protocol.md`
+  §2.1/§2.2 and §5 "Negotiation and identity") and ships with the next relay redeploy.
   - **Why:** after a relay restart, player ids, chat message ids and sequence numbers start again at 1.
   - **How:** v2 Hello `features` bit 1 is `BOOT`. When both sides agree on it, Welcome adds `boot: u64` after
     `handle`, a random nonzero value fixed for each server process.
