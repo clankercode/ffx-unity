@@ -3,7 +3,9 @@ using System;
 using System.Collections;
 using System.IO;
 using FFXU.Api;
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.UI.Battle
 {
@@ -16,6 +18,9 @@ namespace FFXU.Runtime.UI.Battle
     /// stops progressing towards its first command window, and when any shown battler has no picture.
     /// <c>--portrait-summon</c> (with <c>--party=HEX</c> putting Yuna in the battle) first has her summon her first
     /// aeon, as the pose check does, and saves the pictures once the aeon's command window is open.
+    /// <c>--portrait-clip=DIR</c> keeps every drawn frame (capped at 60 fps) from the battle's start to 2 s after the
+    /// pictures as JPEGs, with each frame's update and real time in <c>DIR/frames.csv</c> (encode with
+    /// <c>ffmpeg -framerate 60</c>; flip the rows when its first line says they are read bottom first).
     /// </summary>
     internal sealed class PortraitSelfTest : MonoBehaviour
     {
@@ -28,6 +33,10 @@ namespace FFXU.Runtime.UI.Battle
         private string _menuSeen = "";
         private double _nextTap;
         private uint _tapAt;
+        private const int ClipFrames = 1500;
+        private string? _clipDir;
+        private System.IO.StreamWriter? _csv;
+        private int _clipFrame, _clipPending, _clipTail = -1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -45,6 +54,58 @@ namespace FFXU.Runtime.UI.Battle
             _label = (GameSettings.Arg("battle") ?? "3,0,0").Replace(',', '-');
             _summon = GameSettings.Flag("portrait-summon");
             _started = Time.realtimeSinceStartupAsDouble;
+            if (GameSettings.Arg("portrait-clip") is { } clip)
+            {
+                _clipDir = Path.IsPathRooted(clip) ? clip : Path.Combine(Paths.Data, clip);
+                Directory.CreateDirectory(_clipDir);
+                _csv = new StreamWriter(Path.Combine(_clipDir, "frames.csv")) { AutoFlush = true };
+                _csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}; {SystemInfo.graphicsDeviceType}");
+                _csv.WriteLine("frame,update,real_time_s");
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                StartCoroutine(Clip());
+            }
+        }
+
+        /// <summary>
+        /// <c>--portrait-clip</c>: from the battle's request on, every drawn frame read back without waiting for the GPU
+        /// and written on a worker thread, so the capture does not slow what it captures.
+        /// </summary>
+        private IEnumerator Clip()
+        {
+            var end = new WaitForEndOfFrame();
+            while (_clipFrame < ClipFrames && _clipTail != 0)
+            {
+                yield return end;
+                // the settings may set their own frame cap once the game is up: the clip's pace wins
+                if (Application.targetFrameRate != 60) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
+                if (_phase < 1 || GameHost.Instance?.View.Current is not { } s) continue;
+                if (_clipTail > 0) _clipTail--;
+                if (_clipPending > 24) { _csv!.WriteLine($"skipped,{s.Update},{Time.realtimeSinceStartupAsDouble:F4}"); continue; }
+                var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                string file = Path.Combine(_clipDir!, $"{_clipFrame:0000}.jpg");
+                _csv!.WriteLine($"{_clipFrame},{s.Update},{Time.realtimeSinceStartupAsDouble:F4}");
+                _clipFrame++;
+                System.Threading.Interlocked.Increment(ref _clipPending);
+                int w = rt.width, h = rt.height;
+                AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+                {
+                    RenderTexture.ReleaseTemporary(rt);
+                    if (request.hasError) { System.Threading.Interlocked.Decrement(ref _clipPending); return; }
+                    var data = new NativeArray<byte>(request.GetData<byte>(), Allocator.Persistent);
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 88);
+                            File.WriteAllBytes(file, jpg.ToArray());
+                            jpg.Dispose();
+                        }
+                        finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _clipPending); }
+                    });
+                });
+            }
         }
 
         private void LateUpdate()
@@ -206,10 +267,19 @@ namespace FFXU.Runtime.UI.Battle
             StartCoroutine(Exit(pass));
         }
 
-        private static IEnumerator Exit(bool pass)
+        private IEnumerator Exit(bool pass)
         {
             yield return new WaitForEndOfFrame();
             yield return null;
+            if (_csv != null)
+            {
+                // the clip runs on 2 s past the pictures, then its last frames are written on worker threads
+                _clipTail = 120;
+                double until = Time.realtimeSinceStartupAsDouble + 10;
+                while ((_clipTail > 0 && _clipFrame < ClipFrames || _clipPending > 0) && Time.realtimeSinceStartupAsDouble < until) yield return null;
+                Debug.Log($"ffx portraits: clip of {_clipFrame} frames in {_clipDir}");
+                _csv.Dispose();
+            }
             Application.Quit(pass ? 0 : 1);
         }
     }
