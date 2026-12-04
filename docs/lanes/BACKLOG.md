@@ -279,6 +279,16 @@ entry, move it into that lane's brief and delete it here.
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
   Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
   placed.
+- **Cutscene skip follow-ups** (re-review of eb99f9f, landed 0a38773):
+  - **Medium, self-test only.** `CutsceneSkipSelfTest.cs:118`: the progress key hashes `World.EventFrame`, which
+    goes up every update while an event runs. A dialogue box that never advances still changes it, so the 5 s
+    stall check misses it and only the 180 s timeout fires. Drop EventFrame, or hash the event's id instead.
+  - **Checked by the lead:** a Confirm press held past its line can't pick a choice's default. The game's choice
+    handler `TOFuncPadMessageSelect` (0x008b64e0, ported `ffx_system::tolib::func_pad_message_select`) confirms
+    only on the trigger word `0x025d09d4`, a press edge, so a held key doesn't confirm again.
+  - **Nits:**
+    - choosing ×8 by hand during a skip still restores the earlier speed when the skip ends;
+    - while the window is unfocused, ×8 keeps running with no taps until control returns.
 
 ## Waiting for the owner to recheck
 
