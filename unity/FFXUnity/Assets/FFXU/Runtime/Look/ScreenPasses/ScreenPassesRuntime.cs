@@ -25,8 +25,20 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         public readonly BattleShatter Shatter = new BattleShatter();
         /// <summary>Frames the transition pass was enqueued in (for the checks).</summary>
         public int ShatterFramesDrawn { get; internal set; }
-        /// <summary>The field is drawn (no battle): the transition pass copies it for its glass.</summary>
+        /// <summary>The field is drawn (no battle): the transition pass may copy it for its glass.</summary>
         internal bool FieldShown { get; private set; }
+        /// <summary>When the glass is copied (<c>--shatter-copy</c>), and whether this frame copies it.</summary>
+        internal readonly ShatterCopy Copy = new ShatterCopy { Current = ShatterCopy.Parse(GameSettings.Arg("shatter-copy")) };
+        internal bool CopyThisFrame { get; private set; }
+        /// <summary>The update the glass was last copied in, copies made, and transitions whose glass was not copied in
+        /// the two updates before their first piece (a set-up FFXU never drew; the glass is then an older picture).</summary>
+        internal uint CopiedUpdate;
+        /// <summary>The camera picture's colour format (what the glass copies), once the pass has seen it.</summary>
+        internal UnityEngine.Experimental.Rendering.GraphicsFormat FrameFormat;
+        public int CopiesMade { get; internal set; }
+        public int MissedSetUps { get; private set; }
+        private uint _lastShatterUpdate;
+        private bool _wasDrawn;
         /// <summary>The pieces' y the other way up (<c>--shatter-flip</c>), for the first live study of their space.</summary>
         internal bool ShatterFlipY = GameSettings.Flag("shatter-flip");
         /// <summary>Classic (the game's quads) or Remastered (FFXU's grade); <c>--dream-look=classic|remastered</c> wins.</summary>
@@ -34,6 +46,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         /// <summary>The checks' switches: draw nothing (a before picture, a cost baseline), or force a look.</summary>
         internal bool Suppressed;
         internal bool? ForcedClassic;
+        /// <summary>The cost run's switch: a stand-in dream drawn instead of the game's.</summary>
+        internal byte[]? DreamOverride;
         /// <summary>Frames the pass was enqueued in, and updates the game drew the filter in (for the checks).</summary>
         public int FramesDrawn { get; internal set; }
         public int UpdatesDrawn { get; private set; }
@@ -64,6 +78,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             _shatterPass = ShatterPass.Create();
             DreamSelfTest.Install(this);
             ShatterSelfTest.Install(this);
+            ScreenBench.Install(this);
         }
 
         /// <summary>The look as it takes effect: the run's override, else Classic under --look=classic, else Remastered.</summary>
@@ -89,10 +104,23 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 int m = host.Game.BattleShatterInto(s.Update, ref _shatterBytes);
                 if (m <= 0 || !Shatter.Decode(_shatterBytes.AsSpan(0, m))) Shatter.Clear();
             }
+            if (DreamOverride != null && !Dream.Decode(DreamOverride)) Dream.Clear();
             // on the field (no battle, no map change) the pass keeps a copy of the picture for the glass; it draws while
             // the game draws the pieces
             FieldShown = !s.World.Battle && !s.World.MapChange && Shatter.BattleStatus == 0;
-            ShowShatter(_shatterPass != null && (Shatter.Drawn || FieldShown) && !GameSettings.Flag("no-battle-shatter"));
+            CopyThisFrame = Copy.Frame(s.Update, FieldShown, Shatter.Setups > 0);
+            if (Shatter.Update != _lastShatterUpdate)
+            {
+                _lastShatterUpdate = Shatter.Update;
+                // a transition's first piece: its glass is fresh when copied in this update or the two before
+                if (Shatter.Drawn && !_wasDrawn && (CopiedUpdate == 0 || unchecked(Shatter.Update - CopiedUpdate) > 2))
+                {
+                    MissedSetUps++;
+                    Debug.LogWarning($"ffxu shatter: the glass was not copied before update {Shatter.Update} (last copy at update {CopiedUpdate}, copy {Copy.Current}, skipping {Copy.Skipping})");
+                }
+                _wasDrawn = Shatter.Drawn;
+            }
+            ShowShatter(_shatterPass != null && (Shatter.Drawn || CopyThisFrame) && !GameSettings.Flag("no-battle-shatter"));
             bool show = Dream.Drawn && Dream.Strength > 0 && _pass != null;
             if (show && Classic) Load(StateView3D.Instance?.TextureRequests);
             Show(show && (!Classic || TexturesReady));

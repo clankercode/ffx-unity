@@ -112,9 +112,10 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             var s = runtime.Shatter;
             var source = resources.activeColorTexture;
             var desc = graph.GetTextureDesc(source);
+            runtime.FrameFormat = desc.colorFormat;
             // the glass: FFXU's picture as the game grabs its frame. The game grabs it on the update it first draws the
-            // pieces, when FFXU already draws the battle; so the field picture is copied every frame while the field
-            // runs, and kept from the first drawn update on
+            // pieces, when FFXU already draws the battle; so the field picture is copied the update before, when the game
+            // sets the glass up (ShatterCopy says when), and kept while the pieces draw
             if (_frame == null || _frame.rt == null || _frame.rt.width != desc.width || _frame.rt.height != desc.height)
             {
                 _frame?.Release();
@@ -122,10 +123,11 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 _hasFrame = false;
             }
             var frame = graph.ImportTexture(_frame);
-            bool capture = !s.Drawn && runtime.FieldShown;
-            if (capture)
+            if (runtime.CopyThisFrame && !s.Drawn)
             {
                 _hasFrame = true;
+                runtime.CopiedUpdate = s.Update != 0 ? s.Update : runtime.CopiedUpdate;
+                runtime.CopiesMade++;
                 using var copy = graph.AddRasterRenderPass<CopyData>("FFX shatter capture", out var c);
                 c.Source = source;
                 copy.UseTexture(source);

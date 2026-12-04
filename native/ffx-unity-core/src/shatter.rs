@@ -13,7 +13,7 @@
 //! set. ffx-rust's map: `ffx-glue-other` `h4_k3::broken_render`, `ffx-vfx`
 //! `opus.rs` / `wp5g_encount.rs`; ff33's `research/ffx/2026-11-28-battle-intro-shatter.md`.
 //!
-//! Two chained hooks note, per update, the captures and what each render drew: the
+//! Three chained hooks note, per update, the glass's set-up, the captures and what each render drew: the
 //! opacity (`+8`), the flags, and every piece's halves as the render left them
 //! (vertex count, matrix, positions, UVs, colours). Nothing is written to the game.
 //! An update's notes are filed at the next update boundary, the last few kept, as
@@ -29,6 +29,10 @@ use ffx_host::table::{Args, Link, Ret, Table};
 const RENDER: u32 = 0x006d_5680;
 /// `BrokenScreenEffect_captureFrame(this)` (thiscall).
 const CAPTURE: u32 = 0x006d_4e20;
+/// `graphicBrokenScreenInitializeBlockDataWithGivenBuffer(a, b, c)` (cdecl): the glass
+/// is set up (called from `opus_encount4_init`), one update before the first piece is
+/// drawn, while the field is still on screen. FFXU copies its picture then.
+const SETUP: u32 = 0x0063_9470;
 /// The battle's status byte (non-zero while a battle runs; ffx-host's `BTL_STATUS`).
 const BTL_STATUS: u32 = 0x0112_a8e0;
 /// `g_PauseOn`.
@@ -59,6 +63,8 @@ pub struct Frame {
     /// Renders that drew (`+0x75` set after the call), and frame captures.
     pub renders: u32,
     pub captures: u32,
+    /// Times the glass was set up ([`SETUP`]): the battle's transition starts next update.
+    pub setups: u32,
     /// Before the last drawing render: `+5` (draw), `+6` (one draw per arming:
     /// the pieces thin out), and its opacity `+8`.
     pub armed: bool,
@@ -74,13 +80,13 @@ pub struct Frame {
 }
 
 /// Bytes of the header and of one piece in [`Frame::encode_into`] (the C# reader's `ShatterState`).
-pub const HEADER_BYTES: usize = 48;
+pub const HEADER_BYTES: usize = 52;
 pub const HALF_BYTES: usize = 4 + 64 + VERTS * (12 + 8 + 16);
 pub const PIECE_BYTES: usize = 2 * HALF_BYTES;
 
 impl Frame {
     /// The encoding: [`MAGIC`], then LE32 words: the update, renders, captures,
-    /// armed, once, the opacity (`f32` bits), the battle status, paused, the
+    /// setups, armed, once, the opacity (`f32` bits), the battle status, paused, the
     /// target's width and height, the piece count; then per piece its two halves, each the vertex count (LE32), the
     /// matrix (16 `f32`), and for [`VERTS`] slots the positions (3 `f32`), the UVs
     /// (2) and the colours (4), in that order (unused slots zero).
@@ -92,6 +98,7 @@ impl Frame {
             update,
             self.renders,
             self.captures,
+            self.setups,
             u32::from(self.armed),
             u32::from(self.once),
             self.opacity.to_bits(),
@@ -209,6 +216,14 @@ thread_local! {
 pub fn register(table: &mut Table) {
     assert!(table.chain(RENDER, Link::Rust(on_render)));
     assert!(table.chain(CAPTURE, Link::Rust(on_capture)));
+    assert!(table.chain(SETUP, Link::Rust(on_setup)));
+}
+
+fn on_setup(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if e.is_main() {
+        PENDING.with_borrow_mut(|p| p.setups = p.setups.saturating_add(1));
+    }
+    next.call(e, args)
 }
 
 fn on_render(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -344,6 +359,7 @@ pub fn observe(shared: &Arc<Shared>) {
             kept().record(snap.update, p);
             p.renders = 0;
             p.captures = 0;
+            p.setups = 0;
         });
     }));
 }
@@ -464,6 +480,7 @@ mod tests {
         let frame = Frame {
             renders: 1,
             captures: 1,
+            setups: 2,
             armed: true,
             once: false,
             opacity: 0.5,
@@ -479,8 +496,8 @@ mod tests {
         let word = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
         let float = |at: usize| f32::from_bits(word(at));
         assert_eq!(
-            (1..12).map(|k| word(4 * k)).collect::<Vec<_>>(),
-            vec![42, 1, 1, 1, 0, 0.5f32.to_bits(), 1, 0, 1280, 720, 1]
+            (1..13).map(|k| word(4 * k)).collect::<Vec<_>>(),
+            vec![42, 1, 1, 2, 1, 0, 0.5f32.to_bits(), 1, 0, 1280, 720, 1]
         );
         let h = HEADER_BYTES;
         assert_eq!(word(h), 6);
@@ -509,5 +526,15 @@ mod tests {
         assert_eq!(kept.get(Some(3)).map(|(u, _)| u), Some(12), "the oldest kept");
         kept.record(2, &Frame::default());
         assert_eq!(kept.get(Some(15)).map(|(u, _)| u), Some(2), "another game");
+        // a set-up is the update's own: the next update's frame starts at none
+        let mut p = Frame {
+            setups: 1,
+            ..Frame::default()
+        };
+        kept.record(4, &p);
+        p.setups = 0;
+        kept.record(5, &p);
+        assert_eq!(kept.get(Some(4)).map(|(_, f)| f.setups), Some(1));
+        assert_eq!(kept.get(Some(5)).map(|(_, f)| f.setups), Some(0));
     }
 }

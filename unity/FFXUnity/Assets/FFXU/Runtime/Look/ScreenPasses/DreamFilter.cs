@@ -81,6 +81,29 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             return true;
         }
 
+        /// <summary>
+        /// An encoding as native <c>dream::Frame::encode_into</c> writes it (the cost run's stand-in dream, and the
+        /// tests): phase 5, the given fade and map, one call, the quads (rect in PS2 units, UVs 0..1, colour, texture).
+        /// </summary>
+        public static byte[] Encode(uint update, float fade, uint map, params (Rect Rect, Color32 Colour, Texture Texture)[] quads)
+        {
+            var b = new byte[HeaderBytes + QuadBytes * quads.Length];
+            void Wr(int at, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(at, 4), v);
+            void Fl(int at, float v) => Wr(at, (uint)BitConverter.SingleToInt32Bits(v));
+            b[0] = (byte)'D'; b[1] = (byte)'R'; b[2] = (byte)'M'; b[3] = (byte)'F';
+            Wr(4, update); Wr(8, 1); Wr(12, 5); Fl(16, fade); Wr(20, 0); Wr(24, map); Wr(28, 1); Wr(32, (uint)quads.Length);
+            for (int i = 0; i < quads.Length; i++)
+            {
+                int at = HeaderBytes + QuadBytes * i;
+                var q = quads[i];
+                Fl(at, q.Rect.xMin); Fl(at + 4, q.Rect.yMin); Fl(at + 8, q.Rect.xMax); Fl(at + 12, q.Rect.yMax);
+                Fl(at + 16, 0); Fl(at + 20, 0); Fl(at + 24, 1); Fl(at + 28, 1);
+                b[at + 32] = q.Colour.r; b[at + 33] = q.Colour.g; b[at + 34] = q.Colour.b; b[at + 35] = q.Colour.a;
+                b[at + 36] = (byte)q.Texture;
+            }
+            return b;
+        }
+
         private static uint W(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(at, 4));
         private static float F(ReadOnlySpan<byte> b, int at) => BitConverter.Int32BitsToSingle((int)W(b, at));
 

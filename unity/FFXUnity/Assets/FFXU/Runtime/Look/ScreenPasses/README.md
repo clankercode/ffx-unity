@@ -60,7 +60,8 @@ fails in these cases:
 - the filter stops while the game is held.
 
 `--dream-shots` writes `dream-off.png`, `dream-classic.png` and `dream-remastered.png` of one held frame.
-`--dream-bench` writes each look's GPU time against no filter, with the game held.
+`--dream-bench` writes each look's GPU time against no filter, with the game held. `--screen-bench` (below) measures
+the same on any field, from a stand-in of the game's state.
 
 ## The battle-entry transition
 
@@ -78,8 +79,32 @@ ffx-rust's map: `ffx-glue-other` `h4_k3::broken_render`, `ffx-vfx` `opus.rs` and
 
 | Part | File | What it does |
 | --- | --- | --- |
-| Capture | `native/ffx-unity-core/src/shatter.rs` | Chained hooks on `render` (thiscall; read after the game's own call, when `+0x75` says it drew) and `captureFrame`. Notes each piece's halves (vertex count, matrix, positions, UVs, colours), the flags and opacity, per update. Reads only. |
+| Capture | `native/ffx-unity-core/src/shatter.rs` | Chained hooks on `render` (thiscall; read after the game's own call, when `+0x75` says it drew), `captureFrame`, and the glass's set-up (`graphicBrokenScreenInitializeBlockDataWithGivenBuffer` 0x00639470, from `opus_encount4_init`). Notes each piece's halves (vertex count, matrix, positions, UVs, colours), the flags and opacity, per update. Reads only. |
 | ABI | `native/include/ffx_unity_screen.h` | `ffxu_battle_shatter(g, update, out)`: the "BRKS" encoding. |
 | Decode | `BattleShatter.cs` | The pieces, and the game's triangle lists for 6- and 8-vertex shapes. |
-| Pass | `ShatterPass.cs`, `Resources/FFXUBattleShatter.shader` | Copies FFXU's picture on the capture's update, then draws the pieces over it where the game put them this update, so the pieces move at the game's pace. |
-| Check | `ShatterSelfTest.cs` | `--selftest-shatter --battle=F,G,N`: fails when the battle starts with no transition frames, FFXU draws none, the pieces never fall, or no update comes for 5 s. `--shatter-trace=FILE` writes the raw state per update. |
+| Copy | `ShatterCopy.cs` | When FFXU copies its picture for the glass (below). |
+| Pass | `ShatterPass.cs`, `Resources/FFXUBattleShatter.shader` | Copies FFXU's picture when `ShatterCopy` says so, then draws the pieces over it where the game put them this update, so the pieces move at the game's pace. |
+| Check | `ShatterSelfTest.cs` | `--selftest-shatter --battle=F,G,N`: fails when the battle starts with no transition frames, FFXU draws none, the pieces never fall, the glass was not copied in the two updates before the first piece, or no update comes for 5 s. `--shatter-trace=FILE` writes the raw state per update. |
+| Cost | `ScreenBench.cs` | `--screen-bench=FILE` on any field (below). |
+
+### The glass
+
+The game grabs its frame on the update it first draws the pieces. By then FFXU already draws the battle, so a copy
+taken then is black. The game sets the glass up one update earlier (`opus_encount4_init` calls the set-up), while
+the field is still on screen, and FFXU copies its picture on that update only. A plain field copies nothing. When
+FFXU skips game updates (a hitch, or a game speed above the frame rate), the set-up update may never be drawn, so
+for 30 frames after a skipped update every field frame is copied. `--shatter-copy=always` copies every field frame
+(the first fix) and `--shatter-copy=off` never copies (the glass is then black); both are for the cost run.
+
+### The cost run
+
+```sh
+tools/xleft.sh run --exclusive --timeout 240 --size 1920x1080 -- --devsave=7 --language=en --assume-focus \
+    --screen-bench=FILE
+```
+
+On a held field with vsync off it times, against nothing: the gated copy and the every-frame copy, the flashback
+filter in each look (a stand-in of the game's state: its three full-screen layers as it drew them at full strength in
+room 165), and eight copies a frame of a window-sized and of a 3840×2160 picture in the camera's colour format. The
+last two give one copy's own cost, including at 4K, which x-left's 1920×1080 screen cannot open as a window. It fails
+when no GPU time is read, the game's dream textures do not read, or the gated copy copies on a plain field.
