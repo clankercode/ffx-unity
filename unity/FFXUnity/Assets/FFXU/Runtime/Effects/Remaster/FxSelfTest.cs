@@ -1,10 +1,16 @@
-// FFXU (lane R1, fx-remaster): the recreated effects' self-tests on the real game.
+// FFXU (lane R1, fx-remaster; R1b pyreflies): the recreated effects' self-tests on the real game.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using FFXU.Api;
+using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using Camera = UnityEngine.Camera;
 
 namespace FFXU.Runtime.Effects.Remaster
@@ -15,15 +21,43 @@ namespace FFXU.Runtime.Effects.Remaster
     /// boosters (F2, F4) and checks that a fiend's death effect is replaced. Both write pictures to
     /// <c>--shot-dir=</c> (<c>--shots=N</c>, <c>--shot-every-ms=</c> of effect time, <c>--shot-tag=</c>),
     /// cap the frame rate with <c>--fx-fps=N</c> (0: uncapped), and with <c>--fx-expect-classic</c> check the
-    /// opposite: the switches are off and the game's own effect is drawn.
+    /// opposite: the switches are off and the game's own effect is drawn. <c>--fx-list-frame</c> logs, at each
+    /// picture, what the game lays over the frame (its fade, filter and large effect draws).
+    /// <c>--fx-clip</c>: the pictures are a clip's frames, one per 60th of a second of effect time: the game runs
+    /// at a quarter speed while they are taken and they are written off the main thread, so none comes late.
+    /// <c>--fx-cost=N</c> (pyreflies): after the checks, the GPU time and the allocations of N bursts at their
+    /// fullest in front of the camera, frames with them against frames without, in turns, at 60 fps; the cost is
+    /// the difference of the two kinds' median segment. <c>--fx-cost-segments=M</c>: M counted segments (default 10),
+    /// after one that only settles. Each segment's line has the box's load, CPU share, GPU busy share and shader
+    /// clock, so a reading taken while something else used the box shows.
     /// </summary>
+    /// <summary>
+    /// <c>--fx-trace</c>: the native side prints every draw's key, unit, effect and owner, and every event
+    /// (the same as <c>FFXU_FX_TRACE=1</c> in the environment, for a run whose environment cannot be set).
+    /// </summary>
+    internal static class FxTrace
+    {
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void Apply()
+        {
+            // before the game is started: the native side reads it once, at its first event or draw
+            if (GameSettings.Flag("fx-trace")) Environment.SetEnvironmentVariable("FFXU_FX_TRACE", "1");
+        }
+    }
+
     internal sealed class FxSelfTest
     {
         private const int Up = 0xc8, Enter = 0x1c, F2 = 0x3c, F4 = 0x3e;
         private readonly RemasterRuntime _runtime;
         private readonly bool _pyreflies = GameSettings.Flag("selftest-fx-pyreflies"), _expectClassic = GameSettings.Flag("fx-expect-classic");
         private readonly string _dir = GameSettings.Arg("shot-dir"), _tag = GameSettings.Arg("shot-tag");
-        private readonly int _shots = Mathf.Clamp(GameSettings.Int("shots", 8), 0, 60);
+        private readonly int _shots = Mathf.Clamp(GameSettings.Int("shots", 8), 0, 400);
+        private readonly bool _clip = GameSettings.Flag("fx-clip");
+        private readonly int _cost = Mathf.Clamp(GameSettings.Int("fx-cost", 0), 0, PyreSmoke.Bursts);
+        // the segments of the cost check (with and without in turns); the cost is the median of each kind's
+        private readonly int _costSegments = Mathf.Clamp(GameSettings.Int("fx-cost-segments", 10) / 2 * 2, 4, 80);
+        private int _writing;
+        private bool _slowed;
         private readonly float _every;
         private readonly int _wanted;
         private readonly double _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
@@ -31,12 +65,22 @@ namespace FFXU.Runtime.Effects.Remaster
         private bool _done, _busy;
         private double _first = -1, _lastInput, _pauseAt = -1, _pausedNow, _pauseDrift, _minDt = double.MaxValue, _maxDt;
         private string Name => _pyreflies ? "fx-pyreflies" : "fx-footsteps";
+        // --fx-kill-times: the frames as the game plays them (no pictures, no slowing, no fps cap) from the fight's
+        // start to 4 s after the first death, each frame's wall and GPU time, before and after the death apart
+        private readonly bool _killTimes = GameSettings.Flag("fx-kill-times");
+        private readonly List<double> _wallBefore = new List<double>(), _wallAfter = new List<double>(), _gpuBefore = new List<double>(), _gpuAfter = new List<double>();
+        private ProfilerRecorder _killGpu, _killAlloc, _killMain, _killRender, _killGc;
+        private readonly List<string> _spikes = new List<string>();
+        private double _killAt = -1;
+        private string Key => _pyreflies ? EffectReplacements.DeathKey : EffectReplacements.FootstepKey(FootSurfaces.Sand);
 
         private FxSelfTest(RemasterRuntime runtime)
         {
             _runtime = runtime;
-            _every = Mathf.Max(GameSettings.Int("shot-every-ms", _pyreflies ? 600 : 450), 20) / 1000f;
+            _every = _clip ? 1 / 60f : Mathf.Max(GameSettings.Int("shot-every-ms", _pyreflies ? 600 : 450), 20) / 1000f;
             _wanted = Mathf.Max(GameSettings.Int("fx-events", _pyreflies ? 1 : 8), 1);
+            if (_killTimes) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1; _killGpu = Recorder(ProfilerCategory.Render, "GPU Frame Time"); _killAlloc = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
+                _killMain = Recorder(ProfilerCategory.Internal, "Main Thread"); _killRender = Recorder(ProfilerCategory.Internal, "Render Thread"); _killGc = Recorder(ProfilerCategory.Scripts, "GC.Collect"); }
             if (int.TryParse(GameSettings.Arg("fx-fps"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps))
             {
                 QualitySettings.vSyncCount = 0;
@@ -55,6 +99,17 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_events++ < 3)
                 Debug.Log($"ffx selftest {Name}: event kind {e.Kind} update {e.Update} slot {e.Slot} a {e.A:x} b {e.B:x} c {e.C:x} d {e.D:x} serial {e.Serial} key {EffectReplacements.KeyOf(e, s.World.Level)}");
         }
+        // The game made an event and nothing took it. For the event this test is about that is its failure, told
+        // at once with the reason (no handler, a switch off, or the handler's own refusal), not at the timeout.
+        internal void Left(in FxEvent e, Snapshot s)
+        {
+            if (_done || _expectClassic || !Mine(e)) return;
+            // not this test's: a step on a surface without a name, a party member's death
+            if (EffectReplacements.KeyOf(e, s.World.Level) is not string key || key != Key || _pyreflies && !PyreSmoke.IsFiendDeath(e)) return;
+            var handler = EffectReplacements.Find(key);
+            Finish(false, $"the game's {key} event (update {e.Update}) was left to the game's own effect: "
+                + (EffectReplacements.WhyOff(key) ?? $"its replacement refused it [{handler?.Describe()}]") + "; " + Summary());
+        }
         internal void Fired(in FxEvent e)
         {
             if (!Mine(e)) return;
@@ -72,6 +127,8 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (s.World.Map != 70 || !s.World.PlayerControl || world.ModelsPending != 0 || world.Posed.Models == 0) return;
                 foreach (var overlay in UnityEngine.Object.FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
                 foreach (var overlay in UnityEngine.Object.FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
+                // nothing to wait for when the effect has no replacement switched on
+                if (!_expectClassic && EffectReplacements.WhyOff(Key) is string off) { Finish(false, $"nothing replaces {Key}: {off}"); return; }
                 if (_pyreflies && !host.Game.RequestBattle(3, 0, 0)) return;
                 _phase = 1;
                 return;
@@ -80,11 +137,14 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 _frames++;
                 if (dt > 0) { _minDt = Math.Min(_minDt, dt); _maxDt = Math.Max(_maxDt, dt); }
+                if (_killTimes && KillTimes(host, world, s, now)) return;
                 if (_pyreflies) Fight(host, world, s, now);
                 else host.Tap(Up, 0.25);
                 bool wanted = _expectClassic ? _events >= _wanted : _fired >= _wanted;
                 if (_dir != null && _first >= 0 && _captured < _shots)
                 {
+                    // a clip's frames: the game at its slowest, so a frame's picture is read back before the next is due
+                    if (_clip && !_slowed) { _slowed = true; host.Game.SetSpeed(0.25); }
                     if (!_busy && _runtime.Now >= _first + (_captured + 0.5) * _every)
                     {
                         _busy = true;
@@ -92,7 +152,8 @@ namespace FFXU.Runtime.Effects.Remaster
                     }
                     return;
                 }
-                if (!wanted || _busy) return;
+                if (!wanted || _busy || Volatile.Read(ref _writing) > 0) return;
+                if (_slowed) { _slowed = false; host.Game.SetSpeed(1); }
                 if (_expectClassic)
                 {
                     var steps = EffectReplacements.Find(EffectReplacements.FootstepKey(FootSurfaces.Sand));
@@ -112,31 +173,273 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (now < _pauseAt + 0.6) { _pausedNow = _runtime.Now; return; }
                 _pausedFrames++;
                 _pauseDrift = Math.Max(_pauseDrift, Math.Abs(_runtime.Now - _pausedNow));
-                if (now < _pauseAt + 1.4) return;
-                host.Game.SetPaused(false);
-                var handler = EffectReplacements.Find(_pyreflies ? EffectReplacements.DeathKey : EffectReplacements.FootstepKey(FootSurfaces.Sand));
+                // long enough to see the clock held over several frames, however slowly the frames come
+                if (now < _pauseAt + 1.4 || _pausedFrames < 6 && now < _pauseAt + 12) return;
+                var handler = EffectReplacements.Find(Key);
                 // a capture shown without its owners may have shown the game's own effect for a frame
-                bool ok = _runtime.Taken >= _wanted && EffectReplacements.SkippedDraws > 0 && handler != null && handler.Started >= _wanted
+                // every fiend's model was there before the fight, so every burst must have come from its body
+                // and every burst is drawn by the pyreflies' own pass (in the renderer's own it is under the map's sheets)
+                bool bodies = !(handler is PyreSmoke p) || p.FromBody == p.Started && p.PassFrames > 0;
+                bool ok = _runtime.Taken >= _wanted && EffectReplacements.SkippedDraws > 0 && handler != null && handler.Started >= _wanted && bodies
                     && _pausedFrames > 3 && _pauseDrift == 0 && EffectsRuntime.Instance.Draw.FxOwnerMisses == 0
                     && EffectsRuntime.Instance.Draw.FxEarlyDraws == 0;
+                // the cost is taken with the game still paused: nothing else in the frame changes meanwhile
+                if (ok && _cost > 0 && handler is PyreSmoke) { _summary = Summary(); _phase = 3; StartCost(); return; }
+                host.Game.SetPaused(false);
                 Finish(ok, Summary());
+                return;
             }
+            if (_phase == 3 && Cost((PyreSmoke)EffectReplacements.Find(Key), now))
+            {
+                host.Game.SetPaused(false);
+                Finish(_costOk, _summary);
+            }
+        }
+
+        // ---- the frames of a kill as the game plays it (--fx-kill-times) ----
+
+        // true while it is timing (the test's own pictures and checks wait)
+        private bool KillTimes(GameHost host, StateView3D world, Snapshot s, double now)
+        {
+            if (_done) return true;
+            double wall = Time.unscaledDeltaTime * 1000;
+            double gpu = _killGpu.Valid && _killGpu.LastValue > 0 ? _killGpu.LastValue * 1e-6 : 0;
+            int fiends = 0;
+            // a frame over 20 ms: what was going on in it (only the slow ones, so nothing is allocated for the rest)
+            if (wall > 20 && _spikes.Count < 40)
+            {
+                // the project's frame timing stats are off: the profiler's own counters instead
+                static string Ms(ProfilerRecorder r) => r.Valid && r.LastValue > 0 ? $"{r.LastValue * 1e-6:F2} ms" : "?";
+                string timing = $"main thread {Ms(_killMain)}, render thread {Ms(_killRender)}, GC collect {Ms(_killGc)}, GPU {gpu:F2} ms";
+                long gc = _killAlloc.Valid ? _killAlloc.LastValue : -1;
+                _spikes.Add($"{wall:F1} ms at update {s.Update} ({(_first < 0 && !(_expectClassic && _events > 0) ? "before" : $"{now - _killAt:F2} s after")} the death): {timing}; "
+                    + $"GC allocated {gc} B, GC collections so far {GC.CollectionCount(0)}; models pending {world.ModelsPending}, models {world.Posed.Models}");
+            }
+            if (_first < 0 && !(_expectClassic && _events > 0))
+            {
+                // before the death: the fight as it is, the last 4 s kept
+                _wallBefore.Add(wall); _gpuBefore.Add(gpu);
+                if (_wallBefore.Count > 1200) { _wallBefore.RemoveAt(0); _gpuBefore.RemoveAt(0); }
+                if (_pyreflies) Fight(host, world, s, now);
+                return true;
+            }
+            if (_killAt < 0) _killAt = now;
+            if (now < _killAt + 4)
+            {
+                _wallAfter.Add(wall); _gpuAfter.Add(gpu);
+                if (_pyreflies) Fight(host, world, s, now);
+                if (EffectReplacements.Find(Key) is PyreSmoke p) fiends = Math.Max(fiends, p.Showing);
+                _mostShowing = Math.Max(_mostShowing, fiends);
+                return true;
+            }
+            _killGpu.Dispose(); _killAlloc.Dispose(); _killMain.Dispose(); _killRender.Dispose(); _killGc.Dispose();
+            foreach (var spike in _spikes) Debug.Log($"ffx selftest {Name}: KILL TIMES spike {spike}");
+            string Stats(List<double> v) => v.Count == 0 ? "none" : $"mean {v.Average():F2}, p99 {Percentile(v, 0.99):F2}, max {v.Max():F2} ms";
+            Debug.Log($"ffx selftest {Name}: KILL TIMES at {Screen.width}x{Screen.height}, effects={EffectReplacements.Describe()}, no fps cap, "
+                + $"{SystemInfo.graphicsDeviceName}: before the death {_wallBefore.Count} frames, wall {Stats(_wallBefore)}, GPU {Stats(_gpuBefore.Where(g => g > 0).ToList())}; "
+                + $"4 s from the death {_wallAfter.Count} frames, wall {Stats(_wallAfter)}, GPU {Stats(_gpuAfter.Where(g => g > 0).ToList())}; "
+                + $"{_wallAfter.Count(w => w > 10)} frame(s) over 10 ms after the death ({_wallBefore.Count(w => w > 10)} before); most bursts at once {_mostShowing}; box {Box()}");
+            Finish(true, Summary());
+            return true;
+        }
+        private int _mostShowing;
+
+        private static double Percentile(List<double> values, double q)
+        {
+            var sorted = new List<double>(values); sorted.Sort();
+            return sorted[Math.Min(sorted.Count - 1, (int)Math.Floor(q * sorted.Count))];
+        }
+
+        // ---- the cost of the bursts: frames with them against frames without, in turns (as the battle bar's) ----
+
+        // one fiend's size for every design and run (the fight's own kills differ: 5.7 to 10.8 seen), so costs compare
+        private const double Segment = 3, CostTime = 2.5, CostDepth = 60, CostRadius = 10.5;
+        private string _summary;
+        private bool _costOk, _costPicture;
+        private int _segment = -1, _n;
+        private double _segmentAt, _gpuSum, _frameSum;
+        private long _allocSum;
+        private readonly double[] _gpu = new double[2], _frameMs = new double[2], _alloc = new double[2];
+        private readonly int[] _segments = new int[2];
+        private readonly List<double>[] _gpuOf = { new List<double>(), new List<double>() };
+        private readonly List<double> _paired = new List<double>();
+        private long _cpuBusy, _cpuAll;
+        // the GPU's memory clock (amdgpu drops it at light load, and every frame slows): a segment counts only at the
+        // clock the first one had; others are logged and left out
+        private string _memoryClock, _firstMemoryClock;
+        private int _leftOut;
+        private ProfilerRecorder _gpuRecorder, _allocRecorder;
+        private readonly FrameTiming[] _timings = new FrameTiming[1];
+
+        private void StartCost()
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            _gpuRecorder = Recorder(ProfilerCategory.Render, "GPU Frame Time");
+            _allocRecorder = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
+            Debug.Log($"ffx selftest {Name}: cost on {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), {Screen.width}x{Screen.height}, {_costSegments} segments; box {Box()}");
+        }
+        private static double Median(List<double> values)
+        {
+            if (values.Count == 0) return 0;
+            var sorted = new List<double>(values); sorted.Sort();
+            int m = sorted.Count / 2;
+            return sorted.Count % 2 == 1 ? sorted[m] : 0.5 * (sorted[m - 1] + sorted[m]);
+        }
+        private static string Spread(List<double> values)
+        {
+            if (values.Count == 0) return "none";
+            var sorted = new List<double>(values); sorted.Sort();
+            return $"{sorted.Count} pairs from {sorted[0]:F3} to {sorted[sorted.Count - 1]:F3}";
+        }
+
+        // the box's state, read at segment ends only (it allocates; the frames measured do not): load average, the
+        // CPU's busy share since the last reading, and the Radeon's busy share and shader clock (amdgpu's sysfs)
+        private string Box()
+        {
+            var text = new System.Text.StringBuilder();
+            try
+            {
+                var load = File.ReadAllText("/proc/loadavg").Split(' ');
+                text.Append($"load {load[0]} {load[1]}");
+                var cpu = File.ReadAllLines("/proc/stat")[0].Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                long all = 0, idle = long.Parse(cpu[4], CultureInfo.InvariantCulture) + long.Parse(cpu[5], CultureInfo.InvariantCulture);
+                for (int i = 1; i < cpu.Length && i <= 8; i++) all += long.Parse(cpu[i], CultureInfo.InvariantCulture);
+                if (_cpuAll > 0 && all > _cpuAll) text.Append($", CPU busy {100.0 * ((all - idle) - _cpuBusy) / (all - _cpuAll):F0} % of {Environment.ProcessorCount} cores");
+                _cpuAll = all; _cpuBusy = all - idle;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is FormatException || e is IndexOutOfRangeException) { text.Append("load unknown"); }
+            try
+            {
+                foreach (var card in Directory.GetDirectories("/sys/class/drm", "card?"))
+                {
+                    string busy = Path.Combine(card, "device", "gpu_busy_percent"), clock = Path.Combine(card, "device", "pp_dpm_sclk"),
+                        memory = Path.Combine(card, "device", "pp_dpm_mclk"), heat = Path.Combine(card, "device", "hwmon");
+                    if (!File.Exists(busy)) continue;
+                    text.Append($", {Path.GetFileName(card)} busy {File.ReadAllText(busy).Trim()} %");
+                    if (File.Exists(clock))
+                        foreach (var line in File.ReadAllLines(clock))
+                            if (line.EndsWith("*", StringComparison.Ordinal)) text.Append($", shader clock {line.Split(':')[1].Trim().TrimEnd('*').Trim()}");
+                    if (File.Exists(memory))
+                        foreach (var line in File.ReadAllLines(memory))
+                            if (line.EndsWith("*", StringComparison.Ordinal)) text.Append($", memory clock {_memoryClock = line.Split(':')[1].Trim().TrimEnd('*').Trim()}");
+                    if (Directory.Exists(heat))
+                        foreach (var sensor in Directory.GetDirectories(heat))
+                            if (File.Exists(Path.Combine(sensor, "temp1_input")))
+                                text.Append($", {int.Parse(File.ReadAllText(Path.Combine(sensor, "temp1_input")).Trim(), CultureInfo.InvariantCulture) / 1000} C");
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is FormatException) { text.Append(", GPU state unknown"); }
+            return text.ToString();
+        }
+
+        private static ProfilerRecorder Recorder(ProfilerCategory category, string name)
+        {
+            try { return ProfilerRecorder.StartNew(category, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        // true when done
+        private bool Cost(PyreSmoke pyreflies, double now)
+        {
+            if (_segment < 0 || now - _segmentAt >= Segment)
+            {
+                if (_segment > 0 && _n > 0)
+                {
+                    int on = _segment % 2 == 1 ? 1 : 0;
+                    string box = Box();
+                    if (_firstMemoryClock == null) _firstMemoryClock = _memoryClock ?? "";
+                    bool steady = (_memoryClock ?? "") == _firstMemoryClock;
+                    if (!steady) _leftOut++;
+                    else
+                    {
+                        _gpu[on] += _gpuSum / _n; _frameMs[on] += _frameSum / _n; _alloc[on] += (double)_allocSum / _n;
+                        _segments[on]++;
+                        _gpuOf[on].Add(_gpuSum / _n);
+                        // each segment with bursts against the mean of the two without on either side of it
+                        var off = _gpuOf[0];
+                        if (on == 0 && _gpuOf[1].Count > 0 && off.Count >= 2) _paired.Add(_gpuOf[1][_gpuOf[1].Count - 1] - 0.5 * (off[off.Count - 1] + off[off.Count - 2]));
+                    }
+                    Debug.Log($"ffx selftest {Name}: cost segment {_segment} ({(on == 1 ? _cost + " burst(s)" : "none")}){(steady ? "" : " LEFT OUT (memory clock moved)")}: {_n} frames, GPU {_gpuSum / _n:F3} ms, frame {_frameSum / _n:F2} ms, {(double)_allocSum / _n:F1} B allocated a frame; box {box} [{pyreflies.Describe()}]");
+                }
+                _segment++;
+                if (_segment == _costSegments + 1)
+                {
+                    pyreflies.Kill();
+                    _gpuRecorder.Dispose(); _allocRecorder.Dispose();
+                    int a = Math.Max(1, _segments[1]), b = Math.Max(1, _segments[0]);
+                    double withMedian = Median(_gpuOf[1]), withoutMedian = Median(_gpuOf[0]);
+                    double gpu = withMedian - withoutMedian, alloc = _alloc[1] / a - _alloc[0] / b;
+                    // under the budget, and no garbage of the bursts' own (the frame's other allocations are in both)
+                    // half the segments of each kind must be at the first memory clock for a figure at all
+                    bool enough = _gpuOf[1].Count >= _costSegments / 4 && _gpuOf[0].Count >= _costSegments / 4;
+                    _costOk = enough && _gpu[1] > 0 && gpu < 0.3 && alloc < 1;
+                    Debug.Log($"ffx selftest {Name}: COST of {_cost} burst(s) per frame at 60 fps, {Screen.width}x{Screen.height}: GPU {gpu:F3} ms "
+                        + $"(medians of {_gpuOf[1].Count} segments with, {withMedian:F3}, and {_gpuOf[0].Count} without, {withoutMedian:F3}; the means' difference {_gpu[1] / a - _gpu[0] / b:F3}; "
+                        + $"each with-segment against its neighbours: median {Median(_paired):F3}, {Spread(_paired)}; {_leftOut} segment(s) left out, memory clock {_firstMemoryClock}{(enough ? "" : ", TOO FEW SEGMENTS AT ONE CLOCK")}); box at the end {Box()}; "
+                        + $"allocations {_alloc[1] / a:F1} B a frame with, {_alloc[0] / b:F1} B without; budget 0.3 ms: {(_costOk ? "within" : "NOT within")}");
+                    Application.targetFrameRate = -1;
+                    return true;
+                }
+                // bursts at their fullest, standing still (the game is paused); none in the frames between; the first
+                // segment (none) only settles the box after the pause checks and is not counted
+                if (_segment == 0) { pyreflies.Kill(); _segmentAt = now; _n = -30; _gpuSum = _frameSum = 0; _allocSum = 0; return false; }
+                if (_segment % 2 == 1) { if (!pyreflies.Show(_cost, (float)CostTime, (float)CostDepth, (float)CostRadius)) { _costOk = false; return true; } }
+                else pyreflies.Kill();
+                _segmentAt = now; _n = -30; _gpuSum = _frameSum = 0; _allocSum = 0;
+                return false;
+            }
+            // the first half second of a segment settles
+            if (++_n <= 0)
+            {
+                if (_n == 0)
+                {
+                    _gpuSum = _frameSum = 0; _allocSum = 0;
+                    // one picture of what is measured
+                    if (_segment == 1 && _dir != null && !_costPicture) { _costPicture = true; _segmentAt += 1; _n = -60; EffectsRuntime.Instance.StartCoroutine(Capture(0, "cost")); }
+                }
+                return false;
+            }
+            double ms = _gpuRecorder.Valid && _gpuRecorder.LastValue > 0 ? _gpuRecorder.LastValue * 1e-6 : 0;
+            if (ms <= 0)
+            {
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, _timings) > 0) ms = _timings[0].gpuFrameTime;
+            }
+            _gpuSum += ms;
+            if (_allocRecorder.Valid) _allocSum += _allocRecorder.LastValue;
+            _frameSum += Time.unscaledDeltaTime * 1000;
+            return false;
         }
 
         private void Fight(GameHost host, StateView3D world, Snapshot s, double now)
         {
-            if (!s.World.Battle || !world.MapLevel.StartsWith("/btlmap/", StringComparison.Ordinal) || world.Posed.Models < 2) return;
+            if (!s.World.Battle || !world.MapLevel.StartsWith("/btlmap/", StringComparison.Ordinal) || world.Posed.Models < 2) { Why(s, world, "waiting for the battle"); return; }
+            // Every fighter's model first: on a machine that has not imported them yet a fiend can die before its
+            // model is there, and its pyreflies then start from the event's place, not from its body.
+            if (world.ModelsPending != 0) { Why(s, world, $"waiting for {world.ModelsPending} model(s)"); return; }
             if (now - _lastInput < 0.55) return;
             _lastInput = now;
-            // the game's own boosters end the fight quickly and the same way every run
-            if (!s.Boosters.Powerup) host.Tap(F2);
-            else if (!s.Boosters.AutoBattle) host.Tap(F4);
-            else if (s.Menus.BattleCursor >= 0) host.Tap(Enter);
+            // the game's own boosters end the fight quickly and the same way every run; each press lasts three of
+            // the game's updates (a frame here may span several updates, so a press timed by the clock can be missed)
+            if (!s.Boosters.Powerup) { host.TapUpdates(F2, 3); Why(s, world, "F2"); }
+            else if (!s.Boosters.AutoBattle) { host.TapUpdates(F4, 3); Why(s, world, "F4"); }
+            else { host.TapUpdates(Enter, 3); Why(s, world, "Enter"); }
+        }
+
+        // what the fight is waiting for, each time it changes
+        private string _why;
+        private void Why(Snapshot s, StateView3D world, string what)
+        {
+            string line = $"{what}: battle {s.World.Battle}, level {world.MapLevel}, {world.Posed.Models} model(s), power-up {s.Boosters.Powerup}, auto-battle {s.Boosters.AutoBattle}, cursor {s.Menus.BattleCursor}, control {s.World.PlayerControl}";
+            if (line == _why) return;
+            _why = line;
+            Debug.Log($"ffx selftest {Name}: {line} (update {s.Update})");
         }
 
         private string Summary()
         {
-            var handler = EffectReplacements.Find(_pyreflies ? EffectReplacements.DeathKey : EffectReplacements.FootstepKey(FootSurfaces.Sand));
+            var handler = EffectReplacements.Find(Key);
             var camera = StateView3D.ClassicCamera;
             return $"{_events} event(s) from the game, {_runtime.Taken} taken, {_fired} shown, {EffectReplacements.SkippedDraws} classic draw(s) skipped, "
                 + (camera == null ? "" : $"camera at {camera.transform.position} depth mode {camera.depthTextureMode}, ")
@@ -182,29 +485,169 @@ namespace FFXU.Runtime.Effects.Remaster
             Debug.Log(text.ToString());
         }
 
-        private IEnumerator Capture(uint update)
+        // --fx-list-death: under Classic, every draw of a fiend's death effect (owner word of kind 4) at a picture:
+        // its form (lines or triangles), blend, texture, vertex count, size in the picture and colour range, so the
+        // parts of the game's own effect (the points, their beams, the smoke) can be told apart and named
+        private readonly bool _listDeath = GameSettings.Flag("fx-list-death");
+        private readonly HashSet<string> _dumped = new HashSet<string>();
+        private void ListDeath(int width, int height)
         {
+            var draw = EffectsRuntime.Instance.Draw;
+            var camera = StateView3D.ClassicCamera;
+            if (camera == null) return;
+            var text = new System.Text.StringBuilder($"ffx selftest {Name}: death draws of capture {draw.Capture.Update}:");
+            int listed = 0, other = 0;
+            for (int i = 0; i < draw.Capture.Draws.Count && listed < 200; i++)
+            {
+                var d = draw.Capture.Draws[i];
+                uint owner = draw.FxOwner(i);
+                if (owner >> 24 != 4u || d.Vertices == 0) { other++; continue; }
+                float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, near = float.MaxValue;
+                Color lo = new Color(9, 9, 9, 9), hi = new Color(-9, -9, -9, -9);
+                for (int k = d.First; k < d.First + d.Vertices; k++)
+                {
+                    var c = draw.Capture.Colours[k];
+                    lo = new Color(Mathf.Min(lo.r, c.r), Mathf.Min(lo.g, c.g), Mathf.Min(lo.b, c.b), Mathf.Min(lo.a, c.a));
+                    hi = new Color(Mathf.Max(hi.r, c.r), Mathf.Max(hi.g, c.g), Mathf.Max(hi.b, c.b), Mathf.Max(hi.a, c.a));
+                    var p = camera.WorldToScreenPoint(draw.Capture.Positions[k]);
+                    if (!(p.z > 0)) continue;
+                    float x = p.x * width / camera.pixelWidth, y = height - p.y * height / camera.pixelHeight;
+                    x0 = Mathf.Min(x0, x); x1 = Mathf.Max(x1, x); y0 = Mathf.Min(y0, y); y1 = Mathf.Max(y1, y); near = Mathf.Min(near, p.z);
+                }
+                var look = EffectDrawView.LookOf(d, draw.Capture.Blends);
+                string texture = d.Texture ?? "";
+                texture = texture.Substring(texture.LastIndexOf('/') + 1);
+                // the first primitive's own size: a quad's sides, or a line's length, in pixels
+                string first = "";
+                if (d.Vertices >= 2)
+                {
+                    Vector3 a = camera.WorldToScreenPoint(draw.Capture.Positions[d.First]), b = camera.WorldToScreenPoint(draw.Capture.Positions[d.First + 1]);
+                    first = $" first edge {Vector2.Distance(a, b) * width / camera.pixelWidth:F1} px";
+                    if (d.Vertices >= 3) first += $", second {Vector2.Distance(b, camera.WorldToScreenPoint(draw.Capture.Positions[d.First + 2])) * width / camera.pixelWidth:F1} px";
+                    var uv0 = draw.Capture.Uvs[d.First]; var uv1 = draw.Capture.Uvs[d.First + 1];
+                    first += $", uv {uv0.x:F2},{uv0.y:F2} -> {uv1.x:F2},{uv1.y:F2}";
+                }
+                text.Append($"\n  death draw {i} owner {owner:x} {(d.LineList ? "lines" : "triangles")} {d.Vertices} vertices {d.IndexCount} indices pass {d.Pass} flags {d.Flags:x} technique {d.Technique} "
+                    + $"blend {look.Src}/{look.Dst} {look.Op} form {look.Form} test {look.Test} write {look.Write} texture {texture} "
+                    + $"x {x0:F0}..{x1:F0} y {y0:F0}..{y1:F0} depth {near:F0}{first} colour ({lo.r:F2}..{hi.r:F2}, {lo.g:F2}..{hi.g:F2}, {lo.b:F2}..{hi.b:F2}, a {lo.a:F2}..{hi.a:F2})");
+                listed++;
+                // every vertex of the first draw of each kind (flags, technique, vertex count), once a run: the shape
+                string kind = $"{d.Flags:x}/{d.Technique}/{d.Vertices}";
+                if (_dumped.Add(kind) && _dumped.Count <= 24)
+                {
+                    text.Append($"\n    vertices of {kind} (screen x, y, depth; uv; colour), indices");
+                    for (int k = d.First; k < d.First + d.Vertices; k++)
+                    {
+                        var p = camera.WorldToScreenPoint(draw.Capture.Positions[k]);
+                        var c = draw.Capture.Colours[k]; var uv = draw.Capture.Uvs[k]; var w = draw.Capture.Positions[k];
+                        text.Append($"\n    v{k - d.First} {p.x * width / camera.pixelWidth:F1} {height - p.y * height / camera.pixelHeight:F1} {p.z:F2} world ({w.x:F2}, {w.y:F2}, {w.z:F2}) uv {uv.x:F3} {uv.y:F3} colour {c.r:F2} {c.g:F2} {c.b:F2} {c.a:F3}");
+                    }
+                    text.Append("\n    indices");
+                    for (int k = d.IndexFirst; k < d.IndexFirst + d.IndexCount && k < draw.Capture.Indices.Length; k++) text.Append($" {draw.Capture.Indices[k]}");
+                }
+            }
+            text.Append($"\n  and {other} other draw(s)");
+            Debug.Log(text.ToString());
+        }
+
+        // --fx-list-frame: what the game itself lays over the frame at a picture: its screen fade, filter and
+        // distortion, and each of its effect draws that covers a good part of the view (pass, blend, mean colour),
+        // in the order they are drawn. For telling what dims or tints a recreated effect drawn before them.
+        private readonly bool _listFrame = GameSettings.Flag("fx-list-frame");
+        private void ListFrame()
+        {
+            var fx = EffectsRuntime.Instance;
+            var draw = fx.Draw;
+            var camera = StateView3D.ClassicCamera;
+            if (camera == null) return;
+            var text = new System.Text.StringBuilder($"ffx selftest {Name}: frame of capture {draw.Capture.Update}: "
+                + $"fade {fx.Fade.Visible} {fx.Fade.Colour} blend {fx.Fade.Blend}, distortion {fx.Distortion.Visible}, filter {fx.Filter.Visible}");
+            foreach (var (colour, subtract) in fx.Filter.Shown)
+                if (colour.a > 0) text.Append($" [{colour}{(subtract ? " subtract" : "")}]");
+            text.Append($", glow {Shader.GetGlobalVector("_ffx_glow")} after main {draw.Capture.GlowAfterMain}, brightness {FFXU.Runtime.UI.OptionsPanel.Brightness}, "
+                + $"{draw.Capture.Draws.Count} draw(s), shown {draw.Shown.Draws}");
+            int lines = 0, small = 0;
+            for (int i = 0; i < draw.Capture.Draws.Count; i++)
+            {
+                var d = draw.Capture.Draws[i];
+                if (d.Pass > EffectDrawView.PassAfterPost || d.Vertices == 0) continue;
+                float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, near = float.MaxValue, far = float.MinValue;
+                var sum = new Color(0, 0, 0, 0);
+                int front = 0;
+                for (int k = d.First; k < d.First + d.Vertices; k++)
+                {
+                    sum += draw.Capture.Colours[k];
+                    var v = camera.WorldToViewportPoint(draw.Capture.Positions[k]);
+                    if (!(v.z > 0)) continue;
+                    front++;
+                    x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x); y0 = Mathf.Min(y0, v.y); y1 = Mathf.Max(y1, v.y);
+                    near = Mathf.Min(near, v.z); far = Mathf.Max(far, v.z);
+                }
+                // the part of the view its bounds cover (a draw with points behind the camera may cover more)
+                float area = front == 0 ? 0 : Mathf.Max(0, Mathf.Min(x1, 1) - Mathf.Max(x0, 0)) * Mathf.Max(0, Mathf.Min(y1, 1) - Mathf.Max(y0, 0));
+                if (area < 0.04f && front == d.Vertices || lines >= 60) { small++; continue; }
+                var look = EffectDrawView.LookOf(d, draw.Capture.Blends);
+                var mean = sum / d.Vertices;
+                string texture = d.Texture ?? "";
+                texture = texture.Substring(texture.LastIndexOf('/') + 1);
+                text.Append($"\n  draw {i} pass {d.Pass} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} flags {d.Flags:x} technique {d.Technique} {d.Vertices} vertices ({front} in front) "
+                    + $"covers {area:F2} x {x0:F2}..{x1:F2} y {y0:F2}..{y1:F2} depth {near:F0}..{far:F0} mean colour ({mean.r:F2}, {mean.g:F2}, {mean.b:F2}, {mean.a:F2}) "
+                    + $"blend {look.Src}/{look.Dst} {look.Op} alpha {look.SrcAlpha}/{look.DstAlpha} mask {look.Mask} test {look.Test} write {look.Write} form {look.Form} texture {texture}");
+                lines++;
+            }
+            text.Append($"\n  and {small} smaller draw(s)");
+            Debug.Log(text.ToString());
+        }
+
+        private IEnumerator Capture(uint update, string named = null)
+        {
+            // the moment the picture is of (the frame's, not the later one the file is written at)
+            double at = _runtime.Now - _first;
             yield return new WaitForEndOfFrame();
             Texture2D rgba = null, rgb = null;
             try
             {
                 string dir = Path.GetFullPath(_dir);
                 Directory.CreateDirectory(dir);
-                string path = Path.Combine(dir, $"{Name}{(_tag == null ? "" : "-" + _tag)}-{_captured:00}.png");
+                string path = Path.Combine(dir, $"{Name}{(_tag == null ? "" : "-" + _tag)}-{(named ?? _captured.ToString(_clip ? "000" : "00", CultureInfo.InvariantCulture))}.png");
                 rgba = ScreenCapture.CaptureScreenshotAsTexture();
+                if (_clip && named == null)
+                {
+                    // a clip's frame: only the read-back here; the PNG is made and written by a worker
+                    var pixels = rgba.GetPixels32();
+                    int width = rgba.width, height = rgba.height;
+                    Interlocked.Increment(ref _writing);
+                    Task.Run(() =>
+                    {
+                        try
+                        {
+                            var bytes = new byte[pixels.Length * 3];
+                            for (int i = 0, o = 0; i < pixels.Length; i++) { bytes[o++] = pixels[i].r; bytes[o++] = pixels[i].g; bytes[o++] = pixels[i].b; }
+                            File.WriteAllBytes(path, ImageConversion.EncodeArrayToPNG(bytes, GraphicsFormat.R8G8B8_SRGB, (uint)width, (uint)height));
+                        }
+                        catch (Exception e) { Debug.LogError($"ffx selftest {Name}: picture {path} not written: {e.Message}"); }
+                        finally { Interlocked.Decrement(ref _writing); }
+                    });
+                    Debug.Log($"ffx selftest {Name}: picture {path} at update {update}, effect time {at:F3} s [{EffectReplacements.Find(Key)?.Describe()}]");
+                    _captured++; _busy = false;
+                    yield break;
+                }
                 // the classic target's alpha is a blend channel, not the picture's transparency
                 rgb = new Texture2D(rgba.width, rgba.height, TextureFormat.RGB24, false);
                 rgb.SetPixels32(rgba.GetPixels32()); rgb.Apply();
                 File.WriteAllBytes(path, rgb.EncodeToPNG());
-                Debug.Log($"ffx selftest {Name}: picture {path} at update {update}, effect time {_runtime.Now - _first:F3} s");
+                Debug.Log($"ffx selftest {Name}: picture {path} at update {update}, effect time {at:F3} s [{EffectReplacements.Find(Key)?.Describe()}]");
+                if (named != null) yield break;
                 if (_listQuads) ListQuads(rgba.width, rgba.height);
+                if (_listFrame) ListFrame();
+                if (_listDeath) ListDeath(rgba.width, rgba.height);
             }
             finally
             {
                 if (rgba != null) UnityEngine.Object.Destroy(rgba);
                 if (rgb != null) UnityEngine.Object.Destroy(rgb);
             }
-            _captured++; _busy = false;
+            if (named == null) { _captured++; _busy = false; }
         }
 
         private void Finish(bool success, string note)

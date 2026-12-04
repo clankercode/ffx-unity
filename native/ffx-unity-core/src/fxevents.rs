@@ -376,6 +376,51 @@ impl Seen {
     }
 }
 
+/// The owners of particle draws, remembered by draw key from one update to
+/// the next.
+///
+/// A death effect's unit ends about four seconds after the death, and the
+/// particles it made are drawn for a second or so more: their objects are no
+/// longer in any unit's part, so [`PartObjects`] cannot name them (seen
+/// 2026-12-04: of the 237 particle keys drawn without an owner after a
+/// fiend's death, 209 had the death's owner until the update its unit ended).
+/// A particle draw without an owner keeps the one its key had, as long as the
+/// key was drawn in each update since (an object's address is used again by
+/// later effects, but not while it is still being drawn).
+#[derive(Debug, Default)]
+pub struct Kept {
+    /// draw key -> (owner, the last update it was drawn in)
+    keys: HashMap<u64, (u32, u32)>,
+}
+
+impl Kept {
+    /// A key not drawn for this many updates is forgotten.
+    const GAP: u32 = 2;
+
+    /// The owner of the particle draw `key` in update `update`: `found` (what
+    /// the units say) when that names one, else the owner the key had while
+    /// it has been drawn without a break.
+    pub fn name(&mut self, key: u64, update: u32, found: u32) -> u32 {
+        if found != 0 {
+            self.keys.insert(key, (found, update));
+            return found;
+        }
+        match self.keys.get_mut(&key) {
+            Some((owner, last)) if update.wrapping_sub(*last) <= Self::GAP => {
+                *last = update;
+                *owner
+            }
+            _ => 0,
+        }
+    }
+
+    /// Drops the keys not drawn lately (once an update, after its draws).
+    pub fn forget(&mut self, update: u32) {
+        self.keys
+            .retain(|_, (_, last)| update.wrapping_sub(*last) <= Self::GAP);
+    }
+}
+
 #[derive(Default)]
 struct State {
     events: VecDeque<Event>,
@@ -383,6 +428,7 @@ struct State {
     serial: u32,
     kick: Option<Kick>,
     seen: Seen,
+    kept: Kept,
     owners: VecDeque<Arc<Owners>>,
 }
 
@@ -753,7 +799,8 @@ pub fn observe(shared: &Arc<Shared>) {
             return;
         };
         let m = Live(shared.arena());
-        let mut s = state();
+        let mut guard = state();
+        let s = &mut *guard;
         s.seen.forget(snap.update);
         let any = !s.seen.walks.is_empty() || !s.seen.deaths.is_empty();
         let parts = if any {
@@ -772,10 +819,12 @@ pub fn observe(shared: &Arc<Shared>) {
                 } else if lo == 0 {
                     owner_of(&m, &s.seen, hi)
                 } else {
-                    parts.owner_of(&m, &s.seen, hi)
+                    let found = parts.owner_of(&m, &s.seen, hi);
+                    s.kept.name(d.key, frame.update, found)
                 }
             })
             .collect();
+        s.kept.forget(frame.update);
         if trace() && any {
             for (i, (d, w)) in frame.draws.iter().zip(&draws).enumerate() {
                 #[allow(clippy::cast_possible_truncation)] // the high word
@@ -795,8 +844,17 @@ pub fn observe(shared: &Arc<Shared>) {
                     let at = units + of_record * UNIT_SIZE;
                     (of_record, m.u16(at + 0x1a), m.u16(at + 0x1c), m.u32(at))
                 });
+                // a particle draw's unit, by its object: (unit, its effect record, the record's effect id)
+                #[allow(clippy::cast_possible_truncation)] // the low word
+                let part = (d.key as u32 != 0)
+                    .then(|| parts.objects.get(&hi))
+                    .flatten()
+                    .map(|&u| {
+                        let r = u32::from(m.u16(units + u * UNIT_SIZE + 0x14));
+                        (u, r, m.u32(ET_EFF + (r % ET_EFFS) * 0x20))
+                    });
                 eprintln!(
-                    "fx-trace draw u={} i={i} key={:#x} unit={unit:?} via={via:x?} eff={effect:x?} owner={w:#x} flags={:#x} verts={} at={:?} colour={:?} tex={}",
+                    "fx-trace draw u={} i={i} key={:#x} unit={unit:?} via={via:x?} eff={effect:x?} part={part:x?} owner={w:#x} flags={:#x} verts={} at={:?} colour={:?} tex={}",
                     snap.update,
                     d.key,
                     d.flags,
@@ -883,6 +941,29 @@ mod tests {
         assert_eq!(eff_id(0x1234, 0xf, 0x114), 0x0234_0f14);
         assert_eq!(owner(KIND_DEATH, 0x1_0002, 0x15), 0x0400_0215);
         assert_eq!(owner(KIND_WALK, 3, 0x104), 0x0300_0304);
+    }
+
+    #[test]
+    fn a_particle_keeps_its_owner_after_its_unit_ended() {
+        let death = owner(KIND_DEATH, 37, 0x14);
+        let key = 0x023b_8390_0000_000c_u64;
+        let mut kept = Kept::default();
+        assert_eq!(kept.name(key, 100, 0), 0, "never owned: the game's own");
+        assert_eq!(kept.name(key, 101, death), death);
+        kept.forget(101);
+        // the unit ended: the units name nothing, the key is still drawn
+        assert_eq!(kept.name(key, 102, 0), death);
+        kept.forget(102);
+        assert_eq!(kept.name(key, 103, 0), death);
+        assert_eq!(kept.name(key + 1, 103, 0), 0, "another particle");
+        kept.forget(103);
+        // not drawn for a while: the object is another effect's now
+        kept.forget(110);
+        assert_eq!(kept.name(key, 110, 0), 0);
+        // and one drawn again after a gap, without forget() in between
+        let mut kept = Kept::default();
+        assert_eq!(kept.name(key, 200, death), death);
+        assert_eq!(kept.name(key, 203, 0), 0);
     }
 
     #[test]
