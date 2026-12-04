@@ -156,9 +156,11 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (_slowed) { _slowed = false; host.Game.SetSpeed(1); }
                 if (_expectClassic)
                 {
-                    var steps = EffectReplacements.Find(EffectReplacements.FootstepKey(FootSurfaces.Sand));
-                    bool classic = _runtime.Taken == 0 && EffectReplacements.SkippedDraws == 0 && !EffectsRuntime.Instance.HasActiveReplacement
-                        && (steps == null || steps.Started == 0 && steps.Showing == 0);
+                    // this test's own effect is the game's: nothing of it taken or skipped, its switch off (another
+                    // recreated effect may still be on, e.g. the sand footsteps under --pyreflies=classic)
+                    var mine = EffectReplacements.Find(Key);
+                    bool classic = _runtime.Taken == 0 && EffectReplacements.SkippedDraws == 0 && EffectReplacements.WhyOff(Key) != null
+                        && (mine == null || mine.Started == 0 && mine.Showing == 0);
                     Finish(classic, $"the game's own effect, effects={EffectReplacements.Describe()}: " + Summary());
                     return;
                 }

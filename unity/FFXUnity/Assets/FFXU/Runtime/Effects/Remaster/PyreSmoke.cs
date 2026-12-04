@@ -125,7 +125,7 @@ namespace FFXU.Runtime.Effects.Remaster
             }
         }
         public override string Describe() => !_looked ? "not used yet" : !Available ? "the shader is not in this build or does not run here"
-            : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, last at {_lastCentre} radius {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
+            : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, last at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
 
         /// <summary>A fiend's death: the battle's actors from 0x14 on (the party's own deaths are not this effect).</summary>
         public static bool IsFiendDeath(in FxEvent e) => e.Kind == FxEvent.Death && e.BattleActor >= 0x14;
@@ -140,7 +140,7 @@ namespace FFXU.Runtime.Effects.Remaster
             Vector3 centre; float radius;
             if (count > 0) { centre = _sampler.Centre; radius = Mathf.Max(_sampler.Radius, 1); _fromBody++; }
             else { radius = FallbackRadius; centre = e.Position + Vector3.up * radius; }
-            Play(centre, radius, seed, count, 0);
+            Play(centre, radius, seed, count, 0, FlightScale(radius, centre, c.Camera));
         }
 
         /// <summary>
@@ -148,11 +148,39 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <paramref name="time"/> seconds old; its lights leave from the first <paramref name="points"/> body points
         /// given (<see cref="BodyPoints"/>), or from round the centre when there are none.
         /// </summary>
-        internal void Play(Vector3 centre, float radius, uint seed, int points, float time)
+        internal void Play(Vector3 centre, float radius, uint seed, int points, float time) => Play(centre, radius, seed, points, time, radius);
+
+        /// <summary>
+        /// How far the lights fly (world units): the body's size, but never less than a share of the view's height at
+        /// the death, so a small fiend seen from afar still sends its lights up and away, not round a small knot.
+        /// </summary>
+        public static float FlightScale(float radius, Vector3 centre, Camera camera)
+        {
+            if (camera == null) return radius;
+            float depth = Mathf.Max(1f, Vector3.Dot(centre - camera.transform.position, camera.transform.forward));
+            return Mathf.Max(radius, MinFlight * depth * ViewHeight(camera));
+        }
+        /// <summary>The least flight, as a share of the view's height at the death (the sandbox's look at its default depth).</summary>
+        public const float MinFlight = 0.22f;
+        /// <summary>The share of the view's height a burst's flight is in the sandbox at its default depth: the lights' size is set for it.</summary>
+        public const float DesignFlight = 0.155f;
+
+        /// <summary>
+        /// The world units <paramref name="camera"/>'s view is high at distance 1, from its projection (the game sets
+        /// the projection by hand, with a squeeze and a shift, so its field of view is not the picture's); 0 without one.
+        /// </summary>
+        public static float ViewHeight(Camera camera)
+        {
+            if (camera == null) return 0;
+            float m11 = camera.projectionMatrix.m11;
+            return m11 > 1e-4f ? 2f / m11 : 0;
+        }
+
+        internal void Play(Vector3 centre, float radius, uint seed, int points, float time, float flight)
         {
             _looked = true;
             var b = Take();
-            b.Active = true; b.Time = time; b.Centre = centre; b.Radius = radius; b.Seed = seed; b.End = 0;
+            b.Active = true; b.Time = time; b.Centre = centre; b.Radius = flight; b.Seed = seed; b.End = 0;
             for (int i = 0; i < Flies; i++)
             {
                 Vector3 start;
@@ -164,10 +192,10 @@ namespace FFXU.Runtime.Effects.Remaster
                     float s = Mathf.Sqrt(1 - u * u), r = radius * 0.7f * Mathf.Pow(PyreFlight.Rand(seed, (uint)i, 92), 0.33f);
                     start = centre + r * new Vector3(s * Mathf.Cos(phi), u * 0.8f, s * Mathf.Sin(phi));
                 }
-                b.Flies[i] = PyreFlight.Make(centre, radius, start, seed, i, Flies);
+                b.Flies[i] = PyreFlight.Make(centre, flight, start, seed, i, Flies);
                 b.End = Mathf.Max(b.End, PyreFlight.End(b.Flies[i]));
             }
-            _started++; _lastCentre = centre; _lastRadius = radius;
+            _started++; _lastCentre = centre; _lastRadius = flight;
         }
 
         /// <summary>
@@ -253,7 +281,7 @@ namespace FFXU.Runtime.Effects.Remaster
             var eye = camera.transform;
             Vector3 eyeAt = eye.position, forward = eye.forward, right = eye.right, up = eye.up;
             // world units a pixel of a 540-line picture is wide, at distance 1
-            float pxPerDist = 2f * Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / 540f;
+            float pxPerDist = ViewHeight(camera) / 540f;
             int lights = 0;
             foreach (var b in _bursts)
             {
@@ -276,8 +304,11 @@ namespace FFXU.Runtime.Effects.Remaster
                     var head = PyreFlight.Head(f, b.Centre, b.Radius, age);
                     float dist = Mathf.Max(0.5f, Vector3.Dot(head - eyeAt, forward));
                     float px = dist * pxPerDist;
-                    // the light's quad: its flare fits inside and fades to nothing before its edge
-                    Quad(head, right, up, 56 * px * f.Size, new Vector4(0, 0, age, 1), new Vector4(f.Hue, f.Seed, light, 56 * f.Size));
+                    // the light's quad: its flare fits inside and fades to nothing before its edge. Its size follows the
+                    // burst's on the screen (a far, small burst has small lights, so they don't merge into one blob)
+                    float share = b.Radius / Mathf.Max(1e-3f, dist * pxPerDist * 540f);
+                    float size = 56 * f.Size * Mathf.Clamp(share / DesignFlight, 0.55f, 1.2f);
+                    Quad(head, right, up, size * px, new Vector4(0, 0, age, 1), new Vector4(f.Hue, f.Seed, light, size));
                     lights++;
                 }
             }
