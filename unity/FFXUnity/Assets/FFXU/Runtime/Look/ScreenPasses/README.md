@@ -90,20 +90,18 @@ ffx-rust's map: `ffx-glue-other` `h4_k3::broken_render`, `ffx-vfx` `opus.rs` and
 ### The glass
 
 The game grabs its frame on the update it first draws the pieces. By then FFXU already draws the battle, so a copy
-taken then is black. The game also sets the glass up in that same update (one call per piece; measured on x-left
-2026-12-05), so that call is too late too. The earlier sign is the battle request byte `g_BtlExe` (0x0112a8e2),
-read at each update boundary: the encounter roll and FFXU's own request write 1, and it stands until
-`MsBattleProcess` loads the battle a few updates later (asked at update 59, first piece at 63), with the field still
-drawn. FFXU copies its picture on every field frame while it is set. A plain field copies nothing. When FFXU skips
-game updates (a hitch, or a game speed above the frame rate), the asked updates may never be drawn, so for 30
-frames after a skipped update every field frame is copied.
+taken then is black. Nothing warns FFXU an update earlier. Traced at every update boundary on x-left (2026-12-05,
+three battle starts):
+- the glass's set-up runs in the update of the first piece (once per piece);
+- the battle request byte `g_BtlExe` (0x0112a8e2) reads 0 at every boundary, even after FFXU asked: the request
+  is written, the battle loaded and the byte cleared inside one update, as ff33 found for scripted battles
+  (`research/ffx/2026-11-28-battle-request-byte.md`);
+- the battle status reads 0 until the first piece's update.
 
-Known gap: a script's request (2) is written and cleared inside one update (ff33's
-`research/ffx/2026-11-28-battle-request-byte.md`), so a scripted battle with the encounter effect may draw a
-glass from an older field frame. The shatter check reports that case ("the glass was not copied in the two
-updates before the first piece"); none was met live.
-
-`--shatter-copy=always` copies every field frame (the first fix) and `--shatter-copy=off` never copies (the glass
+So FFXU copies every field frame, scaled to the game's own glass: its render target for the pieces is 1280×720 at
+every window size measured (1280×720 and 1861×1024 windows), so the copy is that size (the picture's aspect kept), or
+the picture's own size when smaller. The pieces sample nothing finer in the game.
+`--shatter-copy=full` copies at the picture's size (the first fix) and `--shatter-copy=off` never copies (the glass
 is then black); both are for the cost run.
 
 ### The cost run
@@ -113,8 +111,8 @@ tools/xleft.sh run --exclusive --timeout 240 --size 1920x1080 -- --devsave=7 --l
     --screen-bench=FILE
 ```
 
-On a held field with vsync off it times, against nothing: the gated copy and the every-frame copy, the flashback
-filter in each look (a stand-in of the game's state: its three full-screen layers as it drew them at full strength in
-room 165), and eight copies a frame of a window-sized and of a 3840×2160 picture in the camera's colour format. The
-last two give one copy's own cost, including at 4K, which x-left's 1920×1080 screen cannot open as a window. It fails
-when no GPU time is read, the game's dream textures do not read, or the gated copy copies on a plain field.
+On a held field with vsync off it times, against nothing: the field copy at the glass's size and at full size, the
+flashback filter in each look (a stand-in of the game's state: its three full-screen layers as it drew them at full
+strength in room 165), and eight copies a frame of a 3840×2160 picture in the camera's colour format, to 1280×720 and
+at full size. The last two give one copy's own cost at 4K, which x-left's 1920×1080 screen cannot open as a window. It
+fails when no GPU time is read, the game's dream textures do not read, or the field is never copied.

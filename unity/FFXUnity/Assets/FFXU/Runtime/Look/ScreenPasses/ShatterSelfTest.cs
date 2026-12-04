@@ -182,9 +182,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         {
             var b = new StringBuilder();
             // the game's target for the pieces beside FFXU's own frame (the window), to tell game space from window space
-            b.Append(string.Format(CultureInfo.InvariantCulture, "{0} renders {1} captures {2} setups {13} asked {14} armed {3} once {4} opacity {5:F3} battle {6} paused {7} target {9}x{10} window {11}x{12} pieces {8}",
+            b.Append(string.Format(CultureInfo.InvariantCulture, "{0} renders {1} captures {2} setups {13} armed {3} once {4} opacity {5:F3} battle {6} paused {7} target {9}x{10} window {11}x{12} pieces {8}",
                 sh.Update, sh.Renders, sh.Captures, sh.Armed ? 1 : 0, sh.Once ? 1 : 0, sh.Opacity, sh.BattleStatus, sh.Paused ? 1 : 0, sh.Pieces.Count,
-                sh.TargetWidth, sh.TargetHeight, Screen.width, Screen.height, sh.Setups, sh.BattleAsked));
+                sh.TargetWidth, sh.TargetHeight, Screen.width, Screen.height, sh.Setups));
             if (sh.Pieces.Count > 0) b.Append(" first ").Append(HalfText(sh.Pieces[0].First));
             return b.ToString();
         }

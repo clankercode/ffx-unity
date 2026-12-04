@@ -114,12 +114,13 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             var desc = graph.GetTextureDesc(source);
             runtime.FrameFormat = desc.colorFormat;
             // the glass: FFXU's picture as the game grabs its frame. The game grabs it on the update it first draws the
-            // pieces, when FFXU already draws the battle; so the field picture is copied the update before, when the game
-            // sets the glass up (ShatterCopy says when), and kept while the pieces draw
-            if (_frame == null || _frame.rt == null || _frame.rt.width != desc.width || _frame.rt.height != desc.height)
+            // pieces, when FFXU already draws the battle, and nothing tells the update before; so every field frame is
+            // copied, at the game's own glass size (ShatterCopy), and the copy is kept while the pieces draw
+            var size = runtime.Copy.Size(desc.width, desc.height);
+            if (_frame == null || _frame.rt == null || _frame.rt.width != size.x || _frame.rt.height != size.y)
             {
                 _frame?.Release();
-                _frame = RTHandles.Alloc(desc.width, desc.height, colorFormat: desc.colorFormat, name: "FFX shatter frame");
+                _frame = RTHandles.Alloc(size.x, size.y, colorFormat: desc.colorFormat, filterMode: FilterMode.Bilinear, name: "FFX shatter frame");
                 _hasFrame = false;
             }
             var frame = graph.ImportTexture(_frame);
@@ -132,7 +133,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 c.Source = source;
                 copy.UseTexture(source);
                 copy.SetRenderAttachment(frame, 0, AccessFlags.WriteAll);
-                copy.SetRenderFunc(static (CopyData d, RasterGraphContext ctx) => Blitter.BlitTexture(ctx.cmd, d.Source, new Vector4(1, 1, 0, 0), 0, false));
+                copy.SetRenderFunc(static (CopyData d, RasterGraphContext ctx) => Blitter.BlitTexture(ctx.cmd, d.Source, new Vector4(1, 1, 0, 0), 0, true));
             }
             if (!s.Drawn || !_hasFrame) return;
             Build(s);

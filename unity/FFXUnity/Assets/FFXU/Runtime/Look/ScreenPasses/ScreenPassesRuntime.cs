@@ -108,7 +108,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             // on the field (no battle, no map change) the pass keeps a copy of the picture for the glass; it draws while
             // the game draws the pieces
             FieldShown = !s.World.Battle && !s.World.MapChange && Shatter.BattleStatus == 0;
-            CopyThisFrame = Copy.Frame(s.Update, FieldShown, Shatter.BattleAsked != 0);
+            CopyThisFrame = Copy.Frame(FieldShown);
             if (Shatter.Update != _lastShatterUpdate)
             {
                 _lastShatterUpdate = Shatter.Update;
@@ -116,7 +116,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 if (Shatter.Drawn && !_wasDrawn && (CopiedUpdate == 0 || unchecked(Shatter.Update - CopiedUpdate) > 2))
                 {
                     MissedSetUps++;
-                    Debug.LogWarning($"ffxu shatter: the glass was not copied before update {Shatter.Update} (last copy at update {CopiedUpdate}, copy {Copy.Current}, skipping {Copy.Skipping})");
+                    Debug.LogWarning($"ffxu shatter: the glass was not copied before update {Shatter.Update} (last copy at update {CopiedUpdate}, copy {Copy.Current})");
                 }
                 _wasDrawn = Shatter.Drawn;
             }
