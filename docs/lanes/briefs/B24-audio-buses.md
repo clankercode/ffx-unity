@@ -34,14 +34,15 @@ The owner, 2026-12-05, after B18 slice 2:
   game's own loop map (`%04d_loop.txt`).
 - Details: the ffx-rust copy's `docs/formats/audio-platform.md`, the `EventSystem::load` and `getGroup` rows.
 
-**What the browser port (ffx-wasm) learned.** Read these before designing:
-- `/data/other/uewasm-lanes/fmvscrub/src/docs/AUDIO-TIMESCALE.md`. ffx-wasm uses one WSOLA per bus (sfx, voice,
-  movie) and keeps music out of every sped bus. A blind test picked it 4/4 over FMOD's pitch shift.
-- `/data/other/uewasm-lanes/ambient/DECISIONS.md`. "Looping" there means exactly what the game's fast-forward
-  mute spares, not every channel with an infinite loop count. In a battle, 159 of 193 sound effects with a looping
-  channel were really one-shots.
-- `/data/other/uewasm-lanes/fmodstall/PITCH-RESEARCH.md`. Do the processing tempo-only, on each source before the
-  final mix; processing after the master changes the music.
+**What the browser port (ffx-wasm) learned.** Read these before designing. They are in ffx-wasm's lane folders;
+the lead gives the paths.
+- Lane `fmvscrub`, `docs/AUDIO-TIMESCALE.md`. ffx-wasm uses one WSOLA per bus (sfx, voice, movie) and keeps music
+  out of every sped bus. A blind test picked it 4/4 over FMOD's pitch shift.
+- Lane `ambient`, `DECISIONS.md`. "Looping" there means exactly what the game's fast-forward mute spares, not
+  every channel with an infinite loop count. In a battle, 159 of 193 sound effects with a looping channel were
+  really one-shots.
+- Lane `fmodstall`, `PITCH-RESEARCH.md`. Do the processing tempo-only, on each source before the final mix;
+  processing after the master changes the music.
 - `/data/projects/ff33/research/ffx/2026-12-04-audio-speedup.md`, "Rate rules to carry over" and the per-bus
   lifetime checklist.
 

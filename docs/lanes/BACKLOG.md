@@ -243,6 +243,19 @@ entry, move it into that lane's brief and delete it here.
   do it, no developer save is before OPN, and map jump is disabled. OPN takes the same decode-skip and ×2 cap path
   as every other full-screen movie. The lead asks the owner to watch it at ×2 in the next build. To run it live:
   walk the prologue with `MapSelfTest`'s exit walker, or use a save from before the opening.
+- **Movies above ×2 (B18 slice 4)** (movie-speed slice 3's report, 2026-12-05). Slice 3 caps full-screen movies
+  at ×2 (`MOVIE_SPEED_CAP`, media.rs). Before lifting the cap, three problems need fixing:
+  - at ×3 the movie's voice runs about 4% behind the mix; check whether the movie's end waits for the voice or
+    cuts it off;
+  - at ×4 the cadence check fails: the display steps 13–14 frames at a time;
+  - the host's notes from around a movie's opening don't reach the log.
+  Lip figures must come from the one offline scorer (`liptwo.py`).
+- **Map layers near the far plane on GLCore** (znkd-sky review, 2026-12-05). `MapLayers.cs:99` places layers at
+  far×0.99, and znkd-sky raised the far clip to 65,536–200,000. On GLCore's D24 depth buffer at a far of 131,072,
+  that 1% gap (1,311 units) is smaller than one depth step there (about 2,048 units), so layers can merge into the
+  far plane in wide scenes. Vulkan is unaffected. Check a wide scene on GLCore. If the layers merge, put them at a
+  fixed depth or raise the near plane. Also from the review: a property test of `EffectiveRenderOrder` against a
+  port of ffx-prender's `sort.rs` `compare`.
 - **Battle effects' animated textures lose frames at higher game speed** (owner, 2026-12-04: "the faster the
   speed, the fewer frames of the texture are drawn, so it gets more framier"). At x2 and 60 fps every game frame
   should still be drawn, at x4 and 120 fps the same, and so on. Likely cause: FFXU draws the effects only from the
