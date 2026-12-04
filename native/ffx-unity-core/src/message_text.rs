@@ -198,17 +198,20 @@ fn expand(
 
 #[derive(Default)]
 pub(crate) struct TextCache {
-    // Both Atel banks and a separate slot for battle help.
-    windows: [Option<Cached>; 17],
+    // Both Atel banks, a slot for battle help and one for the battle status
+    // line (lane B21).
+    windows: [Option<Cached>; 18],
     // Per slot, the text whose expansion panicked (its address, language and
     // raw bytes: battle help always reads one address): it is not expanded
     // again (its window shows the raw text, battle help shows nothing) until
     // the slot shows other text, so one bad line neither panics every frame
     // nor stops the other lines from expanding.
-    failed: [Option<Failed>; 17],
+    failed: [Option<Failed>; 18],
     // Set once a panic escaped the expansion itself (reading the game's
     // memory): expansion stays off for the session.
     disabled: bool,
+    // The status lines' words last logged (shown, table, text of lines 0 and 1).
+    status_seen: [u32; 6],
 }
 
 struct Cached {
@@ -338,7 +341,18 @@ impl TextCache {
 pub(crate) struct FrameText {
     pub(crate) windows: [Option<Arc<[u8]>>; 8],
     pub(crate) battle_help: Option<Arc<[u8]>>,
+    /// The battle's one-line status window ("Stole Grenade!", items used,
+    /// abilities learned, escapes): `g_BtlSimpleHelpMes` line 0 while the game
+    /// shows it (lane B21).
+    pub(crate) battle_status: Option<Arc<[u8]>>,
 }
+
+/// `g_BtlSimpleHelpMes` (`TOBtlOpenSimpleHelpMes`, ffx-rust's `tolib`): 16-byte
+/// lines, `+0` shown (the game's sequence clears it when the line's time is up),
+/// `+4` its macro table (7), `+8` the text.
+const SIMPLE_HELP: u32 = 0x0133_f510;
+/// The status line's text: at most this many bytes of source.
+const STATUS_SOURCE: u32 = 0x100;
 
 pub(crate) fn capture(
     reader: &dyn Reader,
@@ -400,6 +414,38 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
         && save::bridge::MENU.get(&mem) & 0x400 != 0
     {
         text.battle_help = cache.resolve_guarded(&mut mem, 16, 0, 0x0133_f538, 0x80);
+    }
+    mem.writes.clear();
+    // Line 0 is the cue's line ("Stole Grenade!", first strike, gil); line 1 the sign window, the name of the
+    // command being used (`TOBtlOpenSignWindow`, a Potion, an ability). The game draws both in the same place and
+    // closes the sign before it cues a line, so line 0 wins when both are shown.
+    if snapshot.world.battle {
+        let words: [u32; 6] = core::array::from_fn(|k| {
+            let k = k as u32;
+            mem.read::<u32>(SIMPLE_HELP + ((k / 3) << 4) + [0, 4, 8][(k % 3) as usize])
+        });
+        if words != cache.status_seen {
+            cache.status_seen = words;
+            // the lines' trace, for the battle UI's self-check and the profile only
+            if status_trace() {
+                eprintln!(
+                    "FFXU text: battle status lines: 0 shown {} table {} at {:#x}; 1 shown {} table {} at {:#x}",
+                    words[0], words[1], words[2], words[3], words[4], words[5]
+                );
+            }
+        }
+        for line in 0..2u32 {
+            let entry = SIMPLE_HELP + (line << 4);
+            if mem.read::<u32>(entry) == 0 {
+                continue;
+            }
+            let at = mem.read::<u32>(entry + 8);
+            let table = mem.read::<u32>(entry + 4);
+            if at != 0 && table < 8 {
+                text.battle_status = cache.resolve_guarded(&mut mem, 17, table, at, STATUS_SOURCE);
+                break;
+            }
+        }
     }
     text
 }
@@ -515,6 +561,16 @@ pub(crate) fn display(mut bytes: &[u8], language: ffx_text::Language, table: &[c
         bytes = &bytes[len..];
     }
     out
+}
+
+/// Whether the battle status lines are traced to stderr: under the battle
+/// UI's self-check or `FFXU_BATTLE_PROFILE`, never in normal play.
+fn status_trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        crate::battle::self_check_running(std::env::args_os())
+            || std::env::var_os("FFXU_BATTLE_PROFILE").is_some()
+    })
 }
 
 #[cfg(test)]

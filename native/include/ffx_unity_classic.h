@@ -21,7 +21,9 @@ int32_t ffxu_map_exits(ffxu_game *g, int64_t map, char *buf, uint32_t cap);
 int32_t ffxu_encounter_maps(ffxu_game *g, char *buf, uint32_t cap);
 int32_t ffxu_decode_text(ffxu_game *g, const uint8_t *text, uint32_t len, const char *language, char *buf, uint32_t cap);
 /* Expanded TO text for a window in the latest snapshot held by this handle.
- * UINT32_MAX selects the battle help line (empty when closed).
+ * UINT32_MAX selects the battle help line (empty when closed), UINT32_MAX - 1
+ * the battle's one-line status window ("Stole Grenade!", else the item or ability
+ * in use; empty when closed).
  * Returns -1 if the update/window does not match or text is unavailable. */
 int32_t ffxu_message_text(ffxu_game *g, uint32_t update, uint32_t window, const char *language, char *buf, uint32_t cap);
 /* Encoding is selected by the original consumer: 0 Tk/GameCode, 1 Flash/UTF-8. */
