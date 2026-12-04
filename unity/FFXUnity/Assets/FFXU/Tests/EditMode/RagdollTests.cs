@@ -255,6 +255,9 @@ namespace FFXU.Tests
             Assert.That(faster * RagdollClock.Step, Is.EqualTo(ranFaster).Within(RagdollClock.Step));
             Assert.That(ranFaster / ran, Is.EqualTo(1.5).Within(1e-6), "the game ran 1.5 times as far");
             Assert.That((double)faster / normal, Is.EqualTo(1.5).Within(.01), "and so did physics");
+            // the fastest speed the settings offer: an update then carries up to 0.8 s at 10 a second, 0.27 s at 30
+            long eight = StepsOver(4, 8, false, out double ranEight);
+            Assert.That(eight * RagdollClock.Step, Is.EqualTo(ranEight).Within(RagdollClock.Step), "at ×8 physics keeps pace");
         }
 
         [Test]
@@ -424,7 +427,8 @@ namespace FFXU.Tests
             var model = new RagdollModel("test", null, new Matrix4x4[2]);
             var p = new Vector3[2]; var r = new Quaternion[2];
             r[0] = r[1] = Quaternion.identity;
-            void Take(uint from, uint to) { for (uint u = from; u < to; u++) { p[0] = new Vector3(u, 0, 0); model.Record(u, 60, p, r); } }
+            // one update every 1/30 s of game time: the row's x is its update
+            void Take(uint from, uint to) { for (uint u = from; u < to; u++) { p[0] = new Vector3(u, 0, 0); model.Record(u, u / 30.0, 60, p, r); } }
             Take(100, 104);
             Assert.That(model.HasRun, Is.False, "four updates are no run");
             Take(200, 212);
@@ -432,14 +436,37 @@ namespace FFXU.Tests
             Assert.That(model.RunFrames, Is.EqualTo(12), "a gap started a new run");
             Take(300, 320);
             Assert.That(model.RunFrames, Is.EqualTo(12), "a run kept is not replaced");
+            Assert.That(model.RunLength, Is.EqualTo(12 / 30f).Within(1e-4f), "twelve rows of 1/30 s");
             var outP = new Vector3[2]; var outR = new Quaternion[2];
-            model.Run(1.5f, outP, outR);
-            Assert.That(outP[0].x, Is.EqualTo(201.5f).Within(1e-4f));
-            model.Run(model.RunFrames + 1.5f, outP, outR);
-            Assert.That(outP[0].x, Is.EqualTo(201.5f).Within(1e-4f), "looped");
+            model.Run(1.5f / 30, outP, outR);
+            Assert.That(outP[0].x, Is.EqualTo(201.5f).Within(1e-3f));
+            model.Run(model.RunLength + 1.5f / 30, outP, outR);
+            Assert.That(outP[0].x, Is.EqualTo(201.5f).Within(1e-3f), "looped");
             var full = new RagdollModel("long", null, new Matrix4x4[2]);
-            for (uint u = 0; u < 100; u++) full.Record(u, 60, p, r);
+            for (uint u = 0; u < 100; u++) full.Record(u, u / 30.0, 60, p, r);
             Assert.That(full.RunFrames, Is.EqualTo(RagdollModel.RunCapacity), "a long run keeps its first updates");
+        }
+
+        [Test]
+        public void ARunCycleKeepsTheGamesTimeWhateverTheUpdateRate()
+        {
+            // the same run (x = 100 units a second of game time) seen at 30 updates a second and at 10 (three ticks each)
+            var p = new Vector3[1]; var r = new[] { Quaternion.identity };
+            var fast = new RagdollModel("fast", null, new Matrix4x4[1]);
+            var slow = new RagdollModel("slow", null, new Matrix4x4[1]);
+            for (uint u = 0; u < 30; u++) { p[0] = new Vector3(100 * u / 30f, 0, 0); fast.Record(100 + u, 50 + u / 30.0, 60, p, r); }
+            for (uint u = 0; u < 10; u++) { p[0] = new Vector3(100 * u / 10f, 0, 0); slow.Record(100 + u, 50 + u / 10.0, 60, p, r); }
+            Assert.That(slow.HasRun, Is.True);
+            var a = new Vector3[1]; var b = new Vector3[1]; var q = new Quaternion[1];
+            foreach (float t in new[] { .05f, .2f, .45f, .7f })
+            {
+                fast.Run(t, a, q); slow.Run(t, b, q);
+                Assert.That(b[0].x, Is.EqualTo(a[0].x).Within(1e-2f), $"at {t} s of game time");
+            }
+            // a clock that stood still (a paused update) adds no row
+            var paused = new RagdollModel("paused", null, new Matrix4x4[1]);
+            for (uint u = 0; u < 12; u++) paused.Record(100 + u, u < 6 ? u / 30.0 : 5 / 30.0, 60, p, r);
+            Assert.That(paused.RunFrames, Is.EqualTo(6));
         }
     }
 }
