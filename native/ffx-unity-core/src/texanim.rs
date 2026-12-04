@@ -12,7 +12,8 @@
 //! `tex_anim_set_frame`). The field code sets every 2D layer's frame each
 //! update (`rcbgSceneProcLayer`); the others step in `PhyreScene_animate`.
 //! Neither is in the state API's snapshot, so it is read here: at each update's
-//! boundary on the game's main thread (a snapshot observer), the newest kept.
+//! boundary on the game's main thread (a snapshot observer), the last few
+//! updates kept, so a frontend gets the frames of the update it draws.
 //!
 //! Only animations of more than one frame are kept, and the observer reads
 //! only while a frontend asks ([`copy_into`]): in a room whose frontend shows
@@ -21,6 +22,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use ffx_host::arena::Arena;
 use ffx_host::exec::Shared;
 
 /// `g_TextureAnimationManager`.
@@ -119,9 +121,73 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
     true
 }
 
-fn newest() -> MutexGuard<'static, Vec<u8>> {
-    static N: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
-    N.get_or_init(Mutex::default)
+/// How many updates' animations are kept: a frontend draws the snapshot it
+/// has, which is the newest update or one or two before it.
+const KEPT: usize = 4;
+
+/// One update's animations ([`read_into`]'s encoding; empty: it had none).
+#[derive(Default)]
+struct Slot {
+    update: u32,
+    filled: bool,
+    bytes: Vec<u8>,
+}
+
+/// The last [`KEPT`] updates' animations. The slots' buffers are written in
+/// place: nothing is allocated once they have grown.
+#[derive(Default)]
+struct Kept {
+    slots: [Slot; KEPT],
+    next: usize,
+    last: Option<u32>,
+}
+
+impl Kept {
+    /// Reads `update`'s animations into the oldest slot.
+    fn record(&mut self, read: Read, update: u32) {
+        // the update counter went back (another game was loaded): what is kept is not of this one
+        if self.last.is_some_and(|l| update < l) {
+            self.clear();
+        }
+        self.last = Some(update);
+        let slot = &mut self.slots[self.next];
+        self.next = (self.next + 1) % KEPT;
+        slot.update = update;
+        slot.filled = true;
+        read_into(read, update, &mut slot.bytes);
+    }
+
+    /// The animations as of `update` into `out` (cleared first): that
+    /// update's, else the newest before it, else the oldest kept; the newest
+    /// of all without an update. False, with `out` empty, when nothing is
+    /// kept.
+    fn copy_into(&self, update: Option<u32>, out: &mut Vec<u8>) -> bool {
+        out.clear();
+        let filled = || self.slots.iter().filter(|s| s.filled);
+        let pick = match update {
+            Some(u) => filled()
+                .filter(|s| s.update <= u)
+                .max_by_key(|s| s.update)
+                .or_else(|| filled().min_by_key(|s| s.update)),
+            None => filled().max_by_key(|s| s.update),
+        };
+        let Some(slot) = pick else { return false };
+        out.extend_from_slice(&slot.bytes);
+        true
+    }
+
+    fn clear(&mut self) {
+        for slot in &mut self.slots {
+            slot.filled = false;
+            slot.bytes.clear();
+        }
+        self.last = None;
+    }
+}
+
+fn kept() -> MutexGuard<'static, Kept> {
+    static K: OnceLock<Mutex<Kept>> = OnceLock::new();
+    K.get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
 }
@@ -132,13 +198,61 @@ fn newest() -> MutexGuard<'static, Vec<u8>> {
 static WANTED: AtomicU32 = AtomicU32::new(0);
 const WANTED_UPDATES: u32 = 90;
 
-/// The newest update's animations ([`read_into`]'s encoding; empty: none, or
-/// not read yet: the first answer comes an update after the first call)
-/// copied into `out`, which keeps its storage.
-pub fn copy_into(out: &mut Vec<u8>) {
+/// What the observer does at an update's boundary.
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    /// Nobody asks: nothing is read.
+    Idle,
+    /// The last update asked for has passed: what is kept is dropped.
+    Drop,
+    Read,
+}
+
+/// Counts one update down from the last time a frontend asked.
+fn turn(wanted: &AtomicU32) -> Turn {
+    match wanted.load(Ordering::Acquire) {
+        0 => Turn::Idle,
+        1 => {
+            wanted.store(0, Ordering::Release);
+            Turn::Drop
+        }
+        // a call between the load and this store asks again next frame
+        n => {
+            wanted.store(n - 1, Ordering::Release);
+            Turn::Read
+        }
+    }
+}
+
+/// The animations as of `update` (the snapshot a frontend draws; `None`: the
+/// newest) copied into `out`, which keeps its storage: [`read_into`]'s
+/// encoding, whose own update says which one was there. Empty: none.
+///
+/// Nothing is kept on the first call in a room (the observer reads only
+/// once asked): the game `shared` is then read as it is now, under
+/// `newest`, the newest snapshot's update. That is exact while the game is
+/// parked (a check that holds the game before the room's first call would
+/// otherwise never get an answer) and at most an update ahead while it runs;
+/// only the frame numbers are read, each through a mapping check.
+pub fn copy_into(update: Option<u32>, shared: Option<&Shared>, newest: u32, out: &mut Vec<u8>) {
     WANTED.store(WANTED_UPDATES, Ordering::Release);
-    out.clear();
-    out.extend_from_slice(&newest());
+    if kept().copy_into(update, out) {
+        return;
+    }
+    if let Some(shared) = shared {
+        read_into(&reader(shared.arena()), newest, out);
+    }
+}
+
+/// Game memory, read-only and checked.
+fn reader(arena: &Arena) -> impl Fn(u32, &mut [u8]) -> bool + '_ {
+    move |at, out| {
+        if !arena.is_mapped(at, out.len()) {
+            return false;
+        }
+        arena.read_bytes(at, out);
+        true
+    }
 }
 
 /// Registers the observer that reads the animations at each update's boundary
@@ -146,27 +260,17 @@ pub fn copy_into(out: &mut Vec<u8>) {
 pub fn observe(shared: &Arc<Shared>) {
     let weak = Arc::downgrade(shared.arena());
     shared.observers.add(Arc::new(move |snap| {
-        match WANTED.load(Ordering::Acquire) {
-            0 => return,
+        match turn(&WANTED) {
+            Turn::Idle => return,
             // no longer asked for: what is kept is of a room left behind
-            1 => {
-                WANTED.store(0, Ordering::Release);
-                newest().clear();
+            Turn::Drop => {
+                kept().clear();
                 return;
             }
-            // a call between the load and this store asks again next frame
-            n => WANTED.store(n - 1, Ordering::Release),
+            Turn::Read => {}
         }
         let Some(arena) = weak.upgrade() else { return };
-        let read = |at: u32, out: &mut [u8]| {
-            if !arena.is_mapped(at, out.len()) {
-                return false;
-            }
-            arena.read_bytes(at, out);
-            true
-        };
-        // the buffer is written in place: nothing is allocated once it has grown
-        read_into(&read, snap.update, &mut newest());
+        kept().record(&reader(&arena), snap.update);
     }));
 }
 
@@ -250,6 +354,88 @@ mod tests {
             want.extend_from_slice(name.as_bytes());
         }
         assert_eq!(out, want);
+    }
+
+    /// Memory with one animation of 16 frames, "0_8_184_140", at `frame`.
+    fn one_animation(frame: u32) -> Memory {
+        let mut m = Memory {
+            base: MANAGER,
+            bytes: vec![0; 0x300],
+        };
+        let (manager, infos) = (MANAGER + 0x100, MANAGER + 0x200);
+        m.put(MANAGER, manager);
+        m.put(manager + INFO_COUNT, 1);
+        m.put(manager + INFO_BASE, infos);
+        m.text(MANAGER + 0x280, "0_8_184_140");
+        m.put(infos + 4, MANAGER + 0x280);
+        m.put(infos + 8, 16);
+        m.put(infos + 0x18, frame);
+        m
+    }
+
+    /// The update and the first animation's frame of an encoding.
+    fn update_and_frame(bytes: &[u8]) -> (u32, u32) {
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        (word(4), word(12))
+    }
+
+    #[test]
+    fn the_update_asked_for_is_the_one_answered() {
+        let mut kept = Kept::default();
+        let mut out = vec![7];
+        kept.copy_into(Some(10), &mut out);
+        assert!(out.is_empty(), "nothing read yet");
+        for update in 10..16u32 {
+            let m = one_animation(update % 16);
+            kept.record(&|at, o: &mut [u8]| m.read(at, o), update);
+        }
+        // the last four are kept: 12..=15
+        kept.copy_into(Some(14), &mut out);
+        assert_eq!(update_and_frame(&out), (14, 14));
+        kept.copy_into(None, &mut out);
+        assert_eq!(update_and_frame(&out), (15, 15), "the newest");
+        kept.copy_into(Some(99), &mut out);
+        assert_eq!(update_and_frame(&out), (15, 15), "the newest before an update not reached");
+        kept.copy_into(Some(3), &mut out);
+        assert_eq!(update_and_frame(&out), (12, 12), "the oldest kept for one long gone");
+        // an update without animations is kept as that: the room's were unloaded
+        let none = Memory {
+            base: MANAGER,
+            bytes: vec![0; 0x300],
+        };
+        kept.record(&|at, o: &mut [u8]| none.read(at, o), 16);
+        kept.copy_into(Some(16), &mut out);
+        assert!(out.is_empty());
+        kept.copy_into(Some(15), &mut out);
+        assert_eq!(update_and_frame(&out), (15, 15));
+        // the counter going back is another game: nothing of the old one answers
+        let m = one_animation(2);
+        kept.record(&|at, o: &mut [u8]| m.read(at, o), 2);
+        kept.copy_into(Some(15), &mut out);
+        assert_eq!(update_and_frame(&out), (2, 2));
+        kept.clear();
+        kept.copy_into(None, &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn the_game_is_read_only_while_asked() {
+        let wanted = AtomicU32::new(0);
+        assert_eq!(turn(&wanted), Turn::Idle);
+        assert_eq!(turn(&wanted), Turn::Idle, "nobody asked: never read");
+        wanted.store(3, Ordering::Release);
+        assert_eq!(turn(&wanted), Turn::Read);
+        assert_eq!(turn(&wanted), Turn::Read);
+        assert_eq!(turn(&wanted), Turn::Drop, "the last update asked for has passed");
+        assert_eq!(turn(&wanted), Turn::Idle);
+        // asking again while it counts down starts over
+        wanted.store(2, Ordering::Release);
+        assert_eq!(turn(&wanted), Turn::Read);
+        wanted.store(WANTED_UPDATES, Ordering::Release);
+        for _ in 1..WANTED_UPDATES {
+            assert_eq!(turn(&wanted), Turn::Read);
+        }
+        assert_eq!(turn(&wanted), Turn::Drop);
     }
 
     #[test]

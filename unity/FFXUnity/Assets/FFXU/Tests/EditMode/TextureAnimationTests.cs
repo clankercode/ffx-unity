@@ -140,13 +140,14 @@ public sealed class TextureAnimationTests
     }
 
     [Test]
-    public void TwoAnimationsOfOneNameAreTakenInTheGamesOrder()
+    public void ANameTwiceTakesTheGamesFirstOfThatName()
     {
+        // The game finds an animation by name and takes the first so named (TextureAnimation_FindByName): a
+        // second one of the same name never drives a material. (No map file of the game has a name twice.)
         var rows = TextureAnimations.Parse(Side);
         var (ownA, ownB) = (Texture("own a"), Texture("own b"));
         var (first, second) = (Material(ownA), Material(ownB));
         rows[0].Materials.Add((first, ownA));
-        // a second animation of the same name, as two scenes' layers may have
         var twin = TextureAnimations.Parse(Side)[0];
         twin.Materials.Add((second, ownB));
         rows.Insert(1, twin);
@@ -156,7 +157,112 @@ public sealed class TextureAnimationTests
         var state = State(1, ("0_8_184_140", 1, 3, false), ("0_8_184_140", 2, 3, false));
         animations.Apply(state.Bytes, state.Length); animations.Show();
         Assert.That(first.GetTexture(TexId), Is.SameAs(a[1]));
-        Assert.That(second.GetTexture(TexId), Is.SameAs(b[2]));
+        Assert.That(second.GetTexture(TexId), Is.SameAs(b[1]), "frame 1, the first row's: not the second row's frame 2");
+        Assert.That(rows[1].Wanted, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ATextureBoundAfterTheModelWasMadeIsTheOneGivenBack()
+    {
+        var (animations, layer, _, frames) = Layer();
+        var a = animations.Animations[0];
+        animations.Set(a, 0, frames[0]); animations.Set(a, 1, frames[1]);
+        // a water material's textures arrive after the model is made (TextureFetcher.BindWater)
+        var late = Texture("bound later");
+        layer.SetTexture(TexId, late);
+        var state = State(1, ("0_8_184_140", 1, 3, false));
+        animations.Apply(state.Bytes, state.Length); animations.Show();
+        Assert.That(layer.GetTexture(TexId), Is.SameAs(frames[1]));
+        // a frame is not taken for the material's own
+        state = State(2, ("0_8_184_140", 0, 3, false));
+        animations.Apply(state.Bytes, state.Length); animations.Show();
+        Assert.That(a.Materials[0].Own, Is.SameAs(late));
+        _made.Remove(frames[0]); _made.Remove(frames[1]);
+        animations.Dispose();
+        Assert.That(layer.GetTexture(TexId), Is.SameAs(late));
+    }
+
+    [Test]
+    public void AFramesRowsAreTurnedBottomFirst()
+    {
+        // 2 x 3 pixels, each row its own value; an odd height keeps its middle row
+        var pixels = new byte[2 * 3 * 4];
+        for (int i = 0; i < pixels.Length; i++) pixels[i] = (byte)(i / 8 + 1);
+        TextureAnimations.FlipRows(pixels, 2, 3);
+        Assert.That(pixels[0], Is.EqualTo(3));
+        Assert.That(pixels[8], Is.EqualTo(2));
+        Assert.That(pixels[16], Is.EqualTo(1));
+        Assert.That(pixels[23], Is.EqualTo(1));
+        TextureAnimations.FlipRows(pixels, 2, 3);
+        Assert.That(pixels[0], Is.EqualTo(1), "twice is the picture again");
+    }
+
+    // ---- the room check's walk (RoomAnimTest): it stops at once where it cannot pass ---------------------------------
+
+    private const double Dt = 1 / 60.0;
+
+    [Test]
+    public void AWalkThatGetsNearerIsNeverStopped()
+    {
+        var guard = new WalkGuard();
+        float left = 500;
+        // a minute of walking, with a talk of ten seconds on the way
+        for (int i = 0; i < 3600; i++)
+        {
+            bool talk = i >= 600 && i < 1200;
+            var stop = talk ? guard.Scene(Dt) : guard.Walking(Dt, left -= .1f);
+            Assert.That(stop, Is.EqualTo(WalkGuard.Stop.No), $"frame {i}");
+        }
+    }
+
+    [Test]
+    public void AWalkThatGetsNoNearerStopsAfterFiveSeconds()
+    {
+        var guard = new WalkGuard();
+        Assert.That(guard.Walking(Dt, 100), Is.EqualTo(WalkGuard.Stop.No));
+        int frames = 0;
+        // pressing at a wall: back and forth within a step
+        while (guard.Walking(Dt, 100 + (frames % 2) * .5f) == WalkGuard.Stop.No && frames < 10000) frames++;
+        Assert.That(frames * Dt, Is.EqualTo(WalkGuard.StallSeconds).Within(.1), "stuck, and at once");
+        // another way tried (the keys the other way round) gets its own five seconds, once
+        guard.Again(100);
+        Assert.That(guard.Walking(Dt, 100), Is.EqualTo(WalkGuard.Stop.No));
+    }
+
+    [Test]
+    public void AGuardWhoTurnsThePlayerBackEndsTheWalk()
+    {
+        // what the owner watched at Besaid's temple: a scene pushes the player back, the walk presses on again
+        var guard = new WalkGuard();
+        var stop = WalkGuard.Stop.No;
+        double seconds = 0;
+        for (float left = 50; left > 7; left -= .2f) { guard.Walking(Dt, left); seconds += Dt; }
+        for (int round = 0; round < 100 && stop == WalkGuard.Stop.No; round++)
+        {
+            // the guard speaks for two seconds, then the player has a second back where he was pushed to
+            for (int i = 0; i < 120 && stop == WalkGuard.Stop.No; i++) { stop = guard.Scene(Dt); seconds += Dt; }
+            for (int i = 0; i < 60 && stop == WalkGuard.Stop.No; i++) { stop = guard.Walking(Dt, 9 - i * .03f); seconds += Dt; }
+        }
+        Assert.That(stop, Is.EqualTo(WalkGuard.Stop.TurnedBack).Or.EqualTo(WalkGuard.Stop.Stuck));
+        Assert.That(seconds, Is.LessThan(20), "not minutes");
+        Assert.That(WalkGuard.Why(stop), Is.Not.Empty);
+    }
+
+    [Test]
+    public void ASceneThatDoesNotEndStopsTheWalk()
+    {
+        var guard = new WalkGuard();
+        guard.Walking(Dt, 100);
+        int frames = 0;
+        while (guard.Scene(Dt) == WalkGuard.Stop.No && frames < 100000) frames++;
+        Assert.That(frames * Dt, Is.EqualTo(WalkGuard.SceneSeconds).Within(.1));
+        // scenes with steps nearer between them are people talking on the way, however many
+        guard = new WalkGuard();
+        for (int i = 0; i < 600; i++)
+        {
+            var stop = i % 100 == 99 ? guard.Scene(Dt) : guard.Walking(Dt, 500 - i);
+            Assert.That(stop, Is.EqualTo(WalkGuard.Stop.No), $"frame {i}");
+        }
     }
 
     [Test]

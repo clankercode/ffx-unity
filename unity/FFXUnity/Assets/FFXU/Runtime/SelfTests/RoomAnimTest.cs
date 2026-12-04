@@ -36,6 +36,62 @@ namespace FFXU.Runtime
     /// the room's texture animations shows (<c>tex_frames</c>) and the picture's mean brightness in a 16 x 9 grid.
     /// Fails when Unity refused a mesh upload on the way (an effect capture drawn with the last capture's vertices).
     /// </summary>
+    /// <summary>
+    /// Stops a walk that cannot arrive, at once (the owner, 2026-12-04: a walk pressed at a story's gate for
+    /// minutes). The walk tells it every frame whether the player has the control and how far is left.
+    /// <list type="bullet">
+    /// <item>No nearer for <see cref="StallSeconds"/> of the player's own control: stuck. Scenes on the way do
+    /// not start the count again, so a guard who turns the player back each time ends the walk too.</item>
+    /// <item><see cref="Scenes"/> scenes that take the control with no step nearer between them: turned back.</item>
+    /// <item>One scene longer than <see cref="SceneSeconds"/>: not confirmed through.</item>
+    /// </list>
+    /// </summary>
+    internal sealed class WalkGuard
+    {
+        internal enum Stop { No, Stuck, TurnedBack, SceneTooLong }
+        internal const double StallSeconds = 5, SceneSeconds = 60;
+        internal const int Scenes = 3;
+        // a step nearer is this much of the way; the control held this long between two scenes makes them two
+        private const float Step = 1;
+        private const double Apart = .25;
+        private float _least = float.MaxValue;
+        private double _stalled, _scene, _control = Apart;
+        private int _scenes;
+
+        /// <summary>A frame of the player's own control, <paramref name="left"/> of the way to go.</summary>
+        internal Stop Walking(double dt, float left)
+        {
+            _control += dt;
+            if (left < _least - Step) { _least = left; _stalled = 0; _scenes = 0; }
+            else _stalled += dt;
+            return _stalled > StallSeconds ? Stop.Stuck : Stop.No;
+        }
+
+        /// <summary>A frame in which a scene has the control.</summary>
+        internal Stop Scene(double dt)
+        {
+            if (_control >= Apart)
+            {
+                _scene = 0;
+                if (++_scenes >= Scenes) return Stop.TurnedBack;
+            }
+            _control = 0;
+            _scene += dt;
+            return _scene > SceneSeconds ? Stop.SceneTooLong : Stop.No;
+        }
+
+        /// <summary>The walk tries another way (the keys the other way round): the count starts again from here.</summary>
+        internal void Again(float left) { _least = left; _stalled = 0; }
+
+        internal static string Why(Stop stop) => stop switch
+        {
+            Stop.Stuck => $"the player is stuck (no nearer for {StallSeconds:F0} s)",
+            Stop.TurnedBack => $"the player is turned back ({Scenes} scenes took the control with no step nearer: the story does not let the player through here)",
+            Stop.SceneTooLong => $"a scene held the player for {SceneSeconds:F0} s",
+            _ => "",
+        };
+    }
+
     internal sealed class RoomAnimTest : MonoBehaviour
     {
         private const int Columns = 16, Rows = 9;
@@ -87,7 +143,19 @@ namespace FFXU.Runtime
                 if (targets.Count == 0) { Finish(false, $"--room-anim-walk: '{step}' is not a map number"); yield break; }
                 if (host.View.Current is { } now && targets.Contains(now.World.Map)) continue;
                 yield return Walk(host, targets, Late);
-                if (_error != null) { Finish(false, _error); yield break; }
+                if (_error != null)
+                {
+                    // where the walk stopped, as a picture (who or what is in the way)
+                    yield return new WaitForEndOfFrame();
+                    var stopped = ScreenCapture.CaptureScreenshotAsTexture();
+                    var rgb = new Texture2D(stopped.width, stopped.height, TextureFormat.RGB24, false);
+                    rgb.SetPixels32(stopped.GetPixels32());
+                    Directory.CreateDirectory(_dir);
+                    File.WriteAllBytes(Path.Combine(_dir, "walk-stopped.png"), rgb.EncodeToPNG());
+                    Destroy(rgb); Destroy(stopped);
+                    Finish(false, _error);
+                    yield break;
+                }
             }
             while (!Late() && (!Settled(host) || StateView3D.Instance?.ModelsPending != 0)) yield return null;
             // the room's texture animations: their frames' textures are read after the room is shown
@@ -370,11 +438,17 @@ namespace FFXU.Runtime
             double progressed = Time.realtimeSinceStartupAsDouble, tapped = 0, moved = progressed, dodgeUntil = 0, told = 0;
             var last = at;
             int flips = 0, dodges = 0;
+            // the walk never presses on at something it cannot pass (a story gate, a person)
+            var guard = new WalkGuard();
+            string towardsMaps = string.Join("/", targets);
             while (!late() && host.View.Current is { } s && s.World.Level == from && !s.World.MapChange)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (!s.World.PlayerControl || Player(host) is not { } p)
                 {
+                    var held = guard.Scene(Time.unscaledDeltaTime);
+                    if (held != WalkGuard.Stop.No)
+                    { _error = $"{WalkGuard.Why(held)} at {last:F0} in {from} on the way to map {towardsMaps}: {Where(host)}"; break; }
                     // someone speaks on the way: let go, and confirm until control comes back
                     Steer(host, Vector3.zero, side);
                     if (now - tapped > .6) { host.TapUpdates(0x1c, 2); tapped = now; }
@@ -393,7 +467,10 @@ namespace FFXU.Runtime
                 while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36) aim++;
                 var towards = Flat(way[aim] - p);
                 float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
-                if (left < best - 1) { best = left; progressed = now; flips = 0; }
+                if (left < best - 1) { best = left; progressed = now; }
+                var stuck = guard.Walking(Time.unscaledDeltaTime, left);
+                if (stuck != WalkGuard.Stop.No)
+                { _error = $"{WalkGuard.Why(stuck)} at {p:F0} in {from}, step {aim} of {way.Count} on the way to map {towardsMaps}: {Where(host)}"; break; }
                 if (Flat(p - last).sqrMagnitude > 1) { last = p; moved = now; }
                 if (now >= dodgeUntil && now - moved > .7)
                 {
@@ -403,11 +480,12 @@ namespace FFXU.Runtime
                     dodgeUntil = now + .5 + .15 * (dodges / 2);
                     moved = now;
                 }
-                else if (now - progressed > 9)
+                else if (now - progressed > 2 && flips == 0)
                 {
-                    // no nearer for nine seconds: the keys' left and right are the other way round here
-                    if (++flips > 2) { _error = $"the player is stuck at {p:F0} in {from}, step {aim} of {way.Count}"; break; }
-                    side = -side; best = float.MaxValue; progressed = now;
+                    // no nearer for two seconds: the keys' left and right may be the other way round here. Tried
+                    // once, and the stall guard counts again from where that left the player.
+                    flips = 1; side = -side; best = float.MaxValue; progressed = now;
+                    guard.Again(left);
                 }
                 if (now - told > 3) { told = now; Debug.Log($"ffx selftest room-anim: at {p:F0}, step {aim} of {way.Count}, {towards.magnitude:F0} to it, {dodges} step(s) round something"); }
                 Steer(host, now < dodgeUntil ? Quaternion.Euler(0, dodge, 0) * towards : towards, side);
@@ -416,9 +494,15 @@ namespace FFXU.Runtime
             Steer(host, Vector3.zero, side);
             host.Capture(this, false);
             if (_error != null) yield break;
-            double arrive = Time.realtimeSinceStartupAsDouble;
+            double arrive = Time.realtimeSinceStartupAsDouble, since = arrive;
+            (string Level, int Story) seen = ("", -1);
             while (!late() && !(Settled(host) && host.View.Current!.World.Level != from))
             {
+                // a scene on the way in may go through rooms and story points; one that stands still does not end
+                if (host.View.Current is { } w && (w.World.Level, (int)w.World.Story) != seen)
+                { seen = (w.World.Level, (int)w.World.Story); since = Time.realtimeSinceStartupAsDouble; }
+                if (Time.realtimeSinceStartupAsDouble - since > WalkGuard.SceneSeconds)
+                { _error = $"the scene after {from} stood still for {WalkGuard.SceneSeconds:F0} s: {Where(host)}"; yield break; }
                 // a scene on the way in: confirm its lines
                 if (host.View.Current is { } s && !s.World.MapChange && !s.World.PlayerControl && Time.realtimeSinceStartupAsDouble - arrive > .6)
                 { host.TapUpdates(0x1c, 2); arrive = Time.realtimeSinceStartupAsDouble; }

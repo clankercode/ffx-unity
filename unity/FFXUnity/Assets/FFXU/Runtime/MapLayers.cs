@@ -27,7 +27,8 @@ namespace FFXU.Runtime
         internal TextureAnimations? Animations => _animations;
         internal bool Ready(string level) => level == _ready;
         /// <summary>Lane B19: the layers' texture animations take the frames the game shows (nothing in a room without them).</summary>
-        internal void Animate(FFXU.Interop.FfxGame game, long decoded) => _animations?.Tick(game, decoded, _lib?.TextureRequests);
+        internal void Animate(FFXU.Interop.FfxGame game, long decoded, long update, bool held) =>
+            _animations?.Tick(game, decoded, update, held, _lib?.TextureRequests);
         internal void Dispose() { _animations?.Dispose(); _animations = null; }
         internal void Load(ClassicLibrary lib, Transform parent, string level, CancellationToken cancel)
         {
