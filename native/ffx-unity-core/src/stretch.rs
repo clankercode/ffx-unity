@@ -1078,6 +1078,38 @@ mod tests {
         }
     }
 
+    /// A movie at ×1.5 and ×2 (test-box, 2026-12-04, round 5): the host can't hold the speed, which jumps between about
+    /// ×1.15 and the request every second or two (17 to 24 updates a half second at ×1.5), in frames of two updates.
+    /// The game's clock is the picture's (the movie follows the updates), so the sound must follow those jumps within
+    /// the brief's 45 ms: the loop held the ceiling at the measured speed and caught up over 2 s, and the lip-sync
+    /// swung by 114 ms (×1.5) and 279 ms (×2).
+    #[test]
+    #[ignore = "B18's open blocker: the loop reaches 200 ms here (test-box: 114 ms at ×1.5, 279 ms at ×2); the target"]
+    fn a_movie_whose_speed_jumps_keeps_the_sound_within_45_ms() {
+        for requested in [1.5_f64, 2.0] {
+            let low = 1.15;
+            // phases of 0.6 to 2.3 s, alternating slow and full speed; frames of two updates at ~22 frames a second
+            let phase = |t: f64| {
+                let mut at = 0.0;
+                let mut k = 0u32;
+                loop {
+                    let len = 0.6 + f64::from((k * 7 + 3) % 6) * 0.35;
+                    if t < at + len {
+                        return if k.is_multiple_of(2) { requested } else { low };
+                    }
+                    at += len;
+                    k += 1;
+                }
+            };
+            let ups = |t: f64| 30.0 * phase(t) * if (t * 22.0).fract() < 0.5 { 2.0 } else { 0.0 };
+            let mut g = GameRate::default();
+            let (_, mean, want, worst) = closed_loop(&mut g, requested, ups, 40.0, 30.0);
+            println!("movie ×{requested}: sound {mean:.3}×, game {want:.3}×, largest gap {:.1} ms", worst * 1000.0);
+            assert!((mean / want - 1.0).abs() < 0.01, "×{requested}: {mean:.4} vs {want:.4}");
+            assert!(worst < 0.045, "×{requested}: gap {:.1} ms", worst * 1000.0);
+        }
+    }
+
     #[test]
     fn a_slow_request_follows_the_updates_down_to_the_request() {
         let (rate, mean, _, _) = closed_loop(&mut GameRate::default(), 0.5, |_| 15.0, 20.0, 5.0);
