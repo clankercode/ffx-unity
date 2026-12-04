@@ -102,6 +102,8 @@ namespace FFXU.Runtime.UI
         /// <summary>Adds one pickup (merging with an identical one of the last second), dropping the oldest at five.</summary>
         internal void Add(byte kind, uint id, uint count, string name, double now)
         {
+            // Under cover the clock is stopped at the moment the cover came: a pickup then gets its full time after it.
+            if (_covered) now = _coveredAt;
             for (int i = _count - 1; i >= 0; i--)
             {
                 ref var e = ref _entries[i];
