@@ -218,7 +218,7 @@ namespace FFXU.Runtime.UI
                     string word = n.Word switch { 0x3a => "MP", 0x3b => "Miss", 0x3c => "Immune", 0x3d => "Overkill", _ => "" };
                     Label.text = n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}";
                 }
-                At = GameStateView.FieldPoint(a.Position) + 14f * Vector3.up;
+                At = StateView3D.BodyPoint(a) + 14f * Vector3.up; // lane R5: where the body is drawn
                 Rise = n.Age * 1.2f + above * 36;
                 Label.style.opacity = Mathf.Clamp01((n.Life - n.Age) / 5f);
                 Label.style.color = n.Colour == 1 ? new Color(.64f, 1f, .69f) : new Color(1f, .93f, .80f);

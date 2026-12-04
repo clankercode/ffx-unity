@@ -62,6 +62,10 @@ namespace FFXU.Runtime
         [NonSerialized] public bool RemasteredEffects = FxSwitch("fx-remaster"), RemasteredPyreflies = FxSwitch("fx-pyreflies"), RemasteredFootsteps = FxSwitch("fx-footsteps");
         private static bool FxSwitch(string name) => !bool.TryParse(GameSettings.Arg(name), out bool on) || on;
 
+        // Lane R5 (ragdolls): "KO'd fighters: Ragdoll / Classic" on the Game page. Remastered only (--look=classic keeps
+        // the game's own behaviour whatever this says). Command line: --ragdolls=on|off.
+        public bool Ragdolls = true;
+
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 
@@ -118,6 +122,7 @@ namespace FFXU.Runtime
             run.RenderScale = (float)Number(arg("render-scale"), RenderScale);
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
+            run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Clamp();
