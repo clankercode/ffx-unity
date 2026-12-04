@@ -3,6 +3,14 @@
 The lead keeps this list. Each entry gives the owner's request, its date, and where it goes. When a lane takes an
 entry, move it into that lane's brief and delete it here.
 
+## Battle UI
+
+- **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): given to ffx-unity-agy1 as lane
+  `battle-ui-3` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 5).
+- **Game messages draw over the Esc menu** (owner, 2026-12-04, build 020, with a picture: a tutorial line over the
+  Saves page; B14's review had suspected it for battle lines): given to grok-4.7 lane `display-saves`
+  (`docs/lanes/briefs/BATCH-grok-2026-12-04.md`, section 1).
+
 ## UI polish
 
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
@@ -33,10 +41,8 @@ entry, move it into that lane's brief and delete it here.
 
 ## World and movies
 
-- **Zanarkand bridge sky is black** (owner, 2026-12-04, build 010, on the way to the blitz arena: "sky black, some
-  bg buildings and water arches visible"). The owner's log shows `znkd13` and `znkd12` drawn as "2D layers only",
-  then `znkd08`. Compare those maps with the reference pictures (are they in the sweep?), find what's missing (the
-  sky layer or its draw order), and fix it in Classic. Goes to lane B15 (classic-fidelity).
+- **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
+  lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
@@ -60,11 +66,10 @@ entry, move it into that lane's brief and delete it here.
   heaviest rooms first (bench a few large ones), then cut the redraw's cost (draw at a lower resolution while
   dragging, or cull parts outside the view). Goes to the next map round.
 
-## Saves
+## The game's memory
 
-- **An empty save after a quit** (lead, 2026-12-04: the owner's Classic autosave was 0 bytes). The game truncates a
-  save before writing it. Given to B14's follow-up round, before its new features (keep a last good copy, restore
-  an empty slot, FFXU's own writes atomic, an upstream write-up).
+- **Carry the host heap fix** (the owner, 2026-12-04: "yes"): given to ffx-unity-agy1 as lane `heap-fix`, top
+  priority (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 1).
 
 ## Assigned elsewhere (kept here until landed)
 
