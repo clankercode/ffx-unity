@@ -46,6 +46,16 @@ indices without duplicating vertex data. Earlier cache entries are rebuilt as
 needed. With `FFX_GAME_DIR` set, the `ffx-import` test
 `imports_from_the_players_archive` checks both types of packed channels.
 
+A map's texture animations (`ffx-import/src/texanim.rs`) are written beside
+its model as `<map>.texanim.json`: each animation of more than one frame that
+a material names (`PMaterial.m_texAnimID`), with its frames' textures in the
+archive and the glTF materials it drives. A frame id is a place in the level's
+asset list (`<map>.ahwin32`). The file has its own format number (1), so the
+GLB cache format stays 7; a model imported before gets the file on its next
+import request. With `FFX_GAME_DIR` set,
+`texture_animations_of_the_players_archive` checks every map's frame ids
+against its asset list (196 files, 495 animations, 10,272 frames).
+
 ## Using the ABI
 
 [`include/ffx_unity.h`](include/ffx_unity.h) includes all area headers. Those
@@ -71,6 +81,13 @@ headers are the reference for each function and its JSON fields.
   cheap poll for a changed update. The effect/cloth functions expose the wire
   packets in upstream `docs/state-api.md`; effects may fall back to the latest
   frame, cloth never does. `*_address` returns the last encoded packet again.
+- `ffxu_texture_animations` (`ffx_unity_texanim.h`, `src/texanim.rs`) returns
+  the frame each of the map's texture animations shows as of an update (the
+  snapshot the frontend draws), read from the game's texture animation
+  manager at each update's boundary; the last four updates are kept. The game
+  is read only while a frontend calls it (and for 90 updates after), so a
+  room whose frontend shows no animation costs nothing. The result has its
+  own buffer, not the shared held one. The ABI version stays 3.
 - `ffxu_scan_input` accepts DirectInput scan codes (not OS virtual keys).
   `ffxu_mouse_input` accepts pixel deltas or buttons and `dy` wheel units (120
   per notch). Call `ffxu_mouse_exited`, `ffxu_set_focus` and `ffxu_set_window`

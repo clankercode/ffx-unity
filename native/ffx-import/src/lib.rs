@@ -38,6 +38,7 @@ pub mod maps;
 pub mod morph;
 pub mod setup;
 pub mod sounds;
+pub mod texanim;
 
 /// The version of what the importer writes into a `.glb`
 /// (`asset.extras.ffx_import`): a cached import of another version is made
@@ -978,6 +979,11 @@ impl Importer {
             Err(Error::Model(e)) if e.contains("no PMeshSegment") => Err(Error::None(format!(
                 "{level}'s 3D model has no drawable meshes"
             ))),
+            Ok(glb) => {
+                // lane B19: the map's texture animations, beside the model
+                self.write_texture_animations(&path, &glb);
+                Ok(glb)
+            }
             r => r,
         }
     }
@@ -1055,6 +1061,11 @@ impl Importer {
             // a 2D model without meshes (`znkd06`)
             Err(Error::Model(e)) if e.contains("no PMeshSegment") => {
                 Err(Error::None(format!("{level}'s 2D model has no layers")))
+            }
+            Ok(glb) => {
+                // lane B19: the layers' texture animations, beside the model
+                self.write_texture_animations(&path, &glb);
+                Ok(glb)
             }
             r => r,
         }

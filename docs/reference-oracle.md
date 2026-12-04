@@ -70,6 +70,12 @@ save 29's loss: one sweep run landed on a different camera shot; 0 of 6 repeats
 did. At the exact checkpoint, the frozen glow-before capture matched the
 control at 9.730/255; forcing glow after Main increased the error to 11.435/255.
 
+The picture waits for the room's 2D layers too (`MapLayers.Pending`, lane B19):
+they are imported and read apart from the 3D model, and a sweep whose import
+cache did not hold the room yet took save 68 (`hiku00`) without them, 66
+instead of 3. Progress build 020 did so in 4 of 4 runs with that room taken
+out of the cache; sweeps with a warm cache never showed it.
+
 An explicit `--hold-update` parks the native game near the target and steps
 it to that update before waiting for map and model imports. This pins the
 snapshot ordinal, not the game's scene time. In a ten-save test-box-2 check, all
