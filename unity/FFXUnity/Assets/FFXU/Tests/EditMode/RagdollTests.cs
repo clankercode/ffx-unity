@@ -363,6 +363,38 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AWeaponTheGameNeverShowsOnTheWayBackStaysInTheHandToTheEnd()
+        {
+            // it lay in the hand; the game hides it all the way back (its placement is stale: the game does not place a
+            // hidden actor). The game's last placement of it is far off, the body's weight falls to 0 by the hand-back
+            var gameFighterAt = Vector3.zero; var gameFighterTurn = Quaternion.identity;
+            var staleAt = new Vector3(40, 0, 40); var staleTurn = Quaternion.Euler(0, 0, 90);
+            var bodyAt = new Vector3(0, 0, -20); var bodyTurn = Quaternion.Euler(0, 90, 0);
+            var delta = RagdollPlacement.Delta(bodyAt, bodyTurn, gameFighterAt, gameFighterTurn);
+            var hand = new Vector3(1, .3f, -19); var handTurn = Quaternion.Euler(10, 20, 30);
+            foreach (float bodyWeight in new[] { 1f, .6f, .2f, 0f })
+            {
+                float weight = RagdollPlacement.WeaponWeight(keptAsItLay: true, bodyWeight);
+                var (at, turn) = RagdollPlacement.Weapon(delta, staleAt, staleTurn, hand, handTurn, weight);
+                Assert.That((at - hand).magnitude, Is.LessThan(1e-4f), $"in the hand at the body's weight {bodyWeight}");
+                Assert.That(Quaternion.Angle(turn, handTurn), Is.LessThan(.01f));
+            }
+            // one the game shows goes by the body's weight, as before
+            Assert.That(RagdollPlacement.WeaponWeight(keptAsItLay: false, .3f), Is.EqualTo(.3f));
+
+            // the verdict: its far end within the limit of where the hand holds it on the last frame; otherwise, or
+            // without a figure, it fails by name
+            var why = new System.Text.StringBuilder();
+            Assert.That(WeaponVerdict.Kept(new List<(string, float)> { ("w004", .02f) }, why), Is.True, why.ToString());
+            Assert.That(WeaponVerdict.Kept(new List<(string, float)>(), why), Is.True, "none kept as it lay");
+            Assert.That(WeaponVerdict.Kept(new List<(string, float)> { ("w004", .02f), ("w066", 6f) }, why), Is.False, "slid off to a stale place");
+            Assert.That(why.ToString(), Does.Contain("w066 left the hand").And.Not.Contain("w004"));
+            why.Clear();
+            Assert.That(WeaponVerdict.Kept(new List<(string, float)> { ("w004", -1) }, why), Is.False);
+            Assert.That(why.ToString(), Does.Contain("w004 not measured"));
+        }
+
+        [Test]
         public void AWeaponVerdictFailsAWeaponWithoutAFigure()
         {
             var why = new System.Text.StringBuilder();
@@ -392,13 +424,13 @@ namespace FFXU.Tests
         public void AClearedWeaponHoldsNothingOfItsLastFall()
         {
             var w = new RagdollWeapon { Slot = 3, Bone = 7, Element = 50, Parent = 0, Model = "w004", Pending = true, Laid = true, Switching = true,
-                TipKnown = true, GameGripKnown = true, TipFromGame = .2f, SwitchMove = .1f, HoldUntilShown = true, Following = true };
+                TipKnown = true, GameGripKnown = true, TipFromGame = .2f, SwitchMove = .1f, FromHand = .1f, HoldUntilShown = true, Following = true };
             w.Over.KeepShown = true;
             w.Clear();
             Assert.That((w.Slot, w.Bone, w.Element, w.Parent, w.Model), Is.EqualTo((-1, -1, -1, -1, "")));
             Assert.That(w.Pending || w.Laid || w.Switching || w.TipKnown || w.GameGripKnown || w.HoldUntilShown || w.Following, Is.False);
             Assert.That(w.HandedBack, Is.False);
-            Assert.That((w.TipFromGame, w.SwitchMove), Is.EqualTo((-1f, -1f)));
+            Assert.That((w.TipFromGame, w.SwitchMove, w.FromHand), Is.EqualTo((-1f, -1f, -1f)));
             Assert.That(w.TipPart == null && w.Reference == null);
         }
 

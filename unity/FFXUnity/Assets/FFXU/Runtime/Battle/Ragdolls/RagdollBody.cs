@@ -96,6 +96,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public bool TipKnown;
         /// <summary>On the way back, as drawn: how far the far end is from where the game's placement moved by Δ puts it.</summary>
         public float TipFromGame = -1;
+        /// <summary>On the way back, kept as it lay (the game hides it): how far its far end, as drawn, is from where the hand holds it.</summary>
+        public float FromHand = -1;
 
         // ---- the switch to the game's pose of its parts, on the way back ----
         /// <summary>One of its parts the game poses (a skinned one's bone, or a rigid part of a model without bones): the switch is measured on it.</summary>
@@ -151,7 +153,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             Slot = Bone = Element = Parent = -1; ActorId = 0; Model = "";
             Pending = Laid = Switching = TipKnown = GameGripKnown = HoldUntilShown = Following = false;
-            TipPart = Reference = null; TipFromGame = SwitchMove = -1;
+            TipPart = Reference = null; TipFromGame = SwitchMove = FromHand = -1;
         }
     }
 
@@ -180,6 +182,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             var targetTurn = delta.Turn * gameTurn;
             return (Vector3.Lerp(target, handAt, weight), Quaternion.Slerp(targetTurn, handTurn, weight));
         }
+
+        /// <summary>
+        /// The weight a held weapon is placed by on the way back: the body's; but one kept as it lay (the game still hides
+        /// it: its placement is stale) stays in the hand (1) to the end, whatever the body's weight.
+        /// </summary>
+        public static float WeaponWeight(bool keptAsItLay, float bodyWeight) => keptAsItLay ? 1 : bodyWeight;
     }
 
     /// <summary>
@@ -189,7 +197,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
     /// </summary>
     internal static class WeaponVerdict
     {
-        public const float JumpLimit = 1.5f, FromGameLimit = 1f, SwitchLimit = .5f, DriftLimit = 3f, GripLimit = .5f;
+        public const float JumpLimit = 1.5f, FromGameLimit = 1f, SwitchLimit = .5f, DriftLimit = 3f, GripLimit = .5f, HandLimit = .5f;
 
         /// <summary>
         /// While the body lies: each weapon (name, its far end's drift in the hand, its grip against the game's, waiting):
@@ -234,6 +242,24 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var (name, move) in figures)
             {
                 string? why = move < 0 ? "not measured" : move >= SwitchLimit ? "over its limit" : null;
+                if (why == null) continue;
+                pass = false;
+                failing.Append(failing.Length == 0 ? "" : ", ").Append(name).Append(' ').Append(why);
+            }
+            return pass;
+        }
+
+        /// <summary>
+        /// A weapon kept as it lay to the end (the game hid it all the way back; its hiding takes over at the hand-back):
+        /// one figure per weapon, its far end's distance from where the hand holds it on the last frame of the way back.
+        /// It must have stayed in the hand; -1 (not measured) fails by name.
+        /// </summary>
+        public static bool Kept(IReadOnlyList<(string Name, float FromHand)> figures, System.Text.StringBuilder failing)
+        {
+            bool pass = true;
+            foreach (var (name, fromHand) in figures)
+            {
+                string? why = fromHand < 0 ? "not measured" : fromHand >= HandLimit ? "left the hand" : null;
                 if (why == null) continue;
                 pass = false;
                 failing.Append(failing.Length == 0 ? "" : ", ").Append(name).Append(' ').Append(why);

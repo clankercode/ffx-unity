@@ -105,8 +105,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public readonly System.Text.StringBuilder PendingAtHandBack = new();
         /// <summary>The checks: each weapon that lay in the hand at the last revive, with its far end's move at the switch (-1: not measured).</summary>
         public readonly List<(string Name, float Move)> SwitchFigures = new();
-        /// <summary>The checks: the weapons that lay in the hand that the game never showed on the way back (kept as they lay, no switch).</summary>
-        public readonly System.Text.StringBuilder KeptAsItLay = new();
+        /// <summary>
+        /// The checks: each weapon that lay in the hand that the game never showed on the way back (kept as it lay, no
+        /// switch; hidden by the game at the hand-back), with its far end's distance from where the hand holds it on the
+        /// last frame of the way back (-1: not measured), for <see cref="WeaponVerdict.Kept"/>.
+        /// </summary>
+        public readonly List<(string Name, float FromHand)> KeptFigures = new();
 
         /// <summary>
         /// For the checks, while the body lies: each weapon bound to it, with how far its far end, as drawn, has moved in
@@ -1023,7 +1027,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
                             inHandTurn *= fixTurn;
                         }
                         if (held.Switching && root != null) MeasureSwitch(held, root, fixAt, fixTurn);
-                        (held.Over.RootPosition, held.Over.RootRotation) = RagdollPlacement.Weapon(moved, gameAt, gameTurn, inHand, inHandTurn, body.Over.Weight);
+                        // one kept as it lay (the game still hides it) stays in the hand whatever the body's weight: the game
+                        // does not place a hidden actor, so its placement is stale; the hand-back gives it to the game's hiding
+                        float weight = RagdollPlacement.WeaponWeight(held.HoldUntilShown, body.Over.Weight);
+                        (held.Over.RootPosition, held.Over.RootRotation) = RagdollPlacement.Weapon(moved, gameAt, gameTurn, inHand, inHandTurn, weight);
                         // the checks: the far end as drawn against where the game's placement moved by Δ puts it (the
                         // hand-back hands it to the game's, so this is the jump it will make, whatever the motion)
                         if (director.Measure && root != null && Tip(held) is { } far)
@@ -1041,6 +1048,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     }
                     // the weapon was placed before this frame's bones: put it where the hand is now
                     if (root != null) root.SetPositionAndRotation(held.Over.RootPosition, held.Over.RootRotation);
+                    // the checks: one kept as it lay (the game hides it) must stay in the hand to the end: its far end as
+                    // drawn now against where the hand holds it (the grip and the far end it was taken with)
+                    if (director.Measure && held.HoldUntilShown)
+                        held.FromHand = Tip(held) is { } kept ? (kept - (hand.position + hand.rotation * held.Tip)).magnitude : -1;
                 }
             }
         }
@@ -1123,7 +1134,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     }
                     if (Tip(held) is { } far) held.FallTip = inverse * (far - weaponRoot.position);
                 }
-                held.TipFromGame = -1;
+                held.TipFromGame = held.FromHand = -1;
                 held.Over.Weight = 0;
                 held.HoldUntilShown = true;
             }
@@ -1244,9 +1255,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // each weapon's far end as drawn last frame (and how far that was from where the game's placement moved by Δ
             // put it): each must land in the game's hand as the body does
             // every held weapon is listed, also one whose far end can't be read (it then has no figure, and fails the check);
-            // each that lay in the hand gives its switch figure too, unless the game never showed it on the way back
+            // each that lay in the hand gives its switch figure too. One the game never showed on the way back (kept as it
+            // lay) is hidden by the game at the hand-back: it gives instead its far end's distance from the hand on the
+            // last frame (it must have stayed in the hand to the end)
             _handedWeapons = 0;
-            if (Measure) { SwitchFigures.Clear(); KeptAsItLay.Clear(); PendingAtHandBack.Clear(); }
+            if (Measure) { SwitchFigures.Clear(); KeptFigures.Clear(); PendingAtHandBack.Clear(); }
             HandBackWeaponCount = 0;
             for (int i = 0; i < body.WeaponCount; i++)
             {
@@ -1255,11 +1268,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 HandBackWeaponCount++;
                 if (held.Pending && Measure) PendingAtHandBack.Append(PendingAtHandBack.Length == 0 ? "" : ", ").Append(held.Model);
                 if (!held.HandedBack) continue;
-                if (Measure && !held.Following)
+                if (held.HoldUntilShown && !held.Following)
                 {
-                    if (held.HoldUntilShown) KeptAsItLay.Append(KeptAsItLay.Length == 0 ? "" : ", ").Append(held.Model);
-                    else SwitchFigures.Add((held.Model, held.SwitchMove));
+                    if (Measure) KeptFigures.Add((held.Model, world.OverrideOf((ushort)held.Slot) == held.Over ? held.FromHand : -1));
+                    continue;
                 }
+                if (Measure && !held.Following) SwitchFigures.Add((held.Model, held.SwitchMove));
                 int k = _handedWeapons++;
                 bool ours = world.OverrideOf((ushort)held.Slot) == held.Over;
                 var tip = ours ? Tip(held) : null;

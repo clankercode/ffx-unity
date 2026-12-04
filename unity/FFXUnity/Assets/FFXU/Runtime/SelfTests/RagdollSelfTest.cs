@@ -351,8 +351,18 @@ namespace FFXU.Runtime
                     Verdict(switched, director.HandBackWeaponCount == 0 ? "no weapon held: nothing to switch to the game's pose of its parts"
                         : (director.SwitchFigures.Count > 0 ? $"the weapons' parts went back to the game's pose without a jump: each far end moved {switches} (limit {WeaponVerdict.SwitchLimit:F1})"
                             : "no weapon lay in the hand to switch")
-                        + (director.KeptAsItLay.Length > 0 ? $"; kept as it lay, the game never showing it: {director.KeptAsItLay}" : "")
                         + (why.Length > 0 ? $"; failing: {why}" : ""));
+                    // a weapon that lay in the hand and that the game never showed on the way back: kept as it lay, in the
+                    // hand to the end (its far end from where the hand holds it, on the last frame), then hidden by the game
+                    // at the hand-back. One without a figure fails, by name
+                    why.Clear();
+                    var kept = new StringBuilder();
+                    foreach (var (name, fromHand) in director.KeptFigures) kept.Append(kept.Length == 0 ? "" : "; ").Append(name).Append(' ').Append(fromHand.ToString("F2"));
+                    Verdict(WeaponVerdict.Kept(director.KeptFigures, why), director.KeptFigures.Count == 0
+                        ? "no weapon kept as it lay: the game showed each one that lay in the hand on the way back"
+                        : $"kept as it lay, in the hand to the end, its far end from where the hand holds it on the last frame: {kept} "
+                          + $"(limit {WeaponVerdict.HandLimit:F1}); hidden by the game at the hand-back"
+                          + (why.Length > 0 ? $"; failing: {why}" : ""));
                     // the bones against their motion the frame before. Each weapon on its own, by fixed limits a pop can't
                     // hide in: on the last frame of the way back, its far end's distance from where the game's placement moved
                     // by Δ puts it (about 0: the weight is about 0 then), and its far end's jump at the hand-back. Every
@@ -382,6 +392,8 @@ namespace FFXU.Runtime
                     }
                     Verdict(_commandUpdate == 0 || at <= _commandUpdate + 8, _commandUpdate == 0 ? "handed back before the fighter's next command window"
                         : $"the fighter's command window opened at update {_commandUpdate}, the hand-back came at {at}");
+                    // the weapon is the game's again: from here on, no weapon is treated as hidden (Finish clears it too)
+                    RagdollDirector.SimulatedHiddenWeapon = -1;
                     Shot("back", s);
                     Next(Step.Finish, now);
                     break;
