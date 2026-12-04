@@ -17,6 +17,8 @@
 #                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
 #   tools/xleft.sh dir                         print the lane's folder on the box (for scripts that rsync themselves)
+#   tools/xleft.sh check                       which build the box's player was synced from; warns if a newer one is
+#                                              built here (run prints the same before it starts)
 #   tools/xleft.sh clean [--all]               delete the lane's run folders on the box (--all: its player too)
 #
 # The game is the box's one shared, read-only copy (FFXU_XLEFT_GAME, default /data/shared/ffx-game): never copy
@@ -48,7 +50,20 @@ game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 lane=$(basename -- "$root")
 remote=${FFXU_XLEFT_DIR:-$base/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+# A run uses whatever player the box has: say which build that is, and warn when this checkout has built a newer one
+# since its last sync (a lane once spent its GPU turn on the old player, 2026-12-04). Never stops the run.
+player_check() {
+    local synced built
+    synced=$(ssh -o BatchMode=yes "$host" "cat '$remote/player.synced' 2>/dev/null" || true)
+    [[ $synced =~ ^[^\ ]+\ [0-9]+$ ]] || return 0
+    built=$(stat -c %Y "${FFXU_PLAYER_DIR:-$root/.build/player}/linux64/FFXUnity_Data/Managed/FFXU.Runtime.dll" 2>/dev/null || echo 0)
+    printf 'Player on the box: synced from %s\n' "${synced%% *}" >&2
+    if (( built > ${synced##* } )); then
+        printf 'Warning: this checkout built a newer player than the one on the box; run tools/xleft.sh sync first.\n' >&2
+    fi
+    return 0
+}
 
 case ${1:-} in
     sync)
@@ -56,8 +71,12 @@ case ${1:-} in
         [[ -x $player/FFXUnity.x86_64 ]] || { printf 'No player at %s; run tools/unity.sh build linux64.\n' "$player" >&2; exit 2; }
         ssh -o BatchMode=yes "$host" "mkdir -p '$remote/player' '$remote/.scratch'"
         rsync -a --delete "$player/" "$host:$remote/player/"
-        printf 'Player synced to %s:%s/player\n' "$host" "$remote" ;;
+        # which build this is, so a run can say so (and warn when a newer build is still only here)
+        stamp_line="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown) $(stat -c %Y "$player/FFXUnity_Data/Managed/FFXU.Runtime.dll" 2>/dev/null || echo 0)"
+        ssh -o BatchMode=yes "$host" "printf '%s\n' '$stamp_line' > '$remote/player.synced'"
+        printf 'Player synced to %s:%s/player (%s)\n' "$host" "$remote" "${stamp_line%% *}" ;;
     dir) printf '%s:%s\n' "$host" "$remote" ;;
+    check) player_check ;;
     run)
         shift
         timeout=300 link_cache=1 headless=0 size=1280x720 api=vulkan
@@ -73,6 +92,7 @@ case ${1:-} in
         done
         [[ ${1:-} == -- ]] && shift
         [[ $timeout =~ ^[1-9][0-9]*$ && $size =~ ^[1-9][0-9]*x[1-9][0-9]*$ && $api =~ ^(vulkan|glcore)$ ]] || usage
+        player_check
         # Vulkan runs as a Wayland client; OpenGL core (what the player picks on many Linux desktops) through XWayland
         if [[ $api == glcore ]]; then gpu_flags='-force-glcore'; else gpu_flags='-force-vulkan -force-wayland'; fi
         if [[ $gpu == 0 && $headless == 0 ]]; then printf '%s has no GPU or desktop: add --headless, or use x-left.\n' "$host" >&2; exit 2; fi
