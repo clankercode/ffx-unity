@@ -132,6 +132,24 @@ namespace FFXU.Interop
         public SnapshotPair Snapshots(ref byte[] previous, ref byte[] current) => SnapshotsHeld(ref previous, ref current);
         public byte[] EffectDraws(uint update) => Bytes(ffxu_effect_draws(_game, update, out var b), b);
         public int EffectDrawsInto(uint update, ref byte[] buffer) => CopyInto(ffxu_effect_draws_held(_game, update, out var b), b, ref buffer);
+        public int EffectDrawsInto(uint update, ref byte[] buffer, ref byte[] topology, out int topologyLength)
+        {
+            // The export was added without changing ABI 3. Older plugins can
+            // still supply FXDR, but have no topology information.
+            if (!_legacyEffectDraws)
+            {
+                try
+                {
+                    int status = ffxu_effect_draws_with_topology_held(_game, update, out var draws, out var kinds);
+                    topologyLength = CopyInto(status, kinds, ref topology);
+                    return CopyInto(status, draws, ref buffer);
+                }
+                catch (EntryPointNotFoundException) { _legacyEffectDraws = true; }
+            }
+            topologyLength = -1;
+            return EffectDrawsInto(update, ref buffer);
+        }
+        private bool _legacyEffectDraws;
         public int ClothInto(uint update, ref byte[] buffer) => CopyInto(ffxu_cloth_held(_game, update, out var b), b, ref buffer);
         public int EffectDrawOwnersInto(uint update, ref byte[] buffer) => CopyInto(ffxu_effect_draw_owners(_game, update, out var b), b, ref buffer);
         public int[] EffectDrawOwners(uint update) => Words(Bytes(ffxu_effect_draw_owners(_game, update, out var b), b));

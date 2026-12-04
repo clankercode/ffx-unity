@@ -467,20 +467,40 @@ unsafe fn result_buf(out: *mut Buf, bytes: &[u8]) -> i32 {
     i32::from(!out.ptr.is_null())
 }
 
+fn hold_effect_draws(g: &mut Game, update: i64) {
+    (g.fx, g.fx_topologies) = g
+        .shared()
+        .and_then(|s| {
+            u32::try_from(update)
+                .ok()
+                .and_then(|u| s.vfx.frame(u))
+                .or_else(|| s.vfx.latest())
+        })
+        .and_then(|f| crate::fxglow::encode_with_topology(&f))
+        .unwrap_or_default();
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_effect_draws_held(g: *mut Game, update: i64, out: *mut Buf) -> i32 {
     unsafe {
         with_game(g, |g| {
-            g.fx = g
-                .shared()
-                .and_then(|s| {
-                    u32::try_from(update)
-                        .ok()
-                        .and_then(|u| s.vfx.frame(u))
-                        .or_else(|| s.vfx.latest())
-                })
-                .and_then(|f| crate::fxglow::encode(&f))
-                .unwrap_or_default();
+            hold_effect_draws(g, update);
+            result_buf(out, &g.fx)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_effect_draws_with_topology_held(
+    g: *mut Game,
+    update: i64,
+    out: *mut Buf,
+    topology: *mut Buf,
+) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            hold_effect_draws(g, update);
+            result_buf(topology, &g.fx_topologies);
             result_buf(out, &g.fx)
         })
     }
