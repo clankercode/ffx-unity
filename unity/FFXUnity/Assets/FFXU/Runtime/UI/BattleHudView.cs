@@ -124,6 +124,20 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// Lane B14: the Esc menu's glass dims only a little, so while it is open the battle's screen UI (the turn
+        /// order, gauges and command window in <see cref="BattleLayout"/>) and the damage numbers, which draw above
+        /// the menu, are moved off screen and hidden. A translate, as the menu's own layers: no restyle or rebuild.
+        /// </summary>
+        internal bool Shown => _safe.style.translate.value.x.value == 0;
+        internal void Cover(bool covered)
+        {
+            var at = covered ? new Translate(-100000, 0) : new Translate(0, 0);
+            if (_safe.style.translate.value.x.value != at.x.value) _safe.style.translate = at;
+            if (!covered) return;
+            for (int i = 0; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
+        }
+
         /// <summary>A battler's name as shown anywhere: in the player's language, lettered when fiends share it.</summary>
         internal static string Name(Snapshot s, UiText text, int index) => BattleData.Shared.Name(s, text, index);
 
