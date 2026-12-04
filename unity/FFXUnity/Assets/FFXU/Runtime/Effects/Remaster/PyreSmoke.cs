@@ -49,8 +49,10 @@ namespace FFXU.Runtime.Effects.Remaster
             public Vector3 Position;
             /// <summary>Smoke: across (-1..1), its age as a share of the trail (0..1), the fly's age when it was made, 0. Light and flash: the corner (-1..1), the age, 1 or 2.</summary>
             public Vector4 A;
-            /// <summary>The colour's place on the palette, a seed, the brightness, and a size (smoke: unused).</summary>
+            /// <summary>The colour's place on the palette, a seed, the brightness, and a size (smoke: its half-width, world units).</summary>
             public Vector4 B;
+            /// <summary>Smoke: the fly's age (seconds) per world unit along the trail here, for the shader's pixel footprint.</summary>
+            public Vector2 C;
         }
 
         private static readonly int GammaId = Shader.PropertyToID("_PyreGamma"), TimeId = Shader.PropertyToID("_PyreTime");
@@ -148,6 +150,7 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         internal void Play(Vector3 centre, float radius, uint seed, int points, float time)
         {
+            _looked = true;
             var b = Take();
             b.Active = true; b.Time = time; b.Centre = centre; b.Radius = radius; b.Seed = seed; b.End = 0;
             for (int i = 0; i < Flies; i++)
@@ -233,7 +236,8 @@ namespace FFXU.Runtime.Effects.Remaster
             _mesh.SetVertexBufferParams(MaxVertices,
                 new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
-                new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4));
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 2));
             _mesh.SetIndexBufferParams(MaxIndices, IndexFormat.UInt16);
             _mesh.subMeshCount = 1;
             _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
@@ -259,7 +263,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (time < PyreFlight.Flash)
                 {
                     float k = time / PyreFlight.Flash;
-                    Quad(b.Centre, right, up, b.Radius * (1.1f + 0.9f * k), new Vector4(0, 0, time, 2), new Vector4(PyreFlight.Rand(b.Seed, 0, 50), PyreFlight.Rand(b.Seed, 0, 51), 1, 0));
+                    Quad(b.Centre, right, up, b.Radius * (1.4f + 0.6f * k), new Vector4(0, 0, time, 2), new Vector4(PyreFlight.Rand(b.Seed, 0, 50), PyreFlight.Rand(b.Seed, 0, 51), 1, 0));
                 }
                 for (int i = 0; i < Flies; i++)
                 {
@@ -320,13 +324,30 @@ namespace FFXU.Runtime.Effects.Remaster
                 lastSide = side;
                 float since = age - _ages[i], share = Mathf.Clamp01(since / PyreFlight.History);
                 float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
-                float half = Mathf.Max(b.Radius * (0.035f + 0.3f * Mathf.Pow(share, 0.75f)), 3f * dist * pxPerDist);
+                float half = b.Radius * (0.035f + 0.3f * Mathf.Pow(share, 0.75f));
+                // no wider than the turn is tight (wider, the inner edge folds back on itself and shows as a fan of spikes)
+                if (i > 0 && i < n - 1)
+                {
+                    // the turn as the camera sees it: the ribbon folds on the screen, not in the world
+                    Vector3 d0 = Vector3.ProjectOnPlane(_trail[i] - _trail[i - 1], view), d1 = Vector3.ProjectOnPlane(_trail[i + 1] - _trail[i], view);
+                    float l0 = d0.magnitude, l1 = d1.magnitude;
+                    if (l0 > 1e-5f && l1 > 1e-5f)
+                    {
+                        float turn = Vector3.Angle(d0, d1) * Mathf.Deg2Rad;
+                        if (turn > 1e-3f) half = Mathf.Min(half, 0.6f * 0.5f * (l0 + l1) / turn);
+                    }
+                }
+                half = Mathf.Max(half, 3f * dist * pxPerDist);
                 float light = PyreFlight.Light(f, _ages[i]);
                 var a = new Vector4(-1, share, _ages[i], 0);
                 var bb = new Vector4(f.Hue, f.Seed, light, half);
-                _vertices[_vertexCount++] = new Vertex { Position = p - side * half, A = a, B = bb };
+                // the age the trail spans per world unit here (from the neighbouring points)
+                int i0 = Math.Max(0, i - 1), i1 = Math.Min(n - 1, i + 1);
+                float span = Vector3.Distance(_trail[i0], _trail[i1]);
+                var cc = new Vector2(span > 1e-5f ? Mathf.Abs(_ages[i0] - _ages[i1]) / span : 0, 0);
+                _vertices[_vertexCount++] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
                 a.x = 1;
-                _vertices[_vertexCount++] = new Vertex { Position = p + side * half, A = a, B = bb };
+                _vertices[_vertexCount++] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
             }
             for (int i = 0; i < n - 1; i++)
             {
