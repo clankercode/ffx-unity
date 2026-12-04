@@ -1,0 +1,97 @@
+#nullable enable
+using System;
+using UnityEngine;
+
+namespace FFXU.Runtime.Battle.Ragdolls
+{
+    /// <summary>
+    /// Physics on the game's clock (lane R5): the simulation steps only when the game has run an update, a fixed
+    /// number of fixed steps for each. A paused game runs no update, so nothing moves; at ×1.5 it runs 1.5 times the
+    /// updates a second, and physics goes 1.5 times as far.
+    /// </summary>
+    internal sealed class RagdollClock
+    {
+        /// <summary>The game runs 30 updates a second; two steps of 1/60 s for each.</summary>
+        public const int StepsPerUpdate = 2;
+        public const float Step = 1f / 60;
+        /// <summary>The most updates one frame makes up for (a slow frame at a high game speed does not stall the next).</summary>
+        public const int MostUpdates = 6;
+
+        private long _last = -1;
+        /// <summary>Steps asked for so far.</summary>
+        public long Steps { get; private set; }
+
+        /// <summary>The steps to run now that the game is at <paramref name="update"/> (0 while it has not moved on).</summary>
+        public int Advance(long update)
+        {
+            long passed = _last < 0 || update < _last ? 0 : update - _last;
+            _last = update;
+            int steps = (int)Math.Min(passed, MostUpdates) * StepsPerUpdate;
+            Steps += steps;
+            return steps;
+        }
+
+        /// <summary>Forgets where the game was (a new battle: the first update after it runs no step).</summary>
+        public void Reset() => _last = -1;
+    }
+
+    /// <summary>
+    /// A revived fighter's way back (lane R5): it gets up where the body lies, runs to where the game has it and is
+    /// handed back to the game's pose. Times are the game's, in seconds. The body's place is a share of the way
+    /// from where it lay (1) to the game's place (0), and the pose a mix of the game's with the pose it lay in and
+    /// then the run cycle; both reach the game's exactly when <see cref="Total"/> is up, so the hand-back cannot pop.
+    /// </summary>
+    internal struct RagdollReturn
+    {
+        /// <summary>The time to get up, the most the run may take, and what is left once the game needs the fighter.</summary>
+        public const float RiseTime = .45f, LongestRun = 1.1f, ShortestRun = .3f, HurryTime = .25f;
+        /// <summary>The run's pace, in the game's units a second (a fighter is about 18 tall).</summary>
+        public const float Pace = 75f;
+
+        public float Rise, Run;
+        // Once the game needs the fighter (Hurry), planned time runs faster than the game's: from _planned at _since.
+        private float _since, _planned, _rate;
+        public float Total => Rise + Run;
+
+        /// <summary>The way back over <paramref name="distance"/>: about as long as the game's own revive takes, never longer than the budget.</summary>
+        public static RagdollReturn Over(float distance) => new()
+        {
+            Rise = RiseTime,
+            Run = Mathf.Clamp(distance / Pace, ShortestRun, LongestRun),
+            _rate = 1,
+        };
+
+        /// <summary>How far along the plan it is at game time <paramref name="t"/> since the revive.</summary>
+        public float Planned(float t) => _planned + (t - _since) * _rate;
+
+        /// <summary>The game needs the fighter at <paramref name="t"/>: what is left takes at most <see cref="HurryTime"/>.</summary>
+        public void Hurry(float t)
+        {
+            float now = Planned(t), left = Total - now;
+            if (left <= HurryTime || left / HurryTime <= _rate) return;
+            _planned = now; _since = t; _rate = left / HurryTime;
+        }
+
+        public bool Done(float t) => Planned(t) >= Total;
+
+        /// <summary>How much of the pose it lay in is left, 1..0 over the rise.</summary>
+        public float LimpWeight(float t) => 1 - Smooth(Planned(t) / Rise);
+
+        /// <summary>How far from the game's place it still is, as a share of the way: 1 through the rise, 0 at the end.</summary>
+        public float Offset(float t) => 1 - Smooth((Planned(t) - Rise) / Run);
+
+        /// <summary>How much of the run cycle shows: in over the run's first fifth, out over its last third.</summary>
+        public float RunWeight(float t)
+        {
+            float x = (Planned(t) - Rise) / Run;
+            if (x <= 0 || x >= 1) return 0;
+            return Mathf.Min(Smooth(x / .2f), Smooth((1 - x) / .34f));
+        }
+
+        public static float Smooth(float x)
+        {
+            x = Mathf.Clamp01(x);
+            return x * x * (3 - 2 * x);
+        }
+    }
+}
