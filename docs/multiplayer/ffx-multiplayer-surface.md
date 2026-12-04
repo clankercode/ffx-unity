@@ -512,6 +512,13 @@ protocol 2 handshake is otherwise the same.
   built now.
 - **For a future FFXU client:** follow the mod's chat design (its `docs/design.md`, the chat sections). Nothing
   changes now.
+- **Browser chat UI (browser MP #247, design stage, 2026-12-05; merges after browser #252):** browser clients will
+  send Hello features CHAT|BOOT with client `ffxmp-web/<version>`; ChatSub on Welcome and on changes (listen bits
+  from settings, region from the chat vectors' `by_place` with a 3 s hold, the FFX room id); Say to party, region,
+  world and DM with flags 0 (no spots, no quick tails in v1); Who for `/who` and `/w`; block by base name; no Admin.
+  So browser players show in Who with bit 2 (web), and their lines are plain Said frames with no spot. The relay
+  contract is unchanged (§6 and `docs/chat-vectors.json`). Spec and test plan: ff33's
+  `notes/mpws/chat-247-test-plan.md`.
 
 ## 2026-12-04: confirmed host handover (design only)
 
@@ -533,6 +540,25 @@ golden vectors) comes next.
   - A client copies `ctx` from BattleStart.
   - A "Make host" button is optional; accepting an offer of the host role is not.
   - Rooms without bit 2 keep today's HostChanged behaviour. ffx-multiplayer will say when the relay's side merges.
+- **Merged, opt-in (2026-12-05, relay main `c2962dd`):** only a relay started with `--handover` serves bit 2; the
+  public relay doesn't, so its rooms stay legacy rooms, byte for byte. The contract is `docs/protocol.md` §7 on relay
+  main, `docs/handover-vectors.json` (51 judge cases) and the `handover` section of `docs/proto2-vectors.json`
+  (V1-V24). Changes since the draft:
+  - the judge has no `start_sent` phase; `start_applied` is false only while an accepted Start waits for a free
+    field frame;
+  - at "handed to me" the new host takes the seats of every departed seat holder; turn timeouts stay with each
+    seat's owner;
+  - Go goes to target `0xFFFFFFFF`, and in a handover room the host releases its own battle on that echo;
+  - `settings` is UTF-8 JSON with snake_case keys (the judge facts are client-neutral, §7.7);
+  - a protocol 1 link that sends a handover type gets `bad_message` and is closed; a protocol 2 link without bit 2
+    gets `not_allowed` and stays open; a joiner without bit 2 is refused from a handover room ("needs host handover
+    support; update your game client").
+  - **Client checklist (the mod's spec §8):** request bit 2; the seven types; `ctx` copied from BattleStart; HostCtx
+    before the Start; answer HostOffer and HostProbe from `Update()` only; pass the vectors; pause battle timers
+    while a handover is pending; seat wait 30 s; `fiend_master` first; never send Carry to target 0; the paused bit
+    only if the pause stops the loop (a `Time.timeScale = 0` pause doesn't).
+  - ffx-multiplayer starts a private `--handover` relay on request. Nothing changes now: FFXU has no multiplayer
+    client yet.
 
 ## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
 
@@ -545,3 +571,24 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **WebSocket dial:** no retry on an HTTP 4xx ("The server refused the address (404): check the path"). 408 and 429
   count as busy: they're retried within the dial budget, then read "The server is busy (429): try again shortly".
 - **For a future FFXU client:** follow these three. Nothing changes now (FFXU has no multiplayer client yet).
+
+## 2026-12-04: battle parity rules v1 (mod main `c5b076c`)
+
+- **A new pose capability**, `PARITY_RULES = 2`, next to `AWAY_TAKEOVER = 1`.
+- **BattleStart may carry an optional rules byte.** It sits after the Rally block and before the two trailing
+  encounter bytes (a, b), and is written only when it isn't zero.
+- **Bit 0 is ParityV1**, two rules:
+  1. a turn counts only when `MsRegistInputCue` returns non-zero;
+  2. every game re-applies the full Start seed on the call that passes the 0x16 load step.
+- **The host sets bit 0** only when every member advertises the capability. A missing or zero byte means exactly
+  the old rules.
+- Details: the mod's `docs/design.md` (items 2-4) and `Battle/BattleSync.Pure.cs`.
+- **For a future FFXU client:**
+  - parse a Start with or without the byte;
+  - advertise `PARITY_RULES` only once FFXU follows both rules.
+  - Nothing changes now: FFXU takes no battle seat.
+- **ParityV2 (design, 2026-12-05; ffx-multiplayer implementing, the browser next):** a new pose capability
+  `PARITY_RULES2 = 4`. BattleStart rules **bit 1 (`2`)** is set only when every member advertises it, and it
+  requires bit 0 (V1). With it on, the monster AI turn workers' `Random`/`Random16` draws come from a private stream
+  seeded from the Start's `brnd[2]`; nothing else changes on the wire. Spec: ff33's
+  `notes/mp-battleparity/brnd2-findings.md` §3. Only a client that joins shared battles needs it.
