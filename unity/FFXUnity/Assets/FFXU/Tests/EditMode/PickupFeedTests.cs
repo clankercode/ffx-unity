@@ -77,6 +77,18 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void APickupUnderCoverGetsItsFullTimeAfter()
+        {
+            var feed = Feed();
+            feed.Cover(true, 10);
+            feed.Add(2, 0x2000, 1, "Potion", 25); // arrives during a fight
+            feed.Cover(false, 40);
+            Assert.That(feed[0].Shown, Is.EqualTo(40).Within(1e-9));
+            feed.Render(40 + PickupFeed.Stay - 0.01);
+            Assert.That(feed.Count, Is.EqualTo(1));
+        }
+
+        [Test]
         public void TheCoresClaimsParse()
         {
             var bytes = new byte[2 * 24];
