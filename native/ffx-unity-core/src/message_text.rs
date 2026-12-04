@@ -426,10 +426,13 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
         });
         if words != cache.status_seen {
             cache.status_seen = words;
-            eprintln!(
-                "FFXU text: battle status lines: 0 shown {} table {} at {:#x}; 1 shown {} table {} at {:#x}",
-                words[0], words[1], words[2], words[3], words[4], words[5]
-            );
+            // the lines' trace, for the battle UI's self-check and the profile only
+            if status_trace() {
+                eprintln!(
+                    "FFXU text: battle status lines: 0 shown {} table {} at {:#x}; 1 shown {} table {} at {:#x}",
+                    words[0], words[1], words[2], words[3], words[4], words[5]
+                );
+            }
         }
         for line in 0..2u32 {
             let entry = SIMPLE_HELP + (line << 4);
@@ -558,6 +561,16 @@ pub(crate) fn display(mut bytes: &[u8], language: ffx_text::Language, table: &[c
         bytes = &bytes[len..];
     }
     out
+}
+
+/// Whether the battle status lines are traced to stderr: under the battle
+/// UI's self-check or `FFXU_BATTLE_PROFILE`, never in normal play.
+fn status_trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        crate::battle::self_check_running(std::env::args_os())
+            || std::env::var_os("FFXU_BATTLE_PROFILE").is_some()
+    })
 }
 
 #[cfg(test)]

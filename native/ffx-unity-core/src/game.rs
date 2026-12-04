@@ -574,7 +574,7 @@ impl Game {
     /// Queues the self-check's full Overdrive gauge for `actor`; refused at
     /// once outside a self-check (lane B21).
     pub(crate) fn fill_gauge_for_self_check(&mut self, actor: u32) -> bool {
-        if !crate::battle::self_check_running(std::env::args()) {
+        if !crate::battle::self_check_running(std::env::args_os()) {
             eprintln!("ffx: full Overdrive gauge refused: no self-check is running");
             return self.fail("full Overdrive gauge refused: no self-check is running");
         }
@@ -643,7 +643,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                     };
                     let done = crate::battle::fill_gauge_for_self_check(
                         &mut mem,
-                        crate::battle::self_check_running(std::env::args()),
+                        crate::battle::self_check_running(std::env::args_os()),
                         actor,
                     );
                     // the actor's record may still be filling in at the first menu: asked again for 600 updates
