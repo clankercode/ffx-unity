@@ -340,6 +340,9 @@ namespace FFXU.Runtime
 
         private void OnApplicationFocus(bool focused)
         {
+            // Each focus event Unity reports, for the owner's logs (build 017's "has focus 1/0" pairs on KDE came from a
+            // window-manager script handing the focus back to another window: this line tells such a flap apart).
+            Debug.Log($"ffx: focus {(focused ? "gained" : "lost")} at frame {Time.frameCount} (Application.isFocused {Application.isFocused})");
             // --assume-focus (the self-checks under a private Xvfb, which has no window manager focus to give): the
             // window is treated as focused throughout, as gd-ffx's headless runs never lose it.
             if (_assumeFocus) focused = true;
