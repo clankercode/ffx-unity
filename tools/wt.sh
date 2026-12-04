@@ -32,8 +32,8 @@ case ${1:-} in
         fi
         # upstream/ is read-only for lanes. Git needs real submodule checkouts there (a symlink makes
         # `git status` fail), so clone each from the main tree's at the pinned commit, borrowing its
-        # objects (--shared: only the working files are written). Builds still use the main tree's
-        # checkouts (tools/native.sh: FFX_RUST_DIR), so the shared Cargo target stays warm.
+        # objects (--shared: only the working files are written). Native builds use the main tree's
+        # patched ffx-rust copy (tools/ffx-rust-source.sh), so the shared Cargo target stays warm.
         for sub in upstream/ffx-rust upstream/gd-ffx; do
             pinned=$(git -C "$main" ls-tree HEAD "$sub" | awk '{print $3}')
             rmdir "$dir/$sub" 2>/dev/null || true
@@ -42,6 +42,11 @@ case ${1:-} in
         done
         # the native plug-ins are build outputs, not in git: copy the main tree's current ones
         rsync -a "$main/unity/FFXUnity/Assets/FFXU/Plugins/" "$dir/unity/FFXUnity/Assets/FFXU/Plugins/"
+        # point plain cargo (rust-analyzer, ffxu-cli, ffx-state-cs) at the patched ffx-rust copy, as
+        # tools/native.sh does; a base from before the carried patches has no such script
+        if [[ -x "$dir/tools/ffx-rust-source.sh" ]]; then
+            "$dir/tools/ffx-rust-source.sh" --write-config >/dev/null
+        fi
         printf 'Worktree: %s (branch lane/%s from %s)\n' "$dir" "$lane" "$base"
         ;;
     sync)
