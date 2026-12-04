@@ -155,6 +155,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
             }
         };
         crate::abi::saves::observe(exec);
+        crate::abi::name_entry::observe(exec);
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));
@@ -391,6 +392,7 @@ impl Game {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        crate::abi::name_entry::reset();
         true
     }
 
