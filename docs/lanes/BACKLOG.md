@@ -76,6 +76,23 @@ entry, move it into that lane's brief and delete it here.
   heaviest rooms first (bench a few large ones), then cut the redraw's cost (draw at a lower resolution while
   dragging, or cull parts outside the view). Goes to the next map round.
 
+## The game's memory
+
+- **Carry the host heap fix** (the owner, 2026-12-04: "yes"). The game stops after about 19 room loads because
+  ffx-host's heap only grows (`docs/upstream/ffx-host-resource-leak.md`). The patch there fixed it in a scratch
+  build on x-alpha: the heap stayed at 118 MB over 35 loads, and every room loaded its characters, cloth and sound.
+  FFXU now carries it:
+  - `upstream/` stays read-only and untouched. The native build (`tools/native.sh`) builds against a patched copy
+    of the pinned ffx-rust revision: a generated checkout under `.build/` with every patch in a carried list
+    applied. The build fails loudly if a patch doesn't apply. Choose the mechanism that keeps one shared Cargo
+    target for every lane, and check that ffx-rust's licence allows it.
+  - Record which patches are carried and why, in `docs/upstream/README.md`.
+  - Checks before landing: native tests, and the four-rooms-in-turn pose run (`--selftest-pose --pose-then=...`,
+    `docs/dev-tools.md`) on x-left, passing 19 loads with no memory warning. Also the Besaid smoke, the reference
+    sweep and the movie checks: the patch changes heap addresses and leaves old bytes in reused blocks (the
+    write-up's "What the patch changes besides memory").
+  - Goes to the suborchestrator's queue, high priority: it's the owner's crash.
+
 ## Saves
 
 - **An empty save after a quit** (lead, 2026-12-04: the owner's Classic autosave was 0 bytes). The game truncates a
