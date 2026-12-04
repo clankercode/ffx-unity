@@ -1,7 +1,10 @@
 using System;
 using System.IO;
 using FFXU.Runtime;
+using FFXU.Runtime.Saves;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -98,6 +101,157 @@ namespace FFXU.Tests
             settings.Speed = 1.5;
             settings.Save(_dir);
             Assert.That(UserSettings.Load(_dir).Speed, Is.EqualTo(1.5));
+        }
+
+        [Test]
+        public void CommandLineScreenWinsForTheRunAndDoesNotReplaceTheSavedChoice()
+        {
+            var saved = UserSettings.Load(_dir);
+            saved.Width = 1280; saved.Height = 720; saved.WindowMode = 1; saved.Monitor = 0;
+            saved.Save(_dir);
+            var args = new[] { "player", "-screen-width", "1920", "-screen-height", "1080", "-screen-fullscreen", "0" };
+            var run = DisplayChoice.Resolve(saved.Width, saved.Height, saved.WindowMode, saved.Monitor, args);
+            Assert.That(run.Width, Is.EqualTo(1920));
+            Assert.That(run.Height, Is.EqualTo(1080));
+            Assert.That(run.WindowMode, Is.EqualTo(1), "-screen-fullscreen 0 is windowed");
+            Assert.That(run.SizeFromCommandLine, Is.True);
+            Assert.That(run.ModeFromCommandLine, Is.True);
+            Assert.That(run.Monitor, Is.EqualTo(0), "a monitor the command line did not set stays saved");
+            Assert.That(run.MonitorFromCommandLine, Is.False);
+            var again = UserSettings.Load(_dir);
+            Assert.That(again.Width, Is.EqualTo(1280));
+            Assert.That(again.Height, Is.EqualTo(720));
+            Assert.That(again.WindowMode, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ASavedDisplayIsWhatTheNextStartAppliesAndCurrentLeavesTheWindow()
+        {
+            var saved = UserSettings.Load(_dir);
+            saved.Width = 1600; saved.Height = 900; saved.WindowMode = 0; saved.Monitor = 1;
+            saved.Save(_dir);
+            var loaded = UserSettings.Load(_dir);
+            var run = DisplayChoice.Resolve(loaded.Width, loaded.Height, loaded.WindowMode, loaded.Monitor, new[] { "player" });
+            Assert.That(run.ForcesSize, Is.True);
+            Assert.That(run.Width, Is.EqualTo(1600));
+            Assert.That(run.Height, Is.EqualTo(900));
+            Assert.That(run.WindowMode, Is.EqualTo(0));
+            Assert.That(run.Monitor, Is.EqualTo(1));
+            Assert.That(run.AnyFromCommandLine, Is.False);
+            var current = DisplayChoice.Resolve(0, 0, -1, -1, new[] { "player", "--width=10" });
+            Assert.That(current.ForcesSize, Is.False, "a size outside 320×240 is ignored, so Current stays");
+            Assert.That(current.SizeFromCommandLine, Is.False);
+            var own = DisplayChoice.Resolve(1280, 720, -1, -1, new[] { "player", "--width=1920", "--height=1080", "--window-mode=windowed", "--monitor=2" });
+            Assert.That(own.Width, Is.EqualTo(1920));
+            Assert.That(own.Height, Is.EqualTo(1080));
+            Assert.That(own.WindowMode, Is.EqualTo(1));
+            Assert.That(own.Monitor, Is.EqualTo(2));
+            Assert.That(own.AnyFromCommandLine, Is.True);
+        }
+
+        [Test]
+        public void ALoadConfirmationStartsOnLoadAndASaveConfirmationDoesNot()
+        {
+            Assert.That(SaveLoadView.ConfirmCursor(0xb, 1), Is.EqualTo(0), "the title's load prompt selects Load");
+            Assert.That(SaveLoadView.ConfirmCursor(0x11, 1), Is.EqualTo(0));
+            Assert.That(SaveLoadView.ConfirmCursor(1, 1), Is.EqualTo(1), "a save overwrite keeps the game's Cancel");
+            Assert.That(SaveLoadView.ConfirmCursor(0xb, 0), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheLoadPromptSelectsLoadOnTheTitleScreenAndOnTheSavesPage()
+        {
+            var title = new AnywhereLoadView();
+            SaveEntry loaded = null;
+            title.Load += entry => loaded = entry;
+            title.Present(new[] { new SaveEntry { id = "1", label = "Besaid" } });
+            title.Submit();
+            Assert.That(title.Confirming, Is.True);
+            Assert.That(title.ConfirmAccepts, Is.True);
+            Assert.That(title.ConfirmVerb, Is.EqualTo("Load"));
+            title.Navigate(false, false, true, false, false); // Left: Cancel
+            Assert.That(title.ConfirmAccepts, Is.False);
+            title.Navigate(false, false, false, true, false); // Right: Load again
+            title.GoBack();
+            Assert.That(title.Confirming, Is.False, "Esc still cancels");
+            Assert.That(loaded, Is.Null);
+            title.Submit();
+            title.Navigate(false, false, false, false, true);
+            Assert.That(loaded, Is.Not.Null);
+        }
+
+        [Test]
+        public void ASettledWindowResizeIsSavedAndACommandLineStartIsNot()
+        {
+            var cli = new WindowSizeWatch { SavedWidth = 1280, SavedHeight = 720 };
+            cli.CommandLine(1920, 1080);
+            Assert.That(cli.Observe(1910, 1040, true, 0), Is.False);
+            Assert.That(cli.Observe(1910, 1040, true, 2), Is.False, "a command-line run never saves, even if the window manager changes the size");
+            Assert.That(cli.SavedWidth, Is.EqualTo(1280));
+            var current = new WindowSizeWatch();
+            Assert.That(current.Observe(1861, 1024, true, 0), Is.False, "the size the window opened at is not a choice");
+            Assert.That(current.Observe(1861, 1024, true, 2), Is.False, "Current stays Current");
+            Assert.That(current.SavedWidth, Is.EqualTo(0));
+            current.HoldCurrent(1600, 900);
+            Assert.That(current.Observe(1600, 900, true, 3), Is.False, "choosing Current does not save the live size");
+            var watch = new WindowSizeWatch { SavedWidth = 1280, SavedHeight = 720 };
+            Assert.That(watch.Observe(1600, 900, true, 1), Is.False, "a resize starts the wait");
+            Assert.That(watch.Observe(1600, 900, true, 1.4), Is.False, "half a second has not passed");
+            Assert.That(watch.Observe(1700, 900, true, 1.6), Is.False, "dragging resets the wait");
+            Assert.That(watch.Observe(1600, 900, true, 2), Is.False);
+            Assert.That(watch.Observe(1600, 900, true, 2.5), Is.True, "the size held");
+            Assert.That(watch.SavedWidth, Is.EqualTo(1600));
+            Assert.That(watch.SavedHeight, Is.EqualTo(900));
+            Assert.That(watch.Observe(2560, 1440, false, 9), Is.False, "a fullscreen change is not the windowed size");
+            Assert.That(watch.SavedWidth, Is.EqualTo(1600));
+            var applied = new WindowSizeWatch { SavedWidth = 1920, SavedHeight = 1080 };
+            applied.Expect(1920, 1080);
+            Assert.That(applied.Observe(1861, 1024, true, 0), Is.False);
+            Assert.That(applied.Observe(1861, 1024, true, 0.6), Is.False, "a window-manager size is not saved over the choice");
+            Assert.That(applied.SavedWidth, Is.EqualTo(1920));
+            Assert.That(applied.Observe(1600, 900, true, 2), Is.False);
+            Assert.That(applied.Observe(1600, 900, true, 2.6), Is.True, "a later hand resize is saved once the applied size was given up");
+        }
+
+        [Test]
+        public void AWaylandConfigureDoesNotWinAndARefusedSizeIsNotFought()
+        {
+            var apply = new WindowApply();
+            Assert.That(apply.Request(1600, 900, 3, 1600, 900, 3), Is.False, "already there: a second SetResolution flashes");
+            Assert.That(apply.Request(1600, 900, 3, 1280, 720, 3), Is.True);
+            Assert.That(apply.Again(1280, 720, 3), Is.True, "the opening configure put the old size back");
+            Assert.That(apply.Again(1600, 900, 3), Is.False, "it stuck: stop asking");
+            Assert.That(apply.Pending, Is.False);
+            var refused = new WindowApply();
+            Assert.That(refused.Request(1600, 900, 3, 1861, 1024, 3), Is.True);
+            int extra = 0;
+            while (refused.Again(1861, 1024, 3)) extra++;
+            Assert.That(extra, Is.EqualTo(WindowApply.Tries - 1));
+            Assert.That(refused.Pending, Is.False, "a window the compositor will not resize is not fought every frame");
+            Assert.That(refused.Again(1861, 1024, 3), Is.False);
+        }
+
+        [Test]
+        public void TheEscMenuDrawsAboveAGameMessage()
+        {
+            var root = new VisualElement();
+            var message = new VisualElement { name = "message" };
+            var menu = new VisualElement { name = "menu" };
+            var page = new VisualElement { name = "saves" };
+            var toast = new VisualElement { name = "toast" };
+            root.Add(menu);
+            root.Add(page);
+            root.Add(toast);
+            root.Add(message); // a window added as it appears paints over the menu
+            Ui.KeepMenuAbove(root, menu, page, toast);
+            Assert.That(root.IndexOf(message), Is.LessThan(root.IndexOf(menu)));
+            Assert.That(root.IndexOf(menu), Is.LessThan(root.IndexOf(page)));
+            Assert.That(root.IndexOf(page), Is.LessThan(root.IndexOf(toast)));
+            var later = new VisualElement { name = "later" };
+            root.Add(later);
+            Ui.KeepMenuAbove(root, menu, page, toast);
+            Assert.That(root.IndexOf(later), Is.LessThan(root.IndexOf(menu)), "a line that appears while the menu is open is covered too");
+            Assert.That(message.parent, Is.SameAs(root), "the window is not moved or hidden, so closing the menu shows it as it was");
         }
 
         [Test]
