@@ -119,7 +119,7 @@ namespace FFXU.Tests
             var v = Parse(r);
             var fish = v.Find(20)!;
             Assert.That(fish.HasHead, Is.True);
-            Assert.That(fish.Head, Is.EqualTo(new UnityEngine.Vector3(1.5f, -80f, 40f)));
+            Assert.That((fish.HeadX, fish.HeadY, fish.HeadZ), Is.EqualTo((1.5f, -80f, 40f)));
             Assert.That(fish.Feet, Is.EqualTo(-30f));
             Assert.That(v.Find(21)!.HasHead, Is.False, "the other fish's model gave none");
             // the fields after it are where they were
