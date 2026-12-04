@@ -300,6 +300,18 @@ public sealed class TextureAnimationTests
     }
 
     [Test]
+    public void ARoomIsNotCompleteBeforeItsLayersAreThere()
+    {
+        var layers = new MapLayers();
+        Assert.That(layers.Pending(""), Is.False, "no room, nothing to wait for");
+        Assert.That(layers.Pending("/map/hiku/hiku00/"), Is.True, "a room whose layers were never asked for");
+        // a level that is no map has no layers: ready at once, and only that level
+        layers.Load(null!, null!, "battle", default);
+        Assert.That(layers.Pending("battle"), Is.False);
+        Assert.That(layers.Pending("/map/hiku/hiku00/"), Is.True);
+    }
+
+    [Test]
     public void TakingTheGamesFramesAllocatesNothing()
     {
         var (animations, _, _, frames) = Layer();

@@ -372,9 +372,10 @@ namespace FFXU.Runtime
             _missing.Clear();
             foreach (var pair in _actors) if (!pair.Value.Seen) _missing.Add(pair.Key);
             foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
-            // lane B19: a room whose animations' frame textures are still read is not complete either (a held
-            // picture taken before they are there shows the materials' own textures, or not, by load timing)
-            if (_mapAnimations?.Loading == true || _layers.Animations?.Loading == true) pending++;
+            // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
+            // read, is not complete either (a held picture taken before shows the room without its layers, or the
+            // materials' own textures, by load timing)
+            if (_layers.Pending(MapLevel) || _mapAnimations?.Loading == true || _layers.Animations?.Loading == true) pending++;
             Posed = (models, posed); ModelsPending = pending;
         }
         /// <summary>
