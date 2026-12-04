@@ -15,7 +15,8 @@ namespace FFXU.Runtime.Effects.Remaster
     /// whatever the window's size. The sandbox keeps its own clock: <c>--fx-sandbox-clip=N</c> writes N pictures
     /// (into <c>--shot-dir</c>), one 60th of a second of effect time apart however slowly the frames come; encode
     /// them at 60 fps for real speed. <c>--fx-sandbox-bursts=K</c> (default 1): K deaths side by side, each a
-    /// little later than the last. <c>--fx-sandbox-depth=D</c>: the camera's distance (default 80). The run ends by
+    /// little later than the last. <c>--fx-sandbox-depth=D</c>: the camera's distance (default 80). <c>--fx-sandbox-follow=K</c>: logs light K's place in
+    /// each picture, for a crop that follows it. The run ends by
     /// itself (exit 0, or 1 if nothing was drawn).
     /// </summary>
     internal sealed class FxSandbox : MonoBehaviour
@@ -43,6 +44,8 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly int _bursts = Mathf.Clamp(GameSettings.Int("fx-sandbox-bursts", 1), 1, PyreSmoke.Bursts);
         private readonly string _dir = GameSettings.Arg("shot-dir");
         private readonly float _depth = Mathf.Clamp(GameSettings.Int("fx-sandbox-depth", 80), 20, 600);
+        // --fx-sandbox-follow=K: log light K's place in each picture (pixels from the top left), for a crop that follows it
+        private readonly int _follow = GameSettings.Int("fx-sandbox-follow", -1);
 
         private void Start()
         {
@@ -97,6 +100,11 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 _fx.Tick(null, Context(i == 0 ? 0 : 1f / 60));
                 yield return new WaitForEndOfFrame();
+                if (_follow >= 0 && _fx.Head(0, _follow, out var head))
+                {
+                    var p = _camera.WorldToScreenPoint(head);
+                    Debug.Log($"{Name}: follow {i} {p.x.ToString("F1", CultureInfo.InvariantCulture)} {(_height - p.y).ToString("F1", CultureInfo.InvariantCulture)}");
+                }
                 Save($"fx-sandbox-{i:000}.png", i / 60f);
             }
             bool drew = _fx.PassFrames > 0;
