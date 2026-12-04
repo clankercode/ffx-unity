@@ -21,7 +21,7 @@ namespace FFXU.Runtime.UI
         private uint _gil, _eventFrame;
         private byte _encounters;
         private int _settingsPage;
-        private bool _cursorSetting;
+        private bool _cursorSetting, _savesChecked;
         private double _speed;
         private UnityEngine.InputSystem.Keyboard _uxKeyboard;
         private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
@@ -174,6 +174,8 @@ namespace FFXU.Runtime.UI
                     { Finish(false, "Escape did not open the Unity menu on the next frame without the game's menu"); break; }
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     Debug.Log($"ffx selftest: PC menu display requested after {Time.frameCount - _eventFrame} frame(s)");
+                    if (!UnityEngine.Cursor.visible || !ui.MenuUpForTest) { Finish(false, "the cursor is hidden over the Esc menu"); break; }
+                    Debug.Log("ffx selftest: ok   the cursor shows over the Esc menu");
                     Shot("esc-menu"); Next(now); break;
                 case 6 when now - _entered > 0.5:
                     if (s.Menus.EscMenu) { Finish(false, "the game's menu opened under Unity's menu"); break; }
@@ -240,6 +242,14 @@ namespace FFXU.Runtime.UI
                     ui.Pause.BackForTest(); Next(now); break;
                 case 14 when now - _entered > 5:
                     Finish(false, $"the gil request did not resolve within 5 s (applied {ui.Pause.AppliedGil})"); break;
+                case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25 && !_savesChecked:
+                    // The owner's bug (2026-12-04): the load screen took clicks with no cursor. Open the Saves page
+                    // after the cursor has had time to hide, and see it shown there.
+                    ui.Pause.SelectHome(PauseView.HomeRow.Saves); _savesChecked = true; _entered = now; break;
+                case 15 when ui.SavesPageOpen && now - _entered > 0.3:
+                    if (!UnityEngine.Cursor.visible || !ui.MenuUpForTest) { Finish(false, "the cursor is hidden on the Saves page"); break; }
+                    Debug.Log("ffx selftest: ok   the cursor shows on the Saves page");
+                    ui.Pause.CloseSaves(); _entered = now; break;
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25:
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysB);
                     Next(now); break;
@@ -250,6 +260,13 @@ namespace FFXU.Runtime.UI
                     { Finish(false, "resume did not advance cleanly, B leaked, or gil did not persist"); break; }
                     UnityEngine.InputSystem.InputSystem.QueueStateEvent(_uxKeyboard, _keysNone);
                     UnityEngine.InputSystem.InputSystem.RemoveDevice(_uxKeyboard); _uxKeyboard = null;
+                    _phase = 24; _entered = now; break;
+                case 24 when now - _entered > CursorPolicy.HideAfter + 0.5:
+                    // In play, with the mouse idle, the cursor goes after the idle time (the setting is on by default).
+                    if (ui.MenuUpForTest) { Finish(false, $"a menu still counts as up in play after the Esc menu closed ({ui.MenuUpReasonForTest()})"); break; }
+                    if (UserSettings.Current.AutoHideCursor && UnityEngine.Cursor.visible)
+                    { Finish(false, $"the cursor still shows after {CursorPolicy.HideAfter + 0.5:0.0} s idle in play"); break; }
+                    Debug.Log("ffx selftest: ok   the cursor hides after the idle time in play");
                     _speed = -1; _phase = 20; _entered = now; break;
                 case >= 20 and < 23:
                     if (SpeedStep(ui, host, now)) { _encounters = s.Boosters.Encounters; Tap(host, 0x3d); _phase = 17; _entered = now; }
