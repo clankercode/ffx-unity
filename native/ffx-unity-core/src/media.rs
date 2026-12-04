@@ -66,6 +66,18 @@ const TERMINATE_PROLOGUE: &[u8] = &[0x55, 0x8b, 0xec, 0x51, 0x56];
 /// ebp; mov ebp, esp; push ecx; lea eax, [ebp - 4]`.
 const READ: u32 = 0x00a2_7ee0;
 const READ_PROLOGUE: &[u8] = &[0x55, 0x8b, 0xec, 0x51, 0x8d, 0x45, 0xfc];
+/// libvpx's `vpx_codec_decode(ctx, data, size, user_priv, deadline)` (cdecl, 5 words): `push ebp; mov ebp, esp;
+/// push esi; mov esi, [ebp + 8]`. The movie player's decode loop calls it once per video packet.
+const VPX_DECODE: u32 = 0x0040_9680;
+const VPX_DECODE_PROLOGUE: &[u8] = &[0x55, 0x8b, 0xec, 0x56, 0x8b, 0x75, 0x08];
+/// `vpx_codec_get_frame(ctx, iter)` (cdecl, 2 words): `push ebp; mov ebp, esp; mov eax, [ebp + 8]`.
+const VPX_GET_FRAME: u32 = 0x0040_96e0;
+const VPX_GET_FRAME_PROLOGUE: &[u8] = &[0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08];
+/// The player's VP8 decoder context (`PVideoPlaybackWin32 +0x130`), and the frame size it was opened at
+/// (`+0x14c` by `+0x150`).
+const PLAYER_VPX: u32 = 0x130;
+const PLAYER_WIDTH: u32 = 0x14c;
+const PLAYER_HEIGHT: u32 = 0x150;
 
 /// `g_Settings` (a pointer): the PC settings; `+0x10` sound off, the music
 /// volume at `+0x1c`, the voice volume at `+0x18` (0..100).
@@ -276,6 +288,22 @@ pub fn register(table: &mut Table) {
             3,
             Port::Exec(movie_read),
             READ_PROLOGUE,
+        ),
+        (
+            VPX_DECODE,
+            "vpx_codec_decode (ffx-unity: the full-screen movie's picture is Unity's; its packets are not decoded)",
+            Conv::Cdecl,
+            5,
+            Port::Exec(movie_decode),
+            VPX_DECODE_PROLOGUE,
+        ),
+        (
+            VPX_GET_FRAME,
+            "vpx_codec_get_frame (ffx-unity: an undecoded movie frame's stand-in image)",
+            Conv::Cdecl,
+            2,
+            Port::Exec(movie_get_frame),
+            VPX_GET_FRAME_PROLOGUE,
         ),
     ] {
         if table.get(addr).is_none() {
@@ -1248,6 +1276,15 @@ fn movie_open(e: &mut Exec, args: &Args) -> Ret {
         SKIP_SILENCE.store(false, Ordering::Release);
         MOVIE_PLAYER.store(args.ecx, Ordering::Release);
         MOVIE_SEQ.store(seq, Ordering::Release);
+        // The game decodes this movie's picture only for textures FFXU never draws (MovieView plays the movie):
+        // its packets are passed over from the first one (a decoder never sees half a stream).
+        let skip = !game_decode_kept();
+        if let Ok(mut u) = undecoded().lock() {
+            u.ctx = if skip { args.ecx.wrapping_add(PLAYER_VPX) } else { 0 };
+            u.pending = false;
+            u.packets = 0;
+            u.frames = 0;
+        }
         if let Ok(mut c) = movie_clock().lock() {
             c.reset();
         }
@@ -1278,6 +1315,13 @@ fn movie_terminate(e: &mut Exec, args: &Args) -> Ret {
         if let Ok(mut c) = movie_clock().lock() {
             c.reset();
         }
+        if let Ok(mut u) = undecoded().lock() {
+            u.ctx = 0;
+            u.pending = false;
+            if let Some((at, _)) = u.block.take() {
+                e.release(at);
+            }
+        }
         if let Ok(mut t) = skip().lock()
             && t.seq == seq
             && t.seq != 0
@@ -1297,6 +1341,142 @@ fn movie_terminate(e: &mut Exec, args: &Args) -> Ret {
         seq,
     });
     ret
+}
+
+/// The full-screen movie whose picture the game does not decode (B18 slice 3): the game's VP8 decode set its speed
+/// above 1× (`docs/upstream/ffx-host-movie-decode-wait.md`), for textures FFXU never draws.
+#[derive(Debug, Default)]
+struct Undecoded {
+    /// The decoder context passed over (the player's `+0x130`); 0: none.
+    ctx: u32,
+    /// The last packet was a shown frame, not yet taken.
+    pending: bool,
+    /// The stand-in image and its planes, one block of game memory reused for every frame: (address, bytes).
+    block: Option<(u32, u32)>,
+    /// Packets passed over and frames handed out since the open.
+    packets: u64,
+    frames: u64,
+}
+
+fn undecoded() -> &'static Mutex<Undecoded> {
+    static U: std::sync::OnceLock<Mutex<Undecoded>> = std::sync::OnceLock::new();
+    U.get_or_init(|| Mutex::new(Undecoded::default()))
+}
+
+/// `FFXU_GAME_MOVIE_DECODE=1`: the game decodes the full-screen movie's picture as before (the A/B control).
+fn game_decode_kept() -> bool {
+    static K: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *K.get_or_init(|| std::env::var("FFXU_GAME_MOVIE_DECODE").is_ok_and(|v| v == "1"))
+}
+
+/// Packets the current full-screen movie's decoder passed over, and frames it handed out undecoded.
+#[must_use]
+pub fn movie_undecoded() -> (u64, u64) {
+    undecoded().lock().map_or((0, 0), |u| (u.packets, u.frames))
+}
+
+/// Whether a VP8 frame is shown: the tag's `show_frame` bit (bit 4 of its first byte). An empty packet is a flush.
+fn vp8_shown(first: Option<u8>) -> bool {
+    first.is_some_and(|b| b & 0x10 != 0)
+}
+
+/// The stand-in `vpx_image_t` (23 words) for a `width` x `height` I420 frame with its planes at `planes`: what the
+/// player's decode loop reads (the planes at `+0x24..`, the strides at `+0x34..`), packed, strides the widths.
+fn stand_in_image(width: u32, height: u32, planes: [u32; 3]) -> [u32; 23] {
+    let mut img = [0u32; 23];
+    img[0] = 0x102; // VPX_IMG_FMT_I420
+    img[2] = width;
+    img[3] = height;
+    img[4] = 8;
+    img[5] = width;
+    img[6] = height;
+    img[7] = 1;
+    img[8] = 1;
+    img[9..12].copy_from_slice(&planes);
+    img[13] = width;
+    img[14] = width.div_ceil(2);
+    img[15] = width.div_ceil(2);
+    img[17] = 12;
+    img
+}
+
+/// The bytes of the stand-in block: the image (0x60) and one packed I420 frame.
+fn stand_in_bytes(width: u32, height: u32) -> u32 {
+    let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+    0x60 + (width * height).next_multiple_of(16) + 2 * (cw * ch).next_multiple_of(16)
+}
+
+/// `vpx_codec_decode` for the full-screen movie: the packet is only looked at (is it a shown frame?), not decoded;
+/// every other decoder (the maps' `_480` videos) decodes as before.
+fn movie_decode(e: &mut Exec, args: &Args) -> Ret {
+    let (ctx, data, size) = (
+        args.stack.first().copied().unwrap_or(0),
+        args.stack.get(1).copied().unwrap_or(0),
+        args.stack.get(2).copied().unwrap_or(0),
+    );
+    if ctx != 0
+        && let Ok(mut u) = undecoded().lock()
+        && u.ctx == ctx
+    {
+        let first = (data != 0 && size != 0).then(|| e.mem().read::<u8>(data));
+        u.pending = vp8_shown(first);
+        u.packets += 1;
+        return Ret::eax(0);
+    }
+    e.call_original(VPX_DECODE, Conv::Cdecl, args).unwrap_or(Ret::eax(1))
+}
+
+/// `vpx_codec_get_frame` for the full-screen movie: one stand-in image per shown frame (its planes are not the
+/// movie's: nothing draws them), at most once per packet as the original (`*iter` 0 on entry).
+fn movie_get_frame(e: &mut Exec, args: &Args) -> Ret {
+    let (ctx, iter) = (
+        args.stack.first().copied().unwrap_or(0),
+        args.stack.get(1).copied().unwrap_or(0),
+    );
+    let Ok(mut u) = undecoded().lock() else {
+        return e.call_original(VPX_GET_FRAME, Conv::Cdecl, args).unwrap_or(Ret::eax(0));
+    };
+    if ctx == 0 || u.ctx != ctx {
+        drop(u);
+        return e.call_original(VPX_GET_FRAME, Conv::Cdecl, args).unwrap_or(Ret::eax(0));
+    }
+    if iter == 0 || !u.pending || e.mem().read::<u32>(iter) != 0 {
+        return Ret::eax(0);
+    }
+    u.pending = false;
+    let player = ctx.wrapping_sub(PLAYER_VPX);
+    let (w, h): (u32, u32) = (e.mem().read(player + PLAYER_WIDTH), e.mem().read(player + PLAYER_HEIGHT));
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return Ret::eax(0);
+    }
+    let need = stand_in_bytes(w, h);
+    let block = match u.block {
+        Some((at, bytes)) if bytes >= need => at,
+        old => {
+            if let Some((at, _)) = old {
+                e.release(at);
+            }
+            let at = e.alloc(need);
+            if at == 0 {
+                u.block = None;
+                return Ret::eax(0);
+            }
+            e.mem().write_bytes(at, &vec![0u8; need as usize]);
+            u.block = Some((at, need));
+            at
+        }
+    };
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let y = block + 0x60;
+    let cb = y + (w * h).next_multiple_of(16);
+    let cr = cb + (cw * ch).next_multiple_of(16);
+    let mut mem = e.mem();
+    for (i, word) in (0u32..).zip(stand_in_image(w, h, [y, cb, cr])) {
+        mem.write::<u32>(block + 4 * i, word);
+    }
+    mem.write::<u32>(iter, block);
+    u.frames += 1;
+    Ret::eax(block)
 }
 
 /// What the movie's read hook writes before the game's reader (an i16 the reader's clamped output rarely makes): the
@@ -1490,6 +1670,30 @@ pub fn movie_state(shared: &ffx_host::exec::Shared) -> MovieState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vp8_packet_is_a_shown_frame_by_its_tags_show_bit() {
+        // key frame, shown (0x10 set), and an alt-ref frame coded hidden; an empty packet is a flush
+        assert!(vp8_shown(Some(0x10)));
+        assert!(vp8_shown(Some(0x9d)));
+        assert!(!vp8_shown(Some(0x00)));
+        assert!(!vp8_shown(Some(0x0f)));
+        assert!(!vp8_shown(None));
+    }
+
+    #[test]
+    fn the_stand_in_image_is_the_i420_layout_the_decode_loop_reads() {
+        let img = stand_in_image(640, 361, [0x1000, 0x2000, 0x3000]);
+        assert_eq!(img[0], 0x102);
+        assert_eq!((img[5], img[6]), (640, 361));
+        // the planes at image +0x24/+0x28/+0x2c, the strides at +0x34/+0x38/+0x3c (words 9..12, 13..16)
+        assert_eq!(&img[9..12], &[0x1000, 0x2000, 0x3000]);
+        assert_eq!(&img[13..16], &[640, 320, 320]);
+        // the block holds the image and every plane the loop copies (Y w*h, U and V (w/2)*(h/2) rounded up)
+        let bytes = stand_in_bytes(640, 361);
+        assert!(bytes >= 0x60 + 640 * 361 + 2 * 320 * 181);
+        assert_eq!(bytes % 16, 0);
+    }
 
     /// The mix frames at which read `n` (from 1; `createSound` makes the first two) of a movie whose first frame is
     /// mixed at `start` runs: as soon as the play position passes `(n - 2)` chunks, at the end of that mix block
