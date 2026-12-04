@@ -30,6 +30,10 @@ ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true
 flate2 = "1"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# lane N3: the main thread's CPU time (clock_gettime), already in the lock file through ffx-host
+libc = "0.2"
+
 [dev-dependencies]
 ffx-graphic.workspace = true
 ffx-pcui.workspace = true

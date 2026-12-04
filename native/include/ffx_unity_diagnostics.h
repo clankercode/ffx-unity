@@ -17,4 +17,21 @@ void ffxu_enable_atel_stall_check(void);
  * left unwritten. */
 int32_t ffxu_host_memory(ffxu_game *g, char *buf, uint32_t cap);
 
+/* Lane N3 (host-cost). Only with FFXU_HOST_COST=1 in the environment before
+ * ffxu_start (else an empty line): where the game's main thread spent its
+ * frames since the last call, then a new window. One line of "key value"
+ * pairs: per part of a frame (frame, animate, update, render, flip) its calls,
+ * mean ms and longest ms (frames, frame_ms, frame_max, ...); wall_ms; the
+ * time per frame outside PApplication::frame (outside_ms: the limiter's sleep
+ * and the loop's own work); the main thread's CPU ms per frame (cpu_ms); and
+ * Sg_CanSpeedUp's answers (speed_up_yes, speed_up_no); world_draws_skipped:
+ * the game's 3D world draws skipped so far (lane N3; FFXU never shows them,
+ * FFXU_GAME_WORLD_RENDER=1 keeps them). With the host's
+ * sampler on (FFX_HOST_SAMPLE) and a non-empty name (letters, digits, - and
+ * _ kept), the window's samples are written to
+ * <FFX_HOST_SAMPLE>.<name>.{entries,pc,cpu}.tsv and " samples written" ends
+ * the line; with an empty name the sampler's window only starts over.
+ * Returns the text's length; a short buffer is left unwritten. */
+int32_t ffxu_host_cost(ffxu_game *g, const char *name, char *buf, uint32_t cap);
+
 #endif

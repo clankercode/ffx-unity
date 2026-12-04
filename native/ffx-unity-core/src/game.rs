@@ -755,11 +755,17 @@ fn run_game(
     crate::dream::register(&mut table); // lane B23: the flashback filter's quads
     crate::shatter::register(&mut table); // lane B23: the battle-entry transition's pieces
     crate::abi::pickups::register(&mut table);
+    crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
+    crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
     };
     let s = exec.shared();
+    // lane N3: the host's own sampler (CPU addresses and host entries of the main thread) for the cost measurement
+    if crate::host_cost::enabled() && std::env::var_os("FFX_HOST_SAMPLE").is_some() {
+        ffx_host::sample::start_global(s);
+    }
     // Lane R1: before the snapshots' observer, so an update's draw owners are
     // stored before its snapshot can be read (a frontend asks for both)
     crate::fxevents::observe(s);
