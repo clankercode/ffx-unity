@@ -68,8 +68,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the menu. Try Free (the game holds; WASD or the left stick fly, the mouse or right stick look), Third person and
     First person (walk as usual; the view follows), and the Speed, Pause, Step, Save now and Load rows. Also check, as
     no run has yet: a `\` typed on a naming screen types; a double `\` over the Esc menu does nothing; Load refuses
-    while the game is paused or in Free; with F12 open in Free, WASD doesn't move the camera. Known: in Third person
-    the camera can still end up inside a bush at a room's edge (a fix is under way).
+    while the game is paused or in Free; with F12 open in Free, WASD doesn't move the camera. In Third person, orbit
+    with the mouse beside the bushes at Besaid's beach entrance: the camera should stop in front of the leaves and
+    rock, never inside them (532af16).
     Result:
 
 ## Done
