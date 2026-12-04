@@ -111,6 +111,7 @@ namespace FFXU.Runtime
         internal int LiveWidth, LiveHeight;
         private int _pendingW, _pendingH;
         private double _pendingSince;
+        private bool _pending;
         private bool _cli;
         private int _cliW, _cliH;
 
@@ -125,14 +126,14 @@ namespace FFXU.Runtime
             _openH = height;
             _openSince = 0;
             SavedWidth = SavedHeight = 0;
-            _pendingSince = 0;
+            _pending = false;
             _expect = false;
         }
 
         /// <summary>A size this run applied itself. The frames before the window arrives are not a hand resize.</summary>
-        internal void Expect(int width, int height) { _expect = true; _expectW = width; _expectH = height; _pendingSince = 0; }
+        internal void Expect(int width, int height) { _expect = true; _expectW = width; _expectH = height; _pending = false; }
 
-        internal bool Dragging => _pendingSince != 0;
+        internal bool Dragging => _pending;
 
         /// <summary>True once, when a settled windowed size should be written as the chosen resolution.</summary>
         internal bool Observe(int width, int height, bool windowed, double now)
@@ -140,7 +141,7 @@ namespace FFXU.Runtime
             Commit = false;
             if (!windowed || width < 320 || height < 240)
             {
-                _pendingSince = 0;
+                _pending = false;
                 Live = false;
                 return false;
             }
@@ -153,15 +154,15 @@ namespace FFXU.Runtime
                 if (width == _expectW && height == _expectH)
                 {
                     _expect = false; _opened = true; _openW = width; _openH = height; _openSince = now;
-                    SavedWidth = width; SavedHeight = height; _pendingSince = 0;
+                    SavedWidth = width; SavedHeight = height; _pending = false;
                 }
-                else if (_pendingSince == 0 || _pendingW != width || _pendingH != height)
-                { _pendingW = width; _pendingH = height; _pendingSince = now; }
+                else if (!_pending || _pendingW != width || _pendingH != height)
+                { _pending = true; _pendingW = width; _pendingH = height; _pendingSince = now; }
                 else if (now - _pendingSince >= SettleSeconds)
                 {
                     // The window never arrived at the size we applied. That is the window manager, not a choice,
                     // and it must not block a later hand resize.
-                    _expect = false; _opened = true; _openW = width; _openH = height; _openSince = now; _pendingSince = 0;
+                    _expect = false; _opened = true; _openW = width; _openH = height; _openSince = now; _pending = false;
                 }
                 return false;
             }
@@ -173,10 +174,11 @@ namespace FFXU.Runtime
                 return false;
             }
             // A command-line run never saves, even when the window manager gives a different size.
-            if (_cli || (SavedWidth <= 0 && width == _openW && height == _openH)) { _pendingSince = 0; return false; }
-            if (width == SavedWidth && height == SavedHeight && SavedWidth > 0) { _pendingSince = 0; return false; }
-            if (_pendingSince == 0 || _pendingW != width || _pendingH != height)
+            if (_cli || (SavedWidth <= 0 && width == _openW && height == _openH)) { _pending = false; return false; }
+            if (width == SavedWidth && height == SavedHeight && SavedWidth > 0) { _pending = false; return false; }
+            if (!_pending || _pendingW != width || _pendingH != height)
             {
+                _pending = true;
                 _pendingW = width;
                 _pendingH = height;
                 _pendingSince = now;
@@ -187,7 +189,7 @@ namespace FFXU.Runtime
             SavedHeight = height;
             _openW = width;
             _openH = height;
-            _pendingSince = 0;
+            _pending = false;
             Commit = true;
             return true;
         }
