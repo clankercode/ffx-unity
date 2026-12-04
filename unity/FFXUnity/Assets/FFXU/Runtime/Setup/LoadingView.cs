@@ -274,9 +274,12 @@ namespace FFXU.Runtime.Setup
                 Debug.Log($"ffx showcase spare: {(_spareStaged ? _spareName : "failed")} staged in {SpareMs:F1} ms, "
                     + $"{_spareDraws.Count} draw(s), memory {SpareBytes / 1048576.0:F1} MB (delta {SpareDelta / 1048576.0:F1} MB)");
             }
-            if (_spareStaged && !_spareDrawn && _alpha <= 0) DrawSpare(now);
+            // The first draw (a texture and a shader compile) waits for the screen: doing it during play was a
+            // 30 ms frame. The screen adopts a staged spare and draws it on the frame it appears.
             // Don't replace the spare the screen is about to adopt.
-            if (waiting && !_chosen) return;
+            // While a screen is up, or in the second after it hides, keep the spare: replacing it instantiates on
+            // the frames the new room appears.
+            if (waiting || _alpha > 0) return;
             if (WantSpare(library, memory, out var label) is not { } want) return;
             if (want == _spareName || want == _modelName) return;
             DropSpare();
@@ -386,7 +389,7 @@ namespace FFXU.Runtime.Setup
             bool drawn = _spareDrawn;
             _spareDrawn = false;
             _spareName = "";
-            if (drawn)
+            if (drawn && _draws.Count > 0)
             {
                 ModelOnFirstFrame = true;
                 if (ShowcaseShown.Length == 0) ShowcaseShown = _modelName;
@@ -561,8 +564,17 @@ namespace FFXU.Runtime.Setup
             // an instance that finished as the wait ended is dropped when it arrives
             _instancing?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); UnityEngine.Object.Destroy(late.Root); } },
                 TaskScheduler.FromCurrentSynchronizationContext());
-            if (_model != null) _model.DisposeCloth();
-            if (_pivot != null) UnityEngine.Object.Destroy(_pivot.gameObject);
+            // Park the model just shown as the spare, so the next screen adopts it instead of instantiating it
+            // again on the frames the room appears.
+            if (_model != null && _pivot != null)
+            {
+                if (_spare != null && _spare != _model) { _spare.DisposeCloth(); if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject); }
+                _spare = _model; _sparePivot = _pivot; _spareName = _modelName; _spareLabel = _modelLabel;
+                _spareView = _view; _spareProjection = _projection; _spareStagedAt = _stagedAt;
+                _spareDraws.Clear(); _spareDraws.AddRange(_draws);
+                _spareStaged = true; _spareDrawn = _draws.Count > 0;
+            }
+            else if (_pivot != null) UnityEngine.Object.Destroy(_pivot.gameObject);
             _model = null; _pivot = null; _instancing = null; _chosen = false;
             _modelName = _modelLabel = ""; ShowcaseShown = "";
             ModelOnFirstFrame = false;
