@@ -66,6 +66,8 @@ namespace FFXU.Runtime.UI
         /// <summary>The load confirmation's text for a save (menu mode: it says whether the progress is kept).</summary>
         internal Func<SaveEntry, string>? LoadPrompt;
         internal bool MenuMode => _menu;
+        /// <summary>The page's panel on screen (the Saves page's own toast is placed in its title row).</summary>
+        internal Rect PanelBounds => _panel.worldBound;
         /// <summary>The rename box is open: letters belong to it, not to the page's controls.</summary>
         internal bool Renaming => _renaming;
 
@@ -98,6 +100,7 @@ namespace FFXU.Runtime.UI
             _picture.style.display = DisplayStyle.None;
             _details = Ui.Label(details, "ui-copy");
             _party = Ui.Label(details, "ui-copy");
+            _party.AddToClassList("save-party");
             _panel.RegisterCallback<GeometryChangedEvent>(e =>
                 _body.EnableInClassList("save-body-narrow", e.newRect.width < 600));
             _list.style.flexShrink = 1;

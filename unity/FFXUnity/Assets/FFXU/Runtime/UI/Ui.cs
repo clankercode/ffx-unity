@@ -56,6 +56,8 @@ namespace FFXU.Runtime.UI
         // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
         private bool _menuSaves, _loadAfterSave, _quitAfterSave;
+        // the notice up is the Saves page's own Quick save toast (the only one shown over the page)
+        private bool _pageToast;
         // when the game was last saved (or loaded): in play time for the "Last saved" line, and in game updates for
         // "is there progress to keep"
         private readonly SaveProgress _progress = new();
@@ -77,6 +79,9 @@ namespace FFXU.Runtime.UI
         /// <summary>The boot curtain (OpeningView's "opening" layer) is gone: the game's picture is on screen.</summary>
         private bool PictureUp => _bootCurtain == null || _bootCurtain.style.display.value == DisplayStyle.None;
         internal bool SaveNoticeShown => _saveNoticeUntil > 0;
+        /// <summary>For the checks: where the notice is on screen, and whether the battle's screen UI is on screen.</summary>
+        internal Rect SaveNoticeBounds => _saveNoticeBox.worldBound;
+        internal bool BattleHudShown => _hud.Shown;
         /// <summary>A save, a load or their file work is in progress.</summary>
         internal bool SaveBusy => _saveController.Busy;
         internal SaveLibrary SaveLibrary => _saveController.Library;
@@ -241,9 +246,13 @@ namespace FFXU.Runtime.UI
 
         private void LateUpdate()
         {
-            if (_saveNoticeUntil > 0 && (Time.realtimeSinceStartupAsDouble >= _saveNoticeUntil || _saveScreen != 0))
+            // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
+            // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
+            // with the page
+            if (_saveNoticeUntil > 0 && (Time.realtimeSinceStartupAsDouble >= _saveNoticeUntil || _saveScreen != 0
+                || _menuSaves != _pageToast))
             {
-                _saveNoticeUntil = 0;
+                _saveNoticeUntil = 0; _pageToast = false;
                 Show(_saveNoticeBox, false);
                 ClearNoticePicture();
             }
@@ -310,6 +319,9 @@ namespace FFXU.Runtime.UI
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
                 if (!saveBlocking) Pause.Tick(host, game, s, _text);
+                // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
+                _hud.Cover(Pause.Blocking);
+                if (Pause.Blocking) Battle.Cover();
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
@@ -480,6 +492,8 @@ namespace FFXU.Runtime.UI
                     // the page highlights the new row; the toast with its picture shows over the page as well
                     _saves.ShowQuick(entry.Id, "Saved here.");
                     ShowSaveNotice("Saved here.", SaveNoticeSeconds);
+                    _pageToast = true;
+                    PlaceNotice(_saves.PanelBounds);
                 }
                 ShowNoticePicture(_saveController.LastPicture);
             };
@@ -581,10 +595,27 @@ namespace FFXU.Runtime.UI
 
         private void ShowSaveNotice(string message, double seconds)
         {
+            _pageToast = false; // the Saves page's Quick save sets it again after this call
+            PlaceNotice(null);
             ClearNoticePicture();
             Text(_saveNoticeLabel, message);
             Show(_saveNoticeBox, true);
             _saveNoticeUntil = Time.realtimeSinceStartupAsDouble + seconds;
+        }
+
+        /// <summary>
+        /// Where the notice sits: its stylesheet place (top right of the screen), or for the Saves page's own toast the
+        /// right end of the page's title row, inside the panel, where it covers neither the panel's edge nor its text.
+        /// </summary>
+        private void PlaceNotice(Rect? panel)
+        {
+            if (panel is not { } at || _saveNoticeBox.parent is not { } root)
+            {
+                _saveNoticeBox.style.top = StyleKeyword.Null; _saveNoticeBox.style.right = StyleKeyword.Null;
+                return;
+            }
+            _saveNoticeBox.style.top = at.yMin - root.worldBound.yMin + 12;
+            _saveNoticeBox.style.right = root.worldBound.xMax - at.xMax + 18;
         }
 
         private void OnRepaired(IReadOnlyList<SaveRepair> repairs)

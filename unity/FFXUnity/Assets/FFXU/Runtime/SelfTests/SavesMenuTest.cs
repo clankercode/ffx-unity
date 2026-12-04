@@ -179,6 +179,8 @@ namespace FFXU.Runtime
                     if (Quicks()[0] != made.Id) { Fail("the highlighted row is not the quick save just made"); break; }
                     if (ui.SaveNotice != "Saved here." || !ui.SaveNoticeShown || !ui.SaveNoticeHasPicture)
                     { Fail($"the page's Quick save showed no toast with its picture (notice '{ui.SaveNotice}', shown {ui.SaveNoticeShown})"); break; }
+                    if (!page.PanelBounds.Contains(ui.SaveNoticeBounds.min) || !page.PanelBounds.Contains(ui.SaveNoticeBounds.max))
+                    { Fail($"the page's toast {ui.SaveNoticeBounds} is not inside its panel {page.PanelBounds}"); break; }
                     _quickId = made.Id;
                     Debug.Log("ffx selftest: ok   Esc → Saves → Quick save: written with the game held, highlighted in the Anywhere book, and the toast with its picture");
                     Shot("saves-menu-field");
@@ -259,6 +261,9 @@ namespace FFXU.Runtime
                     Next(Phase.BattleShot, now); break;
                 case Phase.BattleShot when elapsed > 1:
                     if (!Button(page, 0, "Load · Not in battle", false) || !Button(page, 1, "Keep as a save", true)) break;
+                    if (ui.BattleHudShown) { Fail("the battle's turn order, gauges and commands show through the Saves page"); break; }
+                    if (ui.SaveNoticeShown) { Fail($"a notice from before the page covers it in battle: '{ui.SaveNotice}'"); break; }
+                    Debug.Log("ffx selftest: ok   in battle the HUD is off screen under the Esc menu, and no older notice covers the page");
                     Shot("saves-menu-battle");
                     Next(Phase.BattleKeep, now); break;
                 case Phase.BattleKeep when elapsed > .7:
