@@ -23,7 +23,7 @@ enum Job {
     Request(Request),
     /// The self-check's full Overdrive gauge for this actor, at the battle's
     /// first turn menu (`crate::battle::fill_gauge_for_self_check`).
-    FullGauge(u32),
+    FullGauge(u32, u32),
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -578,7 +578,7 @@ impl Game {
             eprintln!("ffx: full Overdrive gauge refused: no self-check is running");
             return self.fail("full Overdrive gauge refused: no self-check is running");
         }
-        self.enqueue(Job::FullGauge(actor))
+        self.enqueue(Job::FullGauge(actor, 0))
     }
 }
 
@@ -627,7 +627,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
         let Some(shared) = weak.upgrade() else { return };
         // a full gauge waits for the battle's first turn menu (its depth byte 0)
         let (jobs, later): (Vec<Job>, Vec<Job>) = jobs.into_iter().partition(|j| {
-            !matches!(j, Job::FullGauge(_)) || crate::battle::first_turn_menu(shared.arena())
+            !matches!(j, Job::FullGauge(..)) || crate::battle::first_turn_menu(shared.arena())
         });
         if !later.is_empty() {
             inbox
@@ -637,16 +637,24 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
         }
         for job in jobs {
             match job {
-                Job::FullGauge(actor) => {
+                Job::FullGauge(actor, tries) => {
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = crate::battle::fill_gauge_for_self_check(
+                    let done = crate::battle::fill_gauge_for_self_check(
                         &mut mem,
                         crate::battle::self_check_running(std::env::args()),
                         actor,
-                    )
-                    .unwrap_or_else(|e| e);
+                    );
+                    // the actor's record may still be filling in at the first menu: asked again for 600 updates
+                    if done.as_ref().is_err_and(|e| e.contains("no full mark")) && tries < 600 {
+                        inbox
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(Job::FullGauge(actor, tries + 1));
+                        continue;
+                    }
+                    let line = done.unwrap_or_else(|e| e);
                     eprintln!("ffx: {line}");
                     if let Ok(mut v) = results.lock() {
                         v.push(line);
