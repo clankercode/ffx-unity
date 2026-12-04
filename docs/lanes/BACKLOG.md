@@ -26,6 +26,36 @@ entry, move it into that lane's brief and delete it here.
   posed bones' box), fill the circle, and keep the face in it; check a few shapes (Geosgaeno, Sinspawn, a flan, a
   bird, Valefor). **Group with:** Battle UI 4 (the Overdrive screens) or agy1's `battle-ui-3` follow-up.
 
+- **The battle menus walk the cursor wrongly, and hovering makes it swing** (owner, 2026-12-04, build 020, four
+  bugs with one root):
+  1. **Items (and other two-column lists) move two rows at a time.** The game lays its battle Item, Magic,
+     Skill and Special lists out in two columns; FFXU draws one column (`BattleMenuView.Render`, rows from
+     `BattleIds`) and walks the game's cursor there with Up/Down taps (`MenuList.Pump` → `CursorIntent.Next`),
+     as if one tap were one row. In the game Down moves two entries and Right one, so a pick by keyboard or
+     mouse lands on the wrong item. Read the list's column count from the snapshot (add it: the battle window's
+     layout), and either draw the grid as the game has it or map a row to its (column, row) and send Left/Right
+     and Up/Down to reach it.
+  2. **Hovering a row makes the game's cursor swing between items** (all vertical menus). One cause is (1): a
+     tap moves two, so the walk overshoots and turns back until `_attempts` runs out. A second: (3)'s reflow
+     moves rows under a still pointer, so a new row is picked. Fix (1) and (3), then let a hover pick only when
+     the pointer moves (not when the rows move under it), and stop the walk once a tap moved the cursor the
+     wrong way (re-plan from the game's cursor, don't keep tapping).
+  3. **The help line resizes the command panel.** `_help` is the panel's last child and the panel is pinned at its
+     bottom, so a help text of another line count moves every row. Draw the help for the item under the cursor
+     elsewhere: its own box with a fixed height (two lines) above the panel or along the bottom of the screen.
+  5. **Items show no count** (owner, 2026-12-04: "item menu needs item count along with the item"). The game's
+     Item list draws each item's count at the right of its cell; FFXU's rows are names only. Read the count with
+     each id (the save's item stock, or the battle list's own record) and draw it right-aligned in the row, in
+     both looks; the same for the field menu's Items when FFXU draws it.
+  4. **Empty slots show as `0x00ff`.** The game's grids hold `0x00ff` for an empty cell; `UiText.Kernel` falls
+     back to the id in hex for any id with no name. Treat the game's empty ids as blank rows (not selectable),
+     and keep the hex fallback for development builds only.
+  **Group with:** the CTB framing and Overdrive items above (one battle-UI lane after agy1's `battle-ui-3`).
+- **Battle status lines are not shown** (owner, 2026-12-04: "Stole Grenade" never appears). The game shows a
+  one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
+  Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
+  own duration, in both looks. **Group with:** the battle-menu item above.
+
 ## UI polish
 
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
@@ -58,6 +88,16 @@ entry, move it into that lane's brief and delete it here.
   The lead's first fix is lane `cursor-menus` (the load screen showed no cursor); a Sonnet survey lists every
   clickable surface and the open questions (pad use, movies, battle, focus) for the follow-up.
 
+- **Settings → Controls lists only the game's buttons** (owner, 2026-12-04: "should list our custom controls too.
+  Perhaps we can have 2 columns: Gameplay and Extra"). FFXU's own keys (Esc menu, quick save/load, speed steps,
+  `-` for the FPS graph, the map, F12, Ctrl+Shift+Right skip, Home/End and the rest) are listed nowhere. Show
+  them on the Controls page in a second column ("FFXU" or "Extra") beside the game's ("Gameplay"), rebindable
+  where the code reads a binding (move hard-coded keys into `GameInput`'s bindings with defaults), with the
+  same capture row and conflict check. **Group with:** the message-text lane's key icons (both need a key's
+  display name per device).
+- **The Settings rail kept the old category marked** (owner, 2026-12-04): up and down changed the page but not
+  the mark. Fixed in the lead's lane `cursor-menus` (`PauseView.HandleOpenInput` redraws when the category
+  changes, with a test).
 - **Key and button prompts show no key** (owner, 2026-12-04, picture in the main tree's
   `.scratch/owner-2026-12-04/key-prompt-missing.png`: a tutorial window reads ": Go down." with nothing before the
   colon). The game's text has a button icon there (`{BTN:n}`, code `0x0b`, `docs/formats/text.md`), and FFXU's
@@ -93,6 +133,13 @@ entry, move it into that lane's brief and delete it here.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
+- **Movies upscaled live on the GPU** (owner, 2026-12-04: "I was using FSR for upscaling on the GPU live. Can we
+  do that too?"). No full offline upscale is wanted: the native-size AV1 set plays, and FFXU upscales each movie
+  frame on the GPU as it's shown (AMD FSR 1's EASU and RCAS passes, MIT-licensed, as a compute or fragment pass
+  on the VideoPlayer's texture before it's drawn), with a setting (Off / FSR / Bilinear) and sharpness. The same
+  pass can serve the game's render scale below 100% (the "Upscaling and anti-aliasing" item). Measure the cost
+  per frame at 1080p and 4K on x-left; check licences before copying any shader code (MIT is fine, no GPL).
+  **Group with:** the AV1 movie swap below, then the upscaling item.
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
@@ -142,6 +189,32 @@ entry, move it into that lane's brief and delete it here.
   heaviest rooms first (bench a few large ones), then cut the redraw's cost (draw at a lower resolution while
   dragging, or cull parts outside the view). Goes to the next map round.
 
+- **Baaj's fire (room 165) should be sepia, with a vignette** (owner, 2026-12-04: the burning-temple cutscene
+  before the fight). The game tints the whole screen there (a screen filter or colour-matrix the event script
+  sets, likely the same mechanism as other flashback tints). Find the call and its parameters (ffx-rust's event
+  docs, the script of room 165), add it to the snapshot, then draw it: Classic look with the game's own colour
+  matrix / filter texture, Remastered look with a shader (sepia grade and soft vignette). **Group with:** the
+  battle-entry transition below (both are full-screen passes driven by the game's state).
+- **The battle-entry screen effect is missing** (owner, 2026-12-04: its sound plays, nothing shows). The game
+  breaks or swirls the field picture into the battle. Find the effect's state (the battle start transition: its
+  start, progress and kind) and draw it as a full-screen pass over the last field frame, Classic and Remastered.
+  **Group with:** the sepia item above.
+- **Klikk is not drawn in its battle** (owner, 2026-12-04; the owner's own save 19, a game save, not developer
+  save 19: a read-only copy is in the main tree's `.scratch/owner-2026-12-04/baaj/ffx_019-klikk`; load it with
+  `--loadpack`, never write to it, and delete any copies on x-left afterwards). The cutscene's Klikk and the CTB
+  portrait show it, and some particles play, but the battle model is missing from the near cameras; a far camera
+  showed Klikk's body at about twice its size. So the model loads, but with a wrong scale (and maybe position):
+  likely a battle model scale field FFXU doesn't apply, or applies twice, for this monster. Log Klikk's actor
+  scale and world matrix in battle against the cutscene's, then fix the scale path for every monster that sets it.
+  **Group with:** the CTB framing item (both read monster models in battle) or the next world/battle model lane.
+- **Rikku keeps her goggles on, and the Al Bhed have no guns, in Baaj** (owner, 2026-12-04, the cutscene after
+  Klikk). Rikku takes her goggles off in that scene, and FFXU still draws them; several Al Bhed hold their hands
+  as if holding guns, and no gun is drawn. Both look like parts of a model the game switches on or off, or
+  attaches, during an event: a mesh group or texture the event's model commands hide or show (goggles), and a
+  weapon model attached to a bone (guns). Log the event's model and part commands for those actors against
+  what FFXU draws, then honour them (hidden parts, attached props) for every character. Use the owner's save 19
+  above and play on past Klikk. **Group with:** Klikk's scale (same scene and save) and the "hair, tassels,
+  sleeves and weapons" item (props attached to bones).
 - **Pausing a cutscene leaves its sound playing** (owner, 2026-12-04). The Esc menu sets
   `AudioListener.pause` (Unity's own sources) and parks the game, but the game's own sound comes through FFXU's
   native mix, which keeps playing what's queued (and movie-speed found the movie's reader kept running under the
