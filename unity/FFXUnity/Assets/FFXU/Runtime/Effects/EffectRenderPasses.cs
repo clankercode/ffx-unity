@@ -54,7 +54,11 @@ namespace FFXU.Runtime.Effects
                 if (copy.IsValid()) { builder.UseTexture(copy); builder.AllowGlobalStateModification(true); }
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
-                    if (p.Copy.IsValid()) ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
+                    if (p.Copy.IsValid())
+                    {
+                        ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
+                        FrameBufferSample.Bind(ctx.cmd, ctx.GetTextureUVOrigin(p.Copy));
+                    }
                     p.Draw.DrawPass(ctx.cmd, p.Pass);
                 });
             }
@@ -119,6 +123,7 @@ namespace FFXU.Runtime.Effects
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
                     ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
+                    if (p.Grid != null) FrameBufferSample.Bind(ctx.cmd, ctx.GetTextureUVOrigin(p.Copy));
                     if (p.Grid != null) ctx.cmd.DrawMesh(p.Grid, Matrix4x4.identity, p.Mat, 0, p.Blend);
                     else Quad(ctx.cmd, p.Mat, p.Colour, p.Blend);
                 });
@@ -128,6 +133,35 @@ namespace FFXU.Runtime.Effects
                 cmd.SetGlobalVector(ColorId, new Vector4(color.r, color.g, color.b, color.a));
                 cmd.DrawProcedural(Matrix4x4.identity, mat, pass, MeshTopology.Triangles, 3, 1);
             }
+        }
+    }
+
+    /// <summary>
+    /// Where a framebuffer effect samples the screen copy. The game's UVs are y-down
+    /// (v = 0 is the top of the screen): the DTT copy's first row is the screen's top,
+    /// and D3D samples that row at v = 0. Unity's intermediate copy has shader UV (0, 0)
+    /// at the visual bottom on every API, so that case flips V. A top-left copy (the
+    /// backbuffer on Vulkan or D3D) does not. The distortion grid's captured UVs are
+    /// already in the same y-down space.
+    /// </summary>
+    internal static class FrameBufferSample
+    {
+        private static readonly int OriginId = Shader.PropertyToID("_ffx_copy_bottom_left");
+        private static bool _logged;
+
+        internal static bool BottomLeft(TextureUVOrigin origin) => origin == TextureUVOrigin.BottomLeft;
+
+        /// <summary>The sample UV for a y-down game UV on a copy of the given origin.</summary>
+        internal static Vector2 Uv(Vector2 gameUv, bool copyOriginBottomLeft) =>
+            copyOriginBottomLeft ? new Vector2(gameUv.x, 1f - gameUv.y) : gameUv;
+
+        internal static void Bind(RasterCommandBuffer cmd, TextureUVOrigin origin)
+        {
+            bool bottom = BottomLeft(origin);
+            cmd.SetGlobalFloat(OriginId, bottom ? 1f : 0f);
+            if (_logged) return;
+            _logged = true;
+            Debug.Log("ffx framebuffer copy origin: " + (bottom ? "bottom-left (flip V)" : "top-left (no flip)"));
         }
     }
 }
