@@ -244,7 +244,8 @@ namespace FFXU.Runtime.UI
             {
                 bool on = PickupToasts.Active;
                 if (_pickupToasts != on) { _pickupToasts = on; game.SetPickupToasts(on); }
-                bool covered = host.View.Current is not { } s || s.Menus.MainMask != 0 || s.Menus.EscMenu ||
+                // covered too in battle: the battle command panel takes the same bottom-left corner
+                bool covered = host.View.Current is not { } s || s.World.Battle || s.Menus.MainMask != 0 || s.Menus.EscMenu ||
                     Pause.Blocking || game.SaveScreen != 0;
                 if (host.View.Current is { } v) _text.Bind(game, v.World.Language); // names in the game's language
                 _pickupName ??= PickupName; // one delegate, not one a frame
