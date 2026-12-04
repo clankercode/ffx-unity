@@ -215,6 +215,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 Stepped++;
             }
             if (steps > 0) foreach (var body in _bodies) body.Rig?.Stepped();
+            else if (fresh) foreach (var body in _bodies) body.Rig?.Held();
             float alpha = view.Cut ? 1 : view.Alpha;
             foreach (var body in _bodies)
             {
@@ -416,7 +417,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 {
                     // never sunk through: lifted back, still
                     float lift = floor + .15f * rig.Size - hips.y;
-                    foreach (var part in rig.Parts) { part.Body.position += Vector3.up * lift; part.Body.linearVelocity = Vector3.zero; }
+                    foreach (var part in rig.Parts) { part.Body.position += Vector3.up * lift; part.Body.linearVelocity = Vector3.zero; part.Body.angularVelocity = Vector3.zero; }
                     Rescues++;
                     continue;
                 }
@@ -501,12 +502,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var dir = distance > 1e-3f ? d / distance : Vector3.forward;
                 float falloff = 1 - .6f * distance / reach;
                 var kick = (dir + Vector3.up * .55f).normalized * (speed * falloff);
-                foreach (var part in rig.Parts)
-                {
-                    part.Body.AddForce(kick, ForceMode.VelocityChange);
-                    // a tumble: spin about the axis across the push
-                    part.Body.AddTorque(Vector3.Cross(Vector3.up, dir) * (4f * falloff), ForceMode.VelocityChange);
-                }
+                foreach (var part in rig.Parts) part.Body.AddForce(kick, ForceMode.VelocityChange);
+                // a tumble: the trunk spins about the axis across the push, and the joints carry the rest along
+                rig.Parts[0].Body.AddTorque(Vector3.Cross(Vector3.up, dir) * (5f * falloff), ForceMode.VelocityChange);
                 body.Pushes++;
                 body.PushedSpeed = Mathf.Max(body.PushedSpeed, kick.magnitude);
                 any = true;

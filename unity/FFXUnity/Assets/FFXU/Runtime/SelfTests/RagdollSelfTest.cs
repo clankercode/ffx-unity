@@ -121,6 +121,12 @@ namespace FFXU.Runtime
         {
             if (_finish || GameHost.Instance is not { } host) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            // the clip's pace (one picture per 1/60 s) and the cost's free frame rate, over whatever the settings set
+            if (_clipDir != null && Application.targetFrameRate != 60 || _costSeconds > 0 && Application.targetFrameRate != -1)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = _clipDir != null ? 60 : -1;
+            }
             double now = Time.realtimeSinceStartupAsDouble;
             var s = host.View.Current;
             if (now - _started > GameSettings.Int("selftest-timeout", 300)) { Finish(false, $"timed out at step {_step} ({_progress})"); return; }
