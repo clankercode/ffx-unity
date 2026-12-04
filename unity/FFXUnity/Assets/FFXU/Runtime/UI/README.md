@@ -148,7 +148,8 @@ page. While a save or load from the page is on its way the menu stays open
   default tables bind nothing to it, and F5 stays the game's HUD toggle). The
   save is packed at the next frame boundary and written on a worker, and its
   notice (top right) carries the save's picture; the page's Quick save shows the
-  same toast over the page. Where saving is off the notice
+  same toast at the right end of the page's title row, inside the panel. Older
+  notices give way to the page. Where saving is off the notice
   says why. The key is off in self-ending runs, like the speed keys.
 - **Quit page:** a third row, "Quick save and quit", where a quick save can be
   made. It quits only after the save is written; a failure stays on the page
@@ -193,7 +194,9 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 `Battle/BattleData`: the native battle view (`ffxu_battle_view`) parsed once per
 update, the battlers' names, and the results model. The models in
 `Battle/BattleModel.cs` have no Unity types and are covered by
-`Tests/EditMode/BattleUiTests.cs`.
+`Tests/EditMode/BattleUiTests.cs`. While the Esc menu is open (its glass dims
+only a little), `BattleHudView.Cover` moves `battle-safe` off screen and hides
+the damage numbers, and `BattleMenuView.Cover` hides the target marks.
 
 - **Names.** A battler's name is the battle actor's own (the one
   `MsBtlReadMonster` copied in), decoded in the player's language. The game
