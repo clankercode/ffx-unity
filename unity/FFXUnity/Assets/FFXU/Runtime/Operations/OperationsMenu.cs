@@ -170,7 +170,9 @@ namespace FFXU.Runtime.Operations
             _list = ui.Menu(content, "operations-rows");
             _status = Ui.Label(content, "ui-copy");
             _status.style.color = (Color)new Color32(0xac, 0xe0, 0xd4, 255);
-            _help = Ui.Label(box, "pc-help", "[\\ \\] or [Esc] Close    [↑↓] Select    [←→] Change    [Enter] Apply");
+            // two lines: the panel is narrow, and one line clipped its last hint
+            _help = Ui.Label(box, "pc-help", "[↑↓] Select    [←→] Change    [Enter] Apply\n[\\ \\] or [Esc] Close");
+            _help.style.whiteSpace = WhiteSpace.Normal;
             Ui.Show(_layer, false);
             _built = true;
             return true;
