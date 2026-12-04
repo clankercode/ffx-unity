@@ -290,13 +290,22 @@ namespace FFXU.Tests
             float frame = 1f / 60;
             Assert.That(way.Offset(end - frame), Is.LessThan(.02f));
             Assert.That(way.RunWeight(end - frame), Is.LessThan(.05f));
-            // and when the game needs the fighter at once, the hurried end is as smooth (planned time runs faster)
+            // hurried (the game needs the fighter as it gets up), every weight still changes continuously from frame to frame
+            // (a quick blend over several frames, never a cut), across the hurry itself too, and arrives at the game's
             var hurried = RagdollReturn.Over(distance);
-            hurried.Hurry(RagdollReturn.RiseTime);
-            float last = RagdollReturn.RiseTime + RagdollReturn.HurryTime;
+            float at = RagdollReturn.RiseTime * .8f, last = at + RagdollReturn.HurryTime;
+            float run = hurried.RunWeight(at - frame), offset = hurried.Offset(at - frame), limp = hurried.LimpWeight(at - frame);
+            hurried.Hurry(at);
+            for (float t = at; t < last + frame; t += frame)
+            {
+                Assert.That(Mathf.Abs(hurried.RunWeight(t) - run), Is.LessThan(.4f), $"the run's weight at {t:F3}");
+                Assert.That(Mathf.Abs(hurried.Offset(t) - offset), Is.LessThan(.4f), $"the place at {t:F3}");
+                Assert.That(Mathf.Abs(hurried.LimpWeight(t) - limp), Is.LessThan(.4f), $"the lying pose at {t:F3}");
+                run = hurried.RunWeight(t); offset = hurried.Offset(t); limp = hurried.LimpWeight(t);
+            }
             Assert.That(hurried.Done(last + 1e-4f), Is.True);
-            Assert.That(hurried.RunWeight(last - frame), Is.LessThan(.1f), "the run's last frame, hurried");
-            Assert.That(hurried.Offset(last - frame), Is.LessThan(.1f), "the place's last frame, hurried");
+            Assert.That(hurried.RunWeight(last), Is.EqualTo(0).Within(1e-5f));
+            Assert.That(hurried.Offset(last), Is.EqualTo(0).Within(1e-5f));
             // and from where it lay at the start
             Assert.That(way.LimpWeight(0), Is.EqualTo(1).Within(1e-5f));
             Assert.That(way.Offset(0), Is.EqualTo(1).Within(1e-5f));

@@ -236,6 +236,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
         }
 
+        /// <summary>A game update that carried no step: the bodies hold where they are (no replay of the last update's way).</summary>
+        public void Held()
+        {
+            for (int b = 0; b < Parts.Length; b++) { ref var part = ref Parts[b]; part.Was = part.Now; part.WasTurn = part.NowTurn; }
+        }
+
         /// <summary>Puts the model's bones where the bodies are, <paramref name="alpha"/> of the way from the update before to the newest.</summary>
         public void Write(float alpha)
         {
