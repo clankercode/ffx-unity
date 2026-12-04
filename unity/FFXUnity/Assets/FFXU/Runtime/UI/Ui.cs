@@ -111,6 +111,18 @@ namespace FFXU.Runtime.UI
         private readonly List<MenuList> _menus = new();
         private readonly UiText _text = new();
 
+        /// <summary>
+        /// Later siblings paint on top. Puts each menu element after the game's message windows, in the order given,
+        /// so the Esc menu (and its page and toast) cover a tutorial or battle line. A window added afterwards is
+        /// covered on the next call. Nothing about the windows is changed, so closing the menu shows them as they were.
+        /// </summary>
+        internal static void KeepMenuAbove(VisualElement parent, params VisualElement[] menu)
+        {
+            if (parent == null) return;
+            for (int i = 0; i < menu.Length; i++)
+                if (menu[i] != null && menu[i].parent == parent) menu[i].BringToFront();
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void RegisterOpening() => GameHost.WantNativeOpening = () => !OptionsPanel.SkipIntro;
 
@@ -328,6 +340,12 @@ namespace FFXU.Runtime.UI
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
+                // Game message windows are added to the root as they appear, so they would paint over the menu.
+                // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
+                // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
+                // the glass is too clear to hide it.)
+                if (Pause.Blocking || _menuSaves || _saveScreen != 0)
+                    KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _saveNoticeBox);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)

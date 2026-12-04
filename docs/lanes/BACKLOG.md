@@ -7,10 +7,6 @@ entry, move it into that lane's brief and delete it here.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): given to ffx-unity-agy1 as lane
   `battle-ui-3` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 5).
-- **Game messages draw over the Esc menu** (owner, 2026-12-04, build 020, with a picture: a tutorial line over the
-  Saves page; B14's review had suspected it for battle lines): given to grok-4.7 lane `display-saves`
-  (`docs/lanes/briefs/BATCH-grok-2026-12-04.md`, section 1).
-
 - **Overdrive interfaces** (owner, 2026-12-04: "implement overdrive interfaces"). agy1's `battle-ui-3` adds the
   gauge and the Overdrive command; this is the next step, each character's own Overdrive screen drawn by FFXU in
   both looks: Tidus's Swordplay timing bar, Wakka's Slots reels, Lulu's Fury (stick turns), Auron's Bushido

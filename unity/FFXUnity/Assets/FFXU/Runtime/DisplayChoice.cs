@@ -48,7 +48,7 @@ namespace FFXU.Runtime
                     if (Take(args, ref i, "-screen-width", out int w)) width = Size(w) ?? width;
                     else if (Take(args, ref i, "-screen-height", out int h)) height = Size(h) ?? height;
                     else if (Take(args, ref i, "-screen-fullscreen", out int f) && f is 0 or 1) mode = f == 0 ? 1 : 0;
-                    else if (Take(args, ref i, "-monitor", out int m)) monitor = MonitorOf(m) ?? monitor;
+                    else if (Take(args, ref i, "-monitor", out int m)) monitor = MonitorOf(m >= 1 ? m - 1 : -1) ?? monitor;
                     else if (Pref(a, "--width=", out int pw)) width = Size(pw) ?? width;
                     else if (Pref(a, "--height=", out int ph)) height = Size(ph) ?? height;
                     else if (Pref(a, "--monitor=", out int pm)) monitor = MonitorOf(pm) ?? monitor;
@@ -96,5 +96,83 @@ namespace FFXU.Runtime
             "1" or "on" or "true" => 0,
             _ => null,
         };
+    }
+
+    /// <summary>
+    /// A hand resize in windowed mode becomes the saved resolution once the size has held for
+    /// <see cref="SettleSeconds"/>. The command line's own size is not saved. A fullscreen change (the OS) is not
+    /// saved as the windowed size. Dragging resets the wait.
+    /// </summary>
+    internal sealed class WindowSizeWatch
+    {
+        internal const double SettleSeconds = 0.5;
+        internal int SavedWidth, SavedHeight;
+        internal bool Commit, Live;
+        internal int LiveWidth, LiveHeight;
+        private int _pendingW, _pendingH;
+        private double _pendingSince;
+        private bool _cli;
+        private int _cliW, _cliH;
+
+        internal bool CommandLineOwns => _cli;
+        /// <summary>This run was started with a size: nothing it does, including a drag, is written over the saved choice.</summary>
+        internal void CommandLine(int width, int height) { _cli = true; _cliW = width; _cliH = height; }
+        /// <summary>The player chose Current: keep that, and don't save the size the window already has.</summary>
+        /// <summary>A size this run applied itself. The frames before the window arrives are not a hand resize.</summary>
+        internal void Expect(int width, int height) { _expect = true; _expectW = width; _expectH = height; _pendingSince = 0; }
+
+        internal void HoldCurrent(int width, int height)
+        {
+            _opened = true;
+            _openW = width;
+            _openH = height;
+            SavedWidth = SavedHeight = 0;
+            _pendingSince = 0;
+        }
+
+        /// <summary>True once, when a settled windowed size should be written as the chosen resolution.</summary>
+        internal bool Observe(int width, int height, bool windowed, double now)
+        {
+            Commit = false;
+            if (!windowed || width < 320 || height < 240)
+            {
+                _pendingSince = 0;
+                Live = false;
+                return false;
+            }
+            Live = true;
+            LiveWidth = width;
+            LiveHeight = height;
+            // A size Settings or the start just applied: wait until the window arrives there, and don't save the in-between size.
+            if (_expect)
+            {
+                if (width == _expectW && height == _expectH)
+                { _expect = false; _opened = true; _openW = width; _openH = height; SavedWidth = width; SavedHeight = height; }
+                return false;
+            }
+            // Current: the size the window opened at is not a choice.
+            if (SavedWidth <= 0 && !_opened) { _opened = true; _openW = width; _openH = height; return false; }
+            // A command-line run never saves, even when the window manager gives a different size.
+            if (_cli || (SavedWidth <= 0 && width == _openW && height == _openH)) { _pendingSince = 0; return false; }
+            if (width == SavedWidth && height == SavedHeight && SavedWidth > 0) { _pendingSince = 0; return false; }
+            if (_pendingSince == 0 || _pendingW != width || _pendingH != height)
+            {
+                _pendingW = width;
+                _pendingH = height;
+                _pendingSince = now;
+                return false;
+            }
+            if (now - _pendingSince < SettleSeconds) return false;
+            SavedWidth = width;
+            SavedHeight = height;
+            _openW = width;
+            _openH = height;
+            _pendingSince = 0;
+            Commit = true;
+            return true;
+        }
+
+        private bool _opened, _expect;
+        private int _openW, _openH, _expectW, _expectH;
     }
 }

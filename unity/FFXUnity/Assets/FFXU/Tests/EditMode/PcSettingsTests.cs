@@ -4,6 +4,7 @@ using FFXU.Runtime;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -177,6 +178,55 @@ namespace FFXU.Tests
             title.Submit();
             title.Navigate(false, false, false, false, true);
             Assert.That(loaded, Is.Not.Null);
+        }
+
+        [Test]
+        public void ASettledWindowResizeIsSavedAndACommandLineStartIsNot()
+        {
+            var cli = new WindowSizeWatch { SavedWidth = 1280, SavedHeight = 720 };
+            cli.CommandLine(1920, 1080);
+            Assert.That(cli.Observe(1910, 1040, true, 0), Is.False);
+            Assert.That(cli.Observe(1910, 1040, true, 2), Is.False, "a command-line run never saves, even if the window manager changes the size");
+            Assert.That(cli.SavedWidth, Is.EqualTo(1280));
+            var current = new WindowSizeWatch();
+            Assert.That(current.Observe(1861, 1024, true, 0), Is.False, "the size the window opened at is not a choice");
+            Assert.That(current.Observe(1861, 1024, true, 2), Is.False, "Current stays Current");
+            Assert.That(current.SavedWidth, Is.EqualTo(0));
+            current.HoldCurrent(1600, 900);
+            Assert.That(current.Observe(1600, 900, true, 3), Is.False, "choosing Current does not save the live size");
+            var watch = new WindowSizeWatch { SavedWidth = 1280, SavedHeight = 720 };
+            Assert.That(watch.Observe(1600, 900, true, 1), Is.False, "a resize starts the wait");
+            Assert.That(watch.Observe(1600, 900, true, 1.4), Is.False, "half a second has not passed");
+            Assert.That(watch.Observe(1700, 900, true, 1.6), Is.False, "dragging resets the wait");
+            Assert.That(watch.Observe(1600, 900, true, 2), Is.False);
+            Assert.That(watch.Observe(1600, 900, true, 2.5), Is.True, "the size held");
+            Assert.That(watch.SavedWidth, Is.EqualTo(1600));
+            Assert.That(watch.SavedHeight, Is.EqualTo(900));
+            Assert.That(watch.Observe(2560, 1440, false, 9), Is.False, "a fullscreen change is not the windowed size");
+            Assert.That(watch.SavedWidth, Is.EqualTo(1600));
+        }
+
+        [Test]
+        public void TheEscMenuDrawsAboveAGameMessage()
+        {
+            var root = new VisualElement();
+            var message = new VisualElement { name = "message" };
+            var menu = new VisualElement { name = "menu" };
+            var page = new VisualElement { name = "saves" };
+            var toast = new VisualElement { name = "toast" };
+            root.Add(menu);
+            root.Add(page);
+            root.Add(toast);
+            root.Add(message); // a window added as it appears paints over the menu
+            Ui.KeepMenuAbove(root, menu, page, toast);
+            Assert.That(root.IndexOf(message), Is.LessThan(root.IndexOf(menu)));
+            Assert.That(root.IndexOf(menu), Is.LessThan(root.IndexOf(page)));
+            Assert.That(root.IndexOf(page), Is.LessThan(root.IndexOf(toast)));
+            var later = new VisualElement { name = "later" };
+            root.Add(later);
+            Ui.KeepMenuAbove(root, menu, page, toast);
+            Assert.That(root.IndexOf(later), Is.LessThan(root.IndexOf(menu)), "a line that appears while the menu is open is covered too");
+            Assert.That(message.parent, Is.SameAs(root), "the window is not moved or hidden, so closing the menu shows it as it was");
         }
 
         [Test]

@@ -21,7 +21,7 @@ namespace FFXU.Runtime.SelfTests
         private Phase _phase = Phase.Settle;
         private double _started;
         private int _shotFrames, _wantW, _wantH;
-        private bool _want;
+        private bool _want, _resize;
         private string _shot = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -36,16 +36,32 @@ namespace FFXU.Runtime.SelfTests
             _started = Time.realtimeSinceStartupAsDouble;
             if (GameSettings.Arg("data-dir") == null) { Finish(false, "an explicit --data-dir is required"); return; }
             OptionsPanel.ReleasePrefsOnQuit = true;
+            var resize = GameSettings.Arg("display-resize");
+            if (resize != null)
+            {
+                if (!SizeOf(resize, out _wantW, out _wantH)) { Finish(false, "--display-resize=WIDTHxHEIGHT"); return; }
+                _resize = true;
+                // The size already on screen is the opening size, not the resize. Mark it so the keeper saves the new one.
+                OptionsPanel.Sizes.HoldCurrent(Screen.width, Screen.height);
+                Screen.SetResolution(_wantW, _wantH, FullScreenMode.Windowed);
+                return;
+            }
             var choose = GameSettings.Arg("display-choose");
             if (choose != null && !Choose(choose)) return;
             if (GameSettings.Flag("display-shot")) _shot = Path.Combine(Paths.Data, "load-prompt.png");
         }
 
+        private static bool SizeOf(string text, out int w, out int h)
+        {
+            w = h = 0;
+            int x = text.IndexOf('x');
+            return x > 0 && int.TryParse(text.Substring(0, x), NumberStyles.Integer, CultureInfo.InvariantCulture, out w)
+                && int.TryParse(text.Substring(x + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out h);
+        }
+
         private bool Choose(string text)
         {
-            int x = text.IndexOf('x');
-            if (x <= 0 || !int.TryParse(text.Substring(0, x), NumberStyles.Integer, CultureInfo.InvariantCulture, out int w)
-                || !int.TryParse(text.Substring(x + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int h))
+            if (!SizeOf(text, out int w, out int h))
             { Finish(false, "--display-choose=WIDTHxHEIGHT"); return false; }
             _want = true; _wantW = w; _wantH = h;
             // The Resolution row's save: the saved choice, applied now unless this run's command line owns the size.
@@ -57,6 +73,15 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_phase == Phase.Done) return;
             double now = Time.realtimeSinceStartupAsDouble;
+            if (_phase == Phase.Settle && _resize)
+            {
+                var saved = UserSettings.Load(Paths.Data);
+                bool held = Screen.width == _wantW && Screen.height == _wantH && saved.Width == _wantW && saved.Height == _wantH;
+                if (!held && now - _started < 4) return;
+                Debug.Log($"ffx: display: window {Screen.width}x{Screen.height}; saved file {saved.Width}x{saved.Height}");
+                Finish(held, held ? "resize saved" : $"wanted {_wantW}x{_wantH} saved, file {saved.Width}x{saved.Height}");
+                return;
+            }
             if (_phase == Phase.Settle)
             {
                 var choice = OptionsPanel.RunDisplay;

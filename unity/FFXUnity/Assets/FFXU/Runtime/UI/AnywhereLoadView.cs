@@ -426,7 +426,11 @@ namespace FFXU.Runtime.UI
             if (_externalBusy || _busy || !_active) return;
             if (Confirming)
             {
-                if (_confirmAccept) Accept(); else Cancel();
+                // Tab moves focus without the Left/Right choice. C follows whichever button has focus.
+                bool accept = _confirmAccept;
+                if (!_menu && _accept.focusController?.focusedElement == _cancel) accept = false;
+                else if (!_menu && _accept.focusController?.focusedElement == _accept) accept = true;
+                if (accept) Accept(); else Cancel();
                 return;
             }
             var entry = Entry(_list.selectedIndex);
