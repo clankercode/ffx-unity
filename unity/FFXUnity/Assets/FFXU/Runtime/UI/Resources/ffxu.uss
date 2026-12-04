@@ -97,11 +97,14 @@
 .name-entry-tab { color: #c3ddd4; background-color: #142e38; border-width: 1px; border-bottom-width: 3px; border-color: #426a70; border-radius: 4px 4px 0 0; padding: 4px 14px; margin-right: 6px; font-size: 15px; }
 .name-entry-tab:hover { background-color: #27535b; color: #f4f5ec; }
 .name-entry-tab-selected { color: #ffe1aa; background-color: #21464d; border-color: #84c8ba; border-bottom-color: #f3c787; }
-.name-entry-grid { flex-direction: row; flex-wrap: wrap; margin-bottom: 10px; max-width: 660px; }
+.name-entry-grid-scroll { max-height: 316px; margin-bottom: 10px; flex-shrink: 1; }
+.name-entry-grid { flex-direction: row; flex-wrap: wrap; max-width: 644px; }
+.name-entry-grid-dense { max-width: 676px; }
 .name-entry-key { width: 60px; height: 42px; margin: 2px; padding: 0; font-size: 19px; color: #f4f5ec; background-color: #142e38; border-width: 1px; border-color: #345960; border-radius: 4px; -unity-text-align: middle-center; }
+.name-entry-key-dense { width: 50px; height: 34px; font-size: 16px; }
 .name-entry-key:hover { background-color: #27535b; border-color: #84c8ba; }
 .name-entry-selected, .name-entry-selected:hover { background-color: #326069; border-width: 2px; border-color: #f3c787; color: #ffe1aa; }
-.name-entry-actions { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.name-entry-actions { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 8px; flex-shrink: 0; }
 .name-entry-action { min-width: 96px; height: 38px; padding: 4px 14px; }
 .name-entry-confirm { margin-left: auto; background-color: #21464d; border-color: #84c8ba; color: #f1e9cd; -unity-font-style: bold; }
 .name-entry-confirm:hover { background-color: #2c5b63; border-color: #f3c787; color: #ffe1aa; }

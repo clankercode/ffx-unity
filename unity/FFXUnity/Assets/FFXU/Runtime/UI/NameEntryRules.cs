@@ -13,6 +13,10 @@ namespace FFXU.Runtime.UI
     internal static class NameEntryRules
     {
         internal const int OskColumns = 10;
+        internal const int DenseOskColumns = 12;
+        internal const int DenseOskThreshold = 50;
+
+        internal static int OskColumnsFor(int keyCount) => keyCount > DenseOskThreshold ? DenseOskColumns : OskColumns;
 
         /// <summary>Gamepad action bar items below the on-screen keyboard grid.</summary>
         internal enum OskAction { Space, Backspace, Default, NextPage, Confirm }
@@ -64,6 +68,8 @@ namespace FFXU.Runtime.UI
                 TryAlias('~', "\u301C", "\uFF5E");
                 TryAlias('!', "\uFF01");
                 TryAlias('?', "\uFF1F");
+                for (char c = '!'; c <= '~'; c++)
+                    TryAlias(c, ((char)(c + 0xFEE0)).ToString());
             }
 
             private void TryAlias(char ascii, params string[] counterparts)

@@ -180,5 +180,30 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(inActions);
             Assert.AreEqual(0, keyIndex);
         }
+
+        [Test]
+        public void FullwidthAliasesAndDenseColumnsCoverJapaneseGrids()
+        {
+            var session = new NameEntrySession
+            {
+                seq = 4,
+                target = 0,
+                max_chars = 8,
+                max_bytes = 17,
+                language = "jp",
+                default_name = "ティーダ",
+                pages = new[]
+                {
+                    new NameEntryPage { label = "カナ", chars = new[] { "ア", "イ", "ウ" } },
+                    new NameEntryPage { label = "ABC", chars = new[] { "\uFF22", "\uFF4C", "\uFF49", "\uFF54", "\uFF5A" } },
+                },
+            };
+            var allowed = new NameEntryRules.AllowedSet(session);
+            string filtered = NameEntryRules.FilterInput("B@litz", session, allowed, out string warning);
+            Assert.AreEqual("\uFF22\uFF4C\uFF49\uFF54\uFF5A", filtered);
+            Assert.That(warning, Does.Contain("@"));
+            Assert.AreEqual(NameEntryRules.OskColumns, NameEntryRules.OskColumnsFor(26));
+            Assert.AreEqual(NameEntryRules.DenseOskColumns, NameEntryRules.OskColumnsFor(86));
+        }
     }
 }
