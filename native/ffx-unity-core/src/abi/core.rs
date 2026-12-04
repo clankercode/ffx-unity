@@ -278,6 +278,16 @@ pub unsafe extern "C" fn ffxu_audio_heard_behind(rate: *mut f64) -> f64 {
     }
     behind
 }
+/// The player's pause (the Esc menu) holds the game's sound where it is (1) or lets it go on (0): every voice, the
+/// music and a movie's stream stop in place and resume from there. Returns 1 when the output was there to hold.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_audio_set_paused(on: i32) -> i32 {
+    BRIDGE.get().map_or(0, |b| {
+        b.audio.set_paused(on != 0);
+        1
+    })
+}
+
 /// The manager movie's sound as heard (movie seconds; -1: no sound track, -2: not playing yet) and in `rate` (if not
 /// null) the mix's stretch rate now.
 #[unsafe(no_mangle)]

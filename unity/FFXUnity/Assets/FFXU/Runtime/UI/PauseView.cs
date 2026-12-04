@@ -440,6 +440,8 @@ namespace FFXU.Runtime.UI
             {
                 host.CapturePcMenu(true);
                 AudioListener.pause = true;
+                // the game's own mix plays on under the listener pause (an OnAudioFilterRead source): hold it in place
+                FfxGame.SetAudioPaused(true);
                 PcMenuCore.Pause(host, true);
                 _background.Start();
             }
@@ -635,6 +637,7 @@ namespace FFXU.Runtime.UI
             Shown(_box, false); Shown(_dim, false);
             if (dry) return;
             AudioListener.pause = false;
+            FfxGame.SetAudioPaused(false);
             if (_host == null) return;
             _host.CapturePcMenu(false);
             PcMenuCore.Pause(_host, false);
