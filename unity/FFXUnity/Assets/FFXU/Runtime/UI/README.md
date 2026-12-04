@@ -294,6 +294,20 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     party actor N's gauge at the first turn menu. That is for self-checks only:
     it is refused without a `--selftest-` argument (no developer save has one
     full). `--battle-ui-stop-after-item` ends the check there.
+  - **Known issues** (lane B21's re-review, for later):
+    - The profile's `left` timer also covers growth, gear and the CTB window
+      (`battle::read`), so it overstates `MsCheckLeftWindow` a little.
+    - A click on the Overdrive/Trigger tab taps Left directly, outside
+      `MenuList`'s blocked and intent path, so it can interleave with a walk
+      the pointer started.
+    - `first_turn_menu` is any top-page menu, not only the battle's first.
+    - A deferred full-gauge job waits for as long as no battle runs.
+    - `MenuList.Pump`'s exits (wrong way, stall) have no EditMode test; the
+      live walk check covers them.
+    - Opening battles whose results list no character (field 85) end the
+      battle check by timing out on the results, and a battle the Attack-only
+      check loses (battle 34 from developer save 12, the summon fight) times
+      out on the title after its walk passed.
   - **Check:** `--selftest-battle-ui --battle-ui-walk --devsave=7` opens every
     top command and, in each list in columns, picks the 1st, 2nd, 3rd and last
     entries by key and by pointer, holds the pointer still while the keys move

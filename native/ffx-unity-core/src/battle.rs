@@ -846,11 +846,16 @@ pub fn view() -> Arc<View> {
 
 /// Registers the observer that reads each update's view on the game
 /// `shared` (the boot's, before its entry runs).
-/// Whether a self-check runs: one of the process's arguments starts with
-/// `--selftest-` (the player's checks; a normal start has none).
+/// Whether the battle UI's self-check runs: one of the process's arguments is
+/// `--selftest-battle-ui` (whole, or with `=`). Other `--selftest-` options
+/// (`--selftest-timeout=60`) alone do not count.
 #[must_use]
-pub fn self_check_running(args: impl IntoIterator<Item = String>) -> bool {
-    args.into_iter().any(|a| a.starts_with("--selftest-"))
+pub fn self_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    args.into_iter().any(|a| {
+        a.as_ref()
+            .to_str()
+            .is_some_and(|a| a == "--selftest-battle-ui" || a.starts_with("--selftest-battle-ui="))
+    })
 }
 
 /// A battle runs and its command menu is at its top page (depth 0): the
@@ -1290,8 +1295,11 @@ mod tests {
 
     #[test]
     fn the_full_gauge_is_refused_outside_a_self_check() {
-        assert!(!self_check_running(["ffxu".to_owned(), "--devsave=7".to_owned()]));
-        assert!(self_check_running(["ffxu".to_owned(), "--selftest-battle-ui".to_owned()]));
+        assert!(!self_check_running(["ffxu", "--devsave=7"]));
+        assert!(!self_check_running(["ffxu", "--selftest-timeout=60"]), "another self-test option alone");
+        assert!(!self_check_running(["ffxu", "--selftest-save-party=01", "--selftest-battle-uix"]));
+        assert!(self_check_running(["ffxu", "--selftest-battle-ui"]));
+        assert!(self_check_running(["ffxu", "--selftest-battle-ui=1"]));
         let m = battle();
         m.put(TOP + 0x5bc, &[40, 100]);
         let mut mem = Overlay::new(&m);
