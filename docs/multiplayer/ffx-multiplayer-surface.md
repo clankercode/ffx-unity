@@ -563,6 +563,25 @@ golden vectors) comes next.
   frames and shows no handover UI; on a `--handover` relay it gets bit 2, sends HostCtx at the Start and the end,
   and answered 74 of 74 probes. Unit gate 1264/0/0 with the 51 judge vectors. The public relay still runs without
   `--handover`. The client checklist above is unchanged.
+- **Live results (2026-12-05, mod main `0acb142`, relay main `c2962dd` with `--handover`):** two game instances and
+  the relay's bot, 17 battle loads of 631-780 ms.
+  - **"Make host" mid-battle:** handed over in 29 ms. Both games won, and their after-battle saves matched.
+  - **"Make host" during the load hold:** only the new host released Go, on the echo.
+  - **Host game frozen for 25 s:** reason 3 fired 12.0 s after the last HostAlive, and the handover took 13 ms.
+  - **Esc menu in a battle for 25 s:** paused bit 1, then reason 7 at +12 s, then the handover. With the menu open
+    11 s there was no HostPending. With the menu open 61 s in the field there was no handover: the host keeps the
+    role.
+  - **Host killed:** a 30 s resume grace, then MemberLeft before HostPending (reason 2). Exactly one offer went out,
+    to the first member in join order. The new host took the departed host's seats and won.
+  - **The bot handing host to a game:** 24 ms.
+  - **Settle times:** every settle took 13-30 ms, so the "Finding a new host…" banner never showed, as designed.
+  - **Coming: `handover-vectors.json` v2** (desktop lane J6, sha256 to follow):
+    - judge row 6 ("unable", why 3) applies to any offered `ctx`, not only an empty one;
+    - `battle_hooks` means "can act as host in shared battles", so a guest-only client declines battle `ctx`s, but
+      in Wander still accepts an empty `ctx`;
+    - no v1 case changes its answer, and the relay binary is unchanged.
+  - Full note: ff33's `notes/mp-hosthand/notify-live-results.md`. Nothing changes for FFXU now: it has no
+    multiplayer client yet.
 
 ## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
 
