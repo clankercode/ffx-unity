@@ -91,6 +91,13 @@ namespace FFXU.Runtime
             additional.renderPostProcessing = false;
             additional.requiresColorOption = CameraOverrideOption.On;
         }
+        /// <summary>
+        /// Clamps the game camera's far plane (<c>c.Far</c>: 65,536 on normal fields, 131,072 on wide scenes;
+        /// Zanarkand sky domes extend past 33,000–53,000 units from the origin) while guarding against bad values.
+        /// </summary>
+        internal static float CameraFarClip(float gameFar) =>
+            float.IsFinite(gameFar) ? Mathf.Clamp(gameFar, 100f, 200000f) : 65536f;
+
         private void LateUpdate()
         {
             var host = GameHost.Instance;
@@ -115,7 +122,7 @@ namespace FFXU.Runtime
             if (cam is { } c && _camera != null)
             {
                 _camera.transform.SetPositionAndRotation(c.Transform.Origin, c.Transform.Rotation);
-                _camera.farClipPlane = Mathf.Clamp(c.Far, 100, 20000);
+                _camera.farClipPlane = CameraFarClip(c.Far);
                 _camera.fieldOfView = c.FovY * Mathf.Rad2Deg;
                 float squeeze = c.Squeezed ? 4f / 3 : 1;
                 float n = _camera.nearClipPlane;
