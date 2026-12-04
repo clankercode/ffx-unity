@@ -17,7 +17,9 @@ namespace FFXU.Runtime.UI
     internal sealed class PickupFeed
     {
         internal const int MaxRows = 4;
-        internal const double Stay = 3.0, KeyStay = 5.0, Fade = 0.45, MergeWindow = 1.0;
+        internal const double Stay = 3.0, KeyStay = 5.0, Fade = 0.45, MergeWindow = 1.0, SlideIn = 0.18;
+        /// <summary>A row's height and the gap above it (reference pixels at 1280×720).</summary>
+        private const float RowHeight = 34, Gap = 4;
         private static readonly Color Panel = new Color32(10, 26, 38, 224), KeyEdge = new Color32(243, 199, 135, 255),
             ItemEdge = new Color32(132, 200, 186, 255);
 
@@ -140,9 +142,10 @@ namespace FFXU.Runtime.UI
                 _rows[i].Show(live);
                 if (!live) continue;
                 double left = _entries[i].Until - now, age = now - _entries[i].Shown;
-                // A short slide-in from the left, then the fade at the end.
-                float alpha = (float)Math.Min(1, Math.Min(age / 0.18, left / Fade));
-                _rows[i].Fade(alpha, (float)Math.Max(0, 1 - age / 0.18) * -18);
+                // A short slide-in from the left, then the fade at the end. The row's slot opens with the slide and
+                // closes with the fade, so the rows around it move smoothly instead of jumping a row's height.
+                float alpha = Mathf.Clamp01((float)Math.Min(age / SlideIn, left / Fade));
+                _rows[i].Fade(alpha, (float)Math.Max(0, 1 - age / SlideIn) * -18, alpha * alpha * (3 - 2 * alpha));
             }
             bool shown = _count != 0 && !_covered;
             if (shown != _shown) { _shown = shown; Ui.Show(_root, shown); }
@@ -161,18 +164,23 @@ namespace FFXU.Runtime.UI
             internal readonly VisualElement Root, Icon;
             internal readonly Label Text, Glyph;
             private byte _kind = 255;
-            private float _alpha = -1, _shift = 1;
+            private float _alpha = -1, _shift = 1, _open = -1;
 
             internal Row(VisualElement parent)
             {
                 Root = new VisualElement { pickingMode = PickingMode.Ignore };
                 Root.style.flexDirection = FlexDirection.Row;
                 Root.style.alignItems = Align.Center;
-                Root.style.marginTop = 4;
-                Root.style.paddingLeft = 8; Root.style.paddingRight = 14; Root.style.paddingTop = 5; Root.style.paddingBottom = 5;
+                // A fixed height (the 24 px icon and 5 px above and below) that Fade opens and closes.
+                Root.style.height = RowHeight;
+                Root.style.marginTop = Gap;
+                Root.style.flexShrink = 0;
+                Root.style.overflow = Overflow.Hidden;
+                Root.style.paddingLeft = 8; Root.style.paddingRight = 14;
                 Root.style.backgroundColor = Panel;
-                Root.style.borderTopLeftRadius = Root.style.borderTopRightRadius =
-                    Root.style.borderBottomLeftRadius = Root.style.borderBottomRightRadius = 6;
+                // square on the left, so the accent bar runs the row's full height
+                Root.style.borderTopLeftRadius = Root.style.borderBottomLeftRadius = 0;
+                Root.style.borderTopRightRadius = Root.style.borderBottomRightRadius = 6;
                 Root.style.borderLeftWidth = 3;
                 Icon = new VisualElement { pickingMode = PickingMode.Ignore };
                 Icon.style.width = Icon.style.height = 24;
@@ -185,13 +193,19 @@ namespace FFXU.Runtime.UI
                 Glyph.style.fontSize = 14; Glyph.style.color = (Color)new Color32(14, 30, 40, 255);
                 Glyph.style.unityFontStyleAndWeight = FontStyle.Bold;
                 Glyph.style.paddingLeft = Glyph.style.paddingRight = Glyph.style.paddingTop = Glyph.style.paddingBottom = 0;
-                Glyph.style.marginLeft = Glyph.style.marginRight = Glyph.style.marginTop = Glyph.style.marginBottom = 0;
+                Glyph.style.marginLeft = Glyph.style.marginRight = Glyph.style.marginBottom = 0;
+                Glyph.style.marginTop = -1; // the letters' line box sits them about a pixel low in the circle
                 Icon.Add(Glyph);
                 Text = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
                 Text.style.fontSize = 19;
                 Text.style.color = (Color)new Color32(244, 245, 236, 255);
                 Text.style.paddingLeft = Text.style.paddingRight = Text.style.paddingTop = Text.style.paddingBottom = 0;
                 Text.style.marginLeft = Text.style.marginRight = Text.style.marginTop = Text.style.marginBottom = 0;
+                // one line always: a very long name ends in an ellipsis instead of growing the row
+                Text.style.whiteSpace = WhiteSpace.NoWrap;
+                Text.style.maxWidth = 380;
+                Text.style.overflow = Overflow.Hidden;
+                Text.style.textOverflow = TextOverflow.Ellipsis;
                 Root.Add(Icon); Root.Add(Text);
                 parent.Add(Root);
                 Ui.Show(Root, false);
@@ -220,11 +234,30 @@ namespace FFXU.Runtime.UI
 
             internal void Show(bool on) => Ui.Show(Root, on);
 
-            internal void Fade(float alpha, float shift)
+            /// <summary>
+            /// Opacity, the slide's offset and how open the row's slot is (0..1 of its height and gap). Small steps are
+            /// skipped, but the end values (opacity 1, offset 0, fully open or shut) are always written exactly.
+            /// </summary>
+            internal void Fade(float alpha, float shift, float open)
             {
                 alpha = Mathf.Clamp01(alpha);
-                if (Math.Abs(alpha - _alpha) > 0.004f) { _alpha = alpha; Root.style.opacity = alpha; }
-                if (Math.Abs(shift - _shift) > 0.05f) { _shift = shift; Root.style.translate = new Translate(shift, 0); }
+                open = Mathf.Clamp01(open);
+                if (alpha != _alpha && (Math.Abs(alpha - _alpha) > 0.004f || alpha == 0 || alpha == 1))
+                {
+                    _alpha = alpha;
+                    Root.style.opacity = alpha;
+                }
+                if (shift != _shift && (Math.Abs(shift - _shift) > 0.05f || shift == 0))
+                {
+                    _shift = shift;
+                    Root.style.translate = new Translate(shift, 0);
+                }
+                if (open != _open && (Math.Abs(open - _open) > 0.002f || open == 0 || open == 1))
+                {
+                    _open = open;
+                    Root.style.height = RowHeight * open;
+                    Root.style.marginTop = Gap * open;
+                }
             }
         }
     }
