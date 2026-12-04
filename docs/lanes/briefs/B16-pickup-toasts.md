@@ -175,5 +175,19 @@ slots (0x64, 0x65) and German „ already face the right way.
   `focus False`), fix it, and keep the self-check in the landing checks. Next lane that touches `MessageView` or
   `UiSelfTest`, or a small fix lane.
 
+**What slice 2 found and built (items 2 and 3).**
+- **Pen arguments:** `MessageView` logs each `{07:xx}` argument it does not draw once (editor and development
+  builds), from a 256-entry table, so a repeat allocates nothing; other unknown codes are still logged once per
+  opcode. A group-3 code the core could not expand shows as `[23:fa]` in development builds only. The native text
+  cache stops expanding after the port's first panic (raw window text from then on), and a warm capture of a
+  dictionary line allocates nothing (the reviewer's tests).
+- **The UX self-check was never broken by a landed change.** The failing run was build 012 (`d669450`) on x-alpha
+  (software GL, `focus False`): the choice closed but player control never came back. The same build 012 passes on
+  x-left, as do ffxu-dev at `43da206` headless with and without `--assume-focus` and in a GPU window, so no bisect
+  was needed. x-alpha is barred from player runs since then. What changed: `--selftest-ux` now fails 5 s after its
+  step stops advancing (once the save has loaded), listing the choice cursor, player control, the menu's warm-up,
+  the open windows and focus, instead of running to the 100 s timeout. Checked on purpose with `--devsave=6` (no
+  choice in reach): it failed 5 s into phase 1 with "choice cursor none ... windows: none".
+
 Commit in your worktree, `lane(pickup-toasts): ...`. When a slice is green, ask the lead to land it. Report at most
 400 words.
