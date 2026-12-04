@@ -123,6 +123,10 @@ double ffxu_audio_heard_behind(double *rate);
  * -2: not playing yet), from where its reads fell in the game's mix; in rate
  * (if not NULL) the mix's stretch rate now: a stock movie's picture clock. */
 double ffxu_movie_heard(double *rate);
+/* The player's pause (the Esc menu) holds the game's sound in place (1) or
+ * lets it go on (0): voices, music and a movie's stream resume from where
+ * they stopped. Returns 1 when there was an output to hold. */
+int ffxu_audio_set_paused(int on);
 /* Allows the game mix's time-stretch at speeds other than 1x (the default),
  * or turns it off (the mix as it is at every speed). Process-wide. */
 int32_t ffxu_audio_set_stretch(int32_t on);

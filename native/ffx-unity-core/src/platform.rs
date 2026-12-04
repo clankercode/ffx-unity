@@ -42,6 +42,9 @@ use ffx_host::platform::{
     DeviceCall, DeviceInfo, Message, Platform, Point, Property, Rect, WindowRequest,
 };
 
+/// Frames the player's pause fades the sound out over, and back in on resume (5 ms).
+pub const PAUSE_FADE: usize = 240;
+
 /// The handle of the game's window (any nonzero word the game keeps).
 pub const WINDOW: u32 = 0x0002_0020;
 
@@ -236,6 +239,9 @@ struct AudioRing {
     /// Silent until then: pushes are dropped and fills hand out silence
     /// (a skipped movie's sound, until the game has zeroed its channel).
     hold_until: Option<Instant>,
+    /// The player's pause: frames of the fade out still to hand out (then silence), and of the fade in on resume.
+    fade_out: usize,
+    fade_in: usize,
 }
 
 impl AudioRing {
@@ -300,6 +306,9 @@ pub struct AudioQueue {
     /// The game asked for the output (`audio_start`) and has not ended.
     started: AtomicBool,
     muted: AtomicBool,
+    /// The player's pause (the Esc menu): the output is silent and nothing is taken or mixed, so every voice holds
+    /// where it is.
+    paused: AtomicBool,
     underruns: AtomicU64,
     /// The first [`UNDERRUN_SLOTS`] underruns: the milliseconds since the process's first queue and the game's update
     /// count, set on the audio thread without a lock or an allocation.
@@ -632,6 +641,27 @@ impl AudioQueue {
         f32::from_bits(self.output_level.load(Ordering::Relaxed))
     }
 
+    /// The player's pause (the Esc menu) on or off: the sound fades out over [`PAUSE_FADE`] frames and holds where it
+    /// is (nothing taken, nothing mixed), and on resume fades back in from there.
+    pub fn set_paused(&self, on: bool) {
+        let mut r = lock(&self.ring);
+        if self.paused.swap(on, Ordering::AcqRel) == on {
+            return;
+        }
+        if on {
+            r.fade_out = PAUSE_FADE;
+        } else {
+            r.fade_out = 0;
+            r.fade_in = PAUSE_FADE;
+        }
+    }
+
+    /// Whether the player's pause holds the sound.
+    #[must_use]
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+
     /// Silence fast-run output and discard its audio rather than playing it on resume.
     pub(crate) fn set_muted(&self, muted: bool) {
         self.reset_stretch();
@@ -675,6 +705,10 @@ impl AudioQueue {
     /// Frames queued, as the feeder should count them while the stretch runs ([`feed_queued`]).
     #[must_use]
     pub fn feed_queued(&self) -> usize {
+        if self.paused() {
+            // nothing mixed while the player's pause holds the sound
+            return self.queued().max(audio_target());
+        }
         let rate = lock(&self.stretch).last;
         feed_queued(self.queued(), rate, audio_target())
     }
@@ -816,6 +850,21 @@ impl AudioQueue {
             self.output_level.store(0, Ordering::Relaxed);
             return 0;
         }
+        if self.paused.load(Ordering::Acquire) {
+            // the player's pause: the fade out, then silence; nothing else taken
+            let fade = r.fade_out;
+            let n = fade.min(frames).min(r.samples.len() / 2);
+            #[allow(clippy::cast_precision_loss)] // small
+            for (i, (d, s)) in out.iter_mut().zip(r.samples.drain(..2 * n)).enumerate() {
+                *d = s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
+            }
+            r.fade_out = fade - n;
+            drop(r);
+            out[2 * n..].fill(0.0);
+            self.pulled.fetch_add(n as u64, Ordering::Relaxed);
+            self.output_level.store(0, Ordering::Relaxed);
+            return n;
+        }
         r.tick(now);
         let queued = r.samples.len() / 2;
         if !r.playing && queued >= audio_target() {
@@ -839,9 +888,13 @@ impl AudioQueue {
             self.underruns.store(n + 1, Ordering::Release);
             r.playing = false;
         }
-        for (d, s) in out.iter_mut().zip(r.samples.drain(..2 * n)) {
-            *d = s;
+        let fade = r.fade_in;
+        #[allow(clippy::cast_precision_loss)] // small
+        for (i, (d, s)) in out.iter_mut().zip(r.samples.drain(..2 * n)).enumerate() {
+            let k = i / 2;
+            *d = if k < fade { s * (PAUSE_FADE - fade + k + 1) as f32 / PAUSE_FADE as f32 } else { s };
         }
+        r.fade_in = fade.saturating_sub(n);
         drop(r);
         out[2 * n..].fill(0.0);
         self.pulled.fetch_add(n as u64, Ordering::Relaxed);
@@ -1795,6 +1848,40 @@ mod tests {
         assert_eq!(q.fill(&mut out), 32);
         assert_eq!(out[0], 0.25, "the new sound, not the flushed one");
         assert!((q.output_level() - 0.25).abs() < 1e-6);
+    }
+
+    /// The Esc menu holds the game's sound where it is: the output goes silent (after a short fade) without taking a
+    /// frame, the feeder sees a full queue and mixes nothing, and on resume the sound goes on from the frame it stopped
+    /// at (faded back in).
+    #[test]
+    fn a_menu_pause_holds_the_sound_in_place_and_resumes_it() {
+        let q = running_queue();
+        for k in 0..4 {
+            #[allow(clippy::cast_precision_loss)]
+            q.push(&block(0.1 * (k + 1) as f32));
+        }
+        let mut out = [0.0f32; 64];
+        assert_eq!(q.fill(&mut out), 32);
+        let queued = q.queued();
+        q.set_paused(true);
+        assert_eq!(q.feed_queued(), audio_target().max(queued), "the feeder mixes nothing while paused");
+        assert!(q.running(), "still pulled: the feeder does not fall back to the wall clock");
+        let mut fade = [0.0f32; 2 * PAUSE_FADE];
+        q.fill(&mut fade);
+        assert!(fade[0] > 0.0 && fade[2 * PAUSE_FADE - 2].abs() < 0.1 * fade[0], "faded out over {PAUSE_FADE} frames");
+        let after_fade = q.queued();
+        let mut held = [1.0f32; 512];
+        for _ in 0..10 {
+            assert_eq!(q.fill(&mut held), 0);
+            assert_eq!(held, [0.0; 512], "silent while paused");
+        }
+        assert_eq!(q.queued(), after_fade, "nothing taken while paused");
+        q.set_paused(false);
+        let mut back = [0.0f32; 2 * PAUSE_FADE + 64];
+        assert_eq!(q.fill(&mut back), PAUSE_FADE + 32);
+        assert!(back[0].abs() < back[2 * PAUSE_FADE], "faded back in");
+        assert!((back[2 * PAUSE_FADE + 2] - 0.1).abs() < 1e-6, "the frame after the fade-out's, unchanged");
+        assert_eq!(q.feed_queued(), q.queued().min(q.feed_queued()), "the feeder tops up again");
     }
 
     #[test]

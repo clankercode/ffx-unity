@@ -126,6 +126,9 @@ namespace FFXU.Interop
         internal static extern double ffxu_movie_heard(out double rate);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_audio_set_paused(int on);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_audio_set_stretch(int on);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

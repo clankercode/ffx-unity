@@ -172,6 +172,17 @@ namespace FFXU.Interop
         /// where its reads fell in the game's mix (not Unity's DSP buffer), and the rate the mix is stretched at now:
         /// a stock movie's picture clock. Cheap (no JSON).</summary>
         public static double MovieHeard(out double rate) => ffxu_movie_heard(out rate);
+
+        /// <summary>The player's pause (the Esc menu) holds the game's sound in place, or lets it go on: voices, music and
+        /// a movie's stream resume from where they stopped (the native mix keeps playing under Unity's listener pause,
+        /// which does not stop an <c>OnAudioFilterRead</c> source).</summary>
+        public static bool SetAudioPaused(bool on)
+        {
+            // the Esc menu calls this with or without a game (and its tests without a plugin): never fail the menu
+            try { return ffxu_audio_set_paused(on ? 1 : 0) != 0; }
+            catch (DllNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
         /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
         public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
         public double Speed => ffxu_speed(_game);
