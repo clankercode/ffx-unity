@@ -51,11 +51,11 @@ const WEAPONS: u32 = 0x0903_0000;
 
 fn memory() -> Fake {
     let mut m = Fake::default();
-    // the item table: item 0x200a's record at index 0xa, name at strings + 8
+    // the item table: item 0x200a's record at index 0xa, name at strings + 8 (Antidote)
     m.write(ffx_kernel::bridge::ITEM.sym, ITEMS);
     table(&mut m, ITEMS, 0, 0x20, 0x14);
     m.write(ITEMS + 0x20 + 0xa * 0x14, 8u16);
-    m.write_bytes(ITEMS + 0x200 + 8, &game_text("POTION"));
+    m.write_bytes(ITEMS + 0x200 + 8, &game_text("ANTIDOTE"));
     // the key items: 0xa025's record at index 0x25, name at strings + 0x20
     m.write(ffx_battle::minor::bridge::IMPORTANT_ROM.sym, KEYS);
     table(&mut m, KEYS, 0, 0x40, 0x14);
@@ -97,7 +97,7 @@ fn an_item_chest_is_claimed_with_its_name_and_count() {
     let given = read_given(&mut m, SPOIL, 2, false).unwrap();
     assert_eq!(given.kind, Kind::Item);
     assert_eq!((given.id, given.count), (0x200a, 2));
-    assert_eq!(given.name, game_text("POTION"));
+    assert_eq!(given.name, game_text("ANTIDOTE"));
     let mut s = State::new();
     let claim = reward(&mut s, 500, 9, 0x4019, 1, Some(given)).unwrap();
     assert_eq!((claim.update, claim.window, claim.treasure), (500, 1, 9));

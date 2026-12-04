@@ -586,10 +586,22 @@ pub unsafe extern "C" fn ffxu_pickup_test_talk(g: *mut Game, worker: i32) -> i32
     unsafe {
         with_game(g, |g| {
             i32::from(g.enqueue_boundary_job(move |exec| {
-                let r = exec
-                    .call_cdecl(REQUEST_TRIGGER, &[0xffff, worker, 0])
-                    .map_err(|e| e.to_string())?;
-                Ok(format!("talk requested of worker {worker}: {r}"))
+                // A confirm press sends the worker trigger `ctrl +0x1e6`: 1, or 0
+                // with the other button; ask for 0, then 1 when 0 was refused.
+                let mut r = 0;
+                let mut kind = 0;
+                for k in 0..2 {
+                    kind = k;
+                    r = exec
+                        .call_cdecl(REQUEST_TRIGGER, &[0xffff, worker, k])
+                        .map_err(|e| e.to_string())?;
+                    if r != 0 {
+                        break;
+                    }
+                }
+                let line = format!("talk requested of worker {worker}: trigger {kind} gave {r:#x}");
+                eprintln!("ffxu pickup: {line}");
+                Ok(line)
             }))
         })
     }
