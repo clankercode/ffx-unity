@@ -115,7 +115,14 @@ namespace FFXU.Runtime.UI.Battle
             double now = Time.realtimeSinceStartupAsDouble;
             var data = BattleData.Shared;
             if (now - _started > GameSettings.Int("selftest-timeout", 240))
-            { Finish(false, $"timed out in phase {_phase} (battle {host.View.Current?.World.Battle}, results {host.View.Current?.Menus.BattleEnd.Open}, taps {_taps})"); return; }
+            {
+                // a picture of where it stuck (a scripted battle's own window, a scene that never hands over)
+                Shot("timeout");
+                var stuck = host.View.Current;
+                Finish(false, $"timed out in phase {_phase} (battle {stuck?.World.Battle}, results {stuck?.Menus.BattleEnd.Open}, taps {_taps}, "
+                    + $"messages {stuck?.Messages.Count ?? 0}, command depth {stuck?.Menus.BattleDepth}, cursor {ui.Battle.Commands.Cursor})");
+                return;
+            }
             if (host.Game == null || host.View.Current is not { } s || BattleHudView.Current is not { } hud) return;
             _frame++;
             var end = s.Menus.BattleEnd;
