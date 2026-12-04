@@ -25,10 +25,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public int RunFrames;
         /// <summary>How fast the game moved the character while the cycle was taken, units a second.</summary>
         public float RunSpeed;
-        /// <summary>The way the model faces, in its root's space (measured: towards the fiends, or the way it runs).</summary>
-        public Vector3 Forward = Vector3.forward;
-        public bool ForwardKnown;
+        /// <summary>
+        /// The way the party's models face in their root's space (one exporter, one convention): measured when the first
+        /// fighter falls, from where it stood facing the fiends.
+        /// </summary>
+        public static Vector3 PartyForward = Vector3.forward;
+        public static bool PartyForwardKnown;
         private uint _runLast;
+        private bool _kept;
 
         public RagdollModel(string name, RagdollPlan? plan, Matrix4x4[] bind)
         {
@@ -37,17 +41,21 @@ namespace FFXU.Runtime.Battle.Ragdolls
             RunRotation = new Quaternion[RunCapacity][];
         }
 
-        public bool HasRun => RunFrames >= 8;
+        public const int ShortestRun = 8;
+        public bool HasRun => RunFrames >= ShortestRun;
 
         /// <summary>
-        /// Takes one update of the game's pose while the game runs the character at <paramref name="speed"/>: a run of
-        /// updates in a row, the newest kept (a cycle seen again replaces the old one).
+        /// Takes one update of the game's pose while the game runs the character at <paramref name="speed"/>: updates in
+        /// a row. The first run of at least <see cref="ShortestRun"/> updates is kept (up to <see cref="RunCapacity"/>);
+        /// a shorter one is replaced by the next.
         /// </summary>
         public void Record(uint update, float speed, Vector3[] position, Quaternion[] rotation)
         {
-            if (update == _runLast) return;
-            if (update != _runLast + 1 || RunFrames >= RunCapacity) RunFrames = 0;
+            if (update == _runLast || _kept) return;
+            bool next = update == _runLast + 1;
             _runLast = update;
+            if (!next && HasRun || RunFrames >= RunCapacity) { _kept = true; return; }
+            if (!next) RunFrames = 0;
             var p = RunPosition[RunFrames] ??= new Vector3[Bones];
             var r = RunRotation[RunFrames] ??= new Quaternion[Bones];
             System.Array.Copy(position, p, Mathf.Min(Bones, position.Length));

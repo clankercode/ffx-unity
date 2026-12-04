@@ -80,12 +80,20 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>How far from the game's place it still is, as a share of the way: 1 through the rise, 0 at the end.</summary>
         public float Offset(float t) => 1 - Smooth((Planned(t) - Rise) / Run);
 
-        /// <summary>How much of the run cycle shows: in over the run's first fifth, out over its last third.</summary>
+        /// <summary>The time the run cycle takes to fade in and out (or the whole run's half, for a short run), in planned seconds.</summary>
+        public const float RunFade = .3f;
+
+        /// <summary>
+        /// How much of the run cycle shows: in over its first <see cref="RunFade"/>, out over its last, so the pose is
+        /// the game's well before the hand-back (also when hurried: planned time then runs faster, and the fade with it).
+        /// </summary>
         public float RunWeight(float t)
         {
-            float x = (Planned(t) - Rise) / Run;
-            if (x <= 0 || x >= 1) return 0;
-            return Mathf.Min(Smooth(x / .2f), Smooth((1 - x) / .34f));
+            float x = Planned(t) - Rise;
+            if (x <= 0 || x >= Run) return 0;
+            // hurried, planned time runs _rate times as fast: the fade keeps its length in the game's time
+            float fade = Mathf.Min(RunFade * _rate, Run * .5f);
+            return Mathf.Min(Smooth(x / fade), Smooth((Run - x) / fade));
         }
 
         public static float Smooth(float x)

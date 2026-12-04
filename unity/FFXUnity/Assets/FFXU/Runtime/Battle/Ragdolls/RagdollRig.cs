@@ -55,29 +55,17 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public bool Awake { get; private set; }
 
         /// <summary>
-        /// The bodies of <paramref name="plan"/> for a skeleton of <paramref name="bones"/> (parents first) whose bind
-        /// pose in the model's space is <paramref name="bind"/>, the model placed by <paramref name="model"/>. They are
-        /// made with the bones in the bind pose (a joint's limits are about the pose it is made in; the bones get their
-        /// own pose back) and left kinematic: <see cref="Pose"/> lets a limp rig go from where the bones are.
-        /// Allocates (once per fall).
+        /// The bodies of <paramref name="plan"/> for a skeleton of <paramref name="bones"/> (parents first), made where the
+        /// bones are now: a joint's limits are about the pose it is made in, so a body falls from the pose it was drawn
+        /// in with every joint inside its limits (nothing snaps). Left kinematic: <see cref="Pose"/> lets a limp rig go.
+        /// Allocates (once per fall; a pusher once per character).
         /// </summary>
-        public RagdollRig(RagdollPlan plan, IReadOnlyList<Transform> bones, Matrix4x4[] bind, Matrix4x4 model, Transform parent, bool pusher, float mass,
-            PhysicsMaterial? material = null)
+        public RagdollRig(RagdollPlan plan, IReadOnlyList<Transform> bones, Transform parent, bool pusher, float mass, PhysicsMaterial? material = null)
         {
             Plan = plan; Pusher = pusher;
             Root = new GameObject(pusher ? "R5 pusher" : "R5 ragdoll");
             Root.transform.SetParent(parent, false);
             Parts = new Part[plan.Bodies.Length];
-            // the bones in the bind pose for the build, then back
-            var saved = new (Vector3, Quaternion)[bones.Count];
-            for (int i = 0; i < bones.Count; i++) bones[i].GetLocalPositionAndRotation(out saved[i].Item1, out saved[i].Item2);
-            for (int i = 0; i < bones.Count; i++)
-            {
-                var m = model * bind[i];
-                var forward = m.GetColumn(2); var up = m.GetColumn(1);
-                if (forward.sqrMagnitude > 1e-12f && up.sqrMagnitude > 1e-12f)
-                    bones[i].SetPositionAndRotation(m.GetColumn(3), Quaternion.LookRotation(forward, up));
-            }
             float worldSize = 0;
             for (int b = 0; b < Parts.Length; b++)
             {
@@ -110,7 +98,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             Size = worldSize;
             if (!pusher) Joints(plan, bones);
-            for (int i = 0; i < bones.Count; i++) bones[i].SetLocalPositionAndRotation(saved[i].Item1, saved[i].Item2);
         }
 
         private void Joints(RagdollPlan plan, IReadOnlyList<Transform> bones)
@@ -118,7 +105,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             for (int b = 0; b < Parts.Length; b++)
             {
                 var rb = Parts[b].Body;
-                rb.linearDamping = .15f; rb.angularDamping = 1.6f;
+                rb.linearDamping = .3f; rb.angularDamping = 2f;
                 rb.maxAngularVelocity = 14;
                 rb.maxLinearVelocity = 9 * Size;
                 rb.maxDepenetrationVelocity = 2.5f * Size;
@@ -151,10 +138,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 joint.angularYLimit = joint.angularZLimit = new SoftJointLimit { limit = body.Swing };
                 joint.enableCollision = false;
                 joint.enablePreprocessing = false;
-                // a joint pulled apart is put back at once: no stretched limbs
+                // a joint pulled well apart is put back: no stretched limbs (only then: projection is not physical, and a
+                // tight one moves bodies every step and never lets the body rest)
                 joint.projectionMode = JointProjectionMode.PositionAndRotation;
-                joint.projectionDistance = .01f * Size;
-                joint.projectionAngle = 8;
+                joint.projectionDistance = .06f * Size;
+                joint.projectionAngle = 25;
             }
         }
 

@@ -156,7 +156,7 @@ namespace FFXU.Tests
             var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
             var holder = new GameObject("holder"); scene.Owned.Add(holder);
             var bones = Bones(k, holder.transform, scene);
-            var rig = new RagdollRig(plan, bones, k.Bind, Matrix4x4.identity, holder.transform, false, 70);
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70);
             Assert.That(rig.Parts.Length, Is.EqualTo(plan.Bodies.Length));
             Assert.That(rig.Size, Is.EqualTo(18f).Within(.5f));
             int joints = 0;
@@ -189,7 +189,9 @@ namespace FFXU.Tests
             var floor = new GameObject("floor"); scene.Owned.Add(floor);
             var box = floor.AddComponent<BoxCollider>(); box.size = new Vector3(400, 10, 400); box.center = new Vector3(0, -5, 0);
             var bones = Bones(k, holder.transform, scene);
-            var rig = new RagdollRig(plan, bones, k.Bind, holder.transform.localToWorldMatrix, holder.transform, false, 70);
+            // arms down, as a fighter stands: the joints are made in this pose
+            foreach (var arm in bones.Where(b => b.name == "arm")) arm.localRotation = Quaternion.Euler(0, 0, arm.localPosition.x < 0 ? 80 : -80);
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70);
             var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
             rig.Sample(before, turn);
             rig.Pose(before, turn, 1f / 30, 50);
@@ -204,12 +206,18 @@ namespace FFXU.Tests
             rig.Write(1);
             Assert.That(rig.Lowest(), Is.InRange(-1.5f, 1.5f), "the lowest point on the floor");
             Assert.That(rig.Hips(1).y, Is.InRange(.2f, 6f), "the hips down, above the floor");
-            Assert.That(rig.Fastest(), Is.LessThan(4f), "at rest");
+            Assert.That(rig.Fastest(), Is.LessThan(4f), "at rest: " + string.Join(", ", rig.Parts.Select((p, b) =>
+                $"body {b} ({p.Lead.name}) {p.Body.linearVelocity.magnitude:F1} u/s {p.Body.angularVelocity.magnitude:F1} rad/s at {p.Body.position:F1}")));
             Assert.That(most, Is.LessThan(1.5f), "no joint pulled apart");
             var drift = rig.Hips(1); drift.y = 0;
             Assert.That(drift.magnitude, Is.LessThan(20f), "it fell where it stood");
-            // the bones follow the bodies
-            Assert.That((bones[plan.Bodies[0].Lead].position - rig.Hips(1)).magnitude, Is.LessThan(10f));
+            // the bones follow the bodies: each body's capsule bone is where its body is
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                var part = rig.Parts[b];
+                var at = part.Fit.TransformPoint(part.Centre);
+                Assert.That((at - part.Body.position).magnitude, Is.LessThan(.5f), $"body {b}");
+            }
             rig.Destroy();
         }
 
@@ -270,6 +278,13 @@ namespace FFXU.Tests
             float frame = 1f / 60;
             Assert.That(way.Offset(end - frame), Is.LessThan(.02f));
             Assert.That(way.RunWeight(end - frame), Is.LessThan(.05f));
+            // and when the game needs the fighter at once, the hurried end is as smooth (planned time runs faster)
+            var hurried = RagdollReturn.Over(distance);
+            hurried.Hurry(RagdollReturn.RiseTime);
+            float last = RagdollReturn.RiseTime + RagdollReturn.HurryTime;
+            Assert.That(hurried.Done(last + 1e-4f), Is.True);
+            Assert.That(hurried.RunWeight(last - frame), Is.LessThan(.1f), "the run's last frame, hurried");
+            Assert.That(hurried.Offset(last - frame), Is.LessThan(.1f), "the place's last frame, hurried");
             // and from where it lay at the start
             Assert.That(way.LimpWeight(0), Is.EqualTo(1).Within(1e-5f));
             Assert.That(way.Offset(0), Is.EqualTo(1).Within(1e-5f));
@@ -387,21 +402,23 @@ namespace FFXU.Tests
         {
             var model = new RagdollModel("test", null, new Matrix4x4[2]);
             var p = new Vector3[2]; var r = new Quaternion[2];
-            for (uint u = 100; u < 112; u++)
-            {
-                p[0] = new Vector3(u, 0, 0); r[0] = r[1] = Quaternion.identity;
-                model.Record(u, 60, p, r);
-            }
+            r[0] = r[1] = Quaternion.identity;
+            void Take(uint from, uint to) { for (uint u = from; u < to; u++) { p[0] = new Vector3(u, 0, 0); model.Record(u, 60, p, r); } }
+            Take(100, 104);
+            Assert.That(model.HasRun, Is.False, "four updates are no run");
+            Take(200, 212);
             Assert.That(model.HasRun, Is.True);
-            Assert.That(model.RunFrames, Is.EqualTo(12));
-            model.Record(200, 60, p, r);
-            Assert.That(model.RunFrames, Is.EqualTo(1), "a gap starts a new cycle");
-            for (uint u = 201; u < 210; u++) { p[0] = new Vector3(u, 0, 0); model.Record(u, 60, p, r); }
+            Assert.That(model.RunFrames, Is.EqualTo(12), "a gap started a new run");
+            Take(300, 320);
+            Assert.That(model.RunFrames, Is.EqualTo(12), "a run kept is not replaced");
             var outP = new Vector3[2]; var outR = new Quaternion[2];
             model.Run(1.5f, outP, outR);
             Assert.That(outP[0].x, Is.EqualTo(201.5f).Within(1e-4f));
-            model.Run(model.RunFrames + .5f, outP, outR);
-            Assert.That(outP[0].x, Is.EqualTo(200.5f).Within(1e-4f), "looped");
+            model.Run(model.RunFrames + 1.5f, outP, outR);
+            Assert.That(outP[0].x, Is.EqualTo(201.5f).Within(1e-4f), "looped");
+            var full = new RagdollModel("long", null, new Matrix4x4[2]);
+            for (uint u = 0; u < 100; u++) full.Record(u, 60, p, r);
+            Assert.That(full.RunFrames, Is.EqualTo(RagdollModel.RunCapacity), "a long run keeps its first updates");
         }
     }
 }

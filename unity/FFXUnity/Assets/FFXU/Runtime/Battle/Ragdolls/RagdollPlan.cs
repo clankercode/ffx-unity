@@ -183,8 +183,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 (body.Swing, body.Twist) = body.Joint switch
                 {
                     RagdollJoint.Trunk => (18f, 12f),
-                    RagdollJoint.LimbRoot => (65f, 25f),
-                    RagdollJoint.LimbMiddle => (55f, 10f),
+                    // about the bind pose: an arm held out there must still hang down
+                    RagdollJoint.LimbRoot => (85f, 30f),
+                    RagdollJoint.LimbMiddle => (60f, 10f),
                     _ => (35f, 25f),
                 };
             }
