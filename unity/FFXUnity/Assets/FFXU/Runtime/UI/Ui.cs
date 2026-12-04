@@ -111,6 +111,32 @@ namespace FFXU.Runtime.UI
         private readonly List<MenuList> _menus = new();
         private readonly UiText _text = new();
 
+        /// <summary>
+        /// Later siblings paint on top. When a message window (or anything else) has been added after the Esc menu,
+        /// puts the menu, its page and its toast after them, in that order. Already last, it does not move: a move
+        /// rebuilds the menu's render data, and this runs every frame the menu is open. Nothing about the windows
+        /// is changed, so closing the menu shows them as they were.
+        /// </summary>
+        internal static void KeepMenuAbove(VisualElement parent, VisualElement layer, VisualElement saves, VisualElement toast)
+        {
+            if (parent == null) return;
+            int end = parent.childCount - 1;
+            int layerAt = layer != null && layer.parent == parent ? parent.IndexOf(layer) : -1;
+            int savesAt = saves != null && saves.parent == parent ? parent.IndexOf(saves) : -1;
+            int toastAt = toast != null && toast.parent == parent ? parent.IndexOf(toast) : -1;
+            int last = layerAt;
+            if (savesAt > last) last = savesAt;
+            if (toastAt > last) last = toastAt;
+            bool ordered = last == end
+                && (layerAt < 0 || savesAt < 0 || layerAt < savesAt)
+                && (layerAt < 0 || toastAt < 0 || layerAt < toastAt)
+                && (savesAt < 0 || toastAt < 0 || savesAt < toastAt);
+            if (last < 0 || ordered) return;
+            if (layerAt >= 0) layer.BringToFront();
+            if (savesAt >= 0) saves.BringToFront();
+            if (toastAt >= 0) toast.BringToFront();
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void RegisterOpening() => GameHost.WantNativeOpening = () => !OptionsPanel.SkipIntro;
 
@@ -381,6 +407,12 @@ namespace FFXU.Runtime.UI
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
+                // Game message windows are added to the root as they appear, so they would paint over the menu.
+                // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
+                // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
+                // the glass is too clear to hide it.)
+                if (Pause.Blocking || _menuSaves || _saveScreen != 0)
+                    KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _saveNoticeBox);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
@@ -685,6 +717,9 @@ namespace FFXU.Runtime.UI
             else { _heldNotice = message; _heldSeconds = seconds; }
         }
 
+        /// <summary>The menu-over check: the save toast up, so its place in the draw order can be pictured.</summary>
+        internal void ShowNoticeForTest(string message) => ShowSaveNotice(message, 30);
+
         private void ShowSaveNotice(string message, double seconds)
         {
             _pageToast = false; // the Saves page's Quick save sets it again after this call
@@ -795,6 +830,7 @@ namespace FFXU.Runtime.UI
             if (ReferenceEquals(Game, game) && Language == code) return;
             Game = game; Language = code;
             _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
+            _help = default; _status = default;
         }
 
         internal string Raw(byte[] bytes) => Cached(bytes, _raw, true);
@@ -810,10 +846,23 @@ namespace FFXU.Runtime.UI
             return cache[key] = plain ? MessageView.Clean(value) : value;
         }
 
-        internal string Kernel(int id)
+        /// <summary>
+        /// The game's ids that name nothing: an empty cell of a list (<c>0x00ff</c>), and a slot without a command
+        /// (<c>0xffff</c>, <c>0xfffe</c>). They read as blank, as the game draws them (lane B21).
+        /// </summary>
+        internal static bool Empty(int id) => id == 0xff || id == 0xffff || id == 0xfffe;
+
+        /// <summary>
+        /// A kernel id's name. One without a name reads as its id in hex in development builds (to find it) and as
+        /// blank in a release build; the game's empty ids are always blank.
+        /// </summary>
+        internal string Kernel(int id) => Kernel(id, BuildFlavor.IsDev);
+
+        internal string Kernel(int id, bool hex)
         {
+            if (Empty(id)) return "";
             if (!_kernel.TryGetValue(id, out var value)) _kernel[id] = value = MessageView.Clean(Game.KernelName(id, Language));
-            return value.Length == 0 ? $"0x{id:x4}" : value;
+            return value.Length == 0 && hex ? $"0x{id:x4}" : value;
         }
 
         internal string Message(Snapshot snapshot, Message message)
@@ -821,8 +870,30 @@ namespace FFXU.Runtime.UI
             return Game.MessageText(snapshot.Update, message.Window, Language) ?? Decoded(message.Text);
         }
 
-        internal string BattleHelp(Snapshot snapshot) =>
-            MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue, Language) ?? "");
+        internal string BattleHelp(Snapshot snapshot) => _help.Read(this, snapshot.Update, uint.MaxValue);
+
+        /// <summary>The battle's status line ("Stole Grenade!"), "" while the game shows none (lane B21).</summary>
+        internal string BattleStatus(Snapshot snapshot) => _status.Read(this, snapshot.Update, uint.MaxValue - 1);
+
+        private PerUpdate _help, _status;
+
+        /// <summary>
+        /// One of the native library's battle lines, read again only when the game's update changes (a frame drawn
+        /// between two updates reuses it): no native call, string or markup pass on those frames (lane B21).
+        /// </summary>
+        private struct PerUpdate
+        {
+            private bool _read;
+            private uint _update;
+            private string _language, _text;
+
+            internal string Read(UiText owner, uint update, uint window)
+            {
+                if (_read && update == _update && ReferenceEquals(_language, owner.Language)) return _text;
+                _read = true; _update = update; _language = owner.Language;
+                return _text = MessageView.Clean(owner.Game.MessageText(update, window, owner.Language) ?? "");
+            }
+        }
 
         // All current non-Tk kit calls belong to the old Flash Esc pages. Keep
         // their encoding explicit and do not interpret literal UTF-8 as TO markup.

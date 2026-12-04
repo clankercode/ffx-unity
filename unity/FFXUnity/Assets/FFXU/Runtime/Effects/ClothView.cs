@@ -188,6 +188,20 @@ namespace FFXU.Runtime.Effects
             {
                 var a = f.Actor;
                 var model = world.ActorModel(a.Slot);
+                // lane R5: a body posed away from the game's place (a ragdoll) is drawn by its skin, not at the
+                // game's cloth points (those are where the game has the character)
+                if (model != null && model.Cloth.Count != 0 && world.OverrideOf(a.Slot) is { OwnsRoot: true })
+                {
+                    foreach (var item in model.Cloth)
+                    {
+                        if (item.Base == int.MinValue) continue;
+                        item.Base = int.MinValue;
+                        item.Renderer.GetPropertyBlock(_block, item.Submesh);
+                        _block.SetVector(BaseId, Vector4.zero);
+                        item.Renderer.SetPropertyBlock(_block, item.Submesh);
+                    }
+                    continue;
+                }
                 if (model == null || !f.Shown) continue;
                 bool any = false;
                 if (model.Cloth.Count == 0 && cur == null) continue;

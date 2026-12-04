@@ -1,5 +1,6 @@
 using System.Linq;
 using FFXU.Api;
+using FFXU.Runtime;
 using FFXU.Runtime.Setup;
 using NUnit.Framework;
 
@@ -176,6 +177,26 @@ namespace FFXU.Tests
             Assert.That(memory.Entries.Count, Is.EqualTo(ShowcaseMemory.Kept));
             Assert.That(memory.Entries.Any(e => e.Model == "f000"), Is.False, "the oldest seen dropped off");
             Assert.That(memory.Pick(_ => true)!.Model, Is.EqualTo($"f{ShowcaseMemory.Kept + 4:000}"), "the latest seen first");
+        }
+
+        [Test]
+        public void TheSpareSkipsTheModelAlreadyOnScreen()
+        {
+            var memory = new ShowcaseMemory();
+            memory.Note(new[] { Actor(0, "w041", 1), Actor(1, "c002"), Actor(2, "f002") }, _ => "Brotherhood");
+            Assert.That(memory.Pick(_ => true, "w041")!.Model, Is.EqualTo("f002"), "the next held model, not the one showing");
+            Assert.That(memory.Pick(_ => true)!.Model, Is.EqualTo("w041"), "without a skip, the named weapon");
+        }
+
+        [Test]
+        public void ARoomWaitsOnlyForCharactersStillComing()
+        {
+            Assert.That(StateView3D.RevealNow(3, 3, 0, 0, false, false), Is.True, "every placed model is ready: show now");
+            Assert.That(StateView3D.RevealNow(0, 0, 0, 0, false, false), Is.True, "nothing placed and the game is done: no slower than today");
+            Assert.That(StateView3D.RevealNow(0, 0, 0, 0, true, false), Is.False, "the game is still placing characters: hold the cover");
+            Assert.That(StateView3D.RevealNow(4, 2, 1, 1, false, false), Is.False, "one still coming: hold the cover");
+            Assert.That(StateView3D.RevealNow(2, 1, 1, 0, false, false), Is.True, "a failed model is not waited on");
+            Assert.That(StateView3D.RevealNow(4, 0, 0, 4, true, true), Is.True, "--no-hold shows at once");
         }
     }
 }
