@@ -65,8 +65,9 @@ namespace FFXU.Runtime
 
         private void Awake()
         {
-            _shotDir = GameSettings.Arg("ragdoll-shots");
-            _clipDir = GameSettings.Arg("ragdoll-clip");
+            // relative folders go under the run's data folder (tools/xleft.sh fetch STAMP/data/DIR brings them back)
+            _shotDir = Under(GameSettings.Arg("ragdoll-shots"));
+            _clipDir = Under(GameSettings.Arg("ragdoll-clip"));
             _battle = GameSettings.Arg("battle") ?? "34,0,0";
             _party = GameSettings.Arg("party") ?? "01000405ff020306";
             _ko = GameSettings.Int("ragdoll-ko", 0);
@@ -89,6 +90,8 @@ namespace FFXU.Runtime
                 if (GameHost.Instance?.View is { Current: { } s } view) _clip!.Frame(s, view);
             }
         }
+
+        private static string? Under(string? dir) => dir == null ? null : Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
 
         // ---- progress: the 5 s stall rule ------------------------------------------------------------------------------
 
@@ -190,15 +193,20 @@ namespace FFXU.Runtime
                 {
                     // ragdolls off and on again while the body lies: the game runs on as before
                     WaitOnGame(10);
-                    if (_switches == 0 && now - _since > .5)
+                    // the game's pace (updates a second) over 2 s before the switch, and over 2 s after each
+                    if (_switches == 0 && _beforeAt == 0) { _beforeAt = now; _beforeUpdate = s.Update; }
+                    if (_switches == 0 && now - _beforeAt > 2)
                     {
+                        _paceBefore = (s.Update - _beforeUpdate) / (now - _beforeAt);
                         RagdollDirector.Forced = false; _switches = 1; _switchUpdate = s.Update; _switchAt = now;
-                        Debug.Log($"ffx selftest ragdolls: ragdolls switched OFF at update {s.Update}");
+                        Debug.Log($"ffx selftest ragdolls: ragdolls switched OFF at update {s.Update} (the game ran {_paceBefore:F1} updates a second before)");
                     }
                     else if (_switches == 1 && now - _switchAt > 2)
                     {
-                        Verdict(director.Bodies.Count == 0 && s.Update - _switchUpdate >= 40,
-                            $"switched off: every body handed back, and the game ran {s.Update - _switchUpdate} updates in the {now - _switchAt:F1} s after");
+                        double pace = (s.Update - _switchUpdate) / (now - _switchAt);
+                        Verdict(director.Bodies.Count == 0 && pace > .7 * _paceBefore,
+                            $"switched off: every body handed back; the game ran {s.Update - _switchUpdate} updates in the {now - _switchAt:F1} s after "
+                            + $"({pace:F1} a second; {_paceBefore:F1} before the switch)");
                         Shot("switched-off", s);
                         RagdollDirector.Forced = true; _switches = 2; _onUpdate = s.Update; _switchAt = now;
                         _clip?.Start("refall", 120);
@@ -206,7 +214,9 @@ namespace FFXU.Runtime
                     }
                     else if (_switches == 2 && now - _switchAt > 2)
                     {
-                        Verdict(s.Update - _onUpdate >= 40, $"switched on: the game ran {s.Update - _onUpdate} updates in the {now - _switchAt:F1} s after");
+                        double pace = (s.Update - _onUpdate) / (now - _switchAt);
+                        Verdict(pace > .7 * _paceBefore, $"switched on: the game ran {s.Update - _onUpdate} updates in the {now - _switchAt:F1} s after "
+                            + $"({pace:F1} a second; {_paceBefore:F1} before the first switch)");
                         Next(Step.Refall, now);
                         _since = _switchAt;
                     }
@@ -255,8 +265,8 @@ namespace FFXU.Runtime
                     if (_deadline <= 0) _deadline = now + 60;
                     var aeon = Aeon(s);
                     Progress("dismissing the aeon");
-                    if (aeon == null || !GameStateView.Drawn(aeon)) { Next(Step.Back, now); break; }
-                    Menu(host, s, now, "Dismiss", 0, 2, true);
+                    if (aeon == null || !GameStateView.Drawn(aeon) && _dismissPresses >= 5) { Next(Step.Back, now); break; }
+                    Dismiss(host, s, now);
                     break;
                 }
                 case Step.Back:
@@ -311,12 +321,22 @@ namespace FFXU.Runtime
                     break;
                 }
                 case Step.Finish:
-                    // the battle goes on to its end with the game's own boosters: the game's state keeps advancing
-                    WaitOnGame(150);
-                    Progress("the battle goes on to its end");
-                    if (!s.World.Battle || s.Menus.BattleEnd.Open)
+                {
+                    // the battle goes on (the game's own boosters fight it) for 20 s: the game's state keeps advancing, and
+                    // a fighter the fiends KO for real falls as a ragdoll too
+                    WaitOnGame(60);
+                    if (_finishFrom == 0) { _finishFrom = s.Update; _fallsBefore = director.Falls; }
+                    Progress("the battle goes on");
+                    bool ended = !s.World.Battle || s.Menus.BattleEnd.Open;
+                    if (ended || now - _since > 20)
                     {
-                        Verdict(true, $"the battle reached its end at update {s.Update}");
+                        int real = 0;
+                        foreach (var b in s.Battlers) if (b.Index < BattlerInfo.FirstMonster && b.Dead) real++;
+                        Verdict(s.Update - _finishFrom > 100, $"the game ran on: updates {_finishFrom} to {s.Update} in {now - _since:F0} s"
+                            + (ended ? ", to the battle's end" : ", the battle still on"));
+                        Debug.Log($"ffx selftest ragdolls: after the check: {director.Falls - _fallsBefore} fall(s) from KOs the game made itself, "
+                            + $"{real} party member(s) KO'd by the game now, {director.Bodies.Count} body(ies) lying");
+                        Shot("after", s);
                         Next(Step.Done, now);
                         break;
                     }
@@ -328,6 +348,7 @@ namespace FFXU.Runtime
                         else if (s.Menus.BattleWindow != 0) host.Tap(Confirm);
                     }
                     break;
+                }
                 case Step.Cost:
                     Cost(director, s, now);
                     break;
@@ -343,6 +364,12 @@ namespace FFXU.Runtime
         }
 
         private bool _pushedShot;
+        private uint _finishFrom;
+        private int _fallsBefore;
+        private double _beforeAt, _paceBefore;
+        private uint _beforeUpdate;
+        private int _dismissPresses;
+        private string _dismissSeen = "";
         private Vector3 _revivedFrom;
         private ClipWriter? _clip;
 
@@ -481,6 +508,33 @@ namespace FFXU.Runtime
             if (press == Right) _rights++;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
+        }
+
+        /// <summary>
+        /// The aeon's Dismiss as ffx-rust's harness presses it (tools/replays/battle-overdrive.txt): on the aeon's command
+        /// window, Right (its side list), Down twice, Confirm (Dismiss), Confirm (on itself). One press at a time, each
+        /// once the window has settled; each logged with what the game shows after it.
+        /// </summary>
+        private void Dismiss(GameHost host, Snapshot s, double now)
+        {
+            var m = s.Menus;
+            string state = $"{m.BattleWindow:x}/{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
+            if (state != _menuState) { _menuState = state; _lastProgress = now; Debug.Log($"ffx selftest ragdolls: dismiss: after {_dismissPresses} press(es) the window shows {state}: {Rows(m)}"); }
+            if (_dismissPresses >= 5) { _waitingOnGame = true; return; }
+            // only on the aeon's own window, nobody acting
+            if (m.BattleWindow == 0 || BattleData.Shared.View.ActingActor != BattleView.NoActor || BattleHudView.ActorOf(s, m.BattleCharacter) is not { Kind: 3 })
+            { _waitingOnGame = true; return; }
+            if (now < _nextTap || unchecked(s.Update - _tapAt) < 12) return;
+            // a press is taken once the window has shown the same thing twice
+            bool settled = state == _dismissSeen;
+            _dismissSeen = state;
+            _nextTap = now + .5;
+            if (!settled) return;
+            int press = _dismissPresses switch { 0 => Right, 1 or 2 => Down, _ => Confirm };
+            host.TapUpdates(press, 1);
+            _tapAt = s.Update;
+            _dismissPresses++;
+            _dismissSeen = "";
         }
 
         private static UiText? Text => BattleData.Shared.Text;
