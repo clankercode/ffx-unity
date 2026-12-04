@@ -170,6 +170,10 @@ pub(crate) struct Game {
     /// Lane B19: `ffxu_texture_animations`' result (asked for every update,
     /// so it keeps its own storage).
     pub(crate) texanim: Vec<u8>,
+    /// Lane B23: `ffxu_dream_filter`'s result (its own storage, as `texanim`).
+    pub(crate) dream: Vec<u8>,
+    /// Lane B23: `ffxu_battle_shatter`'s result.
+    pub(crate) shatter: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -325,6 +329,8 @@ impl Game {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            dream: Vec::new(),
+            shatter: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -669,6 +675,8 @@ fn run_game(
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
     crate::fxglow::register(&mut table);
+    crate::dream::register(&mut table); // lane B23: the flashback filter's quads
+    crate::shatter::register(&mut table); // lane B23: the battle-entry transition's pieces
     crate::abi::pickups::register(&mut table);
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
@@ -683,6 +691,8 @@ fn run_game(
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
+    crate::dream::observe(s); // lane B23: files each update's flashback filter quads
+    crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
@@ -734,6 +744,8 @@ mod tests {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            dream: Vec::new(),
+            shatter: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
