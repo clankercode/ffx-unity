@@ -46,6 +46,11 @@ boundary. Pass reusable arrays to `SnapshotsHeld`, `EffectDrawsInto`, and
 `ClothInto`; consume only the returned lengths. Convenience methods for
 infrequent asset fetches return exact-sized copies.
 
+The topology overload of `EffectDrawsInto` copies unchanged FXDR and one
+parallel topology byte per draw from a single held call. Byte 1 means indexed
+lines; 0 retains the legacy triangle path. A topology length of -1 means the
+running ABI 3 plugin predates this additive export.
+
 Unity 6000.3's .NET Standard 2.1 Mono player does not ship `System.Text.Json`
 (the editor tools' copies are not player references). Fixed-schema ABI JSON
 uses `JsonUtility` with serializable DTOs, wrapping top-level arrays in an

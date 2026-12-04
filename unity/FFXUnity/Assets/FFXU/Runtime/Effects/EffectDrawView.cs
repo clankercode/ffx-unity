@@ -21,6 +21,7 @@ namespace FFXU.Runtime.Effects
             public ulong Key;
             public uint Flags;
             public string Texture;
+            public bool LineList;
             public int First, Vertices, IndexFirst, IndexCount, Pass, Technique, AddressU, AddressV, BlendAt;
         }
 
@@ -70,7 +71,7 @@ namespace FFXU.Runtime.Effects
                 return text;
             }
 
-            private void Clear()
+            internal void Clear()
             {
                 Draws.Clear(); Events.Clear(); VertexCount = IndexCount = BlendCount = 0;
                 DistortionFlags = 0; DistortionVertices = DistortionIndices = 0; Blur = 0; Update = 0; GlowAfterMain = false;
@@ -80,6 +81,20 @@ namespace FFXU.Runtime.Effects
             {
                 Clear();
                 if (length < 24 || length > bytes.Length || !Read(bytes.AsSpan(0, length))) { Clear(); return false; }
+                return true;
+            }
+
+            public bool ApplyTopologies(byte[] bytes, int length)
+            {
+                if (length != Draws.Count || length > bytes.Length) return false;
+                for (int i = 0; i < length; ++i)
+                    if (bytes[i] > 1) return false;
+                for (int i = 0; i < length; ++i)
+                {
+                    var draw = Draws[i];
+                    draw.LineList = bytes[i] == 1;
+                    Draws[i] = draw;
+                }
                 return true;
             }
 
