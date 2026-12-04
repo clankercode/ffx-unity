@@ -17,8 +17,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// updates a second), keeps pace; past that (a long hitch) the rest of the time is dropped.
         /// </summary>
         public const int MostSteps = 48;
+        /// <summary>The most steps put off (<see cref="PutOff"/>) one call makes up, on top of its own.</summary>
+        public const int MostMadeUp = 6;
 
         private double _last = double.NaN, _owed;
+        private int _putOff;
         /// <summary>Steps asked for so far.</summary>
         public long Steps { get; private set; }
 
@@ -31,12 +34,29 @@ namespace FFXU.Runtime.Battle.Ragdolls
             int steps = (int)Math.Floor(_owed / Step + 1e-6);
             _owed -= steps * (double)Step;
             if (steps > MostSteps) { steps = MostSteps; _owed = 0; }
+            // steps put off before are made up a few at a time (game time is never dropped for them)
+            if (_putOff > 0 && steps > 0)
+            {
+                int back = Math.Min(_putOff, MostMadeUp);
+                steps += back; _putOff -= back;
+            }
             Steps += steps;
             return steps;
         }
 
+        /// <summary>
+        /// The caller runs <paramref name="steps"/> fewer than <see cref="Advance"/> gave (the first steps after a fall,
+        /// which cost more): they are made up over the next calls, at most <see cref="MostMadeUp"/> a call.
+        /// </summary>
+        public void PutOff(int steps)
+        {
+            if (steps <= 0) return;
+            _putOff += steps;
+            Steps -= steps;
+        }
+
         /// <summary>Forgets where the game was (a new battle: its first reading runs no step).</summary>
-        public void Reset() { _last = double.NaN; _owed = 0; }
+        public void Reset() { _last = double.NaN; _owed = 0; _putOff = 0; }
     }
 
     /// <summary>

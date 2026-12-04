@@ -49,6 +49,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public Vector3[] Drawn = System.Array.Empty<Vector3>();
         /// <summary>The most any bone moved between the last two frames of the way back.</summary>
         public float LastStep;
+        /// <summary>The most any held weapon's far end moved between the last two frames of the way back (-1: not measured).</summary>
+        public float LastWeaponStep = -1;
         public float LastMotion;
 
         public bool Limp => Rig != null && !Returning;
@@ -58,10 +60,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
     internal sealed class RagdollWeapon
     {
         public int Slot = -1, Bone = -1;
+        public ushort ActorId;
         public string Model = "";
-        // Direct: the weapon's own parts keep the pose they had when it fell (the game's matrices for them carry the
-        // holder's place); its root follows the hand
-        public readonly StateView3D.BodyOverride Over = new() { Direct = true, OwnsRoot = true, KeepShown = true };
+        // Direct while the body lies: the weapon's own parts keep the pose they had when it fell (the game's matrices for
+        // them carry the holder's place); its root follows the hand. On the way back the game poses them again (the
+        // body's place is shifted onto them) and the root moves from the hand onto the game's own placement.
+        // KeepShown only for a weapon the game showed at the fall (Hold): a hidden one stays the game's to show.
+        public readonly StateView3D.BodyOverride Over = new() { Direct = true, OwnsRoot = true };
         /// <summary>The weapon's root in the hand's frame (world units), and its turn against the hand's.</summary>
         public Vector3 GripAt;
         public Quaternion GripTurn = Quaternion.identity;
@@ -69,5 +74,17 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public Vector3 Tip;
         /// <summary>How far the weapon's root was from the hand in the game's own pose, the frame before the fall.</summary>
         public float GameRootFromHand;
+        /// <summary>For the checks, on the way back: the far end as drawn last frame (the hand-back's jump is judged against its motion).</summary>
+        public Vector3 TipDrawn;
+        public bool TipKnown;
+
+        // ---- the switch to the game's pose of its parts, on the way back ----
+        /// <summary>One of its parts (the first rigid one, or a skinned one's root bone): the switch is measured on it.</summary>
+        public Transform? Reference;
+        /// <summary>The reference part and the far end in the root's frame (world units) as it lay; kept when the way back starts.</summary>
+        public Vector3 FallAt, FallTip;
+        public Quaternion FallTurn = Quaternion.identity;
+        /// <summary>The lying pose is known (<see cref="FallAt"/>); the checks measure the switch on the next drawing.</summary>
+        public bool Laid, Switching;
     }
 }
