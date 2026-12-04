@@ -190,6 +190,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 5. The lane's report (at most 400 words) states: what was built, the exact commands run and their
    results, what is known not to work, and what the next lane needs to know.
 6. A review follows every lane: an independent reviewer checks the work against the brief and the
-   design; findings are fixed before the lane is called done.
+   design; findings are fixed before the lane is called done. An Opus reviewer or helper runs at effort `high`, or
+   `medium` for a short review, never `xhigh` (the owner, 2026-12-04, to save quota): the Agent tool's
+   `effort: "high"`.
 7. Its leftovers are cleaned up: no player of yours still running, no temporary players or data
    folders left, and only the cited evidence kept in `.scratch/<lane>/`.
