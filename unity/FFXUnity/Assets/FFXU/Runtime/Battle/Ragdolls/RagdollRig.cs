@@ -27,6 +27,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             public Rigidbody Body;
             public Transform At;
+            public CapsuleCollider Capsule;
+            public ConfigurableJoint? Joint;
             /// <summary>The bone the body moves, and the bone its capsule is fixed to.</summary>
             public Transform Lead, Fit;
             /// <summary>The capsule in the fit bone's space.</summary>
@@ -53,48 +55,66 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public bool Awake { get; private set; }
 
         /// <summary>
-        /// The bodies of <paramref name="plan"/> for a skeleton of <paramref name="bones"/> whose rest matrices in
-        /// the model's space are <paramref name="rest"/>, with the model placed by <paramref name="model"/>. They are
-        /// made in the rest pose (a joint's limits are about the pose it is made in) and left asleep:
-        /// <see cref="Pose"/> puts them where the bones are.
+        /// The bodies of <paramref name="plan"/> for a skeleton of <paramref name="bones"/> (parents first) whose bind
+        /// pose in the model's space is <paramref name="bind"/>, the model placed by <paramref name="model"/>. They are
+        /// made with the bones in the bind pose (a joint's limits are about the pose it is made in; the bones get their
+        /// own pose back) and left kinematic: <see cref="Pose"/> lets a limp rig go from where the bones are.
+        /// Allocates (once per fall).
         /// </summary>
-        public RagdollRig(RagdollPlan plan, IReadOnlyList<Transform> bones, Matrix4x4[] rest, Matrix4x4 model, Transform parent, bool pusher, float mass)
+        public RagdollRig(RagdollPlan plan, IReadOnlyList<Transform> bones, Matrix4x4[] bind, Matrix4x4 model, Transform parent, bool pusher, float mass,
+            PhysicsMaterial? material = null)
         {
             Plan = plan; Pusher = pusher;
             Root = new GameObject(pusher ? "R5 pusher" : "R5 ragdoll");
             Root.transform.SetParent(parent, false);
             Parts = new Part[plan.Bodies.Length];
+            // the bones in the bind pose for the build, then back
+            var saved = new (Vector3, Quaternion)[bones.Count];
+            for (int i = 0; i < bones.Count; i++) bones[i].GetLocalPositionAndRotation(out saved[i].Item1, out saved[i].Item2);
+            for (int i = 0; i < bones.Count; i++)
+            {
+                var m = model * bind[i];
+                var forward = m.GetColumn(2); var up = m.GetColumn(1);
+                if (forward.sqrMagnitude > 1e-12f && up.sqrMagnitude > 1e-12f)
+                    bones[i].SetPositionAndRotation(m.GetColumn(3), Quaternion.LookRotation(forward, up));
+            }
             float worldSize = 0;
             for (int b = 0; b < Parts.Length; b++)
             {
                 var body = plan.Bodies[b];
-                var fit = model * rest[body.Fit];
-                float scale = fit.MultiplyVector(body.Axis).magnitude;
-                if (scale < 1e-6f || float.IsNaN(scale)) scale = 1;
-                worldSize = Mathf.Max(worldSize, plan.Size * scale);
-                var axis = fit.MultiplyVector(body.Axis) / scale;
-                var go = new GameObject("body " + b);
-                go.transform.SetParent(Root.transform, false);
-                go.transform.SetPositionAndRotation(fit.MultiplyPoint3x4(body.Centre), Quaternion.FromToRotation(Vector3.up, axis));
-                var capsule = go.AddComponent<CapsuleCollider>();
-                capsule.direction = 1;
-                capsule.radius = body.Radius * scale;
-                capsule.height = Mathf.Max(body.Height * scale, 2 * capsule.radius);
-                var rb = go.AddComponent<Rigidbody>();
-                rb.useGravity = false; // the controller pulls the bodies down itself, at the game's scale
-                rb.isKinematic = true;
-                rb.detectCollisions = false;
-                rb.mass = Mathf.Max(.04f, body.Share) * mass;
-                rb.interpolation = RigidbodyInterpolation.None;
                 ref var part = ref Parts[b];
-                part.Body = rb; part.At = go.transform;
                 part.Lead = bones[body.Lead]; part.Fit = bones[body.Fit];
                 part.Centre = body.Centre;
                 part.Turn = Quaternion.FromToRotation(Vector3.up, body.Axis);
+                float scale = part.Fit.TransformVector(body.Axis).magnitude;
+                if (scale < 1e-6f || float.IsNaN(scale)) scale = 1;
+                worldSize = Mathf.Max(worldSize, plan.Size * scale / Mathf.Max(1e-6f, body.Axis.magnitude));
+                Place(part, out var position, out var rotation);
+                var go = new GameObject("body " + b);
+                go.transform.SetParent(Root.transform, false);
+                go.transform.SetPositionAndRotation(position, rotation);
+                var capsule = go.AddComponent<CapsuleCollider>();
+                part.Capsule = capsule;
+                capsule.direction = 1;
+                capsule.radius = body.Radius * scale;
+                capsule.height = Mathf.Max(body.Height * scale, 2 * capsule.radius);
+                if (material != null) capsule.sharedMaterial = material;
+                var rb = go.AddComponent<Rigidbody>();
+                rb.isKinematic = true;
+                rb.useGravity = !pusher;
+                rb.detectCollisions = false;
+                rb.mass = Mathf.Max(.04f, body.Share) * mass;
+                rb.interpolation = RigidbodyInterpolation.None;
+                part.Body = rb; part.At = go.transform;
                 if (!pusher) go.AddComponent<RagdollContact>().Rig = this;
             }
             Size = worldSize;
-            if (pusher) return;
+            if (!pusher) Joints(plan, bones);
+            for (int i = 0; i < bones.Count; i++) bones[i].SetLocalPositionAndRotation(saved[i].Item1, saved[i].Item2);
+        }
+
+        private void Joints(RagdollPlan plan, IReadOnlyList<Transform> bones)
+        {
             for (int b = 0; b < Parts.Length; b++)
             {
                 var rb = Parts[b].Body;
@@ -107,8 +127,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 rb.sleepThreshold = .004f * Size * Size;
                 // a character's own bodies pass through each other: the capsules are a rough fit, and the joints
                 // keep the limbs in place
-                for (int o = 0; o < b; o++)
-                    Physics.IgnoreCollision(Parts[b].At.GetComponent<Collider>(), Parts[o].At.GetComponent<Collider>());
+                for (int o = 0; o < b; o++) Physics.IgnoreCollision(Parts[b].Capsule, Parts[o].Capsule);
             }
             for (int b = 0; b < Parts.Length; b++)
             {
@@ -116,7 +135,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (body.Parent < 0) continue;
                 var at = Parts[b].At;
                 var joint = at.gameObject.AddComponent<ConfigurableJoint>();
-                var pivot = (model * rest[body.Lead]).MultiplyPoint3x4(Vector3.zero);
+                Parts[b].Joint = joint;
+                var pivot = bones[body.Lead].position;
                 joint.anchor = at.InverseTransformPoint(pivot);
                 // the twist axis runs along the limb: from where it hangs to its middle
                 var along = at.InverseTransformPoint(at.position) - joint.anchor;
@@ -257,7 +277,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             float least = float.MaxValue;
             for (int b = 0; b < Parts.Length; b++)
             {
-                var capsule = Parts[b].At.GetComponent<CapsuleCollider>();
+                var capsule = Parts[b].Capsule;
                 float half = Mathf.Max(0, capsule.height / 2 - capsule.radius);
                 float y = Parts[b].Body.position.y - Mathf.Abs((Parts[b].Body.rotation * Vector3.up).y) * half - capsule.radius;
                 least = Mathf.Min(least, y);
@@ -271,7 +291,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             float most = 0;
             for (int b = 0; b < Parts.Length; b++)
             {
-                var joint = Parts[b].At.GetComponent<ConfigurableJoint>();
+                var joint = Parts[b].Joint;
                 if (joint == null || joint.connectedBody == null) continue;
                 var mine = Parts[b].Body.position + Parts[b].Body.rotation * joint.anchor;
                 var other = joint.connectedBody.position + joint.connectedBody.rotation * joint.connectedAnchor;

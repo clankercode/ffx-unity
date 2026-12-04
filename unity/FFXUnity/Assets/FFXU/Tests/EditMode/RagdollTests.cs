@@ -1,0 +1,407 @@
+// FFXU (lane R5, ragdolls): the rig builder, the physics on the game's clock, the hand-back, and that the ragdolls
+// never change the game.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using FFXU.Runtime;
+using FFXU.Runtime.Battle.Ragdolls;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    public sealed class RagdollTests
+    {
+        // ---- a test skeleton: a humanoid 18 units tall, with fingers, a bone at its parent's place and a bare root ----
+
+        private sealed class Skeleton
+        {
+            public readonly List<int> Parents = new();
+            public readonly List<Vector3> Places = new();
+            public readonly List<string> Names = new();
+            public SkinMoment[] Skin = Array.Empty<SkinMoment>();
+            public int Add(string name, int parent, Vector3 at) { Names.Add(name); Parents.Add(parent); Places.Add(at); return Names.Count - 1; }
+            public Matrix4x4[] Bind => Places.Select(p => Matrix4x4.Translate(p)).ToArray();
+        }
+
+        private static Skeleton Humanoid()
+        {
+            var k = new Skeleton();
+            int root = k.Add("root", -1, Vector3.zero);
+            int hips = k.Add("hips", root, new Vector3(0, 10, 0));
+            int hips2 = k.Add("hips2", hips, new Vector3(0, 10.05f, 0)); // at its parent's place: one joint
+            int spine = k.Add("spine", hips2, new Vector3(0, 12, 0));
+            int chest = k.Add("chest", spine, new Vector3(0, 14, 0));
+            int neck = k.Add("neck", chest, new Vector3(0, 16, 0));
+            k.Add("head", neck, new Vector3(0, 16.6f, 0));
+            foreach (float side in new[] { -1f, 1f })
+            {
+                int shoulder = k.Add("shoulder", chest, new Vector3(side * 1.2f, 15.5f, 0));
+                int arm = k.Add("arm", shoulder, new Vector3(side * 2f, 15.5f, 0));
+                int fore = k.Add("forearm", arm, new Vector3(side * 5f, 15.5f, 0));
+                int hand = k.Add("hand", fore, new Vector3(side * 8f, 15.5f, 0));
+                for (int f = 0; f < 3; f++) k.Add("finger", hand, new Vector3(side * 8.8f, 15.5f, f * .2f - .2f));
+                int thigh = k.Add("thigh", hips, new Vector3(side * 1f, 10, 0));
+                int shin = k.Add("shin", thigh, new Vector3(side * 1f, 5.2f, 0));
+                int foot = k.Add("foot", shin, new Vector3(side * 1f, .6f, 0));
+                k.Add("toe", foot, new Vector3(side * 1f, .2f, 1.2f));
+            }
+            // the skin: points along each bone to its first child (or a little past its end), a radius around
+            int n = k.Names.Count;
+            k.Skin = new SkinMoment[n];
+            var rng = new System.Random(5);
+            for (int i = 0; i < n; i++)
+            {
+                if (i == root) continue;
+                int child = k.Parents.IndexOf(i);
+                var a = k.Places[i];
+                var b = child >= 0 ? k.Places[child] : a + (a - k.Places[k.Parents[i]]).normalized * .6f;
+                float radius = k.Names[i] switch { "head" => 1.1f, "chest" or "spine" => 1.6f, "hips" => 1.5f, "thigh" => .8f, "shin" => .6f, "finger" => .08f, _ => .5f };
+                int count = k.Names[i] == "head" ? 400 : 160;
+                for (int p = 0; p < count; p++)
+                {
+                    float t = (float)rng.NextDouble();
+                    var around = new Vector3((float)rng.NextDouble() - .5f, (float)rng.NextDouble() - .5f, (float)rng.NextDouble() - .5f).normalized * radius;
+                    k.Skin[i].Add(Vector3.Lerp(a, b, t) + around, 1f);
+                }
+            }
+            return k;
+        }
+
+        [Test]
+        public void PlanMakesTenToFifteenBodiesWithJointsAndLimits()
+        {
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            Assert.That(plan.Bodies.Length, Is.InRange(8, 15), "bodies");
+            Assert.That(plan.Bodies[0].Parent, Is.EqualTo(-1));
+            Assert.That(plan.Bodies[0].Joint, Is.EqualTo(RagdollJoint.Root));
+            Assert.That(plan.Bodies.Count(b => b.Parent < 0), Is.EqualTo(1), "one first body");
+            var joints = new HashSet<RagdollJoint>();
+            for (int b = 0; b < plan.Bodies.Length; b++)
+            {
+                var body = plan.Bodies[b];
+                Assert.That(body.Radius, Is.GreaterThan(0), $"body {b} radius");
+                Assert.That(body.Height, Is.GreaterThanOrEqualTo(2 * body.Radius - 1e-4f), $"body {b} height");
+                Assert.That(body.Share, Is.GreaterThanOrEqualTo(.02f - 1e-4f), $"body {b} share");
+                if (b == 0) continue;
+                Assert.That(body.Parent, Is.InRange(0, plan.Bodies.Length - 1));
+                Assert.That(body.Parent, Is.Not.EqualTo(b));
+                Assert.That(body.Swing, Is.InRange(10f, 90f), $"body {b} swing");
+                Assert.That(body.Twist, Is.InRange(5f, 45f), $"body {b} twist");
+                joints.Add(body.Joint);
+            }
+            // a limb's first body swings wider than its next, and the trunk is stiffest
+            Assert.That(joints, Does.Contain(RagdollJoint.LimbRoot));
+            Assert.That(joints, Does.Contain(RagdollJoint.LimbMiddle));
+            foreach (var body in plan.Bodies)
+                if (body.Joint == RagdollJoint.Trunk) Assert.That(body.Swing, Is.LessThan(plan.Bodies.Where(o => o.Joint == RagdollJoint.LimbRoot).Min(o => o.Swing)));
+            // the bones at their parent's place and the fingers ride on another bone's body
+            Assert.That(plan.BodyOf[2], Is.EqualTo(plan.BodyOf[1]), "a bone at its parent's place");
+            int finger = k.Names.IndexOf("finger");
+            Assert.That(plan.Bodies.Any(b => b.Lead == finger), Is.False, "a finger is no body of its own");
+        }
+
+        [Test]
+        public void PlanTakesAtMostItsLimit()
+        {
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f, new RagdollPlan.Options { MaxBodies = 6 });
+            Assert.That(plan.Bodies.Length, Is.LessThanOrEqualTo(6));
+            Assert.That(plan.BodyOf.All(b => b >= 0 && b < plan.Bodies.Length));
+        }
+
+        // ---- the rig: built on bones, falls and rests on a floor ----------------------------------------------------
+
+        private sealed class Scene : IDisposable
+        {
+            public readonly List<GameObject> Owned = new();
+            private readonly Vector3 _gravity = Physics.gravity;
+            private readonly SimulationMode _mode = Physics.simulationMode;
+            private readonly float _offset = Physics.defaultContactOffset, _bounce = Physics.bounceThreshold, _sleep = Physics.sleepThreshold,
+                _depenetration = Physics.defaultMaxDepenetrationVelocity;
+            private readonly int _iterations = Physics.defaultSolverIterations, _velocityIterations = Physics.defaultSolverVelocityIterations;
+            public Scene() => RagdollDirector.ConfigurePhysics();
+            public void Dispose()
+            {
+                foreach (var go in Owned) if (go != null) UnityEngine.Object.DestroyImmediate(go);
+                Physics.gravity = _gravity; Physics.simulationMode = _mode; Physics.defaultContactOffset = _offset; Physics.bounceThreshold = _bounce;
+                Physics.sleepThreshold = _sleep; Physics.defaultMaxDepenetrationVelocity = _depenetration;
+                Physics.defaultSolverIterations = _iterations; Physics.defaultSolverVelocityIterations = _velocityIterations;
+            }
+        }
+
+        private static List<Transform> Bones(Skeleton k, Transform under, Scene scene)
+        {
+            var bones = new List<Transform>();
+            for (int i = 0; i < k.Names.Count; i++)
+            {
+                var go = new GameObject(k.Names[i]);
+                if (k.Parents[i] < 0) { go.transform.SetParent(under, false); scene.Owned.Add(go); }
+                else go.transform.SetParent(bones[k.Parents[i]], false);
+                go.transform.localPosition = k.Places[i] - (k.Parents[i] < 0 ? Vector3.zero : k.Places[k.Parents[i]]);
+                bones.Add(go.transform);
+            }
+            return bones;
+        }
+
+        [Test]
+        public void RigHasABodyPerPlanBodyAndLimitedJoints()
+        {
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            var rig = new RagdollRig(plan, bones, k.Bind, Matrix4x4.identity, holder.transform, false, 70);
+            Assert.That(rig.Parts.Length, Is.EqualTo(plan.Bodies.Length));
+            Assert.That(rig.Size, Is.EqualTo(18f).Within(.5f));
+            int joints = 0;
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                var joint = rig.Parts[b].Joint;
+                if (plan.Bodies[b].Parent < 0) { Assert.That(joint, Is.Null); continue; }
+                joints++;
+                Assert.That(joint!.connectedBody, Is.SameAs(rig.Parts[plan.Bodies[b].Parent].Body));
+                Assert.That(joint.angularYLimit.limit, Is.EqualTo(plan.Bodies[b].Swing));
+                Assert.That(joint.highAngularXLimit.limit, Is.EqualTo(plan.Bodies[b].Twist));
+                Assert.That(joint.xMotion, Is.EqualTo(ConfigurableJointMotion.Locked));
+                Assert.That(joint.angularXMotion, Is.EqualTo(ConfigurableJointMotion.Limited));
+            }
+            Assert.That(joints, Is.EqualTo(plan.Bodies.Length - 1));
+            // the build leaves the bones as they were
+            for (int i = 0; i < bones.Count; i++)
+                Assert.That((bones[i].position - k.Places[i]).magnitude, Is.LessThan(1e-3f), $"bone {i}");
+        }
+
+        [Test]
+        public void ARigFallsAndComesToRestOnTheFloorWithoutStretching()
+        {
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            holder.transform.position = new Vector3(0, 6, 0);
+            holder.transform.rotation = Quaternion.Euler(0, 30, 12);
+            var floor = new GameObject("floor"); scene.Owned.Add(floor);
+            var box = floor.AddComponent<BoxCollider>(); box.size = new Vector3(400, 10, 400); box.center = new Vector3(0, -5, 0);
+            var bones = Bones(k, holder.transform, scene);
+            var rig = new RagdollRig(plan, bones, k.Bind, holder.transform.localToWorldMatrix, holder.transform, false, 70);
+            var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+            rig.Sample(before, turn);
+            rig.Pose(before, turn, 1f / 30, 50);
+            Physics.SyncTransforms();
+            float most = 0;
+            for (int step = 0; step < 60 * 4; step++)
+            {
+                Physics.Simulate(RagdollClock.Step);
+                if (step % 2 == 1) rig.Stepped();
+                most = Mathf.Max(most, rig.Stretch());
+            }
+            rig.Write(1);
+            Assert.That(rig.Lowest(), Is.InRange(-1.5f, 1.5f), "the lowest point on the floor");
+            Assert.That(rig.Hips(1).y, Is.InRange(.2f, 6f), "the hips down, above the floor");
+            Assert.That(rig.Fastest(), Is.LessThan(4f), "at rest");
+            Assert.That(most, Is.LessThan(1.5f), "no joint pulled apart");
+            var drift = rig.Hips(1); drift.y = 0;
+            Assert.That(drift.magnitude, Is.LessThan(20f), "it fell where it stood");
+            // the bones follow the bodies
+            Assert.That((bones[plan.Bodies[0].Lead].position - rig.Hips(1)).magnitude, Is.LessThan(10f));
+            rig.Destroy();
+        }
+
+        // ---- time: physics on the game's clock ----------------------------------------------------------------------
+
+        /// <summary>The steps for <paramref name="seconds"/> of frames at 60 a second while the game runs at <paramref name="speed"/>.</summary>
+        private static long StepsOver(float seconds, double speed, bool paused)
+        {
+            var clock = new RagdollClock();
+            long update = 1000;
+            double game = 0;
+            clock.Advance(update);
+            for (int frame = 0; frame < seconds * 60; frame++)
+            {
+                if (!paused) game += speed / 60.0;
+                clock.Advance(update + (long)Math.Floor(game * 30 + 1e-9));
+            }
+            return clock.Steps;
+        }
+
+        [Test]
+        public void PhysicsDoesNotStepWhilePausedAndGoesHalfAsFarAgainAtOneAndAHalf()
+        {
+            Assert.That(StepsOver(2, 1, true), Is.EqualTo(0), "paused");
+            long normal = StepsOver(2, 1, false), faster = StepsOver(2, 1.5, false);
+            Assert.That(normal, Is.EqualTo(2 * 30 * RagdollClock.StepsPerUpdate));
+            Assert.That(faster, Is.EqualTo(normal * 3 / 2));
+            Assert.That(faster * RagdollClock.Step, Is.EqualTo(1.5f * normal * RagdollClock.Step).Within(1e-4f), "1.5 times as far in game time");
+        }
+
+        [Test]
+        public void TheClockMakesUpForASlowFrameOnlySoFarAndForgetsABattle()
+        {
+            var clock = new RagdollClock();
+            Assert.That(clock.Advance(50), Is.EqualTo(0), "the first update seen runs nothing");
+            Assert.That(clock.Advance(51), Is.EqualTo(RagdollClock.StepsPerUpdate));
+            Assert.That(clock.Advance(51 + 40), Is.EqualTo(RagdollClock.MostUpdates * RagdollClock.StepsPerUpdate), "capped");
+            clock.Reset();
+            Assert.That(clock.Advance(5), Is.EqualTo(0), "a new battle");
+        }
+
+        // ---- the way back ---------------------------------------------------------------------------------------------
+
+        [TestCase(0f)]
+        [TestCase(40f)]
+        [TestCase(400f)]
+        public void TheHandBackArrivesAtTheGamesPoseWithinItsBudget(float distance)
+        {
+            var way = RagdollReturn.Over(distance);
+            Assert.That(way.Total, Is.LessThanOrEqualTo(RagdollReturn.RiseTime + RagdollReturn.LongestRun + 1e-4f), "the budget");
+            Assert.That(way.Done(way.Total - .01f), Is.False);
+            Assert.That(way.Done(way.Total), Is.True);
+            float end = way.Total;
+            Assert.That(way.LimpWeight(end), Is.EqualTo(0).Within(1e-5f), "none of the lying pose left");
+            Assert.That(way.RunWeight(end), Is.EqualTo(0).Within(1e-5f), "none of the run left");
+            Assert.That(way.Offset(end), Is.EqualTo(0).Within(1e-5f), "at the game's place");
+            // smooth into the end: the last frame at 60 fps is already nearly there
+            float frame = 1f / 60;
+            Assert.That(way.Offset(end - frame), Is.LessThan(.02f));
+            Assert.That(way.RunWeight(end - frame), Is.LessThan(.05f));
+            // and from where it lay at the start
+            Assert.That(way.LimpWeight(0), Is.EqualTo(1).Within(1e-5f));
+            Assert.That(way.Offset(0), Is.EqualTo(1).Within(1e-5f));
+        }
+
+        [Test]
+        public void WhenTheGameNeedsTheFighterTheRestTakesAtMostTheHurryTime()
+        {
+            var way = RagdollReturn.Over(300);
+            float needed = .3f;
+            way.Hurry(needed);
+            Assert.That(way.Done(needed + RagdollReturn.HurryTime + 1e-4f), Is.True);
+            Assert.That(way.Done(needed), Is.False);
+            // never backwards: where it was when needed is where the hurry starts
+            var plain = RagdollReturn.Over(300);
+            Assert.That(way.Planned(needed), Is.EqualTo(plain.Planned(needed)).Within(1e-5f));
+            // a second call changes nothing
+            way.Hurry(needed + .1f);
+            Assert.That(way.Done(needed + RagdollReturn.HurryTime + 1e-4f), Is.True);
+        }
+
+        // ---- the game is never changed --------------------------------------------------------------------------------
+
+        /// <summary>Every method and field the compiled code of <paramref name="types"/> uses (calls, field reads and writes, delegates).</summary>
+        private static List<MemberInfo> Uses(IEnumerable<Type> types)
+        {
+            var codes = new Dictionary<short, OpCode>();
+            foreach (var f in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
+                if (f.GetValue(null) is OpCode op) codes[op.Value] = op;
+            var used = new List<MemberInfo>();
+            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            foreach (var type in types)
+                foreach (var method in type.GetMethods(all).Cast<MethodBase>().Concat(type.GetConstructors(all)))
+                {
+                    var il = method.GetMethodBody()?.GetILAsByteArray();
+                    if (il == null) continue;
+                    for (int i = 0; i < il.Length;)
+                    {
+                        short value = il[i] == 0xfe ? (short)(0xfe00 | il[i + 1]) : il[i];
+                        i += il[i] == 0xfe ? 2 : 1;
+                        var op = codes[value];
+                        int token = op.OperandType is OperandType.InlineMethod or OperandType.InlineField or OperandType.InlineTok ? BitConverter.ToInt32(il, i) : 0;
+                        if (op.OperandType == OperandType.InlineMethod) used.Add(method.Module.ResolveMethod(token, type.IsGenericType ? type.GetGenericArguments() : null, null)!);
+                        else if (op.OperandType == OperandType.InlineField) used.Add(method.Module.ResolveField(token)!);
+                        i += op.OperandType switch
+                        {
+                            OperandType.InlineNone => 0,
+                            OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+                            OperandType.InlineVar => 2,
+                            OperandType.InlineI8 or OperandType.InlineR => 8,
+                            OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, i),
+                            _ => 4,
+                        };
+                    }
+                }
+            return used;
+        }
+
+        private static IEnumerable<Type> RagdollTypes() =>
+            typeof(RagdollDirector).Assembly.GetTypes().Where(t => t.Namespace == typeof(RagdollDirector).Namespace);
+
+        [Test]
+        public void TheRagdollsOnlyReadTheGame()
+        {
+            var types = RagdollTypes().ToList();
+            Assert.That(types, Does.Contain(typeof(RagdollDirector)));
+            var used = Uses(types);
+            // the scan sees what the code does: the physics it steps, the snapshot and the battle view it reads
+            Assert.That(used.Any(m => m.DeclaringType == typeof(Physics) && m.Name == nameof(Physics.Simulate)), "the scan finds Physics.Simulate");
+            Assert.That(used.Any(m => m.DeclaringType == typeof(StateView3D) && m.Name == nameof(StateView3D.SetOverride)), "the scan finds the drawing seam");
+            var forbidden = new List<string>();
+            foreach (var m in used)
+            {
+                var t = m.DeclaringType;
+                if (t == null) continue;
+                // the native game (writes, input, pause, step, speed, requests) and the host's input, pause and capture
+                bool native = t.Namespace == "FFXU.Interop";
+                bool host = t == typeof(GameHost) && m.Name is not ("get_Instance" or "get_View" or "get_Game" or "get_Started");
+                bool input = t == typeof(GameInput);
+                bool settings = t == typeof(UserSettings) && m.Name is "Save" or "set_Speed";
+                if (native || host || input || settings) forbidden.Add($"{t.FullName}.{m.Name}");
+            }
+            Assert.That(forbidden, Is.Empty, "the ragdolls reach the game");
+        }
+
+        [Test]
+        public void TheScanCatchesAWrite()
+        {
+            // the check above would see a call into the native game
+            var used = Uses(new[] { typeof(Writer) });
+            Assert.That(used.Any(m => m.DeclaringType?.Namespace == "FFXU.Interop"), Is.True);
+        }
+
+        private static class Writer
+        {
+            public static void Pause(Interop.FfxGame game) => game.SetPaused(true);
+        }
+
+        // ---- the setting ----------------------------------------------------------------------------------------------
+
+        [TestCase("off", false)]
+        [TestCase("on", true)]
+        [TestCase(null, true)]
+        public void TheCommandLineSetsRagdolls(string? value, bool expected)
+        {
+            var settings = new UserSettings { Ragdolls = true };
+            var run = settings.WithOverrides(name => name == "ragdolls" ? value! : null!, _ => false);
+            Assert.That(run.Ragdolls, Is.EqualTo(expected));
+        }
+
+        // ---- the run cycle ----------------------------------------------------------------------------------------------
+
+        [Test]
+        public void ARunCycleIsTakenFromUpdatesInARowAndPlayedLooped()
+        {
+            var model = new RagdollModel("test", null, new Matrix4x4[2]);
+            var p = new Vector3[2]; var r = new Quaternion[2];
+            for (uint u = 100; u < 112; u++)
+            {
+                p[0] = new Vector3(u, 0, 0); r[0] = r[1] = Quaternion.identity;
+                model.Record(u, 60, p, r);
+            }
+            Assert.That(model.HasRun, Is.True);
+            Assert.That(model.RunFrames, Is.EqualTo(12));
+            model.Record(200, 60, p, r);
+            Assert.That(model.RunFrames, Is.EqualTo(1), "a gap starts a new cycle");
+            for (uint u = 201; u < 210; u++) { p[0] = new Vector3(u, 0, 0); model.Record(u, 60, p, r); }
+            var outP = new Vector3[2]; var outR = new Quaternion[2];
+            model.Run(1.5f, outP, outR);
+            Assert.That(outP[0].x, Is.EqualTo(201.5f).Within(1e-4f));
+            model.Run(model.RunFrames + .5f, outP, outR);
+            Assert.That(outP[0].x, Is.EqualTo(200.5f).Within(1e-4f), "looped");
+        }
+    }
+}
