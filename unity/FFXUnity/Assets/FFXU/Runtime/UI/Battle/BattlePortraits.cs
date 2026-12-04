@@ -189,6 +189,8 @@ namespace FFXU.Runtime.UI.Battle
         }
         internal double DrawnAt(int cell) => _cells[cell].Drawn;
         internal RectInt Slot(int cell) => new RectInt(_cells[cell].At.x, _cells[cell].At.y, _big, _big);
+        /// <summary>For the checks: what stands behind a slot's battler (linear).</summary>
+        internal Color Backdrop(int cell) => _cells[cell].Battler >= BattleHudView.FirstMonster ? FoeBack : PartyBack;
         /// <summary>Slots in use that have no picture yet.</summary>
         internal int Pending
         {
@@ -526,8 +528,34 @@ namespace FFXU.Runtime.UI.Battle
             return list;
         }
 
+        /// <summary>Of a fiend's or an aeon's height from its feet to its head, how much the picture's radius takes.</summary>
+        internal const float HeadRadius = .42f;
+        /// <summary>How far below its head point a fiend's picture is centred, in radii (the face a little above the middle).</summary>
+        internal const float HeadDrop = .22f;
+
         /// <summary>
-        /// Where a battler's portrait camera looks: at a party member's head and shoulders, at all of a fiend
+        /// Lane B28: a fiend's or an aeon's framing on its head. <paramref name="head"/> is the game's head point
+        /// (the model's point 1, in Unity space), <paramref name="feet"/> the same point at the feet's height, and
+        /// <paramref name="box"/> the drawn meshes' bounds. The picture shows the head and the upper body: a radius of
+        /// <see cref="HeadRadius"/> of the height from the feet to the head, centred <see cref="HeadDrop"/> radii below
+        /// the head. Never wider than all of the body's picture (a small one is not zoomed out), never so tight that the
+        /// head alone fills it. False (frame it as before) when the point is far from the body or the height is nothing.
+        /// </summary>
+        internal static bool HeadFrame(Vector3 head, Vector3 feet, Bounds box, out Vector3 centre, out float radius)
+        {
+            centre = head; radius = 0;
+            float whole = .30f * box.size.magnitude, height = Vector3.Distance(head, feet);
+            if (!(whole > 1e-3f) || !(height > 1e-3f) || float.IsNaN(head.x + head.y + head.z)) return false;
+            // a point the meshes do not reach (a model the game posed elsewhere, a bad read): not to be trusted
+            if (box.SqrDistance(head) > .04f * box.size.sqrMagnitude) return false;
+            radius = Mathf.Clamp(HeadRadius * height, .25f * whole, whole);
+            centre = head - HeadDrop * radius * Vector3.up;
+            return true;
+        }
+
+        /// <summary>
+        /// Where a battler's portrait camera looks: at a party member's head and shoulders, at a fiend's or an aeon's
+        /// head and upper body when the game gives its head point (<see cref="HeadFrame"/>), else at all of a fiend
         /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
         /// from the front), a little to one side and above.
         /// </summary>
@@ -563,6 +591,12 @@ namespace FFXU.Runtime.UI.Battle
                     centre = .5f * (list.HeadBone.position + list.CrownBone.position) - .22f * radius * Vector3.up;
                 }
                 else radius = .36f * size.magnitude;
+            }
+            else if (b.HasHead && HeadFrame(GameStateView.FieldPoint(b.Head), GameStateView.FieldPoint(new Vector3(b.Head.x, b.Feet, b.Head.z)), box,
+                         out var headCentre, out float headRadius))
+            {
+                // lane B28: on the head the game itself keeps for the model (its point 1), not on all of it
+                centre = headCentre; radius = headRadius;
             }
             else if (h > 1.35f * w)
             {
