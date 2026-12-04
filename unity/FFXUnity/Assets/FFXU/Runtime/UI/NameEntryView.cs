@@ -24,6 +24,7 @@ namespace FFXU.Runtime.UI
         private const string PlayStationHelp = "[D-pad / Stick] Move · [×] Select · [○] Backspace · [L1 / R1] Page · [Options] Confirm";
 
         private readonly VisualElement _overlay, _panel, _tabsRow, _grid, _actionsRow;
+        private readonly ScrollView _gridScroll;
         private readonly Label _title, _prompt, _counter, _status, _help;
         private readonly TextField _input;
         private readonly List<Button> _tabButtons = new();
@@ -91,9 +92,13 @@ namespace FFXU.Runtime.UI
             _tabsRow.AddToClassList("name-entry-tabs");
             _panel.Add(_tabsRow);
 
+            _gridScroll = new ScrollView(ScrollViewMode.Vertical) { focusable = false };
+            _gridScroll.AddToClassList("name-entry-grid-scroll");
+            _panel.Add(_gridScroll);
+
             _grid = new VisualElement();
             _grid.AddToClassList("name-entry-grid");
-            _panel.Add(_grid);
+            _gridScroll.Add(_grid);
 
             _actionsRow = new VisualElement();
             _actionsRow.AddToClassList("name-entry-actions");
@@ -280,6 +285,8 @@ namespace FFXU.Runtime.UI
             if (_pages.Count == 0) return;
             _pageIndex = Math.Clamp(_pageIndex, 0, _pages.Count - 1);
             var page = _pages[_pageIndex];
+            bool dense = page.Keys.Length > NameEntryRules.DenseOskThreshold;
+            _grid.EnableInClassList("name-entry-grid-dense", dense);
 
             for (int i = 0; i < page.Keys.Length; i++)
             {
@@ -292,9 +299,11 @@ namespace FFXU.Runtime.UI
                     FocusInputEnd();
                 }) { text = display, focusable = false };
                 btn.AddToClassList("name-entry-key");
+                if (dense) btn.AddToClassList("name-entry-key-dense");
                 _grid.Add(btn);
                 _keyButtons.Add(btn);
             }
+            _gridScroll.scrollOffset = Vector2.zero;
 
             if (_keyButtons.Count == 0) _inActions = true;
             else _keyIndex = Math.Clamp(_keyIndex, 0, _keyButtons.Count - 1);
@@ -426,7 +435,7 @@ namespace FFXU.Runtime.UI
             }
             if (dx != 0 || dy != 0)
             {
-                int cols = NameEntryRules.OskColumns;
+                int cols = NameEntryRules.OskColumnsFor(_keyButtons.Count);
                 NameEntryRules.MoveOsk(
                     ref _inActions,
                     ref _keyIndex,
@@ -565,6 +574,8 @@ namespace FFXU.Runtime.UI
                 _keyButtons[i].EnableInClassList("name-entry-selected", _padMode && !_inActions && i == _keyIndex);
             for (int i = 0; i < _actionButtons.Count; i++)
                 _actionButtons[i].Button.EnableInClassList("save-button-selected", _padMode && _inActions && i == _actionIndex);
+            if (_padMode && !_inActions && _keyIndex >= 0 && _keyIndex < _keyButtons.Count)
+                _gridScroll.ScrollTo(_keyButtons[_keyIndex]);
         }
 
         private void FocusInputEnd()

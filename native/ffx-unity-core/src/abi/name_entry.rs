@@ -269,8 +269,9 @@ fn decode_text(lang: &str, bytes: &[u8]) -> String {
         .unwrap_or_default()
 }
 
-/// Adds common ASCII punctuation aliases when the exact ASCII key isn't already
-/// present but its typographic counterpart is in the game's allowed table.
+/// Adds common ASCII punctuation and fullwidth-to-ASCII aliases when the exact
+/// ASCII key isn't already present but its typographic/fullwidth counterpart is
+/// in the game's allowed table (e.g. Japanese's fullwidth `Ａ..Ｚ`, `ａ..ｚ`, `０..９`).
 fn add_keyboard_aliases(allowed: &mut HashMap<String, Vec<u8>>) {
     const PAIRS: &[(&str, &[&str])] = &[
         (" ", &["\u{3000}"]),
@@ -289,6 +290,18 @@ fn add_keyboard_aliases(allowed: &mut HashMap<String, Vec<u8>>) {
             if let Some(bytes) = allowed.get(alt).cloned() {
                 allowed.insert(ascii.to_string(), bytes);
                 break;
+            }
+        }
+    }
+    for code in b'!'..=b'~' {
+        let ascii = (code as char).to_string();
+        if allowed.contains_key(&ascii) {
+            continue;
+        }
+        if let Some(fw) = char::from_u32(u32::from(code) + 0xFEE0) {
+            let mut buf = [0u8; 4];
+            if let Some(bytes) = allowed.get(fw.encode_utf8(&mut buf)).cloned() {
+                allowed.insert(ascii, bytes);
             }
         }
     }
@@ -474,7 +487,7 @@ fn build_session(exec: &mut Exec, seq: u32, window: u32, target: i32) -> Result<
 
     if lang_id == 0 && !english {
         let base = exec.mem().rebase(KEY_TABLE_JP_PAGES);
-        let labels = ["かな", "カナ", "ABC"];
+        let labels = ["カナ", "かな", "ABC"];
         for (page_idx, label) in labels.iter().enumerate() {
             let ptr_addr = base.wrapping_add((page_idx * 4) as u32);
             if exec.arena().is_mapped(ptr_addr, 4) {
@@ -870,9 +883,13 @@ mod tests {
         let mut allowed = HashMap::new();
         allowed.insert("\u{3000}".into(), vec![0x3a]);
         allowed.insert("\u{2019}".into(), vec![0x4b]);
+        allowed.insert("\u{FF22}".into(), vec![0x51]); // fullwidth 'B'
+        allowed.insert("\u{FF4C}".into(), vec![0x6b]); // fullwidth 'l'
         add_keyboard_aliases(&mut allowed);
         assert_eq!(allowed.get(" ").map(Vec::as_slice), Some(&[0x3a][..]));
         assert_eq!(allowed.get("'").map(Vec::as_slice), Some(&[0x4b][..]));
+        assert_eq!(allowed.get("B").map(Vec::as_slice), Some(&[0x51][..]));
+        assert_eq!(allowed.get("l").map(Vec::as_slice), Some(&[0x6b][..]));
     }
 
     #[test]
