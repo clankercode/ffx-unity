@@ -48,6 +48,7 @@ namespace FFXU.Runtime.Media
         private double _prepareDeadline;
         private double _traceAt;
         private double _endedAt;
+        private readonly FadeRing _fades = new();
         /// <summary>When a movie the game ended stops playing out its last frames (0: not ending).</summary>
         private double _tailUntil;
         private const double SecondsPerFrame = 1001.0 / 30000;
@@ -286,8 +287,10 @@ namespace FFXU.Runtime.Media
                 _image.image = _video.texture;
                 _back.style.display = DisplayStyle.Flex;
                 _visible = true;
+                // the game's fade follows its frame; shown at the picture's moment (behind it, the heard sound's clock), so a
+                // fade-out never darkens before its frames
                 if (Effects.EffectsRuntime.Instance?.Fade is { } fade)
-                    _fade.style.backgroundColor = fade.Colour;
+                    _fade.style.backgroundColor = _fades.At(state.frame * SecondsPerFrame, time, fade.Colour);
             }
         }
 
@@ -305,6 +308,38 @@ namespace FFXU.Runtime.Media
             double rate = double.IsFinite(heardRate) && heardRate > 0 ? heardRate : 1;
             double lag = Math.Max(0, (double.IsFinite(behind) ? behind : 0) + dsp * rate);
             return (Math.Max(0, game - lag), rate);
+        }
+
+        /// <summary>The game's fade colours by the movie time they came at (a short ring): what the fade was at an earlier
+        /// movie time, so the overlay meets the picture shown behind the game's frame.</summary>
+        internal sealed class FadeRing
+        {
+            private const int Size = 64;
+            private readonly (double at, Color colour)[] _ring = new (double, Color)[Size];
+            private int _next, _count;
+
+            public void Clear() => _next = _count = 0;
+
+            /// <summary>Records <paramref name="now"/>'s colour at the game's movie time <paramref name="gameTime"/> and
+            /// returns the one current at <paramref name="shown"/>, the picture's movie time: the newest recorded at or
+            /// before it (the oldest kept, if all are later; <paramref name="now"/>'s if none).</summary>
+            public Color At(double gameTime, double shown, Color now)
+            {
+                int last = (_next + Size - 1) % Size;
+                if (_count == 0 || _ring[last].at != gameTime || _ring[last].colour != now)
+                {
+                    if (_count > 0 && gameTime < _ring[last].at) Clear(); // a restart or seek back: start again
+                    _ring[_next] = (gameTime, now);
+                    _next = (_next + 1) % Size;
+                    _count = Math.Min(Size, _count + 1);
+                }
+                for (int k = 1; k <= _count; k++)
+                {
+                    var (at, colour) = _ring[(_next + Size - k) % Size];
+                    if (at <= shown) return colour;
+                }
+                return _ring[(_next + Size - _count) % Size].colour;
+            }
         }
 
         /// <summary>Wall seconds a movie the game ended keeps playing (its last frames, whose sound is still queued):
@@ -520,6 +555,7 @@ namespace FFXU.Runtime.Media
             _replacement = null;
             _failed = _requested = _skipping = false;
             _endedAt = _tailUntil = 0;
+            _fades.Clear();
             Playback = new MoviePlayback();
         }
 
