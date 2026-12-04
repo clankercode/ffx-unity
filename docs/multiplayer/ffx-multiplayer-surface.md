@@ -512,6 +512,13 @@ protocol 2 handshake is otherwise the same.
   built now.
 - **For a future FFXU client:** follow the mod's chat design (its `docs/design.md`, the chat sections). Nothing
   changes now.
+- **Browser chat UI (browser MP #247, design stage, 2026-12-05; merges after browser #252):** browser clients will
+  send Hello features CHAT|BOOT with client `ffxmp-web/<version>`; ChatSub on Welcome and on changes (listen bits
+  from settings, region from the chat vectors' `by_place` with a 3 s hold, the FFX room id); Say to party, region,
+  world and DM with flags 0 (no spots, no quick tails in v1); Who for `/who` and `/w`; block by base name; no Admin.
+  So browser players show in Who with bit 2 (web), and their lines are plain Said frames with no spot. The relay
+  contract is unchanged (§6 and `docs/chat-vectors.json`). Spec and test plan: ff33's
+  `notes/mpws/chat-247-test-plan.md`.
 
 ## 2026-12-04: confirmed host handover (design only)
 
