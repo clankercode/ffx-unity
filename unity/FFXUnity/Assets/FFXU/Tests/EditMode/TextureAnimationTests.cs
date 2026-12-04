@@ -197,6 +197,40 @@ public sealed class TextureAnimationTests
         Assert.That(pixels[0], Is.EqualTo(1), "twice is the picture again");
     }
 
+    // ---- the minimap's own materials (Map/MapRenderer.cs) follow the room's -------------------------------------------
+
+    [Test]
+    public void TheMinimapsMaterialTakesTheFrameAndNeverKeepsADestroyedOne()
+    {
+        var (animations, layer, own, frames) = Layer();
+        var a = animations.Animations[0];
+        animations.Set(a, 0, frames[0]); animations.Set(a, 1, frames[1]);
+        var copy = Material(null);
+        var map = new FFXU.Runtime.RoomMap.SurfaceTextures();
+        map.Add(layer, copy);
+        Assert.That(copy.GetTexture(TexId), Is.SameAs(own));
+        Assert.That(map.Refresh(), Is.EqualTo(0), "nothing changed: nothing to redraw");
+
+        var state = State(1, ("0_8_184_140", 1, 3, false));
+        animations.Apply(state.Bytes, state.Length); animations.Show();
+        Assert.That(copy.GetTexture(TexId), Is.SameAs(own), "the copy made when the room was set stands still");
+        Assert.That(map.Refresh(), Is.EqualTo(1));
+        Assert.That(copy.GetTexture(TexId), Is.SameAs(frames[1]), "the frame the room shows");
+        Assert.That(map.Refresh(), Is.EqualTo(0));
+
+        // the room is left: its animations give the material its own texture back and destroy their frames
+        _made.Remove(frames[0]); _made.Remove(frames[1]);
+        animations.Dispose();
+        Assert.That(frames[1] == null, "the frame is destroyed");
+        Assert.That(map.Refresh(), Is.EqualTo(1));
+        Assert.That(copy.GetTexture(TexId), Is.SameAs(own), "not the destroyed frame");
+
+        Allocations.None("the minimap's textures", () => { for (int i = 0; i < 64; i++) map.Refresh(); });
+        map.Clear();
+        layer.SetTexture(TexId, frames[2]);
+        Assert.That(map.Refresh(), Is.EqualTo(0), "a room that was cleared follows nothing");
+    }
+
     // ---- the room check's walk (RoomAnimTest): it stops at once where it cannot pass ---------------------------------
 
     private const double Dt = 1 / 60.0;

@@ -107,6 +107,8 @@ namespace FFXU.Runtime.RoomMap
 
         internal MapOpenState State => _state;
         internal bool Showing => _shown > .99f && _roomReady && _renderer is { HasBase: true };
+        /// <summary>Lane B19, for the checks: how many times one of the map's room materials took another texture (an animation's frame).</summary>
+        internal int TextureChanges => _renderer?.TextureChanges ?? 0;
         internal bool RoomReady => _roomReady;
         /// <summary>For the checks: a name shown in place of the place's (a long one, to see that it fits).</summary>
         internal string? NameForChecks { get; set; }
@@ -250,7 +252,10 @@ namespace FFXU.Runtime.RoomMap
             bool changed = Moving || !_renderer.HasBase || bw != _baseW || bh != _baseH || Differs(pose, _basePose);
             long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             bool redrawn = false;
-            if (!_renderer.HasBase || moving || AlwaysRedraw || bw != _baseW || bh != _baseH || now >= _nextBase && (changed || now >= _nextBase + .45))
+            // (lane B19: a room material that took another texture, an animation's frame, is a change too; asked only
+            // when a redraw may be due, so at most 20 times a second at rest)
+            if (!_renderer.HasBase || moving || AlwaysRedraw || bw != _baseW || bh != _baseH
+                || now >= _nextBase && (changed || now >= _nextBase + .45 || _renderer.RefreshTextures() > 0))
             {
                 _renderer.DrawRoom(frame);
                 redrawn = true;

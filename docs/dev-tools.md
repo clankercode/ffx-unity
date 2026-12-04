@@ -60,7 +60,7 @@ tools/xleft.sh fetch <stamp>/data/r146
 - `DIR/fps-N.csv` has one row per frame: the game's update, the effect capture shown (update, draws, vertices), what was drawn, the frame each of the room's texture animations shows (`tex_frames`, `|` between them, -1 while a material still has its own texture), and the picture's mean brightness in a 16 x 9 grid.
 - It fails when Unity refused a mesh upload (`Mesh.vertices is too small`): that is an effect capture drawn with the last capture's vertices, which made build 011's lamps flicker.
 
-A room with texture animations (developer save 52 starts in kami01, whose 2D layers have six of 16 frames; save 7 in bsil00, whose 3D sea has one of 32), as a clip of every rendered frame:
+A room with texture animations (developer save 52 starts in kami01, whose 2D layers have six of 16 frames; save 7 in bsil00, whose 3D map has one of 32, a ripple texture blended over the shallows), as a clip of every rendered frame:
 
 ```sh
 tools/xleft.sh run --timeout 300 -- --devsave=52 --language=en --assume-focus --selftest-room-anim=kami01 \
@@ -70,6 +70,7 @@ tools/xleft.sh run --timeout 300 -- --devsave=52 --language=en --assume-focus --
 
 - The check logs the room's animations (name, frames, materials) once their frames' textures are read.
 - `--room-anim-expect-frames=N` fails unless some animation showed N different frames in one measurement. It then holds the game for 1.5 s and fails unless no frame changes meanwhile and one changes again after: the animations run on the game's clock.
+- With `--minimap=on`, the summary says how often the minimap's own materials took another texture, and `--room-anim-expect-map=N` fails below N: the minimap's materials follow an animated surface (bsil00's ripples). That counts texture changes; from save 7's camera the ripples are too faint to see change in a picture, in the room or on the minimap, so kami01's lamps are the room to look at.
 - `--room-anim-shots` goes up to 600 and `--room-anim-shot-scale=N` keeps every Nth pixel each way. Reading every picture back slows the player below the cap, so check the CSV's `dt` of the kept frames before encoding: a clip is real speed only when they are 16.7 ms apart (`ffmpeg -framerate 60`) or 33.3 ms apart (`-framerate 30`).
 
 Measure frame rates with a GPU run on x-left (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.

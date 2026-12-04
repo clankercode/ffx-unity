@@ -28,6 +28,8 @@ namespace FFXU.Runtime
     /// while the game is held for 1.5 s and go on when it is let go.</item>
     /// <item><c>--room-anim-shot-scale=N</c>: keep every Nth pixel of the kept pictures each way (a clip of
     /// hundreds of pictures).</item>
+    /// <item><c>--room-anim-expect-map=N</c> (with <c>--minimap=on</c>): fail unless the minimap's own materials
+    /// took another texture N times within one measurement (an animated surface moves on the minimap too).</item>
     /// <item><c>--room-anim-picture-every=N</c>: read the picture back only every Nth frame (reading every frame
     /// holds the frame rate down; the cells of a frame not read are 0).</item>
     /// </list>
@@ -105,7 +107,7 @@ namespace FFXU.Runtime
         private int _meshWarnings;
         // the room's texture animations (its layers', its 3D map's), and the most frames one of them showed in a measurement
         private readonly List<(string Kind, TextureAnimations Set)> _animations = new();
-        private int _mostFrames;
+        private int _mostFrames, _mapChanges;
         private bool _heldOk;
 
         private void OnEnable() => Application.logMessageReceived += OnLog;
@@ -194,6 +196,9 @@ namespace FFXU.Runtime
             if (expect > 0 && _mostFrames < expect)
             { Finish(false, $"no texture animation showed {expect} frames (the most was {_mostFrames}); {why}"); yield break; }
             if (expect > 0 && !_heldOk) { Finish(false, $"the texture animations did not stop and go on with the game; {why}"); yield break; }
+            int expectMap = GameSettings.Int("room-anim-expect-map", 0);
+            if (expectMap > 0 && _mapChanges < expectMap)
+            { Finish(false, $"the minimap's materials took another texture {_mapChanges} time(s) at most, not {expectMap} (is --minimap=on, and is an animated surface on the map?); {why}"); yield break; }
             Finish(_meshWarnings == 0, why);
         }
 
@@ -264,6 +269,8 @@ namespace FFXU.Runtime
             // a clip's pictures are kept until the end: every Nth pixel each way keeps hundreds of them small
             int scale = Mathf.Clamp(GameSettings.Int("room-anim-shot-scale", 1), 1, 8);
             int frames = 0, empty = 0, behind = 0, warnings = _meshWarnings;
+            // with --minimap=on: how often the minimap's own materials took an animation's frame
+            int mapBefore = MapView.Instance?.TextureChanges ?? 0;
             double start = Time.realtimeSinceStartupAsDouble;
             long firstUpdate = host.View.Current?.Update ?? 0;
             while (Time.realtimeSinceStartupAsDouble - start < seconds || kept.Count < shots)
@@ -329,6 +336,12 @@ namespace FFXU.Runtime
             _mostFrames = Mathf.Max(_mostFrames, most);
             string line = $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s), "
                 + $"{seen.Count} texture animation(s) (the most frames one showed: {most}; {changes} change(s) of a frame);";
+            if (MapView.Instance is { Showing: true } map)
+            {
+                int mapChanges = map.TextureChanges - mapBefore;
+                _mapChanges = Mathf.Max(_mapChanges, mapChanges);
+                line += $" the minimap's materials took another texture {mapChanges} time(s);";
+            }
             summary.Append(line);
             Debug.Log($"ffx selftest room-anim:{line} {Path.Combine(_dir, $"fps-{fps}.csv")}");
         }
