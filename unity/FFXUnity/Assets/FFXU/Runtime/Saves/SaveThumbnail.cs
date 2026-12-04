@@ -17,6 +17,7 @@ namespace FFXU.Runtime.Saves
         private readonly CapturePass _pass;
         private int _frame = -2, _pending;
         private bool _disposed;
+        private byte[] _pixels = Array.Empty<byte>();
         internal bool Tracking { get; private set; }
 
         internal SaveThumbnail() => _pass = new CapturePass(this);
@@ -75,9 +76,14 @@ namespace FFXU.Runtime.Saves
                             // The camera picture's alpha isn't coverage: blended layers and glow leave it below 1, and
                             // the PNG showed those parts see-through (the owner's quicksaves, 2026-12-04). A thumbnail
                             // is opaque.
-                            var pixels = result.GetData<byte>().ToArray(); // the readback's own array may be read-only
-                            Opaque(pixels);
-                            png = ImageConversion.EncodeArrayToPNG(pixels,
+                            // One buffer for every readback (the readback's own array may be read-only): a freeze
+                            // runs each time the field gives way to a menu, not only on a save. Readbacks complete
+                            // on the main thread, one at a time.
+                            var data = result.GetData<byte>();
+                            if (_pixels.Length != data.Length) _pixels = new byte[data.Length];
+                            data.CopyTo(_pixels);
+                            Opaque(_pixels);
+                            png = ImageConversion.EncodeArrayToPNG(_pixels,
                                 UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, Width, Height);
                         }
                     }
