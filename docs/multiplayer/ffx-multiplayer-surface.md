@@ -533,3 +533,15 @@ golden vectors) comes next.
   - A client copies `ctx` from BattleStart.
   - A "Make host" button is optional; accepting an offer of the host role is not.
   - Rooms without bit 2 keep today's HostChanged behaviour. ffx-multiplayer will say when the relay's side merges.
+
+## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
+
+Three rules a client should match (the rest of MODFIX is desktop-only key handling):
+- **Hunt visibility, in one helper** (the mod's `HuntVisibility.Pure.cs`). A hunter is never offered "join the host".
+  A hunter sees each prey member's location only as "here" (same area) or "out of sight": never a place name,
+  "another area", "in battle" or "in menu", on the HUD chip and the room panel alike. Prey can follow any host.
+  Spectators and other modes are unchanged. Mark toasts from players the minimap hides are dropped.
+- **An unknown room's name** falls back to "another area", never "room N".
+- **WebSocket dial:** no retry on an HTTP 4xx ("The server refused the address (404): check the path"). 408 and 429
+  count as busy: they're retried within the dial budget, then read "The server is busy (429): try again shortly".
+- **For a future FFXU client:** follow these three. Nothing changes now (FFXU has no multiplayer client yet).
