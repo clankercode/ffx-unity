@@ -373,8 +373,8 @@ is ordered. It stays dormant behind `FFXMP_G5B_HOLD` and is off by default. The 
 
 ## 2026-12-04: the browser's Co-op guest seat (design only)
 
-ffx-wasm's design for the browser as a battle guest in Co-op rooms (modes 1-3) is in
-`<other>/uewasm-lanes/mpweb/COOP-SEAT-DESIGN.md`. It's a design only, with no code yet.
+ffx-wasm's design for the browser as a battle guest in Co-op rooms (modes 1-3) is `COOP-SEAT-DESIGN.md` in
+ffx-wasm's `mpweb` lane. It's a design only, with no code yet.
 - **Messages:** the existing channel 3 ones. The browser receives Start, Go, Seat and End, and sends Ready, Hash,
   Cmd, Limit, Reel, Dropped and Away. It uses Pose capabilities byte 35.
 - **G5b:** it adds nothing to the wire. Until its G5b echo gate is proven, the browser refuses a Start with bit 7
