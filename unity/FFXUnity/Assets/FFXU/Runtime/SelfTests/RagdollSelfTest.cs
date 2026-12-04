@@ -192,16 +192,17 @@ namespace FFXU.Runtime
                         + $"its hips {hips.y - director.FloorHeight:F1} above, joints apart at most {rig.Stretch():F2}), inside the arena ({inside:F1} from its edge); "
                         + $"fastest {body.MostSpeed:F1} units/s, {director.Rescues} rescue(s) from under the floor");
                     _restAt = hips;
-                    // the weapon in the hand: the blade's tip, as drawn, where the hand held it at the fall. What this catches:
-                    // a weapon drifting off the hand while the body lies (its parts or its root moving in the hand's frame).
-                    // What it can't: whether the grip taken at the fall was right; the root-to-hand figures are recorded
-                    // beside it (the game's pose the frame before the fall, and lying), and the same by construction.
-                    float weapon = RagdollDirector.WeaponFromHand(world, body);
+                    // the weapon in the hand: the blade's tip, as drawn, where the hand held it at the fall (a weapon drifting
+                    // off the hand while the body lies). And the grip it was taken with against the grip from the game's own
+                    // matrices (its weapon's root against its hand): the one a weapon the game hides at the fall is taken up
+                    // by once shown. Each at the far end, in units; both limits fixed.
+                    const float drift = 3f, gripLimit = .5f;
+                    float weapon = RagdollDirector.WeaponFromHand(body);
                     var grips = new StringBuilder();
-                    RagdollDirector.WeaponGrips(world, body, grips);
-                    Verdict(body.WeaponCount == 0 || weapon >= 0 && weapon < 3f, body.WeaponCount == 0 ? "no weapon held"
+                    float gripApart = RagdollDirector.WeaponGrips(body, grips);
+                    Verdict(body.WeaponCount == 0 || weapon >= 0 && weapon < drift && gripApart >= 0 && gripApart < gripLimit, body.WeaponCount == 0 ? "no weapon held"
                         : $"its weapons ({RagdollDirector.WeaponNames(body)}) stayed in its hand: their far ends at most {weapon:F2} units from where "
-                        + $"the hand held them at the fall (the root from the hand, recorded: {grips}; a fighter is about 18 tall)");
+                        + $"the hand held them (limit {drift:F1}); the grip as drawn against the game's own grip, at the far end: {grips} (limit {gripLimit:F1}; a fighter is about 18 tall)");
                     Shot(_step == Step.Refall ? "lying-again" : "lying", s);
                     Next(_step == Step.Refall ? Step.Summon : Step.Switch, now);
                     break;
@@ -329,14 +330,24 @@ namespace FFXU.Runtime
                     Progress(body == null ? "handed back" : "running back");
                     if (body != null || director.LastHandBack < 0) break;
                     uint at = director.LastHandBackUpdate;
-                    // each against its own motion the frame before: a jump is a move well beyond the way it was moving
-                    float weapon = director.LastHandBackWeapon, weaponBefore = Mathf.Max(0, director.LastHandBackWeaponMotion);
+                    // the bones against their motion the frame before. Each weapon on its own, by fixed limits a pop can't
+                    // hide in: on the last frame of the way back, its far end's distance from where the game's placement moved
+                    // by Δ puts it (about 0: the weight is about 0 then), and its far end's jump at the hand-back
+                    const float fromGameLimit = 1f, jumpLimit = 1.5f, switchLimit = .5f;
+                    // at the way back's start the game poses the weapon's parts again: each far end's move then, the
+                    // grip's correction taken in (a part the game does not pose, or none to correct by, would show here)
+                    Verdict(director.LastSwitches.Length == 0 || director.LastSwitch >= 0 && director.LastSwitch < switchLimit,
+                        director.LastSwitches.Length == 0 ? "no held weapon to switch to the game's pose of its parts"
+                        : $"the weapons' parts went back to the game's pose without a jump: each far end moved {director.LastSwitches} (limit {switchLimit:F1})");
                     bool bones = director.LastHandBack < 2f + 1.5f * director.LastHandBackMotion;
-                    bool held = weapon < 0 || weapon < 1f + 1.5f * weaponBefore;
+                    bool held = director.LastHandBackWeapon < jumpLimit && director.LastHandBackWeaponFromGame < fromGameLimit;
                     Verdict(bones && held,
                         $"handed back to the game's pose at update {at}: the bones moved at most {director.LastHandBack:F2} units into it "
-                        + $"(the frame before, {director.LastHandBackMotion:F2}), "
-                        + $"{(weapon >= 0 ? $"the weapons' far ends {weapon:F2} (the frame before, {director.LastHandBackWeaponMotion:F2})" : "no weapon held")}; a fighter is about 18 tall");
+                        + $"(the frame before, {director.LastHandBackMotion:F2}); "
+                        + (director.LastHandBackWeapons.Length > 0
+                            ? $"each weapon's far end ({director.LastHandBackWeapons}; limits: jump {jumpLimit:F1}, from the game's placement {fromGameLimit:F1})"
+                            : "no weapon held")
+                        + "; a fighter is about 18 tall");
                     Verdict(_commandUpdate == 0 || at <= _commandUpdate + 8, _commandUpdate == 0 ? "handed back before the fighter's next command window"
                         : $"the fighter's command window opened at update {_commandUpdate}, the hand-back came at {at}");
                     Shot("back", s);
