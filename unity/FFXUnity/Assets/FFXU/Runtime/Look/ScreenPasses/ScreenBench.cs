@@ -42,7 +42,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
 
         private void Start() => StartCoroutine(Run());
 
-        private enum Kind { None, CopyGated, CopyAlways, DreamClassic, DreamRemastered, BlitWindow, Blit4K }
+        private enum Kind { None, CopyGlass, CopyFull, DreamClassic, DreamRemastered, Blit4KGlass, Blit4K }
 
         private IEnumerator Run()
         {
@@ -72,9 +72,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             float seconds = GameSettings.Int("screen-bench-seconds", 5);
             (string Name, Kind Kind)[] phases =
             {
-                ("none", Kind.None), ("copy gated", Kind.CopyGated), ("copy always", Kind.CopyAlways),
+                ("none", Kind.None), ($"copy at glass size", Kind.CopyGlass), ("copy at full size", Kind.CopyFull),
                 ("dream classic", Kind.DreamClassic), ("dream remastered", Kind.DreamRemastered),
-                ($"blit {Screen.width}x{Screen.height} x{Copies}", Kind.BlitWindow), ($"blit 3840x2160 x{Copies}", Kind.Blit4K),
+                ($"blit 3840x2160 to {ShatterCopy.GlassWidth}x{ShatterCopy.GlassHeight} x{Copies}", Kind.Blit4KGlass), ($"blit 3840x2160 x{Copies}", Kind.Blit4K),
                 ("none again", Kind.None),
             };
             var gpuMs = new double[phases.Length];
@@ -84,7 +84,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             var format = _runtime.FrameFormat != GraphicsFormat.None ? _runtime.FrameFormat : GraphicsFormat.B10G11R11_UFloatPack32;
             report.Append(string.Format(CultureInfo.InvariantCulture, "  \"gpu\": \"{0}\", \"api\": \"{1}\", \"width\": {2}, \"height\": {3}, \"textures\": {4},\n  \"phases\": [\n",
                 SystemInfo.graphicsDeviceName, SystemInfo.graphicsDeviceType, Screen.width, Screen.height, textures ? "true" : "false"));
-            RenderTexture? srcW = null, dstW = null, src4 = null, dst4 = null;
+            RenderTexture? dstW = null, src4 = null, dst4 = null;
             Texture2D? noise = null;
             var cmd = new CommandBuffer { name = "FFXU screen bench copies" };
             try
@@ -92,16 +92,18 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 for (int p = 0; p < phases.Length; p++)
                 {
                     var kind = phases[p].Kind;
-                    _runtime.Copy.Current = kind switch { Kind.CopyGated => ShatterCopy.Mode.Gated, Kind.CopyAlways => ShatterCopy.Mode.Always, _ => ShatterCopy.Mode.Off };
+                    _runtime.Copy.Current = kind switch { Kind.CopyGlass => ShatterCopy.Mode.Glass, Kind.CopyFull => ShatterCopy.Mode.Full, _ => ShatterCopy.Mode.Off };
                     _runtime.DreamOverride = kind is Kind.DreamClassic or Kind.DreamRemastered ? dream : null;
                     _runtime.ForcedClassic = kind == Kind.DreamRemastered ? false : true;
                     if (_runtime.FrameFormat != GraphicsFormat.None) format = _runtime.FrameFormat;
                     RenderTexture? src = null, dst = null;
-                    if (kind is Kind.BlitWindow or Kind.Blit4K)
+                    if (kind is Kind.Blit4KGlass or Kind.Blit4K)
                     {
                         noise ??= Noise();
-                        if (kind == Kind.BlitWindow) { srcW ??= Target(Screen.width, Screen.height, format, noise); dstW ??= Target(Screen.width, Screen.height, format, null); src = srcW; dst = dstW; }
-                        else { src4 ??= Target(3840, 2160, format, noise); dst4 ??= Target(3840, 2160, format, null); src = src4; dst = dst4; }
+                        src4 ??= Target(3840, 2160, format, noise);
+                        if (kind == Kind.Blit4KGlass) { dstW ??= Target(ShatterCopy.GlassWidth, ShatterCopy.GlassHeight, format, null); dst = dstW; }
+                        else { dst4 ??= Target(3840, 2160, format, null); dst = dst4; }
+                        src = src4;
                     }
                     void Blits()
                     {
@@ -136,7 +138,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             {
                 gpu.Dispose();
                 cmd.Release();
-                foreach (var rt in new[] { srcW, dstW, src4, dst4 }) if (rt != null) { rt.Release(); Destroy(rt); }
+                foreach (var rt in new[] { dstW, src4, dst4 }) if (rt != null) { rt.Release(); Destroy(rt); }
                 if (noise != null) Destroy(noise);
                 _runtime.DreamOverride = null; _runtime.ForcedClassic = null;
                 _runtime.Copy.Current = ShatterCopy.Parse(GameSettings.Arg("shatter-copy"));
@@ -145,17 +147,17 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             double none = (gpuMs[0] + gpuMs[^1]) / 2;
             double Per(int p) => (gpuMs[p] - none) / Copies;
             string summary = string.Format(CultureInfo.InvariantCulture,
-                "against none {0:F3} ms: copy gated {1:+0.000;-0.000} ms ({2} copies), copy always {3:+0.000;-0.000} ms ({4} copies), dream classic {5:+0.000;-0.000} ms, remastered {6:+0.000;-0.000} ms; one copy {7:F4} ms at {8}x{9}, {10:F4} ms at 3840x2160 ({11}); slowest phase {12:F0} fps",
+                "against none {0:F3} ms at {8}x{9}: field copy at glass size {1:+0.000;-0.000} ms ({2} copies), at full size {3:+0.000;-0.000} ms ({4} copies), dream classic {5:+0.000;-0.000} ms, remastered {6:+0.000;-0.000} ms; one 3840x2160 copy {7:F4} ms to 1280x720, {10:F4} ms at full size ({11}); slowest phase {12:F0} fps",
                 none, gpuMs[1] - none, copies[1], gpuMs[2] - none, copies[2], gpuMs[3] - none, gpuMs[4] - none, Per(5), Screen.width, Screen.height, Per(6), format,
                 1000 / Math.Max(Max(frameMs, 0, 5), 1e-6));
             report.Append(string.Format(CultureInfo.InvariantCulture,
-                "  ],\n  \"none_gpu_ms\": {0:F4}, \"copy_gated_ms\": {1:F4}, \"copy_always_ms\": {2:F4}, \"dream_classic_ms\": {3:F4}, \"dream_remastered_ms\": {4:F4}, \"copy_window_ms\": {5:F4}, \"copy_4k_ms\": {6:F4}, \"format\": \"{7}\"\n}}\n",
+                "  ],\n  \"none_gpu_ms\": {0:F4}, \"copy_glass_ms\": {1:F4}, \"copy_full_ms\": {2:F4}, \"dream_classic_ms\": {3:F4}, \"dream_remastered_ms\": {4:F4}, \"copy_4k_to_glass_ms\": {5:F4}, \"copy_4k_ms\": {6:F4}, \"format\": \"{7}\"\n}}\n",
                 none, gpuMs[1] - none, gpuMs[2] - none, gpuMs[3] - none, gpuMs[4] - none, Per(5), Per(6), format));
             string file = Path.GetFullPath(_file);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllText(file, report.ToString());
             bool valid = AllRead(gpuMs);
-            Finish(valid && textures && copies[1] == 0, (valid ? "" : "no GPU time read; ") + (textures ? "" : "the game's dream textures did not read; ") + (copies[1] == 0 ? "" : $"the gated copy copied {copies[1]} time(s) on a plain field; ") + summary);
+            Finish(valid && textures && copies[1] > 0, (valid ? "" : "no GPU time read; ") + (textures ? "" : "the game's dream textures did not read; ") + (copies[1] > 0 ? "" : "the field was never copied; ") + summary);
         }
 
         private static bool AllRead(double[] ms) { foreach (var m in ms) if (m <= 0) return false; return true; }
