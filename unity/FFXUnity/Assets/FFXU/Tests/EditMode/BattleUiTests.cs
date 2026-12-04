@@ -131,23 +131,24 @@ namespace FFXU.Tests
         [Test]
         public void AFiendIsFramedOnItsHeadNotAllOfIt()
         {
-            // a long fiend: 10 high, 30 long, its head at one end, 9 up
-            var box = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 5, 0), new UnityEngine.Vector3(30, 10, 12));
-            var head = new UnityEngine.Vector3(13, 9, 0);
+            // a long fiend: 14 high, 30 long, its head at one end, 13 up
+            var box = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 7, 0), new UnityEngine.Vector3(30, 14, 12));
+            var head = new UnityEngine.Vector3(13, 13, 0);
             var feet = new UnityEngine.Vector3(13, 0, 0);
             Assert.That(BattlePortraits.HeadFrame(head, feet, box, out var centre, out float radius), Is.True);
             float whole = .30f * box.size.magnitude;
-            Assert.That(radius, Is.LessThan(.5f * whole), "much closer than all of it");
-            Assert.That(radius, Is.EqualTo(BattlePortraits.HeadRadius * 9).Within(1e-4f));
+            Assert.That(radius, Is.LessThan(.6f * whole), "much closer than all of it");
+            Assert.That(radius, Is.GreaterThan(BattlePortraits.HeadMinShare * whole), "the height decides, not the floor");
+            Assert.That(radius, Is.EqualTo(BattlePortraits.HeadRadius * 13).Within(1e-4f));
             Assert.That(UnityEngine.Vector3.Distance(centre, head), Is.LessThan(radius), "the head is in the picture");
             Assert.That(centre.y, Is.LessThan(head.y), "centred a little below the head");
             // a tall thin one: never wider than all of it
             var tall = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 20, 0), new UnityEngine.Vector3(2, 40, 2));
             Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(0, 40, 0), UnityEngine.Vector3.zero, tall, out _, out radius), Is.True);
             Assert.That(radius, Is.LessThanOrEqualTo(.30f * tall.size.magnitude + 1e-4f));
-            // a squat one whose head is at its feet: never tighter than a quarter of all of it
-            Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(13, .1f, 0), feet, box, out _, out radius), Is.True);
-            Assert.That(radius, Is.GreaterThanOrEqualTo(.25f * whole - 1e-4f));
+            // a flat one whose head is near its feet (a shell): never tighter than its share of all of it
+            Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(13, .5f, 0), feet, box, out _, out radius), Is.True);
+            Assert.That(radius, Is.EqualTo(BattlePortraits.HeadMinShare * whole).Within(1e-4f));
             // a point far from the meshes, or no height: framed as before
             Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(200, 9, 0), feet, box, out _, out _), Is.False);
             Assert.That(BattlePortraits.HeadFrame(head, head, box, out _, out _), Is.False);
