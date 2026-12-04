@@ -103,7 +103,15 @@ Unity:
   captures with byte-identical repeats, hiding this colour form changes
   Unity by 54.443/255 and Godot by 32.722/255. With all effect geometry hidden
   in both, the images differ by 4.943/255. The original rain should be compared
-  as lines, not tuned to the published triangles.
+  as lines, not tuned to the published triangles. Unity now draws render data
+  kind 1 as lines (`docs/upstream/ffx-host-vfx-draw-topology.md`). In three
+  exact-hold test-box runs per side, the line player scored 15.5–17.9 on save 53
+  and the same player forced to triangles 26.1–48.5; the oracle still shows
+  the sheets, so save 53's score now stays above 12 for the reference's sake.
+  The same A/B left saves 1, 2, 6, 12, 20, 29, 47, 64, 91 and 108 within their
+  run-to-run spread. Saves 1 (sky mist), 20 (the ship's camera bob, 3–4 px)
+  and 30 (a camera pan) vary between sessions at the exact update, so judge
+  them on several runs, not one.
 
 Build the Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`),
 export `FFX_GAME_DIR` with `tools/find-game.sh`, and use a private display and
