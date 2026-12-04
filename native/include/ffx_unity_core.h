@@ -137,6 +137,18 @@ int ffxu_audio_set_paused(int on);
 /* Allows the game mix's time-stretch at speeds other than 1x (the default),
  * or turns it off (the mix as it is at every speed). Process-wide. */
 int32_t ffxu_audio_set_stretch(int32_t on);
+/* The game's mix one bus at a time (1, the default: music and ambience can play
+ * in real time while the rest follows the game's speed) or summed and stretched
+ * as a whole (0). Process-wide; returns the setting. */
+int32_t ffxu_audio_set_buses(int32_t on);
+/* Plays bus 0 (music) or 1 (ambience) in real time (1, the default) or at the
+ * game's speed (0). Returns the setting, or -1 for another bus (voices, effects
+ * and a movie always follow the game). Applies at the next block. */
+int32_t ffxu_audio_set_realtime(int32_t bus, int32_t on);
+/* Test capture: seconds of each bus's input and the summed output, raw
+ * interleaved stereo float at 48 kHz, into the folder dir (music.f32,
+ * ambience.f32, voice.f32, effects.f32, movie.f32, out.f32). 1: started. */
+int32_t ffxu_audio_bus_dump(const char *dir, double seconds);
 /* Requests an update-boundary park or resumes it; game wall time still runs,
  * but the parked time is kept out of the frame pacing (no catch-up after).
  * Returns 1 if accepted. Poll is_paused for the boundary acknowledgement. */

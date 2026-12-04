@@ -1051,6 +1051,7 @@ dependencies = [
  "ffx-menu",
  "ffx-pcui",
  "ffx-script",
+ "ffx-sound",
  "ffx-state",
  "ffx-system",
  "ffx-text",

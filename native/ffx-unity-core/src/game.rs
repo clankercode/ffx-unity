@@ -421,6 +421,22 @@ impl Game {
         d["audio_underrun_had"] = json!(found.iter().map(|u| u.0).collect::<Vec<_>>());
         d["audio_underrun_asked"] = json!(found.iter().map(|u| u.1).collect::<Vec<_>>());
         d["audio_underrun_since_push_us"] = json!(found.iter().map(|u| u.2).collect::<Vec<_>>());
+        // the mix's buses (B24): one bus at a time or summed, and each bus's state (in `buses::NAMES` order)
+        d["audio_bus_mode"] = json!(st.bus_mode);
+        d["audio_bus_names"] = json!(crate::buses::NAMES);
+        d["audio_bus_realtime"] = json!(st.buses.iter().map(|b| b.realtime).collect::<Vec<_>>());
+        d["audio_bus_idle"] = json!(st.buses.iter().map(|b| b.idle).collect::<Vec<_>>());
+        d["audio_bus_mixed"] = json!(st.buses.iter().map(|b| b.mixed).collect::<Vec<_>>());
+        d["audio_bus_emitted"] = json!(st.buses.iter().map(|b| b.emitted).collect::<Vec<_>>());
+        d["audio_bus_queued"] = json!(st.buses.iter().map(|b| b.queued).collect::<Vec<_>>());
+        d["audio_bus_held"] = json!(st.buses.iter().map(|b| b.held).collect::<Vec<_>>());
+        d["audio_bus_level_in"] = json!(st.buses.iter().map(|b| b.level_in).collect::<Vec<_>>());
+        d["audio_bus_level_out"] = json!(st.buses.iter().map(|b| b.level_out).collect::<Vec<_>>());
+        d["audio_bus_worst_quiet"] = json!(st.buses.iter().map(|b| b.worst_quiet).collect::<Vec<_>>());
+        d["audio_bus_dropped"] = json!(st.buses.iter().map(|b| b.dropped).collect::<Vec<_>>());
+        d["audio_bus_sum_checked"] = json!(st.bus_sum.0);
+        d["audio_bus_sum_worst"] = json!(st.bus_sum.1);
+        d["audio_bus_settings"] = json!([crate::buses::enabled(), crate::buses::realtime(crate::buses::MUSIC), crate::buses::realtime(crate::buses::AMBIENCE)]);
         d["movie_slips"] = json!(crate::media::movie_slips());
         let (gap_frames, short_reads) = crate::media::movie_gaps();
         d["movie_gap_frames"] = json!(gap_frames);

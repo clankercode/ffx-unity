@@ -51,6 +51,10 @@ namespace FFXU.Runtime
         // kept while the window is not focused. Each channel's mute keeps its level for unmuting.
         public float Movies = 1f, Background = 1f;
         public bool MuteMaster, MuteMusic, MuteEffects, MuteVoice, MuteMovies, MuteBackground;
+        // lane B24 (audio-buses): "Music speed" and "Ambience speed" on the Audio page. False (the default, "Normal"):
+        // the bus plays in real time at every game speed; true ("Game speed"): it follows the game, through the same
+        // time-stretch as the voices. Command line: --music-speed=normal|game, --ambience-speed=normal|game.
+        public bool MusicAtGameSpeed, AmbienceAtGameSpeed;
         public double Speed = 1;
         public string TextLanguage = "", VoiceLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
@@ -132,6 +136,8 @@ namespace FFXU.Runtime
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
+            run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
+            run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Clamp();
@@ -142,6 +148,9 @@ namespace FFXU.Runtime
             CultureInfo.InvariantCulture, out double parsed) && !double.IsNaN(parsed) && !double.IsInfinity(parsed) ? parsed : fallback;
         private static int Integer(string value, int fallback) => int.TryParse(value, NumberStyles.Integer,
             CultureInfo.InvariantCulture, out int parsed) ? parsed : fallback;
+        /// <summary>A bus speed override: "game" follows the game's speed, "normal" plays in real time (1×).</summary>
+        internal static bool BusSpeed(string value, bool fallback) =>
+            value?.ToLowerInvariant() switch { "game" => true, "normal" or "1" or "1x" => false, _ => fallback };
         internal static bool Switch(string value, bool fallback) =>
             value is "on" or "On" or "ON" ? true : value is "off" or "Off" or "OFF" ? false : bool.TryParse(value, out bool parsed) ? parsed : fallback;
         private static string LanguageOverride(string value, string fallback, string[] allowed)
