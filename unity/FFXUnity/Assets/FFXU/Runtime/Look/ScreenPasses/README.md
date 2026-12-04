@@ -79,7 +79,7 @@ ffx-rust's map: `ffx-glue-other` `h4_k3::broken_render`, `ffx-vfx` `opus.rs` and
 
 | Part | File | What it does |
 | --- | --- | --- |
-| Capture | `native/ffx-unity-core/src/shatter.rs` | Chained hooks on `render` (thiscall; read after the game's own call, when `+0x75` says it drew), `captureFrame`, and the glass's set-up (`graphicBrokenScreenInitializeBlockDataWithGivenBuffer` 0x00639470, from `opus_encount4_init`). Notes each piece's halves (vertex count, matrix, positions, UVs, colours), the flags and opacity, per update. Reads only. |
+| Capture | `native/ffx-unity-core/src/shatter.rs` | Chained hooks on `render` (thiscall; read after the game's own call, when `+0x75` says it drew), `captureFrame`, and the glass's set-up (`graphicBrokenScreenInitializeBlockDataWithGivenBuffer` 0x00639470, from `opus_encount4_init`). Notes each piece's halves (vertex count, matrix, positions, UVs, colours), the flags and opacity, and at each update boundary the battle status and request bytes. Reads only. |
 | ABI | `native/include/ffx_unity_screen.h` | `ffxu_battle_shatter(g, update, out)`: the "BRKS" encoding. |
 | Decode | `BattleShatter.cs` | The pieces, and the game's triangle lists for 6- and 8-vertex shapes. |
 | Copy | `ShatterCopy.cs` | When FFXU copies its picture for the glass (below). |
@@ -90,11 +90,21 @@ ffx-rust's map: `ffx-glue-other` `h4_k3::broken_render`, `ffx-vfx` `opus.rs` and
 ### The glass
 
 The game grabs its frame on the update it first draws the pieces. By then FFXU already draws the battle, so a copy
-taken then is black. The game sets the glass up one update earlier (`opus_encount4_init` calls the set-up), while
-the field is still on screen, and FFXU copies its picture on that update only. A plain field copies nothing. When
-FFXU skips game updates (a hitch, or a game speed above the frame rate), the set-up update may never be drawn, so
-for 30 frames after a skipped update every field frame is copied. `--shatter-copy=always` copies every field frame
-(the first fix) and `--shatter-copy=off` never copies (the glass is then black); both are for the cost run.
+taken then is black. The game also sets the glass up in that same update (one call per piece; measured on test-box
+2026-12-05), so that call is too late too. The earlier sign is the battle request byte `g_BtlExe` (0x0112a8e2),
+read at each update boundary: the encounter roll and FFXU's own request write 1, and it stands until
+`MsBattleProcess` loads the battle a few updates later (asked at update 59, first piece at 63), with the field still
+drawn. FFXU copies its picture on every field frame while it is set. A plain field copies nothing. When FFXU skips
+game updates (a hitch, or a game speed above the frame rate), the asked updates may never be drawn, so for 30
+frames after a skipped update every field frame is copied.
+
+Known gap: a script's request (2) is written and cleared inside one update (ff33's
+`research/ffx/2026-11-28-battle-request-byte.md`), so a scripted battle with the encounter effect may draw a
+glass from an older field frame. The shatter check reports that case ("the glass was not copied in the two
+updates before the first piece"); none was met live.
+
+`--shatter-copy=always` copies every field frame (the first fix) and `--shatter-copy=off` never copies (the glass
+is then black); both are for the cost run.
 
 ### The cost run
 

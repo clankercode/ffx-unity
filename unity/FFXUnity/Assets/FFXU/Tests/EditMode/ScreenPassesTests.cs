@@ -124,13 +124,13 @@ namespace FFXU.Tests
         }
 
         /// <summary>An encoding as native <c>shatter::Frame::encode_into</c> writes it: one piece of six vertices.</summary>
-        private static byte[] ShatterFrame(uint update, float opacity, int pieces, uint setups = 0)
+        private static byte[] ShatterFrame(uint update, float opacity, int pieces, uint setups = 0, uint asked = 0)
         {
             var b = new List<byte>();
             b.AddRange(new[] { (byte)'B', (byte)'R', (byte)'K', (byte)'S' });
             void W(uint v) => b.AddRange(BitConverter.GetBytes(v));
             void F(float v) => b.AddRange(BitConverter.GetBytes(v));
-            W(update); W(1); W(1); W(setups); W(1); W(0); F(opacity); W(1); W(0); W(1280); W(720); W((uint)pieces);
+            W(update); W(1); W(1); W(setups); W(1); W(0); F(opacity); W(1); W(asked); W(0); W(1280); W(720); W((uint)pieces);
             for (int p = 0; p < pieces; p++)
                 for (int half = 0; half < 2; half++)
                 {
@@ -147,8 +147,9 @@ namespace FFXU.Tests
         public void DecodesTheShatter()
         {
             var s = new BattleShatter();
-            Assert.That(s.Decode(ShatterFrame(90, 0.5f, 2, setups: 1)), Is.True);
-            Assert.That((s.Update, s.Renders, s.Captures, s.Setups, s.Armed, s.Once, s.Opacity, s.BattleStatus), Is.EqualTo((90u, 1u, 1u, 1u, true, false, 0.5f, 1u)));
+            Assert.That(s.Decode(ShatterFrame(90, 0.5f, 2, setups: 1, asked: 2)), Is.True);
+            Assert.That((s.Update, s.Renders, s.Captures, s.Setups, s.Armed, s.Once, s.Opacity, s.BattleStatus, s.BattleAsked), Is.EqualTo((90u, 1u, 1u, 1u, true, false, 0.5f, 1u, 2u)));
+            Assert.That(s.Paused, Is.False);
             Assert.That((s.TargetWidth, s.TargetHeight), Is.EqualTo((1280, 720)));
             Assert.That(s.Pieces.Count, Is.EqualTo(2));
             Assert.That(s.Drawn, Is.True);
@@ -169,7 +170,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void TheGlassIsCopiedWhenTheGameSetsItUp()
+        public void TheGlassIsCopiedWhileABattleIsAsked()
         {
             var c = new ShatterCopy();
             // a plain field at full speed: no copy
@@ -177,7 +178,8 @@ namespace FFXU.Tests
             // several frames of one update (FFXU faster than the game): still none
             Assert.That(c.Frame(20, true, false), Is.False);
             Assert.That(c.Frame(20, true, false), Is.False);
-            // the set-up update, the field still shown: copy
+            // a battle asked, the field still shown: every frame copies until the battle is drawn
+            Assert.That(c.Frame(21, true, true), Is.True);
             Assert.That(c.Frame(21, true, true), Is.True);
             // the battle drawn: never
             Assert.That(c.Frame(22, false, false), Is.False);

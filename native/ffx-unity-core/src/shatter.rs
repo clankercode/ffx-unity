@@ -30,11 +30,15 @@ const RENDER: u32 = 0x006d_5680;
 /// `BrokenScreenEffect_captureFrame(this)` (thiscall).
 const CAPTURE: u32 = 0x006d_4e20;
 /// `graphicBrokenScreenInitializeBlockDataWithGivenBuffer(a, b, c)` (cdecl): the glass
-/// is set up (called from `opus_encount4_init`), one update before the first piece is
-/// drawn, while the field is still on screen. FFXU copies its picture then.
+/// is set up (called from `opus_encount4_init`, once per piece) in the update the
+/// first piece is drawn (measured on test-box, 2026-12-05). Counted for the trace.
 const SETUP: u32 = 0x0063_9470;
 /// The battle's status byte (non-zero while a battle runs; ffx-host's `BTL_STATUS`).
 const BTL_STATUS: u32 = 0x0112_a8e0;
+/// `g_BtlExe`, the battle request (1: the encounter roll or FFXU asked, 2: a script
+/// asked); cleared as the battle starts. The roll's and FFXU's requests stand at an
+/// update boundary before the battle loads (ff33 `research/ffx/2026-11-28-battle-request-byte.md`).
+const BTL_EXE: u32 = 0x0112_a8e2;
 /// `g_PauseOn`.
 const PAUSE_ON: u32 = 0x0134_0828;
 /// Most pieces kept an update (the encounters measured have about 200).
@@ -72,6 +76,8 @@ pub struct Frame {
     pub opacity: f32,
     /// The battle status byte and `g_PauseOn` at the boundary.
     pub battle: u32,
+    /// The battle request byte ([`BTL_EXE`]) at the boundary: a battle is about to start.
+    pub asked: u32,
     pub paused: bool,
     /// The effect's render target size (`+0x6c`, `+0x70`), whose space the pieces are drawn in.
     pub target: [u32; 2],
@@ -80,7 +86,7 @@ pub struct Frame {
 }
 
 /// Bytes of the header and of one piece in [`Frame::encode_into`] (the C# reader's `ShatterState`).
-pub const HEADER_BYTES: usize = 52;
+pub const HEADER_BYTES: usize = 56;
 pub const HALF_BYTES: usize = 4 + 64 + VERTS * (12 + 8 + 16);
 pub const PIECE_BYTES: usize = 2 * HALF_BYTES;
 
@@ -103,6 +109,7 @@ impl Frame {
             u32::from(self.once),
             self.opacity.to_bits(),
             self.battle,
+            self.asked,
             u32::from(self.paused),
             self.target[0],
             self.target[1],
@@ -349,6 +356,7 @@ pub fn observe(shared: &Arc<Shared>) {
         let read = reader(&arena);
         PENDING.with_borrow_mut(|p| {
             p.battle = u32::from(u8_at(&read, BTL_STATUS).unwrap_or(0));
+            p.asked = u32::from(u8_at(&read, BTL_EXE).unwrap_or(0));
             p.paused = u32_at(&read, PAUSE_ON).unwrap_or(0) != 0;
             if p.renders == 0 {
                 p.pieces.clear();
@@ -485,6 +493,7 @@ mod tests {
             once: false,
             opacity: 0.5,
             battle: 1,
+            asked: 2,
             paused: false,
             target: [1280, 720],
             pieces: vec![(a, Half::default())],
@@ -496,8 +505,8 @@ mod tests {
         let word = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
         let float = |at: usize| f32::from_bits(word(at));
         assert_eq!(
-            (1..13).map(|k| word(4 * k)).collect::<Vec<_>>(),
-            vec![42, 1, 1, 2, 1, 0, 0.5f32.to_bits(), 1, 0, 1280, 720, 1]
+            (1..14).map(|k| word(4 * k)).collect::<Vec<_>>(),
+            vec![42, 1, 1, 2, 1, 0, 0.5f32.to_bits(), 1, 2, 0, 1280, 720, 1]
         );
         let h = HEADER_BYTES;
         assert_eq!(word(h), 6);
