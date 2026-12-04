@@ -413,6 +413,8 @@ namespace FFXU.Runtime
                     (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit, out _costSlowest);
                     Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
                     CostLine("falling and coming to rest, at 60 fps");
+                    Debug.Log($"ffx selftest ragdolls: cost: the session's physics warm-up took {director.WarmUpMs:F3} ms at the battle's opening; "
+                        + $"the first KO's first two steps {director.FirstStepMs[0]:F3} and {director.FirstStepMs[1]:F3} ms");
                     _costPhase = 1; _since = now;
                     break;
                 case 1:
