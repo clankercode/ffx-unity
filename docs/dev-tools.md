@@ -149,6 +149,16 @@ tools/xleft.sh run --timeout 300 -- --devsave=52 --language=en --assume-focus --
 
 Measure frame rates with a GPU run on x-left (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
 
+## Sound buses at game speed
+
+The game's mix comes out one bus at a time: music, ambience (a `loop`-group event whose wave loops: the game's own loop test), voice, effects and the movie's stream (the carried patch `docs/upstream/ffx-sound-mix-buses.patch`). Above 1× the music and ambience buses mix `1600 / speed` frames an update and play in real time, at their own tempo and pitch, unless Settings > Audio's "Music speed" or "Ambience speed" is "Game speed". Voice, effects and the movie are time-stretched to the game's speed, one stretch each (`native/ffx-unity-core/src/buses.rs`). `--selftest-audio` checks them:
+
+- `--media-buses` adds the bus verdict: each real-time bus's frames mixed over the frames Unity played, over at least 3 s from when it was first heard (within 0.5% of 1 with Normal; above 1.05 with Game speed when the game runs faster than 1×); no bus silent while it had sound; and at 1× the output equal to the buses' sum (worst difference at most 1e-6). It fails within 20 s if the buses are off.
+- `--music-speed=normal|game` and `--ambience-speed=normal|game` set the two settings for one run (the Settings rows then say "(this run)").
+- `--media-keep-sea` keeps Besaid's own sea loop instead of the synthetic stand-in, so the ambience bus has something to carry in the field (developer save 7).
+- `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
+- `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/xleft.sh fetch STAMP/data/bus-dump`.
+
 ## Characters ready before a room shows
 
 A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.

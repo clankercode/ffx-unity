@@ -1,0 +1,417 @@
+diff --git a/crates/ffx-host/src/audio.rs b/crates/ffx-host/src/audio.rs
+index 18d3f8c..935b03d 100644
+--- a/crates/ffx-host/src/audio.rs
++++ b/crates/ffx-host/src/audio.rs
+@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex};
+ 
+ use ffx_bridge::Mem as _;
+-use ffx_sound::mixer::BLOCK;
++use ffx_sound::mixer::{BLOCK, Bus};
+ use ffx_sound::replay::{Call, Engine, Files};
+ 
+ use crate::exec::{Exec, Trap};
+@@ -128,9 +128,18 @@ fn feeder(shared: &std::sync::Weak<crate::exec::Shared>) {
+                 ));
+             }
+             let Some(s) = g.as_mut() else { break };
+-            let block = mix_block(s);
+-            drop(g);
+-            device.audio_push(&block);
++            let plan = device.audio_plan();
++            if let Some(plan) = plan {
++                mix_buses(s, &plan);
++                // pushed under the lock: the buses are the engine's own
++                // buffers, reused, so nothing allocates per block
++                device.audio_push_buses(&s.engine.buses);
++                drop(g);
++            } else {
++                let block = mix_block(s);
++                drop(g);
++                device.audio_push(&block);
++            }
+             shared.audio.blocks.fetch_add(1, Ordering::AcqRel);
+             mixed += 1;
+         }
+@@ -145,6 +154,21 @@ fn feeder(shared: &std::sync::Weak<crate::exec::Shared>) {
+     }
+ }
+ 
++/// Mixes one block (one FMOD update) one bus at a time, `plan[b]` frames
++/// for bus `b` ([`Platform::audio_plan`]): the voices into the engine's
++/// buses, the movie's stream into [`Bus::Movie`]'s; the callbacks and
++/// movie reads as [`mix_block`] keeps them.
++///
++/// [`Platform::audio_plan`]: crate::platform::Platform::audio_plan
++fn mix_buses(s: &mut State, plan: &[usize; Bus::COUNT]) {
++    s.engine.update_buses(plan);
++    let movie = &mut s.engine.buses[Bus::Movie as usize];
++    s.reads += s.movie.as_mut().map_or(0, |m| m.mix(movie));
++    let due = s.engine.callbacks().to_vec();
++    s.due.extend(due);
++    s.updates += 1;
++}
++
+ /// Mixes one block (one FMOD update): the voices, the movie's stream; the
+ /// callbacks it raised and the movie chunks to read are kept for the next
+ /// `EventSystem::update`.
+diff --git a/crates/ffx-host/src/platform.rs b/crates/ffx-host/src/platform.rs
+index 151e946..2fadb2d 100644
+--- a/crates/ffx-host/src/platform.rs
++++ b/crates/ffx-host/src/platform.rs
+@@ -396,6 +396,29 @@ pub trait Platform: Send + Sync {
+     }
+     /// One mixed block (interleaved stereo) for the device; never waits.
+     fn audio_push(&self, block: &[f32]);
++    /// The frames each bus ([`ffx_sound::mixer::Bus`], in `Bus::ALL`
++    /// order) mixes in the next block, for a platform that takes the mix
++    /// one bus at a time ([`Platform::audio_push_buses`]); `None` (the
++    /// default): one summed block of [`ffx_sound::mixer::BLOCK`] frames
++    /// for [`Platform::audio_push`]. A bus given fewer frames than the
++    /// block advances its voices less: a platform that plays the game
++    /// faster than real time can keep a bus (the music) in real time.
++    fn audio_plan(&self) -> Option<[usize; ffx_sound::mixer::Bus::COUNT]> {
++        None
++    }
++    /// One block mixed one bus at a time, as [`Platform::audio_plan`]
++    /// asked (interleaved stereo, one buffer per bus in `Bus::ALL` order);
++    /// never waits. By default the buses' sum to [`Platform::audio_push`].
++    fn audio_push_buses(&self, buses: &[Vec<f32>; ffx_sound::mixer::Bus::COUNT]) {
++        let n = buses.iter().map(Vec::len).max().unwrap_or(0);
++        let mut sum = vec![0.0f32; n];
++        for b in buses {
++            for (s, x) in sum.iter_mut().zip(b) {
++                *s += x;
++            }
++        }
++        self.audio_push(&sum);
++    }
+ 
+     // ---- Steam (the game's main thread, `crate::steam`) ------------------
+ 
+diff --git a/crates/ffx-sound/src/mixer.rs b/crates/ffx-sound/src/mixer.rs
+index 99d4aca..053e330 100644
+--- a/crates/ffx-sound/src/mixer.rs
++++ b/crates/ffx-sound/src/mixer.rs
+@@ -34,6 +34,36 @@ pub const SILENT: f32 = 2.0e-5;
+ /// 16-bit PCM to float.
+ const SCALE: f32 = 1.0 / 32768.0;
+ 
++/// Which output bus a voice plays on, so a platform can treat the parts of
++/// the mix apart (one buffer each, [`crate::replay::Engine::update_buses`]):
++/// e.g. keep the music and the room's ambience in real time while the rest
++/// follows a sped-up game. The one summed mix ([`crate::replay::Engine::update`])
++/// ignores it.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
++pub enum Bus {
++    /// The music projects (`Music/`, `Music_PS2/`).
++    Music = 0,
++    /// A sound effect the game treats as a loop: an event of an SFX
++    /// project's `loop` group whose wave loops (what `SfxEvent_isPlaying`
++    /// answers for, so what the game's fast-forward mute spares).
++    Ambience = 1,
++    /// The voice projects (`Voice/`) and the battle shouts (the Shout bank).
++    Voice = 2,
++    /// Every other sound effect.
++    #[default]
++    Effects = 3,
++    /// The movie's stream (mixed by the host, not the engine).
++    Movie = 4,
++}
++
++impl Bus {
++    /// Buses there are.
++    pub const COUNT: usize = 5;
++    /// Every bus, in index order.
++    pub const ALL: [Self; Self::COUNT] =
++        [Self::Music, Self::Ambience, Self::Voice, Self::Effects, Self::Movie];
++}
++
+ /// A decoded wave, shared by its voices.
+ #[derive(Debug)]
+ pub struct Wave {
+@@ -97,6 +127,8 @@ pub struct Voice {
+     pub blocks: u32,
+     /// Ended: past its last frame.
+     pub ended: bool,
++    /// The output bus it plays on ([`Bus::Effects`] unless set).
++    pub bus: Bus,
+ }
+ 
+ impl Voice {
+@@ -118,6 +150,7 @@ impl Voice {
+             blocks: 0,
+             wrapped: false,
+             ended: false,
++            bus: Bus::Effects,
+         }
+     }
+ 
+diff --git a/crates/ffx-sound/src/replay.rs b/crates/ffx-sound/src/replay.rs
+index e7d28b6..36bab6c 100644
+--- a/crates/ffx-sound/src/replay.rs
++++ b/crates/ffx-sound/src/replay.rs
+@@ -16,7 +16,7 @@ use std::sync::Arc;
+ 
+ use crate::fev::Project;
+ use crate::fsb::Bank;
+-use crate::mixer::{BLOCK, Voice, Wave};
++use crate::mixer::{BLOCK, Bus, Voice, Wave};
+ 
+ /// Reads a game file by its path below `Sound_PC/` (lower case, `/`).
+ pub trait Files {
+@@ -174,6 +174,33 @@ struct LoadedProject {
+     project: Project,
+     /// Bank path (below `Sound_PC/`).
+     bank: String,
++    /// The bus its events play on, by its folder ([`project_bus`]).
++    bus: Bus,
++}
++
++/// The bus a project's events play on, by the folder the game loads it
++/// from (`docs/formats/audio-platform.md`, `EventSystem::load`): `music/`
++/// and `music_ps2/` music, `voice/` voice, the rest (`sfx/`) effects (an
++/// SFX project's looping `loop` events are ambience: [`event_bus`]).
++fn project_bus(path: &str) -> Bus {
++    let top = path.split('/').next().unwrap_or("");
++    match top {
++        "music" | "music_ps2" => Bus::Music,
++        "voice" => Bus::Voice,
++        _ => Bus::Effects,
++    }
++}
++
++/// The bus of an event of a project on `bus`, in group `group`: a sound
++/// effect of the `loop` group whose wave loops is ambience, the game's own
++/// test for a loop (`SfxEvent_isPlaying`: a channel that loops forever;
++/// the `loop` group's one-shots and every `nonloop` event stay effects).
++fn event_bus(bus: Bus, group: &str, oneshot: bool) -> Bus {
++    if bus == Bus::Effects && group == "loop" && !oneshot {
++        Bus::Ambience
++    } else {
++        bus
++    }
+ }
+ 
+ #[derive(Clone)]
+@@ -192,6 +219,8 @@ struct Instance {
+     length_ms: u32,
+     /// The project's handle.
+     project: u32,
++    /// The bus its voices play on.
++    bus: Bus,
+ }
+ 
+ /// What `Event::getState` answers (FMOD Ex's bits, measured with
+@@ -230,6 +259,9 @@ pub struct Engine<F: Files> {
+     pub channel_checks: (u32, u32),
+     /// The mixed output, interleaved stereo.
+     pub out: Vec<f32>,
++    /// The last [`Engine::update_buses`]'s output: one interleaved stereo
++    /// buffer per [`Bus`], in [`Bus::ALL`] order (cleared by the next).
++    pub buses: [Vec<f32>; Bus::COUNT],
+     /// Updates mixed.
+     pub updates: u64,
+     /// Calls the engine did not follow, by function (for the report).
+@@ -269,6 +301,7 @@ impl<F: Files> Engine<F> {
+             free: (0..128).collect(),
+             channel_checks: (0, 0),
+             out: Vec::new(),
++            buses: Default::default(),
+             updates: 0,
+             ignored: HashMap::new(),
+             stereo: false,
+@@ -324,6 +357,7 @@ impl<F: Files> Engine<F> {
+         };
+         let (bank, sample, base, length_ms) =
+             (p.bank.clone(), wave.index, ev.volume, wave.length_ms);
++        let bus = event_bus(p.bus, group, oneshot);
+         let Some(wave) = self.wave(&bank, sample) else {
+             return;
+         };
+@@ -341,6 +375,7 @@ impl<F: Files> Engine<F> {
+                 voice: self.events.get(&handle).and_then(|i| i.voice),
+                 length_ms,
+                 project,
++                bus,
+             },
+         );
+     }
+@@ -409,8 +444,9 @@ impl<F: Files> Engine<F> {
+                         .first()
+                         .map_or(String::new(), |b| b.name.to_ascii_lowercase())
+                 );
++                let bus = project_bus(&path);
+                 self.projects
+-                    .insert(handle, LoadedProject { project, bank });
++                    .insert(handle, LoadedProject { project, bank, bus });
+             }
+             "EventProjectI::stopAllEvents" => {
+                 let project = c.arg(0);
+@@ -458,7 +494,9 @@ impl<F: Files> Engine<F> {
+                 if let Some(old) = i.voice {
+                     self.remove_voice(old);
+                 }
+-                let v = self.add_voice(Voice::new(i.wave.clone(), !i.oneshot));
++                let mut voice = Voice::new(i.wave.clone(), !i.oneshot);
++                voice.bus = i.bus;
++                let v = self.add_voice(voice);
+                 self.owners.insert(v, h);
+                 self.ending.retain(|&(e, _)| e != h);
+                 if let Some(e) = self.events.get_mut(&h) {
+@@ -548,6 +586,8 @@ impl<F: Files> Engine<F> {
+                 };
+                 let mut voice = Voice::new(wave, false);
+                 voice.paused = c.arg(3) & 0xff != 0;
++                // the battle shouts (the Shout bank, `Voice/`)
++                voice.bus = Bus::Voice;
+                 let v = self.add_voice(voice);
+                 self.channels.insert(ch, Target::Shout(Some(v)));
+             }
+@@ -590,6 +630,33 @@ impl<F: Files> Engine<F> {
+         for v in self.voices.values_mut() {
+             v.mix(block);
+         }
++        self.finish_update();
++    }
++
++    /// Mixes one update with each voice on its own bus ([`Voice::bus`]):
++    /// into [`Engine::buses`] (cleared first), `frames[b]` frames for bus
++    /// `b` ([`Bus::ALL`] order; [`Bus::Movie`]'s is left silent, the host
++    /// mixes the movie). With every count the same, the buses sum to what
++    /// [`Engine::update_frames`] mixes, up to the order of the float
++    /// additions; with fewer frames for a bus, its voices advance less (a
++    /// bus played in real time while the game runs faster). The end
++    /// callbacks follow the updates as in [`Engine::update_frames`].
++    pub fn update_buses(&mut self, frames: &[usize; Bus::COUNT]) {
++        for (buf, &n) in self.buses.iter_mut().zip(frames) {
++            buf.clear();
++            buf.resize(2 * n, 0.0);
++        }
++        for v in self.voices.values_mut() {
++            let buf = &mut self.buses[v.bus as usize];
++            if !buf.is_empty() {
++                v.mix(buf);
++            }
++        }
++        self.finish_update();
++    }
++
++    /// The end of an update: the voices that ended, the callbacks due.
++    fn finish_update(&mut self) {
+         let ended: Vec<u64> = self
+             .voices
+             .iter()
+@@ -709,3 +776,112 @@ impl<F: Files> Engine<F> {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod bus_tests {
++    use super::*;
++
++    struct NoFiles;
++    impl Files for NoFiles {
++        fn read(&mut self, _: &str) -> Option<Arc<Vec<u8>>> {
++            None
++        }
++    }
++
++    /// A looping stereo wave of a ramp that differs per voice.
++    fn wave(seed: i16, rate: u32) -> Arc<Wave> {
++        let frames = 3 * BLOCK + 17;
++        let pcm = (0..2 * frames)
++            .map(|i| {
++                let i = i16::try_from(i % 4000).unwrap_or(0);
++                i.wrapping_mul(7).wrapping_add(seed)
++            })
++            .collect();
++        Arc::new(Wave {
++            pcm,
++            channels: 2,
++            rate,
++            frames: u32::try_from(frames).unwrap(),
++            looped: None,
++        })
++    }
++
++    /// An engine with one voice on every bus but the movie's, two on the
++    /// effects (one ending inside the second block).
++    fn engine() -> Engine<NoFiles> {
++        let mut e = Engine::new(NoFiles);
++        for (k, bus) in [Bus::Music, Bus::Ambience, Bus::Voice, Bus::Effects, Bus::Effects]
++            .into_iter()
++            .enumerate()
++        {
++            let seed = i16::try_from(k).unwrap() * 911;
++            let mut v = Voice::new(wave(seed, if k == 1 { 44_100 } else { 48_000 }), k < 2);
++            v.bus = bus;
++            v.volume = 0.2 + 0.1 * f32::from(u8::try_from(k).unwrap());
++            if k == 4 {
++                v.pos = (2 * BLOCK as u64) << 32;
++            }
++            e.add_voice(v);
++        }
++        e
++    }
++
++    #[test]
++    fn projects_and_events_take_their_buses() {
++        assert_eq!(project_bus("music/ffx_music.fev"), Bus::Music);
++        assert_eq!(project_bus("music_ps2/ffx_music_ps2.fev"), Bus::Music);
++        assert_eq!(project_bus("voice/us/ffx_us_voice01.fev"), Bus::Voice);
++        assert_eq!(project_bus("sfx/us/0012.fev"), Bus::Effects);
++        // the game's loop test: the `loop` group's looping events only
++        assert_eq!(event_bus(Bus::Effects, "loop", false), Bus::Ambience);
++        assert_eq!(event_bus(Bus::Effects, "loop", true), Bus::Effects);
++        assert_eq!(event_bus(Bus::Effects, "nonloop", false), Bus::Effects);
++        // music and voice keep theirs, looping or not
++        assert_eq!(event_bus(Bus::Music, "music", false), Bus::Music);
++        assert_eq!(event_bus(Bus::Voice, "voice", true), Bus::Voice);
++    }
++
++    /// At one count for every bus the buses add up to the one mix, within
++    /// float rounding (the additions' order differs), over updates that
++    /// end a voice and raise its callbacks the same way.
++    #[test]
++    fn buses_at_one_count_sum_to_the_mix() {
++        let (mut one, mut split) = (engine(), engine());
++        for _ in 0..4 {
++            one.update();
++            split.update_buses(&[BLOCK; Bus::COUNT]);
++            let mix = std::mem::take(&mut one.out);
++            assert_eq!(split.buses[Bus::Movie as usize].iter().filter(|&&x| x != 0.0).count(), 0);
++            let mut worst = 0.0f32;
++            for (i, m) in mix.iter().enumerate() {
++                let sum: f32 = split.buses.iter().map(|b| b[i]).sum();
++                worst = worst.max((sum - m).abs());
++            }
++            assert!(worst <= 1e-6, "differs by {worst}");
++            assert_eq!(one.callbacks(), split.callbacks());
++            assert_eq!(one.voices.len(), split.voices.len());
++        }
++    }
++
++    /// A bus given fewer frames advances its voices that much less, the
++    /// others as usual.
++    #[test]
++    fn a_shorter_bus_advances_less() {
++        let mut e = engine();
++        let pos = |e: &Engine<NoFiles>, bus: Bus| {
++            e.voices.values().find(|v| v.bus == bus).map(|v| v.pos >> 32).unwrap()
++        };
++        let mut plan = [BLOCK; Bus::COUNT];
++        plan[Bus::Music as usize] = 800;
++        e.update_buses(&plan);
++        assert_eq!(e.buses[Bus::Music as usize].len(), 2 * 800);
++        assert_eq!(e.buses[Bus::Voice as usize].len(), 2 * BLOCK);
++        assert_eq!(pos(&e, Bus::Music), 800);
++        assert_eq!(pos(&e, Bus::Voice), BLOCK as u64);
++        // nothing for a bus: its voices hold where they are
++        plan[Bus::Music as usize] = 0;
++        e.update_buses(&plan);
++        assert_eq!(pos(&e, Bus::Music), 800);
++        assert_eq!(e.buses[Bus::Music as usize].len(), 0);
++    }
++}

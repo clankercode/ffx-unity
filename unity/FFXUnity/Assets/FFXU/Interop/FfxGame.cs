@@ -187,6 +187,29 @@ namespace FFXU.Interop
         }
         /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
         public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
+        /// <summary>The buses <see cref="SetAudioRealtime"/> takes: the music and the room's ambience (lane B24).</summary>
+        public const int MusicBus = 0, AmbienceBus = 1;
+        /// <summary>
+        /// The mix one bus at a time (the default: music and ambience can stay in real time) or summed and stretched as a
+        /// whole (B18's way; a test's baseline). Process-wide. False when the plug-in has no buses (an older one).
+        /// </summary>
+        public static bool SetAudioBuses(bool on)
+        {
+            try { return ffxu_audio_set_buses(on ? 1 : 0) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+        /// <summary>Test capture of each bus's input and the output into <paramref name="dir"/> (raw stereo f32, 48 kHz).</summary>
+        public static bool AudioBusDump(string dir, double seconds)
+        {
+            try { return ffxu_audio_bus_dump(dir, seconds) == 1; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+        /// <summary>Plays <paramref name="bus"/> (<see cref="MusicBus"/> or <see cref="AmbienceBus"/>) in real time (true) or at the game's speed.</summary>
+        public static bool SetAudioRealtime(int bus, bool realtime)
+        {
+            try { return ffxu_audio_set_realtime(bus, realtime ? 1 : 0) == 1; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
         public double Speed => ffxu_speed(_game);
         /// <summary>The speed the game runs at now: <see cref="Speed"/>, or a full-screen movie's cap below it (B18).</summary>
         public double RunningSpeed
@@ -344,6 +367,13 @@ namespace FFXU.Interop
         [SerializeField] private bool running, booted, focused, audio_running;
         [SerializeField] private string outcome = "", stopped = "", error = "";
         [SerializeField] private double audio_heard_frames;
+        // lane B24: the mix's buses (music, ambience, voice, effects, movie), each as the native side reports it
+        [SerializeField] private bool audio_bus_mode;
+        [SerializeField] private long audio_bus_sum_checked;
+        [SerializeField] private double audio_bus_sum_worst;
+        [SerializeField] private bool[] audio_bus_realtime = Array.Empty<bool>(), audio_bus_idle = Array.Empty<bool>(), audio_bus_settings = Array.Empty<bool>();
+        [SerializeField] private long[] audio_bus_mixed = Array.Empty<long>(), audio_bus_emitted = Array.Empty<long>(), audio_bus_worst_quiet = Array.Empty<long>(), audio_bus_dropped = Array.Empty<long>();
+        [SerializeField] private double[] audio_bus_level_in = Array.Empty<double>(), audio_bus_level_out = Array.Empty<double>();
         [SerializeField] private double seconds, game_time, audio_queued_ms, audio_mean_queued_ms, audio_output_latency_ms, audio_latency_ms;
         [SerializeField] private double audio_stretch_rate = 1, audio_stretch_ms, audio_stretch_max_ms, audio_stretch_mean_us, audio_stretch_worst_us;
         [SerializeField] private long updates, flips, event_frame, audio_queued, audio_mean_queued, audio_underruns, audio_pulled, audio_dropped;
@@ -416,6 +446,23 @@ namespace FFXU.Interop
         public long[] AudioUnderrunSincePushUs => audio_underrun_since_push_us;
         /// <summary>The last snapshots' update numbers and the game's ticks (30 a second at 1×) when each came: a
         /// snapshot's update counts host frames, which run one or more ticks each.</summary>
+        /// <summary>The last block came one bus at a time (B24), and each bus's state, in bus order (music, ambience,
+        /// voice, effects, movie): real time now, idle, frames mixed and put out, the most blocks it went silent with sound
+        /// in, frames dropped, the RMS of its last block in and out; and the settings (buses on, music and ambience in
+        /// real time).</summary>
+        public bool AudioBusMode => audio_bus_mode;
+        /// <summary>The 1× blocks checked against the sum of their buses, and the largest difference (B24).</summary>
+        public long AudioBusSumChecked => audio_bus_sum_checked;
+        public double AudioBusSumWorst => audio_bus_sum_worst;
+        public bool[] AudioBusRealtime => audio_bus_realtime;
+        public bool[] AudioBusIdle => audio_bus_idle;
+        public bool[] AudioBusSettings => audio_bus_settings;
+        public long[] AudioBusMixed => audio_bus_mixed;
+        public long[] AudioBusEmitted => audio_bus_emitted;
+        public long[] AudioBusWorstQuiet => audio_bus_worst_quiet;
+        public long[] AudioBusDropped => audio_bus_dropped;
+        public double[] AudioBusLevelIn => audio_bus_level_in;
+        public double[] AudioBusLevelOut => audio_bus_level_out;
         public long[] SnapshotUpdates => snapshot_updates;
         public long[] SnapshotTicks => snapshot_ticks;
         /// <summary>The manager movie's sound reads that came more than a chunk late: its voice ran dry or was paused.</summary>
