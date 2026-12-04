@@ -174,14 +174,22 @@ namespace FFXU.Runtime.SelfTests
                             if (now - _stage > 5) Finish(false, "the second chest gave no toast in 5 s: " + _log);
                             return;
                         }
+                        if (_keyName.Length == 0)
+                        {
+                            _keyName = ui.Pickups[key].Name;
+                            _log.Append($"second chest: \"{ui.Pickups.RowText(key)}\"; ");
+                        }
+                        // Wait for the first chest's row to run out (it has under a second left; the key row stays
+                        // 5 s), then put the antidotes back fresh with their real name and a staged gil row (no gil
+                        // chest on the beach): three rows of three kinds, none about to go.
+                        for (int i = 0; i < ui.Pickups.Count; i++)
+                            if (ui.Pickups[i].Kind == 2)
+                            {
+                                if (now - _stage > 8) Finish(false, "the first toast never ran out: " + _log);
+                                return;
+                            }
                         _added = true;
-                        _keyName = ui.Pickups[key].Name;
-                        _log.Append($"second chest: \"{ui.Pickups.RowText(key)}\"; ");
-                        // The first toast has gone by now: put the antidotes back with their real name, then a staged
-                        // gil row (no gil chest on the beach), so the picture has three rows of three kinds.
-                        bool antidotes = false;
-                        for (int i = 0; i < ui.Pickups.Count; i++) antidotes |= ui.Pickups[i].Kind == 2;
-                        if (!antidotes) ui.Pickups.Add(2, 0x200a, 2, _firstName, now);
+                        ui.Pickups.Add(2, 0x200a, 2, _firstName, now);
                         ui.Pickups.Add(0, 0, 1000, "", now);
                         _stage = now;
                         return;
