@@ -70,6 +70,25 @@ save 29's loss: one sweep run landed on a different camera shot; 0 of 6 repeats
 did. At the exact checkpoint, the frozen glow-before capture matched the
 control at 9.730/255; forcing glow after Main increased the error to 11.435/255.
 
+An explicit `--hold-update` parks the native game near the target and steps
+it to that update before waiting for map and model imports. This pins the
+snapshot ordinal, not the game's scene time. In a ten-save test-box-2 check, all
+ten held the requested map/update, but saves **1, 21, 22, 45, and 53** exceeded
+the earlier test-box sweep's mean RGB errors by more than 2/255. Use test-box
+for those saves when judging regressions; keep their test-box-2 scores in the
+raw report if captured there. This is a tested exception list, not a claim
+about the other 100 saves. Save 53 also has independently measured effect
+variation, so prefer a same-session frozen comparison for renderer changes.
+
+For example, test-box-2 save 21 held global update 275 at event frame 511; the
+oracle log's status samples bracketing that picture were event frames 240 and
+294. Save 21's camera transform and FOV were identical in four probe runs
+(test-box-2 scores 4.842 and 17.301/255), while save 22 at update 1234 had a
+native vertical FOV of 21.09° on test-box-2 versus 32.24–33.77° on test-box;
+Unity applied the camera it received in both cases. The published pictures
+record their global update, not the exact event frame at capture; do not
+infer an event-frame target from those periodic samples.
+
 Two known oracle defects are kept in the raw scores rather than matched by
 Unity:
 

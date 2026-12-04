@@ -43,7 +43,7 @@ Every self-test needs `--data-dir=` under a `.scratch` folder (it refuses the de
 folder) and runs with `FFX_NO_STEAM=1`. Automated runs never search the real Steam roots or save
 folders: give them `FFXU_STEAM_ROOT` (a fake Steam root whose library links to the game's files
 with symlinks; never write into the game folder) and `FFXU_STEAM_SAVES_DIR` (a synthetic save
-folder). Run players through `tools/headless-env.sh` under `tools/capped.sh`.
+folder). Run players on the test box (`tools/test-box.sh (not published) run`), not on the machine the agents work on.
 
 - `--selftest-firstrun`: welcome, found, check, choices, loading, the game's notice. Run it a
   second time on the same data folder for the returning path (it logs
@@ -56,3 +56,58 @@ folder). Run players through `tools/headless-env.sh` under `tools/capped.sh`.
   screens without choosing and saves a picture of each (found, find your game, the browser in
   FOLDER and in its parent, prepare, prepare with focus). With `--firstrun-shot-dir` the other
   modes also save the loading screen.
+
+## The sea
+
+The welcome's sea is `Resources/SetupSea.shader` on its own clock (`_SeaTime`, from 0 when it first
+draws). Until then the welcome shows a baked still, the same shader at time 0: `SetupSeaStill`
+(640x360, 16:9) or `SetupSeaStillWide` (840x360, 21:9), whichever aspect is nearer the window's,
+cropped to it (never stretched). Once the live sea has drawn, the still fades out over 0.3 s. The
+stills import uncompressed, without mipmaps or a power-of-two rescale, clamped.
+
+Regenerate them after changing the shader: FFXU › Generate setup sea stills in an editor with
+graphics, or the player with `--no-game --setup-sea-stills=DIR` on the test box (copy the two PNGs
+into `Resources/`). The player run also checks each baked still against a fresh render at time 0
+and logs the difference (0/255 on test-box's Radeon). `--firstrun-sea-check`, with a first-run
+self-test, logs the welcome's sea frame by frame through the fade (16:9 on test-box: at most 0.75/255
+on average between frames).
+
+## Preparing the next area (the loading screen)
+
+`LoadingScreen` hosts `LoadingView` on its own panel (sort order 70: above the game's UI, below the
+welcome). It comes up when the game's area is not drawn yet (the next map imports) and the wait has
+passed half a second, so a quick room change never shows it; it fades in and out over a quarter
+second. It is FFXU's own screen: the Classic look does not change it, it never covers a movie or the
+welcome, and automated runs never show it (self-tests, benches, the sweep, any `--devsave` run and the
+other checks' pictures: `LoadingScreen.IsAutomated`). While it shows it holds the input, so Escape
+opens no PC menu behind it.
+
+- **The files.** In progress first, then the queue in the order it will be read, at the normal size;
+  below, smaller and grey, the ones done this wait, newest first; each group ends with "and N more".
+  The rows come from the native importer's ring (`FfxGame.ClassicRecentJson`, models and maps) and the
+  library's own `LoadLog` (Unity's read of a model and each texture it decodes, most of a first visit).
+  A wait holds what was unfinished when it began and everything asked since (`WaitScope`), and
+  "newest" is across both sources (`LoadingWait`). The rows have fixed heights so that 8 loading and
+  12 done rows, with both "more" lines, fit the list's box at any aspect.
+- **The showcase.** A model the library already holds turns once every 24 s, left of centre: a
+  weapon (named in the game's text when a party member holds it), else an object, from the weapons
+  and objects seen in the latest rooms (`ShowcaseMemory`). It never starts an import. It is drawn as
+  the battle portraits are (its own materials, a studio light, no room fog) into a texture, at most
+  30 times a second, with no allocation per frame. Nothing held yet: the list alone.
+
+`--no-loading-screen` turns it off; `--no-showcase` keeps the list alone.
+
+`--loading-check=DIR --devsave=7 --loading-next=10` (a cold `--data-dir` under `.scratch`, the game
+folder explicit) is its check: from developer save 7 it loads save 10 (a room not visited: the
+screen, its list and a showcase), then 7 again (the parked room: a quick change, no screen), then
+10 again (a revisit). It saves pictures in DIR (the list early and at its tallest, the showcase, the
+quick change), fails if the list runs past its box, logs each wait, and ends with
+`ffx loading: PASS` or `FAIL`. With
+`--no-showcase` or `--no-loading-screen` it times the same waits for comparison.
+
+On test-box's Radeon (2026-12-04): the first visit to `bsil06` takes 3.75 s with the showcase, 3.79 s
+with the list alone and 3.66 s with no screen (three runs each; the game's own reads take 2.2 s of
+it); the change back takes 0.1 s with no screen. The welcome's first frame is at 0.44-0.48 s (0.58-0.70 s
+with other players on the box). Over its first 3 s (the panel built, the game found, the card fading
+in) it runs at 93-108 fps with Vulkan and 90-100 with OpenGL; at rest it holds the 160 fps frame cap
+with either, with or without the live sea (`--no-setup-sea`, timing only, leaves the still).

@@ -1,0 +1,497 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.RoomMap;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// The characters' pose check (lane B17): <c>--selftest-pose --devsave=N</c> waits for the field and logs, per
+    /// character, what the snapshot gives its model: which bones are posed, which of its cloth surfaces the cloth
+    /// frame matches, what a weapon is bound to and where an aeon stands. With <c>--battle=F,G,N</c> (and
+    /// <c>--party=HEX</c>, eight bytes: the battle party first) it does the same in that battle; with
+    /// <c>--pose-summon</c> it then has Yuna summon her first aeon and reports while it arrives.
+    /// <c>--pose-shots=DIR</c> saves a picture with each report; <c>--pose-wait=S</c> waits S seconds in the field first.
+    /// <c>--pose-then=N[,N...]</c> loads those developer saves one after another in the same process first, with a
+    /// report in each (a character's second load takes the game's cached cloth buffers).
+    /// <c>--pose-watch=S</c> instead follows the game for S seconds (a save pack's scene, with <c>--loadpack</c>): a
+    /// report after each map change, whenever the count of unmatched cloth segments changes, and every ten seconds;
+    /// <c>--pose-tap</c> presses Confirm meanwhile, to get through the talking.
+    /// <c>--pose-walk=MAP[,MAP...]</c> walks the player from the save's room through the exit to each map number in
+    /// turn (a real room change, as a player makes it), with a report in each room.
+    /// <c>--pose-repeat=N</c> runs the <c>--pose-then</c> list N times over (a long session in one process).
+    /// Every report also logs the host's memory use (<c>ffx pose: ... memory</c>).
+    /// In every mode, for the first ten seconds a room is shown, the cloth of each character is logged every 15
+    /// updates (<c>ffx pose: trace</c>): whether segments without vertices last or recover.
+    /// </summary>
+    [DefaultExecutionOrder(200)]
+    internal sealed class PoseSelfTest : MonoBehaviour
+    {
+        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0;
+        private int _phase, _shots, _reports;
+        private double _started, _entered, _readySince = -1, _nextTap, _nextReport;
+        private bool _finish, _summon;
+        private string? _shotDir, _battle, _party;
+        private uint _aeonSince;
+        private float _wait;
+        private readonly Queue<int> _then = new();
+        private string _thenFrom = "";
+        private uint _thenAt;
+        private float _watch;
+        private bool _tap;
+        private string _watchLevel = "";
+        private int _watchUnmatched = -1;
+        private double _watchSettle = -1;
+        private string _traceLevel = "";
+        private uint _traceUntil, _traceNext;
+        private readonly StringBuilder _line = new();
+        private readonly Queue<int> _walks = new();
+        private bool _walking, _walked;
+        private string _menuSeen = "";
+        private uint _tapAt;
+        private string? _walkError;
+        private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
+        private readonly bool[] _arrows = new bool[4];
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-pose")) new GameObject("Pose check").AddComponent<PoseSelfTest>();
+        }
+
+        private void Awake()
+        {
+            _shotDir = GameSettings.Arg("pose-shots");
+            _battle = GameSettings.Arg("battle");
+            _party = GameSettings.Arg("party");
+            _summon = GameSettings.Flag("pose-summon");
+            _wait = GameSettings.Int("pose-wait", 0);
+            _watch = GameSettings.Int("pose-watch", 0);
+            _tap = GameSettings.Flag("pose-tap");
+            for (int round = Math.Max(1, GameSettings.Int("pose-repeat", 1)); round > 0; round--)
+                foreach (var part in (GameSettings.Arg("pose-then") ?? "").Split(','))
+                    if (int.TryParse(part, out int save) && save > 0) _then.Enqueue(save);
+            foreach (var part in (GameSettings.Arg("pose-walk") ?? "").Split(','))
+                if (int.TryParse(part, out int map) && map > 0) _walks.Enqueue(map);
+            _started = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private void LateUpdate()
+        {
+            if (_finish || GameHost.Instance is not { } host) return;
+            if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            double now = Time.realtimeSinceStartupAsDouble;
+            var s = host.View.Current;
+            if (now - _started > GameSettings.Int("selftest-timeout", 240))
+            {
+                if (s != null) Report(host, s, "timeout");
+                Finish(false, $"timed out in phase {_phase} (battle {s?.World.Battle}, level {s?.World.Level})");
+                return;
+            }
+            if (host.Game == null || s == null || StateView3D.Instance is not { } world) return;
+            var m = s.Menus;
+            Trace(world, s);
+            if (_walkError != null) { Report(host, s, "walk-failed"); Finish(false, _walkError); return; }
+            if (_walking) return;
+            // a scene in the room walked into: confirm through its talking
+            if (_walked && _phase == 0 && !s.World.Battle && !s.World.PlayerControl && !s.World.MapChange && now >= _nextTap) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 2); }
+            if (_watch > 0) { Watch(host, world, s, now); return; }
+            switch (_phase)
+            {
+                // a developer save asked for: wait until the game has left for it
+                case 0 when _thenAt != 0:
+                    if (s.World.Level != _thenFrom || !s.World.PlayerControl || s.Update > _thenAt + 900) { _thenAt = 0; _readySince = -1; }
+                    break;
+                case 0 when FieldReady(world, s, now):
+                    Report(host, s, "field");
+                    if (_then.Count != 0)
+                    {
+                        int save = _then.Dequeue();
+                        if (!host.Game.RequestDevSave(save)) { Finish(false, $"cannot ask for developer save {save}"); break; }
+                        Debug.Log($"ffx pose: developer save {save} asked at update {s.Update}");
+                        _thenFrom = s.World.Level; _thenAt = s.Update;
+                        break;
+                    }
+                    if (_walks.Count != 0)
+                    {
+                        _walking = _walked = true;
+                        StartCoroutine(Walk(host, _walks.Dequeue()));
+                        break;
+                    }
+                    if (_battle == null) { Finish(true, $"field {s.World.Level}: {_reports} report(s)"); break; }
+                    string[] parts = _battle.Split(',');
+                    if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
+                    { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
+                    if (_party is { Length: 16 })
+                    {
+                        var bytes = new byte[8];
+                        for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(_party.Substring(2 * i, 2), 16);
+                        Debug.Log(host.Game.SetBattleParty(bytes) ? $"ffx pose: battle party {_party}" : "ffx pose: --party not written");
+                    }
+                    if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle"); break; }
+                    Next(now); break;
+                // the command window is open: every fighter stands
+                case 1 when s.World.Battle && Ready(world, s) && m.BattleWindow != 0 && m.BattleDepth == 0 && m.BattleIds.Length >= 2 && now - _entered > 3:
+                    Report(host, s, "battle");
+                    if (!_summon) { Finish(true, $"battle {s.World.Level}: {_reports} report(s)"); break; }
+                    Next(now); break;
+                // Yuna's turn: the Summon row, then the first aeon. One short press at a time, each chosen from what
+                // the game shows once the last one has settled: on a slow machine a held key repeats, and presses
+                // queued ahead land on a later window.
+                case 2 when s.World.Battle && now >= _nextTap && unchecked(s.Update - _tapAt) >= 10:
+                    if (FindAeon(s) != null) { Next(now); break; }
+                    int press = 0;
+                    if (m.BattleTarget.Open) press = Confirm;
+                    else if (m.BattleWindow != 0 && m.BattleIds.Length >= 2 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
+                    {
+                        // another fighter's turn (no Summon): its first command; a list under Summon: its first row
+                        int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, "Summon")) : 0;
+                        press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
+                        Debug.Log($"ffx pose: window of character {m.BattleCharacter}, level {m.BattleDepth}, cursor {m.BattleCursor}, row wanted {row}: {Rows(m)}");
+                    }
+                    if (press == 0) break;
+                    // a row is confirmed only once the cursor has been seen on it twice
+                    string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
+                    bool settled = seen == _menuSeen;
+                    _menuSeen = seen;
+                    _nextTap = now + 0.7;
+                    if (press == Confirm && !settled) break;
+                    host.TapUpdates(press, 1);
+                    _tapAt = s.Update;
+                    break;
+                case 2 when FindAeon(s) != null: Next(now); break;
+                // the aeon arrives: a report every second, until it has been drawn for a while
+                case 3 when now >= _nextReport:
+                    _nextReport = now + 1;
+                    var aeon = FindAeon(s);
+                    Report(host, s, "summon");
+                    bool drawn = aeon != null && GameStateView.Drawn(aeon);
+                    if (!drawn) _aeonSince = 0;
+                    else if (_aeonSince == 0) _aeonSince = s.Update;
+                    if (drawn && s.Update - _aeonSince > 240)
+                        Finish(true, $"summon in {s.World.Level}: {aeon!.Model} drawn from update {_aeonSince}; {_reports} report(s)");
+                    else if (now - _entered > 90) Finish(false, $"the aeon {(aeon == null ? "left" : aeon.Model + " was not drawn for 240 updates")}");
+                    break;
+            }
+        }
+
+        /// <summary>Each character's cloth every 15 updates for the first 150 a room is shown.</summary>
+        private void Trace(StateView3D world, Snapshot s)
+        {
+            if (world.MapLevel != s.World.Level || EffectsRuntime.Instance?.Cloth is not { } cloth) return;
+            if (s.World.Level != _traceLevel) { _traceLevel = s.World.Level; _traceUntil = s.Update + 300; _traceNext = s.Update; }
+            if (s.Update > _traceUntil || s.Update < _traceNext) return;
+            _traceNext = s.Update + 15;
+            foreach (var a in s.Actors)
+            {
+                if (!GameStateView.Drawn(a) || world.ActorModel(a.Slot) is not { } instance) continue;
+                _line.Clear();
+                cloth.Describe(a.Slot, instance, _line, false);
+                // nothing to say about a character with no cloth surface and no segment in the frame
+                if (instance.Cloth.Count == 0 && _line.ToString().Contains(": 0 segment(s)")) continue;
+                Debug.Log($"ffx pose: trace {s.World.Level} update {s.Update} {a.Model}#{a.Slot}: {_line}");
+            }
+        }
+
+        private void Watch(GameHost host, StateView3D world, Snapshot s, double now)
+        {
+            if (_entered == 0) { if (!Ready(world, s)) return; _entered = now; }
+            if (now - _entered > _watch) { Report(host, s, "watch-end"); Finish(true, $"watched {_watch:F0} s, to {s.World.Level}: {_reports} report(s)"); return; }
+            if (_tap && now >= _nextTap && !s.World.PlayerControl) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 3); }
+            if (!Ready(world, s)) { _watchSettle = -1; return; }
+            int unmatched = EffectsRuntime.Instance?.Cloth.Shown.Unmatched ?? 0;
+            string tag = s.World.Level != _watchLevel ? "watch-map" : unmatched != _watchUnmatched ? "watch-cloth" : now >= _nextReport ? "watch" : "";
+            if (tag.Length == 0) { _watchSettle = -1; return; }
+            // a moment for the new room's characters and their first cloth frames
+            if (_watchSettle < 0) _watchSettle = now;
+            if (now - _watchSettle < (tag == "watch" ? 0 : 1.0)) return;
+            _watchSettle = -1; _watchLevel = s.World.Level; _watchUnmatched = unmatched; _nextReport = now + 10;
+            Report(host, s, tag);
+        }
+
+        private static Actor? FindAeon(Snapshot s)
+        {
+            foreach (var a in s.Actors) if (a.Kind == 3) return a;
+            return null;
+        }
+
+        private static UiText? Text => BattleData.Shared.Text;
+        private static int Id(Menus m, int row) => m.BattleIds[2 * row] | m.BattleIds[2 * row + 1] << 8;
+        private static int Row(Menus m, string name)
+        {
+            if (Text is not { } text) return -1;
+            for (int i = 0; 2 * i + 1 < m.BattleIds.Length; i++)
+                if (string.Equals(text.Kernel(Id(m, i)), name, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+        private static string Rows(Menus m)
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; 2 * i + 1 < m.BattleIds.Length; i++)
+                sb.Append(i == 0 ? "" : ", ").Append($"0x{Id(m, i):x4} {Text?.Kernel(Id(m, i))}");
+            return sb.ToString();
+        }
+
+        private bool FieldReady(StateView3D world, Snapshot s, double now)
+        {
+            if (s.World.Battle || !s.World.PlayerControl || !Ready(world, s)) { _readySince = -1; return false; }
+            if (_readySince < 0) _readySince = now;
+            return now - _readySince > 1.4 + _wait;
+        }
+        private static bool Ready(StateView3D world, Snapshot s) =>
+            world.MapLevel == s.World.Level && world.Posed.Models > 0 && world.ModelsPending == 0;
+
+        /// <summary>One line per character: its state, bones, cloth and binding (and a picture).</summary>
+        private void Report(GameHost host, Snapshot s, string tag)
+        {
+            var world = StateView3D.Instance!;
+            var cloth = EffectsRuntime.Instance?.Cloth;
+            _reports++;
+            var cam = StateView3D.ClassicCamera;
+            Debug.Log($"ffx pose: {tag} report {_reports} at update {s.Update} in {s.World.Level}: {s.Actors.Count} character(s), "
+                + $"{world.Posed.Models} model(s) posed ({world.Posed.PosedBones} bones) in {world.PoseMs:F3} ms, camera at {(cam != null ? cam.transform.position.ToString("F1") : "none")}"
+                + (cloth != null ? $", cloth {cloth.Shown.Characters} character(s) {cloth.Shown.Segments} segment(s) {cloth.Shown.Weighted} weighted {cloth.Shown.Unmatched} unmatched" : ""));
+            // what the host has used of the game's memory: a long session's growth, per report
+            Debug.Log($"ffx pose: {tag} report {_reports} memory {host.Game?.HostMemory}");
+            foreach (var a in s.Actors)
+            {
+                bool shown = GameStateView.Drawn(a);
+                // the map's parked props and hidden people are not the subject: characters, aeons, weapons, and what is shown
+                if (!shown && a.Kind != 0 && a.Kind != 3 && a.Kind != 4) continue;
+                _line.Clear();
+                _line.Append($"ffx pose: {tag} {a.Model}#{a.Slot} kind {a.Kind} id 0x{a.Id:x} {(shown ? "shown" : "hidden")} (drawn {a.Drawn} hide 0x{a.Hidden:x} alpha {a.Alpha:F2}"
+                    + $"{(GameStateView.ZeroSize(a.World) ? " zero matrix" : "")}) at {GameStateView.FieldPoint(new Vector3(a.Position[0], a.Position[1], a.Position[2])):F1}"
+                    + $" scale {a.Scale[0]:F2}/{a.Scale[1]:F2}/{a.Scale[2]:F2} world rows x1000 {RowLength(a.World, 0):F2}/{RowLength(a.World, 1):F2}/{RowLength(a.World, 2):F2}"
+                    + $" motion 0x{a.Motion:x} frame {a.MotionFrame:F1}");
+                if (cam != null) { var v = cam.WorldToViewportPoint(GameStateView.FieldPoint(new Vector3(a.Position[0], a.Position[1], a.Position[2]))); _line.Append($" view ({v.x:F2}, {v.y:F2}, {v.z:F0})"); }
+                if (a.Parent >= 0)
+                {
+                    _line.Append($"; bound to slot {a.Parent} element {a.ParentBone}");
+                    foreach (var p in s.Actors)
+                    {
+                        if (p.Slot != a.Parent) continue;
+                        if (a.ParentBone < p.Bones.Count)
+                        {
+                            var bone = GameStateView.BonePoint(p.World, p.Bones[a.ParentBone].Matrix);
+                            var own = GameStateView.FieldPoint(new Vector3(a.World[12], a.World[13], a.World[14]));
+                            _line.Append($" ({p.Model}: its element at {bone:F1}, this root at {own:F1}, {Vector3.Distance(bone, own):F2} apart)");
+                        }
+                        else _line.Append($" ({p.Model} has {p.Bones.Count} element(s))");
+                    }
+                }
+                _line.Append("; ");
+                bool model = world.DescribePose(a, _line);
+                if (model && cloth != null && world.ActorModel(a.Slot) is { } instance)
+                {
+                    _line.Append("; cloth: ");
+                    cloth.Describe(a.Slot, instance, _line);
+                }
+                Debug.Log(_line.ToString());
+            }
+            // the people and objects left out above, with the game's own flags: a model that is missing has its reason
+            _line.Clear();
+            int unseen = 0;
+            foreach (var a in s.Actors)
+            {
+                if (GameStateView.Drawn(a) || a.Kind == 0 || a.Kind == 3 || a.Kind == 4) continue;
+                unseen++;
+                _line.Append($" {a.Model}#{a.Slot} kind {a.Kind} (drawn {a.Drawn} hide 0x{a.Hidden:x} alpha {a.Alpha:F2}"
+                    + $"{(GameStateView.ZeroSize(a.World) ? " zero matrix" : "")}, {(world.ActorModel(a.Slot) != null ? "model loaded" : "no model")}"
+                    + $", at {GameStateView.FieldPoint(new Vector3(a.Position[0], a.Position[1], a.Position[2])):F1})");
+            }
+            Debug.Log($"ffx pose: {tag} report {_reports}: {unseen} not shown by the game:{_line}");
+            if (_shotDir == null) return;
+            Directory.CreateDirectory(_shotDir);
+            string file = Path.Combine(Path.GetFullPath(_shotDir), $"{tag}-{++_shots:00}.png");
+            ScreenCapture.CaptureScreenshot(file);
+            Debug.Log($"ffx pose: picture {file} at update {s.Update}");
+        }
+
+        private static float RowLength(float[] m, int r) => 1000 * new Vector3(m[4 * r], m[4 * r + 1], m[4 * r + 2]).magnitude;
+
+        // ---- walking to another room (the map lane's walker, lane/map MapSelfTest.Walk and MapRoute) ----------------
+
+        private static Vector3 Flat(Vector3 v) => new(v.x, 0, v.z);
+        private static bool PlayerAt(Snapshot s, out Vector3 at)
+        {
+            foreach (var a in s.Actors)
+                if (a.Player) { at = GameStateView.FieldPoint(new Vector3(a.Position[0], a.Position[1], a.Position[2])); return true; }
+            at = default;
+            return false;
+        }
+
+        private IEnumerator Walk(GameHost host, int target)
+        {
+            var s0 = host.View.Current!;
+            string from = s0.World.Level;
+            var data = MapData.Parse(host.Game!.ClassicMapGameData(from), s0.World.Map);
+            MapExit? found = null;
+            var leads = new List<string>();
+            if (data != null)
+                foreach (var e in data.Exits)
+                {
+                    leads.Add(string.Join("/", e.Maps));
+                    if (found == null && Array.IndexOf(e.Maps, target) >= 0) found = e;
+                }
+            if (data?.Walk == null || found is not { } door || !PlayerAt(s0, out var start))
+            { _walkError = $"{from} (map {s0.World.Map}) has no exit to map {target} (its exits lead to {string.Join(", ", leads)})"; yield break; }
+            var way = Route(data.Walk, start, door.Middle);
+            if (way.Count == 0) { _walkError = $"no open floor joins the player to the exit to map {target}"; yield break; }
+            // the trigger is a line to cross: keep going past it
+            var through = Flat(door.Middle - (way.Count > 1 ? way[way.Count - 2] : start));
+            way.Add(door.Middle + (through.sqrMagnitude > 1e-4f ? through.normalized : Vector3.forward) * 40);
+            Debug.Log($"ffx pose: walking {way.Count} step(s) from {start:F0} to the exit to map {target} at {door.Middle:F0} (exits lead to {string.Join(", ", leads)})");
+            host.Capture(this, true);
+            float side = 1, best = float.MaxValue;
+            double progressed = Time.realtimeSinceStartupAsDouble, tapped = 0;
+            int flips = 0;
+            while (!_finish && host.View.Current is { } s && s.World.Level == from && !s.World.MapChange)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (!s.World.PlayerControl || !PlayerAt(s, out var p))
+                {
+                    // someone speaks on the way: let go, and confirm until control comes back
+                    Steer(host, Vector3.zero, side);
+                    if (now - tapped > .6) { host.TapUpdates(Confirm, 2); tapped = now; }
+                    progressed = now;
+                    yield return null;
+                    continue;
+                }
+                int near = 0;
+                float nearest = float.MaxValue;
+                for (int i = 0; i < way.Count; i++)
+                {
+                    float d = Flat(way[i] - p).sqrMagnitude;
+                    if (d < nearest) { nearest = d; near = i; }
+                }
+                float left = Flat(way[way.Count - 1] - p).magnitude + (way.Count - 1 - near) * 1000f;
+                if (left < best - 1) { best = left; progressed = now; }
+                else if (now - progressed > 4)
+                {
+                    // no nearer for four seconds: the keys' left and right are the other way round here, or a wall
+                    if (++flips > 3) { _walkError = $"the player is stuck at {p:F0}, step {near} of {way.Count}"; break; }
+                    side = -side; best = float.MaxValue; progressed = now;
+                    Debug.Log($"ffx pose: stuck at {p:F0}; steering mirrored ({side})");
+                }
+                Steer(host, Flat(way[Mathf.Min(near + 2, way.Count - 1)] - p), side);
+                yield return null;
+            }
+            Steer(host, Vector3.zero, side);
+            host.Capture(this, false);
+            if (_walkError != null) yield break;
+            double left0 = Time.realtimeSinceStartupAsDouble;
+            while (!_finish && (host.View.Current is not { } s || s.World.Level == from || s.World.MapChange))
+            {
+                // a scene may play in the new room: confirm through its talking
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - tapped > .7 && now - left0 > 2 && host.View.Current is { World: { PlayerControl: false, MapChange: false } }) { host.TapUpdates(Confirm, 2); tapped = now; }
+                yield return null;
+            }
+            Debug.Log($"ffx pose: walked from {from} to {host.View.Current?.World.Level} (map {host.View.Current?.World.Map}) at update {host.View.Current?.Update}");
+            _readySince = -1;
+            _walking = false;
+        }
+
+        /// <summary>Holds the arrow keys for a direction on the ground, as the game's camera sees it (zero: lets go).</summary>
+        private void Steer(GameHost host, Vector3 direction, float side)
+        {
+            float ahead = 0, across = 0;
+            if (direction.sqrMagnitude > 1e-6f && StateView3D.ClassicCamera is { } camera)
+            {
+                direction.Normalize();
+                ahead = Vector3.Dot(direction, Flat(camera.transform.forward).normalized);
+                across = Vector3.Dot(direction, Flat(camera.transform.right).normalized) * side;
+            }
+            Hold(host, 0, ahead > .38f); Hold(host, 1, ahead < -.38f); Hold(host, 2, across < -.38f); Hold(host, 3, across > .38f);
+        }
+
+        private void Hold(GameHost host, int arrow, bool down)
+        {
+            if (_arrows[arrow] == down) return;
+            _arrows[arrow] = down;
+            host.Game?.ScanInput(ScanCode.Of(Arrows[arrow])!.Value, down);
+        }
+
+        /// <summary>Points to walk through over the walk mesh's open triangles: the middle of each edge crossed, then the goal.</summary>
+        private static List<Vector3> Route(WalkMesh mesh, Vector3 from, Vector3 to)
+        {
+            var way = new List<Vector3>();
+            int n = mesh.TriangleCount;
+            int start = Nearest(mesh, from), goal = Nearest(mesh, to);
+            if (start < 0 || goal < 0) return way;
+            // breadth first from the goal: each triangle's next step towards it
+            var next = new int[n];
+            for (int i = 0; i < n; i++) next[i] = -2;
+            var queue = new Queue<int>();
+            next[goal] = -1;
+            queue.Enqueue(goal);
+            while (queue.Count > 0 && next[start] == -2)
+            {
+                int t = queue.Dequeue();
+                for (int k = 0; k < 3; k++)
+                {
+                    int o = mesh.Triangles[t * 7 + 3 + k];
+                    if (o < 0 || o >= n || mesh.Blocked(o) || next[o] != -2) continue;
+                    next[o] = t;
+                    queue.Enqueue(o);
+                }
+            }
+            if (next[start] == -2) return way;
+            for (int t = start; t != goal; t = next[t]) way.Add(Between(mesh, t, next[t]));
+            way.Add(to);
+            return way;
+        }
+        private static Vector3 Corner(WalkMesh mesh, int triangle, int k)
+        {
+            int v = mesh.Triangles[triangle * 7 + k] * 3;
+            return MapData.World(mesh.Vertices[v], mesh.Vertices[v + 1], mesh.Vertices[v + 2]);
+        }
+        private static Vector3 Between(WalkMesh mesh, int a, int b)
+        {
+            for (int pass = 0; pass < 2; pass++, (a, b) = (b, a))
+                for (int k = 0; k < 3; k++)
+                    if (mesh.Triangles[a * 7 + 3 + k] == b) return (Corner(mesh, a, k) + Corner(mesh, a, (k + 1) % 3)) * .5f;
+            return (Corner(mesh, b, 0) + Corner(mesh, b, 1) + Corner(mesh, b, 2)) / 3;
+        }
+        private static int Nearest(WalkMesh mesh, Vector3 p)
+        {
+            int best = -1, under = -1;
+            float bestDistance = float.MaxValue, underHeight = float.MaxValue;
+            for (int t = 0; t < mesh.TriangleCount; t++)
+            {
+                if (mesh.Blocked(t)) continue;
+                Vector3 a = Corner(mesh, t, 0), b = Corner(mesh, t, 1), c = Corner(mesh, t, 2), m = (a + b + c) / 3;
+                float d = (m.x - p.x) * (m.x - p.x) + (m.z - p.z) * (m.z - p.z);
+                if (d < bestDistance) { bestDistance = d; best = t; }
+                float s0 = Side(a, b, p), s1 = Side(b, c, p), s2 = Side(c, a, p);
+                bool inside = s0 >= 0 && s1 >= 0 && s2 >= 0 || s0 <= 0 && s1 <= 0 && s2 <= 0;
+                if (inside && Mathf.Abs(m.y - p.y) < underHeight) { underHeight = Mathf.Abs(m.y - p.y); under = t; }
+            }
+            return under >= 0 ? under : best;
+        }
+        private static float Side(Vector3 a, Vector3 b, Vector3 p) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+
+        private void Next(double now) { _phase++; _entered = now; _nextTap = now + 0.5; }
+        private void Finish(bool pass, string why)
+        {
+            _finish = true;
+            Debug.Log($"ffx selftest pose: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

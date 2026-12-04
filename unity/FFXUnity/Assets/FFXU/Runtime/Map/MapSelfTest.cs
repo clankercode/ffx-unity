@@ -1,11 +1,13 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace FFXU.Runtime.RoomMap
 {
@@ -14,17 +16,24 @@ namespace FFXU.Runtime.RoomMap
     /// room map, an orbited view) and checks that the game is held while the room map is open and runs after.
     /// <c>--map-bench=FILE</c> measures what the map costs on the GPU and the main thread. Both end the player.
     /// <c>--map-jump=MAP,ENTRANCE</c> moves to another room first (decimal or 0x numbers).
+    /// <c>--map-walk=MAP</c> walks the player through the room's exit to that map first (the arrow keys, steered
+    /// over the walk mesh), for rooms no developer save starts in. <c>--map-layers=off</c> draws the room without
+    /// its blended layers, for a before-and-after pair. <c>--map-name=TEXT</c> shows that name as the place's
+    /// (a long one, to see that the caption and the title hold it).
     /// </summary>
     internal sealed class MapSelfTest : MonoBehaviour
     {
         private static readonly float[] OpeningSteps = { 0, .14f, .28f, .42f, .56f, .7f, .85f, 1 };
-        private string? _shots, _bench;
+        private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
+        private readonly bool[] _arrows = new bool[4];
+        private string? _shots, _bench, _walkError;
         private bool _started;
 
         private void Awake()
         {
             _shots = GameSettings.Arg("map-shots");
             _bench = GameSettings.Arg("map-bench");
+            MapRenderer.SkipLayers = GameSettings.Arg("map-layers") == "off";
         }
 
         private void Update()
@@ -48,6 +57,13 @@ namespace FFXU.Runtime.RoomMap
                 while (!Late() && host.View.Current?.World.Map != target) yield return null;
                 while (!Late() && host.View.Current is { } s && (!s.World.PlayerControl || s.World.MapChange)) yield return null;
             }
+            if (GameSettings.Arg("map-walk") is { } walk && !Late())
+            {
+                if (!Number(walk, out int target)) { Finish(false, "--map-walk takes a map number"); yield break; }
+                yield return Walk(map, host, target, Late);
+                if (_walkError != null) { Finish(false, _walkError); yield break; }
+            }
+            map.NameForChecks = GameSettings.Arg("map-name");
             while (!Late() && !map.Showing) yield return null;
             if (Late())
             {
@@ -65,6 +81,121 @@ namespace FFXU.Runtime.RoomMap
         private static bool Number(string text, out int value) => text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
             ? int.TryParse(text.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value)
             : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
+        // ---- walking to another room ---------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Walks the player through the exit that leads to <paramref name="target"/>: a way over the walk mesh, the
+        /// arrow keys held towards the point two steps ahead (the game moves the player relative to its camera).
+        /// </summary>
+        private IEnumerator Walk(MapView map, GameHost host, int target, Func<bool> late)
+        {
+            while (!late() && !map.Showing) yield return null;
+            var data = map.RoomData;
+            string from = map.Level;
+            MapExit? found = null;
+            if (data != null)
+                foreach (var e in data.Exits)
+                    if (Array.IndexOf(e.Maps, target) >= 0) { found = e; break; }
+            if (data?.Walk == null || found is not { } door)
+            {
+                var leads = new List<string>();
+                if (data != null)
+                    foreach (var e in data.Exits) leads.Add(string.Join("/", e.Maps));
+                _walkError = $"{from} has no exit to map {target} (its exits lead to {string.Join(", ", leads)})";
+                yield break;
+            }
+            var way = MapRoute.Find(data.Walk, map.PlayerAt, door.Middle);
+            if (way.Count == 0) { _walkError = $"no open floor joins the player to the exit to map {target}"; yield break; }
+            // the trigger is a line to cross: keep going past it
+            var before = way.Count > 1 ? way[way.Count - 2] : map.PlayerAt;
+            var through = door.Middle - before;
+            through.y = 0;
+            way.Add(door.Middle + (through.sqrMagnitude > 1e-4f ? through.normalized : Vector3.forward) * 40);
+            Debug.Log($"ffx map: walking {way.Count} step(s) from {map.PlayerAt:F0} to the exit to map {target} at {door.Middle:F0}");
+            host.Capture(this, true);
+            float side = 1, best = float.MaxValue, dodge = 0;
+            double start = Time.realtimeSinceStartupAsDouble, progressed = start, tapped = 0, moved = start, dodgeUntil = 0, told = 0;
+            var last = map.PlayerAt;
+            int flips = 0, dodges = 0;
+            long firstUpdate = host.View.Current?.Update ?? 0;
+            while (!late() && host.View.Current is { } s && s.World.Level == from && !s.World.MapChange)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (!s.World.PlayerControl)
+                {
+                    // someone speaks on the way: let go, and confirm until control comes back
+                    Steer(host, Vector3.zero, side);
+                    if (now - tapped > .6) { host.TapUpdates(0x1c, 2); tapped = now; }
+                    progressed = moved = now;
+                    yield return null;
+                    continue;
+                }
+                var p = map.PlayerAt;
+                int near = 0;
+                float nearest = float.MaxValue;
+                for (int i = 0; i < way.Count; i++)
+                {
+                    float d = Flat(way[i] - p).sqrMagnitude;
+                    if (d < nearest) { nearest = d; near = i; }
+                }
+                // towards the first point of the way that is a few steps ahead of the player
+                int aim = Mathf.Min(near + 1, way.Count - 1);
+                while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36) aim++;
+                var towards = Flat(way[aim] - p);
+                float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
+                if (left < best - 1) { best = left; progressed = now; flips = 0; }
+                if (Flat(p - last).sqrMagnitude > 1) { last = p; moved = now; }
+                if (now >= dodgeUntil && now - moved > .7)
+                {
+                    // held up by a person or a prop the walk mesh does not know: step round it, one side then the other, further each time
+                    dodges++;
+                    dodge = (dodges % 2 == 1 ? 1 : -1) * Mathf.Min(55 + 10 * (dodges / 2), 110);
+                    dodgeUntil = now + .5 + .15 * (dodges / 2);
+                    moved = now;
+                    Debug.Log($"ffx map: held at {p:F0} on the way to step {aim} of {way.Count} {way[aim]:F0}; stepping round ({dodge:F0} deg)");
+                }
+                else if (now - progressed > 9)
+                {
+                    // no nearer for nine seconds: the keys' left and right are the other way round here
+                    if (++flips > 2) { _walkError = $"the player is stuck at {p:F0}, step {aim} of {way.Count}"; break; }
+                    side = -side; best = float.MaxValue; progressed = now;
+                    Debug.Log($"ffx map: no nearer at {p:F0}; steering mirrored ({side})");
+                }
+                if (now - told > 2) { told = now; Debug.Log($"ffx map: at {p:F0}, step {aim} of {way.Count}, {towards.magnitude:F0} to it"); }
+                Steer(host, now < dodgeUntil ? Quaternion.Euler(0, dodge, 0) * towards : towards, side);
+                yield return null;
+            }
+            Debug.Log($"ffx map: the walk took {(host.View.Current?.Update ?? 0) - firstUpdate} game update(s), {Time.realtimeSinceStartupAsDouble - start:F1} s, {dodges} step(s) round something");
+            Steer(host, Vector3.zero, side);
+            host.Capture(this, false);
+            if (_walkError != null) yield break;
+            while (!late() && (host.View.Current is not { } s || s.World.Level == from || !s.World.PlayerControl || s.World.MapChange)) yield return null;
+            if (late()) _walkError = $"the walk from {from} to map {target} did not arrive (level {host.View.Current?.World.Level}, control {host.View.Current?.World.PlayerControl})";
+            else Debug.Log($"ffx map: walked from {from} to {host.View.Current!.World.Level} (map 0x{host.View.Current.World.Map:x})");
+        }
+
+        private static Vector3 Flat(Vector3 v) => new(v.x, 0, v.z);
+
+        /// <summary>Holds the arrow keys for a direction on the ground, as the game's camera sees it (zero: lets go).</summary>
+        private void Steer(GameHost host, Vector3 direction, float side)
+        {
+            float ahead = 0, across = 0;
+            if (direction.sqrMagnitude > 1e-6f && StateView3D.ClassicCamera is { } camera)
+            {
+                direction.Normalize();
+                ahead = Vector3.Dot(direction, Flat(camera.transform.forward).normalized);
+                across = Vector3.Dot(direction, Flat(camera.transform.right).normalized) * side;
+            }
+            Hold(host, 0, ahead > .38f); Hold(host, 1, ahead < -.38f); Hold(host, 2, across < -.38f); Hold(host, 3, across > .38f);
+        }
+
+        private void Hold(GameHost host, int arrow, bool down)
+        {
+            if (_arrows[arrow] == down) return;
+            _arrows[arrow] = down;
+            host.Game?.ScanInput(ScanCode.Of(Arrows[arrow])!.Value, down);
+        }
 
         // ---- pictures ----------------------------------------------------------------------------------------------
 
@@ -94,6 +225,20 @@ namespace FFXU.Runtime.RoomMap
             map.Orbit(-50, 74, 1);
             for (int k = 0; k < 4; k++) yield return null;
             yield return Shot(dir, "room-above");
+            // the player slid under the compass, as a right-drag can: the tag keeps off it, and no marker shows through it
+            float scale = Screen.height / 720f;
+            map.Orbit(-50, 74, .16f); // as near as it goes: the slide is kept within the room, and only then reaches the panel's corner
+            for (int k = 0; k < 4; k++) yield return null;
+            for (int round = 0; round < 6; round++)
+            {
+                if (map.ArrowOnPanel is not { } arrow) break;
+                var off = map.CompassOnPanel(scale) + new Vector2(0, 14 * scale) - arrow;
+                if (off.magnitude < 2) break;
+                map.Slide(-off);
+                for (int k = 0; k < 4; k++) yield return null;
+            }
+            Debug.Log($"ffx map: the arrow slid to {map.ArrowOnPanel?.ToString("F0") ?? "nowhere"} for the compass at {map.CompassOnPanel(scale):F0}, its tag on side {map.TagSideForChecks}");
+            yield return Shot(dir, "room-compass");
             // closed: the game must run again
             map.ForcedProgress = null;
             map.State.Close();

@@ -82,9 +82,91 @@ struct Open {
     asked: Mutex<HashSet<(Kind, String)>>,
     done: Mutex<Vec<Done>>,
     progress: Mutex<(u64, u64, u64)>,
+    /// The latest imports and their state, newest last (B8's loading screen).
+    recent: Mutex<RecentRing>,
     textures: Mutex<Vec<TextureDone>>,
     exits: Mutex<Exits>,
     save_pictures: OnceLock<Option<save_picture::Pictures>>,
+}
+
+/// How far an import got ([`Classic::recent`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecentState {
+    /// Asked; its thread has not started work yet.
+    Asked,
+    /// Importing now.
+    Running,
+    /// Imported (or nothing to import).
+    Done,
+    /// The import failed.
+    Failed,
+}
+
+impl RecentState {
+    /// As Unity's string.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Asked => "asked",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One recent import: what, which, and how far it got. A sequence number orders them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recent {
+    pub seq: u64,
+    pub kind: Kind,
+    pub name: String,
+    pub state: RecentState,
+}
+
+/// How many recent imports are kept (a bounded ring; older ones drop off).
+pub const RECENT_KEPT: usize = 256;
+
+/// The latest imports, newest last, at most [`RECENT_KEPT`]: an import already listed moves to a new state in place.
+#[derive(Debug, Default)]
+pub struct RecentRing {
+    rows: std::collections::VecDeque<Recent>,
+    seq: u64,
+}
+
+impl RecentRing {
+    /// Records `kind name` reaching `state`.
+    pub fn note(&mut self, kind: Kind, name: &str, state: RecentState) {
+        if let Some(entry) = self
+            .rows
+            .iter_mut()
+            .rev()
+            .find(|r| r.kind == kind && r.name == name)
+        {
+            entry.state = state;
+            return;
+        }
+        self.seq += 1;
+        if self.rows.len() == RECENT_KEPT {
+            self.rows.pop_front();
+        }
+        self.rows.push_back(Recent {
+            seq: self.seq,
+            kind,
+            name: name.to_string(),
+            state,
+        });
+    }
+
+    /// The rows, oldest first.
+    #[must_use]
+    pub fn rows(&self) -> Vec<Recent> {
+        self.rows.iter().cloned().collect()
+    }
+}
+
+fn note_recent(open: &Open, kind: Kind, name: &str, state: RecentState) {
+    lock(&open.recent).note(kind, name, state);
 }
 
 /// A texture asked for in the background ([`Classic::texture_request`]).
@@ -188,6 +270,7 @@ impl Classic {
             asked: Mutex::default(),
             done: Mutex::default(),
             progress: Mutex::default(),
+            recent: Mutex::default(),
             textures: Mutex::default(),
             exits: Mutex::default(),
             save_pictures: OnceLock::new(),
@@ -271,12 +354,21 @@ impl Classic {
 
     pub fn save_picture(&self, place: u32, position: [f32; 3], japanese: bool) -> Option<Vec<u8>> {
         let open = lock(&self.open).clone()?;
-        let pictures = open.save_pictures.get_or_init(|| {
-            let swf = open.importer.read("ffx_data/gamedata/ps3data/flash/saveload_jp.swf").ok()?;
-            save_picture::Pictures::parse(&swf)
-        }).as_ref()?;
+        let pictures = open
+            .save_pictures
+            .get_or_init(|| {
+                let swf = open
+                    .importer
+                    .read("ffx_data/gamedata/ps3data/flash/saveload_jp.swf")
+                    .ok()?;
+                save_picture::Pictures::parse(&swf)
+            })
+            .as_ref()?;
         let number = save_picture::number(place, position);
-        pictures.get(if number == 0 && japanese { 999 } else { number }).or_else(|| pictures.get(number)).map(<[u8]>::to_vec)
+        pictures
+            .get(if number == 0 && japanese { 999 } else { number })
+            .or_else(|| pictures.get(number))
+            .map(<[u8]>::to_vec)
     }
 
     /// A piece of gear's name in `language`, decoded
@@ -522,6 +614,13 @@ impl Classic {
             .unwrap_or_default()
     }
 
+    /// The latest imports (at most [`RECENT_KEPT`]), oldest first.
+    pub(crate) fn recent(&self) -> Vec<Recent> {
+        lock(&self.open)
+            .as_ref()
+            .map_or_else(Vec::new, |open| lock(&open.recent).rows())
+    }
+
     pub(crate) fn progress(&self) -> (u64, u64, u64) {
         lock(&self.open)
             .as_ref()
@@ -539,12 +638,14 @@ impl Classic {
             return true;
         }
         lock(&open.progress).0 += 1;
+        note_recent(&open, kind, name, RecentState::Asked);
         let name = name.to_string();
         let worker = Arc::clone(&open);
         let asked_name = name.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("ffx-import {}", kind.name()))
             .spawn(move || {
+                note_recent(&worker, kind, &name, RecentState::Running);
                 let r = match kind {
                     Kind::Map => worker.importer.import_map(&name, &worker.cache),
                     Kind::MapLayers => worker.importer.import_map_layers(&name, &worker.cache),
@@ -563,6 +664,11 @@ impl Classic {
                     progress.1 += 1;
                     progress.2 = progress.2.saturating_add(size);
                 }
+                let state = match &r {
+                    Ok(_) | Err(ffx_import::Error::None(_)) => RecentState::Done,
+                    Err(_) => RecentState::Failed,
+                };
+                note_recent(&worker, kind, &name, state);
                 lock(&worker.done).push(Done {
                     kind,
                     name,
@@ -570,6 +676,7 @@ impl Classic {
                 });
             });
         if spawned.is_err() {
+            note_recent(&open, kind, &asked_name, RecentState::Failed);
             lock(&open.asked).remove(&(kind, asked_name));
             lock(&open.progress).0 -= 1;
         }
@@ -624,5 +731,36 @@ impl Classic {
         lock(&self.open)
             .clone()
             .map_or_else(Vec::new, |o| std::mem::take(&mut *lock(&o.done)))
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+
+    #[test]
+    fn the_ring_updates_in_place_and_drops_the_oldest() {
+        let mut ring = RecentRing::default();
+        ring.note(Kind::Map, "/map/bsil/bsil02/", RecentState::Asked);
+        ring.note(Kind::Character, "c001", RecentState::Asked);
+        ring.note(Kind::Map, "/map/bsil/bsil02/", RecentState::Running);
+        ring.note(Kind::Map, "/map/bsil/bsil02/", RecentState::Done);
+        let rows = ring.rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].seq, rows[0].state), (1, RecentState::Done));
+        assert_eq!(
+            (rows[1].name.as_str(), rows[1].state),
+            ("c001", RecentState::Asked)
+        );
+        for i in 0..RECENT_KEPT + 10 {
+            ring.note(Kind::Character, &format!("m{i:03}"), RecentState::Failed);
+        }
+        let rows = ring.rows();
+        assert_eq!(rows.len(), RECENT_KEPT);
+        assert_eq!(
+            rows.last().unwrap().name,
+            format!("m{:03}", RECENT_KEPT + 9)
+        );
+        assert!(rows.windows(2).all(|w| w[0].seq < w[1].seq));
     }
 }
