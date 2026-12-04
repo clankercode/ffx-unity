@@ -543,8 +543,9 @@ namespace FFXU.Runtime.UI.Battle
         /// (the model's point 1, in Unity space), <paramref name="feet"/> the same point at the feet's height, and
         /// <paramref name="box"/> the drawn meshes' bounds. The picture shows the head and the upper body: a radius of
         /// <see cref="HeadRadius"/> of the height from the feet to the head, centred <see cref="HeadDrop"/> radii below
-        /// the head. Never wider than all of the body's picture (a small one is not zoomed out), never tighter than
-        /// <see cref="HeadMinShare"/> of it. False (frame it as before) when the point is far from the body or the height is nothing.
+        /// the head. Never wider than the picture it had before (all of the body, or a tall one's head and shoulders:
+        /// none is zoomed out), never tighter than <see cref="HeadMinShare"/> of all of it. False (frame it as before)
+        /// when the point is far from the body or the height is nothing.
         /// </summary>
         internal static bool HeadFrame(Vector3 head, Vector3 feet, Bounds box, out Vector3 centre, out float radius)
         {
@@ -553,7 +554,10 @@ namespace FFXU.Runtime.UI.Battle
             if (!(whole > 1e-3f) || !(height > 1e-3f) || float.IsNaN(head.x + head.y + head.z)) return false;
             // a point the meshes do not reach (a model the game posed elsewhere, a bad read): not to be trusted
             if (box.SqrDistance(head) > .04f * box.size.sqrMagnitude) return false;
-            radius = Mathf.Clamp(HeadRadius * height, HeadMinShare * whole, whole);
+            // the widest it was framed before (Aim's head-and-shoulders radius for a tall one, else all of it)
+            float h = box.size.y, w = Mathf.Max(box.size.x, box.size.z);
+            float before = h > 1.35f * w ? Mathf.Min(whole, Mathf.Max(.30f * h, .50f * w)) : whole;
+            radius = Mathf.Clamp(HeadRadius * height, HeadMinShare * whole, before);
             centre = head - HeadDrop * radius * Vector3.up;
             return true;
         }
