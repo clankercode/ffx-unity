@@ -129,10 +129,10 @@ namespace FFXU.Runtime.UI
             _actionItems.Add((_rename, RenameSelected));
             _actionItems.Add((_keep, pin));
             _actionItems.Add((_delete, delete));
-            _panel.Add(_status);
-            _status.style.whiteSpace = WhiteSpace.Normal;
+            // one line is always kept for the status, so the list does not jump as messages come and go
+            _panel.Add(_status); _status.AddToClassList("save-status");
             _panel.Add(_confirmation);
-            _prompt.style.whiteSpace = WhiteSpace.Normal;
+            _prompt.AddToClassList("save-prompt");
             _confirmation.Add(_prompt);
             _name.AddToClassList("save-name"); _confirmation.Add(_name);
             _name.style.display = DisplayStyle.None;

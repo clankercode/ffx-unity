@@ -55,6 +55,8 @@
 .save-name { margin: 4px 0 6px 0; max-width: 520px; font-size: 18px; }
 .save-name .unity-base-text-field__input { color: #f4f5ec; background-color: #091f29; border-color: #84c8ba; padding: 6px 8px; }
 .save-hint { color: #ace0d4; font-size: 15px; margin: 6px 0 0 0; white-space: normal; }
+.save-status { color: #f1e9cd; font-size: 17px; min-height: 26px; margin: 4px 0 0 0; padding: 2px 0 0 2px; white-space: normal; }
+.save-prompt { font-size: 18px; margin: 2px 0 6px 2px; white-space: normal; }
 /* Only the list and the details give way when the page is short of room; nothing else is squeezed onto its neighbour. */
 #save-screen > * { flex-shrink: 0; }
 #save-screen > .save-body { flex-shrink: 1; }
