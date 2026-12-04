@@ -20,7 +20,9 @@ namespace FFXU.Runtime.UI.Battle
     /// contact sheet, and logs which of those frames redrew it. <c>--battle-ui-hover</c> walks the command window
     /// (and one level of its sub-menus) with the game's own cursor before the first command is given: for every
     /// command under the cursor it compares the bar's rows with the rows of the game's own CTB window at that
-    /// moment, saves a picture, and saves one more while the rows slide to a changed order.
+    /// moment, saves a picture, and saves one more while the rows slide to a changed order. <c>--battle-ui-walk</c>
+    /// (lane B21, <see cref="BattleWalkCheck"/>) walks every list the game lays out in columns by key and by pointer
+    /// before the first command is given, and checks that the game's cursor lands where it was sent.
     ///
     /// The gear exchange opens only with 200 pieces of gear held, which no developer save has. With pictures asked
     /// for, the check ends by laying that screen out from a made-up state (<see cref="BattleEndView.Staged"/>): the
@@ -33,6 +35,10 @@ namespace FFXU.Runtime.UI.Battle
         private int _phase, _frame, _taps, _shots, _resultState = -1;
         private double _entered, _started, _readySince = -1, _nextTap, _segmentAt, _doneAt = -1;
         private string? _shotDir;
+        private BattleWalkCheck? _walk;
+        private string? _clipDir;
+        private int _clipFrames;
+        private string _walkSummary = "";
         private bool _finish, _cost, _sequence, _hover, _sawCount, _sawGil, _sawLetters, _sawTarget;
         private string _summary = "";
         // the cost measurement
@@ -60,11 +66,23 @@ namespace FFXU.Runtime.UI.Battle
             _cost = GameSettings.Flag("battle-ui-cost");
             _sequence = GameSettings.Flag("battle-ui-sequence");
             _hover = GameSettings.Flag("battle-ui-hover");
+            if (GameSettings.Flag("battle-ui-walk")) _walk = new BattleWalkCheck();
+            // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
+            _clipDir = GameSettings.Arg("battle-ui-clip");
+            if (_clipDir != null && _walk != null)
+            {
+                _clipDir = Path.GetFullPath(_clipDir);
+                Directory.CreateDirectory(_clipDir);
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                _walk.TapGap = 0.45;
+            }
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
         private void OnDestroy()
         {
+            _walk?.Release();
             _gpuRecorder.Dispose(); _mainRecorder.Dispose(); _allocRecorder.Dispose();
         }
 
@@ -94,9 +112,22 @@ namespace FFXU.Runtime.UI.Battle
                     && now - _entered > 1.5 && (hud.Portraits.Pending == 0 || now - _entered > 25):
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     Shot("bar-choosing");
+                    if (_walk != null) { _phase = 40; _entered = now; break; }
                     if (_shotDir != null) { _phase = 30; _entered = now; break; }
                     if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
                     Tap(host, now); Next(now); break;
+                // lane B21: the lists in columns walked by key and by pointer, then on as without it
+                case 40:
+                    if (_clipDir != null) StartCoroutine(ClipFrame());
+                    int walked = _walk!.Tick(s, ui, host, now);
+                    if (_walk.Picture) { _walk.Picture = false; Shot("walk-grid-" + _shots); }
+                    if (walked < 0) { Finish(false, _walk.Why); break; }
+                    if (walked == 0) break;
+                    _walkSummary = _walk.Summary + (_clipDir != null ? $"; clip {_clipFrames} frame(s)" : "");
+                    Shot("walk-done");
+                    if (_shotDir != null) { _phase = 30; _entered = now; break; }
+                    if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
+                    Tap(host, now); _phase = 2; _entered = now; break;
                 // A command list longer than the window, laid out from made-up ids (fifteen items): the cursor at the
                 // list's top, then scrolled down and moved back to its middle, then at its end. The rows scroll under
                 // the cursor and the window keeps its height.
@@ -218,7 +249,8 @@ namespace FFXU.Runtime.UI.Battle
                     _phase = 6; _staged = true; break;
                 case 6 when !end.Open && (_staged || _shotDir == null):
                     Finish(true, $"battle UI: the bar ({_rowsSeen} rows, {_portraitsSeen} avatars{(_sawLetters ? ", lettered fiends" : "")}), "
-                        + $"{(_sawTarget ? "the target preview, " : "")}the results ({_summary}); {_shots} picture(s)"); break;
+                        + $"{(_sawTarget ? "the target preview, " : "")}the results ({_summary}); {_shots} picture(s)"
+                        + (_walk != null ? $"; {_walkSummary}" : "")); break;
                 case 6 when (int)end.State != _resultState && now - _entered > 0.7:
                     _resultState = (int)end.State;
                     Debug.Log($"ffx battle-ui: results state {end.State}: {end.Items.Count} item(s), gear full {end.GearFull}");
@@ -644,6 +676,15 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         private void Next(double now) { _phase++; _entered = now; }
+
+        /// <summary>One picture of this frame for the walk's clip, taken once it is drawn.</summary>
+        private IEnumerator ClipFrame()
+        {
+            yield return new WaitForEndOfFrame();
+            var picture = ScreenCapture.CaptureScreenshotAsTexture();
+            File.WriteAllBytes(Path.Combine(_clipDir!, $"walk-{_clipFrames++:00000}.jpg"), picture.EncodeToJPG(88));
+            Destroy(picture);
+        }
 
         private void Shot(string name)
         {

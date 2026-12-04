@@ -5,8 +5,8 @@
  * snapshot does not carry, read at each update's boundary on the game thread.
  *
  * ffxu_battle_view: held bytes (copy before the next call), little-endian:
- *   header (52 bytes)
- *      0 u32 magic "FXBV"        4 u16 version (2)       6 u16 header bytes
+ *   header (68 bytes)
+ *      0 u32 magic "FXBV"        4 u16 version (3)       6 u16 header bytes
  *      8 u32 update             12 u8 in battle         13 u8 preview set
  *     14 u8 preview actor       15 u8 preview CTB rank  16 u32 preview targets
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
@@ -15,6 +15,11 @@
  *     36 u32 overkill AP bonus  40 u8 battler bytes (56) 41 u8 characters C
  *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
  *     48 u8 window rows W
+ *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
+ *     52 u8 list open           53 i8 level             54 u8 kind (1 target)  55 u8 window kind
+ *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
+ *     58 u8 rows shown          59 u8 number part (2 item count, 4 MP, 5 HP, 6 MP; 0 none)
+ *     60 i16 first entry shown  62 i16 cursor           64 u16 cells L         66 u8 cell bytes (8)
  *   B battlers (56 bytes)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
@@ -34,6 +39,9 @@
  *      0 u16 id (0x5000 + slot)  2 u16 name record      4 u8 in use (0: a free slot)
  *      5 u8 flags                6 u8 owner             7 u8 worn by (0xff nobody)
  *   A row's name: ffxu_weapon_name(name record | owner << 16 | kana << 24).
+ *   L cells of the open list (8 bytes), last:
+ *      0 u16 id (0xff an empty cell)  2 i8 TOCheckBtlCommandUse (below 0 greyed, -4 not drawn)
+ *      3 u8 has a number             4 u32 the number the game draws at the cell's right
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);

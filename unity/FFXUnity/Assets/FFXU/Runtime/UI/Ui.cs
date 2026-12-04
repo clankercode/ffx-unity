@@ -809,10 +809,23 @@ namespace FFXU.Runtime.UI
             return cache[key] = plain ? MessageView.Clean(value) : value;
         }
 
-        internal string Kernel(int id)
+        /// <summary>
+        /// The game's ids that name nothing: an empty cell of a list (<c>0x00ff</c>), and a slot without a command
+        /// (<c>0xffff</c>, <c>0xfffe</c>). They read as blank, as the game draws them (lane B21).
+        /// </summary>
+        internal static bool Empty(int id) => id == 0xff || id == 0xffff || id == 0xfffe;
+
+        /// <summary>
+        /// A kernel id's name. One without a name reads as its id in hex in development builds (to find it) and as
+        /// blank in a release build; the game's empty ids are always blank.
+        /// </summary>
+        internal string Kernel(int id) => Kernel(id, BuildFlavor.IsDev);
+
+        internal string Kernel(int id, bool hex)
         {
+            if (Empty(id)) return "";
             if (!_kernel.TryGetValue(id, out var value)) _kernel[id] = value = MessageView.Clean(Game.KernelName(id, Language));
-            return value.Length == 0 ? $"0x{id:x4}" : value;
+            return value.Length == 0 && hex ? $"0x{id:x4}" : value;
         }
 
         internal string Message(Snapshot snapshot, Message message)

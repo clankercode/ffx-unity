@@ -3,7 +3,9 @@
 //! What FFXU's battle UI needs beyond the game-state API's snapshot (lane
 //! B10): the turn order as the game's own CTB window computes it, who is
 //! acting on whom, the battlers' names, what the results screen counts
-//! toward, and the gear its exchange lists.
+//! toward, the gear its exchange lists, and (lane B21) the open command
+//! list as the game lays it out: its columns, its cells and whether each
+//! can be used, with the count the game draws in it.
 //!
 //! The snapshot's schema is ffx-rust's, so this is read beside it: an
 //! observer runs on the game's main thread at each update's boundary, reads
@@ -77,6 +79,21 @@ const END_GEAR_LIST: u32 = 0x025c_c580;
 pub const GEAR_ROWS: u32 = 200;
 /// The save's menu flags: bit 3 names in kana (`MsGetSaveConfigHiragana`).
 const SAVE_MENU: u32 = 0x0113_079c;
+/// The command window's level (`g_BtlActionDepth`, `i8`: -1 none) and its
+/// records (`0x0133c950`, 0xf0 bytes each; ffx-rust's `tolib`
+/// `to_btl_set_window_layout`, `dpad_move`, `cmdwin`): `+2` the kind byte
+/// (1: the target pick), `+8` the actor, `+0x20` the list, `+0x28` the
+/// row's part count and from `+0x2c` its part pairs (the kind in the second
+/// byte), `+0x2a` 1 to draw zero counts, `+0x38` the columns, `+0x3a` the
+/// rows shown, `+0x40` the first entry shown, `+0x42` the cursor, `+0x44`
+/// the entries.
+const BTL_ACTION_DEPTH: u32 = 0x023c_c092;
+const BTL_LEVELS: u32 = 0x0133_c950;
+const BTL_LEVEL: u32 = 0xf0;
+/// The most cells kept (the weapon lists' 200).
+pub const LIST_CELLS: usize = 200;
+/// Where the command checks keep their locals (beside [`FRAME_AT`]'s).
+const CHECK_FRAME: u32 = FRAME_AT + 0x1000;
 /// Where the port's locals go: never mapped by the game (the kernel's
 /// half), like ffx-rust's own frames (`ffx_battle::command::COST_FRAME`).
 const FRAME_AT: u32 = 0xfe00_0000;
@@ -260,6 +277,40 @@ pub struct Gear {
     pub worn_by: u8,
 }
 
+/// A cell of the open command list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cell {
+    /// The entry (`0xff` an empty cell, which the game draws blank).
+    pub id: u16,
+    /// `TOCheckBtlCommandUse(actor, id)`: below 0 the game greys it, -4
+    /// it draws nothing (clamped to `i8`).
+    pub usable: i8,
+    /// The number the game draws at the cell's right (the list's
+    /// [`List::value`] part), when it draws one.
+    pub value: Option<u32>,
+}
+
+/// The open command list as the game lays it out (`g_BtlActionDepth`'s
+/// record).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct List {
+    pub depth: i8,
+    /// The record's kind byte (`+2`, 1 the target pick) and its window
+    /// kind (`+6`).
+    pub kind: u8,
+    pub window: u8,
+    pub actor: u8,
+    /// Down moves the cursor this many entries and Right one.
+    pub columns: u8,
+    pub rows: u8,
+    pub first: i16,
+    pub cursor: i16,
+    /// The part whose number the cells carry: 2 item counts, 4 MP costs, 5
+    /// HP, 6 MP (`cmdwin`'s `Part`), 0 none.
+    pub value: u8,
+    pub cells: Vec<Cell>,
+}
+
 /// What the battle UI shows of one update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
@@ -289,6 +340,8 @@ pub struct View {
     /// (empty unless the spoils don't fit), and whether names are in kana.
     pub gear: Vec<Gear>,
     pub kana: bool,
+    /// The open command list, `None` without one.
+    pub list: Option<List>,
 }
 
 impl Default for View {
@@ -309,6 +362,7 @@ impl Default for View {
             growth: Vec::new(),
             gear: Vec::new(),
             kana: false,
+            list: None,
         }
     }
 }
@@ -464,6 +518,107 @@ fn gear(mem: &mut impl Mem) -> Vec<Gear> {
         .collect()
 }
 
+/// The game's functions the command checks call, run as ffx-rust's ports
+/// on `mem` (the overlay, so nothing they write reaches the game).
+fn dispatch<M: Mem>(mem: &mut M, at: u32, a: &[u32]) -> u32 {
+    let arg = |k: usize| a.get(k).copied().unwrap_or(0);
+    match at {
+        0x0079_a4b0 => ffx_battle::stat::bridge::ms_get_com_data(mem, arg(0), arg(1)),
+        0x0079_a5b0 => ffx_battle::turn::bridge::ms_get_command_use(mem, arg(0), arg(1)),
+        0x0078_c690 => ffx_battle::command::bridge::ms_check_use_command(
+            mem,
+            arg(0),
+            arg(1),
+            arg(2).cast_signed(),
+        )
+        .cast_unsigned(),
+        0x0089_b5a0 => ffx_system::tolib::bridge::to_get_save_window(
+            mem,
+            arg(0),
+            arg(1),
+            arg(2),
+            CHECK_FRAME + 0x10,
+            dispatch,
+        ),
+        0x0078_5410 => ffx_battle::menu::bridge::ms_get_save_window(mem, arg(0), arg(1), arg(2)),
+        _ => 0,
+    }
+}
+
+/// `TOCheckBtlCommandUse(actor, id)` (0 and up usable, -1 and -2
+/// refused, -3 an empty list, -4 hidden).
+fn command_use(mem: &mut impl Mem, actor: u32, id: u32) -> i32 {
+    ffx_system::tolib::bridge::to_check_btl_command_use(mem, actor, id, CHECK_FRAME, dispatch)
+        .cast_signed()
+}
+
+/// The number a cell shows for part `part` (`TOBtlDrawCommandWindow`).
+fn cell_value(mem: &mut impl Mem, part: u8, actor: u32, id: u32) -> Option<u32> {
+    match part {
+        2 => Some(ffx_battle::save::bridge::ms_get_save_item_num(mem, id)),
+        4 => {
+            let record = ffx_battle::stat::bridge::ms_get_com_data(mem, id, 0);
+            Some(ffx_battle::command::bridge::ms_get_command_mp(mem, actor, record).cast_unsigned())
+        }
+        5 => Some(ffx_battle::actor::bridge::ms_get_ram_chr_hp(mem, id)),
+        6 => Some(ffx_battle::actor::bridge::ms_get_ram_chr_mp(mem, id)),
+        _ => None,
+    }
+}
+
+/// The open command list, `None` at level -1 or with none.
+fn command_list(mem: &mut impl Mem) -> Option<List> {
+    let depth = mem.read::<i8>(BTL_ACTION_DEPTH);
+    if depth < 0 {
+        return None;
+    }
+    let w = BTL_LEVELS + u32::from(depth.min(7).cast_unsigned()) * BTL_LEVEL;
+    let at: u32 = mem.read(w + 0x20);
+    let count = usize::try_from(mem.read::<i16>(w + 0x44).max(0)).unwrap_or(0).min(LIST_CELLS);
+    let actor = u32::from(mem.read::<i16>(w + 8).cast_unsigned() & 0xff);
+    // the row's parts: the first that draws a number
+    let parts = mem.read::<i16>(w + 0x28).clamp(0, 16).cast_unsigned();
+    let value = (0..u32::from(parts))
+        .map(|k| mem.read::<u8>(w + 0x2d + 2 * k))
+        .find(|p| matches!(p, 2 | 4 | 5 | 6))
+        .unwrap_or(0);
+    let zeros = mem.read::<i16>(w + 0x2a) == 1;
+    let mut cells = Vec::with_capacity(count);
+    for k in 0..count {
+        #[allow(clippy::cast_possible_truncation)] // at most LIST_CELLS
+        let id: u16 = if at == 0 { 0xff } else { mem.read(at.wrapping_add(2 * k as u32)) };
+        if id == 0xff {
+            cells.push(Cell { id, usable: -4, value: None });
+            continue;
+        }
+        let usable = command_use(mem, actor, u32::from(id));
+        let value = if usable == -4 {
+            None
+        } else {
+            cell_value(mem, value, actor, u32::from(id))
+                .filter(|&n| n.cast_signed() > 0 || zeros)
+        };
+        cells.push(Cell {
+            id,
+            usable: i8::try_from(usable.clamp(-128, 127)).unwrap_or(-1),
+            value,
+        });
+    }
+    let byte = |v: i16| u8::try_from(v.clamp(0, 255)).unwrap_or(0);
+    Some(List {
+        depth,
+        kind: mem.read(w + 2),
+        window: byte(mem.read::<i16>(w + 6)),
+        actor: actor.to_le_bytes()[0],
+        columns: byte(mem.read::<i16>(w + 0x38)),
+        rows: byte(mem.read::<i16>(w + 0x3a)),
+        first: mem.read(w + 0x40),
+        cursor: mem.read(w + 0x42),
+        value,
+        cells,
+    })
+}
+
 /// The view of the game's memory now. `overkills` is carried from update to
 /// update of one battle.
 pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> View {
@@ -513,6 +668,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     let ctb_hidden = mem.read::<u32>(CTB_HIDDEN) == 1;
     let window_targets = mem.read::<u32>(CTB_WINDOW_MASK);
     let window = window(&mem);
+    // in an overlay of its own: the checks' lists and locals stay out of the order's ports
+    let command_list = command_list(&mut Overlay::new(source));
     // the order as it stands: the port without the menu command
     MENU_COMMAND_SET.set(&mut mem, 0);
     let turns = list(&mut mem);
@@ -543,14 +700,16 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         growth,
         gear,
         kana,
+        list: command_list,
     }
 }
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
-pub const VERSION: u16 = 2;
-const HEADER: usize = 52;
+pub const VERSION: u16 = 3;
+const HEADER: usize = 68;
 const BATTLER: usize = 56;
 const GEAR: usize = 8;
+const CELL: usize = 8;
 
 /// The view as bytes (little-endian; `native/include/ffx_unity_battle.h`).
 #[must_use]
@@ -562,7 +721,8 @@ pub fn encode(v: &View) -> Vec<u8> {
             + 8 * TURNS
             + 12 * 18
             + 4 * WINDOW_ROWS
-            + GEAR * v.gear.len(),
+            + GEAR * v.gear.len()
+            + CELL * v.list.as_ref().map_or(0, |l| l.cells.len()),
     );
     b.extend(MAGIC.to_le_bytes());
     b.extend(VERSION.to_le_bytes());
@@ -589,6 +749,22 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.push(GEAR as u8);
     b.extend(v.window_targets.to_le_bytes());
     b.extend([WINDOW_ROWS as u8, 0, 0, 0]);
+    let empty = List::default();
+    let list = v.list.as_ref().unwrap_or(&empty);
+    b.extend([
+        u8::from(v.list.is_some()),
+        list.depth.cast_unsigned(),
+        list.kind,
+        list.window,
+        list.actor,
+        list.columns,
+        list.rows,
+        list.value,
+    ]);
+    b.extend(list.first.to_le_bytes());
+    b.extend(list.cursor.to_le_bytes());
+    b.extend(u16::try_from(list.cells.len()).unwrap_or(0).to_le_bytes());
+    b.extend([CELL as u8, 0]);
     debug_assert_eq!(b.len(), HEADER);
     for x in &v.battlers {
         let start = b.len();
@@ -617,6 +793,11 @@ pub fn encode(v: &View) -> Vec<u8> {
         b.extend(g.id.to_le_bytes());
         b.extend(g.name.to_le_bytes());
         b.extend([g.in_use, g.flags, g.character, g.worn_by]);
+    }
+    for c in &list.cells {
+        b.extend(c.id.to_le_bytes());
+        b.extend([c.usable.cast_unsigned(), u8::from(c.value.is_some())]);
+        b.extend(c.value.unwrap_or(0).to_le_bytes());
     }
     b
 }
@@ -800,7 +981,10 @@ mod tests {
 
     #[test]
     fn the_encoding_matches_the_header() {
-        let mut v = read(&battle(), 9, &mut Overkills::default());
+        let m = battle();
+        // level -1: no command window
+        m.put(BTL_ACTION_DEPTH, &[0xff]);
+        let mut v = read(&m, 9, &mut Overkills::default());
         v.preview = Some((
             Action {
                 actor: 0,
@@ -824,7 +1008,9 @@ mod tests {
         assert_eq!(&wolf[12..16], b"Wolf");
         let turns = &b[HEADER + 4 * BATTLER..];
         assert_eq!((turns[4], turns[6]), (20, 3));
-        assert_eq!((b[4], b[34], b[42], b[43], b[48]), (2, 0, 0, 8, 16));
+        assert_eq!((b[4], b[34], b[42], b[43], b[48]), (3, 0, 0, 8, 16));
+        // no command list open
+        assert_eq!((b[52], b[64], b[66]), (0, 0, CELL as u8));
     }
 
     #[test]
@@ -889,5 +1075,68 @@ mod tests {
         let at = HEADER + 8 * TURNS + 12 * 18 + 4 * WINDOW_ROWS;
         assert_eq!(b.len(), at + 3 * GEAR);
         assert_eq!(&b[at..][..8], [0x02, 0x50, 0x34, 0x12, 1, 0, 1, 1]);
+    }
+
+    /// Kernel table `global` of zeroed records (0x40 bytes) for IDs
+    /// `0..=0xfff`, at `at`.
+    fn kernel_table(m: &Fake, global: u32, at: u32) {
+        m.u32(global, at);
+        m.put(at, &1u16.to_le_bytes());
+        m.put(at + 8, &[0, 0, 0xff, 0x0f, 0x40, 0, 0, 0, 0x20, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_open_list_carries_its_columns_cells_counts_and_locks() {
+        let m = battle();
+        kernel_table(&m, 0x0112_a92c, 0x2100_0000);
+        kernel_table(&m, 0x0112_a940, 0x2200_0000);
+        // the Item list at level 1: two columns, four rows shown, the cursor
+        // on the fourth entry; its rows draw a count (part 2) and a label
+        let w = BTL_LEVELS + BTL_LEVEL;
+        let ids = 0x3300_0000;
+        m.put(BTL_ACTION_DEPTH, &[1]);
+        m.u32(w + 0x20, ids);
+        m.put(w + 0x28, &2u16.to_le_bytes());
+        m.put(w + 0x2c, &[0, 2, 0, 0x10]);
+        m.put(w + 0x38, &[2, 0, 4, 0]);
+        m.put(w + 0x40, &[0, 0, 3, 0, 5, 0]);
+        m.put(w + 6, &[6]);
+        // potions 12, phoenix downs 3, an empty cell, one with none left,
+        // and a command its user has locked (actor 0's bit for 0x3005)
+        for (k, id) in [0x2000u16, 0x2001, 0xff, 0x2003, 0x3005].iter().enumerate() {
+            m.put(ids + 2 * k as u32, &id.to_le_bytes());
+        }
+        m.put(0x0113_095c, &[0x00, 0x20, 0x01, 0x20, 0x03, 0x20]);
+        m.put(0x0113_0b5c, &[12, 3, 0]);
+        m.put(TOP + 0x690, &(1u16 << 5).to_le_bytes());
+        let before = m.0.borrow().clone();
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(*m.0.borrow(), before, "the checks wrote into the game");
+        let l = v.list.clone().expect("a list is open");
+        assert_eq!(
+            (l.depth, l.window, l.actor, l.columns, l.rows, l.first, l.cursor, l.value),
+            (1, 6, 0, 2, 4, 0, 3, 2)
+        );
+        let cells: Vec<_> = l.cells.iter().map(|c| (c.id, c.usable >= 0, c.value)).collect();
+        assert_eq!(
+            cells,
+            [
+                (0x2000, true, Some(12)),
+                (0x2001, true, Some(3)),
+                (0xff, false, None),
+                (0x2003, true, None),
+                (0x3005, false, None)
+            ]
+        );
+        assert_eq!(l.cells[2].usable, -4, "an empty cell is drawn as nothing");
+        let b = encode(&v);
+        assert_eq!(&b[52..60], [1, 1, 0, 6, 0, 2, 4, 2]);
+        assert_eq!((u16::from_le_bytes([b[62], b[63]]), u16::from_le_bytes([b[64], b[65]])), (3, 5));
+        let at = b.len() - 5 * CELL;
+        assert_eq!(&b[at..at + CELL], [0x00, 0x20, b[at + 2], 1, 12, 0, 0, 0]);
+        assert_eq!(&b[at + 2 * CELL..at + 3 * CELL], [0xff, 0, 0xfc, 0, 0, 0, 0, 0]);
+        // no level: no list
+        m.put(BTL_ACTION_DEPTH, &[0xff]);
+        assert!(read(&m, 1, &mut Overkills::default()).list.is_none());
     }
 }
