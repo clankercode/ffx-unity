@@ -774,6 +774,7 @@ impl AudioQueue {
         }
         st.frames_in += block.len() as u64 / 2;
         st.frames_out += st.stretcher.out.len() as u64 / 2;
+        crate::buses::dump::note_whole(block, &st.stretcher.out);
         let out = &st.stretcher.out;
         if out.len() >= 6 {
             let step = st.join_step(out);

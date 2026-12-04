@@ -280,9 +280,11 @@ namespace FFXU.Runtime
                 AudioSettings.GetDSPBufferSize(out int frames, out int buffers);
                 double dsp = 1000.0 * frames * buffers / Math.Max(1, AudioSettings.outputSampleRate);
                 float volume = 0;
-                // with the game's own sea (--media-keep-sea) the ambience bus carries it instead of a replacement
+                // with the game's own sea (--media-keep-sea) the ambience bus carries it instead of a replacement; the
+                // whole mix (--media-whole-mix, the A/B baseline) has no buses, so there the mix's own level stands in
                 bool sea = view != null && view.TryGetSfx(Sea, out volume)
-                    || keepSea && state.AudioBusLevelIn.Length > 1 && state.AudioBusLevelIn[1] > 1e-4 && (volume = 1) > 0;
+                    || keepSea && state.AudioBusLevelIn.Length > 1 && state.AudioBusLevelIn[1] > 1e-4 && (volume = 1) > 0
+                    || keepSea && !state.AudioBusMode && _maxMix > 1e-4 && (volume = 1) > 0;
                 long pulled = host.AudioFrames - _pulled;
                 long underruns = state.AudioUnderruns - _underruns;
                 string scene = battle ? "battle" : "Besaid";
