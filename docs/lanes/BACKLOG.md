@@ -279,6 +279,17 @@ entry, move it into that lane's brief and delete it here.
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
   Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
   placed.
+- **Esc sometimes doesn't open the PC menu during a movie** (audio-buses round 4, 2026-12-05; intermittent). The
+  movie self-test `--media-menu-pause` (save 22) failed with "the Esc menu did not open (route OpenMenu)". Esc was
+  sent, the route said OpenMenu just before and 2 s after, and the game didn't pause. On the same player (lane
+  audio-buses at d83ce6d) the run with the new buses passed and the run with `--media-whole-mix` failed, so it
+  doesn't depend on the mix. Leads to check in `PauseView`'s input code:
+  - since cutscene-skip (0a38773), `if (escape && _skip.Active) { CancelSkip(...); return; }` eats an Esc while a
+    skip is active;
+  - `GameInput.OwnKey`/`WithholdUntilReleased` may hold Esc;
+  - the self-test's synthetic keyboard may not be `Keyboard.current` on the frame PauseView polls.
+  Reproduce by running the same test several times on ffxu-dev, then fix and add a repeat-run check. Players may see
+  it as an Esc press that does nothing during a movie.
 - **A faint green streak at the top of the battle intro** (screen-passes, 2026-12-05). In the devsave 7 battle
   (3,0,0), during the battle camera's opening sweep, a thin green streak shows along the top. It shows in
   Remastered around frames r116-132, and briefly in Classic around f108-112. It's part of the battle scene, not the
