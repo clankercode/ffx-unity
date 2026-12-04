@@ -67,19 +67,21 @@ pub struct Frame {
     /// The battle status byte and `g_PauseOn` at the boundary.
     pub battle: u32,
     pub paused: bool,
+    /// The effect's render target size (`+0x6c`, `+0x70`), whose space the pieces are drawn in.
+    pub target: [u32; 2],
     /// The pieces the last drawing render drew: first half, second half.
     pub pieces: Vec<(Half, Half)>,
 }
 
 /// Bytes of the header and of one piece in [`Frame::encode_into`] (the C# reader's `ShatterState`).
-pub const HEADER_BYTES: usize = 40;
+pub const HEADER_BYTES: usize = 48;
 pub const HALF_BYTES: usize = 4 + 64 + VERTS * (12 + 8 + 16);
 pub const PIECE_BYTES: usize = 2 * HALF_BYTES;
 
 impl Frame {
     /// The encoding: [`MAGIC`], then LE32 words: the update, renders, captures,
-    /// armed, once, the opacity (`f32` bits), the battle status, paused, the piece
-    /// count; then per piece its two halves, each the vertex count (LE32), the
+    /// armed, once, the opacity (`f32` bits), the battle status, paused, the
+    /// target's width and height, the piece count; then per piece its two halves, each the vertex count (LE32), the
     /// matrix (16 `f32`), and for [`VERTS`] slots the positions (3 `f32`), the UVs
     /// (2) and the colours (4), in that order (unused slots zero).
     pub fn encode_into(&self, update: u32, out: &mut Vec<u8>) {
@@ -95,6 +97,8 @@ impl Frame {
             self.opacity.to_bits(),
             self.battle,
             u32::from(self.paused),
+            self.target[0],
+            self.target[1],
             u32::try_from(self.pieces.len()).unwrap_or(0),
         ] {
             out.extend_from_slice(&w.to_le_bytes());
@@ -227,6 +231,10 @@ fn on_render(e: &mut Exec, args: &Args, next: Next) -> Ret {
             p.armed = armed;
             p.once = once;
             p.opacity = floats::<1>(&read, this.wrapping_add(8)).map_or(0.0, |v| v[0]);
+            p.target = [
+                u32_at(&read, this.wrapping_add(0x6c)).unwrap_or(0),
+                u32_at(&read, this.wrapping_add(0x70)).unwrap_or(0),
+            ];
             pieces(&read, this, &mut p.pieces);
         });
     }
@@ -461,6 +469,7 @@ mod tests {
             opacity: 0.5,
             battle: 1,
             paused: false,
+            target: [1280, 720],
             pieces: vec![(a, Half::default())],
         };
         let mut out = vec![7; 3];
@@ -470,8 +479,8 @@ mod tests {
         let word = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
         let float = |at: usize| f32::from_bits(word(at));
         assert_eq!(
-            (1..10).map(|k| word(4 * k)).collect::<Vec<_>>(),
-            vec![42, 1, 1, 1, 0, 0.5f32.to_bits(), 1, 0, 1]
+            (1..12).map(|k| word(4 * k)).collect::<Vec<_>>(),
+            vec![42, 1, 1, 1, 0, 0.5f32.to_bits(), 1, 0, 1280, 720, 1]
         );
         let h = HEADER_BYTES;
         assert_eq!(word(h), 6);

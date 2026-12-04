@@ -25,7 +25,7 @@ int32_t ffxu_dream_filter(ffxu_game *g, int64_t update, ffxu_buf *out);
  * that drew, the frame captures (BrokenScreenEffect_captureFrame 0x006d4e20), +5
  * (armed) and +6 (one draw per arming) before the last drawing render, its
  * opacity (+8, f32 bits), the battle status byte (0x0112a8e0), g_PauseOn, the
- * piece count; then per piece its two halves (the first textured with the
+ * effect's render target width and height (+0x6c, +0x70), the piece count; then per piece its two halves (the first textured with the
  * captured frame, the second lit), each: the vertex count (LE32; 6 or 8), the
  * matrix (16 f32, +0x60), and for 8 slots the positions (3 f32), then 8 UVs (2
  * f32), then 8 colours (4 f32); unused slots zero. The last four updates are

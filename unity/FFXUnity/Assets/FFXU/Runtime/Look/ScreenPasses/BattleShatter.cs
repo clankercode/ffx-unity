@@ -15,7 +15,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// </summary>
     public sealed class BattleShatter
     {
-        public const int HeaderBytes = 40, Verts = 8, HalfBytes = 4 + 64 + Verts * (12 + 8 + 16), PieceBytes = 2 * HalfBytes;
+        public const int HeaderBytes = 48, Verts = 8, HalfBytes = 4 + 64 + Verts * (12 + 8 + 16), PieceBytes = 2 * HalfBytes;
 
         /// <summary>One half of a piece: its vertices (6 or 8), matrix, and per vertex position, UV and colour.</summary>
         public struct Half
@@ -38,6 +38,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         public float Opacity { get; private set; }
         public uint BattleStatus { get; private set; }
         public bool Paused { get; private set; }
+        /// <summary>The game's render target for the pieces (<c>+0x6c</c>, <c>+0x70</c>): the space they are drawn in.</summary>
+        public int TargetWidth { get; private set; }
+        public int TargetHeight { get; private set; }
         public readonly List<(Half First, Half Second)> Pieces = new List<(Half, Half)>(256);
 
         /// <summary>The game drew the transition this update.</summary>
@@ -45,7 +48,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
 
         public void Clear()
         {
-            Update = 0; Renders = 0; Captures = 0; Armed = false; Once = false; Opacity = 0; BattleStatus = 0; Paused = false;
+            Update = 0; TargetWidth = 0; TargetHeight = 0; Renders = 0; Captures = 0; Armed = false; Once = false; Opacity = 0; BattleStatus = 0; Paused = false;
             Pieces.Clear();
         }
 
@@ -54,10 +57,11 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         {
             Clear();
             if (bytes.Length < HeaderBytes || bytes[0] != 'B' || bytes[1] != 'R' || bytes[2] != 'K' || bytes[3] != 'S') return false;
-            uint count = W(bytes, 36);
+            uint count = W(bytes, 44);
             if (count > 4096 || bytes.Length < HeaderBytes + PieceBytes * (long)count) return false;
             Update = W(bytes, 4); Renders = W(bytes, 8); Captures = W(bytes, 12); Armed = W(bytes, 16) != 0; Once = W(bytes, 20) != 0;
             Opacity = F(bytes, 24); BattleStatus = W(bytes, 28); Paused = W(bytes, 32) != 0;
+            TargetWidth = (int)Math.Min(W(bytes, 36), 1u << 15); TargetHeight = (int)Math.Min(W(bytes, 40), 1u << 15);
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderBytes + PieceBytes * i;
