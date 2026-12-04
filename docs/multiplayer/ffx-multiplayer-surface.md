@@ -417,6 +417,17 @@ yet; those runs are next.
   door pips, snap tracking and labels are optional. The spec is ff33's `notes/mp-minimap/design.md` (sections 4.4,
   4.6, 5 and 6) with shared byte vectors in `notes/mp-minimap/mapmark-vectors.json`, and the mod's `docs/design.md`
   section 3.12. FFXU's own minimap (lane B12) is where the blips would draw. Nothing changes now.
+- **Fiend blips (M2), design stage (2026-12-05):** the desktop is starting to draw fiends on the minimap.
+  - **Spec:** ff33's `notes/mp-minimap/fiends-brief.md`.
+  - **Glyphs** (`design.md` §1.4): an idle fiend is a Crimson ✕, a chasing one an EyeRed ✕ with a pulse ring and a
+    tether to its target, a stunned one Ash; fiends fade in as they emerge.
+  - **Hunt:** heartbeat ticks (§1.6).
+  - **Wire:** nothing new. The existing `minimap_fiends` rule (default true) starts to do something, and F9 gets a
+    host checkbox for it.
+  - **Fairness:** a hidden fiend with Reveal ≤ 0.5 is never drawn, except that the hunter sees all; only fiends in
+    the viewer's own room are drawn.
+  - **For a future FFXU client:** if FFXU draws fiend markers, honour `minimap_fiends` and the same fairness rule.
+    Details come at merge; nothing changes now.
 
 ## 2026-12-04: the browser's minimap conformance merged (ffx-wasm `merge-perf1` `ae304d8`)
 
