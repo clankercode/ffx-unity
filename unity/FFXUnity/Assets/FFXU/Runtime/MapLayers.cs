@@ -26,6 +26,11 @@ namespace FFXU.Runtime
         private ClassicLibrary? _lib;
         internal TextureAnimations? Animations => _animations;
         internal bool Ready(string level) => level == _ready;
+        /// <summary>
+        /// Lane B19: the layers of <paramref name="level"/> are still imported or read, or are read and not shown yet.
+        /// A room is not complete before: a held picture taken then shows it without its layers.
+        /// </summary>
+        internal bool Pending(string level) => level != _ready || _readyModel != null && _readyModel != _model;
         /// <summary>Lane B19: the layers' texture animations take the frames the game shows (nothing in a room without them).</summary>
         internal void Animate(FFXU.Interop.FfxGame game, long decoded, long update, bool held) =>
             _animations?.Tick(game, decoded, update, held, _lib?.TextureRequests);
