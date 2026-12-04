@@ -165,11 +165,13 @@ pub fn audio_target() -> usize {
             .map_or(AUDIO_TARGET, |v| v.clamp(1_600, AUDIO_MAX_QUEUE))
     })
 }
-/// Whether the stretch may run at `rate` now, for a push of `frames` onto `queued`: always when it runs already (or at
-/// 1×, where it doesn't), and to start only with the push that brings the queue to its target. It holds a window (its
-/// delay) before any output, so it starts on a full queue, not on one a load drained. The feeder tops the queue up to
-/// the target and no further (`ffx_host::audio::feed_due_to`): before a push the queue is always below it, so the
-/// push's own frames count (a check on the queue alone never opened in play: x-left, 2026-12-04).
+/// Whether the stretch may run at `rate` now, for a push that puts `frames` onto `queued` (at a start, what is left of
+/// the block after the window the stretch holds back: [`crate::stretch::Stretcher::first_push_frames`]): always when it
+/// runs already (or at 1×, where it doesn't), and to start only when the queue is at its target after the push. The
+/// feeder tops the queue up to the target and no further (`ffx_host::audio::feed_due_to`): before a push the queue is
+/// always below it, so the push's own frames count (a check on the queue alone never opened in play: x-left,
+/// 2026-12-04), but only those it puts out (a whole block's let the start leave the queue 1,390 frames short, and battle
+/// ×1.5 ran dry 0.13 s after it).
 fn stretch_may_start(rate: f64, running: bool, queued: usize, frames: usize) -> bool {
     rate == 1.0 || running || queued + frames >= audio_target()
 }
@@ -320,6 +322,9 @@ struct StretchState {
     join_step: f32,
     /// The last two frames pushed (left + right), for the step across the next join.
     tail: [f32; 2],
+    /// The stretch's first starts: (milliseconds on the underruns' clock, game update, frames queued after the push).
+    starts: [(u64, u64, u64); UNDERRUN_SLOTS],
+    started: usize,
     start: Instant,
 }
 
@@ -360,13 +365,15 @@ impl Default for StretchState {
             switch_step: 0.0,
             join_step: 0.0,
             tail: [0.0; 2],
+            starts: [(0, 0, 0); UNDERRUN_SLOTS],
+            started: 0,
             start: Instant::now(),
         }
     }
 }
 
 /// The time-stretch's state (diagnostics).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StretchStats {
     /// The rate of the last block (1: bypassed).
     pub rate: f64,
@@ -394,6 +401,9 @@ pub struct StretchStats {
     /// join step.
     pub switch_step: f32,
     pub join_step: f32,
+    /// The stretch's first starts: (milliseconds on [`AudioQueue::clock_ms`]'s clock, game update, frames queued after
+    /// the starting push), to set beside the underruns'.
+    pub starts: Vec<(u64, u64, u64)>,
 }
 
 /// The output's counters (diagnostics).
@@ -476,6 +486,7 @@ impl AudioQueue {
             switches: s.switches,
             switch_step: s.switch_step,
             join_step: s.join_step,
+            starts: s.starts[..s.started].to_vec(),
         }
     }
 
@@ -584,7 +595,7 @@ impl AudioQueue {
             now.duration_since(st.start).as_secs_f64(),
         );
         // until the queue is back at its target the mix plays as it is (a few blocks), and the clocks start with it
-        if !stretch_may_start(rate, st.stretcher.active(), self.queued(), block.len() / 2) {
+        if !stretch_may_start(rate, st.stretcher.active(), self.queued(), st.stretcher.first_push_frames(block.len() / 2, rate)) {
             rate = st.rate.hold();
         }
         st.last = rate;
@@ -627,6 +638,12 @@ impl AudioQueue {
             st.tail = [out[n - 4] + out[n - 3], out[n - 2] + out[n - 1]];
         }
         self.push_at(&st.stretcher.out, now);
+        if !was && st.stretcher.active() && st.started < UNDERRUN_SLOTS {
+            #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
+            let at = now.duration_since(epoch()).as_millis() as u64;
+            st.starts[st.started] = (at, u64::from(crate::media::updates()), self.queued() as u64);
+            st.started += 1;
+        }
     }
 
     fn push_at(&self, block: &[f32], now: Instant) {
@@ -1805,6 +1822,43 @@ mod tests {
         }
         let (look, full) = started_at.expect("the stretch starts in play");
         assert!(full >= target, "started on a queue of {full} frames, below the target {target} (look {look})");
+    }
+
+    /// The stretch's first block holds back its window: the queue must stay at its target after that push, not only
+    /// after a whole block (x-left, 2026-12-04: battle ×1.5, an underrun 0.13 s after the stretch started on a queue
+    /// that the first block left 1,390 frames short). Driven by the feeder's top-up on a queue the device drains, at
+    /// ×1.5 and ×2: from the engage on, the queue after each push never falls below the target less a block.
+    #[test]
+    fn the_stretchs_start_leaves_the_queue_full() {
+        let target = audio_target();
+        let block = 1600;
+        for rate in [1.5, 2.0] {
+            let input: Vec<f32> = (0..20 * block).flat_map(|i| {
+                #[allow(clippy::cast_precision_loss)]
+                let x = (i as f32 * 0.05).sin() * 0.3;
+                [x, x]
+            }).collect();
+            let mut s = crate::stretch::Stretcher::new(block);
+            let mut queued = 0usize;
+            let mut low_after_engage = usize::MAX;
+            let mut blocks = input.chunks(2 * block);
+            'run: for _ in 0..400 {
+                let (due, _) = ffx_host::audio::feed_due_to(target, Some(queued), 0, 0);
+                for _ in 0..due {
+                    let Some(b) = blocks.next() else { break 'run };
+                    let r = if stretch_may_start(rate, s.active(), queued, s.first_push_frames(block, rate)) { rate } else { 1.0 };
+                    s.process(b, r);
+                    queued += s.out.len() / 2;
+                    if s.active() {
+                        low_after_engage = low_after_engage.min(queued);
+                    }
+                }
+                // the device drains 4 ms a look, at 1×
+                queued = queued.saturating_sub(192);
+            }
+            assert!(low_after_engage != usize::MAX, "×{rate}: the stretch starts");
+            assert!(low_after_engage + 192 >= target, "×{rate}: the queue fell to {low_after_engage} frames at the start (target {target})");
+        }
     }
 
     #[test]

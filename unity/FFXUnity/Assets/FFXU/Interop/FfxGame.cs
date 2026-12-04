@@ -315,6 +315,7 @@ namespace FFXU.Interop
         [SerializeField] private long audio_stretch_in, audio_stretch_out, audio_stretch_blocks, audio_stretch_held, audio_stretch_switches, audio_clock_ms;
         [SerializeField] private bool audio_stretch_enabled = true;
         [SerializeField] private long[] audio_underrun_ms = Array.Empty<long>(), audio_underrun_updates = Array.Empty<long>();
+        [SerializeField] private long[] audio_stretch_start_ms = Array.Empty<long>(), audio_stretch_start_updates = Array.Empty<long>(), audio_stretch_start_queued = Array.Empty<long>();
         [SerializeField] private double audio_stretch_switch_step, audio_stretch_join_step, audio_stretch_gap_ms, audio_stretch_worst_gap_ms;
         [SerializeField] private int map, previous_map, entrance, story;
         [SerializeField] private int[] keys = Array.Empty<int>();
@@ -364,6 +365,11 @@ namespace FFXU.Interop
         /// <summary>The first underruns' times (ms on <see cref="AudioClockMs"/>'s clock) and game updates.</summary>
         public long[] AudioUnderrunMs => audio_underrun_ms;
         public long[] AudioUnderrunUpdates => audio_underrun_updates;
+        /// <summary>The stretch's first starts: times (ms on <see cref="AudioClockMs"/>'s clock), game updates, and frames
+        /// queued after the starting push.</summary>
+        public long[] AudioStretchStartMs => audio_stretch_start_ms;
+        public long[] AudioStretchStartUpdates => audio_stretch_start_updates;
+        public long[] AudioStretchStartQueued => audio_stretch_start_queued;
         public long AudioClockMs => audio_clock_ms;
         /// <summary>The game's clock less the sound's while the stretch runs, now and at most (two seconds after each
         /// start), in wall milliseconds; 0 at 1×.</summary>
