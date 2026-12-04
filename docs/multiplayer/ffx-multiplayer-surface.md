@@ -453,3 +453,27 @@ The boot id described above is now in ffx-multiplayer's mod main (909 tests pass
 - **Specs:** the mod's `docs/design.md` section 3.11 at `2e619f5`; the relay's `docs/protocol.md` at `0387818`.
 - **For a future FFXU client:** implement the BOOT bit and boot-scoped chat state with the chat client. Nothing
   changes now.
+
+## 2026-12-04: the mod's wss:// transport merged (mod main `a6f3694`)
+
+The native mod can now dial the relay over WebSocket as well as TCP (973 tests passed, none skipped). The wire is
+unchanged: the relay has served WebSocket since relay main `6e09755`.
+- **Server address:** one setting takes `host:port` (TCP), `ws://…` or `wss://…`. Blank means the public relay,
+  `wss://ffx-relay.xk.io/ffxmp`; this replaces the `wss://relay.ffx.xk.io/ffxmp` name noted earlier. A bad URL is an
+  error and never falls back to the public relay silently.
+- **WebSocket details:** offer subprotocols `ffxmp.v2` then `ffxmp.v1` (the relay's `docs/protocol.md` §1.1), send no
+  Origin header, use the OS trust store, and send no WebSocket keep-alive pings: the 1 s application Ping is enough,
+  and the relay charges for control frames.
+- **Dial budget** (the browser client matches it too, merged 2026-12-04): a fresh WebSocket connect gets 8 s to
+  open, then a separate 5 s for Hello to Welcome, then up to three retries with backoff (250, 500, 1000 ms). A
+  fresh TCP dial gets 2 s. A resume dial gets at most its remaining grace (2 s at most).
+- **Messages a client shows:**
+  - after the retries: "Can't reach the server (<cause>)", with the cause "the server did not answer in time" on
+    a timeout;
+  - an invalid address: exactly "That server address is not valid: use host:port, or wss://host/path for a
+    WebSocket relay";
+  - a relay Error before Welcome keeps its own text and isn't retried; "too many connections from this address"
+    is never retried.
+- **Spec:** the mod's `docs/design.md` §3.11 at `a6f3694`.
+- **For a future FFXU client:** WebSocket is needed only to dial the public relay, which is reached that way. A client
+  that uses raw TCP to its own relay needs nothing new.
