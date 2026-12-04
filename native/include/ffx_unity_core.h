@@ -68,6 +68,11 @@ int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t 
 /* Queues eight party slots (0xff for empty) on the game thread before a
  * subsequently queued battle. Completion appears in ffxu_request_results. */
 int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
+/* Self-checks only (lane B21): fills party actor `actor`'s Overdrive gauge
+ * to its full mark at the battle's first turn menu, as ffx-rust's
+ * battle-overdrive replay does. Refused (0) unless the process runs a
+ * --selftest-* check. The result appears in ffxu_request_results. */
+int32_t ffxu_selfcheck_full_gauge(ffxu_game *g, uint32_t actor);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
 /* Opt into front-end ownership before entering a stock save/load screen. */
 int32_t ffxu_set_owned_save_screen(ffxu_game *g, int32_t on);

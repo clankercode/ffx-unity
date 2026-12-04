@@ -26,6 +26,13 @@ namespace FFXU.Runtime.UI.Battle
         public int Index, Flags, IconType, IconNumber, Id, Slot = -1, Ctb, Tick;
         public readonly byte[] Name = new byte[NameBytes];
         public int NameLength;
+        /// <summary>The Overdrive gauge and its full mark (lane B21; 0 and 0 for a monster or an older view).</summary>
+        public int Limit, LimitMax;
+        /// <summary><c>MsCheckLeftWindow</c>: 1 a Trigger Command on offer, 2 an Overdrive it can pay (Left opens them).</summary>
+        public int Left;
+        public bool LimitFull => LimitMax > 0 && Limit >= LimitMax;
+        public bool TriggerReady => (Left & 1) != 0;
+        public bool OverdriveReady => (Left & 2) != 0;
         public bool InOrder => (Flags & 1) != 0;
         public bool Dead => (Flags & 2) != 0;
         public bool Haste => (Flags & 4) != 0;
@@ -54,6 +61,66 @@ namespace FFXU.Runtime.UI.Battle
         public bool Worn => InUse && WornBy != 0xff;
     }
 
+    /// <summary>A cell of the open command list (lane B21).</summary>
+    public struct ListCell
+    {
+        /// <summary>The game's empty cell, drawn blank.</summary>
+        public const int Empty = 0xff;
+        public int Id;
+        /// <summary><c>TOCheckBtlCommandUse</c>: below 0 the game greys it, -4 it draws nothing.</summary>
+        public int Usable;
+        public bool HasValue;
+        public uint Value;
+        /// <summary>It costs Overdrive gauge (the command's <c>limit_cost</c>): an Overdrive, not a Trigger Command.</summary>
+        public bool Overdrive;
+        public bool Blank => Id == Empty || Usable == -4;
+        public bool Locked => !Blank && Usable < 0;
+    }
+
+    /// <summary>
+    /// The open command list as the game lays it out (its record at <c>g_BtlActionDepth</c>): the columns its cursor
+    /// moves through (Down moves <see cref="Columns"/> entries, Right one), its cells and their numbers.
+    /// </summary>
+    public sealed class CommandList
+    {
+        public const int MaxCells = 200;
+        public bool Open;
+        public int Depth, Kind, Window, Actor, Columns = 1, Rows, First, Cursor;
+        /// <summary>The part whose number the cells carry: 2 item counts, 4 MP costs, 5 HP, 6 MP; 0 none.</summary>
+        public int ValuePart;
+        public int Count;
+        public readonly ListCell[] Cells = new ListCell[MaxCells];
+
+        public void Clear() { Open = false; Count = 0; Columns = 1; Cursor = -1; }
+
+        /// <summary>
+        /// The key tap that walks the game's cursor from <paramref name="from"/> toward <paramref name="to"/> in a list
+        /// of <paramref name="count"/> entries in <paramref name="columns"/> columns (0 when there). The game's
+        /// <c>dpad_move</c>: Up and Down move a whole line of entries, Left and Right one, clamped to the list. The
+        /// column goes first while the cell it reaches exists (a line's edge isn't crossed by Left or Right in a
+        /// grid); in a short last line the row goes first.
+        /// </summary>
+        public static int Step(int from, int to, int columns, int count = int.MaxValue)
+        {
+            if (from < 0 || to < 0 || from == to) return 0;
+            if (columns < 1) columns = 1;
+            int dc = to % columns - from % columns, dr = to / columns - from / columns;
+            if (columns > 1 && dc != 0 && (from + dc < count || dr == 0)) return dc > 0 ? Right : Left;
+            if (dr != 0) return dr > 0 ? Down : Up;
+            return dc > 0 ? Right : Left;
+        }
+
+        /// <summary>The fewest taps from <paramref name="from"/> to <paramref name="to"/> in <paramref name="columns"/> columns.</summary>
+        public static int Distance(int from, int to, int columns)
+        {
+            if (from < 0 || to < 0) return 0;
+            if (columns < 1) columns = 1;
+            return Math.Abs(to % columns - from % columns) + Math.Abs(to / columns - from / columns);
+        }
+
+        public const int Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd;
+    }
+
     /// <summary>
     /// The native battle view ("FXBV", native/include/ffx_unity_battle.h) parsed into reused storage: the turn order
     /// as the game's CTB window computes it, with and without the command being chosen.
@@ -76,6 +143,8 @@ namespace FFXU.Runtime.UI.Battle
         public readonly BattlerInfo[] Battlers = new BattlerInfo[MaxBattlers];
         public readonly TurnInfo[] Order = new TurnInfo[MaxTurns], Preview = new TurnInfo[MaxTurns];
         public readonly GrowthInfo[] Growth = new GrowthInfo[MaxCharacters];
+        /// <summary>The open command list (version 3 on; closed with an older library).</summary>
+        public readonly CommandList List = new();
 
         public BattleView()
         {
@@ -90,6 +159,7 @@ namespace FFXU.Runtime.UI.Battle
             BattlerCount = TurnCount = Overkills = GearCount = WindowCount = 0;
             GearKana = false;
             PreviewTargets = ActingTargets = WindowTargets = OverkillAp = 0;
+            List.Clear();
         }
 
         public BattlerInfo? Find(int index)
@@ -112,12 +182,16 @@ namespace FFXU.Runtime.UI.Battle
             if (length < 48 || U32(b, 0) != 0x56425846) return false;
             // version 1 has no gear rows (bytes 34, 42 and 43 are 0 there) and none of the game's window
             int version = U16(b, 4);
-            if (version != 1 && version != 2) return false;
+            if (version < 1 || version > 3) return false;
             int header = U16(b, 6), battlers = b[30], turns = b[31], size = b[40], characters = b[41];
             int gear = version < 2 ? 0 : U16(b, 34), gearSize = version < 2 ? 0 : b[43];
             int window = version < 2 || header < 49 ? 0 : b[48];
             if (header < 48 || size < 12 || gear > 0 && gearSize < 8) return false;
-            if (length < header + battlers * size + 8 * turns + 12 * characters + 4 * window + gear * gearSize) return false;
+            // version 3: the open command list (header bytes 52..67), its cells last
+            bool hasList = version >= 3 && header >= 68;
+            int cells = hasList ? U16(b, 64) : 0, cellSize = hasList ? b[66] : 0;
+            if (cells > 0 && cellSize < 8) return false;
+            if (length < header + battlers * size + 8 * turns + 12 * characters + 4 * window + gear * gearSize + cells * cellSize) return false;
             Update = U32(b, 8);
             InBattle = b[12] != 0; HasPreview = b[13] != 0; PreviewActor = b[14]; PreviewRank = b[15];
             PreviewTargets = U32(b, 16); PreviewCommand = U16(b, 20); ActingActor = b[22]; CtbHidden = b[23] != 0;
@@ -132,6 +206,8 @@ namespace FFXU.Runtime.UI.Battle
                 x.Id = U16(b, o + 4); x.Slot = (short)U16(b, o + 6); x.Ctb = b[o + 8]; x.Tick = b[o + 10];
                 x.NameLength = Math.Min(Math.Min((int)b[o + 9], BattlerInfo.NameBytes), size - 12);
                 Array.Copy(b, o + 12, x.Name, 0, x.NameLength);
+                bool limits = size >= 12 + BattlerInfo.NameBytes + 3;
+                x.Limit = limits ? b[o + 52] : 0; x.LimitMax = limits ? b[o + 53] : 0; x.Left = limits ? b[o + 54] : 0;
             }
             int at = header + battlers * size;
             TurnCount = Math.Min(turns, MaxTurns);
@@ -163,6 +239,21 @@ namespace FFXU.Runtime.UI.Battle
                 int o = at + gearSize * k;
                 Gear[k].Id = U16(b, o); Gear[k].NameRecord = U16(b, o + 2); Gear[k].InUse = b[o + 4] != 0;
                 Gear[k].Flags = b[o + 5]; Gear[k].Character = b[o + 6]; Gear[k].WornBy = b[o + 7];
+            }
+            at += gear * gearSize;
+            if (hasList && b[52] != 0)
+            {
+                var l = List;
+                l.Open = true; l.Depth = (sbyte)b[53]; l.Kind = b[54]; l.Window = b[55]; l.Actor = b[56];
+                l.Columns = Math.Max(1, (int)b[57]); l.Rows = b[58]; l.ValuePart = b[59];
+                l.First = (short)U16(b, 60); l.Cursor = (short)U16(b, 62);
+                l.Count = Math.Min(cells, CommandList.MaxCells);
+                for (int k = 0; k < l.Count; k++)
+                {
+                    int o = at + cellSize * k;
+                    ref var c = ref l.Cells[k];
+                    c.Id = U16(b, o); c.Usable = (sbyte)b[o + 2]; c.HasValue = (b[o + 3] & 1) != 0; c.Overdrive = (b[o + 3] & 2) != 0; c.Value = U32(b, o + 4);
+                }
             }
             return true;
         }
