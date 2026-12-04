@@ -49,6 +49,20 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.EndTail(.2, 0), Is.EqualTo(.5), "a stopped rate counts as a quarter: still bounded");
         }
 
+        /// <summary>The game's fade is shown at the picture's moment: a fade-out the game starts at movie time 10 s does not
+        /// darken a picture still showing 9.8 s.</summary>
+        [Test]
+        public void TheFadeMeetsThePictureNotTheGamesFrame()
+        {
+            var ring = new MovieView.FadeRing();
+            var clear = new UnityEngine.Color(0, 0, 0, 0);
+            var dark = new UnityEngine.Color(0, 0, 0, .5f);
+            for (double t = 9; t < 10; t += 1 / 30.0) Assert.That(ring.At(t, t - .2, clear), Is.EqualTo(clear));
+            Assert.That(ring.At(10, 9.8, dark), Is.EqualTo(clear), "the picture is 0.2 s behind: not dark yet");
+            Assert.That(ring.At(10.2, 10.0, dark), Is.EqualTo(dark), "the picture reached the fade");
+            Assert.That(ring.At(1, .8, clear), Is.EqualTo(clear), "a restart starts the ring again");
+        }
+
         [Test]
         public void AtOtherSpeedsTheDecoderSeeksToCatchUpFromMoreThanASecondBehind()
         {
