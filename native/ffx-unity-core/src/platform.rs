@@ -326,8 +326,15 @@ struct StretchState {
     /// The stretch's first starts: (milliseconds on the underruns' clock, game update, frames queued after the push).
     starts: [(u64, u64, u64); UNDERRUN_SLOTS],
     started: usize,
+    /// The last pushes' ends: (frames out, mixed frames the stretch had used up), oldest first in a ring at `marks_at`,
+    /// to map the frames played back onto the mix (a queue filled at several rates has no one rate to divide by).
+    marks: [(u64, u64); MARKS],
+    marks_at: usize,
     start: Instant,
 }
+
+/// Pushes remembered for [`AudioQueue::heard_frames`]: two seconds of blocks, far more than the queue holds.
+const MARKS: usize = 64;
 
 impl StretchState {
     /// The step across the join into `out` (its second difference, left + right) over `out`'s own mean step.
@@ -366,6 +373,8 @@ impl Default for StretchState {
             switch_step: 0.0,
             join_step: 0.0,
             tail: [0.0; 2],
+            marks: [(0, 0); MARKS],
+            marks_at: 0,
             starts: [(0, 0, 0); UNDERRUN_SLOTS],
             started: 0,
             start: Instant::now(),
@@ -447,6 +456,33 @@ impl AudioQueue {
     /// Drops what the time-stretch holds (the queue it feeds was cleared).
     fn reset_stretch(&self) {
         lock(&self.stretch).stretcher.reset();
+    }
+
+    /// The mixed frames heard so far: the frames played back (out of the stretch, less those still queued), mapped
+    /// onto the mix through the last pushes' ends (linear within a push: within a splice, under 14 ms). Diagnostics
+    /// for the movie's sync check.
+    #[must_use]
+    pub fn heard_frames(&self) -> f64 {
+        let st = lock(&self.stretch);
+        #[allow(clippy::cast_precision_loss)] // frames
+        let played = st.frames_out.saturating_sub(self.queued() as u64) as f64;
+        let mut after: Option<(u64, u64)> = None;
+        // newest first: the first mark at or before the played frames, and the one after it
+        for k in 1..=MARKS {
+            let m = st.marks[(st.marks_at + MARKS - k) % MARKS];
+            #[allow(clippy::cast_precision_loss)]
+            if (m.0 as f64) <= played {
+                #[allow(clippy::cast_precision_loss)]
+                return match after {
+                    Some(a) if a.0 > m.0 => {
+                        m.1 as f64 + (played - m.0 as f64) * (a.1 - m.1) as f64 / (a.0 - m.0) as f64
+                    }
+                    _ => m.1 as f64,
+                };
+            }
+            after = Some(m);
+        }
+        0.0
     }
 
     /// The first underruns, as (milliseconds since the first start, game update) pairs, oldest first.
@@ -641,6 +677,8 @@ impl AudioQueue {
             let n = out.len();
             st.tail = [out[n - 4] + out[n - 3], out[n - 2] + out[n - 1]];
         }
+        st.marks[st.marks_at] = (st.frames_out, st.frames_in - st.stretcher.held_frames() as u64);
+        st.marks_at = (st.marks_at + 1) % MARKS;
         self.push_at(&st.stretcher.out, now);
         if !was && st.stretcher.active() && st.started < UNDERRUN_SLOTS {
             #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
@@ -1863,6 +1901,21 @@ mod tests {
             assert!(low_after_engage != usize::MAX, "×{rate}: the stretch starts");
             assert!(low_after_engage + 192 >= target, "×{rate}: the queue fell to {low_after_engage} frames at the start (target {target})");
         }
+    }
+
+    /// The frames heard map back onto the mix through each push (a queue filled at several rates): at 1× every played
+    /// frame is a mixed frame, so with the stretch bypassed the heard frames are the played ones exactly.
+    #[test]
+    fn the_heard_frames_follow_the_played_ones_through_the_pushes() {
+        let q = running_queue();
+        for v in [0.1, 0.2, 0.3, 0.4] {
+            q.push(&block(v));
+        }
+        assert!((q.heard_frames() - 0.0).abs() < 1e-9, "nothing played yet");
+        let _ = ask(&q, 2400);
+        assert!((q.heard_frames() - 2400.0).abs() < 1e-9, "{}", q.heard_frames());
+        let _ = ask(&q, 2000);
+        assert!((q.heard_frames() - 4400.0).abs() < 1e-9, "{}", q.heard_frames());
     }
 
     #[test]
