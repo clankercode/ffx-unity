@@ -430,3 +430,20 @@ does, beyond the merge notice:
 - **A mark in another room** shows as a notice, "<name> pinged room N", not on the minimap.
 - **For a future FFXU client:** the same rules apply; the spec and the byte vectors are as listed above. Nothing
   changes now.
+
+## 2026-12-04: the boot id merged in the mod's chat (mod main `2e619f5`)
+
+The boot id described above is now in ffx-multiplayer's mod main (909 tests passed). Protocol 2 only.
+- **Decoder:** read `boot` only when features bit 1 is set. Refuse a Welcome that has the bit but no boot, a boot of
+  0, or 8 extra bytes without the bit. A relay without BOOT answers features 0, so no fallback to v1 is needed.
+- **Same boot on a fresh Welcome:** keep the chat state. **Another or no boot:** drop the seen message ids and
+  history cursors, forget the last DM partner, and detach DM threads (their text stays, but they can't be sent to).
+  Blocks follow names.
+- **Lines missed during a resumed outage** (World and Region history above the scope's ChatHistoryDone mark) count as
+  unread, with no notice and no speech bubble. A gap in sequence numbers adds one system line, "Earlier messages
+  were missed."
+- **The relay side** (branch `welcome-boot`, `0387818`) ships with the relay's chat merge; it isn't on the public
+  relay yet.
+- **Specs:** the mod's `docs/design.md` section 3.11 at `2e619f5`; the relay's `docs/protocol.md` at `0387818`.
+- **For a future FFXU client:** implement the BOOT bit and boot-scoped chat state with the chat client. Nothing
+  changes now.
