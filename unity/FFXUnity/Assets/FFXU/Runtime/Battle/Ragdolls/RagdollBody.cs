@@ -42,7 +42,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
         // Direct: the weapon's own parts keep the pose they had when it fell (the game's matrices for them carry the
         // holder's place); its root follows the hand
         public readonly StateView3D.BodyOverride WeaponOver = new() { Direct = true, OwnsRoot = true, KeepShown = true };
-        public Matrix4x4 WeaponGrip;
+        /// <summary>The weapon's root in the hand's frame (world units), and its turn against the hand's.</summary>
+        public Vector3 WeaponGripAt;
+        public Quaternion WeaponGripTurn = Quaternion.identity;
+        /// <summary>The blade's tip (its farthest bone) in the hand's frame at the fall: the check measures against it.</summary>
+        public Vector3 WeaponTip;
 
         // ---- for the checks ----
         public float MostSpeed, PushedSpeed;

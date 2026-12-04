@@ -191,10 +191,10 @@ namespace FFXU.Runtime
                         + $"its hips {hips.y - director.FloorHeight:F1} above, joints apart at most {rig.Stretch():F2}), inside the arena ({inside:F1} from its edge); "
                         + $"fastest {body.MostSpeed:F1} units/s, {director.Rescues} rescue(s) from under the floor");
                     _restAt = hips;
-                    // the weapon in the hand: its drawn middle near the hand (a sword is about a fighter's half long)
+                    // the weapon in the hand: the blade's tip, as drawn, where the hand held it at the fall
                     float weapon = RagdollDirector.WeaponFromHand(world, body);
-                    Verdict(body.WeaponSlot < 0 || weapon >= 0 && weapon < 12f, body.WeaponSlot < 0 ? "no weapon held"
-                        : $"its weapon stayed in its hand: the weapon's middle {weapon:F1} from the hand (a fighter is about 18 tall)");
+                    Verdict(body.WeaponSlot < 0 || weapon >= 0 && weapon < 3f, body.WeaponSlot < 0 ? "no weapon held"
+                        : $"its weapon stayed in its hand: the blade's tip {weapon:F2} units from where the hand held it at the fall (a fighter is about 18 tall)");
                     Shot(_step == Step.Refall ? "lying-again" : "lying", s);
                     Next(_step == Step.Refall ? Step.Summon : Step.Switch, now);
                     break;
