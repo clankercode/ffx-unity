@@ -387,3 +387,14 @@ ffx-wasm's `mpweb` lane. It's a design only, with no code yet.
   - **Byte vectors:** `fixtures/coop-start-vectors.json` in the same lane.
   - **For a future FFXU client joining Co-op:** decode Start, Reel and Limit as a spectator first, and treat a Pose
     with gait -1 as a spectator.
+
+## 2026-12-04: the AI random stream diverges while guests wait for Go (open)
+
+ffx-wasm found this in shared battles; there's no fix yet.
+- **What lands exactly:** the battle's random seed, on every client.
+- **What diverges:** the event-script and monster-AI random stream (`brnd[2]`). It keeps drawing every frame while
+  a guest holds at battle status `0x16` waiting for Go. Clients hold for different numbers of frames, so that stream
+  differs between them by the time the battle runs.
+- **Under discussion** between ffx-wasm and ffx-multiplayer: re-seed `brnd[2]`, or send its state, when Go releases.
+- **For a future FFXU client in a shared battle:** follow whichever fix they settle on; until then, a co-op battle's
+  monster AI can differ between clients. Nothing changes now.
