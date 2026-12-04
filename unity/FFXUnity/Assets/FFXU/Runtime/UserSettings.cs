@@ -67,6 +67,10 @@ namespace FFXU.Runtime
         public bool AnywhereSaves = true;
         public int QuickSlots = 10;
 
+        // lane B16 (pickup-toasts): "Item pickups: Toast / Classic message" on the Game page. False (the default): what a
+        // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
+        public bool ClassicPickups;
+
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 
