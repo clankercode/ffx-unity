@@ -272,7 +272,12 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     its left page for the one choosing (`MsCheckLeftWindow`), a tab over the
     window says "Overdrive", "Trigger" or both; Left, or a click on the tab,
     opens it. On that page each row says whether it is an Overdrive (it costs
-    the gauge) or a Trigger Command.
+    the gauge) or a Trigger Command. Proven in play: the Overdrive tab in the
+    Sinspawn tutorial (field 86 from developer save 1, where the game fills
+    Tidus's gauge). The Trigger half is proven only by the native and EditMode
+    tests: at Tros (developer save 4, `--battle=4,0,0`) the game did not offer
+    Pincer Attack (`MsCheckLeftWindow` 2, not 3), and no developer save tried
+    reaches a Trigger battle.
   - **Cost.** The help and status lines are read again only when the game's
     update changes. `--battle-ui-profile` logs the native battle read's
     game-thread time. Measured on x-left (exclusive, Tros, save 4) with the
