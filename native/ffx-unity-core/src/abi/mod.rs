@@ -19,6 +19,7 @@ pub(crate) mod message_text;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;
 mod setup;
+mod texanim; // lane B19 (room-animations)
 
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicBool, Ordering};
