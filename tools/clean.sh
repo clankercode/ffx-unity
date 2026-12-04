@@ -13,6 +13,7 @@
 #     .build/player and the progress-build staging.
 # Removed once published (FFXU_PROGRESS_DIR/NNN-*/ exists), except the newest: progress-build staging,
 #   .build/release-NNN and .scratch/release-NNN-* folders.
+# Removed when no checkout builds from it: old patched ffx-rust copies in .build/ffx-rust-patched/.
 # Never removed: anything a running process uses (its program or working folder), .scratch/refs, the
 #   Unity mirror and lock, gd-ffx state, the sweep's data, the Cargo targets, anything outside the repo.
 # Listed only: worktrees with no unlanded commits and nothing uncommitted. Remove each with
@@ -72,6 +73,29 @@ fi
 while IFS= read -r -d '' dir; do
     drop "${dir#./}" "temporary Unity project"
 done < <(find .scratch -maxdepth 1 -type d -name 'unity-head.*' -mmin "+$age" -print0)
+
+# patched ffx-rust copies (tools/ffx-rust-source.sh) that no checkout builds from: each patch change
+# makes a new one (about 95 MB). Kept: the one the current patch list makes, any a checkout's
+# native/.cargo/config.toml names, and any in use.
+if [[ -d .build/ffx-rust-patched ]]; then
+    wanted=$(
+        { [[ -x tools/ffx-rust-source.sh ]] && FFX_RUST_DIR='' tools/ffx-rust-source.sh 2>/dev/null || true
+          for cfg in native/.cargo/config.toml "$wt_root"/*/native/.cargo/config.toml; do
+              [[ -f $cfg ]] && sed -n 's|.*path = "\([^"]*\)/crates/ffx-host".*|\1|p' "$cfg"
+          done
+        } | sed -n 's|.*/\.build/ffx-rust-patched/\([^/]*\)$|\1|p' | sort -u)
+    while IFS= read -r -d '' dir; do
+        name=${dir##*/}
+        [[ $name == .tmp-* ]] && continue   # a copy being made right now (ffx-rust-source.sh's lock)
+        grep -qxF -- "$name" <<<"$wanted" && continue
+        used "$main/.build/ffx-rust-patched/$name" && continue
+        path=".build/ffx-rust-patched/$name"
+        kb=$(du -sk -- "$path" | cut -f1)
+        freed=$((freed + kb))
+        printf '%8s  %s  (patched ffx-rust copy no checkout builds from)\n' "$(numfmt --to=iec $((kb * 1024)))" "$path"
+        if (( apply )); then rm -rf -- "$path"; fi
+    done < <(find .build/ffx-rust-patched -mindepth 1 -maxdepth 1 -type d -print0)
+fi
 
 # player copies; the copy's change time (ctime), as rsync -a keeps the build's own mtime
 while IFS= read -r -d '' exe; do
