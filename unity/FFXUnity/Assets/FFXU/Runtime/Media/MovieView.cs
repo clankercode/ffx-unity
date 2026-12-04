@@ -18,6 +18,8 @@ namespace FFXU.Runtime.Media
     {
         public static MovieView? Instance { get; private set; }
         public MoviePlayback Playback { get; private set; } = new();
+        /// <summary>True while a movie is open (playing or waiting for a skip to finish).</summary>
+        public bool IsActive => _active != null;
         public bool PictureVisible => _visible;
         public string MovieName => _active?.name ?? "";
         /// <summary>The volume (0..1) of a replacement movie's own soundtrack (its VideoPlayer's AudioSource), on top
@@ -49,6 +51,8 @@ namespace FFXU.Runtime.Media
         private Task<string>? _stock;
         private AudioReplacements.Movie? _replacement;
         private bool _visible, _failed, _requested, _muted;
+        /// <summary>The movie speed cap has been logged (once a run).</summary>
+        private static bool _capLogged;
         /// <summary>A skip was asked for this open: the picture stays black and the movie muted until Close.</summary>
         private bool _skipping;
         private bool _ahead;
@@ -65,6 +69,9 @@ namespace FFXU.Runtime.Media
         private readonly RateMeter _rate = new();
         /// <summary>The movie time (seconds) the picture should show, from the last update; for the self-test.</summary>
         internal double TargetTime { get; private set; }
+        /// <summary>For the checks: the movie sound heard (seconds) and the rate it is heard at, as the follower last used them.</summary>
+        internal double HeardForTest { get; private set; }
+        internal double HeardRateForTest { get; private set; }
         /// <summary>The decoder's frame minus <see cref="TargetTime"/> in movie seconds, both from the last update (0 before
         /// the first frame); for the self-test.</summary>
         internal double ShownLead { get; private set; }
@@ -74,6 +81,9 @@ namespace FFXU.Runtime.Media
         /// <summary>Movie seconds the picture is held behind the game's movie frame for its sound (the heard sound's clock),
         /// from the last update; for the self-test.</summary>
         internal double HeardBehind { get; private set; }
+        /// <summary>For the checks: the picture is held (a frame ahead of the heard sound), and how many holds so far.</summary>
+        internal bool HoldingForTest => _ahead;
+        internal int HoldsForTest { get; private set; }
         private float _master = 1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -251,7 +261,13 @@ namespace FFXU.Runtime.Media
             // The stock movie's sound comes through the game's mix (the native queue, the time-stretch, Unity's DSP
             // buffer): the heard sound is the picture's clock (B18), so lip-sync holds by construction whatever the
             // game's speed does. A replacement with its own soundtrack is Unity's sound: the game's frame as it is.
-            double speed = game.Speed;
+            // the speed the game runs at (a full-screen movie may cap the one asked for)
+            double speed = game.RunningSpeed;
+            if (!_capLogged && speed < game.Speed - 1e-6)
+            {
+                _capLogged = true;
+                Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName} plays at most at ×{speed:G} (asked ×{game.Speed:G}): the picture keeps lip sync up to there"));
+            }
             double now = Time.realtimeSinceStartupAsDouble;
             double measured = _rate.Observe(state.frame, now, paused, speed);
             bool ownSound = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0;
@@ -275,6 +291,7 @@ namespace FFXU.Runtime.Media
             if (follow && _active.looping && _video.length > 0)
                 lead -= Math.Round(lead / _video.length) * _video.length;
             TargetTime = time;
+            (HeardForTest, HeardRateForTest) = (heard, heardRate);
             ShownLead = _video.frame >= 0 && _video.frameRate > 0 ? Wrap(_video.frame / _video.frameRate - time) : 0;
             if (_seek.Decide(_video.frame >= 0, _video.canSetTime, time, lead, now, follow, paused, rate, _active.looping,
                     _video.length, last) is double to)
@@ -290,7 +307,9 @@ namespace FFXU.Runtime.Media
                 _video.playbackSpeed = playbackSpeed;
             // A movie that does not loop holds its last frame: a VideoPlayer past its end would start over.
             bool atEnd = !_active.looping && _video.frameCount > 0 && _video.frame >= (long)_video.frameCount - 1;
+            bool wasAhead = _ahead;
             _ahead = onSound ? HoldOnSound(_ahead, lead, _video.frameRate, rate) : HoldAhead(follow, _ahead, lead);
+            if (_ahead && !wasAhead) HoldsForTest++;
             if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)

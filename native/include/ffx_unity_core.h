@@ -68,6 +68,11 @@ int32_t ffxu_request_battle(ffxu_game *g, int64_t field, int64_t group, int64_t 
 /* Queues eight party slots (0xff for empty) on the game thread before a
  * subsequently queued battle. Completion appears in ffxu_request_results. */
 int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
+/* Self-checks only (lane B21): fills party actor `actor`'s Overdrive gauge
+ * to its full mark at the battle's first turn menu, as ffx-rust's
+ * battle-overdrive replay does. Refused (0) unless the process runs a
+ * --selftest-* check. The result appears in ffxu_request_results. */
+int32_t ffxu_selfcheck_full_gauge(ffxu_game *g, uint32_t actor);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
 /* Opt into front-end ownership before entering a stock save/load screen. */
 int32_t ffxu_set_owned_save_screen(ffxu_game *g, int32_t on);
@@ -115,6 +120,8 @@ int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
+/* The speed the game runs at now: ffxu_speed, or a full-screen movie's cap below it. */
+double ffxu_speed_running(ffxu_game *g);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
  * the mix's stretch rate now: a stock movie's picture clock. */

@@ -158,6 +158,13 @@ namespace FFXU.Runtime
                     // thread's stacks (default 100; B18 looks at movies' ~20 ms waits with it)
                     if (GameSettings.Arg("host-hitch-ms") is { } hitchMs && int.TryParse(hitchMs, out int hitch) && hitch >= 0)
                         Environment.SetEnvironmentVariable("FFX_HOST_HITCH_MS", hitch.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    // --battle-ui-profile (diagnostics, lane B21): the native battle view logs its game-thread cost
+                    if (GameSettings.Flag("battle-ui-profile")) Environment.SetEnvironmentVariable("FFXU_BATTLE_PROFILE", "1");
+                    // --game-movie-decode (diagnostics, B18's A/B): the game decodes the full-screen movie's picture as it
+                    // did before slice 3 (FFXU never draws it: MovieView plays the movie)
+                    if (GameSettings.Flag("game-movie-decode")) Environment.SetEnvironmentVariable("FFXU_GAME_MOVIE_DECODE", "1");
+                    // --movie-speed-cap=N (diagnostics, B18's measurement): the highest speed a full-screen movie plays at
+                    if (GameSettings.Arg("movie-speed-cap") is { } cap) Environment.SetEnvironmentVariable("FFXU_MOVIE_SPEED_CAP", cap);
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
                     // One source: the PC menu's Text language (or --language) wins; when it is "Game default", the setup
@@ -401,6 +408,7 @@ namespace FFXU.Runtime
         /// Presses queue: two calls make two distinct presses. Cleared when the window loses focus (not when a view captures).
         /// </summary>
         public void TapUpdates(int scan, int updates = 2) => _input.TapUpdates(scan, updates);
+        internal void ClearTap(int scan) => _input.ClearTap(scan);
 
         private bool Fail(string why)
         {

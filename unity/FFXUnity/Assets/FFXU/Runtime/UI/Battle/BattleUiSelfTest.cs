@@ -20,7 +20,14 @@ namespace FFXU.Runtime.UI.Battle
     /// contact sheet, and logs which of those frames redrew it. <c>--battle-ui-hover</c> walks the command window
     /// (and one level of its sub-menus) with the game's own cursor before the first command is given: for every
     /// command under the cursor it compares the bar's rows with the rows of the game's own CTB window at that
-    /// moment, saves a picture, and saves one more while the rows slide to a changed order.
+    /// moment, saves a picture, and saves one more while the rows slide to a changed order. <c>--battle-ui-walk</c>
+    /// (lane B21, <see cref="BattleWalkCheck"/>) walks every list the game lays out in columns by key and by pointer
+    /// before the first command is given, and checks that the game's cursor lands where it was sent.
+    /// <c>--battle-ui-item</c> then uses the first item and waits for the game's status line;
+    /// <c>--battle-ui-command=Steal</c> instead uses that top command on its first target, passing the turns of
+    /// characters who lack it with Attack (<c>--party=HEX</c> picks the battle party, as for the pose check).
+    /// <c>--battle-ui-full-gauge=ACTOR</c> has the native library fill that party actor's Overdrive gauge at the
+    /// first turn menu (self-checks only), for the Overdrive gauge and tab.
     ///
     /// The gear exchange opens only with 200 pieces of gear held, which no developer save has. With pictures asked
     /// for, the check ends by laying that screen out from a made-up state (<see cref="BattleEndView.Staged"/>): the
@@ -33,6 +40,27 @@ namespace FFXU.Runtime.UI.Battle
         private int _phase, _frame, _taps, _shots, _resultState = -1;
         private double _entered, _started, _readySince = -1, _nextTap, _segmentAt, _doneAt = -1;
         private string? _shotDir;
+        private BattleWalkCheck? _walk;
+        private bool _item;
+        private int _itemRow, _itemStep;
+        private double _statusAt;
+        private string _itemSummary = "", _statusSeen = "", _overdriveSummary = "", _statusAfter = "", _statusLast = "";
+        private int _statusLines;
+        /// <summary><c>--battle-ui-command=NAME</c>: the top command to use instead of an item (e.g. Steal), on its first target.</summary>
+        private string? _command;
+        /// <summary>Turns passed with Attack while the acting character lacks <see cref="_command"/>; whether this one's target was confirmed.</summary>
+        private int _turnsPassed;
+        /// <summary>The top command whose list is looked in for <see cref="_command"/> (-1 not yet, MaxValue none left).</summary>
+        private int _subRow = -1;
+        private bool _passConfirmed;
+        /// <summary>The item confirmed (id, count then; -1 none) and whether its action was seen running.</summary>
+        private int _itemId = -1, _itemCount = -1;
+        private bool _actionSeen;
+        /// <summary><c>--battle-ui-full-gauge</c>'s actor (-1 none): phase 1 waits for its gauge to read full.</summary>
+        private int _fullGauge = -1;
+        private string? _clipDir;
+        private int _clipFrames;
+        private string _walkSummary = "";
         private bool _finish, _cost, _sequence, _hover, _sawCount, _sawGil, _sawLetters, _sawTarget;
         private string _summary = "";
         // the cost measurement
@@ -60,11 +88,26 @@ namespace FFXU.Runtime.UI.Battle
             _cost = GameSettings.Flag("battle-ui-cost");
             _sequence = GameSettings.Flag("battle-ui-sequence");
             _hover = GameSettings.Flag("battle-ui-hover");
+            if (GameSettings.Flag("battle-ui-walk")) _walk = new BattleWalkCheck();
+            _command = GameSettings.Arg("battle-ui-command");
+            _item = _walk != null && (GameSettings.Flag("battle-ui-item") || _command != null);
+            // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
+            _clipDir = GameSettings.Arg("battle-ui-clip");
+            if (_clipDir != null && _walk != null)
+            {
+                _clipDir = Path.GetFullPath(_clipDir);
+                Directory.CreateDirectory(_clipDir);
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                _walk.TapGap = 0.45;
+            }
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
         private void OnDestroy()
         {
+            _walk?.Release();
+            if (_clipTexture != null) { _clipTexture.Release(); Destroy(_clipTexture); }
             _gpuRecorder.Dispose(); _mainRecorder.Dispose(); _allocRecorder.Dispose();
         }
 
@@ -75,7 +118,14 @@ namespace FFXU.Runtime.UI.Battle
             double now = Time.realtimeSinceStartupAsDouble;
             var data = BattleData.Shared;
             if (now - _started > GameSettings.Int("selftest-timeout", 240))
-            { Finish(false, $"timed out in phase {_phase} (battle {host.View.Current?.World.Battle}, results {host.View.Current?.Menus.BattleEnd.Open}, taps {_taps})"); return; }
+            {
+                // a picture of where it stuck (a scripted battle's own window, a scene that never hands over)
+                Shot("timeout");
+                var stuck = host.View.Current;
+                Finish(false, $"timed out in phase {_phase} (battle {stuck?.World.Battle}, results {stuck?.Menus.BattleEnd.Open}, taps {_taps}, "
+                    + $"messages {stuck?.Messages.Count ?? 0}, command depth {stuck?.Menus.BattleDepth}, cursor {ui.Battle.Commands.Cursor})");
+                return;
+            }
             if (host.Game == null || host.View.Current is not { } s || BattleHudView.Current is not { } hud) return;
             _frame++;
             var end = s.Menus.BattleEnd;
@@ -87,16 +137,61 @@ namespace FFXU.Runtime.UI.Battle
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
+                    if (GameSettings.Arg("party") is { Length: 16 } party)
+                    {
+                        var bytes = new byte[8];
+                        for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                        Debug.Log(host.Game.SetBattleParty(bytes) ? $"ffx battle-ui: battle party {party}" : "ffx battle-ui: --party not written");
+                    }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle"); break; }
+                    // the Overdrive proof: no developer save has a full gauge, so the native library fills one at the
+                    // first turn menu (self-checks only)
+                    if (GameSettings.Arg("battle-ui-full-gauge") is { } gauge && int.TryParse(gauge, out int gaugeActor))
+                    {
+                        if (!host.Game.SelfCheckFullGauge(gaugeActor)) { Finish(false, "the full gauge was refused: " + host.Error); break; }
+                        _fullGauge = gaugeActor;
+                    }
                     Next(now); break;
                 // the command window is open: the bar shows the order with the chooser on top
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                     && now - _entered > 1.5 && (hud.Portraits.Pending == 0 || now - _entered > 25):
+                    if (_fullGauge >= 0 && data.View.Find(_fullGauge) is { } filled && !filled.LimitFull)
+                    {
+                        if (now - _entered > 6.5) { Finish(false, $"actor {_fullGauge}'s gauge is not full 5 s into the battle ({filled.Limit}/{filled.LimitMax}, left {filled.Left})"); break; }
+                        break;
+                    }
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
+                    if (!CheckOverdrive(ui, hud, data, out _overdriveSummary)) { Finish(false, _overdriveSummary); break; }
                     Shot("bar-choosing");
+                    if (_walk != null) { _phase = 40; _entered = now; break; }
                     if (_shotDir != null) { _phase = 30; _entered = now; break; }
                     if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
                     Tap(host, now); Next(now); break;
+                // lane B21: the lists in columns walked by key and by pointer, then on as without it
+                case 40:
+                    if (_clipDir != null) StartCoroutine(ClipFrame());
+                    int walked = _walk!.Tick(s, ui, host, now);
+                    if (_walk.Picture) { _walk.Picture = false; Shot("walk-grid-" + _shots); }
+                    if (walked < 0) { Finish(false, _walk.Why); break; }
+                    if (walked == 0) break;
+                    _walkSummary = _walk.Summary + (_clipDir != null ? $"; clip {_clipFrames} frame(s)" : "");
+                    Shot("walk-done");
+                    if (_item) { _phase = 50; _entered = _statusAt = now; _itemRow = 0; break; }
+                    if (_shotDir != null) { _phase = 30; _entered = now; break; }
+                    if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
+                    Tap(host, now); _phase = 2; _entered = now; break;
+                // lane B21: an item used from the Item list (the list that counts items), then the game's status line
+                case 50:
+                    if (UseItem(s, ui, host, now) is { } used)
+                    {
+                        if (!used.Pass) { Finish(false, used.Why); break; }
+                        _itemSummary = used.Why;
+                        // --battle-ui-stop-after-item: a long battle (Tros) need not be fought out for this proof
+                        if (GameSettings.Flag("battle-ui-stop-after-item"))
+                        { Finish(true, $"battle UI (stopped after the item): {_walkSummary}; {_itemSummary}; {_overdriveSummary}"); break; }
+                        Tap(host, now); _phase = 3; _entered = now;
+                    }
+                    break;
                 // A command list longer than the window, laid out from made-up ids (fifteen items): the cursor at the
                 // list's top, then scrolled down and moved back to its middle, then at its end. The rows scroll under
                 // the cursor and the window keeps its height.
@@ -218,7 +313,8 @@ namespace FFXU.Runtime.UI.Battle
                     _phase = 6; _staged = true; break;
                 case 6 when !end.Open && (_staged || _shotDir == null):
                     Finish(true, $"battle UI: the bar ({_rowsSeen} rows, {_portraitsSeen} avatars{(_sawLetters ? ", lettered fiends" : "")}), "
-                        + $"{(_sawTarget ? "the target preview, " : "")}the results ({_summary}); {_shots} picture(s)"); break;
+                        + $"{(_sawTarget ? "the target preview, " : "")}the results ({_summary}); {_shots} picture(s)"
+                        + (_walk != null ? $"; {_walkSummary}" : "") + (_item ? $"; {_itemSummary}" : "") + $"; {_overdriveSummary}"); break;
                 case 6 when (int)end.State != _resultState && now - _entered > 0.7:
                     _resultState = (int)end.State;
                     Debug.Log($"ffx battle-ui: results state {end.State}: {end.Items.Count} item(s), gear full {end.GearFull}");
@@ -316,6 +412,172 @@ namespace FFXU.Runtime.UI.Battle
                     if (settled && m.BattleDepth == 0 && m.BattleCursor > 0) Press(host, UpKey, now);
                     return false;
             }
+        }
+
+
+        /// <summary>Top commands that may open a list: every usable row but the first (Attack goes to a target).</summary>
+        private static bool HasSubLists(CommandList list) => FirstSubList(list, 0) >= 0;
+
+        private static int FirstSubList(CommandList list, int from)
+        {
+            for (int i = Math.Max(1, from); i < Math.Min(list.Count, 10); i++)
+                if (!list.Cells[i].Blank && !list.Cells[i].Locked) return i;
+            return -1;
+        }
+
+        /// <summary>The count the open list shows for <paramref name="id"/> while it is an item list; null otherwise.</summary>
+        private static int? CountOf(CommandList list, int id)
+        {
+            if (!list.Open || list.ValuePart != 2) return null;
+            for (int i = 0; i < list.Count; i++)
+                if (list.Cells[i].Id == id && list.Cells[i].HasValue) return (int)list.Cells[i].Value;
+            return null;
+        }
+
+        /// <summary>
+        /// One step of using an item: Confirm on each top command until a list that counts items opens, Confirm its
+        /// first item, Confirm its target, then wait for the game's status line ("… used") and take a picture of it.
+        /// Null while under way; fails within about 5 s of no progress.
+        /// </summary>
+        private (bool Pass, string Why)? UseItem(Snapshot s, Ui ui, GameHost host, double now)
+        {
+            var list = BattleData.Shared.View.List;
+            string status = ui.Battle.Status.Shown;
+            if (status.Length > 0 && status != _statusLast)
+            {
+                // every new line the game shows (the command's name, then "Stole …"), logged and pictured
+                _statusLines++;
+                if (_statusSeen.Length == 0) _statusSeen = status; else _statusAfter = status;
+                Shot(_statusLines == 1 ? "status-line" : $"status-line-{_statusLines}");
+                Debug.Log($"ffx battle-ui: status line \"{status}\"");
+                if (_itemStep == 3) _actionSeen = true;
+            }
+            _statusLast = status;
+            string used = _command ?? "item";
+            if (_itemStep == 3)
+            {
+                // proof it was used: the target window closed and the game ran the action (its actor acting), or the
+                // item's count went down
+                var view = BattleData.Shared.View;
+                if (view.ActingActor != BattleView.NoActor) _actionSeen = true;
+                if (_command == null && _itemId >= 0 && CountOf(view.List, _itemId) is { } left && left < _itemCount) _actionSeen = true;
+                if (!_actionSeen && s.Menus.BattleTarget.Open && now - _statusAt > 5)
+                    return (false, $"{used}: the target window is still open 5 s after Confirm, no action ran");
+                // a Confirm the game didn't take (the window still opening): pressed again
+                if (!_actionSeen && s.Menus.BattleTarget.Open && now >= _nextTap && now - _statusAt > 1.5) { Tap(host, now); _nextTap = now + 1.5; }
+                // a command's result follows its name on the line ("Steal", then "Stole …"): waited for
+                if (_actionSeen && _statusAfter.Length > 0)
+                    return (true, $"{used} used, the status line read \"{_statusSeen}\" then \"{_statusAfter}\"");
+                if (_actionSeen && _statusSeen.Length > 0 && (_command == null || now - _statusAt > 12))
+                    return (true, $"{used} used, the status line read \"{_statusSeen}\"");
+                if (_actionSeen && now - _statusAt > 12) return (true, $"{used} used (the action ran); no status line seen in 12 s");
+                if (!_actionSeen && now - _statusAt > 12) return (false, $"{used}: no action ran within 12 s of Confirm");
+                return null;
+            }
+            if (now - _statusAt > (_itemStep == 5 ? 20 : 5))
+                return (false, $"item use stuck at step {_itemStep} (list {(list.Open ? $"level {list.Depth} cursor {list.Cursor} part {list.ValuePart}" : "closed")}, target {s.Menus.BattleTarget.Open}, status \"{status}\")");
+            if (now < _nextTap) return null;
+            switch (_itemStep)
+            {
+                case 0: // at the top: to row _itemRow (or the row named by --battle-ui-command), Confirm
+                    if (!list.Open || list.Depth != 0) return null;
+                    if (_command != null && _itemRow == 0)
+                    {
+                        int named = -1;
+                        for (int i = 0; i < list.Count && named < 0; i++)
+                            if (!list.Cells[i].Blank && !list.Cells[i].Locked && Text(ui).Kernel(list.Cells[i].Id) == _command) named = i;
+                        if (named < 0 && _subRow < 0 && HasSubLists(list))
+                        {
+                            // the name may be a cell of a top command's list (Steal in Skill): each list looked in
+                            _subRow = FirstSubList(list, 0);
+                        }
+                        if (named < 0 && _subRow >= 0 && _subRow != int.MaxValue) named = _subRow;
+                        if (named < 0)
+                        {
+                            // another character's turn: Attack its first target and wait for the next turn
+                            if (++_turnsPassed > 4) return (false, $"no usable top command reads \"{_command}\" in {_turnsPassed - 1} turn(s)");
+                            if (list.Cursor != 0) { host.TapUpdates(CommandList.Up, 2); _nextTap = now + 0.3; _turnsPassed--; return null; }
+                            Tap(host, now); _itemStep = 5; _passConfirmed = false; _statusAt = now; return null;
+                        }
+                        _itemRow = named;
+                    }
+                    if (list.Cursor != _itemRow) { host.TapUpdates(list.Cursor < _itemRow ? CommandList.Down : CommandList.Up, 2); _nextTap = now + 0.3; return null; }
+                    Tap(host, now); _itemStep = 1; _statusAt = now; return null;
+                case 1: // a list opened: the item list, or back and the next row
+                    if (s.Menus.BattleTarget.Open && _command != null) { _itemStep = 2; _statusAt = now; return null; }
+                    if (_command != null)
+                    {
+                        if (!list.Open || list.Depth < 1 || now - _statusAt < 0.8) return null;
+                        int cell = -1;
+                        for (int i = 0; i < list.Count && cell < 0; i++)
+                            if (!list.Cells[i].Blank && !list.Cells[i].Locked && Text(ui).Kernel(list.Cells[i].Id) == _command) cell = i;
+                        if (cell < 0)
+                        {
+                            // not in this list: back, and the next top command with a list
+                            host.TapUpdates(CancelKey, 2); _nextTap = now + 0.6; _itemStep = 6; _statusAt = now; return null;
+                        }
+                        if (list.Cursor != cell) { host.TapUpdates(CommandList.Step(list.Cursor, cell, list.Columns, list.Count), 2); _nextTap = now + 0.3; return null; }
+                        Tap(host, now); _itemStep = 2; _statusAt = now; return null;
+                    }
+                    if (s.Menus.BattleTarget.Open) { host.TapUpdates(CancelKey, 2); _nextTap = now + 0.6; _itemStep = 4; return null; }
+                    if (!list.Open || list.Depth < 1 || now - _statusAt < 0.8) return null;
+                    if (list.ValuePart != 2) { host.TapUpdates(CancelKey, 2); _nextTap = now + 0.6; _itemStep = 4; return null; }
+                    int first = -1;
+                    for (int i = 0; i < list.Count && first < 0; i++) if (!list.Cells[i].Blank && !list.Cells[i].Locked) first = i;
+                    if (first < 0) return (false, "the item list has nothing to use");
+                    if (list.Cursor != first) { host.TapUpdates(CommandList.Step(list.Cursor, first, list.Columns, list.Count), 2); _nextTap = now + 0.3; return null; }
+                    _itemId = list.Cells[first].Id; _itemCount = list.Cells[first].HasValue ? (int)list.Cells[first].Value : -1;
+                    Tap(host, now); _itemStep = 2; _statusAt = now; return null;
+                case 2: // the target: Confirm
+                    if (!s.Menus.BattleTarget.Open || now - _statusAt < 0.6) return null;
+                    Tap(host, now); _itemStep = 3; _actionSeen = false; _statusAt = now; return null;
+                case 5: // passing a turn: Confirm Attack's target, then back to step 0 at the next character's top commands
+                    if (s.Menus.BattleTarget.Open) { if (!_passConfirmed && now - _statusAt > 0.6) { Tap(host, now); _passConfirmed = true; _statusAt = now; } return null; }
+                    if (_passConfirmed && list.Open && list.Depth == 0 && now - _statusAt > 1.0) { _itemStep = 0; _itemRow = 0; _subRow = -1; _statusAt = now; }
+                    return null;
+                case 6: // back at the top from a list without the named cell: the next top command
+                    if (!list.Open || list.Depth != 0 || s.Menus.BattleTarget.Open) return null;
+                    _subRow = FirstSubList(list, _subRow + 1);
+                    _itemRow = 0; _itemStep = 0; _statusAt = now;
+                    if (_subRow < 0) _subRow = int.MaxValue; // looked everywhere: this character lacks it
+                    return null;
+                case 4: // back at the top: the next row
+                    if (!list.Open || list.Depth != 0 || s.Menus.BattleTarget.Open) return null;
+                    if (_command != null) return (false, $"\"{_command}\" opened a list, not a target");
+                    if (++_itemRow >= Math.Min(list.Count, 10)) return (false, "no top command opened a list that counts items");
+                    _itemStep = 0; _statusAt = now; return null;
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// battle-ui-3: each party row's Overdrive gauge drawn as the battle actor's own (<c>+0x5bc</c> of <c>+0x5bd</c>),
+        /// glowing exactly when full, and the left page's tab shown exactly when the game would open it for the one
+        /// choosing (<c>MsCheckLeftWindow</c>).
+        /// </summary>
+        private static bool CheckOverdrive(Ui ui, BattleHudView hud, BattleData data, out string why)
+        {
+            var parts = new System.Text.StringBuilder();
+            int rows = 0;
+            foreach (var (actor, fill, glows) in hud.Overdrives())
+            {
+                var b = data.View.Find(actor);
+                if (b == null) { why = $"party row {actor} has no battle actor"; return false; }
+                float want = b.LimitMax <= 0 ? 0 : Math.Min(1f, (float)b.Limit / b.LimitMax);
+                if (Math.Abs(fill - want) > 0.001f || glows != b.LimitFull)
+                {
+                    why = $"actor {actor}'s Overdrive gauge drawn at {fill:0.###} (glow {glows}), the game's {b.Limit}/{b.LimitMax}";
+                    return false;
+                }
+                parts.Append(rows++ == 0 ? "" : ", ").Append($"actor {actor} {b.Limit}/{b.LimitMax}{(glows ? " glowing" : "")}{(b.Left != 0 ? $" left {b.Left}" : "")}");
+            }
+            var chooser = data.View.Find(GameHost.Instance?.View.Current?.Menus.BattleCharacter ?? -1);
+            int left = chooser?.Left ?? 0;
+            bool tab = ui.Battle.Specials.Length > 0;
+            if (tab != (left != 0)) { why = $"the left page's tab is {(tab ? "shown" : "hidden")} with MsCheckLeftWindow {left}"; return false; }
+            why = $"Overdrive gauges: {(rows == 0 ? "none" : parts.ToString())}; left tab \"{ui.Battle.Specials}\"";
+            return true;
         }
 
         private void Move(GameHost host, int scan, double now)
@@ -644,6 +906,47 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         private void Next(double now) { _phase++; _entered = now; }
+
+        /// <summary>
+        /// One picture of this frame for the walk's clip, taken once it is drawn: the screen copied into a small
+        /// render texture on the GPU, read back without stalling, and encoded on a worker thread, so taking pictures
+        /// doesn't slow the frames it records. Each file is named by its frame and its time since the clip began, so
+        /// the clip's real rate can be checked.
+        /// </summary>
+        private IEnumerator ClipFrame()
+        {
+            yield return new WaitForEndOfFrame();
+            if (_clipTexture == null)
+            {
+                _clipTexture = new RenderTexture(ClipWidth, ClipHeight, 0, RenderTextureFormat.ARGB32);
+                _clipStart = Time.realtimeSinceStartupAsDouble;
+            }
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(_clipTexture);
+            int frame = _clipFrames++;
+            int ms = (int)((Time.realtimeSinceStartupAsDouble - _clipStart) * 1000);
+            string dir = _clipDir!;
+            _clipPending++;
+            UnityEngine.Rendering.AsyncGPUReadback.Request(_clipTexture, 0, TextureFormat.RGBA32, result =>
+            {
+                if (result.hasError) { _clipPending--; return; }
+                var pixels = result.GetData<byte>().ToArray();
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        var jpg = ImageConversion.EncodeArrayToJPG(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm,
+                            (uint)ClipWidth, (uint)ClipHeight, 0, 90);
+                        File.WriteAllBytes(Path.Combine(dir, $"walk-{frame:00000}-{ms:000000}.jpg"), jpg);
+                    }
+                    finally { System.Threading.Interlocked.Decrement(ref _clipPending); }
+                });
+            });
+        }
+
+        private const int ClipWidth = 960, ClipHeight = 528;
+        private RenderTexture? _clipTexture;
+        private double _clipStart;
+        private int _clipPending;
 
         private void Shot(string name)
         {

@@ -512,6 +512,13 @@ protocol 2 handshake is otherwise the same.
   built now.
 - **For a future FFXU client:** follow the mod's chat design (its `docs/design.md`, the chat sections). Nothing
   changes now.
+- **Browser chat UI (browser MP #247, design stage, 2026-12-05; merges after browser #252):** browser clients will
+  send Hello features CHAT|BOOT with client `ffxmp-web/<version>`; ChatSub on Welcome and on changes (listen bits
+  from settings, region from the chat vectors' `by_place` with a 3 s hold, the FFX room id); Say to party, region,
+  world and DM with flags 0 (no spots, no quick tails in v1); Who for `/who` and `/w`; block by base name; no Admin.
+  So browser players show in Who with bit 2 (web), and their lines are plain Said frames with no spot. The relay
+  contract is unchanged (§6 and `docs/chat-vectors.json`). Spec and test plan: ff33's
+  `notes/mpws/chat-247-test-plan.md`.
 
 ## 2026-12-04: confirmed host handover (design only)
 
@@ -552,6 +559,30 @@ golden vectors) comes next.
     only if the pause stops the loop (a `Time.timeScale = 0` pause doesn't).
   - ffx-multiplayer starts a private `--handover` relay on request. Nothing changes now: FFXU has no multiplayer
     client yet.
+- **The desktop mod's side merged (2026-12-05, mod main `0acb142`):** on a legacy relay the mod sends no handover
+  frames and shows no handover UI; on a `--handover` relay it gets bit 2, sends HostCtx at the Start and the end,
+  and answered 74 of 74 probes. Unit gate 1264/0/0 with the 51 judge vectors. The public relay still runs without
+  `--handover`. The client checklist above is unchanged.
+- **Live results (2026-12-05, mod main `0acb142`, relay main `c2962dd` with `--handover`):** two game instances and
+  the relay's bot, 17 battle loads of 631-780 ms.
+  - **"Make host" mid-battle:** handed over in 29 ms. Both games won, and their after-battle saves matched.
+  - **"Make host" during the load hold:** only the new host released Go, on the echo.
+  - **Host game frozen for 25 s:** reason 3 fired 12.0 s after the last HostAlive, and the handover took 13 ms.
+  - **Esc menu in a battle for 25 s:** paused bit 1, then reason 7 at +12 s, then the handover. With the menu open
+    11 s there was no HostPending. With the menu open 61 s in the field there was no handover: the host keeps the
+    role.
+  - **Host killed:** a 30 s resume grace, then MemberLeft before HostPending (reason 2). Exactly one offer went out,
+    to the first member in join order. The new host took the departed host's seats and won.
+  - **The bot handing host to a game:** 24 ms.
+  - **Settle times:** every settle took 13-30 ms, so the "Finding a new host…" banner never showed, as designed.
+  - **`handover-vectors.json` v2** (desktop lane J6; on relay main `2de0431`, 57 cases, sha256
+    `b65d7ebf99b90aee9a9b0bd0effb6bb94d2fe23de1a8cf71b689148ad2226160`; `proto2-vectors.json` unchanged):
+    - judge row 6 ("unable", why 3) applies to any offered `ctx`, not only an empty one;
+    - `battle_hooks` means "can act as host in shared battles", so a guest-only client declines battle `ctx`s, but
+      in Wander still accepts an empty `ctx`;
+    - no v1 case changes its answer, and the relay binary is unchanged.
+  - Full note: ff33's `notes/mp-hosthand/notify-live-results.md`. Nothing changes for FFXU now: it has no
+    multiplayer client yet.
 
 ## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
 
@@ -580,3 +611,20 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   - parse a Start with or without the byte;
   - advertise `PARITY_RULES` only once FFXU follows both rules.
   - Nothing changes now: FFXU takes no battle seat.
+- **ParityV2 (design, 2026-12-05; ffx-multiplayer implementing, the browser next):** a new pose capability
+  `PARITY_RULES2 = 4`. BattleStart rules **bit 1 (`2`)** is set only when every member advertises it, and it
+  requires bit 0 (V1). With it on, the monster AI turn workers' `Random`/`Random16` draws come from a private stream
+  seeded from the Start's `brnd[2]`; nothing else changes on the wire. Spec: ff33's
+  `notes/mp-battleparity/brnd2-findings.md` §3. Only a client that joins shared battles needs it.
+
+## 2026-12-05: NetLab, a link-conditions proxy (relay main `d1e6614`, #244)
+
+- **What:** `ffxmp-netlab`, a proxy that sits in front of a relay and makes a link worse on purpose: delay, jitter
+  and loss, from named presets.
+- **Presets:** `docs/netlab-presets.json` (sha256 `a629c10790c6cb78313c46fc44b99e9b4f48ff520acfaf915f33e47b7928c225`),
+  the same file the desktop mod vendors (mod main `42e577e`).
+- **Docs:** relay main `docs/netlab.md`.
+- **Calibrated:** four jittering presets (jittery, wifi-bad, mobile, awful) were calibrated live at seed 194 with
+  8 ms resolution. All four passed, with the p50 one-way delay within ±7.4 ms of the model.
+- **For a future FFXU client:** useful for testing under bad links, but optional. ffx-multiplayer will start a proxy
+  in front of a private relay, on a port of our choice, on request. Nothing changes now.
