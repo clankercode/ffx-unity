@@ -102,8 +102,7 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - `tools/xleft.sh run --headless --timeout S -- <player args>`: a self-check or any hidden run, muted, with 6 GB of
     memory and four cores. On x-left it's a hidden `tmc` run on the Radeon (Vulkan, on a virtual display the owner
     can watch in tmc's viewer); three at most on the box, shared by every lane (it waits for a slot, and while a GPU
-    benchmark runs). Three hidden runs share the GPU, so take frame times only from GPU runs (below). On x-alpha it's
-    a private Xvfb with software GL.
+    benchmark runs). Three hidden runs share the GPU, so take frame times only from GPU runs (below).
   - `tools/xleft.sh run --timeout S -- <player args>`: a real-GPU run in a normal window on the box's desktop
     (Radeon, Vulkan), one at a time (the box's GPU lock). Use it for frame timing, visual checks and anything
     llvmpipe gets wrong. The owner likes to watch these runs: no warning is needed. `--api glcore` runs it on
@@ -111,23 +110,23 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     included; measure both when a cost matters. The box's screen is 1920×1080, so larger windows don't fit there.
   - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
     results come back to `.scratch/sweep/`. Its players always use software GL under Xvfb (the references were made
-    that way). **Run it on x-left when it judges a change** (2026-12-04). Since e45bb85 the self-check holds the
-    reference's exact update on x-alpha too, but the game's own scene time there can differ at the same update:
-    of ten saves checked, 1, 21, 22, 45 and 53 came out worse than on x-left (`docs/reference-oracle.md`), and the
-    other 100 aren't checked yet. x-alpha sweeps are fine for crashes and self-check passes, not for picture scores.
+    that way). It runs on x-left only (see below).
   - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
     `.scratch/xleft/`, and `tools/xleft.sh fetch STAMP/...` brings back what it wrote.
-  - **x-alpha** (48 cores, no GPU or desktop, shared with other projects) takes headless runs and sweeps too, four
-    at once, each waiting until the box has 10 GB of memory free:
-    `tools/xleft.sh --host x-alpha sync`, then `tools/xleft.sh --host x-alpha run --headless ...` or `... sweep`.
-    Prefer it for long headless work (repeated runs; not the sweep for now, see above) so x-left stays free for GPU
-    runs. Sync your player to each box you use.
+  - **No player runs on x-alpha** (the owner, 2026-12-04: "we should only run it on boxes where we use the gpu";
+    x-alpha's GTX 1050 Ti has a broken NVIDIA driver, so its runs fell back to software GL, and one ran for nearly
+    3 hours). `tools/xleft.sh --host x-alpha run` and `... sweep` refuse until its GPU works again. Every player run
+    and sweep goes to x-left.
+  - **Clips at 60 fps, at least 30** (the owner, 2026-12-04), shader and effect clips above all. Capture every
+    frame of game time: one picture per 16.7 ms (`--shot-every-ms=17` with the effect self-check, or every rendered
+    frame at a 60 fps cap), and encode at 60 fps (`ffmpeg -framerate 60`). Never show a clip made of pictures taken
+    hundreds of milliseconds apart as if it were motion; label slow-motion clips as slow motion.
   - **Hidden runs on x-left go through `tmc`** (merged 2026-12-04), so the owner can watch them; `tmc status --game
     ffxu` on x-left lists them with your lane as the holder. Never start tmc yourself; the script does it.
     A hidden x-left run waits while any GPU run holds or waits for the GPU lock (ffx-wasm's benchmarks use it too),
     and its `--timeout` counts only from the start, so it can wait a long time with no player.log (`[tmc] waiting
-    for .../x-left-gpu.lock` in `~/.local/share/ffxu-multibox/native-N.log` on the box). **Send hidden runs to
-    x-alpha** (`--host x-alpha`) unless you need the Radeon; never stop a waiting run of another lane.
+    for .../x-left-gpu.lock` in `~/.local/share/ffxu-multibox/native-N.log` on the box). Never stop a waiting run
+    of another lane.
   - `tools/xleft.sh clean` empties your lane's run folders on a box once you've fetched what you cite (add
     `--host x-alpha` for that box); `clean --all` removes your player there too, when the lane is finished.
   - Never copy the game to a box yourself, and never run anything there outside the script.
