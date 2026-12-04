@@ -37,16 +37,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>The game opened this fighter's command (or acted with it) during the way back, at this game time (s).</summary>
         public float NeededAt = -1;
 
-        // ---- its weapon (an actor of its own, bound to one of its elements) ----
-        public int WeaponSlot = -1, WeaponBone = -1;
-        // Direct: the weapon's own parts keep the pose they had when it fell (the game's matrices for them carry the
-        // holder's place); its root follows the hand
-        public readonly StateView3D.BodyOverride WeaponOver = new() { Direct = true, OwnsRoot = true, KeepShown = true };
-        /// <summary>The weapon's root in the hand's frame (world units), and its turn against the hand's.</summary>
-        public Vector3 WeaponGripAt;
-        public Quaternion WeaponGripTurn = Quaternion.identity;
-        /// <summary>The blade's tip (its farthest bone) in the hand's frame at the fall: the check measures against it.</summary>
-        public Vector3 WeaponTip;
+        // ---- its weapons (actors of their own, each bound to one of its elements) ----
+        public const int MostWeapons = 4;
+        public readonly RagdollWeapon[] Weapons = { new(), new(), new(), new() };
+        public int WeaponCount;
 
         // ---- for the checks ----
         public float MostSpeed, PushedSpeed;
@@ -58,5 +52,20 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public float LastMotion;
 
         public bool Limp => Rig != null && !Returning;
+    }
+
+    /// <summary>A weapon a KO'd fighter holds: an actor bound to one of its elements, carried by the drawn hand.</summary>
+    internal sealed class RagdollWeapon
+    {
+        public int Slot = -1, Bone = -1;
+        public string Model = "";
+        // Direct: the weapon's own parts keep the pose they had when it fell (the game's matrices for them carry the
+        // holder's place); its root follows the hand
+        public readonly StateView3D.BodyOverride Over = new() { Direct = true, OwnsRoot = true, KeepShown = true };
+        /// <summary>The weapon's root in the hand's frame (world units), and its turn against the hand's.</summary>
+        public Vector3 GripAt;
+        public Quaternion GripTurn = Quaternion.identity;
+        /// <summary>The weapon's far end in the hand's frame at the fall: the check measures against it.</summary>
+        public Vector3 Tip;
     }
 }

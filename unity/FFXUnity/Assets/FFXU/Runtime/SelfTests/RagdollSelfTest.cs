@@ -194,8 +194,9 @@ namespace FFXU.Runtime
                     _restAt = hips;
                     // the weapon in the hand: the blade's tip, as drawn, where the hand held it at the fall
                     float weapon = RagdollDirector.WeaponFromHand(world, body);
-                    Verdict(body.WeaponSlot < 0 || weapon >= 0 && weapon < 3f, body.WeaponSlot < 0 ? "no weapon held"
-                        : $"its weapon stayed in its hand: the blade's tip {weapon:F2} units from where the hand held it at the fall (a fighter is about 18 tall)");
+                    Verdict(body.WeaponCount == 0 || weapon >= 0 && weapon < 3f, body.WeaponCount == 0 ? "no weapon held"
+                        : $"its weapons ({RagdollDirector.WeaponNames(body)}) stayed in its hand: their far ends at most {weapon:F2} units from where "
+                        + "the hand held them at the fall (a fighter is about 18 tall)");
                     Shot(_step == Step.Refall ? "lying-again" : "lying", s);
                     Next(_step == Step.Refall ? Step.Summon : Step.Switch, now);
                     break;
