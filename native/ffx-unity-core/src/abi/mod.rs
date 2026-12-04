@@ -2,6 +2,8 @@
 mod battle;
 mod classic;
 mod core;
+mod dream; // lane B23 (screen-passes)
+mod shatter; // lane B23 (screen-passes)
 pub(crate) mod diagnostics;
 #[cfg(test)]
 pub(crate) use core::ffxu_stop;
