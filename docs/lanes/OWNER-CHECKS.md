@@ -58,6 +58,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
    unless you hear a clear difference. The `dialogue-*`, `music-*`, `chord-*` and `tone-*` files are the same
    comparison for the other sounds. The `-source` files are the originals at 1x.
    Result:
+10. **Listen: music and ambience at normal speed while the game runs faster** (landed 8535d01; in the first build
+    after 031). WAV files: `.scratch/owner-listen/b24-buses/` (its README.txt lists them). Compare `*-whole` (the old
+    way: the whole mix sped up) with `*-buses` (the new way: music and the sea play at 1×, voices and effects follow
+    the game) at ×1.5 and ×2. Is the music steadier, and is any voice or effect worse? In a build, Settings › Audio has
+    "Music speed" and "Ambience speed" (Normal by default, or Game speed); try a battle at ×2 with each.
+    Result:
+11. **The operations menu and camera modes** (landed 37280ec; in the first build after 031). Tap `\` twice to open
+    the menu. Try Free (the game holds; WASD or the left stick fly, the mouse or right stick look), Third person and
+    First person (walk as usual; the view follows), and the Speed, Pause, Step, Save now and Load rows. Also check, as
+    no run has yet: a `\` typed on a naming screen types; a double `\` over the Esc menu does nothing; Load refuses
+    while the game is paused or in Free; with F12 open in Free, WASD doesn't move the camera. Known: in Third person
+    the camera can still end up inside a bush at a room's edge (a fix is under way).
+    Result:
 
 ## Done
 
