@@ -108,7 +108,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             // on the field (no battle, no map change) the pass keeps a copy of the picture for the glass; it draws while
             // the game draws the pieces
             FieldShown = !s.World.Battle && !s.World.MapChange && Shatter.BattleStatus == 0;
-            CopyThisFrame = Copy.Frame(s.Update, FieldShown, Shatter.Setups > 0);
+            CopyThisFrame = Copy.Frame(s.Update, FieldShown, Shatter.BattleAsked != 0);
             if (Shatter.Update != _lastShatterUpdate)
             {
                 _lastShatterUpdate = Shatter.Update;

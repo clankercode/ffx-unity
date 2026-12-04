@@ -4,7 +4,10 @@ using System.Collections;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.Looks.ScreenPasses
 {
@@ -19,7 +22,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// <item>the glass was not copied in the two updates before the first piece (<see cref="ShatterCopy"/>).</item>
     /// </list>
     /// <c>--shatter-trace=FILE</c> writes one line per update (the raw state) for study; <c>--shatter-shots=DIR</c>
-    /// writes a picture a frame while the pieces draw (a 60 fps cap) for the clip.
+    /// writes a picture a frame while the pieces draw (a 60 fps cap) for the clip, copied on the GPU, and fails when the
+    /// field picture before the request reads black (a capture that cannot show the transition).
     /// </summary>
     internal sealed class ShatterSelfTest : MonoBehaviour
     {
@@ -97,18 +101,26 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 if (shots != null && shot < 900 && (gameUpdates == 0 || unchecked((host.View.Current?.Update ?? 0) - lastDrawnUpdate) < 30))
                 {
                     yield return new WaitForEndOfFrame();
-                    ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"shatter-{shot++:D4}.png"));
+                    Shoot(Path.Combine(shots, $"shatter-{shot:D4}.jpg"), shot == 0);
+                    shot++;
                 }
                 var s = host.View.Current;
                 if (s != null && s.World.Battle && gameUpdates > 0 && !sh.Drawn && unchecked(s.Update - lastDrawnUpdate) > 60) break;
                 if (s != null && s.World.Battle && gameUpdates == 0 && s.Menus.BattleWindow != 0) break;
                 yield return null;
             }
+            // the clip's last pictures are read back and written on worker threads
+            for (double t0 = Time.realtimeSinceStartupAsDouble; Volatile.Read(ref _pending) > 0 && Time.realtimeSinceStartupAsDouble - t0 < 5;) yield return null;
             if (trace != null) { Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(tracePath!))!); File.WriteAllText(tracePath!, trace.ToString()); }
             int ffxuFrames = _runtime.ShatterFramesDrawn - framesBefore;
             int missed = _runtime.MissedSetUps - missedBefore;
             string summary = string.Format(CultureInfo.InvariantCulture, "{0} transition update(s) {1}..{2}, up to {3} pieces, opacity down to {4:F2}, FFXU drew {5} frame(s), {6} picture(s); glass copied at update {7} ({8} cop(ies), {9})",
                 gameUpdates, firstUpdate, lastDrawnUpdate, maxPieces, minOpacity, ffxuFrames, shot, _runtime.CopiedUpdate, _runtime.CopiesMade - copiesBefore, _runtime.Copy.Current);
+            if (shots != null)
+            {
+                summary += string.Format(CultureInfo.InvariantCulture, "; the field picture before the request: mean {0:F1}", _firstMean);
+                if (_firstMean < 8) { Finish(false, "the pictures are black (the field before the request reads black): " + summary); yield break; }
+            }
             if (gameUpdates == 0) { Finish(false, "the battle started with no transition frames: " + summary); yield break; }
             if (ffxuFrames == 0) { Finish(false, "the game drew the transition but FFXU drew none of it: " + summary); yield break; }
             if (missed > 0) { Finish(false, "the glass was not copied in the two updates before the first piece (an older or black picture): " + summary); yield break; }
@@ -116,13 +128,63 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             Finish(true, summary);
         }
 
+        private int _pending;
+        private float _firstMean = -1;
+
+        /// <summary>
+        /// One picture of the frame drawn, copied on the GPU (not read from the window, which another window over it on
+        /// the box's desktop leaves black) and read back without waiting; written as JPEG, rows top first, on a worker
+        /// thread. The first picture's mean brightness is kept, to tell a black capture from a clip.
+        /// </summary>
+        private void Shoot(string file, bool measure)
+        {
+            if (Volatile.Read(ref _pending) > 24) return;
+            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+            int w = rt.width, h = rt.height;
+            bool bottomFirst = SystemInfo.graphicsUVStartsAtTop;
+            Interlocked.Increment(ref _pending);
+            AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+            {
+                RenderTexture.ReleaseTemporary(rt);
+                if (request.hasError) { Interlocked.Decrement(ref _pending); return; }
+                var data = new NativeArray<byte>(request.GetData<byte>(), Allocator.Persistent);
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        if (bottomFirst)
+                        {
+                            var row = new byte[w * 4];
+                            for (int y = 0; y < h / 2; y++)
+                            {
+                                var a = data.GetSubArray(y * w * 4, w * 4);
+                                var b = data.GetSubArray((h - 1 - y) * w * 4, w * 4);
+                                a.CopyTo(row); b.CopyTo(a); b.CopyFrom(row);
+                            }
+                        }
+                        if (measure)
+                        {
+                            long sum = 0;
+                            for (int i = 0; i < data.Length; i += 4) sum += data[i] + data[i + 1] + data[i + 2];
+                            _firstMean = sum / (3f * Math.Max(1, data.Length / 4));
+                        }
+                        var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 90);
+                        File.WriteAllBytes(file, jpg.ToArray());
+                        jpg.Dispose();
+                    }
+                    finally { data.Dispose(); Interlocked.Decrement(ref _pending); }
+                });
+            });
+        }
+
         private static string Line(BattleShatter sh)
         {
             var b = new StringBuilder();
             // the game's target for the pieces beside FFXU's own frame (the window), to tell game space from window space
-            b.Append(string.Format(CultureInfo.InvariantCulture, "{0} renders {1} captures {2} setups {13} armed {3} once {4} opacity {5:F3} battle {6} paused {7} target {9}x{10} window {11}x{12} pieces {8}",
+            b.Append(string.Format(CultureInfo.InvariantCulture, "{0} renders {1} captures {2} setups {13} asked {14} armed {3} once {4} opacity {5:F3} battle {6} paused {7} target {9}x{10} window {11}x{12} pieces {8}",
                 sh.Update, sh.Renders, sh.Captures, sh.Armed ? 1 : 0, sh.Once ? 1 : 0, sh.Opacity, sh.BattleStatus, sh.Paused ? 1 : 0, sh.Pieces.Count,
-                sh.TargetWidth, sh.TargetHeight, Screen.width, Screen.height, sh.Setups));
+                sh.TargetWidth, sh.TargetHeight, Screen.width, Screen.height, sh.Setups, sh.BattleAsked));
             if (sh.Pieces.Count > 0) b.Append(" first ").Append(HalfText(sh.Pieces[0].First));
             return b.ToString();
         }
