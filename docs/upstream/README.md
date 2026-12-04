@@ -1,4 +1,58 @@
-# Proposed ffx-host change: hold the real clock
+# Upstream patches and proposals for ffx-rust
+
+`upstream/ffx-rust` stays untouched and read-only. FFXU separates patches it **carries**
+locally at build time from **proposed** changes kept here only as write-ups.
+
+## Carried patches
+
+`ffx-rust` is dual-licensed `MIT OR Apache-2.0` (`upstream/ffx-rust/LICENSE-MIT`,
+`upstream/ffx-rust/LICENSE-APACHE`), which permits building a locally patched copy while
+retaining the original copyright and licence notices.
+
+### How carried patches are applied
+
+- `docs/upstream/carried-patches.txt` lists the patch filenames under `docs/upstream/` to
+  apply, in order.
+- `tools/ffx-rust-source.sh` (invoked automatically by `tools/native.sh` for `build`,
+  `test`, and `clippy`) exports the pinned `upstream/ffx-rust` commit via `git archive`
+  into `<main-tree>/.build/ffx-rust-patched/<rev>-<patch-hash>/`, applies every listed
+  patch strictly (`git apply --check` / `git apply`, failing loudly on any mismatch), and
+  writes gitignored `native/.cargo/config.toml` with `[patch.ffx-rust]` pointing every
+  `ffx-*` dependency in `native/Cargo.toml` at that single canonical path.
+- Because every worktree points `[patch.ffx-rust]` at the same canonical directory under
+  the main tree's `.build/`, all lanes share one Cargo target cache (`$shared/.build/cargo-target`)
+  without recompiling `ffx-rust`. Changing the pinned revision or any carried patch creates
+  a new `<rev>-<patch-hash>` directory automatically.
+- `native/ffx-unity-core/build.rs` inspects the active `ffx-rust` source (`FFX_RUST_DIR`
+  or `native/.cargo/config.toml`) to detect capabilities added by carried patches (such as
+  `Heap::used`, enabling `cfg(ffx_host_heap_used)`).
+
+### Currently carried
+
+| Patch | Pinned rev | Why it is carried | Write-up |
+| --- | --- | --- | --- |
+| `ffx-host-resource-leak.patch` | `0bdfabe` | Without it, `ffx-host` never releases D3D11 resource CPU copies and never splits/joins freed heap blocks; the 512 MB host heap fills after ~19 room loads, causing missing NPCs, T-posed animations, failed audio/magic loads, and a game-thread crash. | [ffx-host-resource-leak.md](ffx-host-resource-leak.md) |
+
+### Dropping a carried patch
+
+Once `upstream/ffx-rust` is bumped to a revision that includes an equivalent fix:
+
+1. Remove the patch's filename from `docs/upstream/carried-patches.txt` (leave the file
+   empty or with comments only when no patches are carried).
+2. Run `tools/native.sh clippy`, `tools/native.sh test`, and `tools/native.sh build linux`
+   (the build automatically exports a fresh `<rev>-<patch-hash>` directory without the
+   dropped patch and rewrites `native/.cargo/config.toml`).
+3. Verify the runtime symptom stays fixed (for `ffx-host-resource-leak.patch`: the
+   four-room pose loop passes 19+ loads with no heap warning and `heap_from` matches
+   upstream's API).
+4. Move the patch's entry out of the "Currently carried" table above (and delete or archive
+   the `.patch` file if no longer needed).
+
+---
+
+## Proposed (not carried) patches and write-ups
+
+### `ffx-host-hold-clock.patch`: hold the real clock
 
 `ffx-host-hold-clock.patch` applies to the pinned ffx-rust revision. Parking the
 Unity observer at a frame boundary already stops updates, but subtracting the
@@ -25,6 +79,13 @@ sync clock), unless FMOD is held too.
 After applying in a separate ffx-rust checkout, run
 `cargo test -p ffx-host --lib held_real_clock_is_constant_for_all_readers`.
 
-A glow-order field sampled on entry and stored on ffx-host's captured VFX frame would remove Unity's FXDR sidecar.
-See [per-draw primitive topology](ffx-host-vfx-draw-topology.md) for a related
-capture improvement that would remove the local pre-capture scan.
+### Other upstream notes
+
+- [Atomic save writes](ffx-host-atomic-save-write.md)
+- [Load save bytes](ffx-host-load-save-bytes.md)
+- [Movie audio EOF](ffx-host-movie-audio-eof.md)
+- [Per-draw primitive topology](ffx-host-vfx-draw-topology.md) — a glow-order field sampled
+  on entry and stored on ffx-host's captured VFX frame would remove Unity's FXDR sidecar,
+  and per-draw primitive topology would remove the local pre-capture scan.
+- [The movie decode wait](ffx-host-movie-decode-wait.md) — a movie above 1× waits on its game-side
+  VP8 decode, which FFXU never draws; the trace and a suggested option to skip it.

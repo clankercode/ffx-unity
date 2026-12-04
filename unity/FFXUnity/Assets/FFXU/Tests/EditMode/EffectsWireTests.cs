@@ -51,6 +51,51 @@ public sealed class EffectsWireTests
     }
 
     [Test]
+    public void FrameBufferSampleDoesNotFlipWhenTheCopyOriginIsTheTop()
+    {
+        // Vulkan's copy reads v = 0 at the visual top (save 4, cdsp07: flipping inverted the
+        // corridor). OpenGL's copy reads v = 0 at the visual bottom, so that path flips.
+        // A two-row copy: row 0 is what shader v = 0 reads.
+        var storedBottom = new Color(0f, 0f, 1f, 1f);
+        var storedTop = new Color(1f, 0f, 0f, 1f);
+        Color Sample(Vector2 uv, bool originIsBottom) => (originIsBottom ? 1f - uv.y : uv.y) < 0.5f ? storedBottom : storedTop;
+        Assert.That(Sample(new Vector2(0.5f, 0.1f), false), Is.EqualTo(storedBottom), "top-origin copy: v = 0 is the stored first row");
+        Assert.That(Sample(new Vector2(0.5f, 0.1f), true), Is.EqualTo(storedTop), "bottom-origin copy: flip so v = 0 is the visual top");
+        string root = Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources");
+        string effect = File.ReadAllText(Path.Combine(root, "ClassicEffect.shader"));
+        int block = effect.IndexOf("#if FFX_FRAME_BUFFER", System.StringComparison.Ordinal);
+        int end = effect.IndexOf("#elif FFX_TEXTURE", System.StringComparison.Ordinal);
+        AssertOpenGlOnlyFlip(effect.Substring(block, end - block), "uv.y=1-uv.y");
+        string screen = File.ReadAllText(Path.Combine(root, "ClassicScreenEffects.shader"));
+        int grid = screen.IndexOf("Varyings Grid(", System.StringComparison.Ordinal);
+        int ripple = screen.IndexOf("float4 Ripple(", grid, System.StringComparison.Ordinal);
+        AssertOpenGlOnlyFlip(screen.Substring(grid, ripple - grid), "o.uv.y=1-o.uv.y");
+    }
+
+    // The flip that inverted save 4 was `#if UNITY_UV_STARTS_AT_TOP` (Vulkan) or a flip with no gate.
+    // A mention of the macro name is not enough: the flip must sit inside the OpenGL-only gate.
+    static void AssertOpenGlOnlyFlip(string block, string flip)
+    {
+        var code = new System.Text.StringBuilder();
+        foreach (var line in block.Split('\n'))
+        {
+            int slash = line.IndexOf("//", System.StringComparison.Ordinal);
+            code.AppendLine(slash < 0 ? line : line.Substring(0, slash));
+        }
+        string text = code.ToString();
+        const string gate = "#if !UNITY_UV_STARTS_AT_TOP";
+        int at = text.IndexOf(gate, System.StringComparison.Ordinal);
+        Assert.That(at, Is.GreaterThanOrEqualTo(0), "flip only where UNITY_UV_STARTS_AT_TOP is off");
+        int close = text.IndexOf("#endif", at, System.StringComparison.Ordinal);
+        Assert.That(close, Is.GreaterThan(at));
+        Assert.That(text.Substring(at, close - at), Does.Contain(flip));
+        string outside = text.Remove(at, close + "#endif".Length - at);
+        Assert.That(outside, Does.Not.Contain(flip), "a flip outside the OpenGL gate inverts Vulkan");
+        Assert.That(outside, Does.Not.Contain("#if UNITY_UV_STARTS_AT_TOP"), "a reversed gate flips Vulkan");
+        Assert.That(text, Does.Not.Contain("_ffx_copy_bottom_left"));
+    }
+
+    [Test]
     public void FxdrGlowOrderDoesNotLeakAcrossFrames()
     {
         var bytes = new byte[40]; // Header and empty distortion record, FXDR v5.

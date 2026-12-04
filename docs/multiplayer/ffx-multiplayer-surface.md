@@ -545,3 +545,19 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **WebSocket dial:** no retry on an HTTP 4xx ("The server refused the address (404): check the path"). 408 and 429
   count as busy: they're retried within the dial budget, then read "The server is busy (429): try again shortly".
 - **For a future FFXU client:** follow these three. Nothing changes now (FFXU has no multiplayer client yet).
+
+## 2026-12-04: battle parity rules v1 (mod main `c5b076c`)
+
+- **A new pose capability**, `PARITY_RULES = 2`, next to `AWAY_TAKEOVER = 1`.
+- **BattleStart may carry an optional rules byte.** It sits after the Rally block and before the two trailing
+  encounter bytes (a, b), and is written only when it isn't zero.
+- **Bit 0 is ParityV1**, two rules:
+  1. a turn counts only when `MsRegistInputCue` returns non-zero;
+  2. every game re-applies the full Start seed on the call that passes the 0x16 load step.
+- **The host sets bit 0** only when every member advertises the capability. A missing or zero byte means exactly
+  the old rules.
+- Details: the mod's `docs/design.md` (items 2-4) and `Battle/BattleSync.Pure.cs`.
+- **For a future FFXU client:**
+  - parse a Start with or without the byte;
+  - advertise `PARITY_RULES` only once FFXU follows both rules.
+  - Nothing changes now: FFXU takes no battle seat.
