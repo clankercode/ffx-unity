@@ -97,6 +97,7 @@ namespace FFXU.Runtime.Cameras
         // the walls' distance field, cells a side: fine enough (a few units in a room) that the third-person boom stops
         // at the floor's edge and not in the bushes past it; built once a room, off the main thread
         private const int WallFieldSize = 192;
+        private int _eyeBone = -1, _eyeBonePick;
         private float _yaw, _pitch = 15, _zoom = 1, _freeFov = 60;
         private bool _hasPivot, _hasEye;
         private CameraMode _was = CameraMode.Game;
@@ -246,6 +247,7 @@ namespace FFXU.Runtime.Cameras
             {
                 if (!f.Actor.Player || !f.Shown) continue;
                 var a = f.Actor;
+                if (a.Slot != LeaderSlot || _leader == null || _leader.Model != a.Model) _eyeBone = -1;
                 LeaderSlot = a.Slot;
                 LeaderPosition = f.Root.Origin;
                 _leader = a; _leaderPrevious = f.Previous; _leaderAlpha = f.Alpha;
@@ -264,11 +266,21 @@ namespace FFXU.Runtime.Cameras
         }
 
         /// <summary>The highest bone's height (and place) of a character, between its last two updates.</summary>
-        private static float TopBone(Api.Actor a, Api.Actor? previous, float alpha, out Vector3 top)
+        private static float TopBone(Api.Actor a, Api.Actor? previous, float alpha, out Vector3 top) => TopBone(a, previous, alpha, out top, out _);
+
+        /// <summary>One bone's place, between the character's last two updates.</summary>
+        private static Vector3 BoneAt(Api.Actor a, Api.Actor? previous, float alpha, int bone)
+        {
+            var p = GameStateView.BonePoint(a.World, a.Bones[bone].Matrix);
+            return previous != null && previous.Bones.Count == a.Bones.Count
+                ? Vector3.Lerp(GameStateView.BonePoint(previous.World, previous.Bones[bone].Matrix), p, alpha) : p;
+        }
+
+        private static float TopBone(Api.Actor a, Api.Actor? previous, float alpha, out Vector3 top, out int at)
         {
             top = GameStateView.FieldTransform(a.World).Origin;
             float best = float.NegativeInfinity;
-            int at = -1;
+            at = -1;
             for (int i = 0; i < a.Bones.Count; i++)
             {
                 var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
@@ -405,7 +417,14 @@ namespace FFXU.Runtime.Cameras
             var eye = LeaderPosition + Vector3.up * (LeaderHeight * .9f);
             if (_leader != null && _leader.Bones.Count > 0)
             {
-                TopBone(_leader, _leaderPrevious, _leaderAlpha, out var top);
+                // the eye bone: the highest one, picked again a few times a second (it changes only with the pose's
+                // big moves); between picks only that bone is read
+                if (_eyeBone < 0 || _eyeBone >= _leader.Bones.Count || Time.frameCount >= _eyeBonePick)
+                {
+                    TopBone(_leader, null, 0, out _, out _eyeBone);
+                    _eyeBonePick = Time.frameCount + 15;
+                }
+                var top = BoneAt(_leader, _leaderPrevious, _leaderAlpha, _eyeBone);
                 eye = top - Vector3.up * (LeaderHeight * .06f);
             }
             _eye = _hasEye ? Vector3.Lerp(_eye, eye, CameraMath.Follow(dt, .04f)) : eye;
