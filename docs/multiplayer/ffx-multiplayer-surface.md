@@ -329,3 +329,35 @@ lane's own review. The chat server is still on its relay branch (review round 3)
 - **F9 view-only:** a read-only readout from the game keyboard (the mod's `docs/f9-control.md`).
 - **For FFXU:** these three rules (offer v2 and resume within the grace; re-send Blocks after a fresh Welcome; dedupe
   resumed Said by id) go into a future FFXU client. Nothing changes now.
+
+## 2026-12-04: the browser client speaks WebSocket; the relay's boot id is coming
+
+- **The browser FFX client** (ffx-wasm, merged as uewasm `eb70302`) connects to the relay over WebSocket. The
+  contract is the relay's `docs/protocol.md`: §1.1 for WebSocket (subprotocol `ffxmp.v2`, falling back to `v1`), §5 for
+  resume and §6 for chat. It is tested against real relays; the public endpoint isn't live yet.
+- **Coming:** the boot id. Its spec landed in relay commit `0387818` (branch `welcome-boot`; `docs/protocol.md`
+  §2.1/§2.2 and §5 "Negotiation and identity") and ships with the next relay redeploy.
+  - **Why:** after a relay restart, player ids, chat message ids and sequence numbers start again at 1.
+  - **How:** v2 Hello `features` bit 1 is `BOOT`. When both sides agree on it, Welcome adds `boot: u64` after
+    `handle`, a random nonzero value fixed for each server process.
+  - **The rule:** ids, message ids, sequence numbers and DM partner ids are valid within one boot only. On a fresh
+    Welcome whose boot is missing or changed, drop them all. Key chat blocks by base name (the handle without `#n`,
+    skeleton-folded), not by id.
+  - **The browser client's stopgap until boot lands:** on ResumeFailed `unknown` (the relay restarted), it drops the
+    chat blocks it was holding instead of re-sending them. With boot, blocks stay keyed by base name and are re-resolved
+    to the ids seen in the current session.
+- **For a future FFXU client:** the WebSocket framing, Hello v2 with the resume token, and the boot rule replace the
+  2026-12-04 rule of re-sending every Block after a fresh Welcome: a block is re-sent only by base name within the same
+  boot. Nothing changes now.
+
+## 2026-12-04: G5b, the Away takeover in shared battles (off by default)
+
+ffx-multiplayer's mod main is `68c4fb2`, the merge of G5b: in a shared battle, the takeover of a player who is away
+is ordered. It stays dormant behind `FFXMP_G5B_HOLD` and is off by default. The spec is the G5b table in the mod's
+`docs/design.md`. The wire additions are all optional:
+- **Pose:** a `capabilities u8` at byte 35, with bit 0 for G5b. A missing byte means 0.
+- **Battle Start:** flags bit 7 turns the Away takeover on. The host sets it only if every participant advertised
+  bit 0.
+- **Battle Away:** channel 3, kind `0x0d`, 6 bytes: kind, `battle_id u32`, `on u8`.
+
+**For a future FFXU client:** nothing is needed. A client that doesn't advertise bit 0 keeps the takeover off.

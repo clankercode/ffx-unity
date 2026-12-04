@@ -38,7 +38,30 @@ panel, `FfxGame.IsPaused`), and a movie that does not loop holds its last
 frame. The stock picture is shown behind the game's movie frame by the
 native queue's mean delay plus Unity's DSP buffer (about 200 ms, capped at
 0.5 s), so it meets its sound; it holds a frame when it runs ahead. The offset
-was not measured against a real output device.
+was not measured against a real output device. When the decoder supports it,
+nonstandard speeds follow the measured native movie rate, with a small rate
+adjustment (at most 8%) to correct drift instead of periodic seeks. A seek
+still catches the picture up when it is more than a second behind, as after a
+decoder restart from frame 0 while the game's movie is seconds in (a refused
+skip, a replacement that appears, goes or fails to decode). A seek takes time
+to land (0.07 to 0.34 s on test-box) while the game moves on, so it aims that
+far ahead (the rate times the longest recent seek, at most 1 s), starts no
+second seek while one is in flight, and refines once (never more) if the
+picture lands more than 0.25 s behind. A picture ahead is held rather than
+sought back unless it is over a second of play ahead. A paused movie does
+not move and never refines, so Escape never jumps. The measured rate belongs to the native
+movie: a pause or a decoder restart keeps it, and only the next movie starts
+again from 1×. Known issue: a replacement with its own soundtrack
+(`ReplaceSound`) plays that sound through the `VideoPlayer`, so at speeds other
+than 1× the drift trim also changes that soundtrack's speed, by up to 8%
+around the movie's rate. The native movie owns
+its ending; when it cannot keep up with the requested speed the picture runs
+slower too. At normal speed the decoder retains its original timing policy.
+The native FMOD mix still runs on the audio device's clock, so field and
+battle music and voices retain their original tempo and pitch; effect triggers
+follow the game's updates. On test-box at 1.5× and 2× the field and battle checks
+pulled about 240,000 frames per five seconds, with no drops and one underrun
+in the 2× battle run.
 
 The skip (End, or "Skip the intro"): in the press frame the picture goes
 (black until the game ends the movie), the movie's read callback delivers
@@ -76,7 +99,26 @@ so they pass muted. Add `--audio` to hear them.
   movie's natural end", the known stall in
   `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it shows
   under load). That failure is known and does not block this lane.
-  `--movie-screenshot=PATH` requests a local screenshot before the end.
+  Add `--movie-speed-check --speed=2` to log the active picture duration,
+  measured native rate, largest display step, count of excused steps, and
+  the longest still picture while the movie ran (not paused).
+  A step over two frames fails unless it is forward and the presentation
+  interval accounts for it at the decoder rate. Add `--movie-speed-live`
+  to switch speed while the picture is visible (to 2×, or
+  `--movie-speed-live-to=N`), and `--movie-speed-pause` to
+  check that Escape holds the picture and resumes without a jump (it needs
+  `--movie-speed-check` and `--movie-natural`; the run fails at once without
+  them, since a skipped movie goes before the pause steps run). Use a real
+  GPU (`tools/test-box.sh (not published)`) for cadence checks. `--movie-catch-up --movie-natural
+  --speed=2` (without `--movie-speed-check`, which would count the restart as
+  a jump) restarts the decoder twice from frame 0: at movie second 5 it
+  registers the stock movie's own cached file as its replacement, and at
+  second 12 removes it again. Each time the picture must be back within 0.25 s
+  of the game's movie time no more than 1 s after its first frame; the
+  `ffx: movie catch-up:` lines give the lead when it came back, the time to
+  settle, the seeks and how long the last one took to land (the
+  `catch-up trace` lines follow it every 0.1 s meanwhile). `--movie-screenshot=PATH` requests a local screenshot
+  before the end.
   Never commit it. Both exit on their own after the verdict
   (a 15 s fallback exit covers a stalled quit).
 
