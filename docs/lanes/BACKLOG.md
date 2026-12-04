@@ -3,6 +3,28 @@
 The lead keeps this list. Each entry gives the owner's request, its date, and where it goes. When a lane takes an
 entry, move it into that lane's brief and delete it here.
 
+## Battle UI
+
+- **Commands the game has locked aren't greyed out** (owner, 2026-12-04, build 017: "some tutorial sequences lock
+  what the player does, but the greyed-out status for menu stuff isn't applied, so you can't tell what you're meant
+  to do"). `Runtime/UI/BattleMenuView.cs` builds its rows from `Menus.BattleIds` alone (the ids, `u16` each) and
+  passes no enabled list to `Menu.Present`, so every row looks usable. Find where the game keeps each row's usable
+  state: the battle command window's record, the per-command flags, the tutorial's lock, and what the game uses to
+  draw a row grey. Add it to the snapshot (`Api/GameStateApi.g.cs`, native), then grey those rows as
+  `BattleEndView` already does with its `_heldEnabled` list. Check the same in the field menus and the shops.
+  Prove it in the battle tutorial at the start (Zanarkand, Sinspawn) and in Besaid's first battle.
+- **Overdrive and Trigger commands have no sign** (owner, 2026-12-04: "overdrive isn't indicated as available when
+  it is, and I assume trigger commands will similarly lack UI"). The snapshot has each member's `LimitCharge` and
+  `LimitChargeMax` (shown only in the field menu's text), but the battle HUD shows no overdrive gauge and nothing
+  marks it full. FFXU's battle menu shows the game's ids, so whether "Overdrive" (and the boss fights' Trigger
+  commands) appear in the list at all, and how the game switches the menu to them, needs checking. Wanted:
+  - an overdrive gauge per party member on the battle HUD that glows when full;
+  - the Overdrive command visible and marked in the command list when ready, and reachable the way the game reaches
+    it;
+  - Trigger commands shown and marked when the game offers them.
+  Read the game's battle menu code (ffx-rust `ffx-battle`, `ffx-pcui`) for how it draws these. Goes with the item
+  above to one battle-UI lane.
+
 ## UI polish
 
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
