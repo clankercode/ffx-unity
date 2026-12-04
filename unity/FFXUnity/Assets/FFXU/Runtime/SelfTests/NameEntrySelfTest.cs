@@ -500,18 +500,13 @@ namespace FFXU.Runtime.SelfTests
             ulong h = 14695981039346656037UL;
             h = (h ^ s.World.Map) * 1099511628211UL;
             h = (h ^ s.World.Story) * 1099511628211UL;
-            if (s.World.Map != PcMenuRouting.TitleMap && s.World.Map != 0)
-                h = (h ^ s.World.EventFrame) * 1099511628211UL;
+            h = (h ^ (s.World.PlayerControl ? 1UL : 0UL)) * 1099511628211UL;
             h = (h ^ s.Menus.MainMask) * 1099511628211UL;
             for (int i = 0; i < s.Actors.Count; i++)
             {
                 var a = s.Actors[i];
-                if (a.Kind == 0 && a.Id == 1)
-                {
-                    h = (h ^ (ulong)(int)Math.Round(a.Position.x * 2)) * 1099511628211UL;
-                    h = (h ^ (ulong)(int)Math.Round(a.Position.z * 2)) * 1099511628211UL;
-                    break;
-                }
+                h = (h ^ (ulong)(int)Math.Round(a.Position.x * 2)) * 1099511628211UL;
+                h = (h ^ (ulong)(int)Math.Round(a.Position.z * 2)) * 1099511628211UL;
             }
             for (int i = 0; i < s.Messages.Count; i++)
             {
@@ -519,7 +514,14 @@ namespace FFXU.Runtime.SelfTests
                 if (m.State == 0) continue;
                 h = (h ^ m.Window) * 1099511628211UL;
                 h = (h ^ m.State) * 1099511628211UL;
+                h = (h ^ m.Mode) * 1099511628211UL;
+                h = (h ^ (ulong)(ushort)m.Choice) * 1099511628211UL;
                 h = (h ^ (ulong)m.Text.Length) * 1099511628211UL;
+                if (m.Text.Length > 0)
+                {
+                    h = (h ^ m.Text[0]) * 1099511628211UL;
+                    h = (h ^ m.Text[m.Text.Length - 1]) * 1099511628211UL;
+                }
             }
             if (_progressAt < 0 || h != _lastProgressKey)
             {

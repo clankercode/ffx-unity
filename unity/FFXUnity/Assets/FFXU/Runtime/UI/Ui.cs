@@ -407,7 +407,11 @@ namespace FFXU.Runtime.UI
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
                 if (saveBlocking) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
-                else Pause.Tick(host, game, s, _text);
+                else
+                {
+                    if (NameEntry.Open) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
+                    Pause.Tick(host, game, s, _text);
+                }
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
@@ -415,6 +419,7 @@ namespace FFXU.Runtime.UI
                 // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
                 // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
                 // the glass is too clear to hide it.)
+                if (NameEntry.Open) NameEntry.Layer.BringToFront();
                 if (Pause.Blocking || _menuSaves || _saveScreen != 0)
                     KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _saveNoticeBox);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
