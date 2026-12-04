@@ -506,7 +506,9 @@ ffx-wasm's guest seat now plays a shared battle (it shipped to their players as 
 - **Spec:** `COOP-SEAT-DESIGN.md` in ffx-wasm's `mpweb` lane (an untracked lane document; Phase 2 is §2.4-2.6),
   and the co-op section of ffx-multiplayer's `docs/design.md`.
 - **For a future FFXU client:** this is the model for a battle guest. Nothing changes now.
-- **Fixes in progress (2026-12-05, ffx-wasm #265, not live yet):**
+- **Browser co-op fixes (2026-12-05, ffx-wasm #265; live as PROMO64 on `merge-perf1` `c26e1be`).** Their checklist
+  for the next phase is `runtime/web/games/ffx-mp/PHASE3-CHECKLIST.md`. The desktop now drops non-finite Pose fields.
+  The fixes:
   - **Pose speed NaN:** the browser's co-op Pose sent speed = NaN, so desktops rejected every browser Pose. With
     them went its capabilities, so Starts carried rules=0 and the browser was invisible in F9 and on the minimap.
     The fix sends a finite speed and range-checks it before sending, as the desktop's `TryRead` does. A client that
