@@ -510,6 +510,12 @@ impl AudioQueue {
         0.0
     }
 
+    /// The game's mixed frames pushed so far (48,000 a second of the mix).
+    #[must_use]
+    pub fn mixed_frames(&self) -> u64 {
+        lock(&self.stretch).frames_in
+    }
+
     /// The rate the last block was stretched at (1: bypassed): the heard sound's pace, in mixed seconds a second.
     #[must_use]
     pub fn stretch_rate(&self) -> f64 {

@@ -167,6 +167,11 @@ namespace FFXU.Interop
         /// not Unity's DSP buffer), and the rate the mix is stretched at now (1: as it is): a stock movie's picture is
         /// that far behind the game's movie frame, at that rate. Cheap (no JSON).</summary>
         public static double AudioHeardBehind(out double rate) => ffxu_audio_heard_behind(out rate);
+
+        /// <summary>The manager movie's sound as heard, in movie seconds (-1: no sound track, -2: not playing yet), from
+        /// where its reads fell in the game's mix (not Unity's DSP buffer), and the rate the mix is stretched at now:
+        /// a stock movie's picture clock. Cheap (no JSON).</summary>
+        public static double MovieHeard(out double rate) => ffxu_movie_heard(out rate);
         /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
         public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
         public double Speed => ffxu_speed(_game);
@@ -325,6 +330,7 @@ namespace FFXU.Interop
         [SerializeField] private long[] audio_underrun_ms = Array.Empty<long>(), audio_underrun_updates = Array.Empty<long>();
         [SerializeField] private long[] audio_underrun_had = Array.Empty<long>(), audio_underrun_asked = Array.Empty<long>(), audio_underrun_since_push_us = Array.Empty<long>();
         [SerializeField] private long[] snapshot_updates = Array.Empty<long>(), snapshot_ticks = Array.Empty<long>();
+        [SerializeField] private long movie_slips;
         [SerializeField] private long[] audio_stretch_start_ms = Array.Empty<long>(), audio_stretch_start_updates = Array.Empty<long>(), audio_stretch_start_queued = Array.Empty<long>();
         [SerializeField] private double audio_stretch_switch_step, audio_stretch_join_step, audio_stretch_gap_ms, audio_stretch_worst_gap_ms;
         [SerializeField] private int map, previous_map, entrance, story;
@@ -386,6 +392,8 @@ namespace FFXU.Interop
         /// snapshot's update counts host frames, which run one or more ticks each.</summary>
         public long[] SnapshotUpdates => snapshot_updates;
         public long[] SnapshotTicks => snapshot_ticks;
+        /// <summary>The manager movie's sound reads that came more than a chunk late: its voice ran dry or was paused.</summary>
+        public long MovieSlips => movie_slips;
         /// <summary>The stretch's first starts: times (ms on <see cref="AudioClockMs"/>'s clock), game updates, and frames
         /// queued after the starting push.</summary>
         public long[] AudioStretchStartMs => audio_stretch_start_ms;
