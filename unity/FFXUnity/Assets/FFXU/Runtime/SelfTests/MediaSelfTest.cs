@@ -29,6 +29,20 @@ namespace FFXU.Runtime
         private bool _pauseCheck;
         private int _pausePhase;
         private long _pausedFrame;
+        private string _misuse = "";
+        /// <summary>Native movie seconds at which the catch-up check registers the stock movie as its own replacement
+        /// (the decoder starts again at frame 0), and at which it removes it again (back to the stock decode).</summary>
+        private const double CatchUpAppear = 5, CatchUpGo = 12;
+        /// <summary>Most a restarted picture may take, from its first frame back, to come within
+        /// <see cref="CatchUpNear"/> of the game's movie time.</summary>
+        private const double CatchUpLimit = 1, CatchUpNear = .25;
+        private bool _catchUp, _catchCleared;
+        private int _catchPhase, _catchSeeks;
+        private double _catchAt, _catchMovieTime, _catchBackAt, _catchBackLead, _catchWorstSettle;
+        private string _catchWhat = "";
+        private System.Threading.Tasks.Task<string>? _catchImport;
+        private IDisposable? _catchRegistration;
+        private readonly StringBuilder _catchReport = new();
         private UnityEngine.InputSystem.Keyboard? _movieKeys;
         private int _moviePhase, _requestFrame, _traced;
         private long _requestUpdate;
@@ -52,6 +66,13 @@ namespace FFXU.Runtime
             test._speedCheck = GameSettings.Flag("movie-speed-check");
             test._liveSpeed = GameSettings.Flag("movie-speed-live");
             test._pauseCheck = GameSettings.Flag("movie-speed-pause");
+            test._catchUp = GameSettings.Flag("movie-catch-up");
+            // Without --movie-natural the movie is skipped in the press frame, before the pause check's steps run; the
+            // catch-up check restarts the decoder on purpose, which the cadence check would count as a jump.
+            if (test._pauseCheck && (!test._speedCheck || !test._natural))
+                test._misuse = "--movie-speed-pause needs --movie-speed-check and --movie-natural";
+            else if (test._catchUp && (!test._natural || test._speedCheck))
+                test._misuse = "--movie-catch-up needs --movie-natural and runs without --movie-speed-check";
             test._started = Time.realtimeSinceStartupAsDouble;
             if (!audio || GameSettings.Flag("media-battle")) return;
             test._tone = AudioClip.Create("Synthetic sea stand-in", 48000, 1, 48000, false);
@@ -64,6 +85,7 @@ namespace FFXU.Runtime
         private void Update()
         {
             if (_done) return;
+            if (_misuse.Length > 0) { Finish(false, _misuse); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             int seconds = Math.Max(2, GameSettings.Int("media-seconds", 5));
             double limit = _movie ? (_natural ? 300 : 180) : seconds + 90;
@@ -141,6 +163,7 @@ namespace FFXU.Runtime
                 _lastNativeFrame = playback.frame;
             }
             if (_pauseCheck && _moviePhase == 2 && movie.PictureVisible && !CheckMoviePause(game, movie, now)) return;
+            if (_catchUp && _moviePhase >= 1 && _moviePhase != 3 && !CheckCatchUp(game, movie, playback, now)) return;
             switch (_moviePhase)
             {
                 case 0 when movie.PictureVisible && playback.frame > 2:
@@ -197,6 +220,11 @@ namespace FFXU.Runtime
                         Finish(false, $"movie cadence: largest step {_maxPictureStep}, largest unexplained step {_maxUnexplainedStep}, pause phase {_pausePhase}");
                         break;
                     }
+                    if (_catchUp && _catchPhase != CatchDone)
+                    {
+                        Finish(false, $"the movie ended before the catch-up check finished (step {_catchPhase}; {_catchReport})");
+                        break;
+                    }
                     if (!_natural)
                         Debug.Log($"ffx: movie selftest: native end observed after {game.SnapshotUpdate - _requestUpdate} game update(s), {Time.frameCount - _requestFrame} Unity frame(s)");
                     _moviePhase++;
@@ -217,7 +245,7 @@ namespace FFXU.Runtime
                     string second = _secondMovie.Length == 0 ? "no later movie reached" : "later movie " + _secondMovie;
                     if (_secondMovie.Contains("ended=True")) { Finish(false, "a later movie read as ended at its start: " + _secondMovie); break; }
                     if (_natural)
-                        Finish(true, $"movie advanced from frame {_firstFrame}, cleared its picture after its natural end, and game continued on map {world.Map}");
+                        Finish(true, $"movie advanced from frame {_firstFrame}, cleared its picture after its natural end, and game continued on map {world.Map}{(_catchUp ? FormattableString.Invariant($"; catch-up at {game.Speed:G}×: {_catchReport}, worst {_catchWorstSettle:F2} s") : "")}");
                     else if (_readPeakAfter > 0)
                         Finish(false, FormattableString.Invariant($"the movie's reads were not silent after the press (peak RMS {_readPeakAfter:F5})"));
                     else
@@ -308,6 +336,79 @@ namespace FFXU.Runtime
             return !_done;
         }
 
+        /// <summary>Restarts the decoder from frame 0 while the game's movie is seconds in, twice, the way a pack or F8 does:
+        /// the stock movie's own file registered as its replacement (sound kept on the game's mix), then removed again (back
+        /// to the stock decode). Each time the picture must come back and be within <see cref="CatchUpNear"/> s of the
+        /// game's movie time no later than <see cref="CatchUpLimit"/> s after its first frame. False once it has failed.</summary>
+        private bool CheckCatchUp(Interop.FfxGame game, MovieView movie, Interop.MoviePlayback playback, double now)
+        {
+            const double secondsPerFrame = 1001.0 / 30000;
+            double movieTime = playback.frame * secondsPerFrame;
+            var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
+            double shown = video.frame >= 0 && video.frameRate > 0 ? video.frame / video.frameRate : 0;
+            double lead = shown - movie.TargetTime;
+            switch (_catchPhase)
+            {
+                case CatchImport:
+                    if (!movie.PictureVisible || movie.MovieName.Length == 0) break;
+                    _catchImport = game.ImportMovie(movie.MovieName); // the cache file the stock decode already uses
+                    _catchPhase = CatchAppear;
+                    break;
+                case CatchAppear:
+                    if (_catchImport is not { IsCompleted: true } || movieTime < CatchUpAppear) break;
+                    if (!_catchImport.IsCompletedSuccessfully) { Finish(false, $"catch-up: no movie file ({_catchImport.Exception?.GetBaseException().Message})"); break; }
+                    string file = Path.GetFullPath(_catchImport.Result);
+                    try { _catchRegistration = AudioReplacements.RegisterMovieFile(movie.MovieName, file, replaceSound: false, root: Path.GetDirectoryName(file)); }
+                    catch (ArgumentException e) { Finish(false, "catch-up: " + e.Message); break; }
+                    Restarted("a replacement appeared", movie, movieTime, now);
+                    break;
+                case CatchBack:
+                    if (!movie.PictureVisible) _catchCleared = true;
+                    else if (_catchCleared)
+                    {
+                        _catchBackAt = now;
+                        _catchBackLead = lead;
+                        _catchPhase = CatchSettle;
+                        break;
+                    }
+                    if (now - _catchAt > 5) Finish(false, $"catch-up: the picture did not come back within 5 s after {_catchWhat} (cleared {_catchCleared})");
+                    break;
+                case CatchSettle:
+                    if (Math.Abs(lead) <= CatchUpNear)
+                    {
+                        double settle = now - _catchBackAt;
+                        _catchWorstSettle = Math.Max(_catchWorstSettle, settle);
+                        string line = FormattableString.Invariant(
+                            $"{_catchWhat} at movie {_catchMovieTime:F2} s: picture back {_catchBackAt - _catchAt:F2} s later at {_catchBackLead:+0.00;-0.00} s, within {CatchUpNear:F2} s after {settle:F2} s ({lead:+0.000;-0.000} s), {movie.Seeks - _catchSeeks} seek(s)");
+                        Debug.Log("ffx: movie catch-up: " + line);
+                        _catchReport.Append(_catchReport.Length > 0 ? "; " : "").Append(line);
+                        _catchPhase = _catchRegistration != null ? CatchGo : CatchDone;
+                    }
+                    else if (now - _catchBackAt > CatchUpLimit)
+                        Finish(false, FormattableString.Invariant(
+                            $"catch-up: the picture was still {lead:+0.00;-0.00} s off the game's movie time {now - _catchBackAt:F2} s after it came back ({_catchWhat} at movie {_catchMovieTime:F2} s, back at {_catchBackLead:+0.00;-0.00} s, {movie.Seeks - _catchSeeks} seek(s))"));
+                    break;
+                case CatchGo when movieTime >= CatchUpGo:
+                    _catchRegistration!.Dispose();
+                    _catchRegistration = null;
+                    Restarted("the replacement went", movie, movieTime, now);
+                    break;
+            }
+            return !_done;
+        }
+
+        private const int CatchImport = 0, CatchAppear = 1, CatchBack = 2, CatchSettle = 3, CatchGo = 4, CatchDone = 5;
+
+        private void Restarted(string what, MovieView movie, double movieTime, double now)
+        {
+            _catchWhat = what;
+            _catchAt = now;
+            _catchMovieTime = movieTime;
+            _catchSeeks = movie.Seeks;
+            _catchCleared = false;
+            _catchPhase = CatchBack;
+        }
+
         private void MovieEscape(bool pressed) => UnityEngine.InputSystem.InputSystem.QueueStateEvent(_movieKeys!,
             pressed ? new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape)
                 : new UnityEngine.InputSystem.LowLevel.KeyboardState());
@@ -316,6 +417,7 @@ namespace FFXU.Runtime
         {
             if (_movieKeys != null) UnityEngine.InputSystem.InputSystem.RemoveDevice(_movieKeys);
             _registration?.Dispose();
+            _catchRegistration?.Dispose();
             if (_tone != null) Destroy(_tone);
         }
     }

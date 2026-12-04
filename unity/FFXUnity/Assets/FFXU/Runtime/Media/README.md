@@ -40,7 +40,16 @@ native queue's mean delay plus Unity's DSP buffer (about 200 ms, capped at
 0.5 s), so it meets its sound; it holds a frame when it runs ahead. The offset
 was not measured against a real output device. When the decoder supports it,
 nonstandard speeds follow the measured native movie rate, with a small rate
-adjustment to correct drift instead of periodic seeks. The native movie owns
+adjustment (at most 8%) to correct drift instead of periodic seeks. One seek
+still catches the picture up when it is more than a second off, as after a
+decoder restart from frame 0 while the game's movie is seconds in (a refused
+skip, a replacement that appears, goes or fails to decode); a paused movie
+does not move, so Escape never jumps. The measured rate belongs to the native
+movie: a pause or a decoder restart keeps it, and only the next movie starts
+again from 1×. Known issue: a replacement with its own soundtrack
+(`ReplaceSound`) plays that sound through the `VideoPlayer`, so at speeds other
+than 1× the drift trim also changes that soundtrack's speed, by up to 8%
+around the movie's rate. The native movie owns
 its ending; when it cannot keep up with the requested speed the picture runs
 slower too. At normal speed the decoder retains its original timing policy.
 The native FMOD mix still runs on the audio device's clock, so field and
@@ -90,9 +99,18 @@ so they pass muted. Add `--audio` to hear them.
   A step over two frames fails unless it is forward and the presentation
   interval accounts for it at the decoder rate. Add `--movie-speed-live`
   to switch speed while the picture is visible, and `--movie-speed-pause` to
-  check that Escape holds the picture and resumes without a jump. Use a real
-  GPU (`tools/xleft.sh`) for cadence checks. `--movie-screenshot=PATH` requests
-  a local screenshot before the end.
+  check that Escape holds the picture and resumes without a jump (it needs
+  `--movie-speed-check` and `--movie-natural`; the run fails at once without
+  them, since a skipped movie goes before the pause steps run). Use a real
+  GPU (`tools/xleft.sh`) for cadence checks. `--movie-catch-up --movie-natural
+  --speed=2` (without `--movie-speed-check`, which would count the restart as
+  a jump) restarts the decoder twice from frame 0: at movie second 5 it
+  registers the stock movie's own cached file as its replacement, and at
+  second 12 removes it again. Each time the picture must be back within 0.25 s
+  of the game's movie time no more than 1 s after its first frame; the
+  `ffx: movie catch-up:` lines give the lead when it came back, the time to
+  settle and the seeks. `--movie-screenshot=PATH` requests a local screenshot
+  before the end.
   Never commit it. Both exit on their own after the verdict
   (a 15 s fallback exit covers a stalled quit).
 
