@@ -132,6 +132,8 @@ namespace FFXU.Runtime.UI
                 _prefs.Speed = speeds[Cycle(UserSettings.SpeedIndex(_prefs.Speed), d, speeds.Length)];
                 _game?.SetSpeed(Run().Speed);
             }, "speed");
+            Choice(3, "Item pickups", () => PickupToasts.Forced is { } forced ? (forced ? "Toast" : "Classic message") + " (this run)"
+                : _prefs.ClassicPickups ? "Classic message" : "Toast", _ => _prefs.ClassicPickups = !_prefs.ClassicPickups, "pickups");
             Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
             // lane B14 (save-anywhere)
             Choice(3, "Save anywhere", () => _prefs.AnywhereSaves ? "On" : "Off · pure run", _ => _prefs.AnywhereSaves = !_prefs.AnywhereSaves);

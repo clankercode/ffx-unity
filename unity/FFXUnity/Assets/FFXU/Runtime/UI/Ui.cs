@@ -103,6 +103,9 @@ namespace FFXU.Runtime.UI
         private readonly Dictionary<int, string> _savePlaces = new();
         private OpeningView _opening;
         private BoosterView _boosters;
+        private PickupFeed _pickups;
+        internal PickupFeed Pickups => _pickups;
+        private bool? _pickupToasts;
         private long _decoded = -1;
         private bool _reportedFailure, _startup;
         private readonly List<MenuList> _menus = new();
@@ -165,6 +168,7 @@ namespace FFXU.Runtime.UI
             _legacySaves = new SaveLoadView(root, this);
             Messages = new MessageView(root, this);
             _boosters = new BoosterView(root);
+            _pickups = new PickupFeed(root);
             _opening = new OpeningView(root);
             Pause = new PauseView(root, this);
             root.Add(_saves = new AnywhereLoadView());
@@ -257,6 +261,8 @@ namespace FFXU.Runtime.UI
                 ClearNoticePicture();
             }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
+            // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
+            TickPickups(host, game);
             try
             {
                 if (!_startup)
@@ -291,7 +297,7 @@ namespace FFXU.Runtime.UI
                     _hud.Render(s, _text);
                     _field.Render(s, _text);
                     Battle.Render(s, _text);
-                    Messages.Render(s, _text);
+                    Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                 }
                 if (!Pause.Blocking)
                 {
@@ -334,6 +340,39 @@ namespace FFXU.Runtime.UI
                 Debug.LogException(e);
             }
         }
+
+        /// <summary>
+        /// Lane B16: the setting into the core, the core's claims into the feed (which closes the window). Runs each
+        /// frame before the rest of the UI, in its own try: the core gives an untaken claim's window back after 60
+        /// updates, but nothing else should hold the close up. While a menu or the pause screen covers the field the
+        /// feed is hidden.
+        /// </summary>
+        private void TickPickups(GameHost host, FfxGame game)
+        {
+            try
+            {
+                bool on = PickupToasts.Active;
+                if (_pickupToasts != on) { _pickupToasts = on; game.SetPickupToasts(on); }
+                // covered too in battle: the battle command panel takes the same bottom-left corner
+                bool covered = host.View.Current is not { } s || s.World.Battle || s.Menus.MainMask != 0 || s.Menus.EscMenu ||
+                    Pause.Blocking || game.SaveScreen != 0;
+                if (host.View.Current is { } v) _text.Bind(game, v.World.Language); // names in the game's language
+                _pickupName ??= PickupName; // one delegate, not one a frame
+                _pickups.Tick(game, _pickupName, Time.realtimeSinceStartupAsDouble, covered);
+            }
+            catch (Exception e)
+            {
+                if (_reportedPickupFailure) return;
+                _reportedPickupFailure = true;
+                Debug.LogException(e);
+            }
+        }
+
+        private Func<PickupClaim, string> _pickupName;
+        private bool _reportedPickupFailure;
+
+        // The game's own name for what was given, in the game's language (gil has none: the row says the amount).
+        private string PickupName(PickupClaim c) => c.Kind == 0 || _text.Game == null ? "" : _text.Raw(c.Name);
 
         private bool TickOwnedSave(GameHost host, FfxGame game, double now)
         {
