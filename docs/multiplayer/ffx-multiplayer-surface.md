@@ -633,6 +633,17 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   requires bit 0 (V1). With it on, the monster AI turn workers' `Random`/`Random16` draws come from a private stream
   seeded from the Start's `brnd[2]`; nothing else changes on the wire. Spec: ff33's
   `notes/mp-battleparity/brnd2-findings.md` §3. Only a client that joins shared battles needs it.
+- **ParityV2 merged (2026-12-05, mod main `f870930`).**
+  - **On the wire:** with V2 on, the per-turn `battle_hash` appends `aiStream` (u32 LE) after the cue count.
+  - **Rooms:** a member that doesn't advertise bit 2 keeps the room on V1, byte for byte as before. Older desktop
+    builds mask unknown Pose bits.
+  - **Contract:** the mod's `docs/parity-v2-vectors.json` (sha256
+    `e08d4cd96e0da6fce6b4baa12d6fabfa2f7b56e91826f93042b660e705bb8535`). Spec: `brnd2-findings.md` §3 and the
+    mod's `docs/design.md` §3.1.
+  - **Why it matters:** in Kilika woods (`kino01_00`), all 3 runs without V2 split on Lamashtu's action, which
+    draws the game's shared stream 2. A V2 room stayed equal at every turn, including a 73-turn victory.
+  - **For a future FFXU client:** advertise `PARITY_RULES2` only with V1, and match the vectors. Nothing changes
+    now: FFXU takes no battle seat.
 
 ## 2026-12-05: NetLab, a link-conditions proxy (relay main `d1e6614`, #244)
 
