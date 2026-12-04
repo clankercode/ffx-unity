@@ -2,3 +2,4 @@
 # See docs/upstream/README.md for why each patch is carried and how to drop it.
 # Order matters: patches are applied top to bottom.
 ffx-host-resource-leak.patch
+ffx-sound-mix-buses.patch

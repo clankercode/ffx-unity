@@ -99,6 +99,10 @@ namespace FFXU.Runtime
         private int _moviePhase, _requestFrame, _traced;
         private long _requestUpdate;
         private long _pulled, _underruns, _dropped, _firstFrame, _stretchIn, _stretchOut, _switches;
+        // lane B24 (--media-buses): the music bus's frames mixed at the sample's start, and when it first played
+        private bool _buses;
+        private long _musicMixed0 = -1, _ambienceMixed0 = -1, _musicPulled0, _ambiencePulled0;
+        private double _musicAt0, _ambienceAt0;
         /// <summary>--media-stall: a stall in play (B18), the game parked for <see cref="StallSeconds"/> halfway through
         /// the sample: 0 not yet, 1 parked, 2 resumed.</summary>
         private int _stallPhase;
@@ -143,12 +147,73 @@ namespace FFXU.Runtime
             test._started = Time.realtimeSinceStartupAsDouble;
             // the baseline without the mix's time-stretch (B18): the mix as it is at every speed
             if (GameSettings.Flag("media-no-stretch")) Interop.FfxGame.SetAudioStretch(false);
-            if (!audio || GameSettings.Flag("media-battle")) return;
+            // B24: the whole mix stretched as one (slice 2's way), the A/B baseline for the buses
+            if (GameSettings.Flag("media-whole-mix")) Interop.FfxGame.SetAudioBuses(false);
+            test._buses = GameSettings.Flag("media-buses");
+            // B24: keep the game's own sea loop (an ambience loop) instead of the synthetic stand-in, so the ambience
+            // bus has sound to check
+            if (!audio || GameSettings.Flag("media-battle") || GameSettings.Flag("media-keep-sea")) return;
             test._tone = AudioClip.Create("Synthetic sea stand-in", 48000, 1, 48000, false);
             var samples = new float[48000];
             for (int i = 0; i < samples.Length; i++) samples[i] = .08f * Mathf.Sin(2 * Mathf.PI * 140 * i / 48000);
             test._tone.SetData(samples, 0);
             test._registration = AudioReplacements.Register(AudioKind.Sfx, Sea, test._tone, loop: true);
+        }
+
+        /// <summary>Notes where the music and ambience buses start playing (their frames mixed then, and when), once each.</summary>
+        private void TrackBuses(Interop.GameState s, double now)
+        {
+            if (s.AudioBusMixed.Length < 2 || s.AudioBusLevelIn.Length < 2) return;
+            long pulled = GameHost.Instance?.AudioFrames ?? 0;
+            if (_musicMixed0 < 0 && s.AudioBusLevelIn[0] > 1e-4) (_musicMixed0, _musicAt0, _musicPulled0) = (s.AudioBusMixed[0], now, pulled);
+            if (_ambienceMixed0 < 0 && s.AudioBusLevelIn[1] > 1e-4) (_ambienceMixed0, _ambienceAt0, _ambiencePulled0) = (s.AudioBusMixed[1], now, pulled);
+        }
+
+        /// <summary>
+        /// B24's checks: the mix came one bus at a time; the music (and the ambience, when there is some) mixed 48,000
+        /// frames a wall second within 0.5 % while its setting is Normal, or the game's speed while it is Game speed; no
+        /// bus went silent while it had sound; no bus dropped frames; the 1× blocks summed to their buses.
+        /// </summary>
+        private bool BusVerdict(Interop.GameState s, double now, double speed, out string note)
+        {
+            var sb = new StringBuilder();
+            bool ok = s.AudioBusMode;
+            if (!ok) sb.Append("not one bus at a time; ");
+            bool[] settings = s.AudioBusSettings;
+            // the bus's frames mixed for each frame the device played (the wall clock at the device's own rate), over at
+            // least 3 s from when it was first heard: a real-time bus mixes up to its reserve (640 frames) ahead, which a
+            // shorter span would read as a percent off
+            long pulledNow = GameHost.Instance?.AudioFrames ?? 0;
+            double Pace(long mixed0, double at0, long pulled0, int bus) =>
+                mixed0 < 0 || now - at0 < 3 || pulledNow - pulled0 <= 0 ? double.NaN
+                    : (double)(s.AudioBusMixed[bus] - mixed0) / (pulledNow - pulled0);
+            double music = Pace(_musicMixed0, _musicAt0, _musicPulled0, 0), ambience = Pace(_ambienceMixed0, _ambienceAt0, _ambiencePulled0, 1);
+            bool Check(string name, double pace, bool realtime)
+            {
+                if (double.IsNaN(pace)) { sb.Append(name).Append(" not heard for 3 s; "); return true; }
+                // Normal: 1× within 0.5 %; Game speed: above 1× when the game is (the stretch follows the game's measured
+                // speed, which is below the request on a slow box)
+                bool good = realtime ? Math.Abs(pace - 1) <= .005 : speed <= 1 || pace > 1.05;
+                sb.Append(FormattableString.Invariant($"{name} ×{pace:F4} of the frames played ({(realtime ? "Normal" : "Game speed")}{(good ? "" : ", WRONG")}); "));
+                return good;
+            }
+            ok &= Check("music", music, settings.Length > 1 ? settings[1] : true);
+            ok &= Check("ambience", ambience, settings.Length > 2 ? settings[2] : true);
+            // one of them must have been measured: with neither heard (every voice tagged another bus, say) the pace
+            // checks above prove nothing
+            if (double.IsNaN(music) && double.IsNaN(ambience)) { ok = false; sb.Append("neither music nor ambience measured, WRONG; "); }
+            string[] names = { "music", "ambience", "voice", "effects", "movie" };
+            for (int b = 0; b < s.AudioBusWorstQuiet.Length && b < names.Length; b++)
+            {
+                if (s.AudioBusWorstQuiet[b] > 0) { ok = false; sb.Append(names[b]).Append(FormattableString.Invariant($" went silent with sound in for {s.AudioBusWorstQuiet[b]} blocks; ")); }
+                if (b < s.AudioBusDropped.Length && s.AudioBusDropped[b] > 0) { ok = false; sb.Append(names[b]).Append(FormattableString.Invariant($" dropped {s.AudioBusDropped[b]} frames; ")); }
+            }
+            // at 1× the blocks must have been checked at all (none checked would pass on nothing)
+            bool sum = s.AudioBusSumWorst <= 1e-6 && (speed != 1 || s.AudioBusSumChecked > 0);
+            ok &= sum;
+            sb.Append(FormattableString.Invariant($"1× sum checked on {s.AudioBusSumChecked} blocks, worst {s.AudioBusSumWorst:G3}{(sum ? "" : " WRONG")}"));
+            note = sb.ToString();
+            return ok;
         }
 
         private void Update()
@@ -173,7 +238,10 @@ namespace FFXU.Runtime
                     _moviePhase = 1;
                     if (!game.RequestBattle(3, 0, 0)) Finish(false, "battle request rejected");
                 }
-                if (battle ? !world.Battle : world.Map != 70 || view == null || !view.TryGetSfx(Sea, out _)) return;
+                bool keepSea = GameSettings.Flag("media-keep-sea");
+                if (battle ? !world.Battle : world.Map != 70 || view == null || !keepSea && !view.TryGetSfx(Sea, out _)) return;
+                if (_buses && _warmup == 0 && now - _started > 20 && !game.State.AudioBusMode && game.State.AudioRunning)
+                { Finish(false, "--media-buses: the mix never came one bus at a time (an old plug-in, or the buses are off)"); return; }
                 if (_warmup == 0)
                 {
                     var s = game.State;
@@ -181,6 +249,10 @@ namespace FFXU.Runtime
                     (_pulled, _underruns, _dropped) = (host.AudioFrames, s.AudioUnderruns, s.AudioDropped);
                     (_stretchIn, _stretchOut, _switches) = (s.AudioStretchIn, s.AudioStretchOut, s.AudioStretchSwitches);
                     _ = game.Timing(); // opens the host's timing window on the sample
+                    // B24: the buses' own sound over the sample, for the pitch and tempo checks (into the run's data folder)
+                    if (GameSettings.Arg("audio-bus-dump") is string dumpSeconds && double.TryParse(dumpSeconds,
+                        System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double ds))
+                        Debug.Log($"ffx: media bus dump {(Interop.FfxGame.AudioBusDump(System.IO.Path.Combine(Paths.Data, "bus-dump"), ds) ? "started" : "FAILED")}");
                 }
                 _maxMix = Math.Max(_maxMix, game.AudioMixLevel());
                 if (GameSettings.Flag("media-stall"))
@@ -206,12 +278,17 @@ namespace FFXU.Runtime
                         }
                     }
                 }
+                if (_buses) TrackBuses(game.State, now);
                 if (now - _warmup < seconds || _stallPhase == 1) return;
                 var state = game.State;
                 AudioSettings.GetDSPBufferSize(out int frames, out int buffers);
                 double dsp = 1000.0 * frames * buffers / Math.Max(1, AudioSettings.outputSampleRate);
                 float volume = 0;
-                bool sea = view != null && view.TryGetSfx(Sea, out volume);
+                // with the game's own sea (--media-keep-sea) the ambience bus carries it instead of a replacement; the
+                // whole mix (--media-whole-mix, the A/B baseline) has no buses, so there the mix's own level stands in
+                bool sea = view != null && view.TryGetSfx(Sea, out volume)
+                    || keepSea && state.AudioBusLevelIn.Length > 1 && state.AudioBusLevelIn[1] > 1e-4 && (volume = 1) > 0
+                    || keepSea && !state.AudioBusMode && _maxMix > 1e-4 && (volume = 1) > 0;
                 long pulled = host.AudioFrames - _pulled;
                 long underruns = state.AudioUnderruns - _underruns;
                 string scene = battle ? "battle" : "Besaid";
@@ -253,8 +330,11 @@ namespace FFXU.Runtime
                     Debug.Log(FormattableString.Invariant($"ffx: media stretch start {i + 1}: game update {state.AudioStretchStartUpdates[i]}, {(state.AudioClockMs - state.AudioStretchStartMs[i]) / 1000.0:F2} s before the verdict, {state.AudioStretchStartQueued[i]} frames queued after it"));
                 if (_stallPhase == 2)
                     Debug.Log(FormattableString.Invariant($"ffx: media stall: parked {StallSeconds:F1} s at ×{game.Speed:G}; {switches} stretch switches, largest step across a switch {state.AudioStretchSwitchStep:F2}, across any other join {state.AudioStretchJoinStep:F2} (second difference over the block's mean)"));
-                Finish(pulled > 0 && _maxMix > 1e-4 && underruns == 0 && (battle || sea && volume > .05f) && stretched && stall,
-                    FormattableString.Invariant($"{scene}, {seconds}s, {pulled} pulled frames, {underruns} underruns, {state.AudioDropped - _dropped} dropped frames, mix peak {_maxMix:F5} RMS, native mean queue {state.AudioMeanQueuedMs:F2} ms; Unity DSP capacity {dsp:F2} ms ({frames} x {buffers} @ {AudioSettings.outputSampleRate} Hz; not measured device latency); speed ×{game.Speed:G}, sound ×{soundSpeed:F3} ({stretchIn} mixed / {stretchOut} played frames; steady ×{steady:F3} over the last {last.at - from.at:F1} s), game less sound clock {state.AudioStretchGapMs:F1} ms (worst {state.AudioStretchWorstGapMs:F1} ms), stretch rate {state.AudioStretchRate:F3}, delay {state.AudioStretchMs:F1} ms (bound {state.AudioStretchMaxMs:F1}), {state.AudioStretchBlocks} blocks at {state.AudioStretchMeanUs:F1} µs mean, {state.AudioStretchWorstUs:F1} µs worst"));
+                string busNote = "";
+                bool busesOk = !_buses || BusVerdict(state, now, game.Speed, out busNote);
+                if (_buses) Debug.Log("ffx: media buses: " + busNote);
+                Finish(pulled > 0 && _maxMix > 1e-4 && underruns == 0 && (battle || sea && volume > .05f) && stretched && stall && busesOk,
+                    FormattableString.Invariant($"{(_buses ? busNote + "; " : "")}{scene}, {seconds}s, {pulled} pulled frames, {underruns} underruns, {state.AudioDropped - _dropped} dropped frames, mix peak {_maxMix:F5} RMS, native mean queue {state.AudioMeanQueuedMs:F2} ms; Unity DSP capacity {dsp:F2} ms ({frames} x {buffers} @ {AudioSettings.outputSampleRate} Hz; not measured device latency); speed ×{game.Speed:G}, sound ×{soundSpeed:F3} ({stretchIn} mixed / {stretchOut} played frames; steady ×{steady:F3} over the last {last.at - from.at:F1} s), game less sound clock {state.AudioStretchGapMs:F1} ms (worst {state.AudioStretchWorstGapMs:F1} ms), stretch rate {state.AudioStretchRate:F3}, delay {state.AudioStretchMs:F1} ms (bound {state.AudioStretchMaxMs:F1}), {state.AudioStretchBlocks} blocks at {state.AudioStretchMeanUs:F1} µs mean, {state.AudioStretchWorstUs:F1} µs worst"));
                 return;
             }
             var movie = MovieView.Instance;

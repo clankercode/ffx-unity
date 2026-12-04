@@ -266,6 +266,29 @@ pub extern "C" fn ffxu_audio_set_stretch(on: i32) -> i32 {
     crate::stretch::set_enabled(on != 0);
     i32::from(crate::stretch::enabled())
 }
+/// The game's mix one bus at a time (the default; B24) or summed and stretched as a whole (B18 slice 2). Process-wide;
+/// returns the setting.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_audio_set_buses(on: i32) -> i32 {
+    crate::buses::set_enabled(on != 0);
+    i32::from(crate::buses::enabled())
+}
+/// Plays bus 0 (music) or 1 (ambience) in real time (1, the default) or at the game's speed (0); -1 for another bus.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_audio_set_realtime(bus: i32, on: i32) -> i32 {
+    let Ok(b) = usize::try_from(bus) else { return -1 };
+    if crate::buses::set_realtime(b, on != 0) { i32::from(crate::buses::realtime(b)) } else { -1 }
+}
+/// Test capture: writes `seconds` of each bus's input and the summed output, raw interleaved stereo f32 at 48 kHz,
+/// into the folder `dir` (`music.f32`, ..., `out.f32`). Returns 1 when it started.
+///
+/// # Safety
+/// `dir` is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_audio_bus_dump(dir: *const c_char, seconds: f64) -> i32 {
+    let Ok(dir) = (unsafe { string(dir) }) else { return 0 };
+    i32::from(crate::buses::dump::start(std::path::Path::new(&dir), seconds).is_ok())
+}
 /// How far the heard sound is behind the game's mixer, in seconds of the mix (the native queue and the time-stretch,
 /// not Unity's own buffer), and in `rate` (when not null) the rate the mix is stretched at now (1: as it is): a stock
 /// movie's picture is shown that much behind the game's movie frame, at that rate (the heard sound is its clock). Cheap

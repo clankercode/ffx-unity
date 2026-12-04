@@ -146,6 +146,13 @@ namespace FFXU.Runtime.UI
             Audio("Voice", () => _prefs.Voice, () => _prefs.MuteVoice, (v, m) => { _prefs.Voice = v; _prefs.MuteVoice = m; });
             Audio("Movies", () => _prefs.Movies, () => _prefs.MuteMovies, (v, m) => { _prefs.Movies = v; _prefs.MuteMovies = m; });
             Audio("Background volume", () => _prefs.Background, () => _prefs.MuteBackground, (v, m) => { _prefs.Background = v; _prefs.MuteBackground = m; });
+            // lane B24 (audio-buses): music and ambience in real time (Normal) or at the game's speed; live
+            Choice(AudioPage, "Music speed", () => BusSpeedText(Run().MusicAtGameSpeed, "music-speed"),
+                _ => { _prefs.MusicAtGameSpeed = !_prefs.MusicAtGameSpeed; ApplyBusSpeeds(Run()); }, "music-speed");
+            Choice(AudioPage, "Ambience speed", () => BusSpeedText(Run().AmbienceAtGameSpeed, "ambience-speed"),
+                _ => { _prefs.AmbienceAtGameSpeed = !_prefs.AmbienceAtGameSpeed; ApplyBusSpeeds(Run()); }, "ambience-speed");
+            Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
+                + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed.");
             Choice(3, "Game speed", () => $"×{_prefs.Speed:0.##}", d =>
             {
                 var speeds = UserSettings.Speeds;
@@ -699,8 +706,19 @@ namespace FFXU.Runtime.UI
         /// movies all play through it, so nothing is scaled twice); the game's master stays at its own level.
         /// Movies scale a replacement movie's soundtrack (MovieView.Volume).
         /// </summary>
+        private static string BusSpeedText(bool gameSpeed, string arg) =>
+            (gameSpeed ? "Game speed" : "Normal") + (GameSettings.Arg(arg) != null ? " (this run)" : "");
+
+        /// <summary>Music and ambience in real time or at the game's speed (process-wide, applied at the next block).</summary>
+        internal static void ApplyBusSpeeds(UserSettings s)
+        {
+            FfxGame.SetAudioRealtime(FfxGame.MusicBus, !s.MusicAtGameSpeed);
+            FfxGame.SetAudioRealtime(FfxGame.AmbienceBus, !s.AmbienceAtGameSpeed);
+        }
+
         private static void ApplyAudio(UserSettings s)
         {
+            ApplyBusSpeeds(s);
             float master = s.MuteMaster ? 0 : s.Master;
             float background = s.MuteBackground ? 0 : s.Background;
             AudioListener.volume = master * (_focused ? 1 : background);
