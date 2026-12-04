@@ -30,6 +30,12 @@ namespace FFXU.Runtime
         /// <summary>The sound's lead on the picture while the movie plays (B18): wall seconds and the mix seconds heard
         /// minus the native movie's seconds, sampled each Unity frame.</summary>
         private readonly List<(double at, double lead)> _soundLead = new();
+        /// <summary>Half-second trace of the movie's sync: (wall time, sound lead on the picture, game updates less the movie
+        /// frame times two-ish, stretch rate, game less sound clock in ms): which clock left which.</summary>
+        private readonly List<(double at, double lead, double gameLead, double rate, double gap)> _syncTrace = new();
+        private double _syncTraceAt = double.NegativeInfinity;
+        private long _syncUpdates0 = -1, _syncFrame0;
+        private double _syncHeard0;
         private long _stillNativeFrom;
         private long _maxUnexplainedStep;
         private bool _speedCheck, _liveSpeed;
@@ -339,15 +345,24 @@ namespace FFXU.Runtime
             _traced++;
         }
 
-        /// <summary>One sample of the sound's lead on the picture: the mixed seconds heard so far (mixed, less what the
-        /// stretch holds and what is queued, at the rate it plays) minus the native movie's time. Only its change over
+        /// <summary>One sample of the sound's lead on the picture: the mixed seconds heard so far
+        /// (<see cref="Interop.FfxGame.GameState.AudioHeardFrames"/>) minus the native movie's time. Only its change over
         /// the movie means anything (the mix started before the movie).</summary>
         private void SampleSoundLead(Interop.FfxGame game, long frame, double now)
         {
             var s = game.State;
-            double rate = s.AudioStretchRate > 0 ? s.AudioStretchRate : 1;
-            double heard = (s.AudioStretchIn - s.AudioStretchHeld - s.AudioQueued * rate) / 48000.0;
+            // the played frames mapped back onto the mix push by push (the queue was filled at several rates: one rate
+            // for all of it misreads the catch-up's changes as drift)
+            double heard = s.AudioHeardFrames / 48000.0;
             _soundLead.Add((now, heard - frame * 1001.0 / 30000));
+            if (_syncUpdates0 < 0) { _syncUpdates0 = s.Updates; _syncFrame0 = frame; _syncHeard0 = heard; }
+            if (now >= _syncTraceAt + .5)
+            {
+                _syncTraceAt = now;
+                // the game's time (updates at 30 a second) and the sound's, each less the movie's, from the first sample
+                double movie = (frame - _syncFrame0) * 1001.0 / 30000;
+                _syncTrace.Add((now, heard - _syncHeard0 - movie, (s.Updates - _syncUpdates0) / 30.0 - movie, s.AudioStretchRate, s.AudioStretchGapMs));
+            }
         }
 
         /// <summary>Logs how the sound's lead on the picture moved over the movie: the medians of half-second windows after
@@ -382,6 +397,8 @@ namespace FFXU.Runtime
             double worst = 0;
             foreach (var (at, lead) in medians) worst = Math.Max(worst, Math.Abs(lead - (sy / n + slope * (at - sx / n))));
             var st = game.State;
+            foreach (var t in _syncTrace)
+                Debug.Log(FormattableString.Invariant($"ffx: movie sync trace: {t.at:F2} s, sound less movie {t.lead * 1000:F1} ms, game less movie {t.gameLead * 1000:F1} ms, stretch rate {t.rate:F3}, game less sound clock {t.gap:F1} ms"));
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
         }
 

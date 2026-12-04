@@ -309,6 +309,7 @@ namespace FFXU.Interop
     {
         [SerializeField] private bool running, booted, focused, audio_running;
         [SerializeField] private string outcome = "", stopped = "", error = "";
+        [SerializeField] private double audio_heard_frames;
         [SerializeField] private double seconds, game_time, audio_queued_ms, audio_mean_queued_ms, audio_output_latency_ms, audio_latency_ms;
         [SerializeField] private double audio_stretch_rate = 1, audio_stretch_ms, audio_stretch_max_ms, audio_stretch_mean_us, audio_stretch_worst_us;
         [SerializeField] private long updates, flips, event_frame, audio_queued, audio_mean_queued, audio_underruns, audio_pulled, audio_dropped;
@@ -357,6 +358,8 @@ namespace FFXU.Interop
         public long AudioStretchOut => audio_stretch_out;
         /// <summary>Mixed frames the stretch holds now, not yet queued.</summary>
         public long AudioStretchHeld => audio_stretch_held;
+        /// <summary>The mixed frames heard so far (played back, mapped onto the mix through the stretch's pushes).</summary>
+        public double AudioHeardFrames => audio_heard_frames;
         /// <summary>The stretch's switches on and off, and the largest step across a join where it switched and across
         /// any other join (second difference over the block's mean; a click shows as a switch step well above the
         /// join step).</summary>
