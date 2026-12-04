@@ -591,7 +591,8 @@ namespace FFXU.Runtime
             if (world.MeasureSize(a) is not { } size) return;
             _sized.Add(a.Model);
             bool ok = SizeMatches(size.Ratio);
-            Debug.Log($"ffx pose: size {tag} {a.Model}#{a.Slot} in {s.World.Level}{(s.World.Battle ? " (battle)" : "")} at update {s.Update}: game {size.Game:F2}, drawn {size.Drawn:F2}, ratio {size.Ratio:F2} over {size.Bones} bone(s): {(ok ? "ok" : "DIFFERS")}");
+            Debug.Log($"ffx pose: size {tag} {a.Model}#{a.Slot} in {s.World.Level}{(s.World.Battle ? " (battle)" : "")} at update {s.Update}: game {size.Game:F2}, drawn {size.Drawn:F2}, ratio {size.Ratio:F2} over {size.Bones} bone(s)"
+                + $" (newest update alone {size.Unblended:F2}, blend {size.Blend:F2}, bones moved {size.Travel:F2} a update, {size.Speed:F2} of the size): {(ok ? "ok" : "DIFFERS")}");
             if (!ok && _sizeFails.Count < 20) _sizeFails.Add($"{a.Model}#{a.Slot} ratio {size.Ratio:F2} at update {s.Update}");
         }
         /// <summary>Every two seconds between reports: each shown monster and aeon whose pose is complete.</summary>

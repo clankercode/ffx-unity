@@ -725,6 +725,19 @@ namespace FFXU.Runtime
                 Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t)) : b;
         }
 
+        /// <summary>
+        /// Lane B22: a character's size as the game poses it against as drawn (<see cref="MeasureSize"/>). Ratio compares
+        /// the drawn bones with the game's blended as Tick blends them; Unblended with the newest update alone; Blend is the
+        /// weight of the newest update (1: none); Travel is the bones' mean move between the two updates, and Speed that
+        /// move against the size (how fast the pose changed).
+        /// </summary>
+        internal readonly struct Size
+        {
+            public readonly float Game, Drawn, Ratio, Unblended, Blend, Travel, Speed;
+            public readonly int Bones;
+            public Size(float game, float drawn, float ratio, int bones, float unblended, float blend, float travel, float speed)
+            { Game = game; Drawn = drawn; Ratio = ratio; Bones = bones; Unblended = unblended; Blend = blend; Travel = travel; Speed = speed; }
+        }
         private sealed class ActorNode
         {
             public GameObject Root;
@@ -1027,10 +1040,18 @@ namespace FFXU.Runtime
         /// (<see cref="GameStateView.BonePoint"/>) and from the bones' transforms as drawn. Null without a model or with
         /// fewer than four driven bones (a rigid model, a weapon).
         /// </summary>
-        internal (float Game, float Drawn, float Ratio, int Bones)? MeasureSize(Actor a)
+        internal Size? MeasureSize(Actor a)
         {
             if (!_actors.TryGetValue(a.Slot, out var n) || n.Instance == null || n.Bones == null) return null;
-            return n.Bones.MeasureSize(a);
+            // the drawn bones are the blend of the last two updates (BoneDriver.Tick): the game's points blended alike
+            Actor? prev = null;
+            float alpha = 1;
+            if (GameHost.Instance?.View is { } view && !view.Cut && view.Previous is { } p)
+            {
+                foreach (var b in p.Actors) if (b.Slot == a.Slot && b.Id == a.Id) { prev = b; break; }
+                alpha = view.Alpha;
+            }
+            return n.Bones.MeasureSize(a, prev, alpha);
         }
         private void Pool(ActorNode n)
         {
@@ -1126,9 +1147,11 @@ namespace FFXU.Runtime
             }
             public void Invalidate() => _decoded = -1;
             /// <summary>The game's spread of the driven bones against the drawn one (<see cref="StateView3D.MeasureSize"/>).</summary>
-            public (float Game, float Drawn, float Ratio, int Bones)? MeasureSize(Actor a)
+            public Size? MeasureSize(Actor a, Actor? prev = null, float alpha = 1)
             {
-                var game = new List<Vector3>(); var drawn = new List<Vector3>();
+                var game = new List<Vector3>(); var drawn = new List<Vector3>(); var latest = new List<Vector3>();
+                float travel = 0; int moved = 0;
+                bool blend = prev != null && prev.Bones.Count == a.Bones.Count && alpha < 1;
                 foreach (var (target, _, element, _) in _bones)
                 {
                     if (element < 0 || element >= a.Bones.Count || target == null) continue;
@@ -1136,7 +1159,20 @@ namespace FFXU.Runtime
                     var global = RowMajor(m);
                     // only bones the game poses and shows: an identity or zero matrix says nothing of the size
                     if (global == Matrix4x4.identity || !new Pose(global).Solid) continue;
-                    game.Add(GameStateView.BonePoint(a.World, m));
+                    var point = GameStateView.BonePoint(a.World, m);
+                    latest.Add(point);
+                    if (prev != null && prev.Bones.Count == a.Bones.Count)
+                    {
+                        var pm = prev.Bones[element].Matrix;
+                        var pg = RowMajor(pm);
+                        if (pg != Matrix4x4.identity && new Pose(pg).Solid)
+                        {
+                            var before = GameStateView.BonePoint(prev.World, pm);
+                            travel += Vector3.Distance(before, point); moved++;
+                            if (blend) point = Vector3.Lerp(before, point, alpha);
+                        }
+                    }
+                    game.Add(point);
                     drawn.Add(target.position);
                 }
                 if (game.Count < 4) return null;
@@ -1149,8 +1185,8 @@ namespace FFXU.Runtime
                     foreach (var p in points) sum += Vector3.Distance(p, c);
                     return sum / points.Count;
                 }
-                float g = Spread(game), d = Spread(drawn);
-                return (g, d, g > 1e-4f ? d / g : 0, game.Count);
+                float g = Spread(game), d = Spread(drawn), l = Spread(latest);
+                return new Size(g, d, g > 1e-4f ? d / g : 0, game.Count, l > 1e-4f ? d / l : 0, blend ? alpha : 1, moved > 0 ? travel / moved : 0, travel > 0 && l > 1e-4f ? travel / moved / l : 0);
             }
             /// <summary>
             /// Lane R5: the part nearest <paramref name="root"/> that <see cref="Tick"/> poses for <paramref name="a"/> (null:
