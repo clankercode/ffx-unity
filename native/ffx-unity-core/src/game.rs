@@ -128,6 +128,15 @@ fn discount_hold(shared: &Shared, held: f64) {
     }
 }
 
+/// Whether the game is parked at its frame boundary (FFXU's pause, the Esc menu): the movie's read hook stops feeding
+/// its sound then, since the FMOD thread that reads it is not parked (B18).
+pub(crate) fn parked() -> bool {
+    FRAME_JOBS.get().is_some_and(|(b, _)| {
+        let s = b.state();
+        s.parked && s.requested
+    })
+}
+
 // TrophyGetError is the first unconditional call inside the original animate
 // body, after the host has published the snapshot, parked and serviced requests.
 fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -403,6 +412,9 @@ impl Game {
         d["audio_underrun_asked"] = json!(found.iter().map(|u| u.1).collect::<Vec<_>>());
         d["audio_underrun_since_push_us"] = json!(found.iter().map(|u| u.2).collect::<Vec<_>>());
         d["movie_slips"] = json!(crate::media::movie_slips());
+        let (gap_frames, short_reads) = crate::media::movie_gaps();
+        d["movie_gap_frames"] = json!(gap_frames);
+        d["movie_short_reads"] = json!(short_reads);
         let marks = crate::snapshots::global().ticks();
         d["snapshot_updates"] = json!(marks.iter().map(|m| m.0).collect::<Vec<_>>());
         d["snapshot_ticks"] = json!(marks.iter().map(|m| m.1).collect::<Vec<_>>());

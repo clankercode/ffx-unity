@@ -287,7 +287,8 @@ namespace FFXU.Runtime
                     if (GameSettings.Flag("movie-speed-check"))
                     {
                         var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
-                        if (game.Speed == 1 && Math.Abs(video.playbackSpeed - 1) > .001)
+                        // at 1× the decoder follows the heard sound: near 1×, trimmed against its lead (B18)
+                        if (game.Speed == 1 && Math.Abs(video.playbackSpeed - 1) > .5)
                         {
                             Finish(false, $"movie decoder speed {video.playbackSpeed:G}× at normal game speed");
                             break;
