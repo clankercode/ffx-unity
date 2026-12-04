@@ -67,7 +67,7 @@ namespace FFXU.Runtime.RoomMap
         private int _baseW, _baseH, _pictureW = -1, _pictureH = -1, _pictureSignature;
         private float _pictureE = -1;
         private double _nextPlace;
-        private double _nextBase;
+        private double _nextBase, _nextTextureCheck;
         private float _pinch;
 
         // the markers: the game's own source first, then whatever else registered
@@ -107,6 +107,8 @@ namespace FFXU.Runtime.RoomMap
 
         internal MapOpenState State => _state;
         internal bool Showing => _shown > .99f && _roomReady && _renderer is { HasBase: true };
+        /// <summary>Lane B19, for the checks: how many times one of the map's room materials took another texture (an animation's frame).</summary>
+        internal int TextureChanges => _renderer?.TextureChanges ?? 0;
         internal bool RoomReady => _roomReady;
         /// <summary>For the checks: a name shown in place of the place's (a long one, to see that it fits).</summary>
         internal string? NameForChecks { get; set; }
@@ -250,7 +252,15 @@ namespace FFXU.Runtime.RoomMap
             bool changed = Moving || !_renderer.HasBase || bw != _baseW || bh != _baseH || Differs(pose, _basePose);
             long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             bool redrawn = false;
-            if (!_renderer.HasBase || moving || AlwaysRedraw || bw != _baseW || bh != _baseH || now >= _nextBase && (changed || now >= _nextBase + .45))
+            // (lane B19: a room material that took another texture, an animation's frame, is a change too; asked at
+            // most 20 times a second, on its own clock: _nextBase only moves on a redraw, so it can't pace the check)
+            bool mustRedraw = !_renderer.HasBase || moving || AlwaysRedraw || bw != _baseW || bh != _baseH, textures = false;
+            if (!mustRedraw && now >= _nextBase && !changed && now < _nextBase + .45 && now >= _nextTextureCheck)
+            {
+                _nextTextureCheck = now + .05;
+                textures = _renderer.RefreshTextures() > 0;
+            }
+            if (mustRedraw || now >= _nextBase && (changed || now >= _nextBase + .45 || textures))
             {
                 _renderer.DrawRoom(frame);
                 redrawn = true;
