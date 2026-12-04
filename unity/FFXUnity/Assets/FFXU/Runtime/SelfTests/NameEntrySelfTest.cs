@@ -1,11 +1,15 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using FFXU.Api;
+using FFXU.Runtime.Media;
+using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.SelfTests
 {
@@ -13,7 +17,8 @@ namespace FFXU.Runtime.SelfTests
     /// End-to-end name-entry self-check:
     /// <list type="bullet">
     /// <item><c>--selftest-name-entry=newgame</c>: boots to title, starts a New Game through the Sphere Grid and
-    /// soundtrack prompts, advances to <c>znkd10</c>, walks toward the kids to open Tidus's naming modal.</item>
+    /// soundtrack prompts, fast-forwards the campfire intro, walks from <c>znkd10</c> to <c>znkd14</c> and talks to
+    /// the fans to open Tidus's naming modal.</item>
     /// <item><c>--selftest-name-entry --devsave=N</c> (or <c>--loadpack=PATH</c>): advances dialogue/scenes until
     /// <see cref="NameEntryView.Open"/> becomes true.</item>
     /// </list>
@@ -29,16 +34,21 @@ namespace FFXU.Runtime.SelfTests
         private const int ConfirmScan = 0x1c;
         private const int FieldTalkScan = 0x2e; // C
         private const double StallSeconds = 5.0;
+        private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
 
         private bool _newGame;
         private string _customName = "Blitz";
         private string? _shotsDir;
         private int _phase;
         private int _target = -1;
+        private int _lastLoggedMap = -1;
         private string _defaultName = "";
         private double _started, _phaseAt, _nextTap, _progressAt = -1;
         private ulong _lastProgressKey;
-        private bool _done, _shotDefaultDone, _shotCustomDone, _holdingUp;
+        private bool _done, _shotDefaultDone, _shotCustomDone, _walking, _walkedDock;
+        private double _titleReadyAt = -1;
+        private string? _walkError;
+        private readonly bool[] _arrows = new bool[4];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -66,19 +76,20 @@ namespace FFXU.Runtime.SelfTests
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             var s = host.View.Current;
-            if (now - _started > GameSettings.Int("selftest-timeout", 180))
+            if (now - _started > GameSettings.Int("selftest-timeout", 240))
             {
                 Finish(false, $"timed out in phase {_phase} (map={s?.World.Map}, level={s?.World.Level}, mainMask=0x{s?.Menus.MainMask:x}, open={ui.NameEntry.Open})");
                 return;
             }
             if (host.StartupPackPending || host.Game is not { } game || s == null) return;
+            if (_walkError != null) { Finish(false, _walkError); return; }
 
             switch (_phase)
             {
                 case 0: // Reach the naming modal
                     if (ui.NameEntry.Open && ui.NameEntry.Session is { } session)
                     {
-                        ReleaseWalk(game);
+                        ReleaseArrows(game);
                         game.SetSpeed(1.0);
                         _target = session.target;
                         _defaultName = session.default_name ?? "";
@@ -87,7 +98,7 @@ namespace FFXU.Runtime.SelfTests
                         _progressAt = -1;
                         return;
                     }
-                    DriveToNameEntry(host, game, s, now);
+                    if (!_walking) DriveToNameEntry(host, game, ui, s, now);
                     return;
 
                 case 1: // Wait briefly for layout, check default name, take default screenshot
@@ -176,10 +187,10 @@ namespace FFXU.Runtime.SelfTests
                         if (member == null)
                         { Finish(false, $"target {_target} missing from Snapshot.Save.Members"); return; }
                         string lang = MessageView.LanguageCode(s.World.Language);
-                        string actual = game.DecodeText(lang, member.Name);
+                        string actual = game.DecodeText(member.Name, lang);
                         if (actual != _customName)
                         {
-                            if (now - _phaseAt < 1.0) return; // allow 1 snapshot for save update propagation
+                            if (now - _phaseAt < 1.5) return;
                             Finish(false, $"target {_target} name mismatch: expected '{_customName}', got '{actual}'");
                             return;
                         }
@@ -193,60 +204,261 @@ namespace FFXU.Runtime.SelfTests
             }
         }
 
-        private void DriveToNameEntry(GameHost host, Interop.FfxGame game, Snapshot s, double now)
+        private void DriveToNameEntry(GameHost host, Interop.FfxGame game, Ui ui, Snapshot s, double now)
         {
+            if (s.World.Map != _lastLoggedMap)
+            {
+                _lastLoggedMap = s.World.Map;
+                Debug.Log($"ffx selftest name-entry: entered map={s.World.Map} level={s.World.Level} story={s.World.Story} control={s.World.PlayerControl}");
+            }
             if (CheckProgressStall(s, now)) return;
 
-            if (_newGame && s.World.Map == PcMenuRouting.TitleMap)
+            bool onTitle = s.World.Map == PcMenuRouting.TitleMap
+                || (s.World.Map == 0 && s.World.Level.Contains("titl", StringComparison.OrdinalIgnoreCase));
+            if (MovieView.Instance is { IsActive: true } movie)
             {
-                if (now >= _nextTap && HasOpenMessage(s))
+                _progressAt = now;
+                if (movie.Playback.playing && !movie.Playback.ended && now >= _nextTap)
                 {
-                    _nextTap = now + 0.45;
-                    host.TapUpdates(ConfirmScan, 2);
+                    _nextTap = now + 0.5;
+                    movie.Skip();
+                    Debug.Log($"ffx selftest name-entry: skipped movie on map={s.World.Map}");
+                }
+                return;
+            }
+            if (_newGame && onTitle)
+            {
+                if (ui.Messages.TitleChoices.Cursor >= 0 && StateView3D.Instance?.MapLevel == s.World.Level && !s.World.Fading)
+                {
+                    if (_titleReadyAt < 0) _titleReadyAt = now;
+                    if (now - _titleReadyAt >= 0.5 && now >= _nextTap && PressRow0(ui.Messages.TitleChoices))
+                    {
+                        _nextTap = now + 1.2;
+                        Debug.Log($"ffx selftest name-entry: New Game pressed (map={s.World.Map} level={s.World.Level})");
+                    }
+                    return;
+                }
+                if (now >= _nextTap)
+                {
+                    if (ui.Messages.Choices is { Cursor: >= 0 } choices && PressRow0(choices))
+                    {
+                        _nextTap = now + 0.8;
+                        Debug.Log($"ffx selftest name-entry: title choice clicked (map={s.World.Map} body='{ui.Messages.Body.Replace('\n', ' ')}')");
+                    }
+                    else if (s.Messages.Exists(m => m.State != 0 && m.Choice >= 0 && m.Text.Length > 0))
+                    {
+                        _nextTap = now + 0.8;
+                        host.TapUpdates(ConfirmScan, 2);
+                        Debug.Log($"ffx selftest name-entry: title sub-choice confirmed (map={s.World.Map})");
+                    }
                 }
                 return;
             }
 
             // Fast-forward non-playable intro/cutscenes so reaching the naming moment stays quick.
-            if (!s.World.PlayerControl && !s.World.Battle && s.World.Map != PcMenuRouting.TitleMap
+            if (!s.World.PlayerControl && !s.World.Battle && !onTitle
                 && s.World.Map != OpeningView.ProjectLogoMap)
             {
-                ReleaseWalk(game);
-                if (Math.Abs(game.Speed - 4.0) > 1e-6) game.SetSpeed(4.0);
-                if (now >= _nextTap && HasOpenMessage(s))
+                ReleaseArrows(game);
+                if (Math.Abs(game.Speed - 8.0) > 1e-6) game.SetSpeed(8.0);
+                if (now >= _nextTap && HasWaitingPlainMessage(s))
                 {
-                    _nextTap = now + 0.3;
+                    _nextTap = now + 0.35;
                     host.TapUpdates(ConfirmScan, 1);
                 }
                 return;
             }
 
-            if (s.World.PlayerControl && _newGame && s.World.Level.Contains("znkd10", StringComparison.OrdinalIgnoreCase))
+            if (s.World.PlayerControl && _newGame && !s.World.MapChange && !s.World.SceneLoading)
             {
-                if (Math.Abs(game.Speed - 2.0) > 1e-6) game.SetSpeed(2.0);
-                // Walk forward toward the fans/kids on the Zanarkand highway and tap talk.
-                HoldWalk(game, true);
-                if (now >= _nextTap)
+                if (s.World.Level.Contains("znkd10", StringComparison.OrdinalIgnoreCase) && !_walkedDock
+                    && StateView3D.Instance?.MapLevel == s.World.Level)
                 {
-                    _nextTap = now + 0.4;
-                    host.TapUpdates(FieldTalkScan, 2);
+                    game.SetSpeed(2.0);
+                    _walking = true;
+                    StartCoroutine(WalkToExit(host, 376)); // znkd10 -> znkd14 (fans/autograph)
+                    return;
+                }
+                if (s.World.Level.Contains("znkd14", StringComparison.OrdinalIgnoreCase))
+                {
+                    game.SetSpeed(2.0);
+                    // Walk forward along the highway toward the fans/kids and tap talk.
+                    Hold(host, 0, true);
+                    if (now >= _nextTap)
+                    {
+                        _nextTap = now + 0.35;
+                        host.TapUpdates(FieldTalkScan, 2);
+                    }
                 }
             }
         }
 
-        private void HoldWalk(Interop.FfxGame game, bool down)
+        private static bool PressRow0(MenuList list)
         {
-            if (_holdingUp == down) return;
-            _holdingUp = down;
-            if (ScanCode.Of(Key.UpArrow) is int scan) game.ScanInput(scan, down);
+            var element = list.Root.Q("row-0");
+            if (element == null || element.worldBound.width < 1) return false;
+            var at = element.worldBound.center;
+            var touch = new Touch { fingerId = 0, phase = UnityEngine.TouchPhase.Began, tapCount = 1, position = at, rawPosition = at };
+            using (var down = PointerDownEvent.GetPooled(touch, default)) { down.target = element; element.SendEvent(down); }
+            touch.phase = UnityEngine.TouchPhase.Ended;
+            using (var up = PointerUpEvent.GetPooled(touch, default)) { up.target = element; element.SendEvent(up); }
+            return true;
         }
 
-        private void ReleaseWalk(Interop.FfxGame game) => HoldWalk(game, false);
+        private IEnumerator WalkToExit(GameHost host, int targetMap)
+        {
+            var s0 = host.View.Current!;
+            string from = s0.World.Level;
+            var data = MapData.Parse(host.Game!.ClassicMapGameData(from), s0.World.Map);
+            MapExit? found = null;
+            if (data != null)
+                foreach (var e in data.Exits)
+                    if (Array.IndexOf(e.Maps, targetMap) >= 0) { found = e; break; }
+            if (data?.Walk == null || found is not { } door || !PlayerAt(s0, out var start))
+            { _walkError = $"{from} (map {s0.World.Map}) has no exit to map {targetMap}"; _walking = false; yield break; }
 
-        private static bool HasOpenMessage(Snapshot s)
+            var way = Route(data.Walk, start, door.Middle);
+            if (way.Count == 0) { _walkError = $"no walk route to exit {targetMap}"; _walking = false; yield break; }
+            var through = Flat(door.Middle - (way.Count > 1 ? way[way.Count - 2] : start));
+            way.Add(door.Middle + (through.sqrMagnitude > 1e-4f ? through.normalized : Vector3.forward) * 40);
+
+            host.Capture(this, true);
+            float side = 1, best = float.MaxValue;
+            double progressed = Time.realtimeSinceStartupAsDouble;
+            bool flipped = false;
+            while (!_done && host.View.Current is { } s && s.World.Level == from && !s.World.MapChange)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (!s.World.PlayerControl || !PlayerAt(s, out var p)) { Steer(host, Vector3.zero, side); break; }
+                int near = 0;
+                float nearest = float.MaxValue;
+                for (int i = 0; i < way.Count; i++)
+                {
+                    float d = Flat(way[i] - p).sqrMagnitude;
+                    if (d < nearest) { nearest = d; near = i; }
+                }
+                float left = Flat(way[way.Count - 1] - p).magnitude + (way.Count - 1 - near) * 1000f;
+                if (left < best - 1) { best = left; progressed = now; }
+                else if (!flipped && now - progressed > 2.0) { flipped = true; side = -side; best = float.MaxValue; progressed = now; }
+                else if (now - progressed > StallSeconds) { _walkError = $"walk stuck for {StallSeconds:F0}s at {p:F0} heading to map {targetMap}"; break; }
+                Steer(host, Flat(way[Mathf.Min(near + 2, way.Count - 1)] - p), side);
+                yield return null;
+            }
+            Steer(host, Vector3.zero, side);
+            host.Capture(this, false);
+            _walking = false;
+            _walkedDock = true;
+            _progressAt = -1;
+        }
+
+        private static bool PlayerAt(Snapshot s, out Vector3 position)
+        {
+            foreach (var a in s.Actors)
+                if (a.Kind == 0 && a.Id == 1) { position = new Vector3(a.Position.x, a.Position.y, -a.Position.z); return true; }
+            position = Vector3.zero;
+            return false;
+        }
+
+        private static Vector3 Flat(Vector3 v) => new(v.x, 0, v.z);
+
+        private void Steer(GameHost host, Vector3 direction, float side)
+        {
+            float ahead = 0, across = 0;
+            if (direction.sqrMagnitude > 1e-6f && StateView3D.ClassicCamera is { } camera)
+            {
+                direction.Normalize();
+                ahead = Vector3.Dot(direction, Flat(camera.transform.forward).normalized);
+                across = Vector3.Dot(direction, Flat(camera.transform.right).normalized) * side;
+            }
+            Hold(host, 0, ahead > .38f); Hold(host, 1, ahead < -.38f); Hold(host, 2, across < -.38f); Hold(host, 3, across > .38f);
+        }
+
+        private void Hold(GameHost host, int arrow, bool down)
+        {
+            if (_arrows[arrow] == down) return;
+            _arrows[arrow] = down;
+            host.Game?.ScanInput(ScanCode.Of(Arrows[arrow])!.Value, down);
+        }
+
+        private void ReleaseArrows(Interop.FfxGame game)
+        {
+            for (int i = 0; i < _arrows.Length; i++)
+            {
+                if (!_arrows[i]) continue;
+                _arrows[i] = false;
+                if (ScanCode.Of(Arrows[i]) is int scan) game.ScanInput(scan, false);
+            }
+        }
+
+        private static List<Vector3> Route(WalkMesh mesh, Vector3 from, Vector3 to)
+        {
+            var way = new List<Vector3>();
+            int n = mesh.TriangleCount;
+            int start = Nearest(mesh, from), goal = Nearest(mesh, to);
+            if (start < 0 || goal < 0) return way;
+            var next = new int[n];
+            for (int i = 0; i < n; i++) next[i] = -2;
+            var queue = new Queue<int>();
+            next[goal] = -1;
+            queue.Enqueue(goal);
+            while (queue.Count > 0 && next[start] == -2)
+            {
+                int t = queue.Dequeue();
+                for (int k = 0; k < 3; k++)
+                {
+                    int o = mesh.Triangles[t * 7 + 3 + k];
+                    if (o < 0 || o >= n || mesh.Blocked(o) || next[o] != -2) continue;
+                    next[o] = t;
+                    queue.Enqueue(o);
+                }
+            }
+            if (next[start] == -2) return way;
+            for (int t = start; t != goal; t = next[t]) way.Add(Between(mesh, t, next[t]));
+            way.Add(to);
+            return way;
+        }
+
+        private static Vector3 Corner(WalkMesh mesh, int triangle, int k)
+        {
+            int v = mesh.Triangles[triangle * 7 + k] * 3;
+            return MapData.World(mesh.Vertices[v], mesh.Vertices[v + 1], mesh.Vertices[v + 2]);
+        }
+
+        private static Vector3 Between(WalkMesh mesh, int a, int b)
+        {
+            for (int pass = 0; pass < 2; pass++, (a, b) = (b, a))
+                for (int k = 0; k < 3; k++)
+                    if (mesh.Triangles[a * 7 + 3 + k] == b) return (Corner(mesh, a, k) + Corner(mesh, a, (k + 1) % 3)) * .5f;
+            return (Corner(mesh, b, 0) + Corner(mesh, b, 1) + Corner(mesh, b, 2)) / 3;
+        }
+
+        private static int Nearest(WalkMesh mesh, Vector3 p)
+        {
+            int best = -1, under = -1;
+            float bestDistance = float.MaxValue, underHeight = float.MaxValue;
+            for (int t = 0; t < mesh.TriangleCount; t++)
+            {
+                if (mesh.Blocked(t)) continue;
+                Vector3 a = Corner(mesh, t, 0), b = Corner(mesh, t, 1), c = Corner(mesh, t, 2), m = (a + b + c) / 3;
+                float d = (m.x - p.x) * (m.x - p.x) + (m.z - p.z) * (m.z - p.z);
+                if (d < bestDistance) { bestDistance = d; best = t; }
+                float s0 = Side(a, b, p), s1 = Side(b, c, p), s2 = Side(c, a, p);
+                bool inside = s0 >= 0 && s1 >= 0 && s2 >= 0 || s0 <= 0 && s1 <= 0 && s2 <= 0;
+                if (inside && Mathf.Abs(m.y - p.y) < underHeight) { underHeight = Mathf.Abs(m.y - p.y); under = t; }
+            }
+            return under >= 0 ? under : best;
+        }
+
+        private static float Side(Vector3 a, Vector3 b, Vector3 p) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+
+        private static bool HasWaitingPlainMessage(Snapshot s)
         {
             for (int i = 0; i < s.Messages.Count; i++)
-                if (s.Messages[i].State == 2 && s.Messages[i].Text.Length > 0) return true;
+            {
+                var m = s.Messages[i];
+                if (m.State == 2 && (m.Mode & 0x10) != 0 && (m.Mode & 0x22) == 0 && m.Choice < 0 && m.Text.Length > 0)
+                    return true;
+            }
             return false;
         }
 
@@ -255,7 +467,8 @@ namespace FFXU.Runtime.SelfTests
             ulong h = 14695981039346656037UL;
             h = (h ^ s.World.Map) * 1099511628211UL;
             h = (h ^ s.World.Story) * 1099511628211UL;
-            h = (h ^ s.World.EventFrame) * 1099511628211UL;
+            if (s.World.Map != PcMenuRouting.TitleMap && s.World.Map != 0)
+                h = (h ^ s.World.EventFrame) * 1099511628211UL;
             h = (h ^ s.Menus.MainMask) * 1099511628211UL;
             for (int i = 0; i < s.Actors.Count; i++)
             {
@@ -281,10 +494,15 @@ namespace FFXU.Runtime.SelfTests
                 _progressAt = now;
                 return false;
             }
-            // Allow up to 8s on title boot / scene fade transitions, 5s otherwise.
-            double limit = s.World.Map == OpeningView.ProjectLogoMap || s.World.Map == PcMenuRouting.TitleMap ? 12.0 : StallSeconds;
+            double limit = s.World.Map == OpeningView.ProjectLogoMap || s.World.Map == PcMenuRouting.TitleMap || s.World.Map == 0 ? 12.0 : StallSeconds;
             if (now - _progressAt <= limit) return false;
-            Finish(false, $"no progress for {limit:F0}s waiting for name entry (map={s.World.Map}, level={s.World.Level}, story={s.World.Story}, control={s.World.PlayerControl}, mainMask=0x{s.Menus.MainMask:x})");
+            var msgInfo = new System.Text.StringBuilder();
+            for (int i = 0; i < s.Messages.Count; i++)
+            {
+                var m = s.Messages[i];
+                if (m.State != 0) msgInfo.Append($"[w{m.Window}:st={m.State},md={m.Mode:x},ch={m.Choice},len={m.Text.Length}]");
+            }
+            Finish(false, $"no progress for {limit:F0}s waiting for name entry (map={s.World.Map}, level={s.World.Level}, story={s.World.Story}, control={s.World.PlayerControl}, fading={s.World.Fading}, mainMask=0x{s.Menus.MainMask:x}, msgs={msgInfo})");
             return true;
         }
 
@@ -314,7 +532,7 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_done) return;
             _done = true;
-            if (GameHost.Instance?.Game is { } g) ReleaseWalk(g);
+            if (GameHost.Instance?.Game is { } g) ReleaseArrows(g);
             Debug.Log($"ffx selftest name-entry: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
         }

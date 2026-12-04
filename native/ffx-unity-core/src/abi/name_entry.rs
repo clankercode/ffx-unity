@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_char;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use ffx_bridge::Mem;
 use ffx_host::exec::Exec;
@@ -68,6 +68,9 @@ const MAX_KEY_ROWS: usize = 64;
 
 /// Lock-free active session sequence (0 when no name-entry window is in input state 4).
 static ACTIVE_SEQ: AtomicU32 = AtomicU32::new(0);
+/// Lock-free flag set whenever `STATE` holds either `active` or `submitted` state,
+/// so `observe` stays completely lock-free on the closed fast path.
+static HAS_STATE: AtomicBool = AtomicBool::new(false);
 static STATE: Mutex<State> = Mutex::new(State::new());
 
 /// One 4-byte `g_TkMenuItemKeyUse` token entry (bytes followed by trailing 0s).
@@ -119,6 +122,7 @@ impl State {
         self.active = None;
         self.submitted = None;
         ACTIVE_SEQ.store(0, Ordering::Release);
+        HAS_STATE.store(false, Ordering::Release);
     }
 
     fn alloc_seq(&mut self) -> u32 {
@@ -201,7 +205,7 @@ pub(crate) fn entry_byte_len(entry: KeyEntry) -> usize {
     } else if code.wrapping_sub(6) <= 0x29 {
         2
     } else if code == 4 {
-        if entry[1] < 0x30 { 3 } else { 2 }
+        if entry[1].wrapping_sub(6) <= 0x29 { 3 } else { 2 }
     } else {
         1
     }
@@ -571,26 +575,30 @@ fn build_session(exec: &mut Exec, seq: u32, window: u32, target: i32) -> Result<
     })
 }
 
+/// Resets process-global session state when a `Game` instance stops.
+pub(crate) fn reset() {
+    if HAS_STATE.load(Ordering::Acquire) || ACTIVE_SEQ.load(Ordering::Acquire) != 0 {
+        lock().clear_active();
+    }
+}
+
 /// Called from `run_frame_jobs` on the game thread at every frame boundary.
-/// Fast path when closed is a single memory read (`MENU_MAIN_MASK`).
+/// Fast path when closed is a single memory read (`MENU_MAIN_MASK`) + relaxed atomic check.
 pub(crate) fn observe(exec: &mut Exec) {
     let (mask, window, state, target) = {
         let mem = exec.mem();
         let mask = mem.read::<u32>(mem.rebase(MENU_MAIN_MASK));
         if mask & NAME_ENTRY_MASK == 0 {
-            if ACTIVE_SEQ.load(Ordering::Relaxed) != 0 {
+            if HAS_STATE.load(Ordering::Relaxed) || ACTIVE_SEQ.load(Ordering::Relaxed) != 0 {
                 lock().clear_active();
-            } else {
-                let mut s = lock();
-                if s.active.is_some() || s.submitted.is_some() {
-                    s.clear_active();
-                }
             }
             return;
         }
         let window = mem.read::<u32>(mem.rebase(NAME_ENTRY_WINDOW));
         if window == 0 || !exec.arena().is_mapped(window, 0x68) {
-            lock().clear_active();
+            if HAS_STATE.load(Ordering::Relaxed) || ACTIVE_SEQ.load(Ordering::Relaxed) != 0 {
+                lock().clear_active();
+            }
             return;
         }
         let state = mem.read::<u32>(window.wrapping_add(WINDOW_STATE_OFF));
@@ -599,9 +607,8 @@ pub(crate) fn observe(exec: &mut Exec) {
     };
     let _ = mask;
     if state != WINDOW_STATE_INPUT {
-        let mut s = lock();
-        if s.active.is_some() || s.submitted.is_some() {
-            s.clear_active();
+        if HAS_STATE.load(Ordering::Relaxed) || ACTIVE_SEQ.load(Ordering::Relaxed) != 0 {
+            lock().clear_active();
         }
         return;
     }
@@ -630,6 +637,7 @@ pub(crate) fn observe(exec: &mut Exec) {
             let mut s = lock();
             s.submitted = None;
             s.active = Some(session);
+            HAS_STATE.store(true, Ordering::Release);
             ACTIVE_SEQ.store(seq, Ordering::Release);
         }
         Err(e) => {
@@ -759,6 +767,7 @@ pub unsafe extern "C" fn ffxu_name_entry_submit(
             let mut s = lock();
             s.submitted = Some((window, target));
             s.active = None;
+            HAS_STATE.store(true, Ordering::Release);
             ACTIVE_SEQ.store(0, Ordering::Release);
             1
         })
