@@ -38,7 +38,7 @@ namespace FFXU.Runtime.UI
 
         private uint _activeSeq;
         private bool _open, _releasing, _suppressFilter, _padMode, _playStation, _inActions, _wasBlockedByPause;
-        private int _pageIndex, _keyIndex, _actionIndex, _lastDx, _lastDy, _enterHandledFrame = -1;
+        private int _pageIndex, _keyIndex, _actionIndex, _lastDx, _lastDy, _enterHandledFrame = -1, _openedFrame = -1;
         private double _nextRepeat, _releaseUntil;
         private string _lastError = "";
 
@@ -153,6 +153,8 @@ namespace FFXU.Runtime.UI
                 if (!_padMode && host.Focused) FocusInputEnd();
             }
             if (!host.Focused) return;
+            // The press that led into the screen (the dialogue's last confirm) neither types nor confirms here.
+            if (Time.frameCount == _openedFrame) return;
             PollInput(now);
         }
 
@@ -162,6 +164,8 @@ namespace FFXU.Runtime.UI
             _allowed = new NameEntryRules.AllowedSet(session);
             _pages = NameEntryRules.BuildOskPages(session);
             _activeSeq = session.seq;
+            _openedFrame = Time.frameCount;
+            _enterHandledFrame = Time.frameCount;
             _open = true;
             _releasing = false;
             _lastError = "";
@@ -329,6 +333,7 @@ namespace FFXU.Runtime.UI
             if (e.keyCode is KeyCode.Return or KeyCode.KeypadEnter)
             {
                 e.StopPropagation();
+                if (Time.frameCount == _openedFrame) return; // the Enter that opened the screen
                 _enterHandledFrame = Time.frameCount;
                 Submit();
             }
