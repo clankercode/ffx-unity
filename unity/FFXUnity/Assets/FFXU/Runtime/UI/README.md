@@ -273,6 +273,22 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     window says "Overdrive", "Trigger" or both; Left, or a click on the tab,
     opens it. On that page each row says whether it is an Overdrive (it costs
     the gauge) or a Trigger Command.
+  - **Cost.** The help and status lines are read again only when the game's
+    update changes. `--battle-ui-profile` logs the native battle read's
+    game-thread time. Measured on x-left (exclusive, Tros, save 4) with the
+    20-cell Item list open: the whole read averaged 249-284 µs a game update
+    (375 µs at most). The list's per-cell checks were 24-27 µs (45 µs at most)
+    and `MsCheckLeftWindow` 8-9 µs. With no list open the read is 120-150 µs:
+    the turn order and the preview were there before this lane.
+  - **Checks.** `--selftest-battle-ui --battle-ui-walk` walks the lists in
+    columns. `--battle-ui-item` adds an item use, and `--battle-ui-command=Steal`
+    uses that command instead, found among the top commands or in their lists.
+    The pass needs proof the action ran, and every status line is logged and
+    pictured ("Steal", then "Stole Grenade x3!" at Tros, developer save 4,
+    `--battle=4,0,0`). `--battle-ui-full-gauge=N` has the native library fill
+    party actor N's gauge at the first turn menu. That is for self-checks only:
+    it is refused without a `--selftest-` argument (no developer save has one
+    full). `--battle-ui-stop-after-item` ends the check there.
   - **Check:** `--selftest-battle-ui --battle-ui-walk --devsave=7` opens every
     top command and, in each list in columns, picks the 1st, 2nd, 3rd and last
     entries by key and by pointer, holds the pointer still while the keys move
