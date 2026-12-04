@@ -32,7 +32,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public Vector3[] LiePosition = System.Array.Empty<Vector3>(), LieScale = System.Array.Empty<Vector3>();
         public Quaternion[] LieRotation = System.Array.Empty<Quaternion>();
         public bool Hurried;
-        /// <summary>How high its lowest bone was above the floor as it lay; how far along the way back it is (planned seconds).</summary>
+        /// <summary>How high its lowest bone was above the floor as it lay (below it: negative); how far along the way back it is (planned seconds).</summary>
         public float LieLowest, Progress;
         /// <summary>The game opened this fighter's command (or acted with it) during the way back, at this game time (s).</summary>
         public float NeededAt = -1;
