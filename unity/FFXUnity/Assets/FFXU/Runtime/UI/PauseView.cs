@@ -71,7 +71,12 @@ namespace FFXU.Runtime.UI
         private Page _page;
         private int _cursor, _param, _warmStep = -1, _cameraWait, _restStep, _closedAt;
         private bool _presentHome;
-        private readonly Label _speedNotice;
+        private readonly Label _speedNotice, _skipNotice;
+        private readonly CutsceneSkip _skip = new();
+        private readonly Action<double> _setSpeed;
+        private readonly Action<int, int> _tapConfirm;
+        private readonly Action<int> _clearTap;
+        private readonly Func<bool> _skipMovie;
         private double _speedNoticeUntil;
         private const double SpeedNoticeSeconds = 1.5;
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
@@ -101,6 +106,13 @@ namespace FFXU.Runtime.UI
         internal void StepSpeedForTest(FfxGame game, int step) => StepSpeed(game, step);
         internal bool SpeedNoticeShown => IsShown(_speedNotice);
         internal string SpeedNotice => _speedNotice.text;
+        internal bool Skipping => _skip.Active;
+        internal bool SkipNoticeShown => IsShown(_skipNotice);
+        internal string SkipNotice => _skipNotice.text;
+        internal CutsceneSkip.StopReason LastSkipStop => _skip.LastStop;
+        internal int SkipTaps => _skip.Taps;
+        internal CutsceneSkip.TriggerResult TriggerCutsceneSkipForTest(GameHost host, FfxGame game) => TriggerCutsceneSkip(host, game);
+        internal bool CancelCutsceneSkipForTest(FfxGame game) => CancelSkip(game, CutsceneSkip.StopReason.UserCancel);
 
         internal PauseView(VisualElement root, Ui ui)
         {
@@ -111,6 +123,10 @@ namespace FFXU.Runtime.UI
             _select = Select;
             _category = SetCategory;
             _resume = Resume;
+            _setSpeed = speed => _game?.SetSpeed(speed);
+            _tapConfirm = (scan, updates) => _host?.TapUpdates(scan, updates);
+            _clearTap = scan => _host?.ClearTap(scan);
+            _skipMovie = () => Media.MovieView.Instance?.Skip() == true;
             var style = Resources.Load<StyleSheet>("pc-menu");
             _dim = new VisualElement { name = "pause-layer", pickingMode = PickingMode.Ignore };
             if (style != null) _dim.styleSheets.Add(style);
@@ -160,6 +176,10 @@ namespace FFXU.Runtime.UI
             if (style != null) _speedNotice.styleSheets.Add(style);
             _speedNotice.usageHints = UsageHints.DynamicTransform;
             Shown(_speedNotice, false);
+            _skipNotice = Ui.Label(root, "pc-speed-notice", "Skipping…");
+            if (style != null) _skipNotice.styleSheets.Add(style);
+            _skipNotice.usageHints = UsageHints.DynamicTransform;
+            Shown(_skipNotice, false);
             Shown(_dim, false); Shown(_box, false); Shown(_pause, false);
         }
 
@@ -309,6 +329,8 @@ namespace FFXU.Runtime.UI
         // GameHost calls before forwarding physical input. A native freeze never gates drawing the UI.
         internal void ReadOpenInput(GameHost host, FfxGame game)
         {
+            _host = host; _game = game;
+            TickCutsceneSkip(host, game);
             if (!host.Focused) return;
             var k = Keyboard.current;
             var p = Gamepad.current;
@@ -317,6 +339,7 @@ namespace FFXU.Runtime.UI
             bool settings = k?.f10Key.wasPressedThisFrame == true;
             if (!_open)
             {
+                if (escape && _skip.Active) { CancelSkip(game, CutsceneSkip.StopReason.UserCancel); return; }
                 if (k != null && !SelfEnding) SpeedHotkeys(host, game, k);
                 if (!(escape || view || settings) || !_warm) return;
                 if (settings && PcMenuRouting.Claimed) return; // the claiming screen still reads its keys
@@ -356,18 +379,49 @@ namespace FFXU.Runtime.UI
         };
 
         /// <summary>
-        /// [ / ] and Ctrl+Shift+Down / Up step the game speed through <see cref="UserSettings.Speeds"/>. Not while the
+        /// [ / ] and Ctrl+Shift+Down / Up step the game speed through <see cref="UserSettings.Speeds"/>;
+        /// Ctrl+Shift+Right skips a movie or fast-forwards an in-engine cutscene. Not while the
         /// PC menu is open (its Game page has the row), while another FFXU screen holds the input (the developer panel
         /// and its text fields, the setup flow), on the game's name entry, or in self-ending runs.
         /// </summary>
         private void SpeedHotkeys(GameHost host, FfxGame game, Keyboard k)
         {
             bool chord = GameInput.SpeedChord(k);
+            if (chord && k.rightArrowKey.wasPressedThisFrame) { TriggerCutsceneSkip(host, game); return; }
             int step = k.leftBracketKey.wasPressedThisFrame || chord && k.downArrowKey.wasPressedThisFrame ? -1
                 : k.rightBracketKey.wasPressedThisFrame || chord && k.upArrowKey.wasPressedThisFrame ? 1 : 0;
             if (step == 0 || host.Captured || game == null || PcMenuRouting.Claimed) return;
             if (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0) return;
+            if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.UserCancel);
             StepSpeed(game, step);
+        }
+
+        private CutsceneSkip.TriggerResult TriggerCutsceneSkip(GameHost host, FfxGame game)
+        {
+            _host = host; _game = game;
+            if (game == null) return CutsceneSkip.TriggerResult.Ignored;
+            bool movieActive = Media.MovieView.Instance?.IsActive == true;
+            bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0;
+            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap);
+            if (result == CutsceneSkip.TriggerResult.Started)
+            {
+                _speedNoticeUntil = 0;
+                Shown(_speedNotice, false);
+                Shown(_skipNotice, true);
+            }
+            else if (result == CutsceneSkip.TriggerResult.Cancelled)
+            {
+                Shown(_skipNotice, false);
+            }
+            return result;
+        }
+
+        internal bool CancelSkip(FfxGame game, CutsceneSkip.StopReason reason)
+        {
+            if (game != null) _game = game;
+            bool cancelled = _skip.Cancel(_setSpeed, reason, _clearTap);
+            if (cancelled) Shown(_skipNotice, false);
+            return cancelled;
         }
         /// <summary>One step from the game's live speed: applied, saved like the Game page's row, and shown.</summary>
         private void StepSpeed(FfxGame game, int step)
@@ -438,6 +492,7 @@ namespace FFXU.Runtime.UI
             _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
             if (!dry)
             {
+                if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 host.CapturePcMenu(true);
                 AudioListener.pause = true;
                 PcMenuCore.Pause(host, true);
@@ -455,10 +510,31 @@ namespace FFXU.Runtime.UI
         internal double OpenCallMs => _openTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
         internal double FirstTickMs => _firstTickTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
 
+        private void TickCutsceneSkip(GameHost host, FfxGame game)
+        {
+            if (!_skip.Active) return;
+            if (game == null || !game.IsRunning)
+            {
+                CancelSkip(game, CutsceneSkip.StopReason.GameStopped);
+                return;
+            }
+            var s = host.View.Current;
+            bool movieActive = Media.MovieView.Instance?.IsActive == true;
+            bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0;
+            uint hiddenMessages = s != null && PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+            _skip.Tick(s, movieActive, uiBlocked, host.Focused, hiddenMessages, _setSpeed, _tapConfirm, _clearTap);
+            Shown(_skipNotice, _skip.Active && !_open);
+        }
+
         internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
         {
             _host = host; _game = game; _text = text;
             double now = Time.realtimeSinceStartupAsDouble;
+            if (_skip.Active && (game == null || !game.IsRunning))
+                CancelSkip(game, CutsceneSkip.StopReason.GameStopped);
+            bool showSkip = _skip.Active && !_open;
+            Shown(_skipNotice, showSkip);
+            if (showSkip && _speedNoticeUntil > 0) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
             if (s.Menus.EscMenu && !_warnedIggy)
             {
                 _warnedIggy = true;
@@ -639,6 +715,6 @@ namespace FFXU.Runtime.UI
             _host.CapturePcMenu(false);
             PcMenuCore.Pause(_host, false);
         }
-        public void Dispose() { if (_open) Resume(); _background.Dispose(); Measurements?.Dispose(); }
+        public void Dispose() { if (_skip.Active) _skip.Cancel(_setSpeed, CutsceneSkip.StopReason.GameStopped, _clearTap); if (_open) Resume(); _background.Dispose(); Measurements?.Dispose(); }
     }
 }
