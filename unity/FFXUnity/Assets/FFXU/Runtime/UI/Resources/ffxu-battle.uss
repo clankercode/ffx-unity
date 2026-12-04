@@ -142,3 +142,37 @@
     border-top-width: 3px; border-top-color: #84c8ba; border-radius: 4px;
 }
 .battle-status-text { margin: 0; padding: 0; font-size: 22px; color: #f4f5ec; -unity-text-align: middle-center; white-space: normal; }
+
+/* ---- lane B28: the Overdrive screens (Battle/Overdrive) ---- */
+.od-panel {
+    position: absolute; left: 50%; top: 22%; width: 560px; translate: -50% 0;
+    padding: 12px 22px 14px 22px; background-color: rgba(13, 36, 45, 0.92);
+    border-width: 1px; border-color: #426a70; border-top-width: 3px; border-top-color: #f3c787;
+    border-radius: 4px 4px 12px 4px;
+}
+.od-head { flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.od-title { margin: 0; padding: 0; font-size: 22px; color: #ffe1aa; -unity-font-style: bold; }
+.od-time { margin: 0; padding: 0; font-size: 22px; color: #f4f5ec; -unity-font-style: bold; }
+.od-track {
+    height: 26px; border-radius: 13px; overflow: hidden;
+    background-color: rgba(9, 26, 33, 0.95); border-width: 2px; border-color: #5fa39a;
+}
+.od-zone { position: absolute; top: 0; bottom: 0; background-color: #e0a64a; }
+.od-marker {
+    position: absolute; top: -2px; bottom: -2px; width: 6px; margin-left: -3px;
+    background-color: #ffffff; border-radius: 3px;
+}
+.od-flash { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; background-color: #fff3c8; }
+.od-hint { margin: 8px 0 0 0; padding: 0; font-size: 16px; color: #b1dccc; -unity-text-align: middle-center; }
+.od-hit .od-flash { opacity: 0.55; transition-property: opacity; transition-duration: 0.25s; }
+.od-hit .od-zone { background-color: #ffd27a; }
+.od-hit .od-hint { color: #ffd27a; -unity-font-style: bold; }
+.od-missed .od-hint { color: #ffa08c; }
+.od-missed .od-track { border-color: #b0698f; }
+/* the classic look: the game's plainer window, a square bar and a red zone */
+.od-classic { background-color: rgba(10, 14, 40, 0.9); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px; }
+.od-classic .od-title { color: #ffffff; }
+.od-classic .od-track { border-radius: 0; border-color: #c9cde8; background-color: rgba(0, 0, 0, 0.85); }
+.od-classic .od-zone { background-color: #d23c2a; }
+.od-classic .od-marker { border-radius: 0; background-color: #fff27a; }
+.od-classic .od-hint { color: #c9cde8; }

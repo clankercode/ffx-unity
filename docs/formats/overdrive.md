@@ -84,9 +84,9 @@ The zone test uses the marker's position **before** that frame's step. Live (ffx
 Swordplay replay at 1280×720, level 0): the marker moves by 11 from 118 over a length of 275, and the zone is
 243..267. A press injected at update U is tested against the marker two steps on.
 
-The result's use (ported, `limit.rs`): with a count of 0 the targets get the miss commands (0x30eb..0x30ed), with 1
-the hit commands (0x3060..0x3062). Spiral Cut (kind 0x20) has no row in that table; inferred: it keeps its own
-command whatever the result.
+The result's use (ported, `limit.rs` `hit_command`): with a count of 0 the targets get the miss command, with 1 the
+hit command: kinds 0x20, 0x30, 0x40 (Spiral Cut, Slice & Dice, Energy Rain) take 0x30eb/0x3060, 0x30ec/0x3061 and
+0x30ed/0x3062. Blitz Ace (kind 0x50) has no row there; inferred: it keeps its own command whatever the result.
 
 **For FFXU's screen:** the state, the bar's start, length, zone and marker, and the time left and limit are all
 plain values in the game's memory. A snapshot of them each update is enough to draw the bar in both looks, with

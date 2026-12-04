@@ -611,12 +611,19 @@ impl Game {
     /// Queues the self-check's full Overdrive gauge for `actor`; refused at
     /// once outside a self-check (lane B21).
     pub(crate) fn fill_gauge_for_self_check(&mut self, actor: u32) -> bool {
-        if !crate::battle::self_check_running(std::env::args_os()) {
+        if !self_check_with_gauge() {
             eprintln!("ffx: full Overdrive gauge refused: no self-check is running");
             return self.fail("full Overdrive gauge refused: no self-check is running");
         }
         self.enqueue(Job::FullGauge(actor, 0))
     }
+}
+
+/// A self-check that may fill an Overdrive gauge runs: the battle UI's (lane
+/// B21) or the Overdrive screens' (lane B28).
+fn self_check_with_gauge() -> bool {
+    crate::battle::self_check_running(std::env::args_os())
+        || crate::overdrive::self_check_running(std::env::args_os())
 }
 
 /// Why the game failed to boot or ended with an error, else the last rejected
@@ -680,7 +687,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                     };
                     let done = crate::battle::fill_gauge_for_self_check(
                         &mut mem,
-                        crate::battle::self_check_running(std::env::args_os()),
+                        self_check_with_gauge(),
                         actor,
                     );
                     // the actor's record may still be filling in at the first menu: asked again for 600 updates
@@ -765,6 +772,8 @@ fn run_game(
     crate::fxevents::observe(s);
     // before the snapshot is published: the windows it hides are known when Unity reads it (lane B16)
     crate::abi::pickups::observe(s);
+    // lane B28: the Overdrive mini-game's window, stored before the snapshot it goes with is published
+    crate::overdrive::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
