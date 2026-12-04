@@ -214,10 +214,10 @@ entry, move it into that lane's brief and delete it here.
   matrix gives 1.00 everywhere. The game poses its element 1 in the cutscene and leaves it unposed (the identity) in
   battle, and FFXU kept that bone's stale pose while placing its children as if it were at rest, so the whole body
   was moved and scaled. A bone the game leaves unposed now goes back to its rest pose (`StateView3D.BoneDriver`), and
-  `--pose-size` checks every fiend's and aeon's drawn size against the game's (10%). The same bug misplaced the Al
-  Bhed's guns.
+  `--pose-size` checks every fiend's and aeon's drawn size against the game's (10%). The same bug drew the Al Bhed's
+  guns (weapon models whose bones the game never poses) only in part: short pieces at some hands, not the rifles.
 - **Rikku keeps her goggles on, and the Al Bhed have no guns, in Baaj** — fixed on lane `baaj-models` (B22). The
-  guns: the bone fix above. The goggles: the game hides a model part with its hide flag (`Ch_ModelSetHide`); the
+  guns: the bone fix above (all four now hold full rifles). The goggles: the game hides a model part with its hide flag (`Ch_ModelSetHide`); the
   native core now reads it (`ffxu_hidden_parts`) and `HiddenParts` cuts away those submeshes, for every character.
   Proven on developer save 3 (Rikku without goggles on the salvage ship, both looks). Not yet seen in the owner's
   own cutscene: the watch can't get through Klikk's battle on its own (`--pose-fight` stalls at Rikku's command
