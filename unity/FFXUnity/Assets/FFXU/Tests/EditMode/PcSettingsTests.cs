@@ -204,6 +204,13 @@ namespace FFXU.Tests
             Assert.That(watch.SavedHeight, Is.EqualTo(900));
             Assert.That(watch.Observe(2560, 1440, false, 9), Is.False, "a fullscreen change is not the windowed size");
             Assert.That(watch.SavedWidth, Is.EqualTo(1600));
+            var applied = new WindowSizeWatch { SavedWidth = 1920, SavedHeight = 1080 };
+            applied.Expect(1920, 1080);
+            Assert.That(applied.Observe(1861, 1024, true, 0), Is.False);
+            Assert.That(applied.Observe(1861, 1024, true, 0.6), Is.False, "a window-manager size is not saved over the choice");
+            Assert.That(applied.SavedWidth, Is.EqualTo(1920));
+            Assert.That(applied.Observe(1600, 900, true, 2), Is.False);
+            Assert.That(applied.Observe(1600, 900, true, 2.6), Is.True, "a later hand resize is saved once the applied size was given up");
         }
 
         [Test]

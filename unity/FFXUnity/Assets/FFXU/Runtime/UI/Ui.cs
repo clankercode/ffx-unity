@@ -112,15 +112,29 @@ namespace FFXU.Runtime.UI
         private readonly UiText _text = new();
 
         /// <summary>
-        /// Later siblings paint on top. Puts each menu element after the game's message windows, in the order given,
-        /// so the Esc menu (and its page and toast) cover a tutorial or battle line. A window added afterwards is
-        /// covered on the next call. Nothing about the windows is changed, so closing the menu shows them as they were.
+        /// Later siblings paint on top. When a message window (or anything else) has been added after the Esc menu,
+        /// puts the menu, its page and its toast after them, in that order. Already last, it does not move: a move
+        /// rebuilds the menu's render data, and this runs every frame the menu is open. Nothing about the windows
+        /// is changed, so closing the menu shows them as they were.
         /// </summary>
-        internal static void KeepMenuAbove(VisualElement parent, params VisualElement[] menu)
+        internal static void KeepMenuAbove(VisualElement parent, VisualElement layer, VisualElement saves, VisualElement toast)
         {
             if (parent == null) return;
-            for (int i = 0; i < menu.Length; i++)
-                if (menu[i] != null && menu[i].parent == parent) menu[i].BringToFront();
+            int end = parent.childCount - 1;
+            int layerAt = layer != null && layer.parent == parent ? parent.IndexOf(layer) : -1;
+            int savesAt = saves != null && saves.parent == parent ? parent.IndexOf(saves) : -1;
+            int toastAt = toast != null && toast.parent == parent ? parent.IndexOf(toast) : -1;
+            int last = layerAt;
+            if (savesAt > last) last = savesAt;
+            if (toastAt > last) last = toastAt;
+            bool ordered = last == end
+                && (layerAt < 0 || savesAt < 0 || layerAt < savesAt)
+                && (layerAt < 0 || toastAt < 0 || layerAt < toastAt)
+                && (savesAt < 0 || toastAt < 0 || savesAt < toastAt);
+            if (last < 0 || ordered) return;
+            if (layerAt >= 0) layer.BringToFront();
+            if (savesAt >= 0) saves.BringToFront();
+            if (toastAt >= 0) toast.BringToFront();
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
