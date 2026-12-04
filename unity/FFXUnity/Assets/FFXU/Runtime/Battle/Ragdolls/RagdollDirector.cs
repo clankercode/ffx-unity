@@ -50,7 +50,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private GameObject? _world;
         private BoxCollider? _floor;
         private PhysicsMaterial? _material;
-        private bool _floorSet, _pushersAwake, _justFell;
+        private bool _floorSet, _pushersAwake, _justFell, _warmed;
+        /// <summary>For the checks: the warm-up step's time, ms (-1: not yet).</summary>
+        public double WarmUpMs = -1;
         /// <summary>For the checks: the time of the first two physics steps after the last fall, in ms.</summary>
         public readonly double[] FirstStepMs = new double[2];
         private Vector3 _arenaCentre;
@@ -243,6 +245,31 @@ namespace FFXU.Runtime.Battle.Ragdolls
             HookFrames++;
         }
 
+        /// <summary>
+        /// Once a session, on the first battle frame (its opening, before anyone can act): one physics step with a
+        /// throwaway body resting on a throwaway floor. PhysX's first step with a dynamic body and a contact took about
+        /// 3 ms (run 12: 3.155 ms, then 0.192); it is paid here, not on the first KO's frame. Allocates once.
+        /// </summary>
+        private void WarmUp(Snapshot s)
+        {
+            _warmed = true;
+            var root = new GameObject("R5 physics warm-up");
+            var floor = new GameObject("floor"); floor.transform.SetParent(root.transform, false);
+            floor.transform.position = new Vector3(0, -10000, 0);
+            floor.AddComponent<BoxCollider>().size = new Vector3(20, 2, 20);
+            var body = new GameObject("body"); body.transform.SetParent(root.transform, false);
+            body.transform.position = new Vector3(0, -10000 + 1.5f, 0);
+            body.AddComponent<CapsuleCollider>();
+            body.AddComponent<Rigidbody>();
+            Physics.SyncTransforms();
+            long t = System.Diagnostics.Stopwatch.GetTimestamp();
+            Physics.Simulate(RagdollClock.Step);
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            UnityEngine.Object.Destroy(root);
+            WarmUpMs = ms;
+            Debug.Log($"ffx ragdolls: physics warmed up at the battle's opening, update {s.Update}: one step took {ms:F3} ms");
+        }
+
         private void Before(StateView3D world, GameStateView view)
         {
             var s = view.Current;
@@ -252,6 +279,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (_bodies.Count != 0 || _pushers.Count != 0 || _floorSet) Clear(world);
                 return;
             }
+            if (!_warmed) WarmUp(s);
             // the cheap test first: who is KO'd (no one, most of the time: nothing else runs)
             bool any = false;
             foreach (var b in s.Battlers) if (b.Index < BattlerInfo.FirstMonster && IsKo(b)) { any = true; break; }
@@ -751,11 +779,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var w in s.Actors)
             {
                 if (w.Kind != 4 || body.WeaponCount == RagdollBody.MostWeapons || Holds(body, w.Slot)) continue;
+                if (world.ActorRoot(w.Slot) is not { } weaponRoot) continue;
                 int bone;
-                if (w.Parent == a.Slot) bone = Array.IndexOf(body.Elements, (int)w.ParentBone);
+                if (w.Parent == a.Slot)
+                {
+                    bone = Array.IndexOf(body.Elements, (int)w.ParentBone);
+                    // an element the model's skeleton does not drive (Tidus's blade, element 50): the driven bone
+                    // nearest the weapon as the game drew it carries it, at the same place
+                    if (bone < 0) bone = NearestBone(body, weaponRoot.position);
+                }
                 else if (HeldOn(body, w.Parent) is { } carrier) bone = carrier.Bone;
                 else continue;
-                if (bone < 0 || world.ActorRoot(w.Slot) is not { } weaponRoot) continue;
+                if (bone < 0) continue;
                 var held = body.Weapons[body.WeaponCount];
                 // as drawn last frame: the weapon's root in the hand's frame, rotations and world units only
                 var hand = body.Bones[bone];
@@ -783,6 +818,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         private static bool Holds(RagdollBody body, int slot) => HeldOn(body, slot) != null;
+
+        /// <summary>The driven bone nearest <paramref name="at"/> (-1: none).</summary>
+        private static int NearestBone(RagdollBody body, Vector3 at)
+        {
+            int best = -1; float least = float.MaxValue;
+            for (int i = 0; i < body.Bones.Length; i++)
+            {
+                float d = (body.Bones[i].position - at).sqrMagnitude;
+                if (d < least) { least = d; best = i; }
+            }
+            return best;
+        }
 
         private static RagdollWeapon? HeldOn(RagdollBody body, int slot)
         {
