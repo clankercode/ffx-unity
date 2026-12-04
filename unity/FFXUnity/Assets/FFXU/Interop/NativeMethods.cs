@@ -81,6 +81,9 @@ namespace FFXU.Interop
         internal static extern int ffxu_effect_draws_held(IntPtr g, long update, out Buffer result);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_effect_draws_with_topology_held(IntPtr g, long update, out Buffer result, out Buffer topology);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_effect_draws_address(IntPtr g, out Buffer result);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

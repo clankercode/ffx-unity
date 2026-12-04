@@ -24,12 +24,32 @@ public sealed class EffectMeshUploadTests
     }
 
     [Test]
+    public void MixedCaptureKeepsLineAndTriangleSubmeshes()
+    {
+        var mesh = new Mesh();
+        try
+        {
+            var data = Quads(2, 10);
+            var parts = new List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)>
+            {
+                (null, 0, 0, 6, MeshTopology.Triangles),
+                (null, 0, 6, 2, MeshTopology.Lines),
+            };
+            EffectDrawView.Upload(mesh, data.Positions, data.Colours, data.Uvs, 8, data.Indices, parts);
+            Assert.That(mesh.GetTopology(0), Is.EqualTo(MeshTopology.Triangles));
+            Assert.That(mesh.GetTopology(1), Is.EqualTo(MeshTopology.Lines));
+            Assert.That(mesh.GetIndices(1), Is.EqualTo(new[] { 4, 6 }));
+        }
+        finally { Object.DestroyImmediate(mesh); }
+    }
+
+    [Test]
     public void ASmallerCaptureReplacesABiggerOneWhole()
     {
         var mesh = new Mesh();
         try
         {
-            var parts = new List<(Material Material, int Pass, int First, int Count)> { (null, 0, 0, 6), (null, 0, 6, 12) };
+            var parts = new List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> { (null, 0, 0, 6, MeshTopology.Triangles), (null, 0, 6, 12, MeshTopology.Triangles) };
             var big = Quads(3, 10);
             EffectDrawView.Upload(mesh, big.Positions, big.Colours, big.Uvs, 12, big.Indices, parts);
             Assert.That(mesh.vertexCount, Is.EqualTo(12));
@@ -37,7 +57,7 @@ public sealed class EffectMeshUploadTests
 
             // the next capture has fewer vertices than the last one's triangles name: Unity refuses such a vertex
             // upload while those triangles are still in the mesh, and the old quads would be drawn again
-            parts.Clear(); parts.Add((null, 0, 0, 6));
+            parts.Clear(); parts.Add((null, 0, 0, 6, MeshTopology.Triangles));
             var small = Quads(1, 500);
             EffectDrawView.Upload(mesh, small.Positions, small.Colours, small.Uvs, 4, small.Indices, parts);
             Assert.That(mesh.vertexCount, Is.EqualTo(4), "the last capture's vertices are gone");
@@ -48,7 +68,7 @@ public sealed class EffectMeshUploadTests
             foreach (int i in indices) Assert.That(vertices[i].x, Is.GreaterThanOrEqualTo(500), "a triangle of the last capture");
 
             // and a bigger one again
-            parts.Clear(); parts.Add((null, 0, 0, 12));
+            parts.Clear(); parts.Add((null, 0, 0, 12, MeshTopology.Triangles));
             EffectDrawView.Upload(mesh, big.Positions, big.Colours, big.Uvs, 8, big.Indices, parts);
             Assert.That(mesh.vertexCount, Is.EqualTo(8));
             Assert.That(mesh.GetIndices(0), Has.Length.EqualTo(12));
