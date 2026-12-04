@@ -51,6 +51,10 @@ int64_t ffxu_snapshot_update(ffxu_game *g);
  * capture, including when a fallback frame is returned. */
 int32_t ffxu_effect_draws(ffxu_game *g, int64_t update, ffxu_buf *out);
 int32_t ffxu_effect_draws_held(ffxu_game *g, int64_t update, ffxu_buf *out);
+/* Additive ABI 3 export; FXDR is unchanged. One topology byte per returned
+ * draw (1 indexed lines, 0 legacy triangles), including on fallback. Copy
+ * both held buffers before the next effect-draw export or game close. */
+int32_t ffxu_effect_draws_with_topology_held(ffxu_game *g, int64_t update, ffxu_buf *out, ffxu_buf *topology);
 int32_t ffxu_effect_draws_address(ffxu_game *g, ffxu_buf *out);
 /* Little-endian int32 stream from gd-ffx's effect-owner encoder. */
 int32_t ffxu_effect_draw_owners(ffxu_game *g, int64_t update, ffxu_buf *out);
