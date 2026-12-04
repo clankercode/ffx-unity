@@ -219,18 +219,18 @@ namespace FFXU.Tests
             var apply = new WindowApply();
             Assert.That(apply.Request(1600, 900, 3, 1600, 900, 3, 0), Is.False, "already there: a second SetResolution flashes");
             Assert.That(apply.Request(1600, 900, 3, 1280, 720, 3, 1), Is.True);
-            Assert.That(apply.OnConfigure(1280, 720, 3, 1.1), Is.True, "the opening configure undid the request");
-            Assert.That(apply.OnConfigure(1280, 720, 3, 1.2), Is.False, "that configure was already answered");
+            Assert.That(apply.OnConfigure(1280, 720, 3, 1), Is.False, "the same moment is not a new configure");
+            Assert.That(apply.OnConfigure(1280, 720, 3, 1.1), Is.True, "a later sample undid the request");
+            Assert.That(apply.OnConfigure(1280, 720, 3, 1.1), Is.False, "that moment was already answered");
             Assert.That(apply.Pending, Is.True);
+            Assert.That(apply.OnConfigure(1280, 720, 3, 1.2), Is.True, "the same size later is a new configure");
             Assert.That(apply.OnConfigure(1600, 900, 3, 1.3), Is.False, "the window reports the request");
             Assert.That(apply.Pending, Is.False);
             var refused = new WindowApply();
-            Assert.That(refused.Request(1600, 900, 3, 1280, 720, 3, 0), Is.True);
-            Assert.That(refused.OnConfigure(1280, 720, 3, 0.1), Is.True);
-            Assert.That(refused.OnConfigure(1861, 1024, 3, 0.4), Is.True, "a later configure is a new one");
-            Assert.That(refused.OnConfigure(1861, 1024, 3, 0.5), Is.False, "and it is answered once");
+            Assert.That(refused.Request(1600, 900, 3, 1861, 1024, 3, 0), Is.True);
+            Assert.That(refused.OnConfigure(1861, 1024, 3, 0.4), Is.True);
             Assert.That(refused.OnConfigure(1861, 1024, 3, 2), Is.False, "about 2 s, then give up");
-            Assert.That(refused.Pending, Is.False, "a window the compositor will not resize is not fought, and not saved");
+            Assert.That(refused.Pending, Is.False, "a window the compositor will not resize is given up, and not saved");
         }
 
         [Test]
