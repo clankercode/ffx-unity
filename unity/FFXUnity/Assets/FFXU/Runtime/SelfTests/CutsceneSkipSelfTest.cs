@@ -23,15 +23,20 @@ namespace FFXU.Runtime
     /// confirming plain dialogue, logging the same final state line (map, story, party) for comparison.</item>
     /// <item><c>--selftest-cutscene-skip=movie</c>: triggers the skip chord during a playing movie and verifies
     /// <see cref="MovieView.Skip"/> ends it without starting fast-forward.</item>
+    /// <item><c>--selftest-cutscene-skip=choice</c>: talks to an NPC / save sphere that displays a plain waiting line
+    /// followed by a choice, starts skip on the plain line at 8×, and verifies skip stops with
+    /// <see cref="CutsceneSkip.StopReason.Choice"/> with <c>Picked == -1</c> and <c>Choice == InitialChoice</c>.</item>
     /// </list>
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class CutsceneSkipSelfTest : MonoBehaviour
     {
-        private enum Mode { Skip, Natural, Movie }
+        private enum Mode { Skip, Natural, Movie, Choice }
         private const int Confirm = CutsceneSkip.ConfirmScan;
+        private const int FieldTalkConfirm = 0x2e; // C key: field confirm
         private const double TestBaseSpeed = 1.5;
         private const double StallSeconds = 5.0;
+        private const double MovieStartLimitSeconds = 20.0;
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
 
         private Mode _mode;
@@ -46,9 +51,11 @@ namespace FFXU.Runtime
         private uint _controlSinceUpdate;
         private uint _lastTapUpdate;
         private int _naturalTaps;
-        private uint _lastProgressUpdate;
+        private ulong _lastProgressKey;
         private double _progressAt = -1;
         private double _waitSceneAt = -1;
+        private double _choiceTalkAt = -1;
+        private double _choiceVerifyAt = -1;
         private readonly bool[] _arrows = new bool[4];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -63,6 +70,7 @@ namespace FFXU.Runtime
             string? arg = GameSettings.Arg("selftest-cutscene-skip");
             _mode = string.Equals(arg, "natural", StringComparison.OrdinalIgnoreCase) ? Mode.Natural
                 : string.Equals(arg, "movie", StringComparison.OrdinalIgnoreCase) ? Mode.Movie
+                : string.Equals(arg, "choice", StringComparison.OrdinalIgnoreCase) ? Mode.Choice
                 : Mode.Skip;
             _walkTarget = GameSettings.Int("skip-walk", 0);
             _shotPath = GameSettings.Arg("skip-shot");
@@ -85,7 +93,7 @@ namespace FFXU.Runtime
             if (_walkError != null) { Finish(false, _walkError); return; }
             if (_walking) return;
 
-            if (_mode == Mode.Movie) { TickMovie(host, game, ui, now); return; }
+            if (_mode == Mode.Movie) { TickMovie(host, game, ui, s, now); return; }
 
             if (_walkTarget > 0 && !_walked)
             {
@@ -95,29 +103,66 @@ namespace FFXU.Runtime
                 return;
             }
 
+            if (_mode == Mode.Choice) { TickChoice(host, game, ui, s, now); return; }
             if (_mode == Mode.Natural) { TickNatural(host, game, s, now); return; }
             TickSkip(host, game, ui, s, now);
         }
 
-        private bool CheckUpdateStall(Snapshot s, double now, string where)
+        private static ulong ProgressKey(Snapshot s)
         {
-            if (_progressAt < 0 || s.Update != _lastProgressUpdate)
+            ulong h = 14695981039346656037UL;
+            h = (h ^ s.World.Map) * 1099511628211UL;
+            h = (h ^ s.World.Story) * 1099511628211UL;
+            h = (h ^ s.World.EventFrame) * 1099511628211UL;
+            h = (h ^ (s.World.PlayerControl ? 1UL : 0UL)) * 1099511628211UL;
+            h = (h ^ (s.World.MapChange ? 2UL : 0UL)) * 1099511628211UL;
+            h = (h ^ (s.World.SceneLoading ? 4UL : 0UL)) * 1099511628211UL;
+            h = (h ^ s.Menus.MainMask) * 1099511628211UL;
+            var msgs = s.Messages;
+            for (int i = 0; i < msgs.Count; i++)
             {
-                _lastProgressUpdate = s.Update;
+                var m = msgs[i];
+                if (m.State == 0) continue;
+                h = (h ^ m.Window) * 1099511628211UL;
+                h = (h ^ m.State) * 1099511628211UL;
+                h = (h ^ m.Mode) * 1099511628211UL;
+                h = (h ^ (ulong)(ushort)m.Choice) * 1099511628211UL;
+                h = (h ^ (ulong)(ushort)m.Picked) * 1099511628211UL;
+                h = (h ^ (ulong)m.Text.Length) * 1099511628211UL;
+                if (m.Text.Length > 0)
+                {
+                    h = (h ^ m.Text[0]) * 1099511628211UL;
+                    h = (h ^ m.Text[m.Text.Length - 1]) * 1099511628211UL;
+                }
+            }
+            return h;
+        }
+
+        private bool CheckProgressStall(Snapshot s, double now, string where)
+        {
+            ulong key = ProgressKey(s);
+            if (_progressAt < 0 || key != _lastProgressKey)
+            {
+                _lastProgressKey = key;
                 _progressAt = now;
                 return false;
             }
             if (now - _progressAt <= StallSeconds) return false;
-            Finish(false, $"stalled for {StallSeconds:F0}s in {where} at update {s.Update} (map={s.World.Map}, level={s.World.Level}, control={s.World.PlayerControl})");
+            Finish(false, $"no progress for {StallSeconds:F0}s in {where} at update {s.Update} (map={s.World.Map}, level={s.World.Level}, story={s.World.Story}, eventFrame={s.World.EventFrame}, control={s.World.PlayerControl})");
             return true;
         }
 
-        private void TickMovie(GameHost host, Interop.FfxGame game, Ui ui, double now)
+        private void TickMovie(GameHost host, Interop.FfxGame game, Ui ui, Snapshot s, double now)
         {
             var movie = MovieView.Instance;
             if (_phase == 0)
             {
-                if (movie == null || !movie.IsActive || !movie.Playback.playing || movie.Playback.ended) return;
+                if (movie == null || !movie.IsActive || !movie.Playback.playing || movie.Playback.ended)
+                {
+                    if (now - _started > MovieStartLimitSeconds)
+                        Finish(false, $"no movie started within {MovieStartLimitSeconds:F0}s (map={s.World.Map}, update={s.Update})");
+                    return;
+                }
                 if (_movieSince < 0) { _movieSince = now; return; }
                 if (now - _movieSince < 0.5) return;
                 var result = ui.Pause.TriggerCutsceneSkipForTest(host, game);
@@ -136,6 +181,87 @@ namespace FFXU.Runtime
                 Finish(false, $"movie still active {StallSeconds:F0}s after Skip() (playing={movie.Playback.playing}, ended={movie.Playback.ended})");
         }
 
+        private void TickChoice(GameHost host, Interop.FfxGame game, Ui ui, Snapshot s, double now)
+        {
+            switch (_phase)
+            {
+                case 0: // wait for field ready, then talk to adjacent NPC/save sphere (devsave 7: Besaid save sphere)
+                    if (!FieldReady(s) || !ui.Pause.Warm)
+                    {
+                        if (CheckProgressStall(s, now, "choice wait field")) return;
+                        return;
+                    }
+                    _progressAt = -1;
+                    game.SetSpeed(TestBaseSpeed);
+                    host.TapUpdates(FieldTalkConfirm, 2);
+                    _choiceTalkAt = now;
+                    _phase = 1;
+                    return;
+                case 1: // wait for the plain waiting line ("HP and MP fully restored!") and start cutscene skip on it
+                    if (CutsceneSkip.HasChoice(s))
+                    {
+                        Finish(false, $"choice opened before any plain waiting line on map {s.World.Map}");
+                        return;
+                    }
+                    if (!s.World.PlayerControl && CutsceneSkip.FindWaitingPlainWindow(s, 0) >= 0)
+                    {
+                        _progressAt = -1;
+                        var start = ui.Pause.TriggerCutsceneSkipForTest(host, game);
+                        if (start != CutsceneSkip.TriggerResult.Started || !ui.Pause.Skipping
+                            || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
+                        {
+                            Finish(false, $"choice mode start failed: result={start} skipping={ui.Pause.Skipping} speed={game.Speed}");
+                            return;
+                        }
+                        _phase = 2;
+                        return;
+                    }
+                    if (now - _choiceTalkAt > StallSeconds)
+                        Finish(false, $"no plain waiting line opened {StallSeconds:F0}s after talk on map {s.World.Map} (control={s.World.PlayerControl})");
+                    return;
+                case 2: // skip taps the plain line at 8× and must stop cleanly on the following choice
+                    if (CheckProgressStall(s, now, "choice skip phase 2")) return;
+                    if (ui.Pause.Skipping) return;
+                    if (ui.Pause.LastSkipStop != CutsceneSkip.StopReason.Choice)
+                    {
+                        Finish(false, $"expected StopReason.Choice, got {ui.Pause.LastSkipStop} (taps={ui.Pause.SkipTaps}, map={s.World.Map})");
+                        return;
+                    }
+                    if (ui.Pause.SkipTaps < 1)
+                    {
+                        Finish(false, $"choice stop occurred before any plain-line tap (taps={ui.Pause.SkipTaps})");
+                        return;
+                    }
+                    if (Math.Abs(game.Speed - TestBaseSpeed) > 1e-6)
+                    {
+                        Finish(false, $"speed after Choice stop was {game.Speed}, expected {TestBaseSpeed}");
+                        return;
+                    }
+                    _choiceVerifyAt = now;
+                    _phase = 3;
+                    return;
+                case 3: // hold 0.35s (~10 game updates) to prove no buffered tap leaks into the choice
+                    if (now - _choiceVerifyAt < 0.35) return;
+                    Message? choice = null;
+                    for (int i = 0; i < s.Messages.Count; i++)
+                        if (CutsceneSkip.IsChoice(s.Messages[i])) { choice = s.Messages[i]; break; }
+                    if (choice == null)
+                    {
+                        Finish(false, $"choice window closed after Choice stop (a tap leaked into it; taps={ui.Pause.SkipTaps})");
+                        return;
+                    }
+                    if (choice.Picked != -1 || choice.Choice != choice.InitialChoice)
+                    {
+                        Finish(false, $"choice mutated after Choice stop: picked={choice.Picked} cursor={choice.Choice} initial={choice.InitialChoice}");
+                        return;
+                    }
+                    string line = $"choice-stop map={s.World.Map} level={s.World.Level} window={choice.Window} state={choice.State} mode=0x{choice.Mode:x2} flags=0x{choice.Flags:x4} cursor={choice.Choice} initial={choice.InitialChoice} picked={choice.Picked} taps={ui.Pause.SkipTaps} speed={game.Speed:0.##}";
+                    Debug.Log($"ffx selftest cutscene-skip: {line}");
+                    Finish(true, line);
+                    return;
+            }
+        }
+
         private void TickSkip(GameHost host, Interop.FfxGame game, Ui ui, Snapshot s, double now)
         {
             switch (_phase)
@@ -143,15 +269,16 @@ namespace FFXU.Runtime
                 case 0:
                     if (s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading || !ui.Pause.Warm)
                     {
-                        if (_walked && s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading)
+                        if (s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading && ui.Pause.Warm)
                         {
                             if (_waitSceneAt < 0) _waitSceneAt = now;
                             else if (now - _waitSceneAt > StallSeconds)
-                                Finish(false, $"no cutscene started {StallSeconds:F0}s after walk (map={s.World.Map}, level={s.World.Level})");
+                                Finish(false, $"no cutscene started within {StallSeconds:F0}s (map={s.World.Map}, level={s.World.Level})");
                         }
                         return;
                     }
                     _waitSceneAt = -1;
+                    _progressAt = -1;
                     game.SetSpeed(TestBaseSpeed);
                     _sceneStarted = now;
                     var start = ui.Pause.TriggerCutsceneSkipForTest(host, game);
@@ -174,10 +301,11 @@ namespace FFXU.Runtime
                     if (restart != CutsceneSkip.TriggerResult.Started || !ui.Pause.Skipping
                         || !ui.Pause.SkipNoticeShown || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
                     { Finish(false, $"restart failed: result={restart} skipping={ui.Pause.Skipping} speed={game.Speed}"); return; }
+                    _progressAt = -1;
                     _phase = 2;
                     break;
                 case 2:
-                    if (CheckUpdateStall(s, now, "skip phase 2")) return;
+                    if (CheckProgressStall(s, now, "skip phase 2")) return;
                     if (_shotPath != null && !_shotTaken && ui.Pause.SkipNoticeShown)
                     {
                         _shotTaken = true;
@@ -205,21 +333,22 @@ namespace FFXU.Runtime
             {
                 if (s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
                 {
-                    if (_walked && s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading)
+                    if (s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading)
                     {
                         if (_waitSceneAt < 0) _waitSceneAt = now;
                         else if (now - _waitSceneAt > StallSeconds)
-                            Finish(false, $"no cutscene started {StallSeconds:F0}s after walk in natural mode (map={s.World.Map}, level={s.World.Level})");
+                            Finish(false, $"no cutscene started within {StallSeconds:F0}s in natural mode (map={s.World.Map}, level={s.World.Level})");
                     }
                     return;
                 }
                 _waitSceneAt = -1;
+                _progressAt = -1;
                 game.SetSpeed(1.0);
                 _sceneStarted = now;
                 _phase = 1;
                 return;
             }
-            if (CheckUpdateStall(s, now, "natural phase 1")) return;
+            if (CheckProgressStall(s, now, "natural phase 1")) return;
             if (CutsceneSkip.HasChoice(s) || CutsceneSkip.HasBlockingMenu(s))
             {
                 Finish(false, $"natural run hit choice/menu (map={s.World.Map}, mainMask={s.Menus.MainMask:x})");
@@ -249,7 +378,7 @@ namespace FFXU.Runtime
                 _nextTap = now + 0.5;
                 _lastTapUpdate = s.Update;
                 _naturalTaps++;
-                host.TapUpdates(Confirm, 2);
+                host.TapUpdates(Confirm, 1);
             }
         }
 
