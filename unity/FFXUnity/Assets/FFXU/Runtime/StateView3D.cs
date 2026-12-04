@@ -135,8 +135,10 @@ namespace FFXU.Runtime
             }
             if (!s.Menus.EscMenu || _globalTime < 0) _globalTime = ClassicMaterials.SetTime(view.Previous, s, view.Alpha);
             // lane B19: the layers' and the map's texture animations take the frames the game shows
-            _layers.Animate(host.Game, view.Decoded);
-            _mapAnimations?.Tick(host.Game, view.Decoded, _library.TextureRequests);
+            // (the update drawn; held under the menu exactly as the materials' time above is)
+            bool animationsHeld = s.Menus.EscMenu;
+            _layers.Animate(host.Game, view.Decoded, s.Update, animationsHeld);
+            _mapAnimations?.Tick(host.Game, view.Decoded, s.Update, animationsHeld, _library.TextureRequests);
             UpdateObjects(view, s);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             UpdateActors(view);
@@ -370,6 +372,9 @@ namespace FFXU.Runtime
             _missing.Clear();
             foreach (var pair in _actors) if (!pair.Value.Seen) _missing.Add(pair.Key);
             foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
+            // lane B19: a room whose animations' frame textures are still read is not complete either (a held
+            // picture taken before they are there shows the materials' own textures, or not, by load timing)
+            if (_mapAnimations?.Loading == true || _layers.Animations?.Loading == true) pending++;
             Posed = (models, posed); ModelsPending = pending;
         }
         /// <summary>

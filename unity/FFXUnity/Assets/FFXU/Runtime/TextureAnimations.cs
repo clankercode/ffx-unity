@@ -17,9 +17,9 @@ namespace FFXU.Runtime
     /// <list type="bullet">
     /// <item>What animates comes from the import's side file, <c>&lt;map&gt;.texanim.json</c> beside the model
     /// (<c>native/ffx-import/src/texanim.rs</c>): each animation's name, its frames' textures and its materials.</item>
-    /// <item>Which frame shows is the game's own (<c>FfxGame.TextureAnimationsInto</c>, read once per game update):
-    /// the field code sets every layer's frame, the others step on the game's timer. So they pause, slow down and
-    /// stop with the game.</item>
+    /// <item>Which frame shows is the game's own (<c>FfxGame.TextureAnimationsInto</c>, asked once per game update
+    /// for the update that is drawn): the field code sets every layer's frame, the others step on the game's timer.
+    /// So they pause, slow down and stop with the game.</item>
     /// <item>The frames' textures are read in the background after the room is shown; until a frame's texture is
     /// there the last one stays.</item>
     /// </list>
@@ -123,15 +123,22 @@ namespace FFXU.Runtime
             return result;
         }
 
-        internal void Tick(FfxGame game, long decoded, TextureFetcher? fetch)
+        /// <summary>
+        /// One rendered frame. <paramref name="decoded"/> is the view's decode count and <paramref name="update"/>
+        /// the game update it draws: the frames asked for are that update's, not the newest the game has reached.
+        /// While <paramref name="held"/> (under the menu, where the frontend holds the materials' time too) no frame
+        /// is taken; textures still arrive and are shown.
+        /// </summary>
+        internal void Tick(FfxGame game, long decoded, long update, bool held, TextureFetcher? fetch)
         {
             if (_loading && fetch != null) Pump(fetch);
-            if (decoded != _decoded)
+            if (decoded != _decoded && !held)
             {
                 _decoded = decoded;
+                // once per game update for every instance (a room's layers and its 3D map)
                 if (decoded != _stateDecoded || !ReferenceEquals(game, _stateGame))
                 {
-                    _stateLength = game.TextureAnimationsInto(ref _state);
+                    _stateLength = game.TextureAnimationsInto(update, ref _state);
                     _stateDecoded = decoded; _stateGame = game;
                 }
                 Apply(_state, _stateLength);
@@ -153,13 +160,14 @@ namespace FFXU.Runtime
                 int n = state[at + 9], name = at + 10;
                 if (name + n > length) return;
                 at = name + n;
+                // The game finds an animation by its name and takes the first so named
+                // (TextureAnimation_FindByName): every animation of that name here takes the state's first, and a
+                // later one of the same name is never seen.
                 foreach (var a in _animations)
                 {
-                    // the first of that name, as the game's own lookup takes it
                     if (a.Pass == _pass || a.Key.Length != n || !Same(a.Key, state, name)) continue;
                     a.Pass = _pass;
                     a.Wanted = frame < a.Frames.Length ? (int)frame : -1;
-                    break;
                 }
             }
         }
@@ -170,8 +178,15 @@ namespace FFXU.Runtime
             foreach (var a in _animations)
             {
                 if (a.Wanted == a.Shown || a.Wanted < 0 || a.Textures[a.Wanted] is not { } texture) continue;
-                foreach (var (material, _) in a.Materials)
-                    if (material) material.SetTexture(TexId, texture);
+                for (int i = 0; i < a.Materials.Count; i++)
+                {
+                    var (material, own) = a.Materials[i];
+                    if (!material) continue;
+                    // its own texture as it is now, to give back: one bound after the model was made (a water
+                    // material's, TextureFetcher.BindWater) came later than Load
+                    if (a.Shown < 0 && material.GetTexture(TexId) is { } now && now != own) a.Materials[i] = (material, now);
+                    material.SetTexture(TexId, texture);
+                }
                 a.Shown = a.Wanted;
             }
         }
@@ -221,7 +236,7 @@ namespace FFXU.Runtime
             }
         }
 
-        private static void FlipRows(byte[] pixels, int width, int height)
+        internal static void FlipRows(byte[] pixels, int width, int height)
         {
             int stride = width * 4;
             if (_row.Length < stride) _row = new byte[stride];

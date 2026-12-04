@@ -77,10 +77,12 @@ headers are the reference for each function and its JSON fields.
   packets in upstream `docs/state-api.md`; effects may fall back to the latest
   frame, cloth never does. `*_address` returns the last encoded packet again.
 - `ffxu_texture_animations` (`ffx_unity_texanim.h`, `src/texanim.rs`) returns
-  the frame each of the map's texture animations shows, read from the game's
-  texture animation manager at each update's boundary. The game is read only
-  while a frontend calls it (and for 90 updates after), so a room whose
-  frontend shows no animation costs nothing. The ABI version stays 3.
+  the frame each of the map's texture animations shows as of an update (the
+  snapshot the frontend draws), read from the game's texture animation
+  manager at each update's boundary; the last four updates are kept. The game
+  is read only while a frontend calls it (and for 90 updates after), so a
+  room whose frontend shows no animation costs nothing. The result has its
+  own buffer, not the shared held one. The ABI version stays 3.
 - `ffxu_scan_input` accepts DirectInput scan codes (not OS virtual keys).
   `ffxu_mouse_input` accepts pixel deltas or buttons and `dy` wheel units (120
   per notch). Call `ffxu_mouse_exited`, `ffxu_set_focus` and `ffxu_set_window`

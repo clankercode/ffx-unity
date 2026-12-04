@@ -83,11 +83,11 @@ player's own levels. None of these operate on the Flash opening.
 or a string is invalid, or no worker could start.
 
 `TextureAnimationsInto` (`ffxu_texture_animations`, `FfxGame.TexAnim.cs`)
-copies the frame each of the map's texture animations shows into a buffer the
-caller keeps (nothing allocated once it has grown): the layout is in
-`native/include/ffx_unity_texanim.h`. `Runtime/TextureAnimations.cs` asks once
-per game update, and only in a room whose import has animations; the game is
-read only while it is asked.
+copies the frame each of the map's texture animations shows, as of the update
+given (the snapshot drawn), into a buffer the caller keeps (nothing allocated
+once it has grown): the layout is in `native/include/ffx_unity_texanim.h`.
+`Runtime/TextureAnimations.cs` asks once per game update, and only in a room
+whose import has animations; the game is read only while it is asked.
 
 `RequestMapJump` is not supported: it always returns `false`. The upstream
 title-load harness calls `Native_MapJump` only after a save has armed the

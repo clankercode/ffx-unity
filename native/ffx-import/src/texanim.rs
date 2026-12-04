@@ -388,8 +388,10 @@ mod tests {
             assert!(texture.starts_with("12032_20_000_000"), "{texture}");
         }
 
-        // every map: a frame id names a texture before the animation file
+        // every map: a frame id names a texture before the animation file, and a material an animation
+        // drives has one of that animation's frames as its own texture (the export's material order)
         let (mut files, mut animations, mut frames, mut bad) = (0, 0, 0, Vec::new());
+        let (mut driven, mut models) = (0, 0);
         for ags in imp.list("/mdl/d3d11/textureanimation.ags.phyre") {
             if !ags.contains("/map/") && !ags.contains("/btlmap/") {
                 continue;
@@ -411,9 +413,30 @@ mod tests {
                     bad.push(format!("{folder}: {} {:?} of {}", a.name, a.frames, list.len()));
                 }
             }
+            let path = format!("{folder}/mdl/d3d11/{level}.dae.phyre");
+            let (Ok(bytes), Some(doc)) = (imp.read(&path), imp.texture_animations(&path)) else {
+                continue;
+            };
+            let Ok(model) = ffx_phyre::Model::parse(&bytes) else {
+                continue;
+            };
+            models += 1;
+            for row in doc["animations"].as_array().unwrap() {
+                // a layer's own texture is its frame 0; a 3D material's is named as its swapped frames
+                // are (`tex/<name>_...` beside `tex/texswap/<name>_..._000`)
+                let name = row["name"].as_str().unwrap();
+                for i in row["materials"].as_array().unwrap() {
+                    driven += 1;
+                    let own = model.materials.get(index(i)).and_then(|m| m.base_color()).map(|t| stem(&t.path));
+                    if !own.as_deref().is_some_and(|o| o.starts_with(name)) {
+                        bad.push(format!("{path}: material {i} of {name} has {own:?}, not a texture of that name"));
+                    }
+                }
+            }
         }
-        eprintln!("{files} animation files, {animations} animations of more than one frame, {frames} frames, {} without a texture", bad.len());
+        eprintln!("{files} animation files, {animations} animations of more than one frame, {frames} frames; {models} models, {driven} materials driven; {} wrong", bad.len());
         assert!(files > 150 && animations > 300, "{files} files, {animations} animations");
+        assert!(models > 100 && driven > 300, "{models} models, {driven} materials driven");
         assert!(bad.is_empty(), "{bad:#?}");
     }
 }
