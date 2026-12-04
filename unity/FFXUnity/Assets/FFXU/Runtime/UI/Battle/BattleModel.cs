@@ -26,6 +26,13 @@ namespace FFXU.Runtime.UI.Battle
         public int Index, Flags, IconType, IconNumber, Id, Slot = -1, Ctb, Tick;
         public readonly byte[] Name = new byte[NameBytes];
         public int NameLength;
+        /// <summary>The Overdrive gauge and its full mark (lane B21; 0 and 0 for a monster or an older view).</summary>
+        public int Limit, LimitMax;
+        /// <summary><c>MsCheckLeftWindow</c>: 1 a Trigger Command on offer, 2 an Overdrive it can pay (Left opens them).</summary>
+        public int Left;
+        public bool LimitFull => LimitMax > 0 && Limit >= LimitMax;
+        public bool TriggerReady => (Left & 1) != 0;
+        public bool OverdriveReady => (Left & 2) != 0;
         public bool InOrder => (Flags & 1) != 0;
         public bool Dead => (Flags & 2) != 0;
         public bool Haste => (Flags & 4) != 0;
@@ -64,6 +71,8 @@ namespace FFXU.Runtime.UI.Battle
         public int Usable;
         public bool HasValue;
         public uint Value;
+        /// <summary>It costs Overdrive gauge (the command's <c>limit_cost</c>): an Overdrive, not a Trigger Command.</summary>
+        public bool Overdrive;
         public bool Blank => Id == Empty || Usable == -4;
         public bool Locked => !Blank && Usable < 0;
     }
@@ -197,6 +206,8 @@ namespace FFXU.Runtime.UI.Battle
                 x.Id = U16(b, o + 4); x.Slot = (short)U16(b, o + 6); x.Ctb = b[o + 8]; x.Tick = b[o + 10];
                 x.NameLength = Math.Min(Math.Min((int)b[o + 9], BattlerInfo.NameBytes), size - 12);
                 Array.Copy(b, o + 12, x.Name, 0, x.NameLength);
+                bool limits = size >= 12 + BattlerInfo.NameBytes + 3;
+                x.Limit = limits ? b[o + 52] : 0; x.LimitMax = limits ? b[o + 53] : 0; x.Left = limits ? b[o + 54] : 0;
             }
             int at = header + battlers * size;
             TurnCount = Math.Min(turns, MaxTurns);
@@ -241,7 +252,7 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     int o = at + cellSize * k;
                     ref var c = ref l.Cells[k];
-                    c.Id = U16(b, o); c.Usable = (sbyte)b[o + 2]; c.HasValue = b[o + 3] != 0; c.Value = U32(b, o + 4);
+                    c.Id = U16(b, o); c.Usable = (sbyte)b[o + 2]; c.HasValue = (b[o + 3] & 1) != 0; c.Overdrive = (b[o + 3] & 2) != 0; c.Value = U32(b, o + 4);
                 }
             }
             return true;

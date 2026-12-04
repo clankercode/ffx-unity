@@ -27,6 +27,8 @@
  *      4 u16 id                  6 i16 field character slot (snapshot Actor.slot)
  *      8 u8 CTB                  9 u8 name bytes        10 u8 ticks per action rank
  *     12 u8[40] name, the game's encoding (ffxu_decode_text)
+ *     52 u8 Overdrive gauge      53 u8 the gauge's full mark
+ *     54 u8 MsCheckLeftWindow (party): 1 a Trigger Command on offer, 2 an Overdrive it can pay
  *   T turns as they stand, then T with the menu command applied (4 bytes):
  *      0 u8 actor (0xff none)    2 u16 CTB then (ticks to the turn)
  *   C characters (12 bytes)
@@ -41,7 +43,7 @@
  *   A row's name: ffxu_weapon_name(name record | owner << 16 | kana << 24).
  *   L cells of the open list (8 bytes), last:
  *      0 u16 id (0xff an empty cell)  2 i8 TOCheckBtlCommandUse (below 0 greyed, -4 not drawn)
- *      3 u8 has a number             4 u32 the number the game draws at the cell's right
+ *      3 u8 1 has a number, 2 costs Overdrive gauge  4 u32 the number the game draws at the cell's right
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);

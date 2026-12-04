@@ -20,6 +20,8 @@ namespace FFXU.Tests
             public readonly List<(int Id, int Name, int InUse, int Character, int WornBy)> Gear = new();
             public readonly List<(int Actor, int Ticks)> Window = new();
             public readonly List<(int Id, int Usable, int Value)> Cells = new();
+            public readonly HashSet<int> OverdriveCells = new();
+            public readonly Dictionary<int, (int Limit, int Max, int Left)> Limits = new();
             public bool ListOpen;
             public int Columns = 2, ListCursor, ListDepth = 1;
             public int Version = 3;
@@ -49,6 +51,9 @@ namespace FFXU.Tests
                     b.Add((byte)x.Index); b.Add((byte)x.Flags); b.Add(0x14); b.Add((byte)x.IconNumber);
                     U16(x.Id); U16(x.Slot); b.Add(0); b.Add((byte)x.Name.Length); b.Add((byte)x.Tick); b.Add(0);
                     foreach (char c in x.Name) b.Add((byte)c);
+                    while (b.Count < start + 52) b.Add(0);
+                    var lim = Limits.TryGetValue(x.Index, out var l) ? l : (0, 0, 0);
+                    b.Add((byte)lim.Item1); b.Add((byte)lim.Item2); b.Add((byte)lim.Item3);
                     while (b.Count < start + 56) b.Add(0);
                 }
                 foreach (var list in new[] { Order, HasPreview ? Preview : Order })
@@ -65,9 +70,11 @@ namespace FFXU.Tests
                         U16(g.Id); U16(g.Name); b.Add((byte)g.InUse); b.Add(0); b.Add((byte)g.Character); b.Add((byte)g.WornBy);
                     }
                 if (hasList && ListOpen)
-                    foreach (var c in Cells)
+                    for (int k = 0; k < Cells.Count; k++)
                     {
-                        U16(c.Id); b.Add((byte)(sbyte)c.Usable); b.Add((byte)(c.Value >= 0 ? 1 : 0)); U32((uint)Math.Max(0, c.Value));
+                        var c = Cells[k];
+                        U16(c.Id); b.Add((byte)(sbyte)c.Usable);
+                        b.Add((byte)((c.Value >= 0 ? 1 : 0) | (OverdriveCells.Contains(k) ? 2 : 0))); U32((uint)Math.Max(0, c.Value));
                     }
                 return b.ToArray();
             }
@@ -362,6 +369,24 @@ namespace FFXU.Tests
             Assert.That(Parse(r).List.Open, Is.False);
             r.ListOpen = true; r.Version = 2;
             Assert.That(Parse(r).List.Open, Is.False);
+        }
+
+        [Test]
+        public void TheOverdriveGaugeAndTheLeftPageAreDecoded()
+        {
+            var r = Battle();
+            r.Limits[0] = (100, 100, 3); r.Limits[4] = (37, 100, 0);
+            r.ListOpen = true; r.ListDepth = 1;
+            r.Cells.Add((0x3119, 0, -1)); r.Cells.Add((0x3101, 0, -1));
+            r.OverdriveCells.Add(0);
+            var v = Parse(r);
+            var hero = v.Find(0)!;
+            Assert.That((hero.Limit, hero.LimitMax, hero.LimitFull, hero.OverdriveReady, hero.TriggerReady), Is.EqualTo((100, 100, true, true, true)));
+            var mage = v.Find(4)!;
+            Assert.That((mage.LimitFull, mage.OverdriveReady, mage.TriggerReady), Is.EqualTo((false, false, false)));
+            Assert.That((v.List.Cells[0].Overdrive, v.List.Cells[0].HasValue, v.List.Cells[1].Overdrive), Is.EqualTo((true, false, false)));
+            // a fiend has no gauge
+            Assert.That(v.Find(20)!.LimitMax, Is.EqualTo(0));
         }
 
         [TestCase(0, 1, 2, CommandList.Right)]

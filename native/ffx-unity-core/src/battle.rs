@@ -230,6 +230,13 @@ pub struct Battler {
     pub tick: u8,
     /// Its name in the game's encoding (`MsGetRamChrName`, `+0x540`).
     pub name: Vec<u8>,
+    /// Its Overdrive gauge and the gauge's full mark (`+0x5bc`, `+0x5bd`).
+    pub limit: u8,
+    pub limit_max: u8,
+    /// `MsCheckLeftWindow(actor)` for a party member: bit 0 a Trigger
+    /// Command on offer (a free row of its specials page), bit 1 an
+    /// Overdrive it can pay. Left on the main page opens that page.
+    pub left: u8,
 }
 
 /// A command with its user and targets (a cue entry, 0x48 bytes).
@@ -288,6 +295,8 @@ pub struct Cell {
     /// The number the game draws at the cell's right (the list's
     /// [`List::value`] part), when it draws one.
     pub value: Option<u32>,
+    /// It costs Overdrive gauge (`MsGetComData` `+0x26`, `limit_cost`).
+    pub overdrive: bool,
 }
 
 /// The open command list as the game lays it out (`g_BtlActionDepth`'s
@@ -450,6 +459,7 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 .collect();
             let (icon_type, icon_number, ctb) = (b(0x5c2), b(0x5c3), b(0x65c));
             let id: u16 = mem.read(a.wrapping_add(0xe));
+            let (limit, limit_max) = (b(0x5bc), b(0x5bd));
             let tick = ffx_battle::damage::bridge::ms_get_next_ctb(mem, a, 1, 0, 0);
             Some(Battler {
                 index: i.to_le_bytes()[0],
@@ -461,6 +471,9 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 ctb,
                 tick: u8::try_from(tick).unwrap_or(u8::MAX),
                 name,
+                limit,
+                limit_max,
+                left: 0,
             })
         })
         .collect()
@@ -588,7 +601,7 @@ fn command_list(mem: &mut impl Mem) -> Option<List> {
         #[allow(clippy::cast_possible_truncation)] // at most LIST_CELLS
         let id: u16 = if at == 0 { 0xff } else { mem.read(at.wrapping_add(2 * k as u32)) };
         if id == 0xff {
-            cells.push(Cell { id, usable: -4, value: None });
+            cells.push(Cell { id, usable: -4, value: None, overdrive: false });
             continue;
         }
         let usable = command_use(mem, actor, u32::from(id));
@@ -598,10 +611,13 @@ fn command_list(mem: &mut impl Mem) -> Option<List> {
             cell_value(mem, value, actor, u32::from(id))
                 .filter(|&n| n.cast_signed() > 0 || zeros)
         };
+        let record = ffx_battle::stat::bridge::ms_get_com_data(mem, u32::from(id), 0);
+        let overdrive = record != 0 && mem.read::<u8>(record.wrapping_add(0x26)) != 0;
         cells.push(Cell {
             id,
             usable: i8::try_from(usable.clamp(-128, 127)).unwrap_or(-1),
             value,
+            overdrive,
         });
     }
     let byte = |v: i16| u8::try_from(v.clamp(0, 255)).unwrap_or(0);
@@ -661,7 +677,16 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
             .find(|&e| mem.read::<u8>(e + 4) != 0)
             .map_or(Action::NONE, |e| action(&mem, e))
     };
-    let battlers = battlers(&mut mem);
+    let mut battlers = battlers(&mut mem);
+    // in an overlay of its own too: the check fills a reset gauge in, as the game's does when it asks
+    {
+        let mut check = Overlay::new(source);
+        let lists = ffx_battle::misc::bridge::ITEM_MEM2.get(&check) != 0;
+        for x in battlers.iter_mut().filter(|x| lists && u32::from(x.index) < FIRST_MONSTER) {
+            let bits = ffx_battle::minor::bridge::ms_check_left_window(&mut check, u32::from(x.index));
+            x.left = u8::try_from(bits & 3).unwrap_or(0);
+        }
+    }
     let growth = growth(&mut mem);
     let gear = gear(&mut mem);
     let kana = mem.read::<u32>(SAVE_MENU) & 8 != 0;
@@ -774,7 +799,9 @@ pub fn encode(v: &View) -> Vec<u8> {
         let n = x.name.len().min(NAME_BYTES);
         b.extend([x.ctb, n as u8, x.tick, 0]);
         b.extend(&x.name[..n]);
-        b.resize(start + BATTLER, 0);
+        b.resize(start + 12 + NAME_BYTES, 0);
+        b.extend([x.limit, x.limit_max, x.left, 0]);
+        debug_assert_eq!(b.len(), start + BATTLER);
     }
     for t in v.turns.iter().chain(&v.preview_turns) {
         b.extend([t.actor, 0]);
@@ -796,7 +823,7 @@ pub fn encode(v: &View) -> Vec<u8> {
     }
     for c in &list.cells {
         b.extend(c.id.to_le_bytes());
-        b.extend([c.usable.cast_unsigned(), u8::from(c.value.is_some())]);
+        b.extend([c.usable.cast_unsigned(), u8::from(c.value.is_some()) | u8::from(c.overdrive) << 1]);
         b.extend(c.value.unwrap_or(0).to_le_bytes());
     }
     b
@@ -1138,5 +1165,46 @@ mod tests {
         // no level: no list
         m.put(BTL_ACTION_DEPTH, &[0xff]);
         assert!(read(&m, 1, &mut Overkills::default()).list.is_none());
+    }
+
+    #[test]
+    fn a_full_gauge_offers_the_overdrive_and_a_free_row_the_trigger() {
+        let m = battle();
+        kernel_table(&m, 0x0112_a92c, 0x2100_0000);
+        kernel_table(&m, 0x0112_a940, 0x2200_0000);
+        // actor 0's specials page: Swordplay (costs gauge), then an empty row, then Pincer Attack (free)
+        let mem2 = 0x3400_0000u32;
+        let swordplay = ffx_battle::stat::bridge::ms_get_com_data(&mut Overlay::new(&m), 0x3119, 0);
+        assert_ne!(swordplay, 0);
+        m.u32(0x0231_0cd8, mem2);
+        let mut page = [0u8; 16];
+        for (k, id) in [0x3119u16, 0xff, 0x3101, 0xff, 0xff, 0xff, 0xff, 0xff].iter().enumerate() {
+            page[2 * k..2 * k + 2].copy_from_slice(&id.to_le_bytes());
+        }
+        m.put(mem2 + 0x28, &page);
+        m.put(swordplay + 0x26, &[100]);
+        m.put(TOP + 0x5bc, &[40, 100]);
+        let before = m.0.borrow().clone();
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(*m.0.borrow(), before, "the check wrote into the game");
+        let tidus = v.battlers.iter().find(|x| x.index == 0).expect("actor 0");
+        assert_eq!((tidus.limit, tidus.limit_max, tidus.left), (40, 100, 1), "only the trigger");
+        m.put(TOP + 0x5bc, &[100]);
+        let v = read(&m, 1, &mut Overkills::default());
+        let tidus = v.battlers.iter().find(|x| x.index == 0).expect("actor 0");
+        assert_eq!(tidus.left, 3, "the trigger and the overdrive");
+        let b = encode(&v);
+        let at = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 0).unwrap();
+        assert_eq!(&b[at + 52..at + 56], [100, 100, 3, 0]);
+        // the cell flag: Swordplay in an open list costs gauge
+        let w = BTL_LEVELS + BTL_LEVEL;
+        m.put(BTL_ACTION_DEPTH, &[1]);
+        m.u32(w + 0x20, mem2 + 0x28);
+        m.put(w + 0x44, &[3, 0]);
+        let v = read(&m, 2, &mut Overkills::default());
+        let l = v.list.clone().expect("the specials page");
+        assert_eq!(l.cells.iter().map(|c| (c.id, c.overdrive)).collect::<Vec<_>>(), [(0x3119, true), (0xff, false), (0x3101, false)]);
+        let b = encode(&v);
+        assert_eq!(b[b.len() - 3 * CELL + 3] & 2, 2);
     }
 }
