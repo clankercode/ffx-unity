@@ -43,7 +43,7 @@ namespace FFXU.Runtime.SelfTests
                 _resize = true;
                 // The size already on screen is the opening size, not the resize. Mark it so the keeper saves the new one.
                 OptionsPanel.Sizes.HoldCurrent(Screen.width, Screen.height);
-                Screen.SetResolution(_wantW, _wantH, FullScreenMode.Windowed);
+                OptionsPanel.RequestWindowed(_wantW, _wantH);
                 return;
             }
             var choose = GameSettings.Arg("display-choose");

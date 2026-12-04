@@ -214,6 +214,24 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AWaylandConfigureDoesNotWinAndARefusedSizeIsNotFought()
+        {
+            var apply = new WindowApply();
+            Assert.That(apply.Request(1600, 900, 3, 1600, 900, 3), Is.False, "already there: a second SetResolution flashes");
+            Assert.That(apply.Request(1600, 900, 3, 1280, 720, 3), Is.True);
+            Assert.That(apply.Again(1280, 720, 3), Is.True, "the opening configure put the old size back");
+            Assert.That(apply.Again(1600, 900, 3), Is.False, "it stuck: stop asking");
+            Assert.That(apply.Pending, Is.False);
+            var refused = new WindowApply();
+            Assert.That(refused.Request(1600, 900, 3, 1861, 1024, 3), Is.True);
+            int extra = 0;
+            while (refused.Again(1861, 1024, 3)) extra++;
+            Assert.That(extra, Is.EqualTo(WindowApply.Tries - 1));
+            Assert.That(refused.Pending, Is.False, "a window the compositor will not resize is not fought every frame");
+            Assert.That(refused.Again(1861, 1024, 3), Is.False);
+        }
+
+        [Test]
         public void TheEscMenuDrawsAboveAGameMessage()
         {
             var root = new VisualElement();

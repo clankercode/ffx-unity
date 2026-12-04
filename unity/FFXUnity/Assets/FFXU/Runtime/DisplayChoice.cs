@@ -198,4 +198,37 @@ namespace FFXU.Runtime
         private double _openSince;
         private int _openW, _openH, _expectW, _expectH;
     }
+
+    /// <summary>
+    /// A size this run asked the window for. On Wayland the first <c>SetResolution</c> is applied, then a configure
+    /// already in the queue puts the opening size back, in the same frame. Ask again for a few frames, then stop,
+    /// so a window the compositor will not resize is not fought every frame. Already there: no call (a second one flashes).
+    /// </summary>
+    internal struct WindowApply
+    {
+        internal const int Tries = 8;
+        internal int Width, Height, Mode;
+        internal bool Pending;
+        private int _left;
+
+        internal bool Request(int width, int height, int mode, int screenW, int screenH, int screenMode)
+        {
+            Width = width;
+            Height = height;
+            Mode = mode;
+            if (screenW == width && screenH == height && screenMode == mode) { Pending = false; return false; }
+            Pending = true;
+            _left = Tries;
+            return true;
+        }
+
+        internal bool Again(int screenW, int screenH, int screenMode)
+        {
+            if (!Pending) return false;
+            if (screenW == Width && screenH == Height && screenMode == Mode) { Pending = false; return false; }
+            if (_left <= 1) { Pending = false; return false; }
+            _left--;
+            return true;
+        }
+    }
 }
