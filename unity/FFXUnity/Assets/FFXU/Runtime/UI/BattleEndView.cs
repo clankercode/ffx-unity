@@ -67,6 +67,8 @@ namespace FFXU.Runtime.UI
         private readonly ResultsModel _stagedResults = new();
         /// <summary>For the checks: the exchange is shown, and the rows of the gear held.</summary>
         internal bool ExchangeOpen => _open && _exchange;
+        /// <summary>The spoils screen is up (it takes clicks and the wheel: the cursor shows).</summary>
+        internal bool Open => _open;
         internal IReadOnlyList<string> HeldNames => _heldNames;
         /// <summary>For the checks: no row of the spoils reaches past its column (the columns clip what does not fit).</summary>
         internal bool SpoilsFit
