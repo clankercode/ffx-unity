@@ -146,6 +146,11 @@ namespace FFXU.Tests
             var tall = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 20, 0), new UnityEngine.Vector3(2, 40, 2));
             Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(0, 40, 0), UnityEngine.Vector3.zero, tall, out _, out radius), Is.True);
             Assert.That(radius, Is.LessThanOrEqualTo(.30f * tall.size.magnitude + 1e-4f));
+            // a tall one was framed on its head and shoulders (radius .30 of its height): never wider than that
+            var standing = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 10, 0), new UnityEngine.Vector3(12, 20, 12));
+            Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(0, 19, 0), UnityEngine.Vector3.zero, standing, out centre, out radius), Is.True);
+            Assert.That(radius, Is.EqualTo(UnityEngine.Mathf.Max(.30f * 20, .50f * 12)).Within(1e-4f), "no wider than its head and shoulders");
+            Assert.That(UnityEngine.Vector3.Distance(centre, new UnityEngine.Vector3(0, 19, 0)), Is.LessThan(radius), "the head is in the picture");
             // a flat one whose head is near its feet (a shell): never tighter than its share of all of it
             Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(13, .5f, 0), feet, box, out _, out radius), Is.True);
             Assert.That(radius, Is.EqualTo(BattlePortraits.HeadMinShare * whole).Within(1e-4f));
