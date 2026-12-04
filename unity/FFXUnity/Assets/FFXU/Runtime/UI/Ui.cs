@@ -56,20 +56,17 @@ namespace FFXU.Runtime.UI
         // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
         private bool _menuSaves, _loadAfterSave, _quitAfterSave;
-        // a load is on its way: 1 asked, 2 the game left the place it was in; it counts as "saved" once the player
-        // has control again (the updates of the map load are not play)
-        private int _loadStage;
-        private long _loadAtUpdate;
-        private bool _savedSinceLoad;
         // when the game was last saved (or loaded): in play time for the "Last saved" line, and in game updates for
         // "is there progress to keep"
-        private long _savedAtPlay = -1, _savedAtUpdate = -1, _lastUpdate, _lastPlay = -1, _lastSavedMinutes = -2;
-        private string _savedKind = "", _lastSavedText = "";
+        private readonly SaveProgress _progress = new();
+        private long _lastSavedMinutes = -2;
+        private int _lastSavedChanges = -1;
+        private string _lastSavedText = "";
         /// <summary>The Esc menu's Saves page is up.</summary>
         internal bool SavesPageOpen => _menuSaves;
-        /// <summary>Whether the game was played since its last save or load.</summary>
-        internal bool UnsavedProgress => _loadStage == 0 && SaveRules.Unsaved(_lastUpdate, _savedAtUpdate);
-        internal string LastSavedKind => _savedKind;
+        /// <summary>Whether the game was played since its last save (not the autosave) or load.</summary>
+        internal bool UnsavedProgress => _progress.Unsaved;
+        internal string LastSavedKind => _progress.Kind;
         private double _saveNoticeUntil;
         private const double SaveNoticeSeconds = 5, RepairNoticeSeconds = 10;
         // a notice from before the game's first picture (the start-up repair) waits for the boot curtain to lift:
@@ -190,7 +187,7 @@ namespace FFXU.Runtime.UI
             {
                 GameSaves++; LastGameSave = e;
                 // the game's own writers: the autosave on a map entry, and its save menu at a sphere
-                if (e.kind == "saved") MarkSaved(e.slot == 0 ? "autosave" : "sphere save", e.playSeconds);
+                if (e.kind == "saved") _progress.Saved(e.slot == 0 ? SaveRules.AutosaveKind : "sphere save", e.playSeconds);
             };
             InstallSavesMenu();
             _saves.Repaired += OnRepaired;
@@ -244,7 +241,7 @@ namespace FFXU.Runtime.UI
 
         private void LateUpdate()
         {
-            if (_saveNoticeUntil > 0 && (Time.realtimeSinceStartupAsDouble >= _saveNoticeUntil || _saveScreen != 0 || _menuSaves))
+            if (_saveNoticeUntil > 0 && (Time.realtimeSinceStartupAsDouble >= _saveNoticeUntil || _saveScreen != 0))
             {
                 _saveNoticeUntil = 0;
                 Show(_saveNoticeBox, false);
@@ -273,18 +270,10 @@ namespace FFXU.Runtime.UI
                     ShowSaveNotice(_heldNotice, _heldSeconds);
                     _heldNotice = null;
                 }
-                _lastUpdate = s.Update;
-                if (s.Save.Valid) _lastPlay = s.Save.PlayTime;
                 // a load puts the save's state in place: once the player has control there, nothing is unsaved
                 // until the game is played
-                bool control = s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange;
-                if (_loadStage == 1 && (!control || _lastUpdate - _loadAtUpdate > 150)) _loadStage = 2;
-                else if (_loadStage == 2 && control)
-                {
-                    // the map entry of a load usually writes the autosave; otherwise the line says what was loaded
-                    _loadStage = 0;
-                    if (_savedSinceLoad) _savedAtUpdate = _lastUpdate; else MarkSaved(SaveRules.LoadedKind, -1);
-                }
+                _progress.Tick(s.Update, s.Save.Valid ? s.Save.PlayTime : -1,
+                    s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange);
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
                 if (_decoded != host.View.Decoded)
@@ -421,13 +410,16 @@ namespace FFXU.Runtime.UI
         {
             Pause.SavesPage = on =>
             {
-                if (!on) { if (_menuSaves) { _menuSaves = false; _saves.Hide(); } return; }
-                if (GameHost.Instance?.Game is not { } game) return;
+                if (!on) { if (_menuSaves) { _menuSaves = false; _saves.Hide(); } return true; }
+                if (GameHost.Instance?.Game is not { } game) return false;
                 _menuSaves = true;
                 _savePlaces.Clear();
                 _saves.OpenMenu(_saveController.Library, !game.AnywhereActive, PlaceName, MemberName, _text.Language == "jp");
                 UpdateSavesPage(game);
+                return true;
             };
+            Pause.SavesBusy = () => _saveController.Busy;
+            Pause.LeftQuit = () => _quitAfterSave = false;
             // The same controls as the save screen's: arrows or d-pad move, C / Enter / pad South choose, X / Esc / pad
             // East go back. While a name is typed, letters are the box's: only Enter and Escape (or the pad) act.
             Pause.SavesInput = i =>
@@ -458,15 +450,15 @@ namespace FFXU.Runtime.UI
                 StartQuickSave(game);
             };
             _saves.LoadPrompt = entry => SaveRules.LoadPrompt(PromptName(entry), KeepsProgress(), UnsavedProgress);
-            _saveController.NumberedSaved += () => MarkSaved(_saveScreen == 2 ? "sphere save" : "save", -1);
+            _saveController.NumberedSaved += () => _progress.Saved(_saveScreen == 2 ? "sphere save" : "save", -1);
             _saveController.LoadQueued += () =>
             {
-                _loadStage = 1; _loadAtUpdate = _lastUpdate; _savedSinceLoad = false;
+                _progress.LoadQueued();
                 if (_menuSaves) Pause.Resume();
             };
             _saveController.QuickSaveDone += entry =>
             {
-                if (entry != null) MarkSaved("quick save", -1);
+                if (entry != null) _progress.Saved("quick save", -1);
                 if (_quitAfterSave)
                 {
                     _quitAfterSave = false;
@@ -483,8 +475,13 @@ namespace FFXU.Runtime.UI
                     return;
                 }
                 if (entry == null) return;
-                if (_menuSaves) _saves.ShowQuick(entry.Id, "Saved here.");
-                else ShowNoticePicture(_saveController.LastPicture);
+                if (_menuSaves)
+                {
+                    // the page highlights the new row; the toast with its picture shows over the page as well
+                    _saves.ShowQuick(entry.Id, "Saved here.");
+                    ShowSaveNotice("Saved here.", SaveNoticeSeconds);
+                }
+                ShowNoticePicture(_saveController.LastPicture);
             };
         }
 
@@ -531,24 +528,15 @@ namespace FFXU.Runtime.UI
             StartQuickSave(game);
         }
 
-        private void MarkSaved(string kind, long playSeconds)
-        {
-            _savedKind = kind;
-            _savedSinceLoad |= kind != SaveRules.LoadedKind;
-            _savedAtPlay = playSeconds >= 0 ? playSeconds : _lastPlay;
-            _savedAtUpdate = _lastUpdate;
-            _lastSavedMinutes = -2;
-        }
-
         /// <summary>Every frame the Saves page is up: what this place allows, and the "Last saved" line (rebuilt only
         /// when its minute changes).</summary>
         private void UpdateSavesPage(FfxGame game)
         {
-            long minutes = _savedAtPlay < 0 || _lastPlay < 0 ? -1 : Math.Max(0, _lastPlay - _savedAtPlay) / 60;
-            if (minutes != _lastSavedMinutes)
+            long minutes = _progress.SavedAtPlay < 0 || _progress.Play < 0 ? -1 : Math.Max(0, _progress.Play - _progress.SavedAtPlay) / 60;
+            if (minutes != _lastSavedMinutes || _progress.Changes != _lastSavedChanges)
             {
-                _lastSavedMinutes = minutes;
-                _lastSavedText = SaveRules.LastSaved(_lastPlay, _savedAtPlay, _savedKind);
+                _lastSavedMinutes = minutes; _lastSavedChanges = _progress.Changes;
+                _lastSavedText = SaveRules.LastSaved(_progress.Play, _progress.SavedAtPlay, _progress.Kind);
             }
             _saves.SetPlace(SaveRules.LoadReason(game.LoadAvailability), SaveRules.SaveReason(game.SaveAvailability),
                 UserSettings.Current.AnywhereSaves, _lastSavedText);

@@ -70,6 +70,12 @@ namespace FFXU.Runtime.Saves
         public int version = 1;
         public string id = "", label = "", saved = "", metadata = "";
         public bool kept;
+        /// <summary>A quick save's place in the order quick saves were made (higher: newer); 0 for saves from before
+        /// it was kept. Rotation goes by this, never by the clock, which can go back.</summary>
+        public long sequence;
+        /// <summary>A quick save made before a load ("Before loading …"): these rotate among themselves. Set when the
+        /// save is made, so a rename never moves a save between the two pools.</summary>
+        public bool undo;
         [NonSerialized] public bool Classic, Stock;
         /// <summary>A numbered slot whose file is empty or cut short and has no backup: listed, never loaded.</summary>
         [NonSerialized] public bool Damaged;
@@ -135,6 +141,9 @@ namespace FFXU.Runtime.Saves
         public const string UndoLabel = "Before loading ";
         public const int UndoSlots = 3;
         private int _quickSlots = 10;
+        /// <summary>Tests: called between the steps of a numbered write (each one a whole file or one rename), so a
+        /// test can look at what a stop at that moment would leave on the disk.</summary>
+        internal static Action<string>? StepForTest;
         /// <summary>How many quick saves rotate (the oldest that is not pinned goes first). 1 to 99; the default is 10.</summary>
         public int QuickSlots { get => _quickSlots; set => _quickSlots = Math.Max(1, Math.Min(99, value)); }
         private readonly string _root, _quick;
@@ -187,6 +196,7 @@ namespace FFXU.Runtime.Saves
                 foreach (bool classic in new[] { true, false })
                 {
                     if (StockDirectory(classic) is not { } directory) continue;
+                    SweepTemporary(directory);
                     foreach (int slot in SlotNumbers(directory))
                     {
                         string file = SlotPath(directory, slot);
@@ -213,12 +223,56 @@ namespace FFXU.Runtime.Saves
             return results;
         }
 
+        /// <summary>
+        /// Whether <paramref name="bytes"/> are a save the game would load: its size, and the check of
+        /// <c>SaveDataCheckCrc</c> (the word at <c>+0x1a</c> equals the one at <c>+0x64f4</c> and <c>TkCRC</c> of the
+        /// 0x64b8 bytes from <c>+0x40</c> with that word cleared). The same test as the native guard's
+        /// (<c>abi/saves/guard.rs</c> <c>is_good</c>).
+        /// </summary>
+        public static bool IsGood(byte[] bytes)
+        {
+            const int data = 0x40, length = 0x64b8, word = 0x64f4;
+            if (bytes.Length != SaveSize) return false;
+            uint stored = (uint)(bytes[0x1a] | bytes[0x1b] << 8);
+            if ((bytes[word] | bytes[word + 1] << 8 | bytes[word + 2] << 16 | bytes[word + 3] << 24) != stored) return false;
+            uint crc = 0xffff;
+            for (int i = data; i < data + length; ++i)
+            {
+                byte b = i >= word && i < word + 4 ? (byte)0 : bytes[i];
+                crc = (crc << 8 & 0xffff) ^ CrcTable[(crc >> 8 ^ b) & 0xff];
+            }
+            return (~crc & 0xffff) == stored;
+        }
+
+        /// <summary><c>TkCRC</c>'s table: CRC-16/CCITT (0x1021) with entry 255 left zero, as the game builds it.</summary>
+        private static readonly ushort[] CrcTable = BuildCrcTable();
+        private static ushort[] BuildCrcTable()
+        {
+            var table = new ushort[256];
+            for (int i = 0; i < 255; ++i)
+            {
+                uint v = (uint)i << 8;
+                for (int bit = 0; bit < 8; ++bit) v = (v & 0x8000) != 0 ? v << 1 ^ 0x1021 : v << 1;
+                table[i] = (ushort)v;
+            }
+            return table;
+        }
+
+        /// <summary><c>TkCRC</c> over <paramref name="data"/> (tests: the stored word of a made-up save).</summary>
+        internal static ushort Crc(byte[] data, int start, int length)
+        {
+            uint crc = 0xffff;
+            for (int i = start; i < start + length; ++i) crc = (crc << 8 & 0xffff) ^ CrcTable[(crc >> 8 ^ data[i]) & 0xff];
+            return (ushort)~crc;
+        }
+
         private static bool RestoreBackup(string directory, string file)
         {
             string backup = file + BackupSuffix;
             if (!IsPlain(backup, false) || new FileInfo(backup).Length != SaveSize) return false;
             var bytes = System.IO.File.ReadAllBytes(backup);
-            if (bytes.Length != SaveSize) return false;
+            // a backup the game would refuse is not a last good copy
+            if (!IsGood(bytes)) return false;
             string staged = Path.Combine(directory, ".restore-" + Guid.NewGuid().ToString("N"));
             try
             {
@@ -227,6 +281,28 @@ namespace FFXU.Runtime.Saves
             }
             finally { if (System.IO.File.Exists(staged)) System.IO.File.Delete(staged); }
             return true;
+        }
+
+        /// <summary>Copies a slot that holds a good save (<see cref="IsGood"/>) to its <c>.bak</c>, through a temporary
+        /// file; a slot that is empty, short or fails its check leaves the earlier backup alone (as the native guard
+        /// does).</summary>
+        private static void KeepAsBackup(string directory, string target)
+        {
+            string backup = target + BackupSuffix;
+            if (SidecarExists(backup) && !IsPlain(backup, false)) return;
+            if (!IsPlain(target, false) || new FileInfo(target).Length != SaveSize) return;
+            var bytes = System.IO.File.ReadAllBytes(target);
+            if (!IsGood(bytes)) return;
+            string temp = Path.Combine(directory, ".backup-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WriteDurable(temp, bytes);
+                StepForTest?.Invoke("backup staged");
+                if (SidecarExists(backup)) System.IO.File.Replace(temp, backup, null);
+                else System.IO.File.Move(temp, backup);
+                StepForTest?.Invoke("backup kept");
+            }
+            finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
         }
 
         /// <summary>A slot that is new must not inherit a backup left by a save that once had its number.</summary>
@@ -242,7 +318,9 @@ namespace FFXU.Runtime.Saves
         /// of them: loading the same save again and again never pushes out a quick save the player made.
         /// </summary>
         /// <param name="protect">A quick save the rotation must not remove this time (the one about to be loaded).</param>
-        public SaveEntry Save(byte[] bytes, string metadata, byte[]? thumbnail, string label, bool kept, string? protect = null)
+        /// <param name="undo">The save is made before a load: it rotates with the other "Before loading" saves.</param>
+        public SaveEntry Save(byte[] bytes, string metadata, byte[]? thumbnail, string label, bool kept, string? protect = null,
+            bool undo = false)
         {
             if (bytes.Length != SaveSize) throw new InvalidDataException("Not an FFX PC save.");
             lock (_gate)
@@ -250,8 +328,13 @@ namespace FFXU.Runtime.Saves
                 EnsureDirectory(_root);
                 EnsureDirectory(Path.Combine(_root, "anywhere"));
                 EnsureDirectory(_quick);
+                SweepTemporary(_quick);
+                var entries = ReadQuick();
+                long sequence = 0;
+                foreach (var old in entries) sequence = Math.Max(sequence, old.sequence);
                 var entry = new SaveEntry { id = Guid.NewGuid().ToString("N"), label = CleanLabel(label), kept = kept,
-                    saved = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), metadata = metadata };
+                    saved = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), metadata = metadata,
+                    sequence = sequence + 1, undo = undo };
                 var pending = Path.Combine(_quick, ".write-" + entry.id);
                 var final = Path.Combine(_quick, entry.id);
                 Directory.CreateDirectory(pending);
@@ -263,16 +346,42 @@ namespace FFXU.Runtime.Saves
                     Directory.Move(pending, final);
                 }
                 finally { if (Directory.Exists(pending)) Directory.Delete(pending, true); }
-                var entries = ReadQuick();
-                for (int i = 0, quick = 0, undo = 0; i < entries.Count; ++i)
+                // newest first by the order they were made; the save just written is never rotated out, whatever the
+                // clock said when the others were made
+                int quick = entry.undo ? 0 : 1, undoCount = entry.undo ? 1 : 0;
+                foreach (var old in entries)
                 {
-                    var old = entries[i];
                     if (old.Kept || old.Id == protect) continue;
-                    if (old.label.StartsWith(UndoLabel, StringComparison.Ordinal) ? ++undo > UndoSlots : ++quick > _quickSlots) Delete(old);
+                    if (old.undo ? ++undoCount > UndoSlots : ++quick > _quickSlots) Delete(old);
                 }
                 SetPaths(entry, final);
                 return entry;
             }
+        }
+
+        /// <summary>Temporary files and folders a stop left behind (FFXU's own writes; never a save): removed when
+        /// they are older than a minute, so a write in progress in another run is left alone.</summary>
+        private static void SweepTemporary(string directory)
+        {
+            try
+            {
+                foreach (var path in Directory.EnumerateFileSystemEntries(directory, ".*"))
+                {
+                    string name = Path.GetFileName(path);
+                    if (!(name.StartsWith(".write-", StringComparison.Ordinal) || name.StartsWith(".copy-", StringComparison.Ordinal)
+                        || name.StartsWith(".restore-", StringComparison.Ordinal) || name.StartsWith(".edit-", StringComparison.Ordinal)
+                        || name.StartsWith(".delete-", StringComparison.Ordinal) || name.StartsWith(".backup-", StringComparison.Ordinal)))
+                        continue;
+                    var attrs = System.IO.File.GetAttributes(path);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0) { System.IO.File.Delete(path); continue; }
+                    bool folder = (attrs & FileAttributes.Directory) != 0;
+                    var written = folder ? Directory.GetLastWriteTimeUtc(path) : System.IO.File.GetLastWriteTimeUtc(path);
+                    if ((DateTime.UtcNow - written).TotalSeconds is >= 0 and < 60) continue;
+                    if (folder) Directory.Delete(path, true); else System.IO.File.Delete(path);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         /// <summary>Pins a quick save (it no longer rotates) and sets its label.</summary>
@@ -349,7 +458,7 @@ namespace FFXU.Runtime.Saves
                 if (SidecarExists(backup) && !IsPlain(backup, false)) throw new IOException("The save's backup must be a regular file.");
                 foreach (var suffix in new[] { ".json", ".png" })
                     if (IsPlain(file + suffix, false)) System.IO.File.Delete(file + suffix);
-                if (new FileInfo(file).Length == SaveSize)
+                if (new FileInfo(file).Length == SaveSize && IsGood(System.IO.File.ReadAllBytes(file)))
                 {
                     if (SidecarExists(backup)) System.IO.File.Replace(file, backup, null);
                     else System.IO.File.Move(file, backup);
@@ -366,7 +475,7 @@ namespace FFXU.Runtime.Saves
                 var sidecar = Path.Combine(dir, "save.json");
                 if (!IsPlain(sidecar, false)) throw new IOException("Missing save details.");
                 var edited = new SaveEntry { id = entry.id, label = CleanLabel(label), kept = kept,
-                    saved = entry.saved, metadata = entry.metadata };
+                    saved = entry.saved, metadata = entry.metadata, sequence = entry.sequence, undo = entry.undo };
                 var temp = Path.Combine(dir, ".edit-" + Guid.NewGuid().ToString("N"));
                 try
                 {
@@ -506,7 +615,13 @@ namespace FFXU.Runtime.Saves
                 catch (ArgumentException) { }
                 catch (IOException) { }
             }
-            list.Sort((a, b) => { var date = string.CompareOrdinal(b.saved, a.saved); return date != 0 ? date : string.CompareOrdinal(b.id, a.id); });
+            // newest first: by the order they were made (the clock can go back), then by the time
+            list.Sort((a, b) =>
+            {
+                if (a.sequence != b.sequence) return b.sequence.CompareTo(a.sequence);
+                var date = string.CompareOrdinal(b.saved, a.saved);
+                return date != 0 ? date : string.CompareOrdinal(b.id, a.id);
+            });
             return list;
         }
 
@@ -696,12 +811,14 @@ namespace FFXU.Runtime.Saves
                 try
                 {
                     WriteDurable(staged, bytes);
+                    StepForTest?.Invoke("staged");
                     foreach (var (suffix, payload) in sidecars)
                     {
                         if (overwrite != null && SidecarExists(target + suffix) && !IsPlain(target + suffix, false))
                             throw new IOException("Save sidecar must be a regular file.");
                         if (payload != null) WriteDurable(staged + suffix, payload);
                     }
+                    StepForTest?.Invoke("sidecars staged");
                     foreach (var (suffix, payload) in sidecars)
                     {
                         string path = target + suffix, temp = staged + suffix, backup = temp + ".old";
@@ -712,14 +829,18 @@ namespace FFXU.Runtime.Saves
                         }
                         else if (payload != null) System.IO.File.Move(temp, path);
                         ++published;
+                        StepForTest?.Invoke("published " + suffix);
                     }
                     if (overwrite == null) { DropStaleBackup(target); System.IO.File.Move(staged, target); }
-                    // the save that was there becomes the slot's backup (a damaged one never replaces a good backup)
-                    else if (new FileInfo(target).Length == SaveSize
-                        && (!SidecarExists(target + BackupSuffix) || IsPlain(target + BackupSuffix, false)))
-                        System.IO.File.Replace(staged, target, target + BackupSuffix);
-                    else System.IO.File.Replace(staged, target, null);
+                    else
+                    {
+                        // the save that was there becomes the slot's backup first, as a copy, so the slot itself only
+                        // ever changes by one rename: a stop at any moment leaves the old save or the new one in it
+                        KeepAsBackup(directory, target);
+                        System.IO.File.Replace(staged, target, null);
+                    }
                     committed = true;
+                    StepForTest?.Invoke("committed");
                 }
                 finally
                 {

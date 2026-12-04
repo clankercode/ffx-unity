@@ -280,8 +280,8 @@ namespace FFXU.Runtime
                             // Do not leak the logo's Start pulse into the title menu.
                             _input.ReleaseHeld(game);
                         }
-                        // The game's own signal that the title's menu takes input (not a frame count): a title that
-                        // is still fading in refuses the load.
+                        // lane B14: the game's own signal that the title's menu takes input (not a frame count): a
+                        // title that is still fading in refuses the load.
                         if (world.EventFrame > 30 && game.LoadAvailability == 1)
                         {
                             Debug.Log("ffx: --loadpack: requesting load from the settled title");

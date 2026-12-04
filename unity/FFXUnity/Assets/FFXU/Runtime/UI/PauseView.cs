@@ -22,8 +22,12 @@ namespace FFXU.Runtime.UI
         private static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Quit to desktop" };
         // ---- lane B14 (save-anywhere): the Saves page is Ui's save screen, shown in place of this menu's box while the
         // menu stays open (the game held, the input captured, the backdrop up). Ui sets these. ----
-        /// <summary>Shows (true) or hides the Saves page.</summary>
-        internal Action<bool> SavesPage;
+        /// <summary>Shows (true) or hides the Saves page; false when it could not open (the menu then stays on Home).</summary>
+        internal Func<bool, bool> SavesPage;
+        /// <summary>A save or load from the Saves page is on its way: the menu stays open until it ends.</summary>
+        internal Func<bool> SavesBusy;
+        /// <summary>The player left the Quit page (or the menu): a "Quick save and quit" still writing no longer quits.</summary>
+        internal Action LeftQuit;
         /// <summary>One frame's presses while the Saves page is up.</summary>
         internal Action<MenuKeys> SavesInput;
         /// <summary>Whether a quick save can be made now: the Quit page then has its "Quick save and quit" row.</summary>
@@ -386,7 +390,9 @@ namespace FFXU.Runtime.UI
             if (i.View || i.Pad != 0) _pad = true;
             else if (i.Escape || i.Settings || i.AnyKey) _pad = false;
             _dirty |= _pad != wasPad;
-            if (_page == Page.Saves) { if (i.View) Resume(); else if (!i.Settings) SavesInput?.Invoke(i); return; } // lane B14
+            if (_page == Page.Saves) // lane B14: View closes the menu, but never while a save or load is on its way
+            { if (i.View) { if (SavesBusy?.Invoke() != true) Resume(); } else if (!i.Settings) SavesInput?.Invoke(i); return; }
+            if (_page == Page.Quit && (i.Back || i.Settings)) LeftQuit?.Invoke(); // lane B14 (closing: Resume says it)
             if (i.View || i.Settings && _page == Page.Options) { Resume(); return; }
             if (i.Settings) { ShowOptions(); return; }
             if (i.Back) { Back(); return; }
@@ -587,8 +593,8 @@ namespace FFXU.Runtime.UI
                     {
                         case HomeRow.Resume: Resume(); break;
                         case HomeRow.Saves:
-                            if (SavesPage == null) break;
-                            _page = Page.Saves; Shown(_box, false); SavesPage(true); break;
+                            if (SavesPage == null || !SavesPage(true)) break;
+                            _page = Page.Saves; Shown(_box, false); break;
                         case HomeRow.Settings: ShowOptions(); break;
                         case HomeRow.Features: _page = Page.Features; _cursor = 0; break;
                         case HomeRow.Parameters: if (_homeEnabled[row]) { _page = Page.Parameters; _cursor = 0; } break;
@@ -612,7 +618,7 @@ namespace FFXU.Runtime.UI
                         if (QuickSaveAndQuit == null || !QuickSaveAndQuit()) _note = NotNow;
                         else _note = "Saving…";
                     }
-                    else Back();
+                    else { LeftQuit?.Invoke(); Back(); }
                     break;
             }
         }
@@ -621,6 +627,7 @@ namespace FFXU.Runtime.UI
         {
             if (!_open) return;
             if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
+            if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
             _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
             if (!dry) _background.Stop();
             _wasLive = false;

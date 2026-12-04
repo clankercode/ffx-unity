@@ -157,6 +157,7 @@ namespace FFXU.Runtime.Saves
                     var overwrite = _overwrite;
                     string label = _label ?? SaveLibrary.QuickLabel;
                     string? protect = _thenLoad is { Stock: false } ? _thenLoad.Id : null;
+                    bool undo = _thenLoad != null; // a save made before a load rotates with the others like it
                     var thenRead = _thenRead;
                     _numbered = false; _overwrite = null; _label = null;
                     if (code == 1)
@@ -169,7 +170,7 @@ namespace FFXU.Runtime.Saves
                                 ? await thumbnail : null;
                             _png = png;
                             if (thenRead != null) { try { await thenRead; } catch (Exception) { } } // its failure is the load's to report
-                            if (!numbered) return _library.Save(packed, metadata, png, label, false, protect);
+                            if (!numbered) return _library.Save(packed, metadata, png, label, false, protect, undo);
                             _library.WriteNumbered(classic, overwrite, packed, metadata, png);
                             return overwrite ?? new SaveEntry();
                         });
