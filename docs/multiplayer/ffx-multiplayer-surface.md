@@ -427,7 +427,13 @@ does, beyond the merge notice:
   and while it catches up after a dropped link. Those are two separate flags, and only Welcome or ResumeDone ends the
   catch-up.
 - **Fairness:** the hunter can't place marks at all, and a HostChanged reclassifies who is hunter and prey.
-- **A mark in another room** shows as a notice, "<name> pinged room N", not on the minimap.
+- **A mark in another room** shows as a notice in the sender's colour, never with a room number: "<name> pinged
+  <place>" or "<name> set a waypoint in <place>", and "another area" when the place's name isn't known.
+  - **Place names** come on world channel 2, kind 10: `u8 10, u16 room LE, u16 len LE, UTF-8` of at most 96 bytes,
+    strict. Each player sends its own room's name once per room change. Ignore room 0, an empty name, one over 96
+    bytes, and bad UTF-8. No wire change beyond that message.
+  - Native reference: ffx-multiplayer's `src/Xertrov.Multiplayer/Game/WorldGame.cs` (`RoomNames`, `WORLD_PLACE`);
+    the browser has it live in `merge-perf1` `3b0fb31`.
 - **For a future FFXU client:** the same rules apply; the spec and the byte vectors are as listed above. Nothing
   changes now.
 
