@@ -6,6 +6,12 @@
 - **Shift+F12** toggles compact field/battle state. **F12** opens the developer panel. It captures game input while open and provides actor and snapshot views, developer-save and battle requests, and native speed. Hold and Next lock or refresh the view only: they do not stop or single-step the native game.
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
 
+## Display and the load prompt
+
+A chosen resolution, window mode and monitor are kept in `settings.json` (`Width`/`Height` 0 and `WindowMode`/`Monitor` -1 mean Current: the window is left as it opened). Unity's own screen prefs are kept on that saved choice, so the next start opens there instead of flashing, and they do not override `-screen-width`. The command line wins for that run and is not written back: `-screen-width`, `-screen-height`, `-screen-fullscreen` (0 windowed, 1 borderless), `-monitor`, and `--width=`, `--height=`, `--fullscreen=`, `--window-mode=` (`windowed`, `borderless`, `fullscreen`, `current`), `--monitor=`.
+
+`--selftest-display --no-game --data-dir=DIR` logs `ffx: display: window WxH` once the window has settled. `--display-choose=1600x900` saves that size the way Settings does. `--display-shot` also writes `load-prompt.png` in the data folder (Load selected). A load confirmation starts on Load; Esc and B still cancel. Delete, overwrite and rename still start on Cancel.
+
 ## Character pose check
 
 `--selftest-pose --devsave=N` waits for the field and logs, per character, what the snapshot gives its model (`ffx pose:` lines): shown or hidden, position, the root matrix's scale, which bones are posed, which cloth surfaces the cloth frame matches, what a weapon is bound to, and where the character is in the camera's view. Each report also logs the pose time, the host's memory, and the people and objects the game itself has hidden, with its flags and their positions (`not shown by the game`): a model missing from a report has its reason there. Options:
@@ -130,6 +136,14 @@ tools/xleft.sh run --timeout 300 -- --devsave=52 --language=en --assume-focus --
 - `--room-anim-shots` goes up to 600 and `--room-anim-shot-scale=N` keeps every Nth pixel each way. Reading every picture back slows the player below the cap, so check the CSV's `dt` of the kept frames before encoding: a clip is real speed only when they are 16.7 ms apart (`ffmpeg -framerate 60`) or 33.3 ms apart (`-framerate 30`).
 
 Measure frame rates with a GPU run on x-left (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
+
+## Characters ready before a room shows
+
+A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.
+
+The loading screen keeps the next showcase model instantiated and hidden during play (one spare). The screen's first frame draws it. `--no-showcase-spare` loads it only when the screen appears, as before.
+
+`--selftest-popin --devsave=8 --language=en --assume-focus` (on x-left) walks the classic map from the lodge into a Besaid hut and a temple side room, and fails if a placed character draws after the room's first frame. It also checks a long load's first frame. Pictures go to `--popin-dir` (under the run's data folder): one frame per picture at a 60 fps cap. A walk that does not move for 5 s fails at once.
 
 ## Manual save round trip
 

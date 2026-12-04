@@ -60,6 +60,8 @@ namespace FFXU.Runtime.UI
         private static readonly string[] PlayStationHelp = { "[Share] Close    [D-pad] Select    [×] Confirm", "[○] Back    [D-pad] Select or change    [×] Confirm" };
         private const string Applying = "Applying…", Applied = "Applied.", Failed = "Could not apply the change.", NotNow = "Not available now.";
         private readonly VisualElement _dim, _box, _rail, _pause;
+        /// <summary>The Esc menu's layer (glass, pages, prompts). Later siblings paint on top of game messages.</summary>
+        internal VisualElement Layer => _dim;
         private readonly Label _title, _help, _noteLabel;
         private readonly MenuList _menu, _categories;
         private readonly OptionsPanel _options;

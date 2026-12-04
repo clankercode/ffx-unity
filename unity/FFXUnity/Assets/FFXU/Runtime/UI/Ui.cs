@@ -111,6 +111,32 @@ namespace FFXU.Runtime.UI
         private readonly List<MenuList> _menus = new();
         private readonly UiText _text = new();
 
+        /// <summary>
+        /// Later siblings paint on top. When a message window (or anything else) has been added after the Esc menu,
+        /// puts the menu, its page and its toast after them, in that order. Already last, it does not move: a move
+        /// rebuilds the menu's render data, and this runs every frame the menu is open. Nothing about the windows
+        /// is changed, so closing the menu shows them as they were.
+        /// </summary>
+        internal static void KeepMenuAbove(VisualElement parent, VisualElement layer, VisualElement saves, VisualElement toast)
+        {
+            if (parent == null) return;
+            int end = parent.childCount - 1;
+            int layerAt = layer != null && layer.parent == parent ? parent.IndexOf(layer) : -1;
+            int savesAt = saves != null && saves.parent == parent ? parent.IndexOf(saves) : -1;
+            int toastAt = toast != null && toast.parent == parent ? parent.IndexOf(toast) : -1;
+            int last = layerAt;
+            if (savesAt > last) last = savesAt;
+            if (toastAt > last) last = toastAt;
+            bool ordered = last == end
+                && (layerAt < 0 || savesAt < 0 || layerAt < savesAt)
+                && (layerAt < 0 || toastAt < 0 || layerAt < toastAt)
+                && (savesAt < 0 || toastAt < 0 || savesAt < toastAt);
+            if (last < 0 || ordered) return;
+            if (layerAt >= 0) layer.BringToFront();
+            if (savesAt >= 0) saves.BringToFront();
+            if (toastAt >= 0) toast.BringToFront();
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void RegisterOpening() => GameHost.WantNativeOpening = () => !OptionsPanel.SkipIntro;
 
@@ -380,6 +406,12 @@ namespace FFXU.Runtime.UI
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
+                // Game message windows are added to the root as they appear, so they would paint over the menu.
+                // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
+                // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
+                // the glass is too clear to hide it.)
+                if (Pause.Blocking || _menuSaves || _saveScreen != 0)
+                    KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _saveNoticeBox);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
@@ -683,6 +715,9 @@ namespace FFXU.Runtime.UI
             if (PictureUp) ShowSaveNotice(message, seconds);
             else { _heldNotice = message; _heldSeconds = seconds; }
         }
+
+        /// <summary>The menu-over check: the save toast up, so its place in the draw order can be pictured.</summary>
+        internal void ShowNoticeForTest(string message) => ShowSaveNotice(message, 30);
 
         private void ShowSaveNotice(string message, double seconds)
         {

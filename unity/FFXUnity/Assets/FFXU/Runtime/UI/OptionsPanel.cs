@@ -84,6 +84,10 @@ namespace FFXU.Runtime.UI
                 if (!_resolutions.Contains(size)) _resolutions.Add(size);
             }
             if (_resolutions.Count == 0) _resolutions.Add(new Vector2Int(Screen.width, Screen.height));
+            // A saved size the monitor list omitted still has to be shown, and Current (0×0) stays a choice.
+            if (_prefs.Width > 0 && !_resolutions.Contains(new Vector2Int(_prefs.Width, _prefs.Height)))
+                _resolutions.Add(new Vector2Int(_prefs.Width, _prefs.Height));
+            _resolutions.Insert(0, Vector2Int.zero);
             // The pages share one area, stacked; the shown one is on screen and the rest are moved off it. Switching a
             // category then changes two transforms: display:none would throw a page's render data away each time and
             // rebuild (and allocate) it on the next visit.
@@ -101,16 +105,32 @@ namespace FFXU.Runtime.UI
                 _pages[i] = scroll; _rows[i] = new List<Row>();
                 _stack.Add(scroll); ShowPage(i, false);
             }
-            Choice(0, "Resolution", () => _prefs.Width == 0 ? "Current" : $"{_prefs.Width} × {_prefs.Height}", d =>
+            // A command-line size, mode or monitor wins for this run: the row shows it and a step does not save over the choice.
+            var runDisplay = RunDisplay;
+            Choice(0, "Resolution", ResolutionText, d =>
             {
+                // A hand resize ends the command line's hold, so a later step saves again.
+                if (CommandLineOwnsSize) return;
                 int index = _resolutions.IndexOf(new Vector2Int(_prefs.Width, _prefs.Height));
                 var size = _resolutions[Cycle(index, d, _resolutions.Count)]; _prefs.Width = size.x; _prefs.Height = size.y;
+                if (size.x == 0) Sizes.HoldCurrent(Screen.width, Screen.height);
+                else Sizes.Expect(size.x, size.y);
                 ApplyWindow(_prefs);
-            });
-            Choice(0, "Window mode", () => _prefs.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[_prefs.WindowMode], d =>
-            { _prefs.WindowMode = Cycle(_prefs.WindowMode, d, Modes.Length); ApplyWindow(_prefs); });
-            Choice(0, "Monitor", () => _prefs.Monitor >= 0 && _prefs.Monitor < _monitors.Count ? _monitors[_prefs.Monitor].name : "Current", d =>
-            { if (_monitors.Count == 0) return; _prefs.Monitor = Cycle(_prefs.Monitor, d, _monitors.Count); MoveWindow(_prefs.Monitor); });
+            }, commandLine: runDisplay.SizeFromCommandLine);
+            Choice(0, "Window mode", () => runDisplay.ModeFromCommandLine
+                ? (runDisplay.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[runDisplay.WindowMode])
+                : _prefs.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[_prefs.WindowMode], d =>
+            {
+                if (runDisplay.ModeFromCommandLine) return;
+                _prefs.WindowMode = Cycle(_prefs.WindowMode, d, Modes.Length); ApplyWindow(_prefs);
+            }, commandLine: runDisplay.ModeFromCommandLine);
+            Choice(0, "Monitor", () => runDisplay.MonitorFromCommandLine
+                ? (runDisplay.Monitor >= 0 && runDisplay.Monitor < _monitors.Count ? _monitors[runDisplay.Monitor].name : "Current")
+                : _prefs.Monitor >= 0 && _prefs.Monitor < _monitors.Count ? _monitors[_prefs.Monitor].name : "Current", d =>
+            {
+                if (runDisplay.MonitorFromCommandLine || _monitors.Count == 0) return;
+                _prefs.Monitor = Cycle(_prefs.Monitor, d, _monitors.Count); MoveWindow(_prefs.Monitor);
+            }, commandLine: runDisplay.MonitorFromCommandLine);
             Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(Run()); }, "vsync");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
             { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
@@ -203,10 +223,10 @@ namespace FFXU.Runtime.UI
         private UserSettings _run;
         private UserSettings Run() => _run = UserSettings.Effective();
 
-        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null)
+        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false)
         {
             var row = new Row { Name = name, Read = read, Change = change };
-            if (overrideArg != null && GameSettings.Arg(overrideArg) != null) row.Override = FromCommandLine;
+            if (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null) row.Override = FromCommandLine;
             var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Element = row.Button = button;
             button.AddToClassList("pc-setting");
@@ -412,7 +432,13 @@ namespace FFXU.Runtime.UI
         {
             if (!_dirtySave) return;
             _dirtySave = false;
-            try { _prefs.Save(Paths.Data); }
+            try
+            {
+                _prefs.Save(Paths.Data);
+                // Unity opens the next launch from its own screen prefs. Keep those on the saved choice, never a
+                // command-line size this run applied (that would override -screen-width next time, and forget Current).
+                if (!Application.isBatchMode) WriteSavedScreenPrefs(_prefs);
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             { Debug.LogWarning($"ffx: could not save settings ({e.GetType().Name})"); }
         }
@@ -434,17 +460,97 @@ namespace FFXU.Runtime.UI
 
         // ---- Applying settings ----
 
+        /// <summary>This run's window: command line over the saved choice. Set before any Settings page is built.</summary>
+        internal static DisplayChoice RunDisplay { get; private set; }
+        internal static readonly WindowSizeWatch Sizes = new();
+        /// <summary>The command line still owns the size: no hand resize has settled away from it.</summary>
+        internal static bool CommandLineOwnsSize => Sizes.CommandLineOwns;
+
+        private string ResolutionText()
+        {
+            if (CommandLineOwnsSize)
+                return RunDisplay.ForcesSize ? $"{RunDisplay.Width} × {RunDisplay.Height}" : "Current";
+            // Current stays Current until a drag or a saved hand resize. The live window size is not a choice.
+            if (_prefs.Width <= 0 && Sizes.SavedWidth <= 0 && !Sizes.Dragging)
+                return "Current";
+            if (Sizes.Live && (Sizes.LiveWidth != _prefs.Width || Sizes.LiveHeight != _prefs.Height))
+                return $"{Sizes.LiveWidth} × {Sizes.LiveHeight}";
+            return _prefs.Width <= 0 ? "Current" : $"{_prefs.Width} × {_prefs.Height}";
+        }
+
+        /// <summary>A settled windowed resize, from the keeper. Does not apply a size: the window is already there.</summary>
+        internal static void ObserveWindow(int width, int height, bool windowed, double now)
+        {
+            if (!Sizes.Observe(width, height, windowed, now)) return;
+            var prefs = UserSettings.Current;
+            prefs.Width = Sizes.SavedWidth;
+            prefs.Height = Sizes.SavedHeight;
+            prefs.Save(Paths.Data);
+            if (!Application.isBatchMode) WriteSavedScreenPrefs(prefs);
+            Debug.Log($"ffx: display: resize saved {prefs.Width}x{prefs.Height}");
+        }
+
+        /// <summary>The Resolution row's save, also used by the display self-check. A command-line size is not applied.</summary>
+        internal static void SaveDisplaySize(int width, int height)
+        {
+            var prefs = UserSettings.Current;
+            prefs.Width = width;
+            prefs.Height = height;
+            prefs.Save(Paths.Data);
+            if (!RunDisplay.SizeFromCommandLine) { Sizes.Expect(width, height); ApplyWindow(prefs); }
+            if (!Application.isBatchMode) WriteSavedScreenPrefs(prefs);
+            Debug.Log($"ffx: display: settings saved {prefs.Width}x{prefs.Height}");
+        }
+
         /// <summary>The window, frame pacing, volume and UI scale, before the first scene (no game needed).</summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void ApplyBeforeFirstFrame()
         {
             if (Application.isBatchMode) return;
+            var saved = UserSettings.Current;
+            RunDisplay = DisplayChoice.Resolve(saved.Width, saved.Height, saved.WindowMode, saved.Monitor, Environment.GetCommandLineArgs());
+            Sizes.SavedWidth = saved.Width;
+            Sizes.SavedHeight = saved.Height;
+            if (RunDisplay.SizeFromCommandLine && RunDisplay.ForcesSize) Sizes.CommandLine(RunDisplay.Width, RunDisplay.Height);
+            else if (saved.Width > 0 && saved.Height > 0) Sizes.Expect(saved.Width, saved.Height);
+            if (UnityEngine.Object.FindAnyObjectByType<WindowSizeKeeper>() == null)
+                new GameObject("FFXU window size") { hideFlags = HideFlags.HideAndDontSave }.AddComponent<WindowSizeKeeper>();
             var s = UserSettings.Effective();
-            ApplyFrameLimit(s); ApplyWindow(s); ApplyGraphics(s); ApplyAudio(s);
+            ApplyFrameLimit(s); ApplyWindow(RunDisplay); ApplyGraphics(s); ApplyAudio(s);
             FpsHud.Visible = FpsHud.Visible || s.ShowFps;
-            if (s.Monitor >= 0 && s.Monitor != CurrentMonitor()) MoveWindow(s.Monitor);
+            if (RunDisplay.ForcesMonitor && RunDisplay.Monitor != CurrentMonitor()) MoveWindow(RunDisplay.Monitor);
+            // SetResolution writes Unity's screen prefs. Put the saved choice back so a command-line run does not
+            // become the next launch's opening size, and so a saved size is what the window opens at (no flash).
+            WriteSavedScreenPrefs(saved);
+            Application.quitting -= WriteSavedOnQuit;
+            Application.quitting += WriteSavedOnQuit;
             GameHost.FocusChanged -= OnFocus;
             GameHost.FocusChanged += OnFocus;
+            string source = RunDisplay.AnyFromCommandLine ? "command line" : RunDisplay.ForcesSize || RunDisplay.ForcesMode || RunDisplay.ForcesMonitor ? "saved" : "current";
+            Debug.Log($"ffx: display: applying {(RunDisplay.ForcesSize ? $"{RunDisplay.Width}x{RunDisplay.Height}" : "current")} "
+                + $"mode {(RunDisplay.ForcesMode ? ModeNames[RunDisplay.WindowMode] : "current")} "
+                + $"monitor {(RunDisplay.ForcesMonitor ? RunDisplay.Monitor.ToString() : "current")} ({source}; "
+                + $"saved {(saved.Width > 0 ? $"{saved.Width}x{saved.Height}" : "current")})");
+        }
+
+        /// <summary>A display self-check restores Unity's screen prefs on quit, so the shared box is not left on a test size.</summary>
+        internal static bool ReleasePrefsOnQuit;
+        private static void WriteSavedOnQuit()
+        {
+            if (ReleasePrefsOnQuit) ReleaseScreenPrefs();
+            else WriteSavedScreenPrefs(UserSettings.Current);
+        }
+
+        internal static void ReleaseScreenPrefs()
+        {
+            PlayerPrefs.DeleteKey(PrefWidth);
+            PlayerPrefs.DeleteKey(PrefHeight);
+            PlayerPrefs.DeleteKey(PrefWidthDefault);
+            PlayerPrefs.DeleteKey(PrefHeightDefault);
+            PlayerPrefs.DeleteKey(PrefNative);
+            PlayerPrefs.DeleteKey(PrefFull);
+            PlayerPrefs.DeleteKey(PrefMonitor);
+            PlayerPrefs.Save();
         }
 
         /// <summary>The game-dependent settings, once the game has started (speed is applied by the host).</summary>
@@ -473,10 +579,97 @@ namespace FFXU.Runtime.UI
         private static void ApplyFrameLimit(UserSettings s) { QualitySettings.vSyncCount = s.VSync ? 1 : 0; Application.targetFrameRate = s.FrameLimit; }
         private static void ApplyWindow(UserSettings s)
         {
-            var mode = s.WindowMode < 0 ? Screen.fullScreenMode : Modes[s.WindowMode];
-            if (mode == FullScreenMode.ExclusiveFullScreen && Application.platform != RuntimePlatform.WindowsPlayer) mode = FullScreenMode.FullScreenWindow;
-            if (s.Width > 0 || s.WindowMode >= 0) Screen.SetResolution(s.Width > 0 ? s.Width : Screen.width, s.Height > 0 ? s.Height : Screen.height, mode);
+            var saved = DisplayChoice.FromSaved(s.Width, s.Height, s.WindowMode, s.Monitor);
+            var run = RunDisplay;
+            // A field the command line owns stays as this run applied it, even if another field is changed in Settings.
+            ApplyWindow(new DisplayChoice(
+                run.SizeFromCommandLine ? run.Width : saved.Width,
+                run.SizeFromCommandLine ? run.Height : saved.Height,
+                run.ModeFromCommandLine ? run.WindowMode : saved.WindowMode,
+                run.MonitorFromCommandLine ? run.Monitor : saved.Monitor,
+                false, false, false));
         }
+
+        private static void ApplyWindow(DisplayChoice choice)
+        {
+            if (choice.ForcesSize || choice.ForcesMode)
+            {
+                var mode = choice.ForcesMode ? Modes[choice.WindowMode] : Screen.fullScreenMode;
+                if (mode == FullScreenMode.ExclusiveFullScreen && Application.platform != RuntimePlatform.WindowsPlayer) mode = FullScreenMode.FullScreenWindow;
+                int width = choice.Width > 0 ? choice.Width : Screen.width;
+                int height = choice.Height > 0 ? choice.Height : Screen.height;
+                // Already there: a second SetResolution flashes. Current (no size, no mode) is left as the window opened.
+                // A Wayland configure can put the opening size back; FinishRequestedWindow re-applies that configure.
+                if (_apply.Request(width, height, (int)mode, Screen.width, Screen.height, (int)Screen.fullScreenMode,
+                        Time.realtimeSinceStartupAsDouble))
+                    Screen.SetResolution(width, height, mode);
+            }
+            if (choice.ForcesMonitor && choice.Monitor != CurrentMonitor()) MoveWindow(choice.Monitor);
+        }
+
+        // Unity's player reads these before any script and they beat -screen-width. They must stay on the saved choice.
+        private const string PrefWidth = "Screenmanager Resolution Width";
+        private const string PrefHeight = "Screenmanager Resolution Height";
+        private const string PrefWidthDefault = "Screenmanager Resolution Width Default";
+        private const string PrefHeightDefault = "Screenmanager Resolution Height Default";
+        private const string PrefNative = "Screenmanager Resolution Use Native";
+        private const string PrefFull = "Screenmanager Fullscreen mode";
+        private const string PrefMonitor = "UnitySelectMonitor";
+
+        private static void WriteSavedScreenPrefs(UserSettings saved)
+        {
+            if (saved.Width >= 320 && saved.Height >= 240)
+            {
+                PlayerPrefs.SetInt(PrefWidth, saved.Width);
+                PlayerPrefs.SetInt(PrefHeight, saved.Height);
+                PlayerPrefs.SetInt(PrefWidthDefault, saved.Width);
+                PlayerPrefs.SetInt(PrefHeightDefault, saved.Height);
+                PlayerPrefs.SetInt(PrefNative, 0);
+            }
+            else
+            {
+                PlayerPrefs.DeleteKey(PrefWidth);
+                PlayerPrefs.DeleteKey(PrefHeight);
+                PlayerPrefs.DeleteKey(PrefWidthDefault);
+                PlayerPrefs.DeleteKey(PrefHeightDefault);
+                PlayerPrefs.DeleteKey(PrefNative);
+            }
+            if (saved.WindowMode >= 0 && saved.WindowMode < Modes.Length)
+                PlayerPrefs.SetInt(PrefFull, (int)Modes[saved.WindowMode]);
+            else PlayerPrefs.DeleteKey(PrefFull);
+            if (saved.Monitor >= 0) PlayerPrefs.SetInt(PrefMonitor, saved.Monitor);
+            else PlayerPrefs.DeleteKey(PrefMonitor);
+            PlayerPrefs.Save();
+        }
+        private static WindowApply _apply;
+
+        /// <summary>A self-check's windowed resize, through the same apply as Settings. Does not save by itself.</summary>
+        internal static void RequestWindowed(int width, int height)
+        {
+            if (_apply.Request(width, height, (int)FullScreenMode.Windowed, Screen.width, Screen.height, (int)Screen.fullScreenMode,
+                    Time.realtimeSinceStartupAsDouble))
+                Screen.SetResolution(width, height, FullScreenMode.Windowed);
+        }
+
+        /// <summary>
+        /// The compositor's configure is the authority. Re-apply once when it reports a size that is not the request,
+        /// until the window matches or the request expires. No allocation. A command-line run puts the saved prefs back
+        /// when the request ends, because SetResolution writes Unity's screen prefs.
+        /// </summary>
+        internal static void FinishRequestedWindow(double now)
+        {
+            if (!_apply.Pending) return;
+            int width = _apply.Width, height = _apply.Height, mode = _apply.Mode;
+            if (_apply.OnConfigure(Screen.width, Screen.height, (int)Screen.fullScreenMode, now))
+            {
+                Debug.Log($"ffx: display: configure {Screen.width}x{Screen.height} undid {width}x{height}; applying again");
+                Screen.SetResolution(width, height, (FullScreenMode)mode);
+                return;
+            }
+            if (!_apply.Pending && Sizes.CommandLineOwns)
+                WriteSavedScreenPrefs(UserSettings.Current);
+        }
+
         private static void MoveWindow(int index)
         {
             var displays = new List<DisplayInfo>(); Screen.GetDisplayLayout(displays);
@@ -526,9 +719,16 @@ namespace FFXU.Runtime.UI
             if (_prefs.Glow && GameHost.Instance?.View.Current is { } s) ClassicMaterials.SetLook(s.Look);
         }
 
-        /// <summary>Per frame: a settled save, and glow off when it is off (the cursor is <see cref="Ui"/>'s, every frame).</summary>
+        /// <summary>Per frame: a settled save, the Resolution row when the window size changes, and glow off when it is off (the cursor is <see cref="Ui"/>'s).</summary>
+        private int _shownW = int.MinValue, _shownH;
         internal void Tick(bool open, double now)
         {
+            // Only when the window size or the command-line hold changed: an idle open frame must not allocate.
+            bool holdEnded = _rows[DisplayPage].Count > 0 && !CommandLineOwnsSize && _rows[DisplayPage][0].Override != null;
+            bool moved = Sizes.Live && (Sizes.LiveWidth != _shownW || Sizes.LiveHeight != _shownH);
+            if (holdEnded) _rows[DisplayPage][0].Override = null;
+            if (moved) { _shownW = Sizes.LiveWidth; _shownH = Sizes.LiveHeight; }
+            if (open && (holdEnded || moved)) Refresh(DisplayPage, false);
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }
@@ -538,6 +738,17 @@ namespace FFXU.Runtime.UI
         {
             _gameVolumes = -1;
             ApplyAudio(UserSettings.Effective());
+        }
+    }
+
+    /// <summary>Watches the window every frame, including a run with no game, and saves a settled hand resize.</summary>
+    internal sealed class WindowSizeKeeper : MonoBehaviour
+    {
+        private void Update()
+        {
+            OptionsPanel.FinishRequestedWindow(Time.realtimeSinceStartupAsDouble);
+            OptionsPanel.ObserveWindow(Screen.width, Screen.height,
+                Screen.fullScreenMode == FullScreenMode.Windowed, Time.realtimeSinceStartupAsDouble);
         }
     }
 }
