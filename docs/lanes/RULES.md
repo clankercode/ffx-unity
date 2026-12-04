@@ -60,7 +60,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   edits your files, and your half-done files break nobody's build. `upstream/` in a worktree holds
   clones of the main tree's submodules at the pinned commits (still read-only; your first native
   build compiles ffx-rust's crates once for your worktree's path), and the native plug-ins are copied
-  in at creation (rebuild them with `tools/native.sh` when you change `native/`). The tools share
+  in at creation. When you change `native/` (or merge a change to it), run `tools/native.sh build linux` and
+  `tools/native.sh install-unity linux` before the player build: the Unity build copies whatever plug-in is
+  installed and never rebuilds it, and `native.sh test` doesn't install one either (2026-12-04: a lane's player
+  ran a plug-in hours older than its native tests). The tools share
   what must be machine-wide through the main tree (`tools/shared.sh`): the Unity lock (one heavy
   Unity job on the machine at a time), the reference pictures (`.scratch/refs`) and the Cargo
   target. Your `.scratch/` (logs, your Unity mirror, whose first build takes several minutes)
