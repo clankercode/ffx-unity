@@ -317,6 +317,9 @@ namespace FFXU.Runtime
             string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
             bool settled = seen == _menuSeen;
             _menuSeen = seen;
+            // RULES: a check that presses stops when stuck: a command window our presses no longer move (nobody acting)
+            if (m.BattleWindow == 0 || !settled || BattleData.Shared.View.ActingActor != BattleView.NoActor) _fightSince = now;
+            else if (now - _fightSince > StallSeconds) { Report(host, s, "fight-stuck"); Finish(false, $"--pose-fight stuck at window {m.BattleWindow}, {seen} in {s.World.Level} at update {s.Update}"); return; }
             if (press == Confirm && m.BattleWindow != 0 && !settled) return;
             if (seen != _fightLogged)
             {
@@ -327,6 +330,7 @@ namespace FFXU.Runtime
             _tapAt = s.Update;
         }
         private string _fightLogged = "";
+        private double _fightSince;
 
         private static UiText? Text => BattleData.Shared.Text;
         private static int Id(Menus m, int row) => m.BattleIds[2 * row] | m.BattleIds[2 * row + 1] << 8;

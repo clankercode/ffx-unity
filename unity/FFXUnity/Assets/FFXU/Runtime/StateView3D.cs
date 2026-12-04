@@ -1048,7 +1048,8 @@ namespace FFXU.Runtime
             float alpha = 1;
             if (GameHost.Instance?.View is { } view && !view.Cut && view.Previous is { } p)
             {
-                foreach (var b in p.Actors) if (b.Slot == a.Slot && b.Id == a.Id) { prev = b; break; }
+                // only where Tick blends: the same actor, not warped (GameStateView.Interpolates)
+                foreach (var b in p.Actors) if (b.Slot == a.Slot && view.Interpolates(b, a)) { prev = b; break; }
                 alpha = view.Alpha;
             }
             return n.Bones.MeasureSize(a, prev, alpha);
@@ -1202,6 +1203,9 @@ namespace FFXU.Runtime
                     for (int i = 0; i < _bones.Length; i++)
                     {
                         if (!_present[i].Solid) continue;
+                        // lane B22: a bone the game hides (a zero matrix) is posed too, shrunk to a point: not a reference
+                        int e = _bones[i].Element;
+                        if (e < 0 || e >= a.Bones.Count || !new Pose(RowMajor(a.Bones[e].Matrix)).Solid) continue;
                         int depth = 0;
                         for (var t = _bones[i].Target; t != null && t != root; t = t.parent) depth++;
                         if (depth < least) { least = depth; best = _bones[i].Target; }
