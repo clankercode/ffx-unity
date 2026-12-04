@@ -142,7 +142,7 @@ namespace FFXU.Runtime
             CultureInfo.InvariantCulture, out double parsed) && !double.IsNaN(parsed) && !double.IsInfinity(parsed) ? parsed : fallback;
         private static int Integer(string value, int fallback) => int.TryParse(value, NumberStyles.Integer,
             CultureInfo.InvariantCulture, out int parsed) ? parsed : fallback;
-        private static bool Switch(string value, bool fallback) =>
+        internal static bool Switch(string value, bool fallback) =>
             value is "on" or "On" or "ON" ? true : value is "off" or "Off" or "OFF" ? false : bool.TryParse(value, out bool parsed) ? parsed : fallback;
         private static string LanguageOverride(string value, string fallback, string[] allowed)
         {

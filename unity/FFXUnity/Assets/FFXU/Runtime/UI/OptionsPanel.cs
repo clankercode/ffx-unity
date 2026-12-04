@@ -49,7 +49,7 @@ namespace FFXU.Runtime.UI
         private FfxGame _game;
         private int _page, _row;
         private bool _inRows, _dirtySave;
-        private double _saveAt, _lastPointer;
+        private double _saveAt;
         private Row _binding;
         private Action _closeMenu;
         private static float _brightness = 1;
@@ -159,7 +159,7 @@ namespace FFXU.Runtime.UI
             Choice(4, "Reset bindings", () => "Restore defaults", _ => GameInput.ResetBindings());
             Choice(5, "Interface scale", () => Mathf.RoundToInt(_prefs.UiScale * 100) + "%", d =>
             { _prefs.UiScale = Mathf.Clamp(Mathf.Round((_prefs.UiScale + d * 0.05f) * 20) / 20, 0.8f, 1.3f); _ui.SetScale(_prefs.UiScale); });
-            Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => { _prefs.AutoHideCursor = !_prefs.AutoHideCursor; Cursor.visible = true; });
+            Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => _prefs.AutoHideCursor = !_prefs.AutoHideCursor);
             Choice(5, "Show FPS", () => OnOff(FpsHud.Visible), _ => { FpsHud.Visible = !FpsHud.Visible; _prefs.ShowFps = FpsHud.Visible; });
             // lane R3: the backdrop reads the mode each frame, so a change shows behind the menu at once.
             Choice(5, "Menu background", () => Looks.MenuBackgroundSettings.ModeNames[(int)PcMenuBackdrop.Settings.Mode], d =>
@@ -526,12 +526,9 @@ namespace FFXU.Runtime.UI
             if (_prefs.Glow && GameHost.Instance?.View.Current is { } s) ClassicMaterials.SetLook(s.Look);
         }
 
-        /// <summary>Per frame: cursor auto-hide, a settled save, and glow off when it is off.</summary>
+        /// <summary>Per frame: a settled save, and glow off when it is off (the cursor is <see cref="Ui"/>'s, every frame).</summary>
         internal void Tick(bool open, double now)
         {
-            if (open || !_prefs.AutoHideCursor || UnityEngine.InputSystem.Mouse.current?.delta.ReadValue().sqrMagnitude > 0)
-            { _lastPointer = now; if (!Cursor.visible) Cursor.visible = true; }
-            else if (now - _lastPointer >= 2 && Cursor.visible) Cursor.visible = false;
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }

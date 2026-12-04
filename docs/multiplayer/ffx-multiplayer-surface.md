@@ -526,3 +526,38 @@ golden vectors) comes next.
 - **Spec:** ff33's `notes/mp-hosthand/spec.md`; its §8 is the client checklist.
 - **For a future FFXU client:** a Unity client is named in the gate, so a client that implements it should follow §8
   and the timing rule above. Nothing changes now.
+- **Contract drafted (2026-12-04, in its first review, details may still move):** the relay repo's branch
+  `handover-contract` at `ad48fe1`. `docs/protocol.md` §7 ("Host handover (HANDOVER, feature bit 2)") is written to
+  build from alone; §7.9 is the client checklist. `docs/proto2-vectors.json` has a "handover" section of golden
+  frames V1-V24, and `docs/handover-vectors.json` has the candidate's judge (11 rows, 34 cases).
+  - A client copies `ctx` from BattleStart.
+  - A "Make host" button is optional; accepting an offer of the host role is not.
+  - Rooms without bit 2 keep today's HostChanged behaviour. ffx-multiplayer will say when the relay's side merges.
+
+## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
+
+Three rules a client should match (the rest of MODFIX is desktop-only key handling):
+- **Hunt visibility, in one helper** (the mod's `HuntVisibility.Pure.cs`). A hunter is never offered "join the host".
+  A hunter sees each prey member's location only as "here" (same area) or "out of sight": never a place name,
+  "another area", "in battle" or "in menu", on the HUD chip and the room panel alike. Prey can follow any host.
+  Spectators and other modes are unchanged. Mark toasts from players the minimap hides are dropped.
+- **An unknown room's name** falls back to "another area", never "room N".
+- **WebSocket dial:** no retry on an HTTP 4xx ("The server refused the address (404): check the path"). 408 and 429
+  count as busy: they're retried within the dial budget, then read "The server is busy (429): try again shortly".
+- **For a future FFXU client:** follow these three. Nothing changes now (FFXU has no multiplayer client yet).
+
+## 2026-12-04: battle parity rules v1 (mod main `c5b076c`)
+
+- **A new pose capability**, `PARITY_RULES = 2`, next to `AWAY_TAKEOVER = 1`.
+- **BattleStart may carry an optional rules byte.** It sits after the Rally block and before the two trailing
+  encounter bytes (a, b), and is written only when it isn't zero.
+- **Bit 0 is ParityV1**, two rules:
+  1. a turn counts only when `MsRegistInputCue` returns non-zero;
+  2. every game re-applies the full Start seed on the call that passes the 0x16 load step.
+- **The host sets bit 0** only when every member advertises the capability. A missing or zero byte means exactly
+  the old rules.
+- Details: the mod's `docs/design.md` (items 2-4) and `Battle/BattleSync.Pure.cs`.
+- **For a future FFXU client:**
+  - parse a Start with or without the byte;
+  - advertise `PARITY_RULES` only once FFXU follows both rules.
+  - Nothing changes now: FFXU takes no battle seat.

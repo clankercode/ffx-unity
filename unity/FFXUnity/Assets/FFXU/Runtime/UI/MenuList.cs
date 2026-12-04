@@ -26,7 +26,7 @@ namespace FFXU.Runtime.UI
         private readonly List<Row> _rows = new();
         private readonly CursorIntent _intent = new();
         private readonly bool _horizontal;
-        private int _cursor = -1, _scope, _attempts;
+        private int _cursor = -1, _scope, _attempts, _shownRows;
         private double _lastRequest;
         private uint _sentAt;
         private bool _waiting;
@@ -49,6 +49,7 @@ namespace FFXU.Runtime.UI
             _scope = scope;
             _cursor = cursor;
             _local = local;
+            _shownRows = text.Count;
             while (_rows.Count < text.Count)
             {
                 int i = _rows.Count;
@@ -100,6 +101,24 @@ namespace FFXU.Runtime.UI
             _lastRequest = UnityEngine.Time.realtimeSinceStartupAsDouble;
             _intent.Set(row, confirm);
         }
+
+        /// <summary>Whether the list is on screen with a row to click (the cursor shows while one is: <see cref="CursorPolicy"/>).</summary>
+        internal bool Shown
+        {
+            get
+            {
+                if (_shownRows == 0 || !Root.visible || Root.panel == null) return false;
+                for (var ancestor = Root; ancestor != null; ancestor = ancestor.parent)
+                    if (ancestor.style.display.value == DisplayStyle.None || !ancestor.visible) return false;
+                // The Esc menu hides by moving its layer off screen (PauseView.Shown), not by display: a list whose box
+                // is outside the panel isn't shown either (the test-box UX check, 2026-12-04).
+                return OnScreen(Root.worldBound, Root.panel.visualTree.worldBound);
+            }
+        }
+
+        /// <summary>Whether a list's box overlaps the panel's (a box moved off screen, or an empty one, doesn't).</summary>
+        internal static bool OnScreen(UnityEngine.Rect box, UnityEngine.Rect panel) =>
+            box.width > 0 && box.height > 0 && box.Overlaps(panel);
 
         internal void Pump(GameHost host, double now, bool blocked)
         {
