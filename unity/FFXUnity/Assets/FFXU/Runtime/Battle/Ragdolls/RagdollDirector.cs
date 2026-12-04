@@ -39,7 +39,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         private readonly bool? _argument;
         private readonly List<RagdollBody> _bodies = new(4);
-        private readonly Dictionary<ushort, RagdollRig> _pushers = new();
+        private readonly Dictionary<ushort, Pusher> _pushers = new();
         private readonly List<ushort> _drop = new();
         private readonly RagdollClock _clock = new();
         private readonly List<Transform> _bones = new(160);
@@ -50,7 +50,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private GameObject? _world;
         private BoxCollider? _floor;
         private PhysicsMaterial? _material;
-        private bool _floorSet;
+        private bool _floorSet, _pushersAwake;
         private Vector3 _arenaCentre;
         private float _arenaRadius;
         private long _decoded = -1;
@@ -84,7 +84,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public IReadOnlyList<RagdollBody> Bodies => _bodies;
         public float FloorHeight => _floorSet && _floor != null ? _floor.transform.position.y : float.NaN;
         public (Vector3 Centre, float Radius) Arena => (_arenaCentre, _arenaRadius);
-        public int PushersAwake { get { int n = 0; foreach (var p in _pushers.Values) if (p.Awake) n++; return n; } }
+        public int PushersAwake { get { int n = 0; foreach (var p in _pushers.Values) if (p.Rig.Awake) n++; return n; } }
         public RagdollClock Clock => _clock;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -204,7 +204,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private void After(StateView3D world, GameStateView view)
         {
             if (_handedBones != null) MeasureHandBack();
-            if (_bodies.Count == 0) return;
+            if (_bodies.Count == 0)
+            {
+                // no one lies: the pushers sleep (the next fall wakes them where their bones are, not swept from here)
+                if (_pushersAwake) { foreach (var pusher in _pushers.Values) pusher.Rig.Reach(false); _pushersAwake = false; }
+                return;
+            }
+            _pushersAwake = true;
             var s = view.Current!;
             _frameWorked = true;
             bool fresh = view.Decoded != _decoded;
@@ -213,7 +219,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             bool built = false;
             if (fresh)
             {
-                built = Pushers(world, s);
+                built = Pushers(world, s, view);
                 Forces(world, view, s);
                 WatchRuns(world, view, s);
             }
@@ -221,7 +227,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             for (int k = 1; k <= steps; k++)
             {
                 long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                foreach (var pusher in _pushers.Values) if (pusher.Awake) pusher.Follow(k == 1, (float)k / steps);
+                foreach (var pusher in _pushers.Values) if (pusher.Rig.Awake) pusher.Rig.Follow(k == 1, (float)k / steps);
                 Bounds();
                 long t1 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Physics.Simulate(RagdollClock.Step);
@@ -233,6 +239,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             float alpha = view.Cut ? 1 : view.Alpha;
             foreach (var body in _bodies)
             {
+                // the character's node was given to another actor between the hooks: nothing of it is this body's now
+                if (world.OverrideOf(body.Slot) != body.Over) continue;
                 if (body.Rig is { } rig && !body.Returning)
                 {
                     rig.Write(alpha);
@@ -292,7 +300,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>The game time of the moment drawn this frame, in seconds (one update behind the newest).</summary>
-        private static float DrawnTime(Snapshot s, GameStateView view) => (s.Update - 1 + (view.Cut ? 1 : view.Alpha)) / 30f;
+        private static float DrawnTime(Snapshot s, GameStateView view) =>
+            view.Previous is { } prev && !view.Cut ? (float)(prev.GameTime + (s.GameTime - prev.GameTime) * view.Alpha) : (float)s.GameTime;
+
+        /// <summary>
+        /// The game seconds between the last two snapshots: what a move between them took (an update carries one tick
+        /// or several; 1/30 s when the clock stood still, a pause, so a speed is never infinite).
+        /// </summary>
+        private static float UpdateSeconds(Snapshot s, Snapshot prev) => Mathf.Max(1f / 30, (float)(s.GameTime - prev.GameTime));
 
         private RagdollBody? Find(int battler)
         {
@@ -338,13 +353,15 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // what the body was doing (the game's own motion of its root), and a stagger away from the fiends
             var velocity = Vector3.zero;
             if (view.Previous is { } prev && FindActor(prev, a.Slot, a.Id) is { } before && view.Interpolates(before, a))
-                velocity = (GameStateView.FieldPoint(a.Position) - GameStateView.FieldPoint(before.Position)) * 30f;
+                velocity = (GameStateView.FieldPoint(a.Position) - GameStateView.FieldPoint(before.Position)) / UpdateSeconds(s, prev);
             var away = AwayFromFiends(s, a);
             if (away.sqrMagnitude > 1e-6f) velocity += away * (.8f * rig.Size) + Vector3.up * (.35f * rig.Size);
             if (_before.Length < plan.Bodies.Length) { _before = new Vector3[plan.Bodies.Length]; _beforeTurn = new Quaternion[plan.Bodies.Length]; }
             rig.Sample(_before, _beforeTurn);
-            for (int i = 0; i < plan.Bodies.Length; i++) _before[i] -= velocity / 30f;
-            rig.Pose(_before, _beforeTurn, 1f / 30, 3f * rig.Size);
+            // the velocity as a place a moment before (the pose's own turning is not known: none is given)
+            const float moment = 1f / 30;
+            for (int i = 0; i < plan.Bodies.Length; i++) _before[i] -= velocity * moment;
+            rig.Pose(_before, _beforeTurn, moment, 3f * rig.Size);
             Physics.SyncTransforms();
             body.Over.RootPosition = new Vector3(root.position.x, body.Floor, root.position.z);
             body.Over.RootRotation = body.KoTurn;
@@ -353,7 +370,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             Hold(s, a, body, world);
             _bodies.Add(body);
             Falls++;
-            if (_pushers.TryGetValue(a.Slot, out var own)) own.Reach(false);
+            if (_pushers.TryGetValue(a.Slot, out var own)) own.Rig.Reach(false);
             Debug.Log($"ffx ragdolls: {a.Model}#{a.Slot} (battler {battler}) falls at update {s.Update}: {plan.Bodies.Length} bodies, size {rig.Size:F1}, "
                 + $"floor {body.Floor:F2}, from {root.position:F1}{(body.WeaponSlot >= 0 ? $", weapon #{body.WeaponSlot} held" : "")}"
                 + $"{((SimulatedKo & 1u << battler) != 0 ? " (a drawing-only KO of the self-check; the game's fighter is not KO'd)" : "")}");
@@ -542,33 +559,51 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// drawn pose each step, so walking over a body or landing on it shoves it. True when one was made this frame
         /// (at most one a frame).
         /// </summary>
-        private bool Pushers(StateView3D world, Snapshot s)
+        private bool Pushers(StateView3D world, Snapshot s, GameStateView view)
         {
             bool built = false;
+            // a slot that holds another actor now (a new aeon, the next wave): its pusher follows bones no longer drawn
+            _drop.Clear();
+            foreach (var pair in _pushers)
+                if (FindSlot(s, pair.Key) is not { } now || now.Id != pair.Value.ActorId || now.Model != pair.Value.Model
+                    || world.ActorRoot(pair.Key) is not { } root || pair.Value.Rig.Parts[0].Lead == null || !pair.Value.Rig.Parts[0].Lead.IsChildOf(root))
+                    _drop.Add(pair.Key);
+            foreach (var slot in _drop) { _pushers[slot].Rig.Destroy(); _pushers.Remove(slot); }
             foreach (var a in s.Actors)
             {
                 if (a.Kind != 0 && a.Kind != 1 && a.Kind != 3) continue;
                 bool limp = false;
                 foreach (var b in _bodies) if (b.Slot == a.Slot) { limp = true; break; }
                 bool near = !limp && GameStateView.Drawn(a) && Near(GameStateView.FieldPoint(a.Position), a.Kind == 3 ? 220f : 70f);
-                _pushers.TryGetValue(a.Slot, out var pusher);
+                RagdollRig? pusher = _pushers.TryGetValue(a.Slot, out var known) ? known.Rig : null;
                 if (near && pusher == null && !built)
                 {
                     var model = RagdollModels.Of(world, a.Slot, a.Model, _bones, _parents, _elements, _rests);
                     if (model?.Plan is { } plan)
                     {
                         pusher = new RagdollRig(plan, _bones, _world!.transform, true, BodyMass);
-                        _pushers[a.Slot] = pusher;
+                        _pushers[a.Slot] = new Pusher(pusher, a.Id, a.Model);
                         built = true;
                     }
                 }
-                pusher?.Reach(near);
+                if (pusher == null) continue;
+                // a character that warped (or a cut) is put where it is, not swept across the field into a body
+                if (near && pusher.Awake && (view.Cut || view.Previous is not { } prev || FindActor(prev, a.Slot, a.Id) is not { } before
+                    || !view.Interpolates(before, a) || (GameStateView.FieldPoint(a.Position) - GameStateView.FieldPoint(before.Position)).sqrMagnitude > 20f * 20f))
+                    pusher.Reach(false);
+                pusher.Reach(near);
             }
-            _drop.Clear();
-            foreach (var pair in _pushers) if (FindSlot(s, pair.Key) == null) _drop.Add(pair.Key);
-            foreach (var slot in _drop) { _pushers[slot].Destroy(); _pushers.Remove(slot); }
             if (built) Physics.SyncTransforms();
             return built;
+        }
+
+        /// <summary>A character's kinematic capsules, and whose they are (a slot can be given to another actor).</summary>
+        private readonly struct Pusher
+        {
+            public readonly RagdollRig Rig;
+            public readonly ushort ActorId;
+            public readonly string Model;
+            public Pusher(RagdollRig rig, ushort actorId, string model) { Rig = rig; ActorId = actorId; Model = model; }
         }
 
         private static Actor? FindSlot(Snapshot s, ushort slot)
@@ -694,7 +729,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 body.Way.Hurry(t);
                 Debug.Log($"ffx ragdolls: battler {body.Battler} needed by the game at update {s.Update} ({t:F2} s into the way back): hurrying");
             }
-            if (body.Way.Done(t)) { HandBack(world, s, body); return; }
+            if (body.Way.Done(t)) { HandBack(world, s, body, now); return; }
             bool running = body.Model.HasRun;
             float limp = body.Way.LimpWeight(t), run = running ? body.Way.RunWeight(t) : 0, offset = body.Way.Offset(t);
             float weight = limp + (1 - limp) * run;
@@ -707,8 +742,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             {
                 // the run cycle, at the pace the body moves now
                 float pace = Vector3.Distance(GameRootPoint(view, a), body.LiePoint) / Mathf.Max(.1f, body.Way.Run);
-                float frame = (progress - body.Way.Rise) * 30f * Mathf.Clamp(pace / Mathf.Max(1, body.Model.RunSpeed), .6f, 1.8f);
-                body.Model.Run(frame, _position, _rotation);
+                float seconds = (progress - body.Way.Rise) * Mathf.Clamp(pace / Mathf.Max(1, body.Model.RunSpeed), .6f, 1.8f);
+                body.Model.Run(seconds, _position, _rotation);
             }
             for (int i = 0; i < n; i++)
             {
@@ -740,7 +775,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             body.Over.Anchor = new Vector3(place.x, game.y, place.z);
         }
 
-        private void HandBack(StateView3D world, Snapshot s, RagdollBody body)
+        private void HandBack(StateView3D world, Snapshot s, RagdollBody body, float now)
         {
             LastHandBackUpdate = s.Update;
             Returns++;
@@ -754,10 +789,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (_handedWeapon != null) _handedWeaponAt = _handedWeapon.position;
             Release(world, body);
             Debug.Log($"ffx ragdolls: battler {body.Battler} handed back to the game's pose at update {s.Update}"
-                + (body.Hurried ? $" (the game needed it {(DrawnTimeOf(s) - body.NeededAt):F2} s before)" : ""));
+                + (body.Hurried ? $" (the game needed it {(now - body.NeededAt):F2} s before)" : ""));
         }
-
-        private static float DrawnTimeOf(Snapshot s) => s.Update / 30f;
 
         private void MeasureHandBack()
         {
@@ -797,7 +830,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private void Clear(StateView3D world)
         {
             for (int i = _bodies.Count - 1; i >= 0; i--) Release(world, _bodies[i]);
-            foreach (var pusher in _pushers.Values) pusher.Destroy();
+            foreach (var pusher in _pushers.Values) pusher.Rig.Destroy();
             _pushers.Clear();
             _aeons.Clear();
             _floorSet = false;
@@ -821,7 +854,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (a.Kind != 0 || !RagdollModel.PartyForwardKnown) continue;
                 if (FindActor(prev, a.Slot, a.Id) is not { } before || !view.Interpolates(before, a)) continue;
                 var d = GameStateView.FieldPoint(a.Position) - GameStateView.FieldPoint(before.Position); d.y = 0;
-                float speed = d.magnitude * 30f;
+                // a stopped clock (a pause) moves nothing: no speed to read
+                if (s.GameTime <= prev.GameTime) continue;
+                float speed = d.magnitude / UpdateSeconds(s, prev);
                 if (speed < RunningSpeed) continue;
                 var body = Find(a.Id - 1);
                 // the game's pose is decoded only for a model drawn (a KO'd fighter's body is drawn while it lies)
@@ -835,8 +870,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (_position.Length < n) { _position = new Vector3[n]; _rotation = new Quaternion[n]; _scale = new Vector3[n]; }
                 if (!world.GamePose(a.Slot, _position, _rotation, _scale)) continue;
                 bool had = model.HasRun;
-                model.Record(s.Update, speed, _position, _rotation);
-                if (!had && model.HasRun) Debug.Log($"ffx ragdolls: {a.Model}'s run seen at update {s.Update} ({speed:F0} units/s)");
+                model.Record(s.Update, s.GameTime, speed, _position, _rotation);
+                if (!had && model.HasRun) Debug.Log($"ffx ragdolls: {a.Model}'s run seen at update {s.Update} ({speed:F0} units/s, {model.RunLength:F2} s a cycle)");
             }
         }
     }

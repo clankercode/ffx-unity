@@ -12,8 +12,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
     internal sealed class RagdollClock
     {
         public const float Step = 1f / 60;
-        /// <summary>The most steps one call makes up for (a long hitch, a high game speed): the rest of the time is dropped.</summary>
-        public const int MostSteps = 12;
+        /// <summary>
+        /// The most steps one call makes up for, 0.8 s: an update at ×8, the fastest speed (0.8 s of game time at 10
+        /// updates a second), keeps pace; past that (a long hitch) the rest of the time is dropped.
+        /// </summary>
+        public const int MostSteps = 48;
 
         private double _last = double.NaN, _owed;
         /// <summary>Steps asked for so far.</summary>
