@@ -75,8 +75,14 @@ int32_t ffxu_set_owned_save_screen(ffxu_game *g, int32_t on);
 int32_t ffxu_save_screen(ffxu_game *g);
 /* Queue the stock close sequence for the owned screen. */
 int32_t ffxu_close_save_screen(ffxu_game *g);
-/* Cached at a game boundary: 0 unknown, 1 free field, 2 blocked, 3 battle. */
+/* Cached at a game boundary: 0 unknown, 1 free control in the field (save and
+ * load), 2 blocked, 3 battle, 4 the title with its menu idle (load only). */
 int32_t ffxu_save_availability(ffxu_game *g);
+/* Cached at a game boundary, and the check a load makes: 0 unknown, 1 a save
+ * can be loaded (free control in the field, the title's idle menu, or the
+ * title's own Load screen), 2 blocked, 3 battle, 5 a map change is queued,
+ * 6 the title is not ready yet. */
+int32_t ffxu_load_availability(ffxu_game *g);
 /* Request one pack on the game thread; free field control is rechecked there. */
 int32_t ffxu_request_save_pack(ffxu_game *g);
 /* 0 not ready, 1 packed (capacity >= 0x6900, metadata is UTF-8 JSON),
@@ -88,6 +94,20 @@ int32_t ffxu_save_book(ffxu_game *g);
 int32_t ffxu_request_load_pack(ffxu_game *g, const uint8_t *bytes, uint32_t len, int32_t book);
 /* 0 not ready, 1 queued scene jump, -1 rejected, -2 undersized (retains result). */
 int32_t ffxu_take_save_load(ffxu_game *g, char *message, uint32_t capacity);
+/* The game's own save writes since the last call, as a UTF-8 JSON array of
+ * {"book": 0 Classic | 1 Anywhere, "slot", "kind", "playSeconds"}. Kinds:
+ * "saved"; "kept": the write left the slot empty or short and the slot's
+ * last good copy (<slot>.bak, kept before every write) was put back;
+ * "failed": the same with no copy to put back. Returns 0 when there is
+ * nothing, the text's length, or -2 when the buffer is too small (kept). */
+int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
+/* Self-checks only. Action 1: from free control in the field, back to the
+ * title the way a game over goes; the result is in ffxu_request_results.
+ * Action 2: the next save the game writes stops the game between its open
+ * (the file is emptied) and its write. Action 3: the next save the game
+ * writes fails as an open that emptied the file and gave no FILE does (the
+ * game goes on; the event's kind is "kept" or "failed"). */
+int32_t ffxu_saves_test_hook(ffxu_game *g, int32_t action);
 /* Unsupported: always returns 0 and sets last_error (native/README.md). */
 int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing

@@ -298,6 +298,15 @@ marks, using B12's existing marker placement. Nothing changes now.
     draws on the game's own minimap. FFXU draws its own (B12), so it wouldn't need them.
 - **The browser's MapMark v1 is merged** (ffx-wasm, `merge-perf1` at `5cc847d`, opt-in), on the same wire and
   fairness rules. Its review notes are a reference for a future FFXU implementation (ffx-wasm's `mapmark-review`).
+- **Two host room rules** (design stage, ffx-multiplayer, 2026-12-04; being built on the mod's `minimap` branch, not
+  merged; they'll resend at merge). Max decided these are per-lobby options the host picks. They are new snake_case
+  fields in the RoomSettings JSON, and old clients ignore unknown fields. The spec is the same design.md: D15, section
+  5 (room rules) and section 6 (fairness).
+  - `minimap_fiends` (bool, default true): false means no fiend blips on anyone's minimap. World marks are unchanged.
+  - `minimap_prey` (bool, default false): true lets the Hunt hunter see prey blips, in the same room only, never
+    with their labels, pings or chevrons.
+  - **For a future FFXU client:** decode both with these defaults, and apply them only to B12's own minimap and
+    room map.
 
 ## 2026-12-04: world indicators (merged)
 
@@ -364,11 +373,83 @@ is ordered. It stays dormant behind `FFXMP_G5B_HOLD` and is off by default. The 
 
 ## 2026-12-04: the browser's Co-op guest seat (design only)
 
-ffx-wasm's design for the browser as a battle guest in Co-op rooms (modes 1-3) is in
-`<other>/uewasm-lanes/mpweb/COOP-SEAT-DESIGN.md`. It's a design only, with no code yet.
+ffx-wasm's design for the browser as a battle guest in Co-op rooms (modes 1-3) is `COOP-SEAT-DESIGN.md` in
+ffx-wasm's `mpweb` lane. It's a design only, with no code yet.
 - **Messages:** the existing channel 3 ones. The browser receives Start, Go, Seat and End, and sends Ready, Hash,
   Cmd, Limit, Reel, Dropped and Away. It uses Pose capabilities byte 35.
 - **G5b:** it adds nothing to the wire. Until its G5b echo gate is proven, the browser refuses a Start with bit 7
   set by sending Dropped with A=9; once proven, it advertises bit 0.
 - **For a future FFXU client:** this is the model for a guest seat: its ordering rules (§1.4) and its echo gate
   (§3.4). Nothing changes now.
+- **Phase 1, the spectator seat, is merged** (ffx-wasm `merge-perf1` at `705a1ee`, 2026-12-04).
+  - **Message sizes:** Cmd 86 bytes, Limit 22 and Reel 302. Start carries its raw length, its packed length,
+    then the deflate-raw data.
+  - **Byte vectors:** `fixtures/coop-start-vectors.json` in the same lane.
+  - **For a future FFXU client joining Co-op:** decode Start, Reel and Limit as a spectator first, and treat a Pose
+    with gait -1 as a spectator.
+
+## 2026-12-04: the AI random stream diverges while guests wait for Go (open)
+
+ffx-wasm found this in shared battles; there's no fix yet.
+- **What lands exactly:** the battle's random seed, on every client.
+- **What diverges:** the event-script and monster-AI random stream (`brnd[2]`). It keeps drawing every frame while
+  a guest holds at battle status `0x16` waiting for Go. Clients hold for different numbers of frames, so that stream
+  differs between them by the time the battle runs.
+- **Under discussion** between ffx-wasm and ffx-multiplayer: re-seed `brnd[2]`, or send its state, when Go releases.
+- **For a future FFXU client in a shared battle:** follow whichever fix they settle on; until then, a co-op battle's
+  monster AI can differ between clients. Nothing changes now.
+
+## 2026-12-04: the minimap and MapMark merged (mod main `f3f1e5d`)
+
+ffx-multiplayer merged the shared minimap after three review rounds (875 tests passed). It hasn't been checked live
+yet; those runs are next.
+- **MapMark:** as designed above (channel 6, kind 1, 23 bytes). A ping isn't sticky; setting and clearing a waypoint
+  are. `snap_kind`: 0 none, 1 fiend id, 2 script worker.
+- **Receiving a snap:** it resolves only to a target that is visible in the current room. A hidden or missing
+  target falls back to the coordinates sent.
+- **The host's room rules** (in the RoomSettings JSON, snake_case; older blobs decode to the defaults):
+  - `minimap_prey`, default false: in Hunt, the hunter sees prey blips in the same room only, never their labels,
+    pings, chevrons or door pips. When it turns on, everyone but the host gets the notice "The hunter can now see
+    prey on the minimap in the same area".
+  - `minimap_fiends`, default true: on the wire now; fiend blips aren't built yet.
+- **Fairness:** a hunter's marks never reach prey, prey's marks never reach the hunter, and spectators see none.
+- **For a future FFXU client:** implement the MapMark wire, the receive rules and every fairness drop; heartbeat,
+  door pips, snap tracking and labels are optional. The spec is ff33's `notes/mp-minimap/design.md` (sections 4.4,
+  4.6, 5 and 6) with shared byte vectors in `notes/mp-minimap/mapmark-vectors.json`, and the mod's `docs/design.md`
+  section 3.12. FFXU's own minimap (lane B12) is where the blips would draw. Nothing changes now.
+
+## 2026-12-04: the browser's minimap conformance merged (ffx-wasm `merge-perf1` `ae304d8`)
+
+ffx-wasm made the browser client conform to the shared minimap above. Its notes sharpen what a conforming client
+does, beyond the merge notice:
+- **The prey notice** ("The hunter can now see prey on the minimap in the same area") goes to everyone but the host,
+  and only when the host turns `minimap_prey` on live. It is suppressed while a client replays the room on joining
+  and while it catches up after a dropped link. Those are two separate flags, and only Welcome or ResumeDone ends the
+  catch-up.
+- **Fairness:** the hunter can't place marks at all, and a HostChanged reclassifies who is hunter and prey.
+- **A mark in another room** shows as a notice in the sender's colour, never with a room number: "<name> pinged
+  <place>" or "<name> set a waypoint in <place>", and "another area" when the place's name isn't known.
+  - **Place names** come on world channel 2, kind 10: `u8 10, u16 room LE, u16 len LE, UTF-8` of at most 96 bytes,
+    strict. Each player sends its own room's name once per room change. Ignore room 0, an empty name, one over 96
+    bytes, and bad UTF-8. No wire change beyond that message.
+  - Native reference: ffx-multiplayer's `src/Xertrov.Multiplayer/Game/WorldGame.cs` (`RoomNames`, `WORLD_PLACE`);
+    the browser has it live in `merge-perf1` `3b0fb31`.
+- **For a future FFXU client:** the same rules apply; the spec and the byte vectors are as listed above. Nothing
+  changes now.
+
+## 2026-12-04: the boot id merged in the mod's chat (mod main `2e619f5`)
+
+The boot id described above is now in ffx-multiplayer's mod main (909 tests passed). Protocol 2 only.
+- **Decoder:** read `boot` only when features bit 1 is set. Refuse a Welcome that has the bit but no boot, a boot of
+  0, or 8 extra bytes without the bit. A relay without BOOT answers features 0, so no fallback to v1 is needed.
+- **Same boot on a fresh Welcome:** keep the chat state. **Another or no boot:** drop the seen message ids and
+  history cursors, forget the last DM partner, and detach DM threads (their text stays, but they can't be sent to).
+  Blocks follow names.
+- **Lines missed during a resumed outage** (World and Region history above the scope's ChatHistoryDone mark) count as
+  unread, with no notice and no speech bubble. A gap in sequence numbers adds one system line, "Earlier messages
+  were missed."
+- **The relay side** (branch `welcome-boot`, `0387818`) ships with the relay's chat merge; it isn't on the public
+  relay yet.
+- **Specs:** the mod's `docs/design.md` section 3.11 at `2e619f5`; the relay's `docs/protocol.md` at `0387818`.
+- **For a future FFXU client:** implement the BOOT bit and boot-scoped chat state with the chat client. Nothing
+  changes now.

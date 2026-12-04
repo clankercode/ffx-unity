@@ -284,7 +284,9 @@ namespace FFXU.Runtime
                             // Do not leak the logo's Start pulse into the title menu.
                             _input.ReleaseHeld(game);
                         }
-                        if (world.EventFrame > 30)
+                        // lane B14: the game's own signal that the title's menu takes input (not a frame count): a
+                        // title that is still fading in refuses the load.
+                        if (world.EventFrame > 30 && game.LoadAvailability == 1)
                         {
                             Debug.Log("ffx: --loadpack: requesting load from the settled title");
                             if (!game.RequestSaveLoad(pack, _startupPackClassic))
@@ -344,6 +346,9 @@ namespace FFXU.Runtime
 
         private void OnApplicationFocus(bool focused)
         {
+            // Each focus event Unity reports, for the owner's logs (build 017's "has focus 1/0" pairs on KDE came from a
+            // window-manager script handing the focus back to another window: this line tells such a flap apart).
+            Debug.Log($"ffx: focus {(focused ? "gained" : "lost")} at frame {Time.frameCount} (Application.isFocused {Application.isFocused})");
             // --assume-focus (the self-checks under a private Xvfb, which has no window manager focus to give): the
             // window is treated as focused throughout, as gd-ffx's headless runs never lose it.
             if (_assumeFocus) focused = true;

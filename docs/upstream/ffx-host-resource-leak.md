@@ -4,6 +4,11 @@
 (`0bdfabe`). Found by lane B17 (character-pose), 2026-12-04. No change has been
 applied to the submodule.
 
+**Decision (the owner, 2026-12-04): FFXU carries this patch** until ffx-rust has
+an equivalent fix. `upstream/` stays read-only: FFXU's native build applies the
+patch to its own copy. How it's carried is in `docs/lanes/BACKLOG.md` ("Carry the
+host heap fix").
+
 ## What goes wrong
 
 The host's heap only grows, and a long session fills it. Past that point the
