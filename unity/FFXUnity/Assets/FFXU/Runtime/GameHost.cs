@@ -154,6 +154,10 @@ namespace FFXU.Runtime
                         _startupPackDeadline = Time.realtimeSinceStartupAsDouble + 60;
                     }
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
+                    // --host-hitch-ms=N (diagnostics): the host's hitch sampler reports updates over N ms with the main
+                    // thread's stacks (default 100; B18 looks at movies' ~20 ms waits with it)
+                    if (GameSettings.Arg("host-hitch-ms") is { } hitchMs && int.TryParse(hitchMs, out int hitch) && hitch >= 0)
+                        Environment.SetEnvironmentVariable("FFX_HOST_HITCH_MS", hitch.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
                     // One source: the PC menu's Text language (or --language) wins; when it is "Game default", the setup

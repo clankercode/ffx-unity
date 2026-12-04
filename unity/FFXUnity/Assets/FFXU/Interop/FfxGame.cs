@@ -320,6 +320,7 @@ namespace FFXU.Interop
         [SerializeField] private bool audio_stretch_enabled = true;
         [SerializeField] private long[] audio_underrun_ms = Array.Empty<long>(), audio_underrun_updates = Array.Empty<long>();
         [SerializeField] private long[] audio_underrun_had = Array.Empty<long>(), audio_underrun_asked = Array.Empty<long>(), audio_underrun_since_push_us = Array.Empty<long>();
+        [SerializeField] private long[] snapshot_updates = Array.Empty<long>(), snapshot_ticks = Array.Empty<long>();
         [SerializeField] private long[] audio_stretch_start_ms = Array.Empty<long>(), audio_stretch_start_updates = Array.Empty<long>(), audio_stretch_start_queued = Array.Empty<long>();
         [SerializeField] private double audio_stretch_switch_step, audio_stretch_join_step, audio_stretch_gap_ms, audio_stretch_worst_gap_ms;
         [SerializeField] private int map, previous_map, entrance, story;
@@ -377,6 +378,10 @@ namespace FFXU.Interop
         public long[] AudioUnderrunHad => audio_underrun_had;
         public long[] AudioUnderrunAsked => audio_underrun_asked;
         public long[] AudioUnderrunSincePushUs => audio_underrun_since_push_us;
+        /// <summary>The last snapshots' update numbers and the game's ticks (30 a second at 1×) when each came: a
+        /// snapshot's update counts host frames, which run one or more ticks each.</summary>
+        public long[] SnapshotUpdates => snapshot_updates;
+        public long[] SnapshotTicks => snapshot_ticks;
         /// <summary>The stretch's first starts: times (ms on <see cref="AudioClockMs"/>'s clock), game updates, and frames
         /// queued after the starting push.</summary>
         public long[] AudioStretchStartMs => audio_stretch_start_ms;

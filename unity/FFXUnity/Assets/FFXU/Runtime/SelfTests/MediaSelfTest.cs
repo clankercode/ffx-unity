@@ -157,9 +157,14 @@ namespace FFXU.Runtime
                     var v = host.View;
                     if (v.Current != null && _stallPhase != 1 && !game.IsPaused)
                     {
-                        double drawn = (v.Current.Update - 1 + v.Alpha) / 30.0, heard = t.AudioHeardFrames / 48000.0;
-                        if (double.IsNaN(_drawn0)) (_drawn0, _heard0) = (drawn, heard);
-                        else _drawnGap.Add((now, (drawn - _drawn0) - (heard - _heard0)));
+                        // a snapshot's Update counts host frames (one or more game ticks each): the drawn game time is the
+                        // ticks at the previous and current snapshots, Alpha of the way between
+                        if (DrawnTicks(t, v.Previous?.Update, v.Current.Update, v.Alpha) is double ticks)
+                        {
+                            double drawn = ticks / 30.0, heard = t.AudioHeardFrames / 48000.0;
+                            if (double.IsNaN(_drawn0)) (_drawn0, _heard0) = (drawn, heard);
+                            else _drawnGap.Add((now, (drawn - _drawn0) - (heard - _heard0)));
+                        }
                     }
                 }
                 if (now - _warmup < seconds || _stallPhase == 1) return;
@@ -200,7 +205,7 @@ namespace FFXU.Runtime
                         g.Sort();
                         double sp = Math.Max(1, game.Speed), med = g[g.Count / 2];
                         double lo = g[(int)(g.Count * .01)], hi = g[(int)(g.Count * .99)];
-                        Debug.Log(FormattableString.Invariant($"ffx: media drawn sync: {g.Count} frames, drawn game less heard sound from its median: 1st percentile {(lo - med) * 1000 / sp:F1} ms, 99th {(hi - med) * 1000 / sp:F1} ms, extremes {(g[0] - med) * 1000 / sp:F1} to {(g[^1] - med) * 1000 / sp:F1} ms (wall, over the game's speed {sp:G}); raw update-count gap worst {state.AudioStretchWorstGapMs:F1} ms"));
+                        Debug.Log(FormattableString.Invariant($"ffx: media drawn sync: {g.Count} frames, drawn game (ticks) less heard sound from its median: 1st percentile {(lo - med) * 1000 / sp:F1} ms, 99th {(hi - med) * 1000 / sp:F1} ms, extremes {(g[0] - med) * 1000 / sp:F1} to {(g[^1] - med) * 1000 / sp:F1} ms (wall, over the game's speed {sp:G}); raw update-count gap worst {state.AudioStretchWorstGapMs:F1} ms"));
                     }
                 }
                 // what holds the game's speed: the main thread's time per update over the sample
@@ -427,6 +432,21 @@ namespace FFXU.Runtime
             foreach (var t in _syncTrace)
                 Debug.Log(FormattableString.Invariant($"ffx: movie sync trace: {t.at:F2} s, sound less movie {t.lead * 1000:F1} ms, game less movie {t.gameLead * 1000:F1} ms, stretch rate {t.rate:F3}, game less sound clock {t.gap:F1} ms; host {t.timing}"));
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
+        }
+
+        /// <summary>The game ticks Unity draws: the ticks when the previous and current snapshots came, <paramref name="alpha"/>
+        /// of the way between (null when either snapshot is no longer in the native record).</summary>
+        internal static double? DrawnTicks(Interop.FfxGame.GameState s, uint? previous, uint current, float alpha)
+        {
+            long? prev = null, cur = null;
+            for (int i = 0; i < s.SnapshotUpdates.Length && i < s.SnapshotTicks.Length; i++)
+            {
+                if (previous is uint p && s.SnapshotUpdates[i] == p) prev = s.SnapshotTicks[i];
+                if (s.SnapshotUpdates[i] == current) cur = s.SnapshotTicks[i];
+            }
+            if (cur is not long c) return null;
+            long a = prev ?? c;
+            return a + (c - a) * (double)alpha;
         }
 
         /// <summary>What underrun <paramref name="i"/> found (frames queued and asked, time since the last push), when the
