@@ -83,6 +83,9 @@ case ${1:-} in
         tmc_args=$(for a in -screen-width "${size%x*}" -screen-height "${size#*x}" -screen-fullscreen 0 --mute "$@"; do
             printf '%q ' "--exe-arg=$a"; done)
         lane_name=$(basename -- "$remote")
+        # the GPU-use logger the GPU runs use (below)
+        [[ $gpu == 1 ]] && rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/gpu-others.sh" \
+            "$host:$remote/tools/" 2>/dev/null || true
         # The remote side: the shared game, a fresh data folder per run (fresh documents and settings) with the lane's
         # import cache (classic/) linked in so it survives between runs, and the log beside them. A GPU run takes the
         # box's GPU lock and its desktop. A headless run on x-left is a hidden tmc run on the Radeon (the owner can watch
@@ -135,16 +138,29 @@ elif [[ \$headless == 1 ]]; then
 else
     exec 8>"\$HOME/x-left-gpu.lock"
     flock -n 8 || { echo 'Waiting for the GPU lock (another GPU run on this box)...' >&2; flock 8; }
+    # The lock holds off the runs that take it (ours, tmc's, ffx-wasm's benchmarks), not the desktop or other programs:
+    # wait up to 30 s for those to be quiet, then log their share of the GPU and the shader clock through the run
+    # (tools/gpu-others.sh; the watcher doesn't keep the lock).
+    gpuo=tools/gpu-others.sh watcher=""
+    if [[ -x \$gpuo ]]; then
+        \$gpuo quiet 30 10 >&2 || true
+        \$gpuo watch 2 "\$PWD/player/FFXUnity.x86_64" "\$run/gpu-others.txt" 8>&- & watcher=\$!
+    fi
     export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0} DISPLAY=\${DISPLAY:-:0}
     # the desktop's XWayland (display :0) takes mutter's auth file; Vulkan runs don't need it
     for auth in /run/user/\$(id -u)/.mutter-Xwaylandauth.*; do [[ -f \$auth ]] && export XAUTHORITY=\$auth; done
     timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 $gpu_flags \
         -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
+    if [[ -n \$watcher ]]; then
+        kill \$watcher 2>/dev/null || true; wait \$watcher 2>/dev/null || true
+        echo "GPU during the run: \$(\$gpuo summary "\$run/gpu-others.txt")" >&2
+    fi
 fi
 echo "\$(hostname) run \$run exit \$status" >&2
 exit \$status
 EOF
         rsync -a "$host:$remote/.scratch/$stamp/player.log" "$local_out/$stamp.log" 2>/dev/null || true
+        rsync -a "$host:$remote/.scratch/$stamp/gpu-others.txt" "$local_out/$stamp.gpu-others.txt" 2>/dev/null || true
         printf 'Log: %s\n' "$local_out/$stamp.log"
         grep -m1 -E 'Renderer:|GfxDevice|Vulkan.*(device|Device)' "$local_out/$stamp.log" 2>/dev/null || true
         exit $status ;;

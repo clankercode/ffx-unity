@@ -10,6 +10,7 @@ mod flash;
 mod fmod_trace;
 mod fxevents;
 mod fxglow;
+mod fxtopology;
 mod fxowner;
 mod game;
 mod keys;

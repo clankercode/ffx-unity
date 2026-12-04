@@ -60,7 +60,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   edits your files, and your half-done files break nobody's build. `upstream/` in a worktree holds
   clones of the main tree's submodules at the pinned commits (still read-only; your first native
   build compiles ffx-rust's crates once for your worktree's path), and the native plug-ins are copied
-  in at creation (rebuild them with `tools/native.sh` when you change `native/`). The tools share
+  in at creation. When you change `native/` (or merge a change to it), run `tools/native.sh build linux` and
+  `tools/native.sh install-unity linux` before the player build: the Unity build copies whatever plug-in is
+  installed and never rebuilds it, and `native.sh test` doesn't install one either (2026-12-04: a lane's player
+  ran a plug-in hours older than its native tests). The tools share
   what must be machine-wide through the main tree (`tools/shared.sh`): the Unity lock (one heavy
   Unity job on the machine at a time), the reference pictures (`.scratch/refs`) and the Cargo
   target. Your `.scratch/` (logs, your Unity mirror, whose first build takes several minutes)
@@ -108,6 +111,15 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     llvmpipe gets wrong. The owner likes to watch these runs: no warning is needed. `--api glcore` runs it on
     OpenGL core instead (through the desktop's XWayland), which is what many Linux players get, the owner's
     included; measure both when a cost matters. The box's screen is 1920×1080, so larger windows don't fit there.
+    **The GPU lock doesn't stop everything on the GPU:** the desktop, browsers and other programs on the box still
+    use it. A GPU run waits up to 30 s for them to be quiet, then logs their share of the GPU and the shader clock
+    every 2 s (`tools/gpu-others.sh`; the line `GPU during the run: ...` in the run's output, and
+    `.scratch/xleft/STAMP.gpu-others.txt`). Cite that line with every frame time or GPU cost. A figure taken while
+    others used more than about 10%, or at a different shader clock (the Radeon drops from 2100 to 800 MHz under
+    light load), isn't comparable: rerun it.
+  - **Self-checks that walk or press must stop when they're stuck** (the owner, 2026-12-04, after a walk pressed at
+    Besaid's temple guard for minutes). If the position or the step hasn't changed for about 5 s, fail at once and say
+    where; give each run a timeout that fits it (minutes, not a quarter of an hour).
   - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
     results come back to `.scratch/sweep/`. Its players always use software GL under Xvfb (the references were made
     that way). It runs on x-left only (see below).
