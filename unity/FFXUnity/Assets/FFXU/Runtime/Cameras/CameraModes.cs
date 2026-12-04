@@ -1,0 +1,498 @@
+// FFXU (lane B26, ops-cameras): the camera modes: Game, Free, Third person and First person.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using FFXU.Runtime.Operations;
+using FFXU.Runtime.RoomMap;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace FFXU.Runtime.Cameras
+{
+    /// <summary>
+    /// The camera modes (the owner, 2026-12-05: "camera modes: free cam, 3rd person, 1st person. can go in debug menu"),
+    /// picked in the operations menu. Each frame, after <see cref="StateView3D"/> has set the Unity camera from the game's
+    /// and posed the characters (its order 100) and before the effects and the room map read the camera (150), a mode
+    /// other than Game puts its own pose and projection on the same camera.
+    /// <list type="bullet">
+    /// <item><b>Game</b> (the default): the game's camera, as before; this component then only reads the mode.</item>
+    /// <item><b>Free</b>: the game held at its frame boundary (<see cref="GameHost.HoldPause"/>), none of the player's
+    /// input reaching it (<see cref="GameInput.HoldAll"/>); WASD moves, Q/E go down and up, the mouse looks, Shift is
+    /// faster; on a pad the left stick moves, the right stick looks, the triggers go down and up. Leaving it lets the
+    /// game go on from the update it was held at, with its own camera.</item>
+    /// <item><b>Third person</b>: behind and above the party leader, following with smoothing, its boom pulled in at
+    /// the room's walls (the walk mesh's floor field: the walls stand at the floor's edge). The mouse or the right stick
+    /// orbits, the wheel zooms.</item>
+    /// <item><b>First person</b>: at the leader's eyes (their highest bone, a little down), the leader's model and what
+    /// they hold hidden; the mouse or the right stick looks.</item>
+    /// </list>
+    /// The game steers the leader by its own camera's yaw, so in Third and First person the player's arrows, d-pad and
+    /// left stick are turned from this view's frame into the game camera's (<see cref="GameInput.Turn"/>) before the game
+    /// reads them. The game's camera wins in battles, scenes without the player's control, movies, menus, rooms drawn in
+    /// 2D and room changes: Third and First suspend to Game there and come back when the game hands the control back
+    /// (<see cref="CameraMath.Effective"/>). The mode asked is kept for the session only.
+    /// </summary>
+    [DefaultExecutionOrder(120)]
+    public sealed class CameraModes : MonoBehaviour
+    {
+        public static CameraModes? Instance { get; private set; }
+        /// <summary>The mode the player asked for: kept for the session (a static), never saved, so a launch starts in Game.</summary>
+        public static CameraMode Asked { get; private set; } = CameraMode.Game;
+        /// <summary>The mode drawn this frame (the asked one, or Game while the game's camera wins).</summary>
+        public CameraMode Drawn { get; private set; } = CameraMode.Game;
+        /// <summary>Why the asked mode is suspended ("" when it is not).</summary>
+        public string Suspended { get; private set; } = "";
+        /// <summary>The free camera holds the game.</summary>
+        internal bool HoldsPause => _holding;
+        /// <summary>The leader followed (-1: none), its place and height in world units.</summary>
+        internal int LeaderSlot { get; private set; } = -1;
+        internal Vector3 LeaderPosition { get; private set; }
+        internal float LeaderHeight { get; private set; } = DefaultHeight;
+        private Api.Actor? _leader, _leaderPrevious;
+        private float _leaderAlpha;
+        /// <summary>The ground directions the game's camera looks and its right (what the game steers by), this frame.</summary>
+        internal Vector2 GameForward { get; private set; }
+        internal Vector2 GameRight { get; private set; }
+        /// <summary>Renderers hidden for the first person view.</summary>
+        internal int HiddenRenderers => _hidden.Count;
+        /// <summary>What a frame of the modes costs, in milliseconds (a running average; 0 while in Game).</summary>
+        public double CostMs { get; private set; }
+        /// <summary>For the self-check: the third-person orbit's yaw (degrees, Unity's) and zoom.</summary>
+        internal float OrbitYaw { get => _yaw; set => _yaw = value; }
+        internal float Zoom { get => _zoom; set => _zoom = Mathf.Clamp(value, MinZoom, MaxZoom); }
+        /// <summary>The walk mesh's floor field of the room is known (the boom's wall clamp works).</summary>
+        internal bool HasWalls => _walk != null;
+        /// <summary>For the self-check: how far the open floor runs from <paramref name="from"/> along the ground
+        /// direction <paramref name="dir"/> (up to <paramref name="max"/>); -1 while the room's walk mesh is not read.</summary>
+        internal float OpenRun(Vector3 from, Vector2 dir, float max)
+        {
+            if (_walk == null) return -1;
+            if (_walk.SampleField(from.x, from.z).x > 6) Debug.Log($"ffx cameras: the leader at {from:F0} is {_walk.SampleField(from.x, from.z).x:F1} units off the walk mesh's floor (field {_walk.FieldRect}, bounds {_walk.Bounds})");
+            // the field is coarse (a few units a texel): count a point within 6 units of the floor as on it
+            for (float d = 0; d <= max; d += 2)
+            {
+                float x = from.x + dir.x * d, z = from.z + dir.y * d;
+                if (_walk.SampleField(x, z).x > 6) return d;
+                // an exit ahead ends the run too (the walk would leave the room); not one the leader stands at
+                if (d >= 20)
+                foreach (var e in _exits)
+                {
+                    var a = new Vector2(e.A.x, e.A.z); var b = new Vector2(e.B.x, e.B.z); var p = new Vector2(x, z);
+                    var ab = b - a;
+                    float t = ab.sqrMagnitude > 1e-4f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0;
+                    if ((a + ab * t - p).magnitude < 20) return d;
+                }
+            }
+            return max;
+        }
+
+        internal const string Section = "Camera";
+        private const float DefaultHeight = 18, FreeSpeed = 60, FastFactor = 4, LookDegreesPerPixel = .14f, PadLookDegrees = 150;
+        private const float MinZoom = .45f, MaxZoom = 2.6f, ThirdFov = 50, FirstFov = 70, SettleSeconds = .5f;
+        private const float MinPitch = -35, MaxPitch = 75;
+        private readonly object _pauseOwner = new object();
+        private bool _holding, _locked;
+        private Vector3 _freePosition, _pivot, _eye;
+        // the walls' distance field, cells a side: fine enough (a few units in a room) that the third-person boom stops
+        // at the floor's edge and not in the bushes past it; built once a room, off the main thread
+        private const int WallFieldSize = 192;
+        private int _eyeBone = -1, _eyeBonePick;
+        private float _yaw, _pitch = 15, _zoom = 1, _freeFov = 60;
+        private bool _hasPivot, _hasEye;
+        private CameraMode _was = CameraMode.Game;
+        private double _clearSince = -1;
+        // the room's walk mesh, read off the main thread as the room map reads it
+        private Task<(WalkGeometry?, MapExit[])>? _walkLoading;
+        private string _walkLevel = "";
+        private int _walkMap = -1;
+        private WalkGeometry? _walk;
+        private MapExit[] _exits = Array.Empty<MapExit>();
+        private readonly Func<float, float, Vector2> _floor;
+        private readonly List<Renderer> _hidden = new List<Renderer>(), _scan = new List<Renderer>();
+        private int _hiddenSlot = -1, _hideScanFrame;
+        private readonly Dictionary<string, float> _heights = new Dictionary<string, float>();
+
+        public CameraModes() => _floor = (x, z) => _walk != null ? _walk.SampleField(x, z) : new Vector2(0, float.NegativeInfinity);
+
+        private void Awake()
+        {
+            Instance = this;
+            OperationRows.Remove(Section);
+            OperationRows.Add(Section, "Mode", ReadMode, direction => Ask((CameraMode)(((int)Asked + Math.Sign(direction) + 4) % 4)));
+            OperationRows.Number(Section, "Third-person distance", () => _zoom, v => _zoom = v, MinZoom, MaxZoom, .15f, "0.00", "×");
+        }
+
+        private string ReadMode()
+        {
+            string name = CameraMath.Names[(int)Asked];
+            return Suspended.Length > 0 ? $"{name} (game camera: {Suspended})" : name;
+        }
+
+        /// <summary>Asks for <paramref name="mode"/> (the operations menu's row and the self-check).</summary>
+        public void Ask(CameraMode mode)
+        {
+            if (mode == Asked) return;
+            Asked = mode;
+            _clearSince = -1;
+            Suspended = "";
+            Debug.Log($"ffx cameras: mode {CameraMath.Names[(int)mode]} asked");
+            OperationRows.Say(mode switch
+            {
+                CameraMode.Free => "Free camera: the game is held. WASD move, Q/E down and up, the mouse looks, Shift is faster.",
+                CameraMode.Third => "Third person: the mouse or right stick orbits, the wheel zooms; walk as usual.",
+                CameraMode.First => "First person: the mouse or right stick looks; walk as usual.",
+                _ => "The game's camera.",
+            });
+        }
+
+        private void OnDestroy()
+        {
+            Leave(CameraMode.Game);
+            if (Instance == this) Instance = null;
+        }
+
+        private void OnApplicationFocus(bool focused) { if (!focused) Lock(false); }
+
+        private void LateUpdate()
+        {
+            var host = GameHost.Instance;
+            var world = StateView3D.Instance;
+            var camera = StateView3D.ClassicCamera;
+            if (host == null || !host.Started || host.View.Current is not { } s || world == null || camera == null)
+            {
+                // no game to draw: let go of the hold, the input turn, the hidden leader and the cursor once
+                if (Drawn != CameraMode.Game) { Leave(CameraMode.Game); Drawn = CameraMode.Game; _clearSince = -1; }
+                return;
+            }
+            if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { CostMs = 0; return; }
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            var view = host.View;
+            (GameForward, GameRight) = GameYaw(s, view);
+            var leader = FindLeader(view, world);
+            var scene = new CameraMath.Scene
+            {
+                Battle = s.World.Battle,
+                PlayerControl = s.World.PlayerControl,
+                Menu = MenuUp(s),
+                Movie = Media.MovieView.Instance?.PictureVisible == true,
+                Scene3d = s.Camera.Scene3d,
+                Loading = s.World.MapChange || s.World.SceneLoading || s.World.MapLoading || world.MapLevel != s.World.Level,
+                Leader = leader,
+            };
+            double now = Time.realtimeSinceStartupAsDouble;
+            var effective = CameraMath.Settled(Asked, CameraMath.Effective(Asked, scene), now, SettleSeconds, ref _clearSince);
+            var why = CameraMath.Effective(Asked, scene) != Asked ? Why(scene) : effective != Asked ? "settling" : "";
+            if (why != Suspended && why != "settling")
+                Debug.Log(why.Length > 0 ? $"ffx cameras: {CameraMath.Names[(int)Asked]} gives way to the game's camera: {why}" : $"ffx cameras: {CameraMath.Names[(int)Asked]} may come back");
+            Suspended = why;
+            if (effective != _was) { Leave(effective); Enter(effective, camera); }
+            Drawn = effective;
+            float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
+            // the mouse, keys and sticks are the mode's only while no other screen holds them (F12's panel and its fields,
+            // the save screens, name entry, the room map, this menu): otherwise the cursor stays free for that screen
+            bool input = host.Focused && !host.Captured && !OperationsMenu.Open && UI.Ui.Instance?.Pause.Blocking != true
+                && UI.Ui.Instance?.NameEntry?.Open != true && !MapView.Active;
+            Lock(input && effective != CameraMode.Game);
+            switch (effective)
+            {
+                case CameraMode.Free: Free(camera, dt, input); break;
+                case CameraMode.Third: Third(camera, dt, input, s); break;
+                case CameraMode.First: EnsureWalk(s); First(camera, dt, input, view); break;
+            }
+            // the input turn for the next frame's poll: the view's forward taken into the game camera's
+            GameInput.Turn = effective is CameraMode.Third or CameraMode.First
+                ? CameraMath.TurnFor(CameraMath.Flat(camera.transform.forward), CameraMath.Flat(camera.transform.right), GameForward, GameRight)
+                : GameInput.TurnIdentity;
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            CostMs = CostMs <= 0 ? ms : CostMs + (ms - CostMs) * .05;
+        }
+
+        // ---- the game's state ---------------------------------------------------------------------------------------
+
+        /// <summary>A menu over the field: the game's (field menu, shops, sphere grid, save screens, its Esc menu) or
+        /// FFXU's (the PC menu, the room map, a save screen).</summary>
+        private static bool MenuUp(Api.Snapshot s)
+        {
+            var m = s.Menus;
+            if (m.MainMask != 0 || s.SphereGrid.Open || m.EscMenu || m.SaveState != 0 && m.SaveState != 0xa) return true;
+            if (UI.Ui.Instance is { } ui && (ui.Pause.Blocking || ui.OwnedSaveKind != 0 || ui.SavesPageOpen)) return true;
+            return MapView.Active;
+        }
+
+        private string Why(in CameraMath.Scene s) =>
+            s.Battle ? "battle" : s.Movie ? "movie" : s.Menu ? "menu" : s.Loading ? "room change" : !s.Scene3d ? "2D room"
+            : !s.PlayerControl ? "scene" : !s.Leader ? "no leader" : "settling";
+
+        /// <summary>The directions the game steers by (<c>MsCameraGetYaw</c>: its camera's look on the ground) and its
+        /// right: the drawn game camera's, the transform the characters are placed by; the camera channel's look-at minus
+        /// eye (its right a quarter clockwise, as Unity's) when there is no drawn camera.</summary>
+        private static (Vector2, Vector2) GameYaw(Api.Snapshot s, GameStateView view)
+        {
+            if (view.Camera() is { } frame)
+            {
+                var rotation = frame.Transform.Rotation;
+                Vector2 forward = CameraMath.Flat(rotation * Vector3.forward), right = CameraMath.Flat(rotation * Vector3.right);
+                if (forward != Vector2.zero && right != Vector2.zero) return (forward, right);
+            }
+            var c = s.Camera;
+            var f = CameraMath.Flat(GameStateView.FieldPoint(c.Target) - GameStateView.FieldPoint(c.Eye));
+            return (f, new Vector2(f.y, -f.x));
+        }
+
+        /// <summary>The party leader drawn now: its place (interpolated), height and eyes.</summary>
+        private bool FindLeader(GameStateView view, StateView3D world)
+        {
+            foreach (var f in view.Actors())
+            {
+                if (!f.Actor.Player || !f.Shown) continue;
+                var a = f.Actor;
+                if (a.Slot != LeaderSlot || _leader == null || _leader.Model != a.Model) _eyeBone = -1;
+                LeaderSlot = a.Slot;
+                LeaderPosition = f.Root.Origin;
+                _leader = a; _leaderPrevious = f.Previous; _leaderAlpha = f.Alpha;
+                if (!_heights.TryGetValue(a.Model, out float height))
+                {
+                    height = TopBone(a, null, 0, out _) - GameStateView.FieldTransform(a.World).Origin.y;
+                    if (!(height > 2 && height < 400)) height = DefaultHeight;
+                    _heights[a.Model] = height;
+                }
+                LeaderHeight = height;
+                return true;
+            }
+            LeaderSlot = -1;
+            _leader = _leaderPrevious = null;
+            return false;
+        }
+
+        /// <summary>The highest bone's height (and place) of a character, between its last two updates.</summary>
+        private static float TopBone(Api.Actor a, Api.Actor? previous, float alpha, out Vector3 top) => TopBone(a, previous, alpha, out top, out _);
+
+        /// <summary>One bone's place, between the character's last two updates.</summary>
+        private static Vector3 BoneAt(Api.Actor a, Api.Actor? previous, float alpha, int bone)
+        {
+            var p = GameStateView.BonePoint(a.World, a.Bones[bone].Matrix);
+            return previous != null && previous.Bones.Count == a.Bones.Count
+                ? Vector3.Lerp(GameStateView.BonePoint(previous.World, previous.Bones[bone].Matrix), p, alpha) : p;
+        }
+
+        private static float TopBone(Api.Actor a, Api.Actor? previous, float alpha, out Vector3 top, out int at)
+        {
+            top = GameStateView.FieldTransform(a.World).Origin;
+            float best = float.NegativeInfinity;
+            at = -1;
+            for (int i = 0; i < a.Bones.Count; i++)
+            {
+                var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
+                if (p.y > best) { best = p.y; at = i; top = p; }
+            }
+            if (at >= 0 && previous != null && previous.Bones.Count == a.Bones.Count)
+                top = Vector3.Lerp(GameStateView.BonePoint(previous.World, previous.Bones[at].Matrix), top, alpha);
+            return at >= 0 ? best : top.y;
+        }
+
+        // ---- entering and leaving ---------------------------------------------------------------------------------------
+
+        private void Enter(CameraMode mode, Camera camera)
+        {
+            _was = mode;
+            var t = camera.transform;
+            var e = t.rotation.eulerAngles;
+            switch (mode)
+            {
+                case CameraMode.Free:
+                    _freePosition = t.position; _yaw = e.y; _pitch = Normal(e.x); _freeFov = camera.fieldOfView;
+                    if (GameHost.Instance is { } host) _holding = host.HoldPause(_pauseOwner, true) || _holding;
+                    GameInput.HoldAll = true;
+                    break;
+                case CameraMode.Third:
+                case CameraMode.First:
+                    // start looking where the game looked
+                    if (GameForward != Vector2.zero) _yaw = Mathf.Atan2(GameForward.x, GameForward.y) * Mathf.Rad2Deg;
+                    _pitch = mode == CameraMode.Third ? 15 : 0;
+                    _hasPivot = _hasEye = false;
+                    break;
+            }
+            Debug.Log($"ffx cameras: drawing {CameraMath.Names[(int)mode]}" + (Suspended.Length > 0 ? $" ({Asked} waits: {Suspended})" : ""));
+        }
+
+        private void Leave(CameraMode next)
+        {
+            if (_was == CameraMode.Free)
+            {
+                if (_holding && GameHost.Instance is { } host) host.HoldPause(_pauseOwner, false);
+                _holding = false;
+                GameInput.HoldAll = false;
+                // what the player still holds stays from the game until let go
+                GameInput.BlockHeldInput();
+            }
+            if (next != CameraMode.First) Unhide();
+            if (next is not (CameraMode.Third or CameraMode.First)) GameInput.Turn = GameInput.TurnIdentity;
+            if (next == CameraMode.Game) Lock(false);
+            _was = next;
+        }
+
+        private void Lock(bool on)
+        {
+            if (on == _locked) return;
+            _locked = on;
+            Cursor.lockState = on ? CursorLockMode.Locked : CursorLockMode.None;
+        }
+
+        private static float Normal(float degrees) => Mathf.DeltaAngle(0, degrees);
+
+        // ---- looking and moving -------------------------------------------------------------------------------------
+
+        /// <summary>The look this frame from the mouse (moved while locked) and the right stick.</summary>
+        private void Look(float dt)
+        {
+            var mouse = Mouse.current;
+            if (mouse != null && _locked)
+            {
+                var d = mouse.delta.ReadValue();
+                _yaw += d.x * LookDegreesPerPixel;
+                _pitch -= d.y * LookDegreesPerPixel;
+            }
+            if (Gamepad.current is { } pad)
+            {
+                var r = pad.rightStick.ReadValue();
+                if (r.sqrMagnitude > .04f) { _yaw += r.x * PadLookDegrees * dt; _pitch -= r.y * PadLookDegrees * .6f * dt; }
+            }
+            _yaw = Mathf.Repeat(_yaw, 360);
+            _pitch = Mathf.Clamp(_pitch, MinPitch, MaxPitch);
+        }
+
+        private void Free(Camera camera, float dt, bool input)
+        {
+            if (input)
+            {
+                Look(dt);
+                var k = Keyboard.current;
+                var move = Vector3.zero;
+                bool fast = false;
+                if (k != null)
+                {
+                    move.z += (k.wKey.isPressed ? 1 : 0) - (k.sKey.isPressed ? 1 : 0);
+                    move.x += (k.dKey.isPressed ? 1 : 0) - (k.aKey.isPressed ? 1 : 0);
+                    move.y += (k.eKey.isPressed ? 1 : 0) - (k.qKey.isPressed ? 1 : 0);
+                    fast = k.shiftKey.isPressed;
+                }
+                if (Gamepad.current is { } pad)
+                {
+                    var l = pad.leftStick.ReadValue();
+                    if (l.sqrMagnitude > .04f) { move.x += l.x; move.z += l.y; }
+                    move.y += pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
+                    fast |= pad.leftStickButton.isPressed;
+                }
+                var rotation = Quaternion.Euler(_pitch, _yaw, 0);
+                var flat = Quaternion.Euler(0, _yaw, 0);
+                float speed = FreeSpeed * Mathf.Max(1, LeaderHeight / DefaultHeight) * (fast ? FastFactor : 1);
+                _freePosition += (rotation * new Vector3(0, 0, move.z) + flat * new Vector3(move.x, 0, 0) + Vector3.up * move.y) * speed * dt;
+            }
+            Place(camera, _freePosition, Quaternion.Euler(_pitch, _yaw, 0), _freeFov);
+        }
+
+        private void Third(Camera camera, float dt, bool input, Api.Snapshot s)
+        {
+            if (input)
+            {
+                Look(dt);
+                if (Mouse.current is { } mouse && mouse.scroll.ReadValue().y is var wheel && wheel != 0) _zoom = Mathf.Clamp(_zoom * (wheel > 0 ? .88f : 1.14f), MinZoom, MaxZoom);
+            }
+            EnsureWalk(s);
+            float h = LeaderHeight;
+            var target = LeaderPosition + Vector3.up * (h * .85f);
+            _pivot = _hasPivot ? Vector3.Lerp(_pivot, target, CameraMath.Follow(dt, .1f)) : target;
+            _hasPivot = true;
+            float pitch = Mathf.Clamp(_pitch, -10, 70);
+            var wanted = CameraMath.Orbit(_pivot, _yaw, pitch, h * 3.2f * _zoom);
+            // the boom stops at the floor's edge: the room's bushes and rocks stand just past it
+            var at = CameraMath.ClampBoom(_pivot, wanted, _floor, 0, h * .2f, h * .6f);
+            Place(camera, at, Quaternion.LookRotation(_pivot - at, Vector3.up), ThirdFov);
+        }
+
+        private void First(Camera camera, float dt, bool input, GameStateView view)
+        {
+            if (input) Look(dt);
+            var eye = LeaderPosition + Vector3.up * (LeaderHeight * .9f);
+            if (_leader != null && _leader.Bones.Count > 0)
+            {
+                // the eye bone: the highest one, picked again a few times a second (it changes only with the pose's
+                // big moves); between picks only that bone is read
+                if (_eyeBone < 0 || _eyeBone >= _leader.Bones.Count || Time.frameCount >= _eyeBonePick)
+                {
+                    TopBone(_leader, null, 0, out _, out _eyeBone);
+                    _eyeBonePick = Time.frameCount + 15;
+                }
+                var top = BoneAt(_leader, _leaderPrevious, _leaderAlpha, _eyeBone);
+                eye = top - Vector3.up * (LeaderHeight * .06f);
+            }
+            _eye = _hasEye ? Vector3.Lerp(_eye, eye, CameraMath.Follow(dt, .04f)) : eye;
+            _hasEye = true;
+            var rotation = Quaternion.Euler(_pitch, _yaw, 0);
+            // a little ahead of the head, so its own neck and hair stay behind the near plane
+            Place(camera, _eye + rotation * Vector3.forward * (LeaderHeight * .08f), rotation, FirstFov);
+            Hide(view);
+        }
+
+        private static void Place(Camera camera, Vector3 position, Quaternion rotation, float fov)
+        {
+            camera.transform.SetPositionAndRotation(position, rotation);
+            camera.fieldOfView = fov;
+            camera.ResetProjectionMatrix();
+        }
+
+        // ---- the room's walls -------------------------------------------------------------------------------------------
+
+        private void EnsureWalk(Api.Snapshot s)
+        {
+            string level = s.World.Level;
+            int map = s.World.Map;
+            if (level == _walkLevel && map == _walkMap)
+            {
+                if (_walkLoading is { IsCompleted: true } done)
+                {
+                    (_walk, _exits) = done.IsCompletedSuccessfully ? done.Result : (null, Array.Empty<MapExit>());
+                    _walkLoading = null;
+                    Debug.Log(_walk != null ? $"ffx cameras: {level}: the walls are the walk mesh's ({_walk.OpenTriangles} open triangles, {_exits.Length} exits, cells of {_walk.FieldRect.z / _walk.FieldSize:F1} units)"
+                        : $"ffx cameras: {level}: no walk mesh ({done.Exception?.GetBaseException().Message ?? "none in the map's data"}): the boom is not clamped");
+                }
+                return;
+            }
+            _walkLevel = level; _walkMap = map; _walk = null; _exits = Array.Empty<MapExit>();
+            if (GameHost.Instance?.Game is not { } game || level.Length == 0) return;
+            _walkLoading = Task.Run(() =>
+            {
+                var data = MapData.Parse(game.ClassicMapGameData(level), map);
+                return (data?.Walk != null ? WalkGeometry.Build(data.Walk, null, WallFieldSize) : null, data?.Exits ?? Array.Empty<MapExit>());
+            });
+        }
+
+        // ---- the leader hidden in first person ------------------------------------------------------------------------
+
+        private void Hide(GameStateView view)
+        {
+            var world = StateView3D.Instance;
+            if (world == null) return;
+            if (LeaderSlot != _hiddenSlot) { Unhide(); _hiddenSlot = LeaderSlot; _hideScanFrame = 0; }
+            // models attach late and weapons come and go: look again a few times a second
+            if (Time.frameCount < _hideScanFrame) return;
+            _hideScanFrame = Time.frameCount + 10;
+            foreach (var f in view.Actors())
+            {
+                bool mine = f.Actor.Slot == LeaderSlot || f.Actor.Parent == LeaderSlot && LeaderSlot >= 0;
+                if (!mine || world.ActorRoot(f.Actor.Slot) is not { } root) continue;
+                root.GetComponentsInChildren(true, _scan);
+                foreach (var r in _scan)
+                    if (!r.forceRenderingOff) { r.forceRenderingOff = true; _hidden.Add(r); }
+            }
+        }
+
+        private void Unhide()
+        {
+            foreach (var r in _hidden) if (r != null) r.forceRenderingOff = false;
+            _hidden.Clear();
+            _hiddenSlot = -1;
+        }
+    }
+}
