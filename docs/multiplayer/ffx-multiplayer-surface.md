@@ -417,3 +417,16 @@ yet; those runs are next.
   door pips, snap tracking and labels are optional. The spec is ff33's `notes/mp-minimap/design.md` (sections 4.4,
   4.6, 5 and 6) with shared byte vectors in `notes/mp-minimap/mapmark-vectors.json`, and the mod's `docs/design.md`
   section 3.12. FFXU's own minimap (lane B12) is where the blips would draw. Nothing changes now.
+
+## 2026-12-04: the browser's minimap conformance merged (ffx-wasm `merge-perf1` `ae304d8`)
+
+ffx-wasm made the browser client conform to the shared minimap above. Its notes sharpen what a conforming client
+does, beyond the merge notice:
+- **The prey notice** ("The hunter can now see prey on the minimap in the same area") goes to everyone but the host,
+  and only when the host turns `minimap_prey` on live. It is suppressed while a client replays the room on joining
+  and while it catches up after a dropped link. Those are two separate flags, and only Welcome or ResumeDone ends the
+  catch-up.
+- **Fairness:** the hunter can't place marks at all, and a HostChanged reclassifies who is hunter and prey.
+- **A mark in another room** shows as a notice, "<name> pinged room N", not on the minimap.
+- **For a future FFXU client:** the same rules apply; the spec and the byte vectors are as listed above. Nothing
+  changes now.
