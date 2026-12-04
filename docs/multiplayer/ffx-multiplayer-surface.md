@@ -381,3 +381,9 @@ ffx-wasm's `mpweb` lane. It's a design only, with no code yet.
   set by sending Dropped with A=9; once proven, it advertises bit 0.
 - **For a future FFXU client:** this is the model for a guest seat: its ordering rules (§1.4) and its echo gate
   (§3.4). Nothing changes now.
+- **Phase 1, the spectator seat, is merged** (ffx-wasm `merge-perf1` at `705a1ee`, 2026-12-04).
+  - **Message sizes:** Cmd 86 bytes, Limit 22 and Reel 302. Start carries its raw length, its packed length,
+    then the deflate-raw data.
+  - **Byte vectors:** `fixtures/coop-start-vectors.json` in the same lane.
+  - **For a future FFXU client joining Co-op:** decode Start, Reel and Limit as a spectator first, and treat a Pose
+    with gait -1 as a spectator.
