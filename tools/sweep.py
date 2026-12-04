@@ -38,7 +38,8 @@ def summary(rows):
     return dict(total=len(rows), passed=sum(r["self_check"] == "PASS" for r in rows), compared=len(means),
                 within_tolerance=within, tolerance=TOLERANCE,
                 median_mean_difference=statistics.median(means) if means else None,
-                worst_mean_difference=max(means) if means else None)
+                worst_mean_difference=max(means) if means else None,
+                seconds=round(sum(r.get("seconds") or 0 for r in rows), 1))
 
 
 def report(output, rows):
@@ -98,7 +99,7 @@ def player_command(player, args, deadline, width, height):
             str(deadline), str(player), *args]
 
 
-def run_save(save, ref, entry, player, output, deadline):
+def run_save(save, ref, entry, player, output, deadline, extra=()):
     name = f"devsave-{save}"
     shot, diff, log = [output / (name + suffix) for suffix in (".png", ".diff.png", ".log")]
     for stale in (shot, diff, log):
@@ -117,10 +118,12 @@ def run_save(save, ref, entry, player, output, deadline):
         "-screen-width", str(width), "-screen-height", str(height), "--mute", "--look=classic", f"--devsave={save}",
         f"--shot={shot}", "--hold-shot", f'--hold-update={row["expected_update"]}', "--hide-actors",
         f"--data-dir={data}", f"--documents={data / 'documents'}", f"--selftest-timeout={deadline - 5}",
-        "-logFile", str(log)], deadline, width, height)
+        "-logFile", str(log), *extra], deadline, width, height)
     wait_for_memory()
+    started = time.monotonic()
     with (output / (name + ".run.log")).open("w") as stream:
         row["exit_code"] = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT).returncode
+    row["seconds"] = round(time.monotonic() - started, 1)
     if log.is_file():
         row["log"] = log.name
         row.update(checkpoint(log.read_text(errors="replace"), row["exit_code"], shot.is_file(),
@@ -139,6 +142,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("saves", nargs="+", metavar="all|N")
     parser.add_argument("--timeout", type=int, default=90, help="per-player timeout in seconds")
+    # The game runs to each save's held update and stops there exactly (BesaidTest parks and steps), so a faster game
+    # and fewer drawn frames shorten a run without moving the picture's update.
+    parser.add_argument("--speed", type=float, help="game speed for every player (--speed=N), e.g. 4")
+    parser.add_argument("--frame-limit", type=int, help="frame limit for every player (--frame-limit=N), e.g. 30")
     args = parser.parse_args()
     if args.timeout < 10:
         parser.error("--timeout must be at least 10 seconds")
@@ -161,13 +168,18 @@ def main():
     manifest = json.loads((refs / "manifest.json").read_text())["images"]
     output = Path(".scratch/sweep").resolve()
     output.mkdir(parents=True, exist_ok=True)
+    extra = []
+    if args.speed is not None:
+        extra.append(f"--speed={args.speed:g}")
+    if args.frame_limit is not None:
+        extra.append(f"--frame-limit={args.frame_limit}")
     rows = []
     for save in saves:
         ref = f"classic/devsave-{save}-map.png"
-        row = run_save(save, refs / ref, manifest.get(ref, {}), player, output, args.timeout)
+        row = run_save(save, refs / ref, manifest.get(ref, {}), player, output, args.timeout, extra)
         rows.append(row)
         print(f'{save}: {row["self_check"]}, checkpoint matched={row["checkpoint_matched"]}, '
-              f'mean={row["mean_difference"]}', flush=True)
+              f'mean={row["mean_difference"]}, {row.get("seconds")} s', flush=True)
         headline = report(output, rows)
     print(headline)
     return int(any(row["self_check"] != "PASS" or row["mean_difference"] is None for row in rows))
