@@ -422,6 +422,9 @@ impl Game {
         let (gap_frames, short_reads) = crate::media::movie_gaps();
         d["movie_gap_frames"] = json!(gap_frames);
         d["movie_short_reads"] = json!(short_reads);
+        let (packets, frames) = crate::media::movie_undecoded();
+        d["movie_undecoded_packets"] = json!(packets);
+        d["movie_undecoded_frames"] = json!(frames);
         let marks = crate::snapshots::global().ticks();
         d["snapshot_updates"] = json!(marks.iter().map(|m| m.0).collect::<Vec<_>>());
         d["snapshot_ticks"] = json!(marks.iter().map(|m| m.1).collect::<Vec<_>>());
@@ -462,8 +465,14 @@ impl Game {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
             },
-            |s| s.clock.speed(),
+            // what was asked, not a movie's cap (the menu steps from it, the settings show it)
+            |_| crate::media::requested_speed(),
         )
+    }
+
+    /// The speed the game's clock runs at now: the request, or a full-screen movie's cap below it.
+    pub(crate) fn running_speed(&self) -> f64 {
+        self.shared().map_or_else(|| self.speed(), |s| s.clock.speed())
     }
 
     pub(crate) fn set_speed(&mut self, speed: f64) -> f64 {
@@ -478,13 +487,14 @@ impl Game {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *pending = speed;
-        let speed = if let Some(s) = self.shared() {
-            s.clock.set_speed(speed);
-            s.clock.speed()
+        // a full-screen movie may cap what the clock runs at (B18 slice 3); the request stays what was asked
+        let run = crate::media::set_requested_speed(speed);
+        if let Some(s) = self.shared() {
+            s.clock.set_speed(run);
+            crate::stretch::set_requested(s.clock.speed());
         } else {
-            speed
-        };
-        crate::stretch::set_requested(speed);
+            crate::stretch::set_requested(run);
+        }
         speed
     }
 
@@ -747,7 +757,7 @@ fn run_game(
         let speed = boot_speed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        s.clock.set_speed(*speed);
+        s.clock.set_speed(crate::media::set_requested_speed(*speed));
         crate::stretch::set_requested(s.clock.speed());
         if let Ok(mut slot) = shared.lock() {
             *slot = Some(Arc::clone(s));
