@@ -25,6 +25,10 @@ namespace FFXU.Runtime
         private string _parkedLevel = "", _loadingLevel = "";
         private Task<ClassicLibrary.Instance?>? _loadingMap;
         private readonly MapLayers _layers = new();
+        // lane B19: the shown 3D map's texture animations (null: it has none), and both kinds for the checks
+        private TextureAnimations? _mapAnimations;
+        internal TextureAnimations? MapAnimations => _mapAnimations;
+        internal TextureAnimations? LayerAnimations => _layers.Animations;
         private readonly MapPrefetch _prefetch = new();
         private readonly Dictionary<(uint, int), List<ClassicLibrary.Part>> _objectNodes = new();
         private readonly Dictionary<uint, SceneObject> _previousObjects = new();
@@ -130,6 +134,11 @@ namespace FFXU.Runtime
                     foreach (var obj in prev.Objects) _previousObjects.TryAdd(obj.Id, obj);
             }
             if (!s.Menus.EscMenu || _globalTime < 0) _globalTime = ClassicMaterials.SetTime(view.Previous, s, view.Alpha);
+            // lane B19: the layers' and the map's texture animations take the frames the game shows
+            // (the update drawn; held under the menu exactly as the materials' time above is)
+            bool animationsHeld = s.Menus.EscMenu;
+            _layers.Animate(host.Game, view.Decoded, s.Update, animationsHeld);
+            _mapAnimations?.Tick(host.Game, view.Decoded, s.Update, animationsHeld, _library.TextureRequests);
             UpdateObjects(view, s);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             BeforeActors?.Invoke(this, view);
@@ -186,6 +195,9 @@ namespace FFXU.Runtime
                 model.Root.transform.localScale = Vector3.one * ClassicLibrary.MapScale;
                 model.Root.SetActive(true);
             }
+            // lane B19: the map left gets its own textures back; the one shown plays its animations
+            _mapAnimations?.Dispose();
+            _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", level) : null;
             _layers.Show(level);
             IndexObjects();
             Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")}");
@@ -367,6 +379,10 @@ namespace FFXU.Runtime
             _missing.Clear();
             foreach (var pair in _actors) if (!pair.Value.Seen) _missing.Add(pair.Key);
             foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
+            // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
+            // read, is not complete either (a held picture taken before shows the room without its layers, or the
+            // materials' own textures, by load timing)
+            if (_layers.Pending(MapLevel) || _mapAnimations?.Loading == true || _layers.Animations?.Loading == true) pending++;
             Posed = (models, posed); ModelsPending = pending;
         }
         /// <summary>
@@ -661,6 +677,7 @@ namespace FFXU.Runtime
         {
             foreach (var actor in _actors.Values) actor.Instance?.DisposeCloth();
             foreach (var actor in _actorPool) actor.Node.Instance?.DisposeCloth();
+            _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;
         }
