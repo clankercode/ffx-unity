@@ -277,7 +277,7 @@ namespace FFXU.Runtime
                 _levelSince = Time.realtimeSinceStartupAsDouble;
                 _placedSeen = -1; _placedGrew = false; _placedStableSince = _levelSince;
             }
-            if (_noHold || IncomingReady(view) && RootsLive(view))
+            if (_noHold || IncomingReady(view))
             {
                 RevealHoldMs = _wantShow < 0 ? 0 : (Time.realtimeSinceStartupAsDouble - _wantShow) * 1000;
                 _wantShow = -1;
@@ -364,22 +364,6 @@ namespace FFXU.Runtime
                 else if (_placedGrew && stable < 0.35) settling = true;
             }
             return RevealNow(c.Placed, c.Ready, c.Failed, c.Coming, loading || settling, false);
-        }
-
-        /// <summary>
-        /// True when every character the snapshot is drawing already has an instance whose root is active in the
-        /// hierarchy. Activating on the reveal frame is a frame late (<c>activeInHierarchy</c> follows the parent),
-        /// so the hold stays up for that one frame. A model that cannot be read is not waited on.
-        /// </summary>
-        private bool RootsLive(GameStateView view)
-        {
-            foreach (var f in view.Actors())
-            {
-                if (!f.Shown || f.Actor.Model.Length == 0 || Unreadable(f.Actor.Model)) continue;
-                if (!_actors.TryGetValue(f.Actor.Slot, out var n) || n.Model != f.Actor.Model || n.Instance == null || !n.Root.activeInHierarchy)
-                    return false;
-            }
-            return true;
         }
 
         private readonly HashSet<string> _unreadable = new();
@@ -502,7 +486,10 @@ namespace FFXU.Runtime
                 else if (!Unreadable(f.Actor.Model))
                 {
                     if (PopIns.Count < 32)
-                        PopIns.Add($"{MapLevel} {f.Actor.Model}#{f.Actor.Slot} not drawing on the room's first frame");
+                    {
+                        string why = n == null ? "no node" : n.Instance == null ? "no instance" : n.Root.activeSelf ? "root not in the hierarchy" : "root inactive";
+                        PopIns.Add($"{MapLevel} {f.Actor.Model}#{f.Actor.Slot} not drawing on the room's first frame ({why})");
+                    }
                 }
             }
             Debug.Log($"ffx: room {MapLevel} first frame: {drawing}/{placed} placed character(s) drawing, hold {RevealHoldMs:F0} ms, "
@@ -645,7 +632,9 @@ namespace FFXU.Runtime
             foreach (var f in view.Actors())
             {
                 var a = f.Actor;
-                if (!_actors.TryGetValue(a.Slot, out var n) || n.Id != a.Id || n.Model != a.Model)
+                if (_actors.TryGetValue(a.Slot, out var n) && n.Model == a.Model && n.Instance != null && n.Id != a.Id)
+                    n.Id = a.Id; // the reveal counted this instance; a new id must not drop it
+                else if (n == null || n.Id != a.Id || n.Model != a.Model)
                 {
                     if (n != null) Pool(n);
                     n = Rent(a.Model, a.Id);
@@ -661,7 +650,9 @@ namespace FFXU.Runtime
                     _actors[a.Slot] = n;
                 }
                 n.Seen = true;
-                if (n.Instance == null && n.Loading?.IsCompleted == true && attaches < 3)
+                // the room's first frame attaches every load that already finished; later frames stay at three so play does not hitch
+                int attachCap = _revealLevel == MapLevel ? 3 : 64;
+                if (n.Instance == null && n.Loading?.IsCompleted == true && attaches < attachCap)
                 {
                     n.Instance = Result(n.Loading);
                     if (n.Instance != null)
