@@ -12,7 +12,7 @@
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
  *     24 u32 acting targets     28 u16 acting command   30 u8 battlers B
  *     31 u8 turns per list T    32 u16 overkills        34 u16 gear rows G
- *     36 u32 overkill AP bonus  40 u8 battler bytes (56) 41 u8 characters C
+ *     36 u32 overkill AP bonus  40 u8 battler bytes (72) 41 u8 characters C
  *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
  *     48 u8 window rows W
  *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
@@ -20,7 +20,7 @@
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
  *     58 u8 rows shown          59 u8 number part (2 item count, 4 MP, 5 HP, 6 MP; 0 none)
  *     60 i16 first entry shown  62 i16 cursor           64 u16 cells L         66 u8 cell bytes (8)
- *   B battlers (56 bytes)
+ *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
  *      2 u8 CTB icon kind        3 u8 CTB icon number (the game's A, B, C)
@@ -29,6 +29,10 @@
  *     12 u8[40] name, the game's encoding (ffxu_decode_text)
  *     52 u8 Overdrive gauge      53 u8 the gauge's full mark
  *     54 u8 MsCheckLeftWindow (party): 1 a Trigger Command on offer, 2 an Overdrive it can pay
+ *     55 u8 1: the head point below is set (lane B28)
+ *     56 f32[3] its model's head: optional position 1 (Ch_OptposGet(chr, 1), as
+ *        MsGetChrHeadPos reads it), field space (y down)
+ *     68 f32 the height of its feet (y of the bottom position, chr +0x694)
  *   T turns as they stand, then T with the menu command applied (4 bytes):
  *      0 u8 actor (0xff none)    2 u16 CTB then (ticks to the turn)
  *   C characters (12 bytes)

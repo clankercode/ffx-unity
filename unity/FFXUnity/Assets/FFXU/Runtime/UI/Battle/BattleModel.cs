@@ -31,6 +31,14 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary><c>MsCheckLeftWindow</c>: 1 a Trigger Command on offer, 2 an Overdrive it can pay (Left opens them).</summary>
         public int Left;
         public bool LimitFull => LimitMax > 0 && Limit >= LimitMax;
+        /// <summary>
+        /// Lane B28: where the game puts its head (its model's point 1, as <c>MsGetChrHeadPos</c> reads it) and the
+        /// height of its feet, in field space (y down), this update. <see cref="HasHead"/> false: no model, no point
+        /// 1, or an older library.
+        /// </summary>
+        public bool HasHead;
+        public UnityEngine.Vector3 Head;
+        public float Feet;
         public bool TriggerReady => (Left & 1) != 0;
         public bool OverdriveReady => (Left & 2) != 0;
         public bool InOrder => (Flags & 1) != 0;
@@ -173,6 +181,7 @@ namespace FFXU.Runtime.UI.Battle
         public TurnInfo[] Shown => HasPreview ? Preview : Order;
 
         private static int U16(byte[] b, int o) => b[o] | b[o + 1] << 8;
+        private static float F32(byte[] b, int o) => BitConverter.ToSingle(b, o);
         private static uint U32(byte[] b, int o) => (uint)(b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24);
 
         /// <summary>Reads <paramref name="length"/> bytes of a view; false (and cleared) when they are not one.</summary>
@@ -208,6 +217,9 @@ namespace FFXU.Runtime.UI.Battle
                 Array.Copy(b, o + 12, x.Name, 0, x.NameLength);
                 bool limits = size >= 12 + BattlerInfo.NameBytes + 3;
                 x.Limit = limits ? b[o + 52] : 0; x.LimitMax = limits ? b[o + 53] : 0; x.Left = limits ? b[o + 54] : 0;
+                x.HasHead = size >= 72 && b[o + 55] == 1;
+                x.Head = x.HasHead ? new UnityEngine.Vector3(F32(b, o + 56), F32(b, o + 60), F32(b, o + 64)) : default;
+                x.Feet = x.HasHead ? F32(b, o + 68) : 0;
             }
             int at = header + battlers * size;
             TurnCount = Math.Min(turns, MaxTurns);
