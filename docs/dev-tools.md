@@ -6,6 +6,12 @@
 - **Shift+F12** toggles compact field/battle state. **F12** opens the developer panel. It captures game input while open and provides actor and snapshot views, developer-save and battle requests, and native speed. Hold and Next lock or refresh the view only: they do not stop or single-step the native game.
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
 
+## Display and the load prompt
+
+A chosen resolution, window mode and monitor are kept in `settings.json` (`Width`/`Height` 0 and `WindowMode`/`Monitor` -1 mean Current: the window is left as it opened). Unity's own screen prefs are kept on that saved choice, so the next start opens there instead of flashing, and they do not override `-screen-width`. The command line wins for that run and is not written back: `-screen-width`, `-screen-height`, `-screen-fullscreen` (0 windowed, 1 borderless), `-monitor`, and `--width=`, `--height=`, `--fullscreen=`, `--window-mode=` (`windowed`, `borderless`, `fullscreen`, `current`), `--monitor=`.
+
+`--selftest-display --no-game --data-dir=DIR` logs `ffx: display: window WxH` once the window has settled. `--display-choose=1600x900` saves that size the way Settings does. `--display-shot` also writes `load-prompt.png` in the data folder (Load selected). A load confirmation starts on Load; Esc and B still cancel. Delete, overwrite and rename still start on Cancel.
+
 ## Character pose check
 
 `--selftest-pose --devsave=N` waits for the field and logs, per character, what the snapshot gives its model (`ffx pose:` lines): shown or hidden, position, the root matrix's scale, which bones are posed, which cloth surfaces the cloth frame matches, what a weapon is bound to, and where the character is in the camera's view. Each report also logs the pose time, the host's memory, and the people and objects the game itself has hidden, with its flags and their positions (`not shown by the game`): a model missing from a report has its reason there. Options:
@@ -17,6 +23,24 @@
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 
 **Character size.** A model is drawn at the size in its root matrix, as the game's own drawing does (`StateView3D.RootScale`). Checked in a picture on a real GPU: Valefor, 4.00, beside Yuna in battle 34. Known, not verified in a picture: `f010` in `mcfr11` (developer save 80), whose root matrix gives 1.30. Not tested: large fiends and airships. Every other character seen in the lane's runs (the party, people, objects, weapons, one fiend) had 1.00.
+
+## Ragdoll check
+
+KO'd fighters fall as ragdolls in the Remastered look (lane R5, `Runtime/Battle/Ragdolls/README.md`). The setting is "KO'd fighters: Ragdoll / Classic" on the Game page; `--ragdolls=on|off` overrides it for a run, and `--look=classic` always keeps the game's own behaviour.
+
+`--selftest-ragdolls` checks it in battle 34 with Yuna, Tidus and Wakka, on the test box only:
+
+```sh
+tools/xleft.sh run --headless --timeout 300 -- --devsave=12 --language=en --assume-focus --selftest-ragdolls \
+  --battle=34,0,0 --party=01000405ff020306 --ragdoll-shots=r5
+tools/xleft.sh fetch <stamp>/data/r5
+```
+
+- **The KO is drawing-only.** FFXU draws Tidus as KO'd; the game's Tidus is not KO'd and fights on. The check never writes to the game. It drives the battle as a player would: the menus and the game's own boosters.
+- **Steps:** the fall, where it checks that the body rests on the floor inside the arena and each weapon stays in its hand. Then ragdolls off and on again while the body lies. For the fall that follows, the first fall's last weapon is treated as hidden by the game until the revive (drawing only; `--ragdoll-no-hidden-weapon` turns that off), so the revive takes it up on the way back. Then Yuna summons Valefor: the body must stay put and be pushed when Valefor lands. Then Valefor is dismissed and the party comes back. Then the revive: the body gets up where it lies and runs back. The weapons' switch to the game's pose of their parts and the hand-back's jump are measured, each weapon on its own; a weapon the game never shows on the way back must stay in the hand to the end (the game hides it at the hand-back); the hidden weapon must have followed the body and been judged at the hand-back; and the hand-back must come before Tidus's next command. Last, the battle goes on to its end with the boosters.
+- Once a second it logs the game's state (`game update ... time ... battlers ... order ... the game's positions`): the update, the game's clock, HP, CTB, the turn order and the game's positions. The switch checks compare the game's clock over 2 s before and after each switch. The update number is no measure of pace: on the real clock the game runs 10 to 30 updates a second at a steady 1.0 game-seconds a second. Each check prints `check ok:` or `check FAILED:`, and the run ends with `PASS` or `FAIL`.
+- `--ragdoll-clip=DIR` saves every drawn frame of the fall, the switch, the aeon's landing and the way back as JPEGs. The frame rate is capped at 60, so there is one picture per 16.7 ms of game time. Each frame's game time is in `DIR/frames.csv`; its first line says whether the rows were read bottom first (Vulkan: flip them). Encode a clip with `ffmpeg -framerate 60`.
+- `--ragdoll-cost=S` KOs all three fighters in the drawing instead. At 60 fps, where a frame carries one physics step, it measures the ragdolls' own time a frame and what they allocate. It splits that time into `Physics.Simulate`, the pushers and bounds, and the rest, first while the bodies fall and come to rest, then while they lie. The check fails at 0.4 ms or more (the brief's 0.3 ms budget; the owner accepted 0.316 ms as measured on 2026-12-04). It also logs the slowest frame and the first KO's first two physics steps: the session's first takes about 3 ms, a known one-off. Then, uncapped, it measures the frame time over S seconds with ragdolls on and S with them off. Use it on a GPU run. On x-left, `--size 1920x1080` alone gives a 1861×1024 window, so add Unity's own arguments: `tools/xleft.sh run --timeout 150 --size 1920x1080 -- -screen-width 1920 -screen-height 1080 -screen-fullscreen 1 ...`. The run's log gives the window's real size.
 
 ## Benchmarks
 
@@ -112,6 +136,14 @@ tools/xleft.sh run --timeout 300 -- --devsave=52 --language=en --assume-focus --
 - `--room-anim-shots` goes up to 600 and `--room-anim-shot-scale=N` keeps every Nth pixel each way. Reading every picture back slows the player below the cap, so check the CSV's `dt` of the kept frames before encoding: a clip is real speed only when they are 16.7 ms apart (`ffmpeg -framerate 60`) or 33.3 ms apart (`-framerate 30`).
 
 Measure frame rates with a GPU run on x-left (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
+
+## Characters ready before a room shows
+
+A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.
+
+The loading screen keeps the next showcase model instantiated and hidden during play (one spare). The screen's first frame draws it. `--no-showcase-spare` loads it only when the screen appears, as before.
+
+`--selftest-popin --devsave=8 --language=en --assume-focus` (on x-left) walks the classic map from the lodge into a Besaid hut and a temple side room, and fails if a placed character draws after the room's first frame. It also checks a long load's first frame. Pictures go to `--popin-dir` (under the run's data folder): one frame per picture at a 60 fps cap. A walk that does not move for 5 s fails at once.
 
 ## Manual save round trip
 

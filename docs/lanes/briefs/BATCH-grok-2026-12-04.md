@@ -74,6 +74,16 @@ cancel. Do the same for every confirm prompt that loads a save.
 
 **Proof:** an EditMode test of the initial selection, and a picture of the prompt.
 
+### A hand resize is a choice
+
+A window resized by hand, in windowed mode and with no command-line size this run, updates the Resolution row, and that size is saved once it has held for about half a second (not on every frame of a drag). The next start opens at it. A command-line run never saves over the choice, even if the window manager gives a different size. Current stays Current until the player resizes. A fullscreen or borderless size is not saved.
+
+### Game messages under the menu
+
+The owner (build 020, with a picture): a tutorial line ("Glyph Spheres open the way to the Chamber of the Fayth.") drew on top of the Saves page and covered its key hints. The game's text windows (`MessageView`) are added to the UI root as they appear, after the Esc menu, so they paint over it. The menu, every page, and its toasts are kept after those windows, so the menu draws over them. The windows are not hidden or moved: closing the menu shows them as they were. (The battle HUD is still moved off screen, because the glass is too clear to hide it.)
+
+**Proof:** an EditMode test of the draw order, and a picture of the Saves page over a field message.
+
 ## 2. `no-pop-in`: the loading screen's model, and characters entering a room, are ready before they show
 
 **What the owner saw:** "loading screen item pops in (many things do actually, like npcs when entering rooms like the

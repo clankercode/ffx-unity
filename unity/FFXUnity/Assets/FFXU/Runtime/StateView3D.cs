@@ -37,11 +37,28 @@ namespace FFXU.Runtime
         private readonly Dictionary<Renderer, (int Kind, Vector2 Last)> _morphs = new();
         private readonly Dictionary<ushort, ActorNode> _actors = new();
         private readonly List<ushort> _missing = new();
+        private readonly HashSet<ushort> _liveSlots = new();
         private readonly List<(string Name, ActorNode Node)> _actorPool = new();
         private long _decoded = -1;
         private float _globalTime = -1;
         private BesaidTest? _test;
         private readonly bool _noMorph = GameSettings.Flag("no-morph");
+        /// <summary><c>--no-hold</c>: show the map the moment it is ready, as before (the pop-in check's before clip).</summary>
+        private readonly bool _noHold = GameSettings.Flag("no-hold");
+        private readonly Dictionary<string, List<Task<ClassicLibrary.Instance?>>> _staging = new();
+        private readonly List<(string Name, ActorNode Node)> _ready = new();
+        private readonly List<ActorNode> _spareLoads = new();
+        private double _wantShow = -1;
+        private double _levelSince = -1;
+        private string _holdLevel = "";
+        private bool _holdLogged;
+        private bool _everShown;
+        private int _placedSeen = -1;
+        private bool _placedGrew;
+        private double _placedStableSince = -1;
+        private int _revealFrame = -1;
+        private string _revealLevel = "";
+        private const double HoldLimit = 8;
         public string MapLevel { get; private set; } = "";
         /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
         internal ClassicLibrary? Library => _library;
@@ -50,6 +67,13 @@ namespace FFXU.Runtime
         public int ObjectsPlaced { get; private set; }
         public int ObjectsUnmatched { get; private set; }
         public int ModelsPending { get; private set; }
+        /// <summary>
+        /// Characters the game had placed (drawn, with a model) on a room's first frame who were not drawing yet.
+        /// Empty when the room waited for them. <c>--no-hold</c> is the old reveal, for the before clip.
+        /// </summary>
+        public readonly List<string> PopIns = new();
+        /// <summary>How long the last reveal waited for characters after the map was otherwise ready, in milliseconds (0: nothing missing).</summary>
+        public double RevealHoldMs { get; private set; }
         public static StateView3D? Instance { get; private set; }
         public static Camera? ClassicCamera => Instance?._camera;
         public bool HideCharacters { get; private set; }
@@ -87,6 +111,9 @@ namespace FFXU.Runtime
             _camera.allowHDR = false;
             _camera.allowMSAA = false;
             _camera.nearClipPlane = .5f; // The snapshot exposes far only, as in gd-ffx.
+            // Layer 31 is the showcase and a character claimed for the next room. Skip it here: the loading
+            // screen also clears it, but only after it has staged a model, and not at all with the screen off.
+            _camera.cullingMask &= ~(1 << HiddenLayer);
             var additional = _camera.GetUniversalAdditionalCameraData();
             additional.renderPostProcessing = false;
             additional.requiresColorOption = CameraOverrideOption.On;
@@ -107,7 +134,9 @@ namespace FFXU.Runtime
             if (_camera == null) StartCamera();
             _library.Poll();
             var view = host.View;
-            UpdateMap(s);
+            // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
+            if (MapLevel != s.World.Level) PrepareIncoming(view);
+            UpdateMap(s, view);
             _prefetch.Tick(_library, host.Game, s, MapLevel);
             // Keep the previous world and its camera until the incoming map is ready.
             if (MapLevel != s.World.Level) return;
@@ -141,13 +170,16 @@ namespace FFXU.Runtime
             _mapAnimations?.Tick(host.Game, view.Decoded, s.Update, animationsHeld, _library.TextureRequests);
             UpdateObjects(view, s);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            BeforeActors?.Invoke(this, view);
             UpdateActors(view);
+            AfterActors?.Invoke(this, view);
+            NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             PoseMs = PoseMs <= 0 ? ms : PoseMs + (ms - PoseMs) * .03;
         }
 
-        private void UpdateMap(Snapshot s)
+        private void UpdateMap(Snapshot s, GameStateView view)
         {
             var level = s.World.Level;
             if (!MapPrefetch.IsMapLevel(level)) return;
@@ -155,16 +187,25 @@ namespace FFXU.Runtime
             if (_loadingMap?.IsCompleted == true)
             {
                 var model = Result(_loadingMap);
-                if (level == _loadingLevel && model != null) ShowMap(level, model);
-                else if (model != null) { Destroy(model.Root); _library!.Unload("map", _loadingLevel); }
-                _loadingMap = null;
+                if (level == _loadingLevel && model != null)
+                {
+                    // Keep the instance until the characters are ready: dropping it would load it again.
+                    if (MayReveal(view, level)) { ShowMap(level, model); _loadingMap = null; }
+                }
+                else
+                {
+                    if (model != null) { Destroy(model.Root); _library!.Unload("map", _loadingLevel); }
+                    _loadingMap = null;
+                }
             }
             if (MapLevel == level) return;
             if (level == _parkedLevel)
             {
+                if (!MayReveal(view, level)) return;
                 var parked = _parked;
                 _parked = null;
                 ShowMap(level, parked);
+                DropStale(level);
                 return;
             }
             var task = _library!.Load("map", level, quiet: true);
@@ -174,7 +215,32 @@ namespace FFXU.Runtime
                 _loadingMap = asset.Instantiate(transform, _cancel.Token);
             }
             else if ((_library.Failed("map", level) || task?.IsCompleted == true && Result(task) == null) && _layers.Ready(level))
+            {
+                if (!MayReveal(view, level)) return;
                 ShowMap(level, null);
+                DropStale(level);
+            }
+        }
+
+        /// <summary>A room that revealed without the instance in flight (parked, or layers only) drops that instance.</summary>
+        private void DropStale(string level)
+        {
+            if (_loadingMap == null) return;
+            if (_loadingMap.IsCompleted)
+            {
+                var model = Result(_loadingMap);
+                if (model != null) { Destroy(model.Root); if (_loadingLevel != level) _library!.Unload("map", _loadingLevel); }
+            }
+            else
+            {
+                string loading = _loadingLevel;
+                _loadingMap.ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully && t.Result is { } late) UnityEngine.Object.Destroy(late.Root);
+                    if (loading.Length > 0 && loading != MapLevel) _library?.Unload("map", loading);
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+            }
+            _loadingMap = null;
         }
         private static T? Result<T>(Task<T?> task) where T : class => task.IsCompletedSuccessfully ? task.Result : null;
         private void ShowMap(string level, ClassicLibrary.Instance? model)
@@ -193,12 +259,343 @@ namespace FFXU.Runtime
                 model.Root.transform.localScale = Vector3.one * ClassicLibrary.MapScale;
                 model.Root.SetActive(true);
             }
+            _everShown = true;
             // lane B19: the map left gets its own textures back; the one shown plays its animations
             _mapAnimations?.Dispose();
             _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", level) : null;
             _layers.Show(level);
             IndexObjects();
-            Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")}");
+            Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
+        }
+
+        /// <summary>
+        /// True when every character the game is drawing in <paramref name="view"/> already has an instance (or the
+        /// model failed), so revealing now is no slower than revealing the moment the map is ready. A model still
+        /// coming holds the previous picture (and the loading screen, once its delay has passed). <c>--no-hold</c>
+        /// never holds. After <see cref="HoldLimit"/> the room shows anyway, and the miss is logged.
+        /// </summary>
+        private bool MayReveal(GameStateView view, string level)
+        {
+            if (_holdLevel != level)
+            {
+                _holdLevel = level; _wantShow = -1; _holdLogged = false;
+                _levelSince = Time.realtimeSinceStartupAsDouble;
+                _placedSeen = -1; _placedGrew = false; _placedStableSince = _levelSince;
+            }
+            if (_noHold || IncomingReady(view))
+            {
+                RevealHoldMs = _wantShow < 0 ? 0 : (Time.realtimeSinceStartupAsDouble - _wantShow) * 1000;
+                _wantShow = -1;
+                _holdLogged = false;
+                return true;
+            }
+            if (_wantShow < 0) _wantShow = Time.realtimeSinceStartupAsDouble;
+            double held = Time.realtimeSinceStartupAsDouble - _wantShow;
+            if (held > HoldLimit)
+            {
+                RevealHoldMs = held * 1000;
+                Debug.LogWarning($"ffx: map {level} shown after {HoldLimit:F0}s with characters still coming");
+                _wantShow = -1;
+                return true;
+            }
+            if (!_holdLogged)
+            {
+                _holdLogged = true;
+                Debug.Log($"ffx: holding {level} until the characters the game placed are ready to draw");
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The reveal rule, without a scene: the game has finished placing this entry, nothing is still coming,
+        /// and every placed model is ready or failed. <paramref name="noHold"/> is the old behaviour.
+        /// <paramref name="stillPlacing"/> is the game still loading characters, or a warm map whose people are not
+        /// in the snapshot yet (a cached map is ready before the event jump places them).
+        /// </summary>
+        internal static bool RevealNow(int placed, int ready, int failed, int coming, bool stillPlacing, bool noHold) =>
+            noHold || !stillPlacing && coming == 0 && ready + failed >= placed;
+
+        /// <summary>Models the incoming snapshot draws that do not yet have an instance, and how many do.</summary>
+        private (int Placed, int Ready, int Failed, int Coming) Incoming(GameStateView view)
+        {
+            NoteLive(view);
+            var need = new Dictionary<string, int>();
+            int placed = 0, failed = 0, ready = 0;
+            foreach (var f in view.Actors())
+            {
+                if (!f.Shown || f.Actor.Model.Length == 0) continue;
+                placed++;
+                if (Unreadable(f.Actor.Model)) { failed++; continue; }
+                // a slot that already holds this model does not need another instance
+                if (_actors.TryGetValue(f.Actor.Slot, out var held) && held.Model == f.Actor.Model && held.Instance != null)
+                { ready++; continue; }
+                need.TryGetValue(f.Actor.Model, out int n);
+                need[f.Actor.Model] = n + 1;
+            }
+            int coming = 0;
+            foreach (var pair in need)
+            {
+                int have = Available(pair.Key);
+                ready += Math.Min(have, pair.Value);
+                int inflight = Inflight(pair.Key);
+                int missing = pair.Value - have;
+                if (missing > 0) coming += missing;
+                else if (inflight > 0) { /* a spare instantiate, not a miss */ }
+            }
+            return (placed, ready, failed, coming);
+        }
+
+        private bool IncomingReady(GameStateView view)
+        {
+            var c = Incoming(view);
+            var w = view.Current?.World;
+            bool loading = w != null && (w.SceneLoading || w.MapLoading || w.MapChange || w.CharactersLoading != 0);
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (_placedSeen < 0) { _placedSeen = c.Placed; _placedStableSince = now; }
+            else if (c.Placed != _placedSeen)
+            {
+                _placedSeen = c.Placed;
+                _placedGrew = true;
+                _placedStableSince = now;
+            }
+            // A cached map is ready on the snapshot that names the room, which is before the event jump places
+            // anyone. Wait a moment for that burst, then for it to stop growing. A room that already has its
+            // people on the first snapshot does not wait. An empty room waits at most the same moment.
+            bool settling = false;
+            if (_everShown && _levelSince >= 0 && now - _levelSince < 1.5)
+            {
+                double stable = now - _placedStableSince;
+                if (c.Placed == 0 && now - _levelSince < 0.6) settling = true;
+                else if (_placedGrew && stable < 0.35) settling = true;
+            }
+            return RevealNow(c.Placed, c.Ready, c.Failed, c.Coming, loading || settling, false);
+        }
+
+        private readonly HashSet<string> _unreadable = new();
+        private readonly Dictionary<string, int> _instantiateFails = new();
+        /// <summary>Instances claimed for the incoming room, not yet on a live slot (the old picture still uses those).</summary>
+        private readonly Dictionary<ushort, ActorNode> _claimed = new();
+        private readonly HashSet<ushort> _claimKeep = new();
+        private readonly List<ushort> _claimDrop = new();
+        private string _claimLevel = "";
+
+        /// <summary>A model the library or Unity's own read has given up on (not waited for).</summary>
+        private bool Unreadable(string model) =>
+            _unreadable.Contains(model) || _library != null && _library.Failed("chr", model);
+
+        /// <summary>
+        /// Instances that can be given to a character who does not already hold one: the pool, the ones staged for
+        /// this room, and any still on a slot the new snapshot does not keep with this model (those are pooled
+        /// before the new room rents). An instance a remaining slot still needs is not free.
+        /// </summary>
+        private int Available(string model)
+        {
+            int n = 0;
+            foreach (var p in _actorPool) if (p.Name == model && p.Node.Instance != null) n++;
+            foreach (var p in _ready) if (p.Name == model && p.Node.Instance != null) n++;
+            foreach (var pair in _actors)
+            {
+                var a = pair.Value;
+                if (a.Model != model || a.Instance == null) continue;
+                if (!_liveSlots.Contains(pair.Key)) n++;
+            }
+            foreach (var pair in _claimed)
+                if (pair.Value.Model == model && pair.Value.Instance != null) n++;
+            return n;
+        }
+
+        private int Inflight(string model) => _staging.TryGetValue(model, out var list) ? list.Count : 0;
+
+        /// <summary>
+        /// While the new room is not shown, instantiate the models the game is drawing there, hidden, one completion
+        /// a frame so the old picture does not hitch. They sit in <see cref="_ready"/> until the reveal claims them.
+        /// </summary>
+        private void NoteLive(GameStateView view)
+        {
+            _liveSlots.Clear();
+            foreach (var f in view.Actors()) _liveSlots.Add(f.Actor.Slot);
+        }
+
+        private void PrepareIncoming(GameStateView view)
+        {
+            if (_noHold || _library == null) return;
+            // A new room gets its own two tries. Two failures hours apart must not make a model pop in forever.
+            var incoming = view.Current?.World.Level ?? "";
+            if (incoming != _claimLevel)
+            {
+                _claimLevel = incoming;
+                ReleaseClaims();
+                _unreadable.Clear();
+                _instantiateFails.Clear();
+            }
+            NoteLive(view);
+            DrainStaging();
+            var need = new Dictionary<string, int>();
+            foreach (var f in view.Actors())
+            {
+                if (!f.Shown || f.Actor.Model.Length == 0 || _library.Failed("chr", f.Actor.Model)) continue;
+                need.TryGetValue(f.Actor.Model, out int n);
+                need[f.Actor.Model] = n + 1;
+            }
+            int started = 0;
+            foreach (var pair in need)
+            {
+                int missing = pair.Value - Available(pair.Key) - Inflight(pair.Key);
+                if (missing <= 0) continue;
+                // Ask for every model now (a request is cheap). Instantiate one a frame, so the picture
+                // still showing does not hitch, and a room waits for the slowest import, not the sum.
+                var asset = _library.Load("chr", pair.Key);
+                if (asset is { IsCompleted: true } && (asset.Result == null || !asset.IsCompletedSuccessfully))
+                { _unreadable.Add(pair.Key); continue; }
+                if (started >= 1 || asset is not { IsCompletedSuccessfully: true, Result: not null }) continue;
+                StartStage(pair.Key, asset.Result);
+                started++;
+            }
+            // Hold a staged instance aside, not on the live slot. The reveal counts it as ready; if the pool
+            // drops it before the room is shown, the first frame has no instance (n032 on the way back to the village).
+            // Replacing the slot here would take the old room's character out of the picture still on screen.
+            ClaimForHold(view);
+        }
+
+        private const int HiddenLayer = 31;
+
+        /// <summary>Claims a staged or pooled instance for each shown slot. The old picture keeps its own nodes.</summary>
+        private void ClaimForHold(GameStateView view)
+        {
+            _claimKeep.Clear();
+            foreach (var f in view.Actors())
+            {
+                var a = f.Actor;
+                if (!f.Shown || a.Model.Length == 0 || Unreadable(a.Model)) continue;
+                if (_actors.TryGetValue(a.Slot, out var live) && live.Model == a.Model && live.Instance != null) continue;
+                _claimed.TryGetValue(a.Slot, out var already);
+                if (already != null && already.Model == a.Model && already.Instance != null)
+                {
+                    _claimKeep.Add(a.Slot);
+                    continue;
+                }
+                if (TakeStaged(a.Model, a.Id) is not { } staged) continue;
+                if (already != null) ReleaseNode(already);
+                SetLayer(staged.Root, HiddenLayer);
+                staged.Root.SetActive(false);
+                _claimed[a.Slot] = staged;
+                _claimKeep.Add(a.Slot);
+            }
+            _claimDrop.Clear();
+            foreach (var pair in _claimed)
+                if (!_claimKeep.Contains(pair.Key)) _claimDrop.Add(pair.Key);
+            foreach (var slot in _claimDrop)
+            {
+                ReleaseNode(_claimed[slot]);
+                _claimed.Remove(slot);
+            }
+        }
+
+        /// <summary>Puts claimed instances on their slots. The old picture has had its last frame.</summary>
+        private void InstallClaims()
+        {
+            // A map change that never finished must not put that room's models on the room still showing.
+            if (_claimLevel.Length > 0 && _claimLevel != MapLevel)
+            {
+                ReleaseClaims();
+                return;
+            }
+            foreach (var pair in _claimed)
+            {
+                if (_actors.TryGetValue(pair.Key, out var held) && held != pair.Value) ReleaseNode(held);
+                _actors[pair.Key] = pair.Value;
+            }
+            _claimed.Clear();
+        }
+
+        private void ReleaseClaims()
+        {
+            foreach (var pair in _claimed) ReleaseNode(pair.Value);
+            _claimed.Clear();
+        }
+
+        /// <summary>An instance goes back to the pool. An empty node is destroyed. Cloth is kept with the instance.</summary>
+        private void ReleaseNode(ActorNode n)
+        {
+            if (n.Instance != null) Pool(n);
+            else if (n.Loading != null) _spareLoads.Add(n);
+            else Destroy(n.Root);
+        }
+
+        private static void SetLayer(GameObject root, int layer)
+        {
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                t.gameObject.layer = layer;
+        }
+
+        private void StartStage(string model, ClassicLibrary.Asset asset)
+        {
+            if (!_staging.TryGetValue(model, out var list)) _staging[model] = list = new();
+            list.Add(asset.Instantiate(transform, _cancel.Token));
+        }
+
+        private void DrainStaging()
+        {
+            var done = new List<string>();
+            int parked = 0;
+            foreach (var pair in _staging)
+            {
+                var list = pair.Value;
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    if (!list[i].IsCompleted) continue;
+                    if (parked >= 1) continue;
+                    var inst = Result(list[i]);
+                    list.RemoveAt(i);
+                    if (inst != null) { ParkReady(pair.Key, inst); parked++; _instantiateFails.Remove(pair.Key); }
+                    else
+                    {
+                        _instantiateFails.TryGetValue(pair.Key, out int fails);
+                        _instantiateFails[pair.Key] = ++fails;
+                        if (fails >= 2) _unreadable.Add(pair.Key);
+                    }
+                }
+                if (list.Count == 0) done.Add(pair.Key);
+            }
+            foreach (var name in done) _staging.Remove(name);
+        }
+
+        private void ParkReady(string model, ClassicLibrary.Instance inst)
+        {
+            var root = new GameObject("Actor " + model);
+            root.transform.SetParent(transform, false);
+            root.SetActive(false);
+            inst.Root.transform.SetParent(root.transform, false);
+            inst.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
+            inst.Root.SetActive(true);
+            var node = new ActorNode(root, 0, model) { Instance = inst, Bones = new BoneDriver(inst) };
+            _ready.Add((model, node));
+        }
+
+        private void NoteReveal(GameStateView view, Snapshot s)
+        {
+            if (MapLevel != s.World.Level || MapLevel == _revealLevel && _revealFrame == Time.frameCount) return;
+            if (_revealLevel == MapLevel) return;
+            _revealLevel = MapLevel;
+            _revealFrame = Time.frameCount;
+            int placed = 0, drawing = 0;
+            foreach (var f in view.Actors())
+            {
+                if (!f.Shown || f.Actor.Model.Length == 0) continue;
+                placed++;
+                bool on = _actors.TryGetValue(f.Actor.Slot, out var n) && n.Model == f.Actor.Model && n.Instance != null && n.Root.activeInHierarchy;
+                if (on) drawing++;
+                else if (!Unreadable(f.Actor.Model))
+                {
+                    if (PopIns.Count < 32)
+                    {
+                        string why = n == null ? "no node" : n.Instance == null ? "no instance" : n.Root.activeSelf ? "root not in the hierarchy" : "root inactive";
+                        PopIns.Add($"{MapLevel} {f.Actor.Model}#{f.Actor.Slot} not drawing on the room's first frame ({why})");
+                    }
+                }
+            }
+            Debug.Log($"ffx: room {MapLevel} first frame: {drawing}/{placed} placed character(s) drawing, hold {RevealHoldMs:F0} ms, "
+                + $"characters loading {s.World.CharactersLoading}, scene {(s.World.SceneLoading ? 1 : 0)}");
         }
         private void IndexObjects()
         {
@@ -311,7 +708,7 @@ namespace FFXU.Runtime
                 Scale = new Vector3(x.magnitude,y.magnitude,z.magnitude) * sign;
                 Rotation = Solid ? Quaternion.LookRotation(z * sign,y * sign) : Quaternion.identity;
             }
-            private Pose(Vector3 pos, Vector3 scale, Quaternion rot) { Position=pos; Scale=scale; Rotation=rot; Solid=true; }
+            public Pose(Vector3 pos, Vector3 scale, Quaternion rot) { Position=pos; Scale=scale; Rotation=rot; Solid=true; }
             public static Pose Interpolate(Pose a, Pose b, float t) => a.Solid && b.Solid ? new(Vector3.Lerp(a.Position,b.Position,t),
                 Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t)) : b;
         }
@@ -325,23 +722,43 @@ namespace FFXU.Runtime
             public ClassicLibrary.Instance? Instance;
             public Task<ClassicLibrary.Instance?>? Loading;
             public BoneDriver? Bones;
+            public BodyOverride? Override;
             public ActorNode(GameObject root, ushort id, string model) { Root=root; Id=id; Model=model; }
         }
         private void UpdateActors(GameStateView view)
         {
             int models = 0, posed = 0, pending = 0, attaches = 0;
+            // The hold parked these off the live slots. Put them on now, and pool the picture that just ended.
+            InstallClaims();
+            // Hand models the new room does not use back first, so its party takes them instead of loading copies.
+            RetireUnseen(view);
+            DrainSpareLoads();
             foreach (var n in _actors.Values) n.Seen = false;
             foreach (var f in view.Actors())
             {
                 var a = f.Actor;
-                if (!_actors.TryGetValue(a.Slot, out var n) || n.Id != a.Id || n.Model != a.Model)
+                if (_actors.TryGetValue(a.Slot, out var n) && n.Model == a.Model && n.Instance != null && n.Id != a.Id)
+                    n.Id = a.Id; // the reveal counted this instance; a new id must not drop it
+                else if (n == null || n.Id != a.Id || n.Model != a.Model)
                 {
                     if (n != null) Pool(n);
-                    n = Rent(a.Model, a.Id);
+                    n = Rent(a.Model, a.Id, f.Shown);
+                    _actors[a.Slot] = n;
+                }
+                // A slot can already have an empty node while a spare instance sits staged. The reveal counts that
+                // spare as ready; claim it, or the first frame draws the room without this character.
+                // A hidden actor must not take the spare the reveal counted for a shown one.
+                if (f.Shown && n.Instance == null && a.Model.Length > 0 && TakeStaged(a.Model, a.Id) is { } staged)
+                {
+                    if (n.Loading != null) _spareLoads.Add(n);
+                    else if (n != staged) Destroy(n.Root);
+                    n = staged;
                     _actors[a.Slot] = n;
                 }
                 n.Seen = true;
-                if (n.Instance == null && n.Loading?.IsCompleted == true && attaches < 3)
+                // the room's first frame attaches every load that already finished; later frames stay at three so play does not hitch
+                int attachCap = _revealLevel == MapLevel ? 3 : 64;
+                if (n.Instance == null && n.Loading?.IsCompleted == true && attaches < attachCap)
                 {
                     n.Instance = Result(n.Loading);
                     if (n.Instance != null)
@@ -352,6 +769,8 @@ namespace FFXU.Runtime
                         attaches++;
                     }
                 }
+                else if (n.Instance != null && !n.Instance.Root.activeSelf)
+                    n.Instance.Root.SetActive(true);
                 if (n.Instance == null && n.Loading == null && a.Model.Length != 0
                     && _library!.Load("chr", a.Model)?.IsCompletedSuccessfully == true)
                 {
@@ -359,24 +778,64 @@ namespace FFXU.Runtime
                     if (asset != null) n.Loading = asset.Instantiate(n.Root.transform, _cancel.Token);
                 }
                 if (n.Instance == null && a.Model.Length != 0 && !_library!.Failed("chr", a.Model) && f.Shown) pending++;
-                n.Root.SetActive(f.Shown && n.Instance != null && !HideCharacters);
-                if (!f.Shown || n.Instance == null) continue;
-                n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
+                // lane R5: a body someone else poses (a ragdoll) may stay drawn while the game hides it, at its own place
+                var over = n.Override;
+                bool shown = f.Shown || over is { KeepShown: true };
+                n.Root.SetActive(shown && n.Instance != null && !HideCharacters);
+                if (n.Instance != null && shown && n.Root.layer != 0) SetLayer(n.Root, 0);
+                if (!shown || n.Instance == null) continue;
+                if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
+                else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
                 var size = RootScale(a.World);
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
                 n.Root.transform.localScale = size;
                 models++;
-                posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha);
+                posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha, over);
             }
-            _missing.Clear();
-            foreach (var pair in _actors) if (!pair.Value.Seen) _missing.Add(pair.Key);
-            foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
-            // materials' own textures, by load timing)
+            // materials' own textures, by load timing). Unseen actors were already pooled at the start of this
+            // update, so the new room can rent them.
             if (_layers.Pending(MapLevel) || _mapAnimations?.Loading == true || _layers.Animations?.Loading == true) pending++;
             Posed = (models, posed); ModelsPending = pending;
+            if (models > 0) TrimReady();
+            TrimPool();
+        }
+
+        /// <summary>The pool keeps a few models for the next room. Called after this frame has claimed what it needs.</summary>
+        private void TrimPool()
+        {
+            while (_actorPool.Count > 16)
+            {
+                var n = _actorPool[0].Node;
+                _actorPool.RemoveAt(0);
+                n.Instance?.DisposeCloth();
+                Destroy(n.Root);
+            }
+        }
+
+        /// <summary>Staged models the room did not claim are dropped (a few are kept, for the next room of the same people).</summary>
+        private void TrimReady()
+        {
+            while (_ready.Count > 4)
+            {
+                var n = _ready[0].Node;
+                _ready.RemoveAt(0);
+                n.Instance?.DisposeCloth();
+                Destroy(n.Root);
+            }
+        }
+
+        /// <summary>Actors the snapshot no longer has go back to the pool before the new room rents.</summary>
+        private void RetireUnseen(GameStateView view)
+        {
+            _liveSlots.Clear();
+            foreach (var f in view.Actors()) _liveSlots.Add(f.Actor.Slot);
+            _missing.Clear();
+            foreach (var pair in _actors)
+                if (!_liveSlots.Contains(pair.Key)) _missing.Add(pair.Key);
+            foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
         }
         /// <summary>
         /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
@@ -397,6 +856,126 @@ namespace FFXU.Runtime
         /// <summary>The time a frame's character placement and posing takes, in milliseconds (a running average).</summary>
         public double PoseMs { get; private set; }
         public Transform? ActorRoot(ushort slot) => _actors.TryGetValue(slot, out var n) ? n.Root.transform : null;
+
+        // ---- lane R5 (ragdolls): a body posed by someone other than the game ----
+
+        /// <summary>
+        /// A character's body in someone else's hands (lane R5's ragdolls). The game's pose is still decoded every
+        /// update; what is drawn is the owner's pose, blended with the game's by <see cref="Weight"/>. A character
+        /// without one costs a null check a frame.
+        /// </summary>
+        internal sealed class BodyOverride
+        {
+            /// <summary>The owner sets the bones' transforms itself (after the characters are posed): the game's pose is not written.</summary>
+            public bool Direct;
+            /// <summary>
+            /// Without <see cref="Direct"/>: each bone is the game's pose blended towards <see cref="Position"/>,
+            /// <see cref="Rotation"/> and <see cref="Scale"/> (its parent's space, one entry per driven bone) by this
+            /// much. 0: the game's pose; 1: the owner's.
+            /// </summary>
+            public float Weight;
+            /// <summary>The body is placed at <see cref="RootPosition"/> and <see cref="RootRotation"/>, not at the game's place.</summary>
+            public bool OwnsRoot;
+            /// <summary>The body stays drawn while the game hides the character.</summary>
+            public bool KeepShown;
+            public Vector3 RootPosition;
+            public Quaternion RootRotation = Quaternion.identity;
+            /// <summary>Where what is drawn on the character goes (a target marker, a damage number): the body's place on the ground.</summary>
+            public Vector3 Anchor;
+            public Vector3[] Position = Array.Empty<Vector3>(), Scale = Array.Empty<Vector3>();
+            public Quaternion[] Rotation = Array.Empty<Quaternion>();
+        }
+
+        /// <summary>Called each frame a world is drawn, before and after the characters are placed and posed (lane R5).</summary>
+        internal static Action<StateView3D, GameStateView>? BeforeActors, AfterActors;
+
+        /// <summary>The body override of the character in <paramref name="slot"/> (null: the game poses it).</summary>
+        internal BodyOverride? OverrideOf(ushort slot) => _actors.TryGetValue(slot, out var n) ? n.Override : null;
+
+        /// <summary>
+        /// Hands the character in <paramref name="slot"/> to <paramref name="over"/>, or back to the game (null: the
+        /// bones the game does not pose go back to rest). False when no model is attached there. Called from
+        /// <see cref="BeforeActors"/>, the change shows in the same frame.
+        /// </summary>
+        internal bool SetOverride(ushort slot, BodyOverride? over)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null) return false;
+            if (over == null && n.Override != null) n.Bones.Rest();
+            n.Override = over;
+            return true;
+        }
+
+        /// <summary>
+        /// The driven bones of the character in <paramref name="slot"/>, in the order a <see cref="BodyOverride"/>'s
+        /// arrays take: each bone, its parent's index (-1 none; a parent comes before its children) and its element
+        /// in the snapshot (-1 none), and its rest matrix in its parent's space. False when no model is attached there.
+        /// </summary>
+        internal bool Skeleton(ushort slot, List<Transform> bones, List<int> parents, List<int> elements, List<Matrix4x4> rests)
+        {
+            bones.Clear(); parents.Clear(); elements.Clear(); rests.Clear();
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null) return false;
+            n.Bones.List(bones, parents, elements, rests);
+            return true;
+        }
+
+        /// <summary>
+        /// The game's pose of the character in <paramref name="slot"/> at the newest update, bone by bone in its
+        /// parent's space, in <see cref="Skeleton"/>'s order. False when no model is attached there.
+        /// </summary>
+        internal bool GamePose(ushort slot, Vector3[] position, Quaternion[] rotation, Vector3[] scale)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null) return false;
+            n.Bones.Present(position, rotation, scale);
+            return true;
+        }
+
+        /// <summary>Where the game has the character: its root's place, rotation and size, as a model is placed without an override.</summary>
+        internal static Matrix4x4 GameRoot(Actor a)
+        {
+            var root = GameStateView.FieldTransform(a.World);
+            return Matrix4x4.TRS(root.Origin, root.Rotation, RootScale(a.World));
+        }
+
+        /// <summary>Where the game has element <paramref name="element"/> of a character (what a weapon is bound to), in the world.</summary>
+        internal static Matrix4x4 GameBone(Actor a, int element) =>
+            GameRoot(a) * Matrix4x4.Rotate(Quaternion.Euler(0, 0, 180)) * RowMajor(a.Bones[element].Matrix);
+
+        /// <summary>
+        /// Lane R5: the part of the model in <paramref name="a"/>'s slot nearest its root that the game poses this update
+        /// (<see cref="BoneDriver.Tick"/>): with a skeleton, the bone highest in it whose element <paramref name="a"/> has a
+        /// solid matrix for; without one, the first rigid part. Null: none.
+        /// </summary>
+        internal Transform? PosedPart(Actor a)
+        {
+            if (!_actors.TryGetValue(a.Slot, out var n) || n.Instance == null || n.Bones == null) return null;
+            return n.Bones.PosedPart(a, n.Root.transform);
+        }
+
+        /// <summary>
+        /// Lane R5: where the game has element <paramref name="element"/> of a character in the world, as a place and a
+        /// turn taken apart as the drawing takes a bone's matrix apart, between <paramref name="previous"/> (null: none)
+        /// and <paramref name="a"/> by <paramref name="alpha"/>, as the characters are drawn. False when the element is
+        /// not posed (outside the skeleton, or a matrix without size).
+        /// </summary>
+        internal static bool GameBonePose(Actor a, Actor? previous, float alpha, int element, out Vector3 position, out Quaternion rotation)
+        {
+            position = default; rotation = Quaternion.identity;
+            if (element < 0 || element >= a.Bones.Count) return false;
+            var now = new Pose(GameBone(a, element));
+            if (!now.Solid) return false;
+            if (previous != null && element < previous.Bones.Count)
+            {
+                var before = new Pose(GameBone(previous, element));
+                if (before.Solid) now = Pose.Interpolate(before, now, alpha);
+            }
+            position = now.Position; rotation = now.Rotation;
+            return true;
+        }
+
+        /// <summary>Where a character is drawn: its body's place while someone else poses it, else the game's position.</summary>
+        internal static Vector3 BodyPoint(Actor a) =>
+            Instance is { } world && world._actors.TryGetValue(a.Slot, out var n) && n.Override is { OwnsRoot: true } over
+                ? over.Anchor : GameStateView.FieldPoint(a.Position);
         /// <summary>
         /// For the checks (<c>--selftest-pose</c>): how the model of the character in <paramref name="a"/>'s slot
         /// takes its bones from the snapshot. False when no model is attached.
@@ -417,20 +996,54 @@ namespace FFXU.Runtime
         private void Pool(ActorNode n)
         {
             if (n.Instance == null) { Destroy(n.Root); return; }
+            if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
-            _actorPool.Add((n.Model,n));
-            if (_actorPool.Count > 16) { _actorPool[0].Node.Instance?.DisposeCloth(); Destroy(_actorPool[0].Node.Root); _actorPool.RemoveAt(0); }
+            _actorPool.Add((n.Model, n));
+            // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
         }
-        private ActorNode Rent(string model, ushort id)
+        /// <summary>A staged or pooled instance of <paramref name="model"/>, or null when the room still has to load one.</summary>
+        private ActorNode? TakeStaged(string model, ushort id)
         {
+            for (int i = _ready.Count - 1; i >= 0; i--)
+                if (_ready[i].Name == model)
+                {
+                    var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id; return n;
+                }
             for (int i = _actorPool.Count - 1; i >= 0; i--)
                 if (_actorPool[i].Name == model)
                 {
                     var n = _actorPool[i].Node; _actorPool.RemoveAt(i); n.Id = id; return n;
                 }
+            return null;
+        }
+
+        /// <summary>A load that lost its slot to a spare instance, parked once it finishes so the mesh is not leaked.</summary>
+        private void DrainSpareLoads()
+        {
+            for (int i = _spareLoads.Count - 1; i >= 0; i--)
+            {
+                var n = _spareLoads[i];
+                if (n.Loading == null || !n.Loading.IsCompleted) continue;
+                _spareLoads.RemoveAt(i);
+                n.Instance = Result(n.Loading);
+                n.Loading = null;
+                if (n.Instance != null)
+                {
+                    n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
+                    n.Bones = new BoneDriver(n.Instance);
+                    Pool(n);
+                }
+                else Destroy(n.Root);
+            }
+        }
+
+        private ActorNode Rent(string model, ushort id, bool shown)
+        {
+            // A hidden actor must not take the spare the reveal counted for a shown one.
+            if (shown && TakeStaged(model, id) is { } staged) return staged;
             var root = new GameObject("Actor " + model);
             root.transform.SetParent(transform, false);
-            return new ActorNode(root,id,model);
+            return new ActorNode(root, id, model);
         }
         private sealed class BoneDriver
         {
@@ -471,6 +1084,56 @@ namespace FFXU.Runtime
                 _rigid = rigid.ToArray();
             }
             public void Invalidate() => _decoded = -1;
+            /// <summary>
+            /// Lane R5: the part nearest <paramref name="root"/> that <see cref="Tick"/> poses for <paramref name="a"/> (null:
+            /// none), by Tick's own tests: a bone whose local pose the last decode found solid (<see cref="Locals"/>), or a
+            /// rigid part whose matrix is solid (a zero matrix hides it).
+            /// </summary>
+            public Transform? PosedPart(Actor a, Transform root)
+            {
+                Transform? best = null; int least = int.MaxValue;
+                if (_bones.Length != 0)
+                {
+                    if (_decoded < 0) return null;
+                    for (int i = 0; i < _bones.Length; i++)
+                    {
+                        if (!_present[i].Solid) continue;
+                        int depth = 0;
+                        for (var t = _bones[i].Target; t != null && t != root; t = t.parent) depth++;
+                        if (depth < least) { least = depth; best = _bones[i].Target; }
+                    }
+                    return best;
+                }
+                foreach (var (t, id, inv) in _rigid)
+                {
+                    if (id >= a.Models.Count || a.Models[id].Skinned) continue;
+                    int i = a.Models[id].Base;
+                    if (i < a.Bones.Count && new Pose(inv * RowMajor(a.Bones[i].Matrix)).Solid) return t;
+                }
+                return null;
+            }
+            /// <summary>
+            /// The bones the game does not pose back at the model's rest pose (after an override; the next
+            /// <see cref="Tick"/> poses the others). Call it before the characters are posed, or the frame shows them.
+            /// </summary>
+            public void Rest()
+            {
+                for (int i = 0; i < _bones.Length; i++)
+                    if (!_present[i].Solid || _decoded < 0) SetLocal(_bones[i].Target, new Pose(_bones[i].RestMatrix));
+            }
+            /// <summary>The game's pose of the newest update, bone by bone in its parent's space (rest where the game has none).</summary>
+            public void Present(Vector3[] position, Quaternion[] rotation, Vector3[] scale)
+            {
+                for (int i = 0; i < _bones.Length && i < position.Length; i++)
+                {
+                    var p = _present[i].Solid ? _present[i] : new Pose(_bones[i].RestMatrix);
+                    position[i] = p.Position; rotation[i] = p.Rotation; scale[i] = p.Scale;
+                }
+            }
+            public void List(List<Transform> bones, List<int> parents, List<int> elements, List<Matrix4x4> rests)
+            {
+                foreach (var (target, parent, element, rest) in _bones) { bones.Add(target); parents.Add(parent); elements.Add(element); rests.Add(rest); }
+            }
             /// <summary>The driven bones by what the snapshot holds for them (the checks; allocates).</summary>
             public void Describe(Actor a, System.Text.StringBuilder sb)
             {
@@ -515,7 +1178,7 @@ namespace FFXU.Runtime
                     _globals[i] = p * rest;
                 }
             }
-            public int Tick(Actor a, Actor? prev, long decoded, float alpha)
+            public int Tick(Actor a, Actor? prev, long decoded, float alpha, BodyOverride? over = null)
             {
                 bool blend = prev != null && prev.Bones.Count == a.Bones.Count;
                 if (_decoded != decoded)
@@ -525,10 +1188,19 @@ namespace FFXU.Runtime
                     if (blend) Locals(prev!,_past);
                 }
                 int posed = 0;
+                // lane R5: a direct override keeps the bones (its owner sets them); another is mixed in by its weight
+                if (over is { Direct: true }) return 0;
+                bool mix = over != null && over.Weight > 0f && over.Position.Length == _bones.Length;
                 for (int i = 0; i < _bones.Length; i++)
                 {
-                    if (!_present[i].Solid) continue;
-                    SetLocal(_bones[i].Target,blend ? Pose.Interpolate(_past[i],_present[i],alpha) : _present[i]);
+                    if (!_present[i].Solid)
+                    {
+                        if (mix) SetLocal(_bones[i].Target, Pose.Interpolate(new Pose(_bones[i].RestMatrix), new Pose(over!.Position[i], over.Scale[i], over.Rotation[i]), over.Weight));
+                        continue;
+                    }
+                    var pose = blend ? Pose.Interpolate(_past[i],_present[i],alpha) : _present[i];
+                    if (mix) pose = Pose.Interpolate(pose, new Pose(over!.Position[i], over.Scale[i], over.Rotation[i]), over.Weight);
+                    SetLocal(_bones[i].Target,pose);
                     posed++;
                 }
                 foreach (var (t,id,inv) in _rigid)

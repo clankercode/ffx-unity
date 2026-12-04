@@ -20,6 +20,17 @@ namespace FFXU.Runtime.UI
         private readonly BattlePortraits _portraits = new();
         private readonly CtbBar _bar;
         private readonly List<Gauge> _gauges = new();
+        private readonly List<int> _gaugeActors = new();
+
+        /// <summary>
+        /// The Overdrive gauges as drawn, for the checks: per shown party row its actor, the fill (0..1) and whether it
+        /// glows (lane B21).
+        /// </summary>
+        internal IEnumerable<(int Actor, float Fill, bool Glows)> Overdrives()
+        {
+            for (int i = 0; i < _gaugeActors.Count && i < _gauges.Count; i++)
+                yield return (_gaugeActors[i], _gauges[i].LimitShown, _gauges[i].LimitGlows);
+        }
         private readonly List<Pop> _pops = new();
         private int _popCount;
         private bool _battle;
@@ -55,6 +66,7 @@ namespace FFXU.Runtime.UI
             data.Refresh(text.Game, s, text);
             bool battle = s.World.Battle && !s.Menus.BattleEnd.Open && !s.Menus.EscMenu;
             int count = 0;
+            _gaugeActors.Clear();
             if (battle)
             {
                 int acting = data.View.ActingActor != BattleView.NoActor ? data.View.ActingActor
@@ -63,7 +75,8 @@ namespace FFXU.Runtime.UI
                 {
                     if (!b.Exists || b.Index >= FirstMonster) continue;
                     if (count == _gauges.Count) _gauges.Add(new Gauge(_party));
-                    _gauges[count++].Show(data.Name(s, text, b.Index), b, b.Index == acting);
+                    _gaugeActors.Add(b.Index);
+                    _gauges[count++].Show(data.Name(s, text, b.Index), b, b.Index == acting, data.View.Find(b.Index));
                 }
             }
             for (int i = count; i < _gauges.Count; i++) Ui.Show(_gauges[i].Root, false);
@@ -105,6 +118,9 @@ namespace FFXU.Runtime.UI
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
             _bar.Tick(Time.unscaledDeltaTime);
+            // a full Overdrive gauge breathes (the class swaps twice a second; USS transitions do the fade)
+            bool bright = (int)(Time.realtimeSinceStartup * 2) % 2 == 0;
+            foreach (var g in _gauges) g.Pulse(bright);
             if (_bar.Rows > 0 && GameHost.Instance?.View.Current is { } s)
                 _portraits.Request(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
             if (Measure)
@@ -161,14 +177,28 @@ namespace FFXU.Runtime.UI
             return e;
         }
 
-        /// <summary>A party member's row: the name, and HP and MP as numbers over their meters.</summary>
+        /// <summary>
+        /// A party member's row: the name, HP and MP as numbers over their meters, and the Overdrive gauge (lane B21:
+        /// the battle actor's own gauge, <c>+0x5bc</c> of <c>+0x5bd</c>), which glows when it is full.
+        /// </summary>
         private sealed class Gauge
         {
             internal readonly VisualElement Root;
             private readonly Label _name, _hp, _mp;
-            private readonly VisualElement _hpFill, _mpFill;
-            private int _shownHp = -1, _shownMaxHp = -1, _shownMp = -1, _shownMaxMp = -1;
-            private bool _low, _ko, _now;
+            private readonly VisualElement _hpFill, _mpFill, _odStat, _odFill;
+            private readonly Label _od;
+            private int _shownHp = -1, _shownMaxHp = -1, _shownMp = -1, _shownMaxMp = -1, _shownLimit = -1, _shownLimitMax = -1;
+            private bool _low, _ko, _now, _full;
+            /// <summary>The gauge as drawn (for the checks): its fill in 0..1 and whether it glows.</summary>
+            internal float LimitShown { get; private set; }
+            internal bool LimitGlows => _full;
+            private bool _bright;
+
+            internal void Pulse(bool bright)
+            {
+                bright &= _full;
+                if (bright != _bright) { _bright = bright; _odStat.EnableInClassList("party-od-bright", bright); }
+            }
 
             internal Gauge(VisualElement parent)
             {
@@ -176,6 +206,8 @@ namespace FFXU.Runtime.UI
                 _name = Ui.Label(Root, "party-name");
                 (_hp, _hpFill) = Stat(Root, "HP", "hp");
                 (_mp, _mpFill) = Stat(Root, "MP", "mp");
+                (_od, _odFill) = Stat(Root, "OD", "od");
+                _odStat = _od.parent.parent;
             }
 
             private static (Label, VisualElement) Stat(VisualElement parent, string tag, string kind)
@@ -191,7 +223,7 @@ namespace FFXU.Runtime.UI
                 return (value, fill);
             }
 
-            internal void Show(string name, Battler b, bool now)
+            internal void Show(string name, Battler b, bool now, BattlerInfo info)
             {
                 Ui.Show(Root, true);
                 Ui.Text(_name, name);
@@ -209,6 +241,16 @@ namespace FFXU.Runtime.UI
                     _shownMp = b.Mp; _shownMaxMp = b.MaxMp;
                     _mp.text = b.Mp + " / " + b.MaxMp;
                     _mpFill.style.width = Length.Percent(b.MaxMp <= 0 ? 0 : Mathf.Clamp01((float)b.Mp / b.MaxMp) * 100);
+                }
+                int limit = info?.Limit ?? 0, limitMax = info?.LimitMax ?? 0;
+                if (limit != _shownLimit || limitMax != _shownLimitMax)
+                {
+                    _shownLimit = limit; _shownLimitMax = limitMax;
+                    Ui.Show(_odStat, limitMax > 0);
+                    LimitShown = limitMax <= 0 ? 0 : Mathf.Clamp01((float)limit / limitMax);
+                    _odFill.style.width = Length.Percent(LimitShown * 100);
+                    bool full = limitMax > 0 && limit >= limitMax;
+                    if (full != _full) { _full = full; _odStat.EnableInClassList("party-od-full", full); }
                 }
                 if (b.Dead != _ko) { _ko = b.Dead; Root.EnableInClassList("party-ko", _ko); }
                 if (now != _now) { _now = now; Root.EnableInClassList("party-now", now); }
@@ -232,7 +274,7 @@ namespace FFXU.Runtime.UI
                     string word = n.Word switch { 0x3a => "MP", 0x3b => "Miss", 0x3c => "Immune", 0x3d => "Overkill", _ => "" };
                     Label.text = n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}";
                 }
-                At = GameStateView.FieldPoint(a.Position) + 14f * Vector3.up;
+                At = StateView3D.BodyPoint(a) + 14f * Vector3.up; // lane R5: where the body is drawn
                 Rise = n.Age * 1.2f + above * 36;
                 Label.style.opacity = Mathf.Clamp01((n.Life - n.Age) / 5f);
                 Label.style.color = n.Colour == 1 ? new Color(.64f, 1f, .69f) : new Color(1f, .93f, .80f);
