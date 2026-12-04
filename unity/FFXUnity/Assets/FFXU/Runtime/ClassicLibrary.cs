@@ -206,7 +206,8 @@ namespace FFXU.Runtime
                     var r = go.GetComponent<Renderer>();
                     var meta = _extras.Meshes[mesh.meshIndex];
                     var mats = new Material[mesh.materialIndices.Length];
-                    for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], meta.RenderOrder ?? 0);
+                    long order = ClassicMaterials.EffectiveRenderOrder(meta.RenderOrder ?? 0, meta.DobjKind ?? 0);
+                    for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], order);
                     r.sharedMaterials = mats;
                     if (_kind == "chr") Effects.ClothView.Bind(result, r, meta, mats, _extras.Cloth[mesh.meshIndex], mesh.primitiveIndices);
                     r.shadowCastingMode = ShadowCastingMode.Off;
