@@ -696,3 +696,15 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **Optional later:** drive the same room slot (the key must match) from the sender's Pose instead of drawing their
   avatar; in Hunt, hide a disguised prey's ring, tag and minimap dot from the hunter.
 - ffx-multiplayer will send the final offsets and the `protocol.md` diff at merge.
+
+## 2026-12-05: Rally call, a rallying cry from afar (design; implementation started, not merged)
+
+- **What:** in Co-op with Rally on, a player whose characters are still on the way gets one cry per battle, and every
+  party actor present gains Cheer +1 (`Chr+0x65E`, at most 5). It is a host room rule.
+- **Spec:** ff33's `notes/mp-rallycall/brief.md`.
+- **Wire (gated):** Pose capability **bit 3 (`8`)** = `RALLY_CALL`; BattleStart rules **bit 2 (`4`)** = RallyCall, set
+  only when every non-spectator advertises the capability; only then may a Cmd carry a trailing caller `u8` after its
+  gil `i32` (`0xFF` = none).
+- **Lockstep:** each game applies the cheer just before it injects that Cmd. Cheer is inside `battle_hash`.
+- **For a future FFXU client, now:** ignore unknown capability and rules bits. A client that doesn't advertise the
+  capability never receives the longer Cmd. ffx-multiplayer will send the final values at merge.
