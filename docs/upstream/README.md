@@ -28,3 +28,6 @@ After applying in a separate ffx-rust checkout, run
 A glow-order field sampled on entry and stored on ffx-host's captured VFX frame would remove Unity's FXDR sidecar.
 See [per-draw primitive topology](ffx-host-vfx-draw-topology.md) for a related
 capture improvement that would remove the local pre-capture scan.
+
+A movie above 1× waits on its game-side VP8 decode, which FFXU never draws: see
+[the movie decode wait](ffx-host-movie-decode-wait.md) for the trace and a suggested option to skip it.
