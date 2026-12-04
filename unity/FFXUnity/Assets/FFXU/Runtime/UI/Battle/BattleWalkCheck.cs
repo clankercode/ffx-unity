@@ -36,6 +36,7 @@ namespace FFXU.Runtime.UI.Battle
         internal bool Picture;
         private double _stepAt, _progressAt, _nextTap, _cursorAt, _pointerAt = -1;
         private Mouse? _mouse;
+        private InputSettings.BackgroundBehavior _background;
         private Rect _panelMin, _panelMax;
         private float _panelDrift;
         private readonly StringBuilder _log = new();
@@ -48,7 +49,14 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>One frame: 0 still walking, 1 done, -1 failed (<see cref="Why"/>).</summary>
         internal int Tick(Api.Snapshot s, Ui ui, GameHost host, double now)
         {
-            if (_mouse == null) { _mouse = InputSystem.AddDevice<Mouse>(); _stepAt = _progressAt = now; }
+            if (_mouse == null)
+            {
+                // A desktop run can lose focus to another window; Unity then disables a plain mouse and drops the
+                // check's pointer. Only while the check runs, input keeps flowing without focus (restored on release).
+                _background = InputSystem.settings.backgroundBehavior;
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _mouse = InputSystem.AddDevice<Mouse>(); _stepAt = _progressAt = now;
+            }
             var m = s.Menus;
             var list = BattleData.Shared.View.List;
             var view = ui.Battle;
@@ -146,6 +154,13 @@ namespace FFXU.Runtime.UI.Battle
                     }
                     if (now - _pointerAt < 0.05 * TapGap / 0.22) return 0;
                     if (now - _pointerAt < 0.1 * TapGap / 0.22) { Point(view, view.Commands.RowBound(row).center); return 0; }
+                    // a pointer the game's cursor hasn't followed yet: wiggled inside the row, as a hand would
+                    if (cursor == _planCursor && now - _pointerAt > 1.5 && now - _wiggleAt > 0.5)
+                    {
+                        var box = view.Commands.RowBound(row);
+                        Point(view, new Vector2(box.center.x + (_wiggle ^= 1) * 6, box.center.y));
+                        _wiggleAt = now;
+                    }
                     if (cursor != goal || !settled || now - _pointerAt < 0.6 * TapGap / 0.22) return 0;
                     int least = CommandList.Distance(_planCursor, goal, list.Columns);
                     if (view.Commands.WrongWays != _wrongWays) return Fail($"the pointer walk to entry {goal} went the wrong way");
@@ -168,7 +183,8 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
 
-        private int _planCursor;
+        private int _planCursor, _wiggle;
+        private double _wiggleAt;
 
         private void NextPlan(double now)
         {
@@ -265,7 +281,11 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_mouse == null) return;
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = new Vector2(2, 2) });
-            if (remove) { InputSystem.RemoveDevice(_mouse); _mouse = null; }
+            if (remove)
+            {
+                InputSystem.RemoveDevice(_mouse); _mouse = null;
+                InputSystem.settings.backgroundBehavior = _background;
+            }
         }
 
         private int Fail(string why)

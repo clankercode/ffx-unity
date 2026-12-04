@@ -18,7 +18,7 @@ namespace FFXU.Runtime.UI
         private readonly Label _who, _title, _target, _help;
         private readonly MenuList _commands, _targets;
         private readonly List<string> _rows = new(), _targetNames = new();
-        private readonly List<bool> _enabled = new();
+        private readonly List<bool> _enabled = new(), _greyed = new();
         private readonly List<string> _counts = new();
         private static readonly string[] Numbers = MakeNumbers();
         private static string[] MakeNumbers()
@@ -31,6 +31,8 @@ namespace FFXU.Runtime.UI
         private readonly List<int> _targetIds = new();
         private readonly List<(VisualElement Mark, Vector3 Point)> _hands = new();
         private readonly BattleEndView _end;
+        private readonly BattleStatusLine _status;
+        internal BattleStatusLine Status => _status;
         private int _handsOpen, _top, _aboveKey = -1, _belowKey = -1;
         private readonly Label _above, _below;
         /// <summary>The rows of commands shown at once: the game's longer lists (items, magic) scroll under the cursor.</summary>
@@ -54,6 +56,9 @@ namespace FFXU.Runtime.UI
         internal int Top => _top;
         /// <summary>The command window, for the layout checks: its box must not move while its cursor does.</summary>
         internal VisualElement Panel => _panel;
+        /// <summary>The entries that show something above and below the window (for the checks).</summary>
+        internal int AboveCount { get; private set; }
+        internal int BelowCount { get; private set; }
         internal MenuList Commands => _commands;
         /// <summary>Who the game aims at: a battler's name, or the side when the command takes all of it.</summary>
         internal string Target { get; private set; } = "";
@@ -78,6 +83,7 @@ namespace FFXU.Runtime.UI
             safe.Add(_helpBox);
             _help = Ui.Label(_helpBox, "battle-help");
             _end = new BattleEndView(root, ui);
+            _status = new BattleStatusLine(root);
             Ui.Show(_panel, false);
             BattleData.Shared.PickTarget = (actor, confirm) =>
             {
@@ -89,6 +95,7 @@ namespace FFXU.Runtime.UI
         internal void Render(Snapshot s, UiText text)
         {
             _end.Render(s, text);
+            _status.Render(s, text);
             var m = s.Menus;
             var target = m.BattleTarget;
             bool targeting = target.Open && !s.Boosters.AutoBattle;
@@ -126,25 +133,37 @@ namespace FFXU.Runtime.UI
             int lines = (total + columns - 1) / columns, shown = columns > 1 ? MaxGridLines : MaxRows;
             int topLine = ListWindow.Top(_top / columns, cursor < 0 ? -1 : cursor / columns, lines, shown);
             _top = topLine * columns;
-            _rows.Clear(); _enabled.Clear(); _counts.Clear();
+            _rows.Clear(); _enabled.Clear(); _counts.Clear(); _greyed.Clear();
             int cells = Math.Min(lines, shown) * columns;
             for (int i = _top; i < _top + cells; i++)
             {
                 // a grid keeps every cell of its last line (blank past the list's end), so the box keeps its size
-                if (i >= total) { _rows.Add(""); _enabled.Add(false); _counts.Add(""); continue; }
+                if (i >= total) { _rows.Add(""); _enabled.Add(false); _counts.Add(""); _greyed.Add(false); continue; }
                 int id = StagedIds != null ? StagedIds[2 * i] | StagedIds[2 * i + 1] << 8
                     : known ? list.Cells[i].Id : m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8;
                 bool blank = id == ListCell.Empty || known && list.Cells[i].Blank;
                 _rows.Add(blank ? "" : text.Kernel(id));
                 _enabled.Add(!blank);
+                // battle-ui-3: what the game greys (TOCheckBtlCommandUse below 0: a tutorial's locked command, too
+                // little MP, nothing left to throw)
+                _greyed.Add(!blank && known && list.Cells[i].Locked);
                 // the number the game draws at the cell's right: an item's count, a spell's MP
                 _counts.Add(!blank && known && list.Cells[i].HasValue ? Number(list.Cells[i].Value) : "");
             }
             _commands.Base = _top; _commands.Total = total;
-            _commands.Present(_rows, cursor < 0 ? -1 : cursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096, _enabled, null, _counts);
-            int above = _top, below = Math.Max(0, total - _top - cells);
+            _commands.Present(_rows, cursor < 0 ? -1 : cursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096, _enabled, null, _counts, _greyed);
+            // what is above and below the window: entries that show something (the game's grids pad with empty cells)
+            int above = 0, below = 0;
+            for (int i = 0; i < total; i++)
+            {
+                if (i >= _top && i < _top + cells) continue;
+                bool shownCell = StagedIds != null || (known ? !list.Cells[i].Blank : !UiText.Empty(m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8));
+                if (!shownCell) continue;
+                if (i < _top) above++; else below++;
+            }
             // a list that scrolls keeps both lines' height (one is hidden at each end), so its rows never jump
             Ui.Show(_above, lines > shown); Ui.Show(_below, lines > shown);
+            AboveCount = above; BelowCount = below;
             if (above != _aboveKey)
             {
                 _aboveKey = above; _above.text = "↑  " + above + " more";

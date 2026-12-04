@@ -118,3 +118,11 @@
 /* ---- the game's grids (lane B21): items, magic and skills in the game's two columns ---- */
 .battle-grid .ui-grid > .ui-row { padding-right: 8px; overflow: hidden; }
 .battle-grid .ui-grid > .ui-row > Label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
+
+/* ---- the battle's status line (lane B21): "Stole Grenade!", items used, abilities learned ---- */
+.battle-status {
+    position: absolute; top: 24px; left: 30%; right: 30%; align-items: center; padding: 8px 22px;
+    background-color: rgba(13, 36, 45, 0.92); border-width: 1px; border-color: #426a70;
+    border-top-width: 3px; border-top-color: #84c8ba; border-radius: 4px;
+}
+.battle-status-text { margin: 0; padding: 0; font-size: 22px; color: #f4f5ec; -unity-text-align: middle-center; white-space: normal; }

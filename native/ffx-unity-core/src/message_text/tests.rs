@@ -518,3 +518,42 @@ fn a_panic_while_recognising_a_failed_line_turns_expansion_off() {
     assert!(frame.windows.iter().all(Option::is_none));
     assert!(cache.disabled);
 }
+
+#[test]
+fn the_battle_status_line_shows_while_the_game_shows_it() {
+    use std::cell::Cell;
+    use std::sync::Arc;
+    // Line 0 of g_BtlSimpleHelpMes: shown, macro table 7, its text at 0x7400 (plain bytes, no macros).
+    let shown = Cell::new(1u32);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, byte) in out.iter_mut().enumerate() {
+            let a = at + i as u32;
+            *byte = match a {
+                0x0133_f510..=0x0133_f513 => shown.get().to_le_bytes()[(a - 0x0133_f510) as usize],
+                0x0133_f514 => 7,
+                0x0133_f518..=0x0133_f51b => 0x7400u32.to_le_bytes()[(a - 0x0133_f518) as usize],
+                0x7400 => 0x36,
+                0x7401 => 0x37,
+                _ => 0,
+            };
+        }
+        true
+    };
+    let battle = Arc::new(ffx_state::Snapshot {
+        world: ffx_state::World {
+            battle: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut cache = super::TextCache::default();
+    let frame = super::capture(&reader, &battle, &mut cache);
+    assert_eq!(frame.battle_status.as_deref(), Some(&b"\x36\x37"[..]));
+    // the game's sequence closes it when its time is up
+    shown.set(0);
+    assert!(super::capture(&reader, &battle, &mut cache).battle_status.is_none());
+    // and there is none outside a battle
+    shown.set(1);
+    let field = Arc::new(ffx_state::Snapshot::default());
+    assert!(super::capture(&reader, &field, &mut cache).battle_status.is_none());
+}
