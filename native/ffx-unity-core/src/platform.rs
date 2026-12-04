@@ -176,6 +176,24 @@ fn stretch_may_start(rate: f64, running: bool, queued: usize, frames: usize) -> 
     rate == 1.0 || running || queued + frames >= audio_target()
 }
 
+/// The queue as the feeder should see it while the stretch runs at `rate`: ffx-rust's feeder mixes
+/// ceil((target - queued) / 1,600) blocks a look (`ffx_host::audio::feed_due_to`), counting a block as 1,600 frames,
+/// but a stretched block queues 1,600 / `rate`. Seen as it is, the queue would sit up to a block's shortfall below the
+/// target after every top-up (4,000 frames at ×2, a few hundred over Unity's 4,096-frame pull: x-left, 2026-12-04,
+/// battle ×1.5 and ×2 ran dry). The shortfall scaled by the rate makes the top-up fill it to the target again.
+fn feed_queued(queued: usize, rate: f64, target: usize) -> usize {
+    if queued >= target || rate == 1.0 {
+        return queued;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)] // small, >= 0
+    let short = ((target - queued) as f64 * rate).ceil() as usize;
+    target.saturating_sub(short)
+}
+
+/// An underrun before any push (its time since the last push): `i64::MAX`, so it reads as a C# long too.
+#[allow(clippy::cast_sign_loss)] // positive
+const NO_PUSH: u64 = i64::MAX as u64;
+
 /// Underruns recorded with their time and update (the first ones only).
 pub const UNDERRUN_SLOTS: usize = 8;
 
@@ -213,6 +231,8 @@ struct AudioRing {
     span: f64,
     /// When the queue last changed (push or fill).
     since: Option<Instant>,
+    /// When the last block was pushed (an underrun's diagnostics).
+    pushed: Option<Instant>,
     /// Silent until then: pushes are dropped and fills hand out silence
     /// (a skipped movie's sound, until the game has zeroed its channel).
     hold_until: Option<Instant>,
@@ -285,6 +305,11 @@ pub struct AudioQueue {
     /// count, set on the audio thread without a lock or an allocation.
     underrun_at: [AtomicU64; UNDERRUN_SLOTS],
     underrun_update: [AtomicU64; UNDERRUN_SLOTS],
+    /// And what each found: the frames queued, the frames asked, and the microseconds since the last push (what ran
+    /// dry, how large a pull, how long the feeder had been away).
+    underrun_had: [AtomicU64; UNDERRUN_SLOTS],
+    underrun_asked: [AtomicU64; UNDERRUN_SLOTS],
+    underrun_since_push_us: [AtomicU64; UNDERRUN_SLOTS],
     /// Frames dropped (the queue was full).
     dropped: AtomicU64,
     /// Frames handed to the player.
@@ -494,6 +519,22 @@ impl AudioQueue {
             .collect()
     }
 
+    /// What the first underruns found, as (frames queued, frames asked, microseconds since the last push; [`NO_PUSH`]:
+    /// none yet), in the order of [`AudioQueue::underrun_times`].
+    #[must_use]
+    pub fn underrun_details(&self) -> Vec<(u64, u64, u64)> {
+        let n = usize::try_from(self.underruns.load(Ordering::Acquire)).unwrap_or(usize::MAX).min(UNDERRUN_SLOTS);
+        (0..n)
+            .map(|i| {
+                (
+                    self.underrun_had[i].load(Ordering::Relaxed),
+                    self.underrun_asked[i].load(Ordering::Relaxed),
+                    self.underrun_since_push_us[i].load(Ordering::Relaxed),
+                )
+            })
+            .collect()
+    }
+
     /// The milliseconds since the first start (the clock of [`AudioQueue::underrun_times`]).
     #[must_use]
     pub fn clock_ms(&self) -> u64 {
@@ -604,6 +645,13 @@ impl AudioQueue {
         lock(&self.ring).samples.len() / 2
     }
 
+    /// Frames queued, as the feeder should count them while the stretch runs ([`feed_queued`]).
+    #[must_use]
+    pub fn feed_queued(&self) -> usize {
+        let rate = lock(&self.stretch).last;
+        feed_queued(self.queued(), rate, audio_target())
+    }
+
     /// Underruns so far.
     #[must_use]
     pub fn underruns(&self) -> u64 {
@@ -698,6 +746,7 @@ impl AudioQueue {
             return;
         }
         r.tick(now);
+        r.pushed = Some(now);
         r.samples.extend(block.iter().copied());
         // whole frames only, so left and right stay in place
         let over = r.samples.len().saturating_sub(2 * AUDIO_MAX_QUEUE) & !1;
@@ -753,6 +802,11 @@ impl AudioQueue {
                 #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
                 self.underrun_at[slot].store(now.duration_since(epoch()).as_millis() as u64, Ordering::Relaxed);
                 self.underrun_update[slot].store(u64::from(crate::media::updates()), Ordering::Relaxed);
+                self.underrun_had[slot].store(queued as u64, Ordering::Relaxed);
+                self.underrun_asked[slot].store(frames as u64, Ordering::Relaxed);
+                #[allow(clippy::cast_possible_truncation)] // microseconds since a push: small
+                let since = r.pushed.map_or(NO_PUSH, |t| now.saturating_duration_since(t).as_micros() as u64);
+                self.underrun_since_push_us[slot].store(since, Ordering::Relaxed);
             }
             // one writer (the audio thread, under the ring's lock): no other increment between the load and this
             self.underruns.store(n + 1, Ordering::Release);
@@ -1538,7 +1592,8 @@ impl Platform for UnityPlatform {
     }
 
     fn audio_queued(&self) -> usize {
-        self.b().audio.queued()
+        // the feeder's only use: it tops the queue up by this (see `feed_queued`)
+        self.b().audio.feed_queued()
     }
 
     fn audio_underruns(&self) -> u64 {
@@ -1901,6 +1956,44 @@ mod tests {
             assert!(low_after_engage != usize::MAX, "×{rate}: the stretch starts");
             assert!(low_after_engage + 192 >= target, "×{rate}: the queue fell to {low_after_engage} frames at the start (target {target})");
         }
+    }
+
+    /// While the stretch runs, ffx-rust's feeder (`feed_due_to`, a block counted as 1,600 frames) must still top the
+    /// queue up to its target: a stretched block queues 1,600 / rate, so a queue seen as it is sits up to a block's
+    /// shortfall low after each top-up (x-left, 2026-12-04: battle ×1.5 and ×2 ran dry under Unity's 4,096-frame
+    /// pulls). Driven by the feeder's own top-up on a queue Unity drains a DSP buffer at a time, the queue right after
+    /// each top-up is at the target at ×1, ×1.5, ×2 and ×3.
+    #[test]
+    fn the_feeder_tops_a_stretched_queue_up_to_its_target() {
+        let target = audio_target();
+        for rate in [1.0, 1.5, 2.0, 3.0] {
+            let per_block = 1600.0 / rate;
+            let mut queued = 0.0f64;
+            let mut low = f64::MAX;
+            for look in 0..400 {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let q = queued as usize;
+                let (due, _) = ffx_host::audio::feed_due_to(target, Some(feed_queued(q, rate, target)), 0, 0);
+                #[allow(clippy::cast_precision_loss)]
+                {
+                    queued += due as f64 * per_block;
+                }
+                if look > 20 {
+                    low = low.min(queued);
+                }
+                // Unity's mixer pulls a DSP buffer (1,024 frames) about every 21 ms: every fifth look
+                if look % 5 == 4 {
+                    queued = (queued - 1024.0).max(0.0);
+                }
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let target_f = target as f64;
+            assert!(low >= target_f - 1.0, "×{rate}: the top-up left {low:.0} frames (target {target})");
+        }
+        assert_eq!(feed_queued(5000, 2.0, 4800), 5000, "over the target: as it is");
+        assert_eq!(feed_queued(4000, 1.0, 4800), 4000, "1×: as it is");
+        assert_eq!(feed_queued(4000, 2.0, 4800), 3200, "×2: the 800 short counts as 1,600");
+        assert_eq!(feed_queued(0, 4.0, 4800), 0);
     }
 
     /// The frames heard map back onto the mix through each push (a queue filled at several rates): at 1× every played

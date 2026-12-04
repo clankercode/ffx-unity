@@ -397,6 +397,11 @@ impl Game {
             "keys": self.bridge.keys_down(), "message_boxes": self.bridge.message_boxes()
                 .into_iter().map(|(t, m)| format!("{t}: {m}")).collect::<Vec<_>>(),
         });
+        // what each underrun found (beside the literal: one more key there passes `json!`'s recursion limit)
+        let found = self.bridge.audio.underrun_details();
+        d["audio_underrun_had"] = json!(found.iter().map(|u| u.0).collect::<Vec<_>>());
+        d["audio_underrun_asked"] = json!(found.iter().map(|u| u.1).collect::<Vec<_>>());
+        d["audio_underrun_since_push_us"] = json!(found.iter().map(|u| u.2).collect::<Vec<_>>());
         if let Some(s) = shared {
             let snap = crate::state::snapshot(&s);
             d["updates"] = json!(snap.updates);

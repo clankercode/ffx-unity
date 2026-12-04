@@ -190,7 +190,7 @@ namespace FFXU.Runtime
                     : !state.AudioStretchEnabled ? switches == 0
                     : switches >= 2 && state.AudioStretchSwitchStep <= 2 * Math.Max(1, state.AudioStretchJoinStep);
                 for (int i = 0; i < state.AudioUnderrunMs.Length; i++)
-                    Debug.Log(FormattableString.Invariant($"ffx: media underrun {i + 1}: game update {state.AudioUnderrunUpdates[i]}, {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0:F2} s before the verdict (the sample's start {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0 - (now - _warmup):F2} s before it); stretch {(state.AudioStretchEnabled ? "on" : "off")}"));
+                    Debug.Log(FormattableString.Invariant($"ffx: media underrun {i + 1}: game update {state.AudioUnderrunUpdates[i]}, {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0:F2} s before the verdict (the sample's start {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0 - (now - _warmup):F2} s before it); stretch {(state.AudioStretchEnabled ? "on" : "off")}{UnderrunDetail(state, i)}"));
                 // the sound against what is drawn: the range of the drawn-less-heard gap over the sample after 2 s (its
                 // level is the queue and the stretch's delay, the same at every speed: the range is what moves), in wall ms
                 {
@@ -427,6 +427,16 @@ namespace FFXU.Runtime
             foreach (var t in _syncTrace)
                 Debug.Log(FormattableString.Invariant($"ffx: movie sync trace: {t.at:F2} s, sound less movie {t.lead * 1000:F1} ms, game less movie {t.gameLead * 1000:F1} ms, stretch rate {t.rate:F3}, game less sound clock {t.gap:F1} ms; host {t.timing}"));
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
+        }
+
+        /// <summary>What underrun <paramref name="i"/> found (frames queued and asked, time since the last push), when the
+        /// native side recorded it.</summary>
+        private static string UnderrunDetail(Interop.FfxGame.GameState s, int i)
+        {
+            if (i >= s.AudioUnderrunHad.Length || i >= s.AudioUnderrunAsked.Length || i >= s.AudioUnderrunSincePushUs.Length) return "";
+            long since = s.AudioUnderrunSincePushUs[i];
+            string push = since == long.MaxValue ? "no push yet" : FormattableString.Invariant($"{since / 1000.0:F1} ms after the last push");
+            return FormattableString.Invariant($"; {s.AudioUnderrunHad[i]} frames queued, {s.AudioUnderrunAsked[i]} asked, {push}");
         }
 
         private void Finish(bool pass, string note)
