@@ -89,6 +89,8 @@ namespace FFXU.Runtime.UI
         internal int Cursor => _cursor;
         internal long AppliedGil { get; private set; }
         internal int SettingsCategory => _options.Category;
+        /// <summary>For the checks: the row the category rail marks as selected.</summary>
+        internal int RailCursorForTest => _categories.Cursor;
         internal int OpenedAt => _openedAt;
         internal PcMenuMeasurements Measurements { get; }
         internal OptionsPanel Options => _options;
@@ -396,7 +398,15 @@ namespace FFXU.Runtime.UI
             if (i.View || i.Settings && _page == Page.Options) { Resume(); return; }
             if (i.Settings) { ShowOptions(); return; }
             if (i.Back) { Back(); return; }
-            if (_page == Page.Options) { _options.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm); return; }
+            if (_page == Page.Options)
+            {
+                // Up and down on the category rail change the page: the rail's mark and the title follow it (they
+                // stayed on the old category, the owner, 2026-12-04).
+                int category = _options.Category;
+                _options.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm);
+                if (_options.Category != category) _dirty = true;
+                return;
+            }
             if (i.Up || i.Down)
             {
                 int n = _rows[(int)_page].Length;
