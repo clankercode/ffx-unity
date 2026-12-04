@@ -89,6 +89,12 @@ public sealed class EffectsWireTests
         var d = f.Draws[0];
         Assert.That(d.Key, Is.EqualTo(0x1234567887654321ul));
         Assert.That(d.Texture, Is.EqualTo("abc"));
+        Assert.That(d.LineList, Is.False, "legacy captures keep triangle topology");
+        Assert.That(f.ApplyTopologies(new byte[] { 1, 0 }, 1), Is.True);
+        Assert.That(f.Draws[0].LineList, Is.True);
+        Assert.That(f.ApplyTopologies(new byte[] { 0 }, 0), Is.False, "metadata must cover every draw");
+        Assert.That(f.Decode(bytes, bytes.Length), Is.True);
+        Assert.That(f.Draws[0].LineList, Is.False, "topology must not leak across captures");
         Assert.That(f.Positions[0], Is.EqualTo(new Vector3(-5, 6, 7)));
         var look = EffectDrawView.LookOf(d, f.Blends);
         Assert.That(look.Test, Is.EqualTo(CompareFunction.Always));
