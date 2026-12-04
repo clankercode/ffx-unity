@@ -2,6 +2,8 @@
 mod battle;
 mod classic;
 mod core;
+mod dream; // lane B23 (screen-passes)
+mod shatter; // lane B23 (screen-passes)
 pub(crate) mod diagnostics;
 #[cfg(test)]
 pub(crate) use core::ffxu_stop;
@@ -17,6 +19,7 @@ mod map; // lane B12 (map)
 mod media;
 mod parts; // lane B22 (baaj-models)
 pub(crate) mod message_text;
+pub(crate) mod name_entry;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;
 mod setup;
