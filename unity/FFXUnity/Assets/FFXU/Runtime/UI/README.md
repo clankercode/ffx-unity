@@ -27,7 +27,11 @@ skips only the start-up: the opening story movie (the Otherworld match,
 `OPN_us`) is part of the story and plays unless the run is automated,
 `--skip-intro=on` or `--skip-opening` (`MovieView.SkipsOpeningMovie`). `[` / `]`
 and Ctrl+Shift+Down / Up step the game speed (saved like the Game page's row)
-and show it for about 1.5 s.
+and show it for about 1.5 s. Ctrl+Shift+Right skips a playing movie (via
+`MovieView.Skip()`) or fast-forwards an in-engine cutscene at top game speed
+(×8) with a "Skipping…" notice until control returns, restoring the player's
+previous speed without overwriting saved settings; it stops before choices,
+name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
 
 ### The PC menu (lane B7)
 
@@ -185,6 +189,9 @@ isolated `--data-dir` under `.scratch/`. Player checks:
   player control, the menu's warm-up, the open windows); so does free control on a map other than the beach.
 - `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
   named, back one, the notice hidden); the UX check runs the same step after the menu's.
+- `--selftest-cutscene-skip [--skip-walk=MAP] [--skip-shot=PATH]`, `--selftest-cutscene-skip=natural`,
+  and `--selftest-cutscene-skip=movie`: cutscene skip (`Ctrl+Shift+Right`) for movies and in-engine scenes,
+  verifying the "Skipping…" notice, cancel/restore, and state equivalence against a natural run.
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
 - `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
   `--selftest-saves-menu=quit --devsave=7`: the Saves page (see `docs/dev-tools.md`)

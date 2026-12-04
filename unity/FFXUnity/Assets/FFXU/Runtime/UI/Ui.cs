@@ -406,7 +406,8 @@ namespace FFXU.Runtime.UI
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
-                if (!saveBlocking) Pause.Tick(host, game, s, _text);
+                if (saveBlocking) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
+                else Pause.Tick(host, game, s, _text);
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
