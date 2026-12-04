@@ -348,3 +348,15 @@ lane's own review. The chat server is still on its relay branch (review round 3)
 - **For a future FFXU client:** the WebSocket framing, Hello v2 with the resume token, and the boot rule replace the
   2026-12-04 rule of re-sending every Block after a fresh Welcome: a block is re-sent only by base name within the same
   boot. Nothing changes now.
+
+## 2026-12-04: G5b, the Away takeover in shared battles (off by default)
+
+ffx-multiplayer's mod main is `68c4fb2`, the merge of G5b: in a shared battle, the takeover of a player who is away
+is ordered. It stays dormant behind `FFXMP_G5B_HOLD` and is off by default. The spec is the G5b table in the mod's
+`docs/design.md`. The wire additions are all optional:
+- **Pose:** a `capabilities u8` at byte 35, with bit 0 for G5b. A missing byte means 0.
+- **Battle Start:** flags bit 7 turns the Away takeover on. The host sets it only if every participant advertised
+  bit 0.
+- **Battle Away:** channel 3, kind `0x0d`, 6 bytes: kind, `battle_id u32`, `on u8`.
+
+**For a future FFXU client:** nothing is needed. A client that doesn't advertise bit 0 keeps the takeover off.
