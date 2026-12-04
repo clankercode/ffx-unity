@@ -196,6 +196,30 @@ pub mod dump {
         }
         p.left = p.left.saturating_sub(out.len() as u64 / 2);
     }
+
+    /// One block of the whole mix (B18 slice 2's way, the A/B baseline): the mix as it came in goes to `effects.f32`
+    /// (the other buses stay empty), the stretched block to `out.f32`.
+    pub fn note_whole(mix: &[f32], out: &[f32]) {
+        if !ON.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut g) = PENDING.try_lock() else {
+            LOST.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        let Some(p) = g.as_mut() else { return };
+        if p.left == 0 {
+            return;
+        }
+        let [.., effects, _movie, whole] = &mut p.bufs;
+        if effects.capacity() - effects.len() < mix.len() || whole.capacity() - whole.len() < out.len() {
+            LOST.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        effects.extend_from_slice(mix);
+        whole.extend_from_slice(out);
+        p.left = p.left.saturating_sub(out.len() as u64 / 2);
+    }
 }
 
 /// One bus on its way to the output.
