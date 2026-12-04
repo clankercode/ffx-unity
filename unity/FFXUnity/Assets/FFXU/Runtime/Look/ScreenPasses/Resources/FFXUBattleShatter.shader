@@ -1,7 +1,10 @@
 // FFXU (lane B23, screen-passes): the battle-entry transition, the game's pieces over a copy of the last field frame.
 // Pass 0: the background (the game's frame quad, darkened by the opacity). Pass 1: the pieces' first halves (the
 // frame at their UVs, lit). Pass 2: their second halves (the glints). Positions arrive as the game left them, in its
-// clip space (x right, y up); UVs as the game's (v down). ShatterPass.cs.
+// clip space (x right, y up). Each vertex's colour is the game's vertex colour times the colour the game drew that half
+// with (setColour's, its shader's cb0[2]), as the game's PhyreBrokenScreen pixel shaders take them: the first half
+// saturate(float4(frame, 1) * colour), the second saturate(colour). A piece that has finished has vertex alpha 0, so
+// it is not seen. ShatterPass.cs.
 Shader "Hidden/FFXU/BattleShatter"
 {
     SubShader
@@ -12,7 +15,7 @@ Shader "Hidden/FFXU/BattleShatter"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
         TEXTURE2D(_ShatterFrame);
-        float _ShatterOpacity, _ShatterAlpha, _ShatterRemaster;
+        float _ShatterOpacity, _ShatterRemaster;
         float4 _ShatterUvScale;
 
         struct Attributes { float3 position : POSITION; float2 uv : TEXCOORD0; float4 colour : COLOR; uint id : SV_VertexID; };
@@ -64,14 +67,14 @@ Shader "Hidden/FFXU/BattleShatter"
         float4 FragFirst(Varyings i) : SV_Target
         {
             float3 frame = SAMPLE_TEXTURE2D(_ShatterFrame, sampler_LinearClamp, FrameUv(i.uv)).rgb;
-            float3 lit = frame * saturate(i.colour.rgb);
-            return float4(lit, saturate(_ShatterAlpha));
+            return saturate(float4(frame, 1) * i.colour);
         }
 
         float4 FragSecond(Varyings i) : SV_Target
         {
-            // the glints, added; remastered keeps them softer and a touch warm
-            float3 g = saturate(i.colour.rgb) * saturate(_ShatterAlpha);
+            // the glints, added by their alpha; remastered keeps them softer and a touch warm
+            float4 c = saturate(i.colour);
+            float3 g = c.rgb * c.a;
             if (_ShatterRemaster > 0.5) g *= float3(0.6, 0.57, 0.5);
             return float4(g, 0);
         }

@@ -51,6 +51,12 @@ pub const MAGIC: [u8; 4] = *b"BRKS";
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Half {
     pub verts: u8,
+    /// `+0`: how `BrokenScreenEffect_setColour` treats the colour (1: the alpha
+    /// becomes `1.25 - (1 - a)^2`, at most 1; 2: that and white; others: as given).
+    pub mode: u32,
+    /// `+0x30`: the colour the half is drawn with (its shader's `cb0[2]`), as
+    /// `setColour` left it in this render.
+    pub draw: [f32; 4],
     pub matrix: [f32; 16],
     pub pos: [[f32; 3]; VERTS],
     pub uv: [[f32; 2]; VERTS],
@@ -81,15 +87,15 @@ pub struct Frame {
 
 /// Bytes of the header and of one piece in [`Frame::encode_into`] (the C# reader's `ShatterState`).
 pub const HEADER_BYTES: usize = 52;
-pub const HALF_BYTES: usize = 4 + 64 + VERTS * (12 + 8 + 16);
+pub const HALF_BYTES: usize = 4 + 4 + 16 + 64 + VERTS * (12 + 8 + 16);
 pub const PIECE_BYTES: usize = 2 * HALF_BYTES;
 
 impl Frame {
     /// The encoding: [`MAGIC`], then LE32 words: the update, renders, captures,
     /// setups, armed, once, the opacity (`f32` bits), the battle status, paused, the
     /// target's width and height, the piece count; then per piece its two halves, each the vertex count (LE32), the
-    /// matrix (16 `f32`), and for [`VERTS`] slots the positions (3 `f32`), the UVs
-    /// (2) and the colours (4), in that order (unused slots zero).
+    /// mode (LE32), the draw colour (4 `f32`), the matrix (16 `f32`), and for [`VERTS`] slots the positions
+    /// (3 `f32`), the UVs (2) and the colours (4), in that order (unused slots zero).
     pub fn encode_into(&self, update: u32, out: &mut Vec<u8>) {
         out.clear();
         out.reserve(HEADER_BYTES + PIECE_BYTES * self.pieces.len());
@@ -114,6 +120,10 @@ impl Frame {
         for (a, b) in &self.pieces {
             for h in [a, b] {
                 out.extend_from_slice(&u32::from(h.verts).to_le_bytes());
+                out.extend_from_slice(&h.mode.to_le_bytes());
+                for &v in &h.draw {
+                    f(out, v);
+                }
                 for &v in &h.matrix {
                     f(out, v);
                 }
@@ -165,6 +175,8 @@ pub fn half(read: Read, p: u32) -> Option<Half> {
     }
     let mut h = Half {
         verts: u8::try_from(n).ok()?,
+        mode: u32_at(read, p)?,
+        draw: floats::<4>(read, p.wrapping_add(0x30))?,
         matrix: floats::<16>(read, p.wrapping_add(0x60))?,
         ..Half::default()
     };
@@ -413,6 +425,10 @@ mod tests {
     /// A pass object at `p` with `n` vertices, its arrays after it.
     fn put_half(m: &mut Memory, p: u32, n: u32, x0: f32) {
         let (pos, colour, uv) = (p + 0x100, p + 0x200, p + 0x300);
+        m.put(p, 1);
+        for c in 0..4 {
+            m.putf(p + 0x30 + 4 * c, if c == 3 { 0.4 } else { 1.0 });
+        }
         m.put(p + 8, n);
         m.put(p + 0x40, pos);
         m.put(p + 0x48, colour);
@@ -459,6 +475,7 @@ mod tests {
         assert_eq!(a.colour[2], [0.5; 4]);
         assert_eq!(a.pos[6], [0.0; 3], "unused slots stay zero");
         assert_eq!(a.matrix[0], 1.0);
+        assert_eq!((a.mode, a.draw), (1, [1.0, 1.0, 1.0, 0.4]), "the colour the game drew it with");
         // a shape that is not the game's
         m.put(base + 0x1000 + 8, 9);
         let read = |at: u32, out: &mut [u8]| m.read(at, out);
@@ -474,6 +491,8 @@ mod tests {
     fn the_encoding() {
         let mut a = Half {
             verts: 6,
+            mode: 1,
+            draw: [1.0, 1.0, 1.0, 0.25],
             ..Half::default()
         };
         a.pos[0] = [0.25, -0.5, 0.1];
@@ -503,7 +522,9 @@ mod tests {
         );
         let h = HEADER_BYTES;
         assert_eq!(word(h), 6);
-        let pos = h + 4 + 64;
+        assert_eq!(word(h + 4), 1, "the mode");
+        assert_eq!(float(h + 8 + 12), 0.25, "the draw colour's alpha");
+        let pos = h + 4 + 4 + 16 + 64;
         assert_eq!([float(pos), float(pos + 4), float(pos + 8)], [0.25, -0.5, 0.1]);
         let uv = pos + VERTS * 12;
         assert_eq!([float(uv + 40), float(uv + 44)], [0.9, 0.1]);

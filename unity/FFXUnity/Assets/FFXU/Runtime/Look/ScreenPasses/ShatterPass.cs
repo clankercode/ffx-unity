@@ -19,16 +19,17 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// the edge pieces do not sample past the copy (the clamp smeared its border column into a strip).
     /// <list type="bullet">
     /// <item>Classic: as the game draws them. The background is darkened by the opacity (the game's frame quad with
-    /// <c>OutputScale</c> (0, 0, 0, opacity)); each piece's first half shows the frame at its UVs with the game's
-    /// lighting and the alpha <c>1.25 - (1 - opacity)^2</c> (<c>BrokenScreenEffect_setColour</c>), its second half
-    /// adds the glints.</item>
+    /// <c>OutputScale</c> (0, 0, 0, opacity)); each piece's first half shows the frame at its UVs times its vertex
+    /// colour and the colour the game drew it with (<see cref="BattleShatter.Shade"/>: alpha 1.25 - (1 - opacity)^2
+    /// from <c>BrokenScreenEffect_setColour</c>, times the vertex alpha, 0 once the piece is done), its second half
+    /// adds the glints the same way.</item>
     /// <item>Remastered: the same pieces, with the glints softer and the background eased rather than cut.</item>
     /// </list>
     /// </summary>
     internal sealed class ShatterPass : ScriptableRenderPass, IDisposable
     {
         private static readonly int FrameId = Shader.PropertyToID("_ShatterFrame"), OpacityId = Shader.PropertyToID("_ShatterOpacity"),
-            AlphaId = Shader.PropertyToID("_ShatterAlpha"), UvScaleId = Shader.PropertyToID("_ShatterUvScale"), RemasterId = Shader.PropertyToID("_ShatterRemaster");
+            UvScaleId = Shader.PropertyToID("_ShatterUvScale"), RemasterId = Shader.PropertyToID("_ShatterRemaster");
         private readonly Material _material;
         private readonly Mesh _mesh;
         private RTHandle? _frame;
@@ -92,7 +93,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             {
                 _pos.Add(h.Position[j]);
                 _uv.Add(h.Uv[j]);
-                _col.Add(h.Colour[j]);
+                _col.Add(BattleShatter.Shade(h, j));
             }
             foreach (int k in indices) into.Add(at + k);
         }
@@ -140,7 +141,6 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             Build(s);
             bool remaster = !runtime.Classic;
             _material.SetFloat(OpacityId, Mathf.Clamp01(s.Opacity));
-            _material.SetFloat(AlphaId, Mathf.Min(1f, 1.25f - (1 - s.Opacity) * (1 - s.Opacity)));
             var k = runtime.GlassUvSlope;
             _material.SetVector(UvScaleId, new Vector4(0.5f / k.x, 0.5f / k.y, 0, 0));
             _material.SetFloat(RemasterId, remaster ? 1f : 0f);

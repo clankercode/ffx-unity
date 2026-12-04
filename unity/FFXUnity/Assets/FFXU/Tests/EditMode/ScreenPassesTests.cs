@@ -134,7 +134,7 @@ namespace FFXU.Tests
             for (int p = 0; p < pieces; p++)
                 for (int half = 0; half < 2; half++)
                 {
-                    W(6);
+                    W(6); W(1); F(1); F(1); F(1); F(half == 0 ? 0.4f : 0.6f);
                     for (int k = 0; k < 16; k++) F(k % 5 == 0 ? 1 : 0);
                     for (int j = 0; j < 8; j++) { F(j < 6 ? -0.5f + 0.1f * j : 0); F(0.25f); F(0.5f); }
                     for (int j = 0; j < 8; j++) { F(j < 6 ? 0.1f * j : 0); F(0.75f); }
@@ -159,6 +159,7 @@ namespace FFXU.Tests
             Assert.That(first.Position[0], Is.EqualTo(new Vector3(-0.5f, 0.25f, 0.5f)));
             Assert.That(first.Uv[3], Is.EqualTo(new Vector2(0.3f, 0.75f)));
             Assert.That(first.Matrix[0, 0], Is.EqualTo(1f));
+            Assert.That((first.Mode, first.Draw.a, s.Pieces[1].Second.Draw.a), Is.EqualTo((1u, 0.4f, 0.6f)));
             Assert.That(s.Pieces[0].Second.Colour[0].r, Is.EqualTo(0.25f));
             // not one, or cut short
             Assert.That(s.Decode(new byte[] { 1, 2, 3 }), Is.False);
@@ -179,7 +180,7 @@ namespace FFXU.Tests
             W(73); W(1); W(1); W(106); W(1); W(0); F(1); W(4); W(0); W(1280); W(720); W(1);
             for (int half = 0; half < 2; half++)
             {
-                W(6);
+                W(6); W(1); F(1); F(1); F(1); F(1);
                 for (int i = 0; i < 16; i++) F(i % 5 == 0 ? 1 : 0);
                 for (int j = 0; j < 8; j++) { var p = j < places.Length ? places[j] : Vector2.zero; F(p.x); F(p.y); F(0.25f); }
                 for (int j = 0; j < 8; j++) { var p = j < places.Length ? places[j] : Vector2.zero; F(half == 0 ? 0.5f + k.x * p.x : 0); F(half == 0 ? 0.5f + k.y * p.y : 0); }
@@ -249,6 +250,28 @@ namespace FFXU.Tests
             Assert.That(d.Strength, Is.EqualTo(0.75f));
             Assert.That(d.Quads[1].Texture, Is.EqualTo(DreamFilter.Texture.Vignette));
             Assert.That(DreamFilter.IsFullScreen(d.Quads[0].Rect), Is.True);
+        }
+
+        /// <summary>
+        /// A piece's colour is the game's vertex colour times the colour the game drew the half with (its pixel shaders'
+        /// product). A finished piece (vertex alpha 0, measured from update 109 of a battle start) is not seen however
+        /// far it has flown, even with setColour's 0.25 at opacity 0; a whole one at full opacity is opaque.
+        /// </summary>
+        [Test]
+        public void AFinishedPieceIsNotSeen()
+        {
+            static BattleShatter.Half Piece(float vertexAlpha, float drawAlpha, float x)
+            {
+                var h = new BattleShatter.Half { Count = 6, Mode = 1, Draw = new Color(1, 1, 1, drawAlpha), Position = new Vector3[8], Uv = new Vector2[8], Colour = new Color[8] };
+                for (int j = 0; j < 6; j++) { h.Position[j] = new Vector3(x + j, 0, 0.11f); h.Colour[j] = new Color(0.6f, 0.6f, 0.6f, vertexAlpha); }
+                return h;
+            }
+            var gone = Piece(0, 0.25f, 7);
+            for (int j = 0; j < gone.Count; j++) Assert.That(BattleShatter.Shade(gone, j).a, Is.EqualTo(0f), $"vertex {j}");
+            var whole = Piece(1, 1, 0);
+            Assert.That(BattleShatter.Shade(whole, 0), Is.EqualTo(new Color(0.6f, 0.6f, 0.6f, 1f)));
+            var falling = Piece(1, 0.25f, 0.5f);
+            Assert.That(BattleShatter.Shade(falling, 2).a, Is.EqualTo(0.25f), "setColour's alpha at opacity 0, on a live piece");
         }
 
         [Test]
