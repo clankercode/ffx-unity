@@ -258,6 +258,16 @@ entry, move it into that lane's brief and delete it here.
   Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
   placed.
 
+## Waiting for the owner to recheck
+
+- **The cloister doors' "wall"** (owner, build 017-020: "a wall there, and Tidus runs through it"). Lane
+  `cloister-doors` (2026-12-04) found that stock ffxu-dev (5d4721e) swings both door panels (objects 6 and 7)
+  open about their hinges, on the game's own matrix, within one update. Tidus crosses the doorway 0.37 s after
+  they're fully open, so it couldn't reproduce the wall. Build 020's player has no doorway capture, so whether
+  020 showed it is unknown. Its notes, stills and diagnostics patch are in `.scratch/landed/cloister-doors`.
+  **Next:** the owner rechecks in a current build. If the wall is still there, reopen this with the camera angle
+  and the moment it shows.
+
 ## Assigned elsewhere (kept here until landed)
 
 - **The opening Zanarkand movie's natural end** (N2's review, 2026-12-04): `OPL_us` (movie 88, event `znkd0801`)
