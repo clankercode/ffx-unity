@@ -6,7 +6,8 @@ report's "Unblock Me" gives only the count of open items here.
 
 **How to keep this list**
 - Add an item when a build's README asks the owner to try something, or when a lane can't check something itself.
-- Each item names its build, says exactly what to do and what to look for, and has a `Result:` line.
+- Each item names its build (or the files to look at or listen to), says exactly what to do and what to look for, and
+  has a `Result:` line.
 - When the owner reports back, write the result in. A pass moves the item to "Done". A fail goes in as a new
   BACKLOG item, linked from here.
 - Questions and choices go to the owner in "Unblock Me", not here.
@@ -49,6 +50,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
    or Default gives the game's name. Naming an aeon hasn't been run live, because no developer save reaches one
    without a Cloister or a boss. Tidus and the airship password were checked in English, Japanese, Korean and
    Chinese.
+   Result:
+9. **Listen: which time-stretch for sped-up sound effects** (lane audio-buses, 2026-12-05). These are WAV files, not
+   a build: `.scratch/owner-listen/b24-stretch/` in the repository folder. Compare `effects-2-wsola.wav` (what FFXU
+   uses) with `effects-2-ss1440.wav` (Signalsmith Stretch), and the same at 1.5. Signalsmith keeps more of the
+   effects' crispness (high frequencies), but it adds 22-25 ms of delay and costs 3-5x the CPU. So FFXU keeps WSOLA
+   unless you hear a clear difference. The `dialogue-*`, `music-*`, `chord-*` and `tone-*` files are the same
+   comparison for the other sounds. The `-source` files are the originals at 1x.
    Result:
 
 ## Done
