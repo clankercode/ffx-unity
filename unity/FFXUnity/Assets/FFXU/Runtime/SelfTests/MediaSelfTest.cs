@@ -436,7 +436,7 @@ namespace FFXU.Runtime
 
         /// <summary>The game ticks Unity draws: the ticks when the previous and current snapshots came, <paramref name="alpha"/>
         /// of the way between (null when either snapshot is no longer in the native record).</summary>
-        internal static double? DrawnTicks(Interop.FfxGame.GameState s, uint? previous, uint current, float alpha)
+        internal static double? DrawnTicks(Interop.GameState s, uint? previous, uint current, float alpha)
         {
             long? prev = null, cur = null;
             for (int i = 0; i < s.SnapshotUpdates.Length && i < s.SnapshotTicks.Length; i++)
@@ -451,7 +451,7 @@ namespace FFXU.Runtime
 
         /// <summary>What underrun <paramref name="i"/> found (frames queued and asked, time since the last push), when the
         /// native side recorded it.</summary>
-        private static string UnderrunDetail(Interop.FfxGame.GameState s, int i)
+        private static string UnderrunDetail(Interop.GameState s, int i)
         {
             if (i >= s.AudioUnderrunHad.Length || i >= s.AudioUnderrunAsked.Length || i >= s.AudioUnderrunSincePushUs.Length) return "";
             long since = s.AudioUnderrunSincePushUs[i];
