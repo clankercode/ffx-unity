@@ -25,8 +25,8 @@ Read `AGENTS.md` and `docs/lanes/RULES.md` first, and follow them exactly. The o
 - **Commits:** `lane(<lane>): ...`, with no attribution or co-author lines. Run `python3 -I tools/check-privacy.py`
   and wait for its result before each commit.
 - **Before "ready":**
-  - run an independent review-and-fix pass with an Opus reviewer (the Agent tool, `model: "opus"`), and fix what it
-    finds;
+  - run an independent review-and-fix pass with an Opus reviewer (the Agent tool, `model: "opus"`, `effort: "high"`,
+    never `xhigh`), and fix what it finds;
   - merge `ffxu-dev` into your branch and rerun check and test.
 - **The ready report** goes to the lead: `ready <lane> <sha>`, what changed (file:line), test counts, the x-left
   result lines with their GPU lines, and anything the owner should try. At most 400 words.

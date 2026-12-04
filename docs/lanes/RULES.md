@@ -123,15 +123,25 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     clock every 2 s (`tools/gpu-others.sh`; the line `GPU during the run: ...` in the run's output, and
     `.scratch/xleft/STAMP.gpu-others.txt`); an `--exclusive` run first waits up to 30 s for them to be quiet. Cite
     that line with every frame time or GPU cost. A figure taken while others used more than about 10%, or at
-    different clocks, isn't comparable: rerun it with `--exclusive`. Under light load the Radeon drops its shader
-    clock (2100 to 800 MHz) and its memory clock (500 to 100 MHz, which slowed a cost run's frames by about 1 ms), so
-    compare only segments taken at the same clocks.
+    different clocks, isn't comparable: rerun it with `--exclusive`. **The CPU counts too:** the line ends with the
+    box's CPU busy share (all 16 cores, this run included). Shared runs and ffx-wasm's browsers can starve the game
+    thread while the GPU looks quiet (2026-12-04: CPU load 23.6 on 16 cores, others 13% of the GPU, and movie-speed's
+    game thread ran 4x slower). Treat a game-thread or frame time taken above about 60% box CPU as contended too.
+    `--exclusive` holds off other GPU runs but not browsers or builds, so check the CPU figure on exclusive runs as
+    well. Under light load the Radeon drops its shader clock (2100 to 800 MHz) and its memory clock (500 to 100 MHz,
+    which slowed a cost run's frames by about 1 ms), so compare only segments taken at the same clocks.
   - **Self-checks that walk or press must stop when they're stuck** (the owner, 2026-12-04, after a walk pressed at
     Besaid's temple guard for minutes). If the position or the step hasn't changed for about 5 s, fail at once and say
     where; give each run a timeout that fits it (minutes, not a quarter of an hour).
   - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
     results come back to `.scratch/sweep/`. Its players always use software GL under Xvfb (the references were made
     that way). It runs on x-left only (see below).
+    **Sweep only the saves your change can touch** (the owner, 2026-12-04: a full sweep took about 35 s a save, over
+    an hour, and long runs slow every lane). It draws in software on the CPU, so it adds to the box's CPU load. Pick
+    the saves that show what you changed, and list them: `tools/xleft.sh sweep 7 18 45`. A handful is usually
+    enough. A full `sweep all` is the lead's call, for changes that touch every room (the importer, the shared
+    renderer, the camera, the core's load path). Ask before running one, and run it at most once per lane. A lane
+    brief that says "the sweep no worse" means the saves your change can affect.
   - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
     `.scratch/xleft/`, and `tools/xleft.sh fetch STAMP/...` brings back what it wrote.
   - **No player runs on x-alpha** (the owner, 2026-12-04: "we should only run it on boxes where we use the gpu";
@@ -180,6 +190,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 5. The lane's report (at most 400 words) states: what was built, the exact commands run and their
    results, what is known not to work, and what the next lane needs to know.
 6. A review follows every lane: an independent reviewer checks the work against the brief and the
-   design; findings are fixed before the lane is called done.
+   design; findings are fixed before the lane is called done. An Opus reviewer or helper runs at effort `high`, or
+   `medium` for a short review, never `xhigh` (the owner, 2026-12-04, to save quota): the Agent tool's
+   `effort: "high"`.
 7. Its leftovers are cleaned up: no player of yours still running, no temporary players or data
    folders left, and only the cited evidence kept in `.scratch/<lane>/`.

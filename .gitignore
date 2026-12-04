@@ -32,6 +32,7 @@
 
 # Rust
 /.build/
+/native/.cargo/config.toml
 target/
 
 # Never commit: game files, extracted or converted assets (they come from the player's own install)

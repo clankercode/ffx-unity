@@ -274,8 +274,60 @@ namespace FFXU.Runtime.UI
             return list;
         }
 
+        private double _lastPointer;
+        private bool _wasFocused;
+
+        /// <summary>
+        /// The mouse cursor, every frame and before anything below can return early (a save screen used to skip the
+        /// Esc menu's tick, and with it the cursor: the owner's load screen took clicks with no cursor, 2026-12-04).
+        /// Coming back to the window counts as using the mouse, so the cursor shows and the idle count restarts.
+        /// </summary>
+        private void TickCursor()
+        {
+            var mouse = Mouse.current;
+            bool focused = GameHost.Instance?.Focused ?? Application.isFocused, regained = focused && !_wasFocused;
+            _wasFocused = focused;
+            bool used = regained || mouse != null && (mouse.delta.ReadValue().sqrMagnitude > 0 || mouse.scroll.ReadValue().sqrMagnitude > 0
+                || mouse.leftButton.isPressed || mouse.rightButton.isPressed || mouse.middleButton.isPressed);
+            bool visible = CursorPolicy.Visible(MenuUp(), UserSettings.Current.AutoHideCursor, used,
+                Time.realtimeSinceStartupAsDouble, ref _lastPointer);
+            if (UnityEngine.Cursor.visible != visible) UnityEngine.Cursor.visible = visible;
+        }
+
+        /// <summary>A menu that takes clicks is up: the Esc menu, a save screen, a view holding the input (setup,
+        /// dialogs, loading), the F12 tools, the open map, the battle's spoils, or any list of choices on screen
+        /// (title, battle, shop, dialogue choices). With no running game yet (the setup flow) it counts as a menu.</summary>
+        /// <summary>For the checks: whether a menu that takes clicks is up now (the cursor's rule).</summary>
+        internal bool MenuUpForTest => MenuUp();
+        /// <summary>For the checks: which of the cursor rule's menus are up (allocates; never per frame).</summary>
+        internal string MenuUpReasonForTest()
+        {
+            var why = new System.Text.StringBuilder();
+            if (Pause is { Blocking: true }) why.Append("Esc menu; ");
+            if (_saveScreen != 0) why.Append($"save screen {_saveScreen}; ");
+            if (_menuSaves) why.Append("Saves page; ");
+            if (RoomMap.MapView.Active) why.Append("map; ");
+            if (StateOverlay.FullOpen) why.Append("F12 tools; ");
+            if (GameHost.Instance is not { Started: true } host) why.Append("no running game; ");
+            else if (host.Captured) why.Append("input captured; ");
+            if (Battle?.End is { Open: true }) why.Append("spoils; ");
+            for (int i = 0; i < _menus.Count; i++)
+                if (_menus[i].Shown) why.Append($"list {_menus[i].Root.name}; ");
+            return why.Length == 0 ? "none" : why.ToString();
+        }
+        private bool MenuUp()
+        {
+            if (Pause is { Blocking: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
+            if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
+            if (Battle?.End is { Open: true }) return true;
+            for (int i = 0; i < _menus.Count; i++)
+                if (_menus[i].Shown) return true;
+            return false;
+        }
+
         private void LateUpdate()
         {
+            TickCursor();
             // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
             // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
             // with the page

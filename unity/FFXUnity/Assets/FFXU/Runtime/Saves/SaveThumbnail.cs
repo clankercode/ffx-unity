@@ -17,6 +17,7 @@ namespace FFXU.Runtime.Saves
         private readonly CapturePass _pass;
         private int _frame = -2, _pending;
         private bool _disposed;
+        private byte[] _pixels = Array.Empty<byte>();
         internal bool Tracking { get; private set; }
 
         internal SaveThumbnail() => _pass = new CapturePass(this);
@@ -72,9 +73,18 @@ namespace FFXU.Runtime.Saves
                     {
                         if (!result.hasError && !_disposed)
                         {
-                            using var encoded = ImageConversion.EncodeNativeArrayToPNG(result.GetData<byte>(),
+                            // The camera picture's alpha isn't coverage: blended layers and glow leave it below 1, and
+                            // the PNG showed those parts see-through (the owner's quicksaves, 2026-12-04). A thumbnail
+                            // is opaque.
+                            // One buffer for every readback (the readback's own array may be read-only): a freeze
+                            // runs each time the field gives way to a menu, not only on a save. Readbacks complete
+                            // on the main thread, one at a time.
+                            var data = result.GetData<byte>();
+                            if (_pixels.Length != data.Length) _pixels = new byte[data.Length];
+                            data.CopyTo(_pixels);
+                            Opaque(_pixels);
+                            png = ImageConversion.EncodeArrayToPNG(_pixels,
                                 UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, Width, Height);
-                            png = encoded.ToArray();
                         }
                     }
                     catch (Exception e) { Debug.LogWarning($"Could not encode save thumbnail: {e.Message}"); }
@@ -119,6 +129,12 @@ namespace FFXU.Runtime.Saves
             if (ImageConversion.LoadImage(texture, png, false)) return texture;
             UnityEngine.Object.Destroy(texture);
             return null;
+        }
+
+        /// <summary>Sets every pixel's alpha (RGBA32's fourth byte) to fully opaque.</summary>
+        internal static void Opaque(byte[] rgba)
+        {
+            for (int i = 3; i < rgba.Length; i += 4) rgba[i] = 255;
         }
 
         private static uint Dimension(byte[] data, int offset) =>

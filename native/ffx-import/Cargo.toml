@@ -10,16 +10,16 @@ repository = "https://github.com/yutamago/gd-ffx"
 publish = false
 
 [dependencies]
-ffx-phyre = { path = "../../upstream/ffx-rust/crates/ffx-phyre" }
-ffx-kernel = { path = "../../upstream/ffx-rust/crates/ffx-kernel" }
-ffx-text = { path = "../../upstream/ffx-rust/crates/ffx-text" }
-ffx-vbf = { path = "../../upstream/ffx-rust/crates/ffx-vbf" }
-ffx-scene = { path = "../../upstream/ffx-rust/crates/ffx-scene" }
-ffx-script = { path = "../../upstream/ffx-rust/crates/ffx-script" }
-ffx-dxbc = { path = "../../upstream/ffx-rust/crates/ffx-dxbc" }
-ffx-motion = { path = "../../upstream/ffx-rust/crates/ffx-motion" }
+ffx-phyre.workspace = true
+ffx-kernel.workspace = true
+ffx-text.workspace = true
+ffx-vbf.workspace = true
+ffx-scene.workspace = true
+ffx-script.workspace = true
+ffx-dxbc.workspace = true
+ffx-motion.workspace = true
 # the game's sound banks and event projects (sounds.rs: the editor's Audio browser)
-ffx-sound = { path = "../../upstream/ffx-rust/crates/ffx-sound" }
+ffx-sound.workspace = true
 serde_json = "1.0.154"
 # the Flash movies' art (flash.rs): Ruffle's SWF reader (MIT OR Apache-2.0), zlib
 swf = { version = "0.3.0", default-features = false, features = ["flate2"] }
