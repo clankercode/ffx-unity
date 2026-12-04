@@ -19,7 +19,7 @@ namespace FFXU.Runtime.UI
         {
             (typeof(GameHost), new[] { "CapturePcMenu", "HoldPause" }),
             (typeof(GameInput), new[] { "SetPcCapture", "ReleaseHeld" }),
-            (typeof(FfxGame), new[] { "SetPaused" }),
+            (typeof(FfxGame), new[] { "SetPaused", "SetAudioPaused" }),
             (typeof(FfxGame).Assembly.GetType("FFXU.Interop.NativeMethods"), new[] { "ffxu_set_paused" }),
             (typeof(PcMenuCore), new[] { "Pause" }),
             (typeof(PcMenuBackdrop), new[] { "Start", "Stop", "Recapture" }),
