@@ -27,6 +27,11 @@ namespace FFXU.Runtime.UI
         private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
         private int _parameterStep;
         private bool _pageShot;
+        // The UX check's step (phase, settings page, parameter step) and when it last changed (RULES.md: a self-check
+        // that is stuck for about 5 s fails at once and says where).
+        private (int Phase, int Page, int Parameter) _step = (-1, 0, 0);
+        private double _stepSince, _wrongMapSince = -1;
+        private const double StallSeconds = 5;
 
         private void Awake()
         {
@@ -61,7 +66,7 @@ namespace FFXU.Runtime.UI
             {
                 case Check.Menu: Menu(ui, host, snap, now); break;
                 case Check.Battle: Battle(ui, host, snap, now); break;
-                case Check.Ux: Ux(ui, host, snap, now); break;
+                case Check.Ux: if (!UxStalled(ui, snap, now)) Ux(ui, host, snap, now); break;
                 case Check.Title: Title(ui, snap, now); break;
                 case Check.Speed: Speed(ui, host, snap, now); break;
             }
@@ -141,6 +146,42 @@ namespace FFXU.Runtime.UI
         {
             Tap(host, 0x1c);
             _nextBattleInput = now + 0.58;
+        }
+
+        /// <summary>
+        /// The UX check's stall rule. Phase 0 waits for the developer save to load (the overall timeout covers it), but
+        /// fails after 5 s of free control on a map other than Besaid's beach. From phase 1 on the game is running and
+        /// every step takes well under a second, so a step that hasn't changed for 5 s fails with what it waited for.
+        /// </summary>
+        private bool UxStalled(Ui ui, Snapshot s, double now)
+        {
+            if (_finish) return true;
+            var step = (_phase, _settingsPage, _parameterStep);
+            if (step != _step) { _step = step; _stepSince = now; return false; }
+            if (_phase == 0)
+            {
+                if (!s.World.PlayerControl || s.World.Map == 70) { _wrongMapSince = -1; return false; }
+                if (_wrongMapSince < 0) _wrongMapSince = now;
+                if (now - _wrongMapSince <= StallSeconds) return false;
+                Finish(false, $"Ux: free control on map {s.World.Map} for 5 s, not Besaid's beach (70): use --devsave=7");
+                return true;
+            }
+            if (now - _stepSince <= StallSeconds) return false;
+            Finish(false, $"Ux stalled for 5 s in phase {_phase}: {UxWaiting(ui, s)}");
+            return true;
+        }
+
+        /// <summary>The conditions the UX check's steps wait on, as they stand (for a stall's report).</summary>
+        private string UxWaiting(Ui ui, Snapshot s)
+        {
+            var open = new System.Text.StringBuilder();
+            foreach (var m in s.Messages)
+                if (m.State != 0)
+                    open.Append($" [window {m.Window}: state {m.State}, mode {m.Mode:x}, options {m.Flags >> 8}, cursor {m.Choice}, picked {m.Picked}]");
+            return $"choice cursor {(ui.Messages.Choices is { } c ? c.Cursor.ToString() : "none")}, picked seen {_picked}, " +
+                $"player control {s.World.PlayerControl}, PC menu warm {ui.Pause.Warm}, screen {ui.Pause.Screen}, blocking {ui.Pause.Blocking}, " +
+                $"settings page {_settingsPage}, parameter step {_parameterStep}, paused {s.World.Paused}, map {s.World.Map}, " +
+                $"update {s.Update}, menu mask {s.Menus.MainMask:x}, focus {Application.isFocused}; windows:{(open.Length == 0 ? " none" : open.ToString())}";
         }
 
         private void Ux(Ui ui, GameHost host, Snapshot s, double now)
