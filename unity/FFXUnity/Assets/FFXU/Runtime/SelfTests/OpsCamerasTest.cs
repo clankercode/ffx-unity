@@ -320,6 +320,27 @@ namespace FFXU.Runtime
                 if (run > bestRun + (bestRun < 0 ? 0 : 10)) { bestRun = run; bestYaw = yaw; }
             }
             Debug.Log($"ffx selftest ops-cameras: {tag}: view turned {Mathf.DeltaAngle(gameYaw, bestYaw):F0}° from the game's, open floor {bestRun:F0} units ahead (leader height {modes.LeaderHeight:F1})");
+            if (mode == CameraMode.Third)
+            {
+                // look all around the leader first: the room's plants and rocks pull the camera in front of them
+                double waitRoom = Time.realtimeSinceStartupAsDouble + 4.5;
+                while (!modes.RoomCollidersReady && Time.realtimeSinceStartupAsDouble < waitRoom) { Progress($"{tag}: baking the room's colliders"); yield return null; }
+                Verdict(modes.RoomCollidersReady, $"{tag}: the room's triangles stand in the camera's way");
+                if (_finish) yield break;
+                _clip?.Start(tag + "-around", 300);
+                int blocked = 0;
+                float mostIn = 0;
+                for (int i = 0; i < 8 && !_finish; i++)
+                {
+                    modes.OrbitYaw = gameYaw + i * 45;
+                    yield return Seconds(.6, $"{tag}: looking around ({i * 45}°)");
+                    bool hidden = modes.SceneryInTheWay(cam);
+                    if (hidden) blocked++;
+                    mostIn = Mathf.Max(mostIn, modes.BoomPulledIn);
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: {0}: around at {1}°: boom pulled in {2:F0} units, scenery in the way: {3}", tag, i * 45, modes.BoomPulledIn, hidden));
+                }
+                Verdict(blocked == 0, $"{tag}: looking all around, the room never stood between the camera and the leader ({blocked} of 8 directions blocked; the boom pulled in up to {mostIn:F0} units)");
+            }
             modes.OrbitYaw = bestYaw;
             _clip?.Start(tag, 240);
             yield return Seconds(.6, $"{tag}: turned a quarter");
