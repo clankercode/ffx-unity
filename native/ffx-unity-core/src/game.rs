@@ -647,6 +647,7 @@ fn run_game(
     crate::fxevents::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
+    crate::texanim::observe(s); // lane B19: the frame each texture animation shows
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);

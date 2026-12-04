@@ -21,9 +21,17 @@ namespace FFXU.Runtime
         private ClassicLibrary.Instance? _readyModel, _model;
         private readonly List<(Renderer Renderer, int Scene, int Id, float Depth)> _layers = new();
         private int _map = -1;
+        // lane B19: the shown layers' texture animations (null: this room's layers have none)
+        private TextureAnimations? _animations;
+        private ClassicLibrary? _lib;
+        internal TextureAnimations? Animations => _animations;
         internal bool Ready(string level) => level == _ready;
+        /// <summary>Lane B19: the layers' texture animations take the frames the game shows (nothing in a room without them).</summary>
+        internal void Animate(FFXU.Interop.FfxGame game, long decoded) => _animations?.Tick(game, decoded, _lib?.TextureRequests);
+        internal void Dispose() { _animations?.Dispose(); _animations = null; }
         internal void Load(ClassicLibrary lib, Transform parent, string level, CancellationToken cancel)
         {
+            _lib = lib;
             if (_wanted != level)
             {
                 _wanted = level; _ready = "";
@@ -49,6 +57,8 @@ namespace FFXU.Runtime
         {
             if (level == _shown && (_readyModel == null || _readyModel == _model)) return;
             if (_model != null) UnityEngine.Object.Destroy(_model.Root);
+            // the materials are the import's and outlive the model: they get their own textures back
+            _animations?.Dispose(); _animations = null;
             _shown = level; _layers.Clear(); _map = -1;
             _model = level == _ready ? _readyModel : null;
             if (_model == null) return;
@@ -64,6 +74,7 @@ namespace FFXU.Runtime
                 _layers.Add((part.Renderer, int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), part.Mesh.bounds.center.z));
             }
             _layers.Sort((a,b) => b.Depth.CompareTo(a.Depth));
+            if (_lib != null) _animations = TextureAnimations.Load(_lib, "map2d", level);
         }
         internal void Tick(Snapshot s, float far, GameStateView.CameraFrame c)
         {
