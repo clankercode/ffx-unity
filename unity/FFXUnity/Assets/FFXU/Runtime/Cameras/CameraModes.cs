@@ -160,7 +160,8 @@ namespace FFXU.Runtime.Cameras
             var camera = StateView3D.ClassicCamera;
             if (host == null || !host.Started || host.View.Current is not { } s || world == null || camera == null)
             {
-                if (Drawn != CameraMode.Game) Leave(CameraMode.Game);
+                // no game to draw: let go of the hold, the input turn, the hidden leader and the cursor once
+                if (Drawn != CameraMode.Game) { Leave(CameraMode.Game); Drawn = CameraMode.Game; _clearSince = -1; }
                 return;
             }
             if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { CostMs = 0; return; }
@@ -187,7 +188,10 @@ namespace FFXU.Runtime.Cameras
             if (effective != _was) { Leave(effective); Enter(effective, camera); }
             Drawn = effective;
             float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
-            bool input = host.Focused && !OperationsMenu.Open && UI.Ui.Instance?.Pause.Blocking != true && !MapView.Active;
+            // the mouse, keys and sticks are the mode's only while no other screen holds them (F12's panel and its fields,
+            // the save screens, name entry, the room map, this menu): otherwise the cursor stays free for that screen
+            bool input = host.Focused && !host.Captured && !OperationsMenu.Open && UI.Ui.Instance?.Pause.Blocking != true
+                && UI.Ui.Instance?.NameEntry?.Open != true && !MapView.Active;
             Lock(input && effective != CameraMode.Game);
             switch (effective)
             {
