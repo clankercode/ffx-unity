@@ -421,7 +421,8 @@ namespace FFXU.Runtime.UI
         internal bool CancelSkip(FfxGame game, CutsceneSkip.StopReason reason)
         {
             if (game != null) _game = game;
-            bool cancelled = _skip.Cancel(_setSpeed, reason, _clearTap);
+            double? currentSpeed = game != null ? game.Speed : (double?)null;
+            bool cancelled = _skip.Cancel(_setSpeed, reason, _clearTap, currentSpeed);
             if (cancelled) Shown(_skipNotice, false);
             return cancelled;
         }
@@ -534,7 +535,7 @@ namespace FFXU.Runtime.UI
             bool movieActive = Media.MovieView.Instance?.IsActive == true;
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0;
             uint hiddenMessages = s != null && PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
-            _skip.Tick(s, movieActive, uiBlocked, host.Focused, hiddenMessages, _setSpeed, _tapConfirm, _clearTap);
+            _skip.Tick(s, movieActive, uiBlocked, host.Focused, hiddenMessages, _setSpeed, _tapConfirm, _clearTap, _skipMovie, game.Speed);
             Shown(_skipNotice, _skip.Active && !_open);
         }
 

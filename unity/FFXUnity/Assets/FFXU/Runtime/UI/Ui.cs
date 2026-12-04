@@ -343,14 +343,13 @@ namespace FFXU.Runtime.UI
                     s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange);
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
-                uint hiddenMessages = PickupToasts.Active ? game.PickupHidden(s.Update) : 0;
                 if (_decoded != host.View.Decoded)
                 {
                     _decoded = host.View.Decoded;
                     _hud.Render(s, _text);
                     _field.Render(s, _text);
                     Battle.Render(s, _text);
-                    Messages.Render(s, _text, hiddenMessages);
+                    Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                 }
                 if (!Pause.Blocking)
                 {
