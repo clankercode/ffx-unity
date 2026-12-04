@@ -83,8 +83,20 @@ The owner, 2026-12-04:
 - **Setting:** Game page, "Item pickups: Toast / Classic message" (`UserSettings.ClassicPickups`, default Toast).
   `--pickups=toast|classic` forces it for a run; `--look=classic` means Classic unless `--pickups=toast`.
 - **Self-check:** `--selftest-pickup --devsave=6 [--pickups=toast|classic] [--pickup-shots=DIR]` asks the beach
-  chest (worker 16 of `bsil0000`, treasure 9: two Antidotes; already opened in save 7) for its talk entry, logs the updates of the window, the
-  close and control, checks the inventory, and that asking again gives nothing.
+  chest (worker 16 of `bsil0000`, treasure 9: two Antidotes; already opened in save 7) for its talk entry, logs the
+  updates of the window, the close and control, checks the window is hidden in every snapshot it is open in, the
+  inventory, and that asking again gives nothing. It stops within 5 s of no progress. With `--pickup-shots` it also
+  opens the beach's key-item chest (worker 15, treasure 268, the Moon Crest) and takes the pictures;
+  `--pickup-bench --pc-menu-metrics` (a GPU run) ends with the feed's cost.
+- **Measured** (x-left, save 6, 2026-12-04): Toast, the window opened in snapshot 2038, was closed at the next
+  boundary while still opening, gone in 2040; control in 2043, 5 updates after the window (6 in German). Classic, a
+  press as soon as the text was shown (2053): closed in 2061, control in 2065, 18 updates after the window and 12
+  after the press. Both give two Antidotes and nothing on a second try. The feed's GPU cost: empty and three-row
+  windows alike at 1.85 ms GPU, 3.2-3.4 ms a frame (others 2.8% of the GPU, shader clock 800 MHz throughout).
+- **Not covered:** `0x01a7` (gives silently, 7 calls in 5 scripts; a toast for it needs its own rule) and the
+  ability teacher `0x0216` (left as the game shows it). **Untested:** the equipment-full discard menu after a chest
+  (no developer save near a chest has a full equipment inventory); the core reports it (flag 2) and leaves the
+  native's own tail to open the menu.
 
 ## Checks
 
