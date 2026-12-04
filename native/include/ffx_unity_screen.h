@@ -22,7 +22,9 @@ int32_t ffxu_dream_filter(ffxu_game *g, int64_t update, ffxu_buf *out);
 /* The battle-entry transition (the field breaking into glass) as of update's
  * boundary (negative: the newest): what BrokenScreenEffect_render (0x006d5680)
  * drew in that update. "BRKS", then LE32 words: the update it is of, the renders
- * that drew, the frame captures (BrokenScreenEffect_captureFrame 0x006d4e20), +5
+ * that drew, the frame captures (BrokenScreenEffect_captureFrame 0x006d4e20),
+ * the glass set-ups (graphicBrokenScreenInitializeBlockDataWithGivenBuffer
+ * 0x00639470, one update before the first piece, the field still shown), +5
  * (armed) and +6 (one draw per arming) before the last drawing render, its
  * opacity (+8, f32 bits), the battle status byte (0x0112a8e0), g_PauseOn, the
  * effect's render target width and height (+0x6c, +0x70), the piece count; then per piece its two halves (the first textured with the

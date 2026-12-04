@@ -15,7 +15,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// </summary>
     public sealed class BattleShatter
     {
-        public const int HeaderBytes = 48, Verts = 8, HalfBytes = 4 + 64 + Verts * (12 + 8 + 16), PieceBytes = 2 * HalfBytes;
+        public const int HeaderBytes = 52, Verts = 8, HalfBytes = 4 + 64 + Verts * (12 + 8 + 16), PieceBytes = 2 * HalfBytes;
 
         /// <summary>One half of a piece: its vertices (6 or 8), matrix, and per vertex position, UV and colour.</summary>
         public struct Half
@@ -31,6 +31,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         /// <summary>Renders that drew the pieces this update, and frame captures (the glass is made of that frame).</summary>
         public uint Renders { get; private set; }
         public uint Captures { get; private set; }
+        /// <summary>The glass was set up this update (<c>graphicBrokenScreenInitializeBlockDataWithGivenBuffer</c>): the
+        /// first piece draws next update, and the field is still on screen now.</summary>
+        public uint Setups { get; private set; }
         /// <summary><c>+5</c> (armed) and <c>+6</c> (one draw per arming: the pieces thin out and fall).</summary>
         public bool Armed { get; private set; }
         public bool Once { get; private set; }
@@ -48,7 +51,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
 
         public void Clear()
         {
-            Update = 0; TargetWidth = 0; TargetHeight = 0; Renders = 0; Captures = 0; Armed = false; Once = false; Opacity = 0; BattleStatus = 0; Paused = false;
+            Update = 0; TargetWidth = 0; TargetHeight = 0; Renders = 0; Captures = 0; Setups = 0; Armed = false; Once = false; Opacity = 0; BattleStatus = 0; Paused = false;
             Pieces.Clear();
         }
 
@@ -57,11 +60,11 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         {
             Clear();
             if (bytes.Length < HeaderBytes || bytes[0] != 'B' || bytes[1] != 'R' || bytes[2] != 'K' || bytes[3] != 'S') return false;
-            uint count = W(bytes, 44);
+            uint count = W(bytes, 48);
             if (count > 4096 || bytes.Length < HeaderBytes + PieceBytes * (long)count) return false;
-            Update = W(bytes, 4); Renders = W(bytes, 8); Captures = W(bytes, 12); Armed = W(bytes, 16) != 0; Once = W(bytes, 20) != 0;
-            Opacity = F(bytes, 24); BattleStatus = W(bytes, 28); Paused = W(bytes, 32) != 0;
-            TargetWidth = (int)Math.Min(W(bytes, 36), 1u << 15); TargetHeight = (int)Math.Min(W(bytes, 40), 1u << 15);
+            Update = W(bytes, 4); Renders = W(bytes, 8); Captures = W(bytes, 12); Setups = W(bytes, 16); Armed = W(bytes, 20) != 0; Once = W(bytes, 24) != 0;
+            Opacity = F(bytes, 28); BattleStatus = W(bytes, 32); Paused = W(bytes, 36) != 0;
+            TargetWidth = (int)Math.Min(W(bytes, 40), 1u << 15); TargetHeight = (int)Math.Min(W(bytes, 44), 1u << 15);
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderBytes + PieceBytes * i;

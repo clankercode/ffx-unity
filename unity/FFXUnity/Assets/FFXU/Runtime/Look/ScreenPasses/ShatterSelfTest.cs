@@ -15,7 +15,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// <list type="bullet">
     /// <item>the game is stuck (no new update for 5 s), or the time runs out (<c>--selftest-timeout</c>, 120 s);</item>
     /// <item>the battle starts with no transition frames (the game drew no pieces), or FFXU drew none of them;</item>
-    /// <item>the pieces do not fall (their opacity never drops below 1 before the battle).</item>
+    /// <item>the pieces do not fall (their opacity never drops below 1 before the battle);</item>
+    /// <item>the glass was not copied in the two updates before the first piece (<see cref="ShatterCopy"/>).</item>
     /// </list>
     /// <c>--shatter-trace=FILE</c> writes one line per update (the raw state) for study; <c>--shatter-shots=DIR</c>
     /// writes a picture a frame while the pieces draw (a 60 fps cap) for the clip.
@@ -68,7 +69,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             var trace = tracePath != null ? new StringBuilder() : null;
             string? shots = GameSettings.Arg("shatter-shots");
             if (shots != null) { Directory.CreateDirectory(shots); Application.targetFrameRate = 60; QualitySettings.vSyncCount = 0; }
-            int gameUpdates = 0, framesBefore = _runtime.ShatterFramesDrawn, maxPieces = 0, shot = 0;
+            int gameUpdates = 0, framesBefore = _runtime.ShatterFramesDrawn, missedBefore = _runtime.MissedSetUps, copiesBefore = _runtime.CopiesMade, maxPieces = 0, shot = 0;
             uint lastSeen = 0, firstUpdate = 0, lastDrawnUpdate = 0;
             float minOpacity = 2;
             bool sampled = false;
@@ -105,10 +106,12 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             }
             if (trace != null) { Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(tracePath!))!); File.WriteAllText(tracePath!, trace.ToString()); }
             int ffxuFrames = _runtime.ShatterFramesDrawn - framesBefore;
-            string summary = string.Format(CultureInfo.InvariantCulture, "{0} transition update(s) {1}..{2}, up to {3} pieces, opacity down to {4:F2}, FFXU drew {5} frame(s), {6} picture(s)",
-                gameUpdates, firstUpdate, lastDrawnUpdate, maxPieces, minOpacity, ffxuFrames, shot);
+            int missed = _runtime.MissedSetUps - missedBefore;
+            string summary = string.Format(CultureInfo.InvariantCulture, "{0} transition update(s) {1}..{2}, up to {3} pieces, opacity down to {4:F2}, FFXU drew {5} frame(s), {6} picture(s); glass copied at update {7} ({8} cop(ies), {9})",
+                gameUpdates, firstUpdate, lastDrawnUpdate, maxPieces, minOpacity, ffxuFrames, shot, _runtime.CopiedUpdate, _runtime.CopiesMade - copiesBefore, _runtime.Copy.Current);
             if (gameUpdates == 0) { Finish(false, "the battle started with no transition frames: " + summary); yield break; }
             if (ffxuFrames == 0) { Finish(false, "the game drew the transition but FFXU drew none of it: " + summary); yield break; }
+            if (missed > 0) { Finish(false, "the glass was not copied in the two updates before the first piece (an older or black picture): " + summary); yield break; }
             if (minOpacity >= 1) { Finish(false, "the pieces never fell (opacity stayed 1): " + summary); yield break; }
             Finish(true, summary);
         }
@@ -117,9 +120,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         {
             var b = new StringBuilder();
             // the game's target for the pieces beside FFXU's own frame (the window), to tell game space from window space
-            b.Append(string.Format(CultureInfo.InvariantCulture, "{0} renders {1} captures {2} armed {3} once {4} opacity {5:F3} battle {6} paused {7} target {9}x{10} window {11}x{12} pieces {8}",
+            b.Append(string.Format(CultureInfo.InvariantCulture, "{0} renders {1} captures {2} setups {13} armed {3} once {4} opacity {5:F3} battle {6} paused {7} target {9}x{10} window {11}x{12} pieces {8}",
                 sh.Update, sh.Renders, sh.Captures, sh.Armed ? 1 : 0, sh.Once ? 1 : 0, sh.Opacity, sh.BattleStatus, sh.Paused ? 1 : 0, sh.Pieces.Count,
-                sh.TargetWidth, sh.TargetHeight, Screen.width, Screen.height));
+                sh.TargetWidth, sh.TargetHeight, Screen.width, Screen.height, sh.Setups));
             if (sh.Pieces.Count > 0) b.Append(" first ").Append(HalfText(sh.Pieces[0].First));
             return b.ToString();
         }
