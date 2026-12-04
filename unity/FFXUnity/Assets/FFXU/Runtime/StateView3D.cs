@@ -33,11 +33,21 @@ namespace FFXU.Runtime
         private readonly Dictionary<Renderer, (int Kind, Vector2 Last)> _morphs = new();
         private readonly Dictionary<ushort, ActorNode> _actors = new();
         private readonly List<ushort> _missing = new();
+        private readonly HashSet<ushort> _liveSlots = new();
         private readonly List<(string Name, ActorNode Node)> _actorPool = new();
         private long _decoded = -1;
         private float _globalTime = -1;
         private BesaidTest? _test;
         private readonly bool _noMorph = GameSettings.Flag("no-morph");
+        /// <summary><c>--no-hold</c>: show the map the moment it is ready, as before (the pop-in check's before clip).</summary>
+        private readonly bool _noHold = GameSettings.Flag("no-hold");
+        private readonly Dictionary<string, List<Task<ClassicLibrary.Instance?>>> _staging = new();
+        private readonly List<(string Name, ActorNode Node)> _ready = new();
+        private double _wantShow = -1;
+        private bool _holdLogged;
+        private int _revealFrame = -1;
+        private string _revealLevel = "";
+        private const double HoldLimit = 8;
         public string MapLevel { get; private set; } = "";
         /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
         internal ClassicLibrary? Library => _library;
@@ -46,6 +56,13 @@ namespace FFXU.Runtime
         public int ObjectsPlaced { get; private set; }
         public int ObjectsUnmatched { get; private set; }
         public int ModelsPending { get; private set; }
+        /// <summary>
+        /// Characters the game had placed (drawn, with a model) on a room's first frame who were not drawing yet.
+        /// Empty when the room waited for them. <c>--no-hold</c> is the old reveal, for the before clip.
+        /// </summary>
+        public readonly List<string> PopIns = new();
+        /// <summary>How long the last reveal waited for characters after the map was otherwise ready, in milliseconds (0: nothing missing).</summary>
+        public double RevealHoldMs { get; private set; }
         public static StateView3D? Instance { get; private set; }
         public static Camera? ClassicCamera => Instance?._camera;
         public bool HideCharacters { get; private set; }
@@ -103,7 +120,9 @@ namespace FFXU.Runtime
             if (_camera == null) StartCamera();
             _library.Poll();
             var view = host.View;
-            UpdateMap(s);
+            // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
+            if (MapLevel != s.World.Level) PrepareIncoming(view);
+            UpdateMap(s, view);
             _prefetch.Tick(_library, host.Game, s, MapLevel);
             // Keep the previous world and its camera until the incoming map is ready.
             if (MapLevel != s.World.Level) return;
@@ -133,12 +152,13 @@ namespace FFXU.Runtime
             UpdateObjects(view, s);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             UpdateActors(view);
+            NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             PoseMs = PoseMs <= 0 ? ms : PoseMs + (ms - PoseMs) * .03;
         }
 
-        private void UpdateMap(Snapshot s)
+        private void UpdateMap(Snapshot s, GameStateView view)
         {
             var level = s.World.Level;
             if (!MapPrefetch.IsMapLevel(level)) return;
@@ -146,16 +166,25 @@ namespace FFXU.Runtime
             if (_loadingMap?.IsCompleted == true)
             {
                 var model = Result(_loadingMap);
-                if (level == _loadingLevel && model != null) ShowMap(level, model);
-                else if (model != null) { Destroy(model.Root); _library!.Unload("map", _loadingLevel); }
-                _loadingMap = null;
+                if (level == _loadingLevel && model != null)
+                {
+                    // Keep the instance until the characters are ready: dropping it would load it again.
+                    if (MayReveal(view, level)) { ShowMap(level, model); _loadingMap = null; }
+                }
+                else
+                {
+                    if (model != null) { Destroy(model.Root); _library!.Unload("map", _loadingLevel); }
+                    _loadingMap = null;
+                }
             }
             if (MapLevel == level) return;
             if (level == _parkedLevel)
             {
+                if (!MayReveal(view, level)) return;
                 var parked = _parked;
                 _parked = null;
                 ShowMap(level, parked);
+                DropStale(level);
                 return;
             }
             var task = _library!.Load("map", level, quiet: true);
@@ -165,7 +194,24 @@ namespace FFXU.Runtime
                 _loadingMap = asset.Instantiate(transform, _cancel.Token);
             }
             else if ((_library.Failed("map", level) || task?.IsCompleted == true && Result(task) == null) && _layers.Ready(level))
+            {
+                if (!MayReveal(view, level)) return;
                 ShowMap(level, null);
+                DropStale(level);
+            }
+        }
+
+        /// <summary>A room that revealed without the instance in flight (parked, or layers only) drops that instance.</summary>
+        private void DropStale(string level)
+        {
+            if (_loadingMap == null) return;
+            if (_loadingMap.IsCompleted)
+            {
+                var model = Result(_loadingMap);
+                if (model != null) { Destroy(model.Root); if (_loadingLevel != level) _library!.Unload("map", _loadingLevel); }
+            }
+            else _loadingMap.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) UnityEngine.Object.Destroy(late.Root); }, TaskScheduler.FromCurrentSynchronizationContext());
+            _loadingMap = null;
         }
         private static T? Result<T>(Task<T?> task) where T : class => task.IsCompletedSuccessfully ? task.Result : null;
         private void ShowMap(string level, ClassicLibrary.Instance? model)
@@ -186,7 +232,176 @@ namespace FFXU.Runtime
             }
             _layers.Show(level);
             IndexObjects();
-            Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")}");
+            Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
+        }
+
+        /// <summary>
+        /// True when every character the game is drawing in <paramref name="view"/> already has an instance (or the
+        /// model failed), so revealing now is no slower than revealing the moment the map is ready. A model still
+        /// coming holds the previous picture (and the loading screen, once its delay has passed). <c>--no-hold</c>
+        /// never holds. After <see cref="HoldLimit"/> the room shows anyway, and the miss is logged.
+        /// </summary>
+        private bool MayReveal(GameStateView view, string level)
+        {
+            if (_noHold || IncomingReady(view))
+            {
+                RevealHoldMs = _wantShow < 0 ? 0 : (Time.realtimeSinceStartupAsDouble - _wantShow) * 1000;
+                _wantShow = -1;
+                _holdLogged = false;
+                return true;
+            }
+            if (_wantShow < 0) _wantShow = Time.realtimeSinceStartupAsDouble;
+            double held = Time.realtimeSinceStartupAsDouble - _wantShow;
+            if (held > HoldLimit)
+            {
+                RevealHoldMs = held * 1000;
+                Debug.LogWarning($"ffx: map {level} shown after {HoldLimit:F0}s with characters still coming");
+                _wantShow = -1;
+                return true;
+            }
+            if (!_holdLogged)
+            {
+                _holdLogged = true;
+                Debug.Log($"ffx: holding {level} until the characters the game placed are ready to draw");
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The reveal rule, without a scene: nothing still coming, and every placed model is ready or failed.
+        /// <paramref name="noHold"/> is the old behaviour.
+        /// </summary>
+        internal static bool RevealNow(int placed, int ready, int failed, int coming, bool noHold) =>
+            noHold || coming == 0 && ready + failed >= placed;
+
+        /// <summary>Models the incoming snapshot draws that do not yet have an instance, and how many do.</summary>
+        private (int Placed, int Ready, int Failed, int Coming) Incoming(GameStateView view)
+        {
+            var need = new Dictionary<string, int>();
+            int placed = 0, failed = 0;
+            foreach (var f in view.Actors())
+            {
+                if (!f.Shown || f.Actor.Model.Length == 0) continue;
+                placed++;
+                if (_library != null && _library.Failed("chr", f.Actor.Model)) { failed++; continue; }
+                need.TryGetValue(f.Actor.Model, out int n);
+                need[f.Actor.Model] = n + 1;
+            }
+            int ready = 0, coming = 0;
+            foreach (var pair in need)
+            {
+                int have = Available(pair.Key);
+                ready += Math.Min(have, pair.Value);
+                int inflight = Inflight(pair.Key);
+                int missing = pair.Value - have;
+                if (missing > 0) coming += missing;
+                else if (inflight > 0) { /* a spare instantiate, not a miss */ }
+            }
+            return (placed, ready, failed, coming);
+        }
+
+        private bool IncomingReady(GameStateView view)
+        {
+            var c = Incoming(view);
+            return RevealNow(c.Placed, c.Ready, c.Failed, c.Coming, false);
+        }
+
+        private int Available(string model)
+        {
+            int n = 0;
+            foreach (var p in _actorPool) if (p.Name == model && p.Node.Instance != null) n++;
+            foreach (var p in _ready) if (p.Name == model && p.Node.Instance != null) n++;
+            foreach (var a in _actors.Values) if (a.Model == model && a.Instance != null) n++;
+            return n;
+        }
+
+        private int Inflight(string model) => _staging.TryGetValue(model, out var list) ? list.Count : 0;
+
+        /// <summary>
+        /// While the new room is not shown, instantiate the models the game is drawing there, hidden, one completion
+        /// a frame so the old picture does not hitch. They sit in <see cref="_ready"/> until the reveal claims them.
+        /// </summary>
+        private void PrepareIncoming(GameStateView view)
+        {
+            if (_noHold || _library == null) return;
+            DrainStaging();
+            var need = new Dictionary<string, int>();
+            foreach (var f in view.Actors())
+            {
+                if (!f.Shown || f.Actor.Model.Length == 0 || _library.Failed("chr", f.Actor.Model)) continue;
+                need.TryGetValue(f.Actor.Model, out int n);
+                need[f.Actor.Model] = n + 1;
+            }
+            int started = 0;
+            foreach (var pair in need)
+            {
+                // One new instantiate a frame: a room of models must not hitch the picture still showing.
+                if (started >= 1) break;
+                int missing = pair.Value - Available(pair.Key) - Inflight(pair.Key);
+                if (missing > 0) { StartStage(pair.Key); started++; }
+            }
+        }
+
+        private void StartStage(string model)
+        {
+            var asset = _library!.Load("chr", model);
+            if (asset is not { IsCompletedSuccessfully: true } || asset.Result == null) return;
+            if (!_staging.TryGetValue(model, out var list)) _staging[model] = list = new();
+            list.Add(asset.Result.Instantiate(transform, _cancel.Token));
+        }
+
+        private void DrainStaging()
+        {
+            var done = new List<string>();
+            int parked = 0;
+            foreach (var pair in _staging)
+            {
+                var list = pair.Value;
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    if (!list[i].IsCompleted) continue;
+                    if (parked >= 1) continue;
+                    var inst = Result(list[i]);
+                    list.RemoveAt(i);
+                    if (inst != null) { ParkReady(pair.Key, inst); parked++; }
+                }
+                if (list.Count == 0) done.Add(pair.Key);
+            }
+            foreach (var name in done) _staging.Remove(name);
+        }
+
+        private void ParkReady(string model, ClassicLibrary.Instance inst)
+        {
+            var root = new GameObject("Actor " + model);
+            root.transform.SetParent(transform, false);
+            root.SetActive(false);
+            inst.Root.transform.SetParent(root.transform, false);
+            inst.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
+            inst.Root.SetActive(true);
+            var node = new ActorNode(root, 0, model) { Instance = inst, Bones = new BoneDriver(inst) };
+            _ready.Add((model, node));
+        }
+
+        private void NoteReveal(GameStateView view, Snapshot s)
+        {
+            if (MapLevel != s.World.Level || MapLevel == _revealLevel && _revealFrame == Time.frameCount) return;
+            if (_revealLevel == MapLevel) return;
+            _revealLevel = MapLevel;
+            _revealFrame = Time.frameCount;
+            int placed = 0, drawing = 0;
+            foreach (var f in view.Actors())
+            {
+                if (!f.Shown || f.Actor.Model.Length == 0) continue;
+                placed++;
+                bool on = _actors.TryGetValue(f.Actor.Slot, out var n) && n.Instance != null && n.Root.activeInHierarchy;
+                if (on) drawing++;
+                else if (_library == null || !_library.Failed("chr", f.Actor.Model))
+                {
+                    if (PopIns.Count < 32)
+                        PopIns.Add($"{MapLevel} {f.Actor.Model}#{f.Actor.Slot} not drawing on the room's first frame");
+                }
+            }
+            Debug.Log($"ffx: room {MapLevel} first frame: {drawing}/{placed} placed character(s) drawing, hold {RevealHoldMs:F0} ms");
         }
         private void IndexObjects()
         {
@@ -318,6 +533,8 @@ namespace FFXU.Runtime
         private void UpdateActors(GameStateView view)
         {
             int models = 0, posed = 0, pending = 0, attaches = 0;
+            // Hand models the new room does not use back first, so its party takes them instead of loading copies.
+            RetireUnseen(view);
             foreach (var n in _actors.Values) n.Seen = false;
             foreach (var f in view.Actors())
             {
@@ -340,6 +557,8 @@ namespace FFXU.Runtime
                         attaches++;
                     }
                 }
+                else if (n.Instance != null && !n.Instance.Root.activeSelf)
+                    n.Instance.Root.SetActive(true);
                 if (n.Instance == null && n.Loading == null && a.Model.Length != 0
                     && _library!.Load("chr", a.Model)?.IsCompletedSuccessfully == true)
                 {
@@ -357,10 +576,18 @@ namespace FFXU.Runtime
                 models++;
                 posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha);
             }
-            _missing.Clear();
-            foreach (var pair in _actors) if (!pair.Value.Seen) _missing.Add(pair.Key);
-            foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
             Posed = (models, posed); ModelsPending = pending;
+        }
+
+        /// <summary>Actors the snapshot no longer has go back to the pool before the new room rents.</summary>
+        private void RetireUnseen(GameStateView view)
+        {
+            _liveSlots.Clear();
+            foreach (var f in view.Actors()) _liveSlots.Add(f.Actor.Slot);
+            _missing.Clear();
+            foreach (var pair in _actors)
+                if (!_liveSlots.Contains(pair.Key)) _missing.Add(pair.Key);
+            foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
         }
         /// <summary>
         /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
@@ -407,6 +634,11 @@ namespace FFXU.Runtime
         }
         private ActorNode Rent(string model, ushort id)
         {
+            for (int i = _ready.Count - 1; i >= 0; i--)
+                if (_ready[i].Name == model)
+                {
+                    var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id; return n;
+                }
             for (int i = _actorPool.Count - 1; i >= 0; i--)
                 if (_actorPool[i].Name == model)
                 {
