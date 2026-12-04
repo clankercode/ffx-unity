@@ -7,7 +7,8 @@
 #   tools/ffx-rust-source.sh [--write-config]
 #
 # Prints the resolved ffx-rust directory path to stdout.
-# Set FFX_RUST_DIR to override the directory (skips export/patching).
+# Set FFX_RUST_DIR to override the directory (skips export/patching). It must be a patched copy
+# (it has .ffxu-patched-ready) unless FFXU_ALLOW_UNPATCHED=1 is set.
 set -euo pipefail
 
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -83,6 +84,14 @@ if [[ -n "${FFX_RUST_DIR:-}" ]]; then
         exit 1
     fi
     resolved="$(cd -- "$FFX_RUST_DIR" && pwd)"
+    # An override without the carried patches would build without the host heap fix and say nothing
+    # (the old rule set FFX_RUST_DIR to upstream/ffx-rust): refuse unless asked for on purpose.
+    if [[ ! -f "$resolved/.ffxu-patched-ready" && "${FFXU_ALLOW_UNPATCHED:-}" != 1 ]]; then
+        printf 'ffx-rust-source: FFX_RUST_DIR=%s is not a patched copy (no .ffxu-patched-ready), so the\n' "$resolved" >&2
+        printf '  carried patches (docs/upstream/carried-patches.txt) would be missing. Unset FFX_RUST_DIR to\n' >&2
+        printf '  use the patched copy, or set FFXU_ALLOW_UNPATCHED=1 to build unpatched on purpose.\n' >&2
+        exit 1
+    fi
     if (( write_config )); then
         write_cargo_config "$resolved"
     fi
