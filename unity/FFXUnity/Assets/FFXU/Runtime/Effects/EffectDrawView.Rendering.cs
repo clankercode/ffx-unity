@@ -38,6 +38,24 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane R1, for the checks: the stable effect id of a draw of the capture, or null.</summary>
         internal string IdOf(int draw) => _owners.IdAt(draw, _level);
         internal uint FxOwner(int draw) => _fxOwnersLength >= 8 + 4 * draw && U32(_fxOwners, 0) == Capture.Draws.Count ? U32(_fxOwners, 4 + 4 * draw) : 0;
+        private static int _frameBufferLogged;
+        // One line per run: the UVs a FrameBuffer draw actually carries, so a shifted sample can be told from a flip.
+        private static void NoteFrameBuffer(Frame frame, Draw d)
+        {
+            if (_frameBufferLogged >= 3 || d.Vertices <= 0) return;
+            float minU = float.MaxValue, minV = float.MaxValue, maxU = float.MinValue, maxV = float.MinValue;
+            int n = Math.Min(d.First + d.Vertices, frame.Uvs.Length);
+            for (int i = d.First; i < n; i++)
+            {
+                var uv = frame.Uvs[i];
+                if (uv.x < minU) minU = uv.x;
+                if (uv.y < minV) minV = uv.y;
+                if (uv.x > maxU) maxU = uv.x;
+                if (uv.y > maxV) maxV = uv.y;
+            }
+            _frameBufferLogged++;
+            Debug.Log($"ffx framebuffer uv: pass {d.Pass} verts {d.Vertices} u {minU:F3}..{maxU:F3} v {minV:F3}..{maxV:F3}");
+        }
         /// <summary>
         /// Lane R1: called once the capture to show is chosen, before its draws are gone through. The game's events
         /// are taken again here: every event whose effect is in this capture has fired by now, while the poll at the
@@ -152,7 +170,7 @@ namespace FFXU.Runtime.Effects
                 if (state.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) { used = first; continue; }
                 var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch);
                 if (!material) { used = first; continue; }
-                if (fb) NeedsCopy[d.Pass] = true;
+                if (fb) { NeedsCopy[d.Pass] = true; NoteFrameBuffer(Capture, d); }
                 if (state.Textured && textureKey.Length != 0) { textured++; _shownTextures.Add(textureKey); }
                 if (id != null) _shownIds.Add(id);
                 drawn++;

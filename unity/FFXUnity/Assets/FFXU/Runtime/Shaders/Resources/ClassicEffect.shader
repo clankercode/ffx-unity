@@ -54,6 +54,10 @@ Shader "FFXU/Classic/Effect"
             float4 Frag(Varyings i):SV_Target {
                 float4 t=1;
                 #if FFX_FRAME_BUFFER
+                    // Same copy as the distortion grid, and the same y-down UVs (v = 0 is the
+                    // top of the screen: the DTT copy's first row is the screen's top). Flip
+                    // only where that copy's v = 0 is the visual bottom. Vulkan's copy reads
+                    // v = 0 at the visual top: the grid flip proved that (save 4 inverted).
                     float2 uv=i.uv;
                     #if !UNITY_UV_STARTS_AT_TOP
                         uv.y=1-uv.y;
