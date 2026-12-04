@@ -26,6 +26,9 @@ Shader "FFXU/Classic/ScreenEffects"
         struct Attributes { float3 p:POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; };
         struct Varyings { float4 p:SV_POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; };
         Varyings Grid(Attributes i) {
+            // Captured UVs are already y-down (ffx-host applies the shader's 1-v).
+            // Flip only on OpenGL. On Vulkan the copy's v = 0 is the visual top:
+            // flipping there inverts the screen (save 4, cdsp07, held update 373).
             Varyings o; o.p=float4(i.p.x*2-1,1-i.p.y*2,0,1); o.uv=i.uv; o.c=i.c;
             #if !UNITY_UV_STARTS_AT_TOP
                 o.uv.y=1-o.uv.y;
