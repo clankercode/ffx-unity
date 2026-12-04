@@ -120,6 +120,8 @@ int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
+/* The speed the game runs at now: ffxu_speed, or a full-screen movie's cap below it. */
+double ffxu_speed_running(ffxu_game *g);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
  * the mix's stretch rate now: a stock movie's picture clock. */

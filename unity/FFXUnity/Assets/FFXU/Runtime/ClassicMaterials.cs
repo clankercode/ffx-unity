@@ -76,6 +76,33 @@ namespace FFXU.Runtime
             m.SetFloat("_Cull", (int)s.Cull); m.SetFloat("_ZTest", (int)s.Test); m.SetFloat("_ZWrite", s.Write ? 1 : 0);
             m.SetFloat("_SrcBlend", (int)s.Src); m.SetFloat("_DstBlend", (int)s.Dst); m.SetFloat("_BlendOp", (int)s.Op);
         }
+        /// <summary>
+        /// Applies the game's runtime render-order class (<c>MorphManager_registerClusterMorphs</c> adds 100,000,000
+        /// to every map instance with <c>m_DObjKind == 1</c>, such as Zanarkand's sky domes, so they sort first).
+        /// </summary>
+        internal static long EffectiveRenderOrder(long renderOrder, long dobjKind) =>
+            dobjKind == 1 && renderOrder < 100_000_000L ? renderOrder + 100_000_000L : renderOrder;
+
+        /// <summary>
+        /// Maps FFX's <c>m_render_order</c> (including the 100,000,000 <c>m_DObjKind == 1</c> class) to Unity's
+        /// render queue: <c>ro / 1e8 == 1</c> first (2600..3099), others second (3100..3599), ordered by
+        /// <c>ro % 1000</c> ascending then <c>(ro % 100000) / 1000</c> ascending (<c>PCheckVisibleBoundsJob_compareEntries</c>).
+        /// </summary>
+        internal static int RenderQueue(long order, bool layer, bool post, bool blend)
+        {
+            if (layer) return 2510;
+            if (post) return 3800;
+            if (!blend) return 2000;
+            long positive = order < 0 ? 0 : order;
+            int bucket = positive / 100_000_000L == 1 ? 2600 : 3100;
+            int low = (int)(positive % 1000);
+            int thousands = (int)((positive % 100_000) / 1000);
+            int offset = low < 50
+                ? low * 8 + Math.Min(7, thousands)
+                : 400 + Math.Min(99, low - 50);
+            return bucket + offset;
+        }
+
         public static Material Apply(MaterialExtras x, Texture2D? texture, long order, bool actor, bool layers)
         {
             bool water = IsWater(x);
@@ -97,8 +124,7 @@ namespace FFXU.Runtime
                 // The reference shader's R24G8 channel read is not the camera depth test here.
             }
             ApplyState(m, s);
-            m.renderQueue = layer ? 2510 : s.Post ? 3800 : s.Blend
-                ? 2600 + (order / 100000000L == 1 ? 0 : 500) + (int)(order % 1000) / 3 : 2000;
+            m.renderQueue = RenderQueue(order, layer, s.Post, s.Blend);
             if (texture != null) m.SetTexture("_Tex", texture);
             m.SetVector("_MaterialColour", Vector(x.Floats("MaterialColour", One)));
             m.SetVector("_Emissiveness", pass?.PsReads?.Contains("MaterialEmissiveness") == false ? Vector4.zero : Vector(x.Floats("MaterialEmissiveness", Zero)));

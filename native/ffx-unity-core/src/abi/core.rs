@@ -315,6 +315,11 @@ pub unsafe extern "C" fn ffxu_movie_heard(rate: *mut f64) -> f64 {
 pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {
     unsafe { with_game(g, |g| g.speed()) }
 }
+/// The speed the game runs at now: [`ffxu_speed`] (what was asked), or a full-screen movie's cap below it (B18).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_speed_running(g: *mut Game) -> f64 {
+    unsafe { with_game(g, |g| g.running_speed()) }
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_set_paused(g: *mut Game, on: i32) -> i32 {
