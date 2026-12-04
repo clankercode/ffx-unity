@@ -62,6 +62,10 @@ namespace FFXU.Runtime
         [NonSerialized] public bool RemasteredEffects = FxSwitch("fx-remaster"), RemasteredPyreflies = FxSwitch("fx-pyreflies"), RemasteredFootsteps = FxSwitch("fx-footsteps");
         private static bool FxSwitch(string name) => !bool.TryParse(GameSettings.Arg(name), out bool on) || on;
 
+        // lane B16 (pickup-toasts): "Item pickups: Toast / Classic message" on the Game page. False (the default): what a
+        // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
+        public bool ClassicPickups;
+
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 
