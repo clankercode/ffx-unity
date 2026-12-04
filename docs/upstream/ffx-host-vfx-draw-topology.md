@@ -12,6 +12,12 @@ old captures. Unity's local pre-capture scan can go away once this is pinned.
 (`ffx-vfx/src/slots.rs`). Consumers should render kind 1 as indexed lines
 and keep it in separate batches from triangles. This observation does not
 establish the correct handling of every other kind; audit those separately.
+Kind alone does not find point lists: the `opus_0582` dot and break-spark
+point instances write kind 0 explicitly (`slots.rs`, `hi_opus.rs`), and
+ordinary triangle render data is not known to differ from them by kind
+(the chr shadow blocks are kind 2, `h4_j5.rs`). Frontends still draw those
+point lists as triangles; their capture needs whatever the draw uses to
+pick its primitive, not only `+0xb8`.
 
 At the original save 53 checkpoint, both frontends interpret the two rain
 index lists as triangles, creating large gray sheets. A frozen Unity probe

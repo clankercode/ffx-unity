@@ -85,7 +85,7 @@ mod tests {
     use ffx_host::vfx::{Draw, TABLE};
 
     #[test]
-    fn samples_line_kind_before_matching_captured_draw_order() {
+    fn line_scan_snapshots_kinds_and_maps_each_draw() {
         let arena = Arena::new().unwrap();
         arena.map(TABLE & !0xfff, 0x1000, "table pointer").unwrap();
         arena.map(0x10000, 0x1000, "draw fixture").unwrap();

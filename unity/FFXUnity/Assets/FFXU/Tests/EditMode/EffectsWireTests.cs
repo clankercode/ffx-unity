@@ -124,4 +124,38 @@ public sealed class EffectsWireTests
         Assert.That(frame.Index(frame.Bytes.Length - 1), Is.False);
         Assert.That(frame.Segments, Is.Empty);
     }
+
+    // Render data kind 1 (the game's rain) holds two indices per line; grouping them in threes made grey sheets.
+    [Test]
+    public void LineListDrawsEmitIndexPairsAndTrianglesKeepTheirWinding()
+    {
+        var f = new EffectDrawView.Frame();
+        for (int i = 0; i < 6; i++) { f.Positions[i] = new Vector3(i, 0, 0); f.Colours[i] = Color.white; }
+        f.Positions[5] = new Vector3(1e8f, 0, 0); // invalid: the primitives naming it are dropped
+        // lines (0,1), (2,2) degenerate, (3,9) out of range, (4,5) invalid vertex, (1,3), then an odd trailing index
+        int[] lineIndices = { 0, 1, 2, 2, 3, 9, 4, 5, 1, 3, 4 };
+        // triangles (0,1,2), (0,0,1) degenerate, then a trailing partial pair
+        int[] triangleIndices = { 0, 1, 2, 0, 0, 1, 3, 4 };
+        lineIndices.CopyTo(f.Indices, 0);
+        triangleIndices.CopyTo(f.Indices, lineIndices.Length);
+        var lines = new EffectDrawView.Draw { LineList = true, First = 0, Vertices = 6, IndexFirst = 0, IndexCount = lineIndices.Length };
+        var triangles = new EffectDrawView.Draw { First = 0, Vertices = 6, IndexFirst = lineIndices.Length, IndexCount = triangleIndices.Length };
+        var output = new int[32];
+
+        int used = EffectDrawView.AppendPrimitives(f, lines, output, 0);
+        Assert.That(Slice(output, 0, used), Is.EqualTo(new[] { 0, 1, 1, 3 }), "one index pair per valid line");
+        int end = EffectDrawView.AppendPrimitives(f, triangles, output, used);
+        Assert.That(Slice(output, used, end), Is.EqualTo(new[] { 0, 2, 1 }), "a triangle per three indices, winding reversed");
+
+        var offset = new EffectDrawView.Draw { LineList = true, First = 2, Vertices = 2, IndexFirst = 0, IndexCount = 2 };
+        Assert.That(EffectDrawView.AppendPrimitives(f, offset, output, 0), Is.EqualTo(2));
+        Assert.That(Slice(output, 0, 2), Is.EqualTo(new[] { 2, 3 }), "indices are local to the draw's first vertex");
+    }
+
+    private static int[] Slice(int[] array, int from, int to)
+    {
+        var part = new int[to - from];
+        System.Array.Copy(array, from, part, 0, part.Length);
+        return part;
+    }
 }

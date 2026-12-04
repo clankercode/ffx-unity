@@ -143,25 +143,7 @@ namespace FFXU.Runtime.Effects
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
                 int first = used;
-                for (int k = 0; k <= d.IndexCount - stride; k += stride)
-                {
-                    int a = Capture.Indices[d.IndexFirst + k], b = Capture.Indices[d.IndexFirst + k + 1];
-                    if (a >= d.Vertices || b >= d.Vertices || a == b) continue;
-                    a += d.First; b += d.First;
-                    if (!ValidVertex(a) || !ValidVertex(b)) continue;
-                    if (d.LineList)
-                    {
-                        _indices[used++] = a; _indices[used++] = b;
-                    }
-                    else
-                    {
-                        int c = Capture.Indices[d.IndexFirst + k + 2];
-                        if (c >= d.Vertices) continue;
-                        c += d.First;
-                        if (a == c || b == c || !ValidVertex(c)) continue;
-                        _indices[used++] = a; _indices[used++] = c; _indices[used++] = b; // X mirror reverses winding.
-                    }
-                }
+                used = AppendPrimitives(Capture, d, _indices, used);
                 if (used == first) continue;
                 bool fb = d.Texture == FrameBufferName;
                 string textureKey = state.Textured ? d.Texture : "";
@@ -208,7 +190,39 @@ namespace FFXU.Runtime.Effects
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 40000f);
         }
 
-        private bool ValidVertex(int i) => ValidPoint(Capture.Positions[i]) && (KeepUnset || !Unset(Capture.Colours[i]));
+        /// <summary>
+        /// Appends draw <paramref name="d"/>'s primitives to <paramref name="indices"/> from <paramref name="used"/> on,
+        /// as capture-wide vertex indices, and returns the new count. A line-list draw (render data kind 1) gives two
+        /// indices per line, any other draw three per triangle with the winding reversed for the X mirror. Primitives
+        /// out of range, degenerate or with an invalid vertex are dropped; a trailing partial primitive is ignored.
+        /// </summary>
+        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used)
+        {
+            int stride = d.LineList ? 2 : 3;
+            for (int k = 0; k <= d.IndexCount - stride; k += stride)
+            {
+                int a = capture.Indices[d.IndexFirst + k], b = capture.Indices[d.IndexFirst + k + 1];
+                if (a >= d.Vertices || b >= d.Vertices || a == b) continue;
+                a += d.First; b += d.First;
+                if (!ValidVertex(capture, a) || !ValidVertex(capture, b)) continue;
+                if (d.LineList)
+                {
+                    indices[used++] = a; indices[used++] = b;
+                }
+                else
+                {
+                    int c = capture.Indices[d.IndexFirst + k + 2];
+                    if (c >= d.Vertices) continue;
+                    c += d.First;
+                    if (a == c || b == c || !ValidVertex(capture, c)) continue;
+                    indices[used++] = a; indices[used++] = c; indices[used++] = b; // X mirror reverses winding.
+                }
+            }
+            return used;
+        }
+
+        private static bool ValidVertex(Frame capture, int i) =>
+            ValidPoint(capture.Positions[i]) && (KeepUnset || !Unset(capture.Colours[i]));
 
         private static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
 
