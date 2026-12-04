@@ -235,13 +235,36 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   follows the models, not the number of battlers: four piranhas with the party
   (6 avatars) took 0.093 ms, Sahagin Chiefs (5) 0.082 ms, and the Sinscales
   of field 85 (5) 0.168 ms, the dearest seen and not looked into.
-- **The command window** names who is choosing, lists the game's commands or
-  targets with the game's own cursor, and ends with the game's help line for
-  what the cursor is on (`UiText.BattleHelp`). Under "Target" it names the one
-  battler aimed at, or "All enemies" / "All allies". A list longer than eight
-  rows (items, magic) shows eight around the cursor (`ListWindow.Top`) with a
-  line above and below saying how many more there are, so the window never
-  grows off the screen.
+- **The command window** names who is choosing and lists the game's commands or
+  targets with the game's own cursor. Under "Target" it names the one battler
+  aimed at, or "All enemies" / "All allies". Lane B21:
+  - **The game's grid.** The list is the open level's record as the native
+    battle view reads it (`ffxu_battle_view` version 3: the columns, each cell,
+    whether the game greys it, and the number it draws). Lists the game lays out
+    in two columns (Item, Magic, Skill) are drawn in two columns, because the
+    keys go to the game as they are: Down moves its cursor a whole line of
+    entries and Right one (ffx-rust's `dpad_move`). A long list shows whole lines
+    around the cursor (`ListWindow.Top`: eight rows, or five lines of a grid)
+    with a line above and below saying how many more there are.
+  - **Picks by pointer** walk the game's cursor from where the game has it
+    (`CommandList.Step`: the column first while the cell it reaches exists, then
+    the rows). Each tap is planned again from the game's cursor; a tap that took
+    it further from the row asked for ends the walk instead of swinging. A hover
+    picks only when the pointer itself moves (`PointerMoveEvent`), never when rows
+    move or change under a still pointer.
+  - **Empty cells** (`0x00ff`, and `0xffff`/`0xfffe`) are blank and can't be
+    picked. A kernel id with no name reads as hex only in development builds
+    (`UiText.Kernel`).
+  - **Counts.** An item's count (or a spell's MP, by the list's own part) sits at
+    the row's right, as the game draws it; no count where the game draws none.
+  - **The help line** for what the cursor is on (`UiText.BattleHelp`) is a box of
+    its own above the window, always two lines high, so the window never changes
+    size as the cursor moves.
+  - **Check:** `--selftest-battle-ui --battle-ui-walk --devsave=7` opens every
+    top command and, in each list in columns, picks the 1st, 2nd, 3rd and last
+    entries by key and by pointer, holds the pointer still while the keys move
+    the cursor away, and checks every shown cell; it fails 5 s after the walk
+    stops moving, saying where.
 - **The results** (`BattleEndView`) follow the game's own count, so Confirm, a
   click or a tap skips it as in the game. Each character has the bar to the
   next sphere level with a pip per level gained; "+N AP" and "+N gil" stay on

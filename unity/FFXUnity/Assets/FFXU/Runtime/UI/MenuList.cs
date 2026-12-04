@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using FFXU.Runtime.UI.Battle;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
@@ -11,6 +12,7 @@ namespace FFXU.Runtime.UI
         public void Set(int row, bool confirm) { _target = row; _confirm = confirm; }
         public void Clear() => _target = -1;
         internal bool ConfirmPending => _target >= 0 && _confirm;
+        internal int Target => _target;
         public int Next(int current, bool horizontal = false)
         {
             if (_target < 0 || current < 0) return 0;
@@ -19,6 +21,26 @@ namespace FFXU.Runtime.UI
             _target = -1;
             return _confirm ? 0x1c : 0;
         }
+
+        /// <summary>
+        /// The next tap toward the target in a list the game lays out in <paramref name="columns"/> columns (lane
+        /// B21): Down moves the game's cursor a whole row of entries and Right one, so the column is reached with
+        /// Left/Right and the row with Up/Down (<see cref="CommandList.Step"/>).
+        /// </summary>
+        public int Next(int current, int columns, int count = int.MaxValue)
+        {
+            if (_target < 0 || current < 0) return 0;
+            int step = CommandList.Step(current, _target, columns, count);
+            if (step != 0) return step;
+            _target = -1;
+            return _confirm ? 0x1c : 0;
+        }
+
+        /// <summary>Taps still needed from <paramref name="current"/> in a grid of <paramref name="columns"/> (0 there).</summary>
+        public int Distance(int current, int columns)
+        {
+            return _target < 0 ? 0 : CommandList.Distance(current, _target, columns);
+        }
     }
 
     internal sealed class MenuList
@@ -26,7 +48,7 @@ namespace FFXU.Runtime.UI
         private readonly List<Row> _rows = new();
         private readonly CursorIntent _intent = new();
         private readonly bool _horizontal;
-        private int _cursor = -1, _scope, _attempts, _shownRows;
+        private int _cursor = -1, _scope, _attempts, _shownRows, _columns, _hovered = -1, _distance = -1, _stalls;
         private double _lastRequest;
         private uint _sentAt;
         private bool _waiting;
@@ -34,6 +56,25 @@ namespace FFXU.Runtime.UI
         internal VisualElement Root { get; }
         internal int Cursor => _cursor;
         internal bool RichText { get; set; }
+        /// <summary>
+        /// The game's index of the first row shown (a list shown a window at a time), so the walk counts in the
+        /// game's own entries. Set before <see cref="Present"/>.
+        /// </summary>
+        internal int Base { get; set; }
+        /// <summary>The game's entries in the list (its last line may be short).</summary>
+        internal int Total { get; set; } = int.MaxValue;
+        /// <summary>The columns the game lays the list out in (0: a plain list walked one row a tap).</summary>
+        internal int Columns => _columns;
+        /// <summary>The walks that gave up because a tap took the game's cursor away from the row asked for.</summary>
+        internal int WrongWays { get; private set; }
+        /// <summary>The row asked for in the game's entries, -1 none (for the checks).</summary>
+        internal int Pending => _intent.Target;
+        /// <summary>For the checks: a shown row's box, text and whether it can be picked.</summary>
+        internal int ShownRows => _shownRows;
+        internal UnityEngine.Rect RowBound(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Element.worldBound : default;
+        internal string RowText(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text.text : "";
+        internal string RowCount(int i) => (uint)i < (uint)_rows.Count && _rows[i].Count != null && i < _shownRows ? _rows[i].Count.text : "";
+        internal bool RowActive(int i) => (uint)i < (uint)_rows.Count && i < _shownRows && _rows[i].Active;
 
         internal MenuList(VisualElement parent, string name, bool horizontal)
         {
@@ -44,7 +85,12 @@ namespace FFXU.Runtime.UI
         }
 
         internal void Present(IReadOnlyList<string> text, int cursor, int scope = 0, IReadOnlyList<bool> enabled = null, Action<int, bool> local = null)
+            => Present(text, cursor, scope, enabled, local, null);
+
+        /// <summary>As above, with <paramref name="counts"/>: a number right-aligned in each row (an item's count), "" none.</summary>
+        internal void Present(IReadOnlyList<string> text, int cursor, int scope, IReadOnlyList<bool> enabled, Action<int, bool> local, IReadOnlyList<string> counts)
         {
+            if (_scope != scope) _hovered = -1;
             if (_scope != scope || cursor < 0) _intent.Clear();
             _scope = scope;
             _cursor = cursor;
@@ -55,10 +101,15 @@ namespace FFXU.Runtime.UI
                 int i = _rows.Count;
                 var row = new Row(Root, i);
                 row.Text.enableRichText = RichText;
-                row.Element.RegisterCallback<PointerEnterEvent>(e =>
+                // A hover picks only when the pointer itself moves (lane B21): rows that move or change under a still
+                // pointer (a list opening, a help line growing) send it an enter but no move, so they don't pick.
+                row.Element.RegisterCallback<PointerMoveEvent>(e =>
                 {
-                    if (e.pointerType == PointerType.mouse && e.target == row.Element) Select(i, false);
+                    if (e.pointerType != PointerType.mouse || _hovered == i) return;
+                    _hovered = i;
+                    Select(i, false);
                 });
+                row.Element.RegisterCallback<PointerLeaveEvent>(e => { if (e.pointerType == PointerType.mouse && _hovered == i) _hovered = -1; });
                 row.Element.RegisterCallback<PointerDownEvent>(e =>
                 {
                     if (e.pointerType == PointerType.touch && row.Touch < 0) row.Touch = e.pointerId;
@@ -76,6 +127,7 @@ namespace FFXU.Runtime.UI
                 {
                     if (e.pointerType == PointerType.mouse && e.button == 0) { Select(i, true); e.StopPropagation(); }
                 });
+                Width(row);
                 _rows.Add(row);
             }
             for (int i = 0; i < _rows.Count; i++)
@@ -86,6 +138,9 @@ namespace FFXU.Runtime.UI
                 if (!shown) { row.Active = false; continue; }
                 row.Active = enabled == null || enabled[i];
                 Ui.Text(row.Text, text[i]);
+                string count = counts != null && i < counts.Count ? counts[i] : "";
+                if (count.Length > 0 && row.Count == null) { row.Count = Ui.Label(row.Element, "ui-count"); }
+                if (row.Count != null) { Ui.Text(row.Count, count); Ui.Show(row.Count, count.Length > 0); }
                 Ui.Text(row.Mark, i == cursor ? "▸" : "");
                 row.Element.EnableInClassList("ui-row-selected", i == cursor);
                 row.Element.EnableInClassList("ui-row-disabled", !row.Active);
@@ -97,10 +152,30 @@ namespace FFXU.Runtime.UI
             if ((uint)row >= _rows.Count || !_rows[row].Active) return;
             if (_local != null) { _local(row, confirm); return; }
             if (_cursor < 0 || !confirm && _intent.ConfirmPending) return;
-            _attempts = 0;
+            _attempts = 0; _stalls = 0; _distance = -1;
             _lastRequest = UnityEngine.Time.realtimeSinceStartupAsDouble;
-            _intent.Set(row, confirm);
+            _intent.Set(Base + row, confirm);
         }
+
+        /// <summary>
+        /// Lays the rows out as the game's grid: <paramref name="columns"/> cells a line, wrapping, so the keys move
+        /// over them as they move the game's cursor (1: one row a line, walked a row a tap, a tap that goes the wrong
+        /// way ends the walk). 0: a plain list.
+        /// </summary>
+        internal void SetColumns(int columns)
+        {
+            if (columns < 1) columns = 0;
+            if (columns == _columns || _horizontal) return;
+            _columns = columns;
+            bool grid = columns > 1;
+            Root.style.flexDirection = grid ? FlexDirection.Row : StyleKeyword.Null;
+            Root.style.flexWrap = grid ? Wrap.Wrap : StyleKeyword.Null;
+            Root.EnableInClassList("ui-grid", grid);
+            foreach (var row in _rows) Width(row);
+        }
+
+        private void Width(Row row) =>
+            row.Element.style.width = _columns > 1 ? new Length(100f / _columns, LengthUnit.Percent) : StyleKeyword.Null;
 
         /// <summary>Whether the list is on screen with a row to click (the cursor shows while one is: <see cref="CursorPolicy"/>).</summary>
         internal bool Shown
@@ -122,7 +197,7 @@ namespace FFXU.Runtime.UI
 
         internal void Pump(GameHost host, double now, bool blocked)
         {
-            if (blocked || !Root.visible || Root.panel == null || now - _lastRequest > 2 || _attempts > 16)
+            if (blocked || !Root.visible || Root.panel == null || now - _lastRequest > 2 || _attempts > Math.Max(16, 2 * _shownRows))
             { _intent.Clear(); return; }
             for (var ancestor = Root; ancestor != null; ancestor = ancestor.parent)
                 if (ancestor.style.display.value == DisplayStyle.None) { _intent.Clear(); return; }
@@ -131,8 +206,19 @@ namespace FFXU.Runtime.UI
             // step from the authoritative cursor. Do not enqueue duplicate moves on a slow frame.
             if (_waiting && unchecked(state.Update - _sentAt) < 5) return;
             _waiting = false;
-            int scan = _intent.Next(_cursor, _horizontal);
-            if (scan == 0) return;
+            int current = _cursor < 0 ? -1 : Base + _cursor;
+            if (_columns > 0 && _intent.Target >= 0 && current >= 0)
+            {
+                // Each tap is planned again from the game's cursor. One that took the cursor further from the row
+                // asked for means the layout isn't the game's: give up rather than swing (re-asked by the next pick).
+                int distance = _intent.Distance(current, _columns);
+                if (_distance >= 0 && distance > _distance) { WrongWays++; _intent.Clear(); _distance = -1; return; }
+                // a tap the game didn't take (a window still opening) is sent again a few times
+                if (_distance >= 0 && distance == _distance && distance > 0 && ++_stalls > 6) { _intent.Clear(); _distance = -1; return; }
+                _distance = distance;
+            }
+            int scan = _columns > 0 ? _intent.Next(current, _columns, Total) : _intent.Next(current, _horizontal);
+            if (scan == 0) { _distance = -1; return; }
             _attempts++;
             host.TapUpdates(scan);
             _sentAt = state.Update;
@@ -143,6 +229,7 @@ namespace FFXU.Runtime.UI
         {
             internal readonly VisualElement Element;
             internal readonly Label Mark, Text;
+            internal Label Count;
             internal bool Active;
             internal int Touch = -1;
             internal Row(VisualElement parent, int index)
