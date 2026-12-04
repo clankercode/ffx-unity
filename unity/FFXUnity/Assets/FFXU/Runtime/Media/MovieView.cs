@@ -352,6 +352,8 @@ namespace FFXU.Runtime.Media
                 _next = now + Interval;
                 _issued = follow ? now : -1;
                 _refining = refine;
+                // A refine closes the window it opened from: one that never lands can't start another.
+                if (refine) _landed = double.NegativeInfinity;
                 return true;
             }
 
@@ -412,13 +414,18 @@ namespace FFXU.Runtime.Media
             }
         }
 
-        /// <summary>The native queue's mean delay plus Unity's DSP buffer, in seconds (capped at half a second).</summary>
+        /// <summary>The native queue's mean delay, the time-stretch's delay at other speeds, and Unity's DSP buffer, in
+        /// seconds (capped at half a second).</summary>
         private static double SoundDelay(FfxGame game)
         {
             AudioSettings.GetDSPBufferSize(out int frames, out int buffers);
             double dsp = (double)frames * buffers / Math.Max(1, AudioSettings.outputSampleRate);
             double queue = 0;
-            try { queue = game.State.AudioMeanQueuedMs / 1000; }
+            try
+            {
+                var state = game.State;
+                queue = (state.AudioMeanQueuedMs + state.AudioStretchMs) / 1000;
+            }
             catch (InvalidOperationException) { }
             return Math.Clamp(queue + dsp, 0, .5);
         }

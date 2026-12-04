@@ -250,6 +250,13 @@ pub unsafe extern "C" fn ffxu_request_results(g: *mut Game, buf: *mut c_char, ca
 pub unsafe extern "C" fn ffxu_set_speed(g: *mut Game, speed: f64) -> f64 {
     unsafe { with_game(g, |g| g.set_speed(speed)) }
 }
+/// Allows the game mix's time-stretch at speeds other than 1× (the default) or turns it off, so the mix plays as it is
+/// at every speed. Process-wide; returns the setting.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_audio_set_stretch(on: i32) -> i32 {
+    crate::stretch::set_enabled(on != 0);
+    i32::from(crate::stretch::enabled())
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {
     unsafe { with_game(g, |g| g.speed()) }

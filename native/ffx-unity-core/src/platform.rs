@@ -165,8 +165,28 @@ pub fn audio_target() -> usize {
             .map_or(AUDIO_TARGET, |v| v.clamp(1_600, AUDIO_MAX_QUEUE))
     })
 }
+/// Whether the stretch may run at `rate` now: always when it runs already (or at 1×, where it doesn't), and to start
+/// only with the queue at its target. It holds a window (its delay) before any output, so starting it on a low queue
+/// (after a load drained it) runs the queue dry (x-left, 2026-12-04: one underrun at the first update after each load
+/// at ×2, none with the stretch off).
+fn stretch_may_start(rate: f64, running: bool, queued: usize) -> bool {
+    rate == 1.0 || running || queued >= audio_target()
+}
+
+/// Underruns recorded with their time and update (the first ones only).
+pub const UNDERRUN_SLOTS: usize = 8;
+
+/// The time underruns are counted from: the first call (made from [`AudioQueue::start`], off the audio thread).
+fn epoch() -> Instant {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
 /// Frames the queue keeps at most (half a second); older ones are dropped.
 pub const AUDIO_MAX_QUEUE: usize = 24_000;
+/// The mixer's block (`ffx_sound::mixer::BLOCK`).
+const MIX_BLOCK: usize = 1_600;
+/// The most frames one pushed block becomes after the time-stretch (the slowest rate, and what it held).
+const STRETCHED_BLOCK: usize = 4 * MIX_BLOCK + 4 * crate::stretch::MAX_PERIOD;
 /// How long a flush keeps dropping pushes: a few feeder periods (4 ms), so
 /// a block mixed before the flush is not queued after it.
 pub const FLUSH_HOLD: std::time::Duration = std::time::Duration::from_millis(20);
@@ -211,7 +231,7 @@ impl AudioRing {
         // room for the most the queue holds and one more block, so a push
         // under the lock never grows it (the audio thread waits on it)
         self.samples
-            .reserve((2 * AUDIO_MAX_QUEUE + 2 * 1_600).saturating_sub(self.samples.capacity()));
+            .reserve((2 * AUDIO_MAX_QUEUE + 2 * STRETCHED_BLOCK).saturating_sub(self.samples.capacity()));
         self.playing = false;
     }
 
@@ -258,12 +278,121 @@ pub struct AudioQueue {
     started: AtomicBool,
     muted: AtomicBool,
     underruns: AtomicU64,
+    /// The first [`UNDERRUN_SLOTS`] underruns: the milliseconds since the process's first queue and the game's update
+    /// count, set on the audio thread without a lock or an allocation.
+    underrun_at: [AtomicU64; UNDERRUN_SLOTS],
+    underrun_update: [AtomicU64; UNDERRUN_SLOTS],
     /// Frames dropped (the queue was full).
     dropped: AtomicU64,
     /// Frames handed to the player.
     pulled: AtomicU64,
     /// The RMS (f32 bits) of the last fill: what the device got.
     output_level: std::sync::atomic::AtomicU32,
+    /// The time-stretch at the game's speed (B18), on the feeder's thread only: pushes go through it.
+    stretch: Mutex<StretchState>,
+}
+
+/// The mix's time-stretch and what it follows.
+#[derive(Debug)]
+struct StretchState {
+    stretcher: crate::stretch::Stretcher,
+    rate: crate::stretch::GameRate,
+    /// The rate the last block was stretched at (1: bypassed), for diagnostics.
+    last: f64,
+    /// Input and output frames since the start (output / input is the mean rate's inverse).
+    frames_in: u64,
+    frames_out: u64,
+    /// The time-average of the stretch's delay on what follows (held input / rate), in seconds: the sound's delay
+    /// beyond the queue.
+    delay: f64,
+    /// Blocks stretched (not bypassed), and the time they took on the feeder's thread: the stretch's cost.
+    blocks: u64,
+    busy_ns: u64,
+    worst_ns: u64,
+    /// The largest gap between the game's clock and the sound's (wall seconds), two seconds after the stretch starts.
+    worst_gap: f64,
+    /// When the stretch last started (or changed speed), for that.
+    engaged: Option<Instant>,
+    /// The stretch's switches on and off, and the joins' steps: see [`StretchStats::switch_step`].
+    switches: u64,
+    switch_step: f32,
+    join_step: f32,
+    /// The last two frames pushed (left + right), for the step across the next join.
+    tail: [f32; 2],
+    start: Instant,
+}
+
+impl StretchState {
+    /// The step across the join into `out` (its second difference, left + right) over `out`'s own mean step.
+    #[allow(clippy::cast_precision_loss)] // a ratio
+    fn join_step(&self, out: &[f32]) -> f32 {
+        let frames = out.len() / 2;
+        if frames < 3 {
+            return 0.0;
+        }
+        let mono = |i: usize| out[2 * i] + out[2 * i + 1];
+        let mut sum = 0.0;
+        for i in 1..frames - 1 {
+            sum += (mono(i + 1) - 2.0 * mono(i) + mono(i - 1)).abs();
+        }
+        let mean = sum / (frames - 2) as f32;
+        let across = (mono(0) - 2.0 * self.tail[1] + self.tail[0]).abs();
+        if mean > 1e-6 { across / mean } else { 0.0 }
+    }
+}
+
+impl Default for StretchState {
+    fn default() -> Self {
+        Self {
+            stretcher: crate::stretch::Stretcher::new(MIX_BLOCK),
+            rate: crate::stretch::GameRate::default(),
+            last: 1.0,
+            frames_in: 0,
+            frames_out: 0,
+            delay: 0.0,
+            blocks: 0,
+            busy_ns: 0,
+            worst_ns: 0,
+            worst_gap: 0.0,
+            engaged: None,
+            switches: 0,
+            switch_step: 0.0,
+            join_step: 0.0,
+            tail: [0.0; 2],
+            start: Instant::now(),
+        }
+    }
+}
+
+/// The time-stretch's state (diagnostics).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct StretchStats {
+    /// The rate of the last block (1: bypassed).
+    pub rate: f64,
+    /// The stretch's delay now, in frames of input, at most.
+    pub latency: usize,
+    /// The stretch's mean delay on the sound (held input over the rate; 0 bypassed), in seconds.
+    pub delay: f64,
+    /// Mixed frames the stretch holds now (not yet queued).
+    pub held: usize,
+    /// The game's clock less the sound's while the stretch runs (0 at 1×), now and at most since the start, in wall
+    /// milliseconds (the gap in game time over the rate).
+    pub gap_ms: f64,
+    pub worst_gap_ms: f64,
+    /// Mixed frames in and played frames out, since the start.
+    pub frames_in: u64,
+    pub frames_out: u64,
+    /// Blocks stretched (not bypassed) since the start, and the mean and the longest time one took, in µs.
+    pub blocks: u64,
+    pub mean_us: f64,
+    pub worst_us: f64,
+    /// The stretch's switches (on or off) since the start.
+    pub switches: u64,
+    /// The largest step across a join where the stretch switched, and across any other join (the baseline): the
+    /// join's second difference over the block's own mean. A click at a switch shows as a switch step well above the
+    /// join step.
+    pub switch_step: f32,
+    pub join_step: f32,
 }
 
 /// The output's counters (diagnostics).
@@ -289,6 +418,8 @@ impl AudioQueue {
     /// The game asked for the output.
     pub fn start(&self) {
         let _ = audio_target(); // Resolve the override off the callback thread.
+        let _ = epoch();
+        self.reset_stretch();
         lock(&self.ring).clear();
         self.started.store(true, Ordering::Release);
     }
@@ -297,7 +428,54 @@ impl AudioQueue {
     /// tail for a later player, no underrun for the silence after).
     pub fn stop(&self) {
         self.started.store(false, Ordering::Release);
+        self.reset_stretch();
         lock(&self.ring).clear();
+    }
+
+    /// Drops what the time-stretch holds (the queue it feeds was cleared).
+    fn reset_stretch(&self) {
+        lock(&self.stretch).stretcher.reset();
+    }
+
+    /// The first underruns, as (milliseconds since the first start, game update) pairs, oldest first.
+    #[must_use]
+    pub fn underrun_times(&self) -> Vec<(u64, u64)> {
+        let n = usize::try_from(self.underruns.load(Ordering::Relaxed)).unwrap_or(usize::MAX).min(UNDERRUN_SLOTS);
+        (0..n)
+            .map(|i| (self.underrun_at[i].load(Ordering::Relaxed), self.underrun_update[i].load(Ordering::Relaxed)))
+            .collect()
+    }
+
+    /// The milliseconds since the first start (the clock of [`AudioQueue::underrun_times`]).
+    #[must_use]
+    pub fn clock_ms(&self) -> u64 {
+        #[allow(clippy::cast_possible_truncation)]
+        let ms = epoch().elapsed().as_millis() as u64;
+        ms
+    }
+
+    /// The time-stretch's state.
+    #[must_use]
+    pub fn stretch_stats(&self) -> StretchStats {
+        let s = lock(&self.stretch);
+        StretchStats {
+            rate: s.last,
+            latency: s.stretcher.latency_frames(),
+            delay: s.delay,
+            held: s.stretcher.held_frames(),
+            gap_ms: 1000.0 * s.rate.gap() / s.last,
+            worst_gap_ms: 1000.0 * s.worst_gap,
+            frames_in: s.frames_in,
+            frames_out: s.frames_out,
+            blocks: s.blocks,
+            #[allow(clippy::cast_precision_loss)] // diagnostics
+            mean_us: if s.blocks == 0 { 0.0 } else { s.busy_ns as f64 / s.blocks as f64 / 1000.0 },
+            #[allow(clippy::cast_precision_loss)]
+            worst_us: s.worst_ns as f64 / 1000.0,
+            switches: s.switches,
+            switch_step: s.switch_step,
+            join_step: s.join_step,
+        }
     }
 
     /// Drops what is queued and not yet pulled and holds the output silent
@@ -306,6 +484,7 @@ impl AudioQueue {
     /// game has zeroed its channel ([`AudioQueue::flush`]). Returns the
     /// frames dropped.
     pub fn hold(&self, hold: std::time::Duration) -> usize {
+        self.reset_stretch();
         let now = Instant::now();
         let mut r = lock(&self.ring);
         let n = r.samples.len() / 2;
@@ -321,6 +500,7 @@ impl AudioQueue {
     ///
     /// [`hold`]: AudioQueue::hold
     pub fn flush(&self) -> usize {
+        self.reset_stretch();
         let now = Instant::now();
         let mut r = lock(&self.ring);
         let n = r.samples.len() / 2;
@@ -337,6 +517,7 @@ impl AudioQueue {
 
     /// Silence fast-run output and discard its audio rather than playing it on resume.
     pub(crate) fn set_muted(&self, muted: bool) {
+        self.reset_stretch();
         let mut ring = lock(&self.ring);
         if self.muted.swap(muted, Ordering::AcqRel) != muted {
             ring.clear();
@@ -382,9 +563,69 @@ impl AudioQueue {
 
     /// Appends one mixed block (interleaved stereo); dropped while the
     /// output does not run. Keeps at most [`AUDIO_MAX_QUEUE`] frames.
+    ///
+    /// At speeds other than 1× the block goes through the time-stretch first ([`crate::stretch`]): the queue then
+    /// drains `rate` times slower than the mixer fills it, so the feeder (which keeps the queue at its target) mixes
+    /// `rate` times as much sound per second, at its own pitch. The stretch runs here, on the feeder's thread, outside
+    /// the ring's lock; nothing in it allocates.
     pub fn push(&self, block: &[f32]) {
         mix_level::note(block);
-        self.push_at(block, Instant::now());
+        let now = Instant::now();
+        let mut st = lock(&self.stretch);
+        let st = &mut *st;
+        #[allow(clippy::cast_precision_loss)] // seconds of mix
+        let mixed = st.frames_in as f64 / f64::from(AUDIO_RATE);
+        let requested = if crate::stretch::enabled() { crate::stretch::requested() } else { 1.0 };
+        let mut rate = st.rate.observe(
+            requested,
+            crate::media::updates(),
+            mixed,
+            now.duration_since(st.start).as_secs_f64(),
+        );
+        // until the queue is back at its target the mix plays as it is (a few blocks), and the clocks start with it
+        if !stretch_may_start(rate, st.stretcher.active(), self.queued()) {
+            rate = st.rate.hold();
+        }
+        st.last = rate;
+        if rate == 1.0 {
+            st.engaged = None;
+        } else {
+            let since = *st.engaged.get_or_insert(now);
+            if now.duration_since(since).as_secs_f64() >= 2.0 {
+                st.worst_gap = st.worst_gap.max((st.rate.gap() / rate).abs());
+            }
+        }
+        let was = st.stretcher.active();
+        let work = Instant::now();
+        st.stretcher.process(block, rate);
+        if st.stretcher.latency_frames() > 0 {
+            #[allow(clippy::cast_possible_truncation)] // a block takes far less than 584 years
+            let ns = work.elapsed().as_nanos() as u64;
+            st.blocks += 1;
+            st.busy_ns += ns;
+            st.worst_ns = st.worst_ns.max(ns);
+            #[allow(clippy::cast_precision_loss)] // small
+            let held = st.stretcher.held_frames() as f64 / f64::from(AUDIO_RATE) / rate;
+            // about a second's average (30 blocks)
+            st.delay += (held - st.delay) / 30.0;
+        } else {
+            st.delay = 0.0;
+        }
+        st.frames_in += block.len() as u64 / 2;
+        st.frames_out += st.stretcher.out.len() as u64 / 2;
+        let out = &st.stretcher.out;
+        if out.len() >= 6 {
+            let step = st.join_step(out);
+            if was == st.stretcher.active() {
+                st.join_step = st.join_step.max(step);
+            } else {
+                st.switches += 1;
+                st.switch_step = st.switch_step.max(step);
+            }
+            let n = out.len();
+            st.tail = [out[n - 4] + out[n - 3], out[n - 2] + out[n - 1]];
+        }
+        self.push_at(&st.stretcher.out, now);
     }
 
     fn push_at(&self, block: &[f32], now: Instant) {
@@ -446,7 +687,12 @@ impl AudioQueue {
         }
         let n = if r.playing { queued.min(frames) } else { 0 };
         if r.playing && n < frames {
-            self.underruns.fetch_add(1, Ordering::Relaxed);
+            let n = self.underruns.fetch_add(1, Ordering::Relaxed);
+            if let Some(slot) = usize::try_from(n).ok().filter(|&n| n < UNDERRUN_SLOTS) {
+                #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
+                self.underrun_at[slot].store(now.duration_since(epoch()).as_millis() as u64, Ordering::Relaxed);
+                self.underrun_update[slot].store(u64::from(crate::media::updates()), Ordering::Relaxed);
+            }
             r.playing = false;
         }
         for (d, s) in out.iter_mut().zip(r.samples.drain(..2 * n)) {
@@ -1528,6 +1774,17 @@ mod tests {
         assert_eq!(q.stats().mean_queued, 0);
     }
 
+    /// After a load drained the queue, the stretch (which holds its window before any output) starts only once the
+    /// queue is back at its target; once running it isn't stopped by a low queue (that would click and restart).
+    #[test]
+    fn the_stretch_starts_only_on_a_full_queue() {
+        let target = audio_target();
+        assert!(!stretch_may_start(2.0, false, target - 1));
+        assert!(stretch_may_start(2.0, false, target));
+        assert!(stretch_may_start(2.0, true, 0), "running: carries on");
+        assert!(stretch_may_start(1.0, false, 0), "1×: nothing to start");
+    }
+
     #[test]
     fn audio_counts_an_underrun_when_the_device_asks_for_more() {
         let q = running_queue();
@@ -1541,6 +1798,10 @@ mod tests {
         assert_eq!(&out[1598..1600], &[0.3, -0.3]);
         assert!(out[1600..].iter().all(|&s| s == 0.0));
         assert_eq!(q.underruns(), 1);
+        // recorded with its time and the game's update, on the queue's clock
+        let times = q.underrun_times();
+        assert_eq!(times.len(), 1);
+        assert!(times[0].0 <= q.clock_ms());
         assert_eq!(q.queued(), 0);
         // then silence until the prefill again, no more underruns
         q.push(&block(0.4));

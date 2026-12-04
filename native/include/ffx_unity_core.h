@@ -88,6 +88,9 @@ int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
+/* Allows the game mix's time-stretch at speeds other than 1x (the default),
+ * or turns it off (the mix as it is at every speed). Process-wide. */
+int32_t ffxu_audio_set_stretch(int32_t on);
 /* Requests an update-boundary park or resumes it; game wall time still runs,
  * but the parked time is kept out of the frame pacing (no catch-up after).
  * Returns 1 if accepted. Poll is_paused for the boundary acknowledgement. */
