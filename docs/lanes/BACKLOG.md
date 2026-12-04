@@ -141,6 +141,13 @@ entry, move it into that lane's brief and delete it here.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
+- **A movie Unity can't play, and the game won't let FFXU skip, stays black with its sound** (movie-speed,
+  2026-12-04). When Unity can't play a movie (no file for it, a decode error, or 10 s without preparing),
+  `MovieView` marks it failed and skips it as soon as the game allows (`MovieView.cs` ~211-215, 242-244,
+  580-586). A movie the game won't let anyone skip plays to its end on a black screen. This was true before
+  slice 3 too. Find which movies are unskippable. For those, draw a fallback: the game's own decoded picture for
+  that one movie (slice 3's `--game-movie-decode` path, switched on per movie), or at least a still with the
+  subtitles.
 - **Movies upscaled live on the GPU** (owner, 2026-12-04: "I was using FSR for upscaling on the GPU live. Can we
   do that too?"). No full offline upscale is wanted: the native-size AV1 set plays, and FFXU upscales each movie
   frame on the GPU as it's shown (AMD FSR 1's EASU and RCAS passes, MIT-licensed, as a compute or fragment pass
