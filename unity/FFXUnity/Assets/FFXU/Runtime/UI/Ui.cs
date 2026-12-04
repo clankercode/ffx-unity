@@ -19,6 +19,7 @@ namespace FFXU.Runtime.UI
         internal BattleMenuView Battle { get; private set; }
         internal FlashScreens Flash { get; private set; }
         internal PauseView Pause { get; private set; }
+        internal NameEntryView NameEntry { get; private set; }
         internal FieldMenuView Field => _field;
         internal AnywhereLoadView OwnedSaves => _saves;
         internal int OwnedSaveKind => _saveScreen;
@@ -196,6 +197,7 @@ namespace FFXU.Runtime.UI
             _boosters = new BoosterView(root);
             _pickups = new PickupFeed(root);
             _opening = new OpeningView(root);
+            NameEntry = new NameEntryView(root);
             Pause = new PauseView(root, this);
             root.Add(_saves = new AnywhereLoadView());
             _saveController = new SaveController(Paths.Data);
@@ -304,6 +306,7 @@ namespace FFXU.Runtime.UI
         {
             var why = new System.Text.StringBuilder();
             if (Pause is { Blocking: true }) why.Append("Esc menu; ");
+            if (NameEntry is { Open: true }) why.Append("name entry; ");
             if (_saveScreen != 0) why.Append($"save screen {_saveScreen}; ");
             if (_menuSaves) why.Append("Saves page; ");
             if (RoomMap.MapView.Active) why.Append("map; ");
@@ -317,7 +320,7 @@ namespace FFXU.Runtime.UI
         }
         private bool MenuUp()
         {
-            if (Pause is { Blocking: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
+            if (Pause is { Blocking: true } || NameEntry is { Open: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
             if (Battle?.End is { Open: true }) return true;
             for (int i = 0; i < _menus.Count; i++)
@@ -395,6 +398,7 @@ namespace FFXU.Runtime.UI
                 SaveCapture.Track(field);
                 _saveController.Tick(game);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
+                if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking, now);
                 if (_menuSaves) UpdateSavesPage(game);
                 else if (!SelfEnding && host.Focused && !host.Captured && !PcMenuRouting.Claimed
                     && Keyboard.current?.f6Key.wasPressedThisFrame == true)
@@ -402,7 +406,12 @@ namespace FFXU.Runtime.UI
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
-                if (!saveBlocking) Pause.Tick(host, game, s, _text);
+                if (saveBlocking) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
+                else
+                {
+                    if (NameEntry.Open) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
+                    Pause.Tick(host, game, s, _text);
+                }
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
@@ -410,6 +419,7 @@ namespace FFXU.Runtime.UI
                 // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
                 // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
                 // the glass is too clear to hide it.)
+                if (NameEntry.Open) NameEntry.Layer.BringToFront();
                 if (Pause.Blocking || _menuSaves || _saveScreen != 0)
                     KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _saveNoticeBox);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
@@ -439,7 +449,7 @@ namespace FFXU.Runtime.UI
                 if (_pickupToasts != on) { _pickupToasts = on; game.SetPickupToasts(on); }
                 // covered too in battle: the battle command panel takes the same bottom-left corner
                 bool covered = host.View.Current is not { } s || s.World.Battle || s.Menus.MainMask != 0 || s.Menus.EscMenu ||
-                    Pause.Blocking || game.SaveScreen != 0;
+                    Pause.Blocking || NameEntry is { Open: true } || game.SaveScreen != 0;
                 if (host.View.Current is { } v) _text.Bind(game, v.World.Language); // names in the game's language
                 _pickupName ??= PickupName; // one delegate, not one a frame
                 _pickups.Tick(game, _pickupName, Time.realtimeSinceStartupAsDouble, covered);

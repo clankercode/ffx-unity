@@ -18,6 +18,8 @@ namespace FFXU.Runtime.Media
     {
         public static MovieView? Instance { get; private set; }
         public MoviePlayback Playback { get; private set; } = new();
+        /// <summary>True while a movie is open (playing or waiting for a skip to finish).</summary>
+        public bool IsActive => _active != null;
         public bool PictureVisible => _visible;
         public string MovieName => _active?.name ?? "";
         /// <summary>The volume (0..1) of a replacement movie's own soundtrack (its VideoPlayer's AudioSource), on top

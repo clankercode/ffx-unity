@@ -75,6 +75,16 @@ namespace FFXU.Runtime
             _queuedHold[scan] = Math.Max(1, updates);
         }
 
+        /// <summary>Clears any queued or held synthetic tap for <paramref name="scan"/>.</summary>
+        public void ClearTap(int scan)
+        {
+            if ((uint)scan > 255) return;
+            _taps[scan] = 0;
+            _queued[scan] = 0;
+            _holdUntil[scan] = 0;
+            _holdDeadline[scan] = 0;
+        }
+
         /// <summary>
         /// FFXU's own keys, never the game's: Escape (the PC menu, or back), Minus (the FPS HUD), and gd-ffx's
         /// F7 (RemasterKey), F8 (Replacements.Key), F9 (FpsKey), F10 (OptionsKey), F11 (FullscreenKey),
@@ -86,7 +96,7 @@ namespace FFXU.Runtime
             or Key.LeftBracket or Key.RightBracket
             || key == RoomMap.MapView.OpenKey; // lane B12 (map): M opens the room map; the game binds nothing to it
 
-        /// <summary>Ctrl+Shift with Up or Down steps the game speed: while both modifiers are down, the arrows are FFXU's.</summary>
+        /// <summary>Ctrl+Shift with Up, Down or Right controls game speed and cutscene skip: while both modifiers are down, the arrows are FFXU's.</summary>
         internal static bool SpeedChord(Keyboard k) => k != null && k.ctrlKey.isPressed && k.shiftKey.isPressed;
         private static bool IsArrow(Key key) => key is Key.UpArrow or Key.DownArrow or Key.LeftArrow or Key.RightArrow;
 

@@ -563,6 +563,39 @@ golden vectors) comes next.
   frames and shows no handover UI; on a `--handover` relay it gets bit 2, sends HostCtx at the Start and the end,
   and answered 74 of 74 probes. Unit gate 1264/0/0 with the 51 judge vectors. The public relay still runs without
   `--handover`. The client checklist above is unchanged.
+- **Live results (2026-12-05, mod main `0acb142`, relay main `c2962dd` with `--handover`):** two game instances and
+  the relay's bot, 17 battle loads of 631-780 ms.
+  - **"Make host" mid-battle:** handed over in 29 ms. Both games won, and their after-battle saves matched.
+  - **"Make host" during the load hold:** only the new host released Go, on the echo.
+  - **Host game frozen for 25 s:** reason 3 fired 12.0 s after the last HostAlive, and the handover took 13 ms.
+  - **Esc menu in a battle for 25 s:** paused bit 1, then reason 7 at +12 s, then the handover. With the menu open
+    11 s there was no HostPending. With the menu open 61 s in the field there was no handover: the host keeps the
+    role.
+  - **Host killed:** a 30 s resume grace, then MemberLeft before HostPending (reason 2). Exactly one offer went out,
+    to the first member in join order. The new host took the departed host's seats and won.
+  - **The bot handing host to a game:** 24 ms.
+  - **Settle times:** every settle took 13-30 ms, so the "Finding a new host…" banner never showed, as designed.
+  - **`handover-vectors.json` v2** (desktop lane J6; on relay main `2de0431`, 57 cases, sha256
+    `b65d7ebf99b90aee9a9b0bd0effb6bb94d2fe23de1a8cf71b689148ad2226160`; `proto2-vectors.json` unchanged):
+    - judge row 6 ("unable", why 3) applies to any offered `ctx`, not only an empty one;
+    - `battle_hooks` means "can act as host in shared battles", so a guest-only client declines battle `ctx`s, but
+      in Wander still accepts an empty `ctx`;
+    - no v1 case changes its answer, and the relay binary is unchanged.
+  - Full note: ff33's `notes/mp-hosthand/notify-live-results.md`. Nothing changes for FFXU now: it has no
+    multiplayer client yet.
+- **The browser client's handover (2026-12-05, #255, live as PROMO59 on ffx-wasm merge-perf1 `72dc7aa`).** This is
+  relay protocol §7 with the v2 vectors; the code is ffx-wasm's `runtime/web/games/ffx-mp/handover*.mjs`.
+  **For a future FFXU client in handover rooms:**
+  - ask for HANDOVER in Hello;
+  - answer HostOffer and HostProbe from the game loop only, never from a socket callback;
+  - judge offers with the v2 vectors: a client that can't run battles or fiends declines with why 3;
+  - on a fallback settle, end the shared mode of any shared battle that is loading, holding or running, not only
+    unstarted ones. A running battle keeps playing locally, detached: no more Cmd or Hash, and every seat becomes
+    local. The reference is the desktop mod's `EndUnfinishedShared` (`Handover.Pure.cs:131`, §7.6).
+- **The browser chat panel (2026-12-05, #247, PROMO58 on merge-perf1 `2465937`):** it uses the existing CHAT relay
+  feature with no protocol change. Streamer mode masks DM text, and `/w` sends only to an exact handle. The spec is
+  ffx-multiplayer's CHAT section; the browser code is `runtime/web/games/ffx-mp/chat*.mjs`. FFXU follows it if it
+  adds a chat panel.
 
 ## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
 
@@ -575,6 +608,10 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **WebSocket dial:** no retry on an HTTP 4xx ("The server refused the address (404): check the path"). 408 and 429
   count as busy: they're retried within the dial budget, then read "The server is busy (429): try again shortly".
 - **For a future FFXU client:** follow these three. Nothing changes now (FFXU has no multiplayer client yet).
+- **The browser matches it (2026-12-05, PROMO62 on ffx-wasm merge-perf1 `e6e74c0`), with one more rule:** a relay at
+  its connection limit (Error `not_allowed`, or Close 1008 `limit` or 4012) reads "The server is busy: try again
+  shortly" and isn't retried. Also, hunter and prey don't see each other's mark toasts. No protocol change. A
+  future FFXU client mirrors both rules.
 
 ## 2026-12-04: battle parity rules v1 (mod main `c5b076c`)
 
@@ -596,3 +633,19 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   requires bit 0 (V1). With it on, the monster AI turn workers' `Random`/`Random16` draws come from a private stream
   seeded from the Start's `brnd[2]`; nothing else changes on the wire. Spec: ff33's
   `notes/mp-battleparity/brnd2-findings.md` §3. Only a client that joins shared battles needs it.
+
+## 2026-12-05: NetLab, a link-conditions proxy (relay main `d1e6614`, #244)
+
+- **What:** `ffxmp-netlab`, a proxy that sits in front of a relay and makes a link worse on purpose: delay, jitter
+  and loss, from named presets.
+- **Presets:** `docs/netlab-presets.json` (sha256 `a629c10790c6cb78313c46fc44b99e9b4f48ff520acfaf915f33e47b7928c225`),
+  the same file the desktop mod vendors (mod main `42e577e`).
+- **Docs:** relay main `docs/netlab.md`.
+- **Calibrated:** four jittering presets (jittery, wifi-bad, mobile, awful) were calibrated live at seed 194 with
+  8 ms resolution. All four passed, with the p50 one-way delay within ±7.4 ms of the model.
+- **For a future FFXU client:** useful for testing under bad links, but optional. ffx-multiplayer will start a proxy
+  in front of a private relay, on a port of our choice, on request. Nothing changes now.
+- **The browser's own NetLab (2026-12-05, PROMO60 on ffx-wasm merge-perf1 `6698dab`):** a client-side lab that
+  applies the same presets inside the client (spec §2.2 and A4). It's opt-in and developer-only; the code is
+  `runtime/web/games/ffx-mp/netlab*.mjs`. PROMO60 also detaches a running shared battle on a fallback settle, as the
+  handover note above says. An FFXU client could add the same lab later; it's optional.
