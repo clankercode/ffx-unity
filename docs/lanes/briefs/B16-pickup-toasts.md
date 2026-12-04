@@ -55,6 +55,32 @@ The owner, 2026-12-04:
 6. **Also for messages from the game's other pickups** (an item left on the ground, a reward from an NPC that
    only says "Received X!"), if the same window kind is used. Report which ones the rule covers.
 
+## What slice 1 found and built
+
+- **Chests don't use the `0x37` variable.** A census of all 397 event scripts (`ffx script disasm`) finds the field
+  reward native `0x015b` (`0x0085a8a0`) in 694 calls in 128 scripts (by constant treasure: item 405, equipment 199,
+  key item 44, gil 34). In one update it gives the treasure (`MsFieldItemGet`, `0x00798fd0`; equipment through
+  `MsAddEquipment`, `0x007ab910`, 0 when the inventory is full), picks its text (`TkBtlEndGetText`, `0x008bda60`:
+  `0x4016` equipment, `0x4017` key item, `0x4018`/`0x4019` item, `0x401a` gil, `0x401d` the default) and opens the
+  window (`Native_MsgOpen`, `0x00858b50`). Its poll then waits for the window to close; with equipment that did not
+  fit it opens the discard menu next. Its text variables are kinds 0 and 1.
+- **The rule** (`native/ffx-unity-core/src/abi/pickups.rs`): a bank 0 window opened in the update in which the
+  treasure was given and one of those reward texts picked. What was given comes from the spoils record the native
+  fills (`0x02310ea0`; the same memory as `EVENT_REWARD`), the name from the game's tables in the game's language.
+  No text is matched. Covered: every `0x015b` call, i.e. chests and NPC or event gifts given through it. Not
+  covered: the ability teacher `0x0216` (text `0x401e`, no treasure), `0x01a7` (gives without a window), and
+  windows a script opens itself after a silent grant.
+- **The close** is the one a confirm makes the poll call: `Msg_CloseWindow(window)` (`0x008640f0`), as an
+  `enqueue_boundary_job` when Unity takes the claim (the next frame boundary). The sound and the script's next step
+  are the native's own; nothing else differs from a press.
+- **Never drawn:** the core keeps, per snapshot update, which windows are hidden (from the snapshot after the open
+  until the record shows another text or is free); `MessageView` skips them.
+- **Setting:** Game page, "Item pickups: Toast / Classic message" (`UserSettings.ClassicPickups`, default Toast).
+  `--pickups=toast|classic` forces it for a run; `--look=classic` means Classic unless `--pickups=toast`.
+- **Self-check:** `--selftest-pickup --devsave=7 [--pickups=toast|classic] [--pickup-shots=DIR]` asks the beach
+  chest (worker 16 of `bsil0000`, treasure 9: two potions) for its talk entry, logs the updates of the window, the
+  close and control, checks the inventory, and that asking again gives nothing.
+
 ## Checks
 
 - **Native tests:** the pickup-window rule on the windows of at least three chests (gil, an item, a piece of
