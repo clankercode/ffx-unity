@@ -383,6 +383,7 @@ impl Game {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        crate::abi::name_entry::reset();
         true
     }
 

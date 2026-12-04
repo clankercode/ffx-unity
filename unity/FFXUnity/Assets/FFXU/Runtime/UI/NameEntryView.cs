@@ -37,8 +37,8 @@ namespace FFXU.Runtime.UI
         private List<NameEntryRules.OskPage> _pages = new();
 
         private uint _activeSeq;
-        private bool _open, _releasing, _suppressFilter, _padMode, _playStation, _inActions;
-        private int _pageIndex, _keyIndex, _actionIndex, _lastDx, _lastDy;
+        private bool _open, _releasing, _suppressFilter, _padMode, _playStation, _inActions, _wasBlockedByPause;
+        private int _pageIndex, _keyIndex, _actionIndex, _lastDx, _lastDy, _enterHandledFrame = -1;
         private double _nextRepeat, _releaseUntil;
         private string _lastError = "";
 
@@ -139,7 +139,19 @@ namespace FFXU.Runtime.UI
                 OpenSession(host, info);
             }
 
-            if (!_open || blockedByPause || !host.Focused) return;
+            if (!_open) return;
+            if (blockedByPause)
+            {
+                if (!_wasBlockedByPause) _input.Blur();
+                _wasBlockedByPause = true;
+                return;
+            }
+            if (_wasBlockedByPause)
+            {
+                _wasBlockedByPause = false;
+                if (!_padMode && host.Focused) FocusInputEnd();
+            }
+            if (!host.Focused) return;
             PollInput(now);
         }
 
@@ -319,6 +331,7 @@ namespace FFXU.Runtime.UI
             if (e.keyCode is KeyCode.Return or KeyCode.KeypadEnter)
             {
                 e.StopPropagation();
+                _enterHandledFrame = Time.frameCount;
                 Submit();
             }
             else if (e.keyCode == KeyCode.Escape)
@@ -336,7 +349,8 @@ namespace FFXU.Runtime.UI
                 {
                     if (_padMode) { _padMode = false; UpdateHelp(); UpdateSelectionVisuals(); }
                 }
-                if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
+                if ((kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
+                    && _enterHandledFrame != Time.frameCount)
                 {
                     Submit();
                     return;
@@ -482,7 +496,10 @@ namespace FFXU.Runtime.UI
             if (_session == null) return;
             string current = _input.value ?? "";
             if (current.Length == 0) return;
-            SetText(current.Substring(0, current.Length - 1), updateWarning: false);
+            int cut = current.Length - 1;
+            if (cut > 0 && char.IsLowSurrogate(current[cut]) && char.IsHighSurrogate(current[cut - 1]))
+                cut--;
+            SetText(current.Substring(0, cut), updateWarning: false);
             SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
         }
 
