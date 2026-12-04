@@ -63,6 +63,9 @@ namespace FFXU.Runtime
         private string _revealLevel = "";
         private const double HoldLimit = 8;
         public string MapLevel { get; private set; } = "";
+        /// <summary>Lane B26: the drawn room's parts (none while no room is drawn), for the third-person camera's
+        /// view past the scenery.</summary>
+        internal IReadOnlyList<ClassicLibrary.Part> MapParts => _map != null ? _map.Parts : (IReadOnlyList<ClassicLibrary.Part>)System.Array.Empty<ClassicLibrary.Part>();
         /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
         internal ClassicLibrary? Library => _library;
         public (int Models, int PosedBones) Posed { get; private set; }

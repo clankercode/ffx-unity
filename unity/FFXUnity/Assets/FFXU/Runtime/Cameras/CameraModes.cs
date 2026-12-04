@@ -98,6 +98,14 @@ namespace FFXU.Runtime.Cameras
         // at the floor's edge and not in the bushes past it; built once a room, off the main thread
         private const int WallFieldSize = 192;
         private int _eyeBone = -1, _eyeBonePick;
+        private readonly RoomColliders _room = new RoomColliders();
+        private float _boom;
+        private bool _hasBoom;
+        /// <summary>How far the room's scenery pulls the third-person boom in now (units).</summary>
+        public float BoomPulledIn { get; private set; }
+        /// <summary>Whether the room's scenery stands between the drawn camera and the leader's chest (for the self-check).</summary>
+        internal bool SceneryInTheWay(Camera camera) => _room.Blocks(LeaderPosition + Vector3.up * (LeaderHeight * .6f), camera.transform.position);
+        internal bool RoomCollidersReady => _room.Ready;
         private float _yaw, _pitch = 15, _zoom = 1, _freeFov = 60;
         private bool _hasPivot, _hasEye;
         private CameraMode _was = CameraMode.Game;
@@ -327,6 +335,7 @@ namespace FFXU.Runtime.Cameras
                 GameInput.BlockHeldInput();
             }
             if (next != CameraMode.First) Unhide();
+            if (next != CameraMode.Third) { _room.Clear(); _hasBoom = false; BoomPulledIn = 0; }
             if (next is not (CameraMode.Third or CameraMode.First)) GameInput.Turn = GameInput.TurnIdentity;
             if (next == CameraMode.Game) Lock(false);
             _was = next;
@@ -406,8 +415,16 @@ namespace FFXU.Runtime.Cameras
             _hasPivot = true;
             float pitch = Mathf.Clamp(_pitch, -10, 70);
             var wanted = CameraMath.Orbit(_pivot, _yaw, pitch, h * 3.2f * _zoom);
-            // the boom stops at the floor's edge: the room's bushes and rocks stand just past it
+            // the boom stops at the floor's edge (the walk mesh), and in front of the room's own plants, rocks and
+            // overhangs (its triangles): pulled in at once, let out again slowly so it doesn't pump
             var at = CameraMath.ClampBoom(_pivot, wanted, _floor, 0, h * .2f, h * .6f);
+            _room.Tick(StateView3D.Instance);
+            float full = (at - _pivot).magnitude;
+            float reach = Mathf.Max(_room.Reach(_pivot, at, h * .12f), Mathf.Min(full, h * .3f));
+            _boom = !_hasBoom || reach < _boom ? reach : Mathf.Lerp(_boom, reach, CameraMath.Follow(dt, .35f));
+            _hasBoom = true;
+            BoomPulledIn = full - _boom;
+            if (full > 1e-4f) at = _pivot + (at - _pivot) * (Mathf.Min(_boom, full) / full);
             Place(camera, at, Quaternion.LookRotation(_pivot - at, Vector3.up), ThirdFov);
         }
 
