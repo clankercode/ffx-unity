@@ -133,5 +133,18 @@ No mini-game window: `MsEffectLimitStart` opens one only for Tidus, Auron and Lu
 ## How this was checked
 
 The addresses and state machines above were read in ffx-rust's ported functions (named per section) at the pinned
-`upstream/ffx-rust` commit, and the Swordplay timing in its harness notes, taken from the running game. This lane's
-own Swordplay self-check (to come) logs the record's values each update while the screen runs.
+`upstream/ffx-rust` commit, and the Swordplay timing in its harness notes, taken from the running game. Then lane
+B28's self-check, `--selftest-overdrive[=tidus|auron|lulu]` (`Runtime/UI/Battle/Overdrive/OverdriveSelfTest.cs`),
+drove each window on x-left through the game's own input, reading the native record (`ffxu_battle_overdrive`,
+`native/ffx-unity-core/src/overdrive.rs`) each update:
+
+- **Swordplay** (developer save 7, battle 6,0,0): the marker from 118 by 11 over 275 and the zone 243..267, as
+  ffx-rust's replay saw it. A press is read 2 to 4 updates after it is queued, and the window runs once or twice
+  in an update (the marker then moves two steps), so a timed press may need a second try. A hit is result 1 at
+  state 5/6, and the game then runs Spiral Cut's hit command 0x3060.
+- **Bushido** (developer save 12, Auron in the party, battle 34,0,0): Dragon Fang's sequence read as eight pad bits
+  (down, left, up, right, L1, R1, cross, circle), the place moving on with each right press; the whole of it is
+  result 1 at state 6, then command 0x3065.
+- **Fury** (developer save 12, Lulu in the party, battle 31,0,3): with the keyboard (control mode 0) Left and Right
+  in turn count as presses, and the level rose 1 to 4 in the four seconds; the game hands the level on at state 7
+  and runs 0x3079. The stick's quarter turns were not driven.

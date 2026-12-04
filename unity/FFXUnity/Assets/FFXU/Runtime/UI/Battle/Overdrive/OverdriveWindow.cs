@@ -10,8 +10,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
     /// </summary>
     internal sealed class OverdriveWindow
     {
-        internal const int Bytes = 64;
-        internal const byte None = 0, Swordplay = 1;
+        internal const int Bytes = 128, Sequence = 16;
+        internal const byte None = 0, Swordplay = 1, Bushido = 2, Fury = 3;
         /// <summary>Swordplay's states (<c>TOBtlCtrlTidusLimitWindow</c>): the bar runs in 4, 5..6 a hit, 7..8 time up.</summary>
         internal const short Running = 4, Hit = 5, HitScene = 6, TimeUp = 7, Closing = 8, Last = 10;
 
@@ -22,6 +22,15 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         internal float Limit, Left, Shown;
         internal short Start, Y, Length, ZoneFirst, ZoneLast, ZoneWidth, Marker, Step;
         internal byte Result;
+        /// <summary>Bushido: the buttons to press (pad bits), how many, and how many are pressed so far.</summary>
+        internal readonly ushort[] Buttons = new ushort[Sequence];
+        internal int ButtonCount, ButtonsDone;
+        /// <summary>Fury: the gauge and its full width, the presses, the level (hits), the directions so far (4 right,
+        /// 5 down, 6 left, 7 up) and whether the stick (not the keyboard) drives it.</summary>
+        internal short Gauge, GaugeWidth;
+        internal int Presses, Level, DirCount;
+        internal bool Stick;
+        internal readonly byte[] Dirs = new byte[Sequence];
 
         internal bool Open => Kind != None;
 
@@ -31,7 +40,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             Kind = None;
             if (length < Bytes || b.Length < Bytes || b[0] != (byte)'F' || b[1] != (byte)'X' || b[2] != (byte)'O' || b[3] != (byte)'D')
                 return false;
-            if (BitConverter.ToUInt16(b, 4) != 1 || BitConverter.ToUInt16(b, 6) < Bytes) return false;
+            if (BitConverter.ToUInt16(b, 4) != 2 || BitConverter.ToUInt16(b, 6) < Bytes) return false;
             Update = BitConverter.ToUInt32(b, 8);
             Kind = b[12];
             Timer = b[13];
@@ -48,10 +57,35 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             Marker = BitConverter.ToInt16(b, 40);
             Step = BitConverter.ToInt16(b, 42);
             Result = b[44];
+            ButtonCount = Math.Min((int)b[45], Sequence);
+            ButtonsDone = BitConverter.ToInt16(b, 46);
+            for (int k = 0; k < Sequence; k++) Buttons[k] = BitConverter.ToUInt16(b, 48 + 2 * k);
+            Gauge = BitConverter.ToInt16(b, 80);
+            GaugeWidth = BitConverter.ToInt16(b, 82);
+            Presses = b[84]; Level = b[85]; DirCount = Math.Min((int)b[86], Sequence); Stick = b[87] != 0;
+            Array.Copy(b, 88, Dirs, 0, Sequence);
             return true;
         }
 
         internal void Close() => Kind = None;
+
+        /// <summary>A Bushido button's name as the player knows it (the game's pad bits).</summary>
+        internal static string ButtonName(ushort bits) => bits switch
+        {
+            0x1000 => "↑", 0x2000 => "→", 0x4000 => "↓", 0x8000 => "←",
+            0x0004 => "L1", 0x0008 => "R1", 0x0001 => "L2", 0x0002 => "R2",
+            0x0010 => "△", 0x0020 => "○", 0x0040 => "✕", 0x0080 => "□",
+            _ => "?",
+        };
+
+        /// <summary>The game's key for a pad bit (its default bindings; harness.md "Input facts"), 0 for none.</summary>
+        internal static int KeyOf(ushort bits) => bits switch
+        {
+            0x1000 => 0xc8, 0x2000 => 0xcd, 0x4000 => 0xd0, 0x8000 => 0xcb,
+            0x0004 => 0x1f, 0x0008 => 0x20, 0x0001 => 0xc9, 0x0002 => 0xd1,
+            0x0010 => 0x2f, 0x0020 => 0x1c, 0x0040 => 0x2d, 0x0080 => 0x2c,
+            _ => 0,
+        };
 
         /// <summary>A share (0..1) of the way along Swordplay's bar, clamped to it; 0 for a bar of no length.</summary>
         internal float Along(float point) => Length <= 0 ? 0 : Math.Max(0, Math.Min(1, (point - Start) / Length));

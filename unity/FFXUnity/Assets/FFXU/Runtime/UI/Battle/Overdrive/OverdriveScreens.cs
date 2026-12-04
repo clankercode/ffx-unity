@@ -15,6 +15,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private readonly byte[] _bytes = new byte[OverdriveWindow.Bytes];
         internal readonly OverdriveWindow Window = new();
         internal readonly SwordplayView Swordplay;
+        internal readonly BushidoView Bushido;
+        internal readonly FuryView Fury;
         internal static OverdriveScreens? Current { get; private set; }
         /// <summary>For the cost check: the time of this code (render and place).</summary>
         internal static bool Measure;
@@ -23,6 +25,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         internal OverdriveScreens(VisualElement parent)
         {
             Swordplay = new SwordplayView(parent, GameSettings.ForceClassic);
+            Bushido = new BushidoView(parent, GameSettings.ForceClassic);
+            Fury = new FuryView(parent, GameSettings.ForceClassic);
             Current = this;
         }
 
@@ -32,8 +36,13 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             int n = game == null || !s.World.Battle ? 0 : game.BattleOverdrive(_bytes);
             if (n < OverdriveWindow.Bytes || !Window.Parse(_bytes, n)) Window.Close();
             Swordplay.Render(Window);
+            Bushido.Render(Window);
+            Fury.Render(Window);
             if (Measure) Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
         }
+
+        /// <summary>Whether any screen shows now (for the cost check).</summary>
+        internal bool Showing => Swordplay.Visible || Bushido.Visible || Fury.Visible;
 
         internal void Place(float alpha)
         {

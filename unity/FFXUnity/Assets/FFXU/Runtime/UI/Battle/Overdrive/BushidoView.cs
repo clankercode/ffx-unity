@@ -1,0 +1,88 @@
+#nullable enable
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI.Battle.Overdrive
+{
+    /// <summary>
+    /// Auron's Bushido (lane B28): the button sequence the game asks for, drawn by FFXU from the game's window record
+    /// (<see cref="OverdriveWindow"/>): each button, the ones pressed so far lit, the next one marked, and the time the
+    /// game shows. The game reads each press at its own frame (a wrong one sends it back to the start) and applies the
+    /// result; this only shows it. Built once; a render sets classes and text only when they change.
+    /// </summary>
+    internal sealed class BushidoView
+    {
+        private readonly VisualElement _root, _row;
+        private readonly Label _time, _hint;
+        private readonly Label[] _keys = new Label[OverdriveWindow.Sequence];
+        private int _count = -1, _done = -1;
+        private short _state = -1;
+        private string _timeText = "";
+        internal bool Visible { get; private set; }
+        /// <summary>For the checks: the buttons drawn lit.</summary>
+        internal int DoneShown => _done;
+        internal int CountShown => _count;
+        internal VisualElement Root => _root;
+
+        internal BushidoView(VisualElement parent, bool classic)
+        {
+            _root = new VisualElement { name = "od-bushido", pickingMode = PickingMode.Ignore };
+            _root.AddToClassList("od-panel");
+            _root.EnableInClassList("od-classic", classic);
+            parent.Add(_root);
+            var head = new VisualElement { pickingMode = PickingMode.Ignore };
+            head.AddToClassList("od-head");
+            _root.Add(head);
+            Ui.Label(head, "od-title", "Bushido");
+            _time = Ui.Label(head, "od-time");
+            _row = new VisualElement { pickingMode = PickingMode.Ignore };
+            _row.AddToClassList("od-keys");
+            _root.Add(_row);
+            for (int i = 0; i < _keys.Length; i++)
+            {
+                _keys[i] = Ui.Label(_row, "od-key");
+                Ui.Show(_keys[i], false);
+            }
+            _hint = Ui.Label(_root, "od-hint", "Press the buttons in order");
+            Ui.Show(_root, false);
+        }
+
+        internal void Render(OverdriveWindow w)
+        {
+            bool show = w.Kind == OverdriveWindow.Bushido && w.State >= 3 && w.State < OverdriveWindow.Last && w.ButtonCount > 0;
+            Visible = show;
+            Ui.Show(_root, show);
+            if (!show) { _state = -1; _count = _done = -1; return; }
+            if (w.ButtonCount != _count)
+            {
+                _count = w.ButtonCount;
+                for (int i = 0; i < _keys.Length; i++)
+                {
+                    Ui.Show(_keys[i], i < _count);
+                    if (i < _count) Ui.Text(_keys[i], OverdriveWindow.ButtonName(w.Buttons[i]));
+                }
+                _done = -1;
+            }
+            bool hit = w.Result == 1 || w.State == OverdriveWindow.Hit || w.State == OverdriveWindow.HitScene;
+            int done = hit ? _count : System.Math.Max(0, System.Math.Min(_count, (int)w.ButtonsDone));
+            if (done != _done)
+            {
+                _done = done;
+                for (int i = 0; i < _count; i++)
+                {
+                    _keys[i].EnableInClassList("od-key-done", i < done);
+                    _keys[i].EnableInClassList("od-key-next", i == done);
+                }
+            }
+            if (w.State != _state)
+            {
+                _state = w.State;
+                bool up = w.State == OverdriveWindow.TimeUp || w.State >= OverdriveWindow.Closing && w.Result == 0;
+                _root.EnableInClassList("od-hit", hit);
+                _root.EnableInClassList("od-missed", up);
+                Ui.Text(_hint, hit ? "Complete!" : up ? "Time's up" : "Press the buttons in order");
+            }
+            string time = w.Shown.ToString("0.00");
+            if (time != _timeText) { _timeText = time; Ui.Text(_time, time); }
+        }
+    }
+}
