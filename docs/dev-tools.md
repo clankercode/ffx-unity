@@ -119,6 +119,14 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=52 --language=e
 
 Measure frame rates with a GPU run on test-box (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
 
+## Characters ready before a room shows
+
+A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.
+
+The loading screen keeps the next showcase model instantiated and hidden during play (one spare). The screen's first frame draws it. `--no-showcase-spare` loads it only when the screen appears, as before.
+
+`--selftest-popin --devsave=8 --language=en --assume-focus` (on test-box) walks the classic map from the lodge into a Besaid hut and a temple side room, and fails if a placed character draws after the room's first frame. It also checks a long load's first frame. Pictures go to `--popin-dir` (under the run's data folder): one frame per picture at a 60 fps cap. A walk that does not move for 5 s fails at once.
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.

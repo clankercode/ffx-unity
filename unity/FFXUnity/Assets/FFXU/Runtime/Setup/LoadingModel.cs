@@ -266,12 +266,16 @@ namespace FFXU.Runtime.Setup
         /// The model to turn, of those <paramref name="loaded"/> says the library holds: a named weapon, then any
         /// weapon, then an object, each the latest seen; null when none is.
         /// </summary>
-        public Entry? Pick(Func<string, bool> loaded)
+        public Entry? Pick(Func<string, bool> loaded) => Pick(loaded, null);
+
+        /// <summary>As <see cref="Pick(Func{string, bool})"/>, skipping <paramref name="except"/> (the one already on screen).</summary>
+        public Entry? Pick(Func<string, bool> loaded, string? except)
         {
             Entry? best = null;
             int bestRank = -1;
             foreach (var e in _entries)
             {
+                if (except != null && e.Model == except) continue;
                 int rank = e.Weapon ? (e.Name.Length > 0 ? 2 : 1) : 0;
                 if ((rank > bestRank || rank == bestRank && e.Seen > best!.Seen) && loaded(e.Model)) { best = e; bestRank = rank; }
             }
