@@ -38,6 +38,9 @@ int32_t ffxu_last_error(ffxu_game *g, char *buf, uint32_t cap);
  * audio_output_latency_ms, audio_latency_ms, updates, flips, game_time, map,
  * previous_map, entrance, story, event_frame, stopped, keys, message_boxes. */
 int32_t ffxu_state(ffxu_game *g, char *buf, uint32_t cap);
+/* The host's timing since the last call, as text ("updates N update_ms A max M flips ... main_busy_ms ..."); each
+ * call starts a new window. Empty before the game boots. A diagnostic. */
+int32_t ffxu_timing(ffxu_game *g, char *buf, uint32_t cap);
 /* Both forms return the same held state API packet pair; absent packets have
  * NULL ptr and zero len. Metadata JSON: update, previous_update (alias prev_update), age and
  * interval (seconds), timestamp_usec (since start, zero when absent).

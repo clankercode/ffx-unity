@@ -66,6 +66,9 @@ namespace FFXU.Interop
         internal static extern int ffxu_state(IntPtr g, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_timing(IntPtr g, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_snapshots(IntPtr g, out Buffer prev, out Buffer curr, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

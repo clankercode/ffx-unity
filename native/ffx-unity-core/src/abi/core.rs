@@ -110,6 +110,9 @@ text_export!(ffxu_state, |g: &Game| {
     g.sample();
     g.state().to_string()
 });
+// The host's main-thread timing since the last call (updates, update and flip ms, the main thread's busy, wait and
+// sleep ms per update), then a new window: a diagnostic for what holds the game's speed back.
+text_export!(ffxu_timing, |g: &Game| g.shared().map(|s| s.clock.timing()).unwrap_or_default());
 
 fn update(bytes: Option<&std::sync::Arc<Vec<u8>>>) -> i64 {
     bytes
