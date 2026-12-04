@@ -589,8 +589,9 @@ golden vectors) comes next.
   - ask for HANDOVER in Hello;
   - answer HostOffer and HostProbe from the game loop only, never from a socket callback;
   - judge offers with the v2 vectors: a client that can't run battles or fiends declines with why 3;
-  - on a fallback settle, end any shared battle that hasn't started yet (the desktop mod's §7.6 behaviour is the
-    reference).
+  - on a fallback settle, end the shared mode of any shared battle that is loading, holding or running, not only
+    unstarted ones. A running battle keeps playing locally, detached: no more Cmd or Hash, and every seat becomes
+    local. The reference is the desktop mod's `EndUnfinishedShared` (`Handover.Pure.cs:131`, §7.6).
 - **The browser chat panel (2026-12-05, #247, PROMO58 on merge-perf1 `2465937`):** it uses the existing CHAT relay
   feature with no protocol change. Streamer mode masks DM text, and `/w` sends only to an exact handle. The spec is
   ffx-multiplayer's CHAT section; the browser code is `runtime/web/games/ffx-mp/chat*.mjs`. FFXU follows it if it
