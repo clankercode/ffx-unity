@@ -198,14 +198,15 @@ fn expand(
 
 #[derive(Default)]
 pub(crate) struct TextCache {
-    // Both Atel banks and a separate slot for battle help.
-    windows: [Option<Cached>; 17],
+    // Both Atel banks, a slot for battle help and one for the battle status
+    // line (lane B21).
+    windows: [Option<Cached>; 18],
     // Per slot, the text whose expansion panicked (its address, language and
     // raw bytes: battle help always reads one address): it is not expanded
     // again (its window shows the raw text, battle help shows nothing) until
     // the slot shows other text, so one bad line neither panics every frame
     // nor stops the other lines from expanding.
-    failed: [Option<Failed>; 17],
+    failed: [Option<Failed>; 18],
     // Set once a panic escaped the expansion itself (reading the game's
     // memory): expansion stays off for the session.
     disabled: bool,
@@ -338,7 +339,18 @@ impl TextCache {
 pub(crate) struct FrameText {
     pub(crate) windows: [Option<Arc<[u8]>>; 8],
     pub(crate) battle_help: Option<Arc<[u8]>>,
+    /// The battle's one-line status window ("Stole Grenade!", items used,
+    /// abilities learned, escapes): `g_BtlSimpleHelpMes` line 0 while the game
+    /// shows it (lane B21).
+    pub(crate) battle_status: Option<Arc<[u8]>>,
 }
+
+/// `g_BtlSimpleHelpMes` (`TOBtlOpenSimpleHelpMes`, ffx-rust's `tolib`): 16-byte
+/// lines, `+0` shown (the game's sequence clears it when the line's time is up),
+/// `+4` its macro table (7), `+8` the text.
+const SIMPLE_HELP: u32 = 0x0133_f510;
+/// The status line's text: at most this many bytes of source.
+const STATUS_SOURCE: u32 = 0x100;
 
 pub(crate) fn capture(
     reader: &dyn Reader,
@@ -400,6 +412,14 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
         && save::bridge::MENU.get(&mem) & 0x400 != 0
     {
         text.battle_help = cache.resolve_guarded(&mut mem, 16, 0, 0x0133_f538, 0x80);
+    }
+    mem.writes.clear();
+    if snapshot.world.battle && mem.read::<u32>(SIMPLE_HELP) != 0 {
+        let at = mem.read::<u32>(SIMPLE_HELP + 8);
+        let table = mem.read::<u32>(SIMPLE_HELP + 4);
+        if at != 0 && table < 8 {
+            text.battle_status = cache.resolve_guarded(&mut mem, 17, table, at, STATUS_SOURCE);
+        }
     }
     text
 }

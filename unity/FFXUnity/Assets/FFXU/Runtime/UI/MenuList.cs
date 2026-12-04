@@ -75,6 +75,7 @@ namespace FFXU.Runtime.UI
         internal string RowText(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text.text : "";
         internal string RowCount(int i) => (uint)i < (uint)_rows.Count && _rows[i].Count != null && i < _shownRows ? _rows[i].Count.text : "";
         internal bool RowActive(int i) => (uint)i < (uint)_rows.Count && i < _shownRows && _rows[i].Active;
+        internal bool RowGreyed(int i) => (uint)i < (uint)_rows.Count && i < _shownRows && _rows[i].Greyed;
 
         internal MenuList(VisualElement parent, string name, bool horizontal)
         {
@@ -85,10 +86,15 @@ namespace FFXU.Runtime.UI
         }
 
         internal void Present(IReadOnlyList<string> text, int cursor, int scope = 0, IReadOnlyList<bool> enabled = null, Action<int, bool> local = null)
-            => Present(text, cursor, scope, enabled, local, null);
+            => Present(text, cursor, scope, enabled, local, null, null);
 
-        /// <summary>As above, with <paramref name="counts"/>: a number right-aligned in each row (an item's count), "" none.</summary>
-        internal void Present(IReadOnlyList<string> text, int cursor, int scope, IReadOnlyList<bool> enabled, Action<int, bool> local, IReadOnlyList<string> counts)
+        /// <summary>
+        /// As above, with <paramref name="counts"/>: a number right-aligned in each row (an item's count), "" none; and
+        /// <paramref name="greyed"/>: rows drawn as the game greys them (a locked command). The game's cursor can rest
+        /// on a greyed row, so the pointer still moves there; only a click's Confirm is held back (lane B21).
+        /// </summary>
+        internal void Present(IReadOnlyList<string> text, int cursor, int scope, IReadOnlyList<bool> enabled, Action<int, bool> local,
+            IReadOnlyList<string> counts, IReadOnlyList<bool> greyed)
         {
             if (_scope != scope) _hovered = -1;
             if (_scope != scope || cursor < 0) _intent.Clear();
@@ -137,19 +143,21 @@ namespace FFXU.Runtime.UI
                 Ui.Show(row.Element, shown);
                 if (!shown) { row.Active = false; continue; }
                 row.Active = enabled == null || enabled[i];
+                row.Greyed = greyed != null && i < greyed.Count && greyed[i];
                 Ui.Text(row.Text, text[i]);
                 string count = counts != null && i < counts.Count ? counts[i] : "";
                 if (count.Length > 0 && row.Count == null) { row.Count = Ui.Label(row.Element, "ui-count"); }
                 if (row.Count != null) { Ui.Text(row.Count, count); Ui.Show(row.Count, count.Length > 0); }
                 Ui.Text(row.Mark, i == cursor ? "▸" : "");
                 row.Element.EnableInClassList("ui-row-selected", i == cursor);
-                row.Element.EnableInClassList("ui-row-disabled", !row.Active);
+                row.Element.EnableInClassList("ui-row-disabled", !row.Active || row.Greyed);
             }
         }
 
         internal void Select(int row, bool confirm)
         {
             if ((uint)row >= _rows.Count || !_rows[row].Active) return;
+            if (confirm && _rows[row].Greyed) confirm = false;
             if (_local != null) { _local(row, confirm); return; }
             if (_cursor < 0 || !confirm && _intent.ConfirmPending) return;
             _attempts = 0; _stalls = 0; _distance = -1;
@@ -230,7 +238,7 @@ namespace FFXU.Runtime.UI
             internal readonly VisualElement Element;
             internal readonly Label Mark, Text;
             internal Label Count;
-            internal bool Active;
+            internal bool Active, Greyed;
             internal int Touch = -1;
             internal Row(VisualElement parent, int index)
             {

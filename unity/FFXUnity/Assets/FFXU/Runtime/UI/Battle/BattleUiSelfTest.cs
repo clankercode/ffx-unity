@@ -36,6 +36,10 @@ namespace FFXU.Runtime.UI.Battle
         private double _entered, _started, _readySince = -1, _nextTap, _segmentAt, _doneAt = -1;
         private string? _shotDir;
         private BattleWalkCheck? _walk;
+        private bool _item;
+        private int _itemRow, _itemStep;
+        private double _statusAt;
+        private string _itemSummary = "", _statusSeen = "";
         private string? _clipDir;
         private int _clipFrames;
         private string _walkSummary = "";
@@ -67,6 +71,7 @@ namespace FFXU.Runtime.UI.Battle
             _sequence = GameSettings.Flag("battle-ui-sequence");
             _hover = GameSettings.Flag("battle-ui-hover");
             if (GameSettings.Flag("battle-ui-walk")) _walk = new BattleWalkCheck();
+            _item = _walk != null && GameSettings.Flag("battle-ui-item");
             // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
             _clipDir = GameSettings.Arg("battle-ui-clip");
             if (_clipDir != null && _walk != null)
@@ -83,6 +88,7 @@ namespace FFXU.Runtime.UI.Battle
         private void OnDestroy()
         {
             _walk?.Release();
+            if (_clipTexture != null) { _clipTexture.Release(); Destroy(_clipTexture); }
             _gpuRecorder.Dispose(); _mainRecorder.Dispose(); _allocRecorder.Dispose();
         }
 
@@ -125,9 +131,19 @@ namespace FFXU.Runtime.UI.Battle
                     if (walked == 0) break;
                     _walkSummary = _walk.Summary + (_clipDir != null ? $"; clip {_clipFrames} frame(s)" : "");
                     Shot("walk-done");
+                    if (_item) { _phase = 50; _entered = _statusAt = now; _itemRow = 0; break; }
                     if (_shotDir != null) { _phase = 30; _entered = now; break; }
                     if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
                     Tap(host, now); _phase = 2; _entered = now; break;
+                // lane B21: an item used from the Item list (the list that counts items), then the game's status line
+                case 50:
+                    if (UseItem(s, ui, host, now) is { } used)
+                    {
+                        if (!used.Pass) { Finish(false, used.Why); break; }
+                        _itemSummary = used.Why;
+                        Tap(host, now); _phase = 3; _entered = now;
+                    }
+                    break;
                 // A command list longer than the window, laid out from made-up ids (fifteen items): the cursor at the
                 // list's top, then scrolled down and moved back to its middle, then at its end. The rows scroll under
                 // the cursor and the window keeps its height.
@@ -250,7 +266,7 @@ namespace FFXU.Runtime.UI.Battle
                 case 6 when !end.Open && (_staged || _shotDir == null):
                     Finish(true, $"battle UI: the bar ({_rowsSeen} rows, {_portraitsSeen} avatars{(_sawLetters ? ", lettered fiends" : "")}), "
                         + $"{(_sawTarget ? "the target preview, " : "")}the results ({_summary}); {_shots} picture(s)"
-                        + (_walk != null ? $"; {_walkSummary}" : "")); break;
+                        + (_walk != null ? $"; {_walkSummary}" : "") + (_item ? $"; {_itemSummary}" : "")); break;
                 case 6 when (int)end.State != _resultState && now - _entered > 0.7:
                     _resultState = (int)end.State;
                     Debug.Log($"ffx battle-ui: results state {end.State}: {end.Items.Count} item(s), gear full {end.GearFull}");
@@ -347,6 +363,55 @@ namespace FFXU.Runtime.UI.Battle
                     if (now - _hoverAt > 30) { Finish(false, "the command cursor did not come back to the first command"); return false; }
                     if (settled && m.BattleDepth == 0 && m.BattleCursor > 0) Press(host, UpKey, now);
                     return false;
+            }
+        }
+
+
+        /// <summary>
+        /// One step of using an item: Confirm on each top command until a list that counts items opens, Confirm its
+        /// first item, Confirm its target, then wait for the game's status line ("… used") and take a picture of it.
+        /// Null while under way; fails within about 5 s of no progress.
+        /// </summary>
+        private (bool Pass, string Why)? UseItem(Snapshot s, Ui ui, GameHost host, double now)
+        {
+            var list = BattleData.Shared.View.List;
+            string status = ui.Battle.Status.Shown;
+            if (status.Length > 0 && _statusSeen.Length == 0)
+            {
+                _statusSeen = status;
+                Shot("status-line");
+                Debug.Log($"ffx battle-ui: status line \"{status}\"");
+            }
+            if (_statusSeen.Length > 0 && _itemStep >= 3) return (true, $"item used, the status line read \"{_statusSeen}\"");
+            // slice 5 is still open: the item is used, but a status line the game doesn't show is noted, not failed
+            if (_itemStep >= 3 && now - _statusAt > 12) return (true, "item used; no status line seen in 12 s");
+            if (now - _statusAt > 5)
+                return (false, $"item use stuck at step {_itemStep} (list {(list.Open ? $"level {list.Depth} cursor {list.Cursor} part {list.ValuePart}" : "closed")}, target {s.Menus.BattleTarget.Open}, status \"{status}\")");
+            if (now < _nextTap) return null;
+            switch (_itemStep)
+            {
+                case 0: // at the top: to row _itemRow, Confirm
+                    if (!list.Open || list.Depth != 0) return null;
+                    if (list.Cursor != _itemRow) { host.TapUpdates(list.Cursor < _itemRow ? CommandList.Down : CommandList.Up, 2); _nextTap = now + 0.3; return null; }
+                    Tap(host, now); _itemStep = 1; _statusAt = now; return null;
+                case 1: // a list opened: the item list, or back and the next row
+                    if (s.Menus.BattleTarget.Open) { host.TapUpdates(CancelKey, 2); _nextTap = now + 0.6; _itemStep = 4; return null; }
+                    if (!list.Open || list.Depth < 1 || now - _statusAt < 0.8) return null;
+                    if (list.ValuePart != 2) { host.TapUpdates(CancelKey, 2); _nextTap = now + 0.6; _itemStep = 4; return null; }
+                    int first = -1;
+                    for (int i = 0; i < list.Count && first < 0; i++) if (!list.Cells[i].Blank && !list.Cells[i].Locked) first = i;
+                    if (first < 0) return (false, "the item list has nothing to use");
+                    if (list.Cursor != first) { host.TapUpdates(CommandList.Step(list.Cursor, first, list.Columns, list.Count), 2); _nextTap = now + 0.3; return null; }
+                    Tap(host, now); _itemStep = 2; _statusAt = now; return null;
+                case 2: // the target: Confirm
+                    if (!s.Menus.BattleTarget.Open || now - _statusAt < 0.6) return null;
+                    Tap(host, now); _itemStep = 3; _statusAt = now; return null;
+                case 4: // back at the top: the next row
+                    if (!list.Open || list.Depth != 0 || s.Menus.BattleTarget.Open) return null;
+                    if (++_itemRow >= Math.Min(list.Count, 10)) return (false, "no top command opened a list that counts items");
+                    _itemStep = 0; _statusAt = now; return null;
+                default:
+                    return null;
             }
         }
 
@@ -677,14 +742,46 @@ namespace FFXU.Runtime.UI.Battle
 
         private void Next(double now) { _phase++; _entered = now; }
 
-        /// <summary>One picture of this frame for the walk's clip, taken once it is drawn.</summary>
+        /// <summary>
+        /// One picture of this frame for the walk's clip, taken once it is drawn: the screen copied into a small
+        /// render texture on the GPU, read back without stalling, and encoded on a worker thread, so taking pictures
+        /// doesn't slow the frames it records. Each file is named by its frame and its time since the clip began, so
+        /// the clip's real rate can be checked.
+        /// </summary>
         private IEnumerator ClipFrame()
         {
             yield return new WaitForEndOfFrame();
-            var picture = ScreenCapture.CaptureScreenshotAsTexture();
-            File.WriteAllBytes(Path.Combine(_clipDir!, $"walk-{_clipFrames++:00000}.jpg"), picture.EncodeToJPG(88));
-            Destroy(picture);
+            if (_clipTexture == null)
+            {
+                _clipTexture = new RenderTexture(ClipWidth, ClipHeight, 0, RenderTextureFormat.ARGB32);
+                _clipStart = Time.realtimeSinceStartupAsDouble;
+            }
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(_clipTexture);
+            int frame = _clipFrames++;
+            int ms = (int)((Time.realtimeSinceStartupAsDouble - _clipStart) * 1000);
+            string dir = _clipDir!;
+            _clipPending++;
+            UnityEngine.Rendering.AsyncGPUReadback.Request(_clipTexture, 0, TextureFormat.RGBA32, result =>
+            {
+                if (result.hasError) { _clipPending--; return; }
+                var pixels = result.GetData<byte>().ToArray();
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        var jpg = ImageConversion.EncodeArrayToJPG(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm,
+                            (uint)ClipWidth, (uint)ClipHeight, 0, 90);
+                        File.WriteAllBytes(Path.Combine(dir, $"walk-{frame:00000}-{ms:000000}.jpg"), jpg);
+                    }
+                    finally { System.Threading.Interlocked.Decrement(ref _clipPending); }
+                });
+            });
         }
+
+        private const int ClipWidth = 960, ClipHeight = 528;
+        private RenderTexture? _clipTexture;
+        private double _clipStart;
+        private int _clipPending;
 
         private void Shot(string name)
         {

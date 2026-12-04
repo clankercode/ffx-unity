@@ -836,6 +836,10 @@ namespace FFXU.Runtime.UI
         internal string BattleHelp(Snapshot snapshot) =>
             MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue, Language) ?? "");
 
+        /// <summary>The battle's status line ("Stole Grenade!"), "" while the game shows none (lane B21).</summary>
+        internal string BattleStatus(Snapshot snapshot) =>
+            MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue - 1, Language) ?? "");
+
         // All current non-Tk kit calls belong to the old Flash Esc pages. Keep
         // their encoding explicit and do not interpret literal UTF-8 as TO markup.
         internal string Loc(int id, string fallback) => Loc(id, fallback, true);
