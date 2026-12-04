@@ -505,6 +505,8 @@ namespace FFXU.Runtime.UI
                 if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 host.CapturePcMenu(true);
                 AudioListener.pause = true;
+                // the game's own mix plays on under the listener pause (an OnAudioFilterRead source): hold it in place
+                _audioHeld = FfxGame.SetAudioPaused(true);
                 PcMenuCore.Pause(host, true);
                 _background.Start();
             }
@@ -557,6 +559,7 @@ namespace FFXU.Runtime.UI
             if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
             if (!_open)
             {
+                if (_audioHeld) ReleaseAudio(); // a close that never reached Resume's release
                 if (_presentHome && Time.frameCount > _closedAt) { _presentHome = false; PresentClosedHome(); }
                 Shown(_dim, s.World.Paused || s.Menus.EscMenu);
                 Shown(_pause, s.World.Paused && !s.Menus.EscMenu);
@@ -708,10 +711,21 @@ namespace FFXU.Runtime.UI
                     break;
             }
         }
+        /// <summary>The menu holds the game's native sound (it set the hold and has not let it go).</summary>
+        private bool _audioHeld;
+
+        private void ReleaseAudio()
+        {
+            FfxGame.SetAudioPaused(false);
+            _audioHeld = false;
+        }
+
         internal void Resume() => Resume(false);
         private void Resume(bool dry)
         {
             if (!_open) return;
+            // the game's sound first: nothing below may leave it held (Tick also lets it go on any closed frame)
+            if (!dry) { AudioListener.pause = false; ReleaseAudio(); }
             if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
             _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
@@ -720,7 +734,6 @@ namespace FFXU.Runtime.UI
             _presentHome = true; _closedAt = Time.frameCount;
             Shown(_box, false); Shown(_dim, false);
             if (dry) return;
-            AudioListener.pause = false;
             if (_host == null) return;
             _host.CapturePcMenu(false);
             PcMenuCore.Pause(_host, false);

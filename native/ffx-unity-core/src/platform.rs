@@ -42,6 +42,9 @@ use ffx_host::platform::{
     DeviceCall, DeviceInfo, Message, Platform, Point, Property, Rect, WindowRequest,
 };
 
+/// Frames the player's pause fades the sound out over, and back in on resume (5 ms).
+pub const PAUSE_FADE: usize = 240;
+
 /// The handle of the game's window (any nonzero word the game keeps).
 pub const WINDOW: u32 = 0x0002_0020;
 
@@ -165,8 +168,49 @@ pub fn audio_target() -> usize {
             .map_or(AUDIO_TARGET, |v| v.clamp(1_600, AUDIO_MAX_QUEUE))
     })
 }
+/// Whether the stretch may run at `rate` now, for a push that puts `frames` onto `queued` (at a start, what is left of
+/// the block after the window the stretch holds back: [`crate::stretch::Stretcher::first_push_frames`]): always when it
+/// runs already (or at 1×, where it doesn't), and to start only when the queue is at its target after the push. The
+/// feeder tops the queue up to the target and no further (`ffx_host::audio::feed_due_to`): before a push the queue is
+/// always below it, so the push's own frames count (a check on the queue alone never opened in play: x-left,
+/// 2026-12-04), but only those it puts out (a whole block's let the start leave the queue 1,390 frames short, and battle
+/// ×1.5 ran dry 0.13 s after it).
+fn stretch_may_start(rate: f64, running: bool, queued: usize, frames: usize) -> bool {
+    rate == 1.0 || running || queued + frames >= audio_target()
+}
+
+/// The queue as the feeder should see it while the stretch runs at `rate`: ffx-rust's feeder mixes
+/// ceil((target - queued) / 1,600) blocks a look (`ffx_host::audio::feed_due_to`), counting a block as 1,600 frames,
+/// but a stretched block queues 1,600 / `rate`. Seen as it is, the queue would sit up to a block's shortfall below the
+/// target after every top-up (4,000 frames at ×2, a few hundred over Unity's 4,096-frame pull: x-left, 2026-12-04,
+/// battle ×1.5 and ×2 ran dry). The shortfall scaled by the rate makes the top-up fill it to the target again.
+fn feed_queued(queued: usize, rate: f64, target: usize) -> usize {
+    if queued >= target || rate == 1.0 {
+        return queued;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)] // small, >= 0
+    let short = ((target - queued) as f64 * rate).ceil() as usize;
+    target.saturating_sub(short)
+}
+
+/// An underrun before any push (its time since the last push): `i64::MAX`, so it reads as a C# long too.
+#[allow(clippy::cast_sign_loss)] // positive
+const NO_PUSH: u64 = i64::MAX as u64;
+
+/// Underruns recorded with their time and update (the first ones only).
+pub const UNDERRUN_SLOTS: usize = 8;
+
+/// The time underruns are counted from: the first call (made from [`AudioQueue::start`], off the audio thread).
+fn epoch() -> Instant {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
 /// Frames the queue keeps at most (half a second); older ones are dropped.
 pub const AUDIO_MAX_QUEUE: usize = 24_000;
+/// The mixer's block (`ffx_sound::mixer::BLOCK`).
+const MIX_BLOCK: usize = 1_600;
+/// The most frames one pushed block becomes after the time-stretch (the slowest rate, and what it held).
+const STRETCHED_BLOCK: usize = 4 * MIX_BLOCK + 4 * crate::stretch::MAX_PERIOD;
 /// How long a flush keeps dropping pushes: a few feeder periods (4 ms), so
 /// a block mixed before the flush is not queued after it.
 pub const FLUSH_HOLD: std::time::Duration = std::time::Duration::from_millis(20);
@@ -190,9 +234,14 @@ struct AudioRing {
     span: f64,
     /// When the queue last changed (push or fill).
     since: Option<Instant>,
+    /// When the last block was pushed (an underrun's diagnostics).
+    pushed: Option<Instant>,
     /// Silent until then: pushes are dropped and fills hand out silence
     /// (a skipped movie's sound, until the game has zeroed its channel).
     hold_until: Option<Instant>,
+    /// The player's pause: frames of the fade out still to hand out (then silence), and of the fade in on resume.
+    fade_out: usize,
+    fade_in: usize,
 }
 
 impl AudioRing {
@@ -211,7 +260,7 @@ impl AudioRing {
         // room for the most the queue holds and one more block, so a push
         // under the lock never grows it (the audio thread waits on it)
         self.samples
-            .reserve((2 * AUDIO_MAX_QUEUE + 2 * 1_600).saturating_sub(self.samples.capacity()));
+            .reserve((2 * AUDIO_MAX_QUEUE + 2 * STRETCHED_BLOCK).saturating_sub(self.samples.capacity()));
         self.playing = false;
     }
 
@@ -257,13 +306,148 @@ pub struct AudioQueue {
     /// The game asked for the output (`audio_start`) and has not ended.
     started: AtomicBool,
     muted: AtomicBool,
+    /// The player's pause (the Esc menu): the output is silent and nothing is taken or mixed, so every voice holds
+    /// where it is.
+    paused: AtomicBool,
     underruns: AtomicU64,
+    /// The first [`UNDERRUN_SLOTS`] underruns: the milliseconds since the process's first queue and the game's update
+    /// count, set on the audio thread without a lock or an allocation.
+    underrun_at: [AtomicU64; UNDERRUN_SLOTS],
+    underrun_update: [AtomicU64; UNDERRUN_SLOTS],
+    /// And what each found: the frames queued, the frames asked, and the microseconds since the last push (what ran
+    /// dry, how large a pull, how long the feeder had been away).
+    underrun_had: [AtomicU64; UNDERRUN_SLOTS],
+    underrun_asked: [AtomicU64; UNDERRUN_SLOTS],
+    underrun_since_push_us: [AtomicU64; UNDERRUN_SLOTS],
     /// Frames dropped (the queue was full).
     dropped: AtomicU64,
     /// Frames handed to the player.
     pulled: AtomicU64,
     /// The RMS (f32 bits) of the last fill: what the device got.
     output_level: std::sync::atomic::AtomicU32,
+    /// The time-stretch at the game's speed (B18), on the feeder's thread only: pushes go through it.
+    stretch: Mutex<StretchState>,
+}
+
+/// The mix's time-stretch and what it follows.
+#[derive(Debug)]
+struct StretchState {
+    stretcher: crate::stretch::Stretcher,
+    rate: crate::stretch::GameRate,
+    /// The rate the last block was stretched at (1: bypassed), for diagnostics.
+    last: f64,
+    /// Input and output frames since the start (output / input is the mean rate's inverse).
+    frames_in: u64,
+    frames_out: u64,
+    /// The time-average of the stretch's delay on what follows (held input / rate), in seconds: the sound's delay
+    /// beyond the queue.
+    delay: f64,
+    /// Blocks stretched (not bypassed), and the time they took on the feeder's thread: the stretch's cost.
+    blocks: u64,
+    busy_ns: u64,
+    worst_ns: u64,
+    /// The largest gap between the game's clock and the sound's (wall seconds), two seconds after the stretch starts and
+    /// while the game updates (a stall's own first quarter second is not a sync error).
+    worst_gap: f64,
+    /// When the stretch last started (or changed speed), for that.
+    engaged: Option<Instant>,
+    /// The stretch's switches on and off, and the joins' steps: see [`StretchStats::switch_step`].
+    switches: u64,
+    switch_step: f32,
+    join_step: f32,
+    /// The last two frames pushed (left + right), for the step across the next join.
+    tail: [f32; 2],
+    /// The stretch's first starts: (milliseconds on the underruns' clock, game update, frames queued after the push).
+    starts: [(u64, u64, u64); UNDERRUN_SLOTS],
+    started: usize,
+    /// The last pushes' ends: (frames out, mixed frames the stretch had used up), oldest first in a ring at `marks_at`,
+    /// to map the frames played back onto the mix (a queue filled at several rates has no one rate to divide by).
+    marks: [(u64, u64); MARKS],
+    marks_at: usize,
+    start: Instant,
+}
+
+/// Pushes remembered for [`AudioQueue::heard_frames`]: two seconds of blocks, far more than the queue holds.
+const MARKS: usize = 64;
+
+impl StretchState {
+    /// The step across the join into `out` (its second difference, left + right) over `out`'s own mean step.
+    #[allow(clippy::cast_precision_loss)] // a ratio
+    fn join_step(&self, out: &[f32]) -> f32 {
+        let frames = out.len() / 2;
+        if frames < 3 {
+            return 0.0;
+        }
+        let mono = |i: usize| out[2 * i] + out[2 * i + 1];
+        let mut sum = 0.0;
+        for i in 1..frames - 1 {
+            sum += (mono(i + 1) - 2.0 * mono(i) + mono(i - 1)).abs();
+        }
+        let mean = sum / (frames - 2) as f32;
+        let across = (mono(0) - 2.0 * self.tail[1] + self.tail[0]).abs();
+        if mean > 1e-6 { across / mean } else { 0.0 }
+    }
+}
+
+impl Default for StretchState {
+    fn default() -> Self {
+        Self {
+            stretcher: crate::stretch::Stretcher::new(MIX_BLOCK),
+            rate: crate::stretch::GameRate::default(),
+            last: 1.0,
+            frames_in: 0,
+            frames_out: 0,
+            delay: 0.0,
+            blocks: 0,
+            busy_ns: 0,
+            worst_ns: 0,
+            worst_gap: 0.0,
+            engaged: None,
+            switches: 0,
+            switch_step: 0.0,
+            join_step: 0.0,
+            tail: [0.0; 2],
+            marks: [(0, 0); MARKS],
+            marks_at: 0,
+            starts: [(0, 0, 0); UNDERRUN_SLOTS],
+            started: 0,
+            start: Instant::now(),
+        }
+    }
+}
+
+/// The time-stretch's state (diagnostics).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StretchStats {
+    /// The rate of the last block (1: bypassed).
+    pub rate: f64,
+    /// The stretch's delay now, in frames of input, at most.
+    pub latency: usize,
+    /// The stretch's mean delay on the sound (held input over the rate; 0 bypassed), in seconds.
+    pub delay: f64,
+    /// Mixed frames the stretch holds now (not yet queued).
+    pub held: usize,
+    /// The game's clock less the sound's while the stretch runs (0 at 1×), now and at most since the start, in wall
+    /// milliseconds (the gap in game time over the rate).
+    pub gap_ms: f64,
+    pub worst_gap_ms: f64,
+    /// Mixed frames in and played frames out, since the start.
+    pub frames_in: u64,
+    pub frames_out: u64,
+    /// Blocks stretched (not bypassed) since the start, and the mean and the longest time one took, in µs.
+    pub blocks: u64,
+    pub mean_us: f64,
+    pub worst_us: f64,
+    /// The stretch's switches (on or off) since the start.
+    pub switches: u64,
+    /// The largest step across a join where the stretch switched, and across any other join (the baseline): the
+    /// join's second difference over the block's own mean. A click at a switch shows as a switch step well above the
+    /// join step.
+    pub switch_step: f32,
+    pub join_step: f32,
+    /// The stretch's first starts: (milliseconds on [`AudioQueue::clock_ms`]'s clock, game update, frames queued after
+    /// the starting push), to set beside the underruns'.
+    pub starts: Vec<(u64, u64, u64)>,
 }
 
 /// The output's counters (diagnostics).
@@ -289,6 +473,8 @@ impl AudioQueue {
     /// The game asked for the output.
     pub fn start(&self) {
         let _ = audio_target(); // Resolve the override off the callback thread.
+        let _ = epoch();
+        self.reset_stretch();
         lock(&self.ring).clear();
         self.started.store(true, Ordering::Release);
     }
@@ -297,7 +483,125 @@ impl AudioQueue {
     /// tail for a later player, no underrun for the silence after).
     pub fn stop(&self) {
         self.started.store(false, Ordering::Release);
+        self.reset_stretch();
         lock(&self.ring).clear();
+    }
+
+    /// Drops what the time-stretch holds (the queue it feeds was cleared).
+    fn reset_stretch(&self) {
+        lock(&self.stretch).stretcher.reset();
+    }
+
+    /// The mixed frames heard so far: the frames played back (out of the stretch, less those still queued), mapped
+    /// onto the mix through the last pushes' ends (linear within a push: within a splice, under 14 ms). Diagnostics
+    /// for the movie's sync check.
+    #[must_use]
+    pub fn heard_frames(&self) -> f64 {
+        let st = lock(&self.stretch);
+        #[allow(clippy::cast_precision_loss)] // frames
+        let played = st.frames_out.saturating_sub(self.queued() as u64) as f64;
+        let mut after: Option<(u64, u64)> = None;
+        // newest first: the first mark at or before the played frames, and the one after it
+        for k in 1..=MARKS {
+            let m = st.marks[(st.marks_at + MARKS - k) % MARKS];
+            #[allow(clippy::cast_precision_loss)]
+            if (m.0 as f64) <= played {
+                #[allow(clippy::cast_precision_loss)]
+                return match after {
+                    Some(a) if a.0 > m.0 => {
+                        m.1 as f64 + (played - m.0 as f64) * (a.1 - m.1) as f64 / (a.0 - m.0) as f64
+                    }
+                    _ => m.1 as f64,
+                };
+            }
+            after = Some(m);
+        }
+        0.0
+    }
+
+    /// The game's mixed frames pushed so far (48,000 a second of the mix).
+    #[must_use]
+    pub fn mixed_frames(&self) -> u64 {
+        lock(&self.stretch).frames_in
+    }
+
+    /// The rate the last block was stretched at (1: bypassed): the heard sound's pace, in mixed seconds a second.
+    #[must_use]
+    pub fn stretch_rate(&self) -> f64 {
+        lock(&self.stretch).last
+    }
+
+    /// How far the heard sound is behind the mixer, in mixed frames (48,000 a second of the game's mix): the mixed
+    /// frames pushed less those heard ([`AudioQueue::heard_frames`]), the queue and what the stretch holds, at whatever
+    /// rates they were stretched. A movie's picture follows it (B18: the heard sound is the movie's master clock): the
+    /// frame heard now is the game's movie frame less this, less Unity's own buffer. 0 before any push.
+    #[must_use]
+    pub fn heard_behind(&self) -> f64 {
+        let mixed = {
+            let st = lock(&self.stretch);
+            #[allow(clippy::cast_precision_loss)] // frames
+            let m = st.frames_in as f64;
+            m
+        };
+        (mixed - self.heard_frames()).max(0.0)
+    }
+
+    /// The first underruns, as (milliseconds since the first start, game update) pairs, oldest first.
+    #[must_use]
+    pub fn underrun_times(&self) -> Vec<(u64, u64)> {
+        let n = usize::try_from(self.underruns.load(Ordering::Acquire)).unwrap_or(usize::MAX).min(UNDERRUN_SLOTS);
+        (0..n)
+            .map(|i| (self.underrun_at[i].load(Ordering::Relaxed), self.underrun_update[i].load(Ordering::Relaxed)))
+            .collect()
+    }
+
+    /// What the first underruns found, as (frames queued, frames asked, microseconds since the last push; [`NO_PUSH`]:
+    /// none yet), in the order of [`AudioQueue::underrun_times`].
+    #[must_use]
+    pub fn underrun_details(&self) -> Vec<(u64, u64, u64)> {
+        let n = usize::try_from(self.underruns.load(Ordering::Acquire)).unwrap_or(usize::MAX).min(UNDERRUN_SLOTS);
+        (0..n)
+            .map(|i| {
+                (
+                    self.underrun_had[i].load(Ordering::Relaxed),
+                    self.underrun_asked[i].load(Ordering::Relaxed),
+                    self.underrun_since_push_us[i].load(Ordering::Relaxed),
+                )
+            })
+            .collect()
+    }
+
+    /// The milliseconds since the first start (the clock of [`AudioQueue::underrun_times`]).
+    #[must_use]
+    pub fn clock_ms(&self) -> u64 {
+        #[allow(clippy::cast_possible_truncation)]
+        let ms = epoch().elapsed().as_millis() as u64;
+        ms
+    }
+
+    /// The time-stretch's state.
+    #[must_use]
+    pub fn stretch_stats(&self) -> StretchStats {
+        let s = lock(&self.stretch);
+        StretchStats {
+            rate: s.last,
+            latency: s.stretcher.latency_frames(),
+            delay: s.delay,
+            held: s.stretcher.held_frames(),
+            gap_ms: 1000.0 * s.rate.gap() / s.last,
+            worst_gap_ms: 1000.0 * s.worst_gap,
+            frames_in: s.frames_in,
+            frames_out: s.frames_out,
+            blocks: s.blocks,
+            #[allow(clippy::cast_precision_loss)] // diagnostics
+            mean_us: if s.blocks == 0 { 0.0 } else { s.busy_ns as f64 / s.blocks as f64 / 1000.0 },
+            #[allow(clippy::cast_precision_loss)]
+            worst_us: s.worst_ns as f64 / 1000.0,
+            switches: s.switches,
+            switch_step: s.switch_step,
+            join_step: s.join_step,
+            starts: s.starts[..s.started].to_vec(),
+        }
     }
 
     /// Drops what is queued and not yet pulled and holds the output silent
@@ -306,6 +610,7 @@ impl AudioQueue {
     /// game has zeroed its channel ([`AudioQueue::flush`]). Returns the
     /// frames dropped.
     pub fn hold(&self, hold: std::time::Duration) -> usize {
+        self.reset_stretch();
         let now = Instant::now();
         let mut r = lock(&self.ring);
         let n = r.samples.len() / 2;
@@ -321,6 +626,7 @@ impl AudioQueue {
     ///
     /// [`hold`]: AudioQueue::hold
     pub fn flush(&self) -> usize {
+        self.reset_stretch();
         let now = Instant::now();
         let mut r = lock(&self.ring);
         let n = r.samples.len() / 2;
@@ -335,8 +641,32 @@ impl AudioQueue {
         f32::from_bits(self.output_level.load(Ordering::Relaxed))
     }
 
+    /// The player's pause (the Esc menu) on or off: the sound fades out over [`PAUSE_FADE`] frames and holds where it
+    /// is (nothing taken, nothing mixed), and on resume fades back in from there.
+    pub fn set_paused(&self, on: bool) {
+        let mut r = lock(&self.ring);
+        if self.paused.swap(on, Ordering::AcqRel) == on {
+            return;
+        }
+        // the gain carries over a toggle mid-fade: no step either way
+        if on {
+            r.fade_out = PAUSE_FADE - r.fade_in;
+            r.fade_in = 0;
+        } else {
+            r.fade_in = PAUSE_FADE - r.fade_out;
+            r.fade_out = 0;
+        }
+    }
+
+    /// Whether the player's pause holds the sound.
+    #[must_use]
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+
     /// Silence fast-run output and discard its audio rather than playing it on resume.
     pub(crate) fn set_muted(&self, muted: bool) {
+        self.reset_stretch();
         let mut ring = lock(&self.ring);
         if self.muted.swap(muted, Ordering::AcqRel) != muted {
             ring.clear();
@@ -374,6 +704,17 @@ impl AudioQueue {
         lock(&self.ring).samples.len() / 2
     }
 
+    /// Frames queued, as the feeder should count them while the stretch runs ([`feed_queued`]).
+    #[must_use]
+    pub fn feed_queued(&self) -> usize {
+        if self.paused() {
+            // nothing mixed while the player's pause holds the sound
+            return self.queued().max(audio_target());
+        }
+        let rate = lock(&self.stretch).last;
+        feed_queued(self.queued(), rate, audio_target())
+    }
+
     /// Underruns so far.
     #[must_use]
     pub fn underruns(&self) -> u64 {
@@ -382,9 +723,80 @@ impl AudioQueue {
 
     /// Appends one mixed block (interleaved stereo); dropped while the
     /// output does not run. Keeps at most [`AUDIO_MAX_QUEUE`] frames.
+    ///
+    /// At speeds other than 1× the block goes through the time-stretch first ([`crate::stretch`]): the queue then
+    /// drains `rate` times slower than the mixer fills it, so the feeder (which keeps the queue at its target) mixes
+    /// `rate` times as much sound per second, at its own pitch. The stretch runs here, on the feeder's thread, outside
+    /// the ring's lock; nothing in it allocates.
     pub fn push(&self, block: &[f32]) {
         mix_level::note(block);
-        self.push_at(block, Instant::now());
+        let now = Instant::now();
+        let mut st = lock(&self.stretch);
+        let st = &mut *st;
+        #[allow(clippy::cast_precision_loss)] // seconds of mix
+        let mixed = st.frames_in as f64 / f64::from(AUDIO_RATE);
+        let requested = if crate::stretch::enabled() { crate::stretch::requested() } else { 1.0 };
+        let mut rate = st.rate.observe(
+            requested,
+            crate::media::updates(),
+            mixed,
+            now.duration_since(st.start).as_secs_f64(),
+        );
+        // until the queue is back at its target the mix plays as it is (a few blocks), and the clocks start with it
+        if !stretch_may_start(rate, st.stretcher.active(), self.queued(), st.stretcher.first_push_frames(block.len() / 2, rate)) {
+            rate = st.rate.hold();
+        }
+        st.last = rate;
+        if rate == 1.0 {
+            st.engaged = None;
+        } else {
+            let since = *st.engaged.get_or_insert(now);
+            // not while the updates have stopped (a stall before it is detected: the sound plays on for up to
+            // `GameRate::STALL`, whatever the stretch does), so the worst gap is the sync's in play
+            let waiting = st.rate.since_update(now.duration_since(st.start).as_secs_f64()) > 0.1;
+            if now.duration_since(since).as_secs_f64() >= 2.0 && !waiting {
+                st.worst_gap = st.worst_gap.max((st.rate.gap() / rate).abs());
+            }
+        }
+        let was = st.stretcher.active();
+        let work = Instant::now();
+        st.stretcher.process(block, rate);
+        if st.stretcher.latency_frames() > 0 {
+            #[allow(clippy::cast_possible_truncation)] // a block takes far less than 584 years
+            let ns = work.elapsed().as_nanos() as u64;
+            st.blocks += 1;
+            st.busy_ns += ns;
+            st.worst_ns = st.worst_ns.max(ns);
+            #[allow(clippy::cast_precision_loss)] // small
+            let held = st.stretcher.held_frames() as f64 / f64::from(AUDIO_RATE) / rate;
+            // about a second's average (30 blocks)
+            st.delay += (held - st.delay) / 30.0;
+        } else {
+            st.delay = 0.0;
+        }
+        st.frames_in += block.len() as u64 / 2;
+        st.frames_out += st.stretcher.out.len() as u64 / 2;
+        let out = &st.stretcher.out;
+        if out.len() >= 6 {
+            let step = st.join_step(out);
+            if was == st.stretcher.active() {
+                st.join_step = st.join_step.max(step);
+            } else {
+                st.switches += 1;
+                st.switch_step = st.switch_step.max(step);
+            }
+            let n = out.len();
+            st.tail = [out[n - 4] + out[n - 3], out[n - 2] + out[n - 1]];
+        }
+        st.marks[st.marks_at] = (st.frames_out, st.frames_in - st.stretcher.held_frames() as u64);
+        st.marks_at = (st.marks_at + 1) % MARKS;
+        self.push_at(&st.stretcher.out, now);
+        if !was && st.stretcher.active() && st.started < UNDERRUN_SLOTS {
+            #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
+            let at = now.duration_since(epoch()).as_millis() as u64;
+            st.starts[st.started] = (at, u64::from(crate::media::updates()), self.queued() as u64);
+            st.started += 1;
+        }
     }
 
     fn push_at(&self, block: &[f32], now: Instant) {
@@ -397,6 +809,7 @@ impl AudioQueue {
             return;
         }
         r.tick(now);
+        r.pushed = Some(now);
         r.samples.extend(block.iter().copied());
         // whole frames only, so left and right stay in place
         let over = r.samples.len().saturating_sub(2 * AUDIO_MAX_QUEUE) & !1;
@@ -439,6 +852,23 @@ impl AudioQueue {
             self.output_level.store(0, Ordering::Relaxed);
             return 0;
         }
+        if self.paused.load(Ordering::Acquire) {
+            // the player's pause: the fade out, then silence; nothing else taken
+            let fade = r.fade_out;
+            let n = fade.min(frames).min(r.samples.len() / 2);
+            #[allow(clippy::cast_precision_loss)] // small
+            for (i, (d, s)) in out.iter_mut().zip(r.samples.drain(..2 * n)).enumerate() {
+                *d = s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
+            }
+            r.fade_out = fade - n;
+            // the queue's time average skips the hold (the queue stands still, nothing played)
+            r.since = Some(now);
+            drop(r);
+            out[2 * n..].fill(0.0);
+            self.pulled.fetch_add(n as u64, Ordering::Relaxed);
+            self.output_level.store(0, Ordering::Relaxed);
+            return n;
+        }
         r.tick(now);
         let queued = r.samples.len() / 2;
         if !r.playing && queued >= audio_target() {
@@ -446,12 +876,29 @@ impl AudioQueue {
         }
         let n = if r.playing { queued.min(frames) } else { 0 };
         if r.playing && n < frames {
-            self.underruns.fetch_add(1, Ordering::Relaxed);
+            // the slot first, then the count that shows it (released, read acquired): a reader never sees a slot unset
+            let n = self.underruns.load(Ordering::Relaxed);
+            if let Some(slot) = usize::try_from(n).ok().filter(|&n| n < UNDERRUN_SLOTS) {
+                #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
+                self.underrun_at[slot].store(now.duration_since(epoch()).as_millis() as u64, Ordering::Relaxed);
+                self.underrun_update[slot].store(u64::from(crate::media::updates()), Ordering::Relaxed);
+                self.underrun_had[slot].store(queued as u64, Ordering::Relaxed);
+                self.underrun_asked[slot].store(frames as u64, Ordering::Relaxed);
+                #[allow(clippy::cast_possible_truncation)] // microseconds since a push: small
+                let since = r.pushed.map_or(NO_PUSH, |t| now.saturating_duration_since(t).as_micros() as u64);
+                self.underrun_since_push_us[slot].store(since, Ordering::Relaxed);
+            }
+            // one writer (the audio thread, under the ring's lock): no other increment between the load and this
+            self.underruns.store(n + 1, Ordering::Release);
             r.playing = false;
         }
-        for (d, s) in out.iter_mut().zip(r.samples.drain(..2 * n)) {
-            *d = s;
+        let fade = r.fade_in;
+        #[allow(clippy::cast_precision_loss)] // small
+        for (i, (d, s)) in out.iter_mut().zip(r.samples.drain(..2 * n)).enumerate() {
+            let k = i / 2;
+            *d = if k < fade { s * (PAUSE_FADE - fade + k + 1) as f32 / PAUSE_FADE as f32 } else { s };
         }
+        r.fade_in = fade.saturating_sub(n);
         drop(r);
         out[2 * n..].fill(0.0);
         self.pulled.fetch_add(n as u64, Ordering::Relaxed);
@@ -1229,7 +1676,8 @@ impl Platform for UnityPlatform {
     }
 
     fn audio_queued(&self) -> usize {
-        self.b().audio.queued()
+        // the feeder's only use: it tops the queue up by this (see `feed_queued`)
+        self.b().audio.feed_queued()
     }
 
     fn audio_underruns(&self) -> u64 {
@@ -1406,6 +1854,63 @@ mod tests {
         assert!((q.output_level() - 0.25).abs() < 1e-6);
     }
 
+    /// The Esc menu holds the game's sound where it is: the output goes silent (after a short fade) without taking a
+    /// frame, the feeder sees a full queue and mixes nothing, and on resume the sound goes on from the frame it stopped
+    /// at (faded back in).
+    #[test]
+    fn a_menu_pause_holds_the_sound_in_place_and_resumes_it() {
+        let q = running_queue();
+        for k in 0..4 {
+            #[allow(clippy::cast_precision_loss)]
+            q.push(&block(0.1 * (k + 1) as f32));
+        }
+        let mut out = [0.0f32; 64];
+        assert_eq!(q.fill(&mut out), 32);
+        let queued = q.queued();
+        q.set_paused(true);
+        assert_eq!(q.feed_queued(), audio_target().max(queued), "the feeder mixes nothing while paused");
+        assert!(q.running(), "still pulled: the feeder does not fall back to the wall clock");
+        let mut fade = [0.0f32; 2 * PAUSE_FADE];
+        q.fill(&mut fade);
+        assert!(fade[0] > 0.0 && fade[2 * PAUSE_FADE - 2].abs() < 0.1 * fade[0], "faded out over {PAUSE_FADE} frames");
+        let after_fade = q.queued();
+        let mut held = [1.0f32; 512];
+        for _ in 0..10 {
+            assert_eq!(q.fill(&mut held), 0);
+            assert_eq!(held, [0.0; 512], "silent while paused");
+        }
+        assert_eq!(q.queued(), after_fade, "nothing taken while paused");
+        q.set_paused(false);
+        let mut back = [0.0f32; 2 * PAUSE_FADE + 64];
+        assert_eq!(q.fill(&mut back), PAUSE_FADE + 32);
+        assert!(back[0].abs() < back[2 * PAUSE_FADE], "faded back in");
+        assert!((back[2 * PAUSE_FADE + 2] - 0.1).abs() < 1e-6, "the frame after the fade-out's, unchanged");
+        assert_eq!(q.feed_queued(), q.queued().min(q.feed_queued()), "the feeder tops up again");
+    }
+
+    /// A pause let go of half way through its fade out comes back from the gain it had reached: no step.
+    #[test]
+    fn a_pause_toggled_mid_fade_carries_its_gain() {
+        let q = running_queue();
+        for _ in 0..4 {
+            q.push(&block(0.5));
+        }
+        let mut out = [0.0f32; 64];
+        q.fill(&mut out);
+        q.set_paused(true);
+        let mut half = [0.0f32; PAUSE_FADE];
+        q.fill(&mut half);
+        let last_out = half[PAUSE_FADE - 2];
+        q.set_paused(false);
+        let mut back = [0.0f32; 4];
+        q.fill(&mut back);
+        assert!((back[0] - last_out).abs() <= 0.5 * 2.0 / PAUSE_FADE as f32, "out {last_out}, back {}", back[0]);
+        q.set_paused(true);
+        let mut again = [0.0f32; 4];
+        q.fill(&mut again);
+        assert!((again[0] - back[2]).abs() <= 0.5 * 2.0 / PAUSE_FADE as f32, "in {}, out again {}", back[2], again[0]);
+    }
+
     #[test]
     fn a_hold_silences_the_output_until_its_flush() {
         let q = running_queue();
@@ -1528,6 +2033,139 @@ mod tests {
         assert_eq!(q.stats().mean_queued, 0);
     }
 
+    /// After a load drained the queue, the stretch (which holds its window before any output) starts only once the
+    /// queue is back at its target; once running it isn't stopped by a low queue (that would click and restart). Driven
+    /// by the feeder's own top-up (`feed_due_to`) on a queue the device drains: it starts in play, and not before the
+    /// queue is full again.
+    #[test]
+    fn the_stretch_starts_only_on_a_full_queue() {
+        let target = audio_target();
+        let block = 1600;
+        assert!(!stretch_may_start(2.0, false, target - block - 1, block));
+        assert!(stretch_may_start(2.0, false, target - block, block));
+        assert!(stretch_may_start(2.0, true, 0, block), "running: carries on");
+        assert!(stretch_may_start(1.0, false, 0, block), "1×: nothing to start");
+        // the feeder's looks every 4 ms (192 frames drained between), from an empty queue (a load)
+        let mut queued = 0usize;
+        let mut started_at = None;
+        for look in 0..100 {
+            let (due, _) = ffx_host::audio::feed_due_to(target, Some(queued), 0, 0);
+            for _ in 0..due {
+                if started_at.is_none() && stretch_may_start(2.0, false, queued, block) {
+                    started_at = Some((look, queued + block));
+                }
+                queued += block;
+            }
+            queued = queued.saturating_sub(192);
+        }
+        let (look, full) = started_at.expect("the stretch starts in play");
+        assert!(full >= target, "started on a queue of {full} frames, below the target {target} (look {look})");
+    }
+
+    /// The stretch's first block holds back its window: the queue must stay at its target after that push, not only
+    /// after a whole block (x-left, 2026-12-04: battle ×1.5, an underrun 0.13 s after the stretch started on a queue
+    /// that the first block left 1,390 frames short). Driven by the feeder's top-up on a queue the device drains, at
+    /// ×1.5 and ×2: from the engage on, the queue after each push never falls below the target less a block.
+    #[test]
+    fn the_stretchs_start_leaves_the_queue_full() {
+        let target = audio_target();
+        let block = 1600;
+        for rate in [1.5, 2.0] {
+            let input: Vec<f32> = (0..20 * block).flat_map(|i| {
+                #[allow(clippy::cast_precision_loss)]
+                let x = (i as f32 * 0.05).sin() * 0.3;
+                [x, x]
+            }).collect();
+            let mut s = crate::stretch::Stretcher::new(block);
+            let mut queued = 0usize;
+            let mut low_after_engage = usize::MAX;
+            let mut blocks = input.chunks(2 * block);
+            'run: for _ in 0..400 {
+                let (due, _) = ffx_host::audio::feed_due_to(target, Some(queued), 0, 0);
+                for _ in 0..due {
+                    let Some(b) = blocks.next() else { break 'run };
+                    let r = if stretch_may_start(rate, s.active(), queued, s.first_push_frames(block, rate)) { rate } else { 1.0 };
+                    s.process(b, r);
+                    queued += s.out.len() / 2;
+                    if s.active() {
+                        low_after_engage = low_after_engage.min(queued);
+                    }
+                }
+                // the device drains 4 ms a look, at 1×
+                queued = queued.saturating_sub(192);
+            }
+            assert!(low_after_engage != usize::MAX, "×{rate}: the stretch starts");
+            assert!(low_after_engage + 192 >= target, "×{rate}: the queue fell to {low_after_engage} frames at the start (target {target})");
+        }
+    }
+
+    /// While the stretch runs, ffx-rust's feeder (`feed_due_to`, a block counted as 1,600 frames) must still top the
+    /// queue up to its target: a stretched block queues 1,600 / rate, so a queue seen as it is sits up to a block's
+    /// shortfall low after each top-up (x-left, 2026-12-04: battle ×1.5 and ×2 ran dry under Unity's 4,096-frame
+    /// pulls). Driven by the feeder's own top-up on a queue Unity drains a DSP buffer at a time, the queue right after
+    /// each top-up is at the target at ×1, ×1.5, ×2 and ×3.
+    #[test]
+    fn the_feeder_tops_a_stretched_queue_up_to_its_target() {
+        let target = audio_target();
+        for rate in [1.0, 1.5, 2.0, 3.0] {
+            let per_block = 1600.0 / rate;
+            let mut queued = 0.0f64;
+            let mut low = f64::MAX;
+            for look in 0..400 {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let q = queued as usize;
+                let (due, _) = ffx_host::audio::feed_due_to(target, Some(feed_queued(q, rate, target)), 0, 0);
+                #[allow(clippy::cast_precision_loss)]
+                {
+                    queued += due as f64 * per_block;
+                }
+                if look > 20 {
+                    low = low.min(queued);
+                }
+                // Unity's mixer pulls a DSP buffer (1,024 frames) about every 21 ms: every fifth look
+                if look % 5 == 4 {
+                    queued = (queued - 1024.0).max(0.0);
+                }
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let target_f = target as f64;
+            assert!(low >= target_f - 1.0, "×{rate}: the top-up left {low:.0} frames (target {target})");
+        }
+        assert_eq!(feed_queued(5000, 2.0, 4800), 5000, "over the target: as it is");
+        assert_eq!(feed_queued(4000, 1.0, 4800), 4000, "1×: as it is");
+        assert_eq!(feed_queued(4000, 2.0, 4800), 3200, "×2: the 800 short counts as 1,600");
+        assert_eq!(feed_queued(0, 4.0, 4800), 0);
+    }
+
+    /// The frames heard map back onto the mix through each push (a queue filled at several rates): at 1× every played
+    /// frame is a mixed frame, so with the stretch bypassed the heard frames are the played ones exactly.
+    #[test]
+    fn the_heard_frames_follow_the_played_ones_through_the_pushes() {
+        let q = running_queue();
+        for v in [0.1, 0.2, 0.3, 0.4] {
+            q.push(&block(v));
+        }
+        assert!((q.heard_frames() - 0.0).abs() < 1e-9, "nothing played yet");
+        let _ = ask(&q, 2400);
+        assert!((q.heard_frames() - 2400.0).abs() < 1e-9, "{}", q.heard_frames());
+        let _ = ask(&q, 2000);
+        assert!((q.heard_frames() - 4400.0).abs() < 1e-9, "{}", q.heard_frames());
+    }
+
+    /// The heard sound's distance behind the mixer: at 1× the queue's frames; stretched at ×2 the queue holds half as
+    /// many frames of output for the same mix, so the mix behind is twice the queue (and what the stretch holds).
+    #[test]
+    fn the_heard_sound_is_the_queue_and_the_stretch_behind_the_mix() {
+        let q = running_queue();
+        for v in [0.1, 0.2, 0.3, 0.4] {
+            q.push(&block(v));
+        }
+        assert!((q.heard_behind() - 6400.0).abs() < 1e-9, "{}", q.heard_behind());
+        let _ = ask(&q, 2400);
+        assert!((q.heard_behind() - 4000.0).abs() < 1e-9, "{}", q.heard_behind());
+        assert!(AudioQueue::default().heard_behind().abs() < 1e-9, "nothing pushed");
+    }
+
     #[test]
     fn audio_counts_an_underrun_when_the_device_asks_for_more() {
         let q = running_queue();
@@ -1541,6 +2179,10 @@ mod tests {
         assert_eq!(&out[1598..1600], &[0.3, -0.3]);
         assert!(out[1600..].iter().all(|&s| s == 0.0));
         assert_eq!(q.underruns(), 1);
+        // recorded with its time and the game's update, on the queue's clock
+        let times = q.underrun_times();
+        assert_eq!(times.len(), 1);
+        assert!(times[0].0 <= q.clock_ms());
         assert_eq!(q.queued(), 0);
         // then silence until the prefill again, no more underruns
         q.push(&block(0.4));

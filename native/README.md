@@ -108,7 +108,9 @@ headers are the reference for each function and its JSON fields.
   `ffxu_request_results` drains completion strings. `ffxu_set_battle_party`
   queues eight party slots to update at the game-thread frame boundary
   before a subsequent battle request. An empty slot is `0xff`.
-  `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×.
+  `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×;
+  the game's mix follows it, time-stretched at its own pitch
+  (`ffxu_audio_set_stretch(0)` turns that off: the mix as it is).
 - **Saves** (`abi/saves.rs`): `ffxu_request_save_pack` packs the live game
   the way the game packs a save, and `ffxu_request_load_pack` loads 0x6900
   save bytes into either book. Both run at the frame boundary and recheck

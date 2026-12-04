@@ -247,8 +247,16 @@ entry, move it into that lane's brief and delete it here.
 
 ## The game's memory
 
-- **Carry the host heap fix** (the owner, 2026-12-04: "yes"): given to ffx-unity-agy1 as lane `heap-fix`, top
-  priority (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 1).
+- **Carry the host heap fix** (the owner, 2026-12-04: "yes"): landed 37c7a0c (lane `heap-fix`, agy1), with the
+  review's follow-ups in e1abb79.
+
+## Effects
+
+- **The Destruction Sphere's pedestal shows a ghost arm** (owner, build 016; fx-reflections didn't reach it). The
+  framebuffer-copy flip (fx-reflections, landed 0f7cc0e) fixed the effects it reached (Valefor's encounter, Ammes,
+  save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
+  Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
+  placed.
 
 ## Assigned elsewhere (kept here until landed)
 

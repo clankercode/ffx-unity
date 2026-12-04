@@ -46,6 +46,11 @@ gd-ffx's `DebugView.cs`, `BenchTest.cs`, `SaveTest.cs` and `LoadTest.cs` at
 The Unity media views follow gd-ffx's `Remaster/AudioReplacementView.cs` and
 `Remaster/MovieView.cs` at `dc64581`, under MIT OR Apache-2.0.
 
+The game mix's time-stretch (`native/ffx-unity-core/src/stretch.rs`) is written
+for this project. Its pitch-synchronous overlap-add follows the method of
+[Sonic](https://github.com/waywardgeek/sonic) by Bill Cox (Apache-2.0); no code
+is taken from it, so no licence text applies.
+
 Neither the original game nor its assets are distributed with this project.
 
 The game UI bundles Lato Regular, copyright Łukasz Dziedzic, under the
