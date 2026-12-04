@@ -24,6 +24,8 @@ namespace FFXU.Runtime
         private readonly Dictionary<Type, FieldInfo[]> _fields = new();
         private string _page = "Actors", _section = "World", _response = "";
         private bool _compact, _full, _held, _request, _battleAsked, _automation;
+        /// <summary>The F12 developer tools are open (they take clicks: the cursor shows, <see cref="UI.CursorPolicy"/>).</summary>
+        internal static bool FullOpen { get; private set; }
         private double _next, _requestDeadline;
         private long _requestUpdate;
         private int _saveNoticeSeq;
@@ -113,7 +115,7 @@ namespace FFXU.Runtime
 
         private void SetMode(GameHost host, bool compact, bool full)
         {
-            _compact = compact; _full = full;
+            _compact = compact; _full = full; FullOpen = full && enabled;
             // Release the pause if this panel took it. The native pause is one shared flag:
             // a second owner (the PC menu) needs its own count before both can hold it.
             if (!full) ResumeNative();
@@ -368,7 +370,7 @@ namespace FFXU.Runtime
             GameHost.Instance?.Capture(this, false);
             ResumeNative();
             if (_layer != null) _layer.SetActive(false);
-            _compact = _full = false;
+            _compact = _full = false; FullOpen = false;
         }
         private void OnDestroy() { if (_panel != null) Destroy(_panel); }
     }
