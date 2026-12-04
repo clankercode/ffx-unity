@@ -128,6 +128,11 @@ namespace FFXU.Runtime.Effects.Remaster
         public static bool Smoke(UserSettings settings) => Smoke(settings, Forced);
         public static bool Smoke(UserSettings settings, bool? forced) => forced ?? !settings.ClassicPyreflies;
         /// <summary>The setting's name for the menu.</summary>
-        public static string Label(UserSettings settings) => Forced is bool forced ? (forced ? "Smoke" : "Classic") + " (this run)" : settings.ClassicPyreflies ? "Classic" : "Smoke";
+        public static string Label(UserSettings settings) => Label(settings, Forced, GameSettings.ForceClassic);
+        /// <summary>The label for a given override and look: under <c>--look=classic</c> the game's own are drawn whatever the rest says.</summary>
+        public static string Label(UserSettings settings, bool? forced, bool forceClassic) =>
+            forceClassic ? "Classic (this run)"
+            : forced is bool f ? (f ? "Smoke" : "Classic") + " (this run)"
+            : settings.ClassicPyreflies ? "Classic" : "Smoke";
     }
 }
