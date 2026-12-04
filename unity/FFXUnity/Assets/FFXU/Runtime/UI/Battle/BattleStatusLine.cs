@@ -6,7 +6,8 @@ namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
     /// The battle's one-line status window ("Stole Grenade!", an item used, "Ability learned", an escape, an analysis):
-    /// the game's <c>g_BtlSimpleHelpMes</c> line 0, expanded by the native library (<see cref="UiText.BattleStatus"/>),
+    /// the game's <c>g_BtlSimpleHelpMes</c> line 0 (its message cue), else line 1 (the sign window: the name of the item
+    /// or ability being used), expanded by the native library (<see cref="UiText.BattleStatus"/>),
     /// drawn at the top centre for as long as the game shows it (lane B21). It lives in the battle's safe area, so the
     /// Esc menu's rule that moves the battle's screen UI away (<c>BattleHudView.Cover</c>) hides it too.
     /// </summary>

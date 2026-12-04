@@ -557,3 +557,40 @@ fn the_battle_status_line_shows_while_the_game_shows_it() {
     let field = Arc::new(ffx_state::Snapshot::default());
     assert!(super::capture(&reader, &field, &mut cache).battle_status.is_none());
 }
+
+#[test]
+fn the_sign_window_shows_the_command_in_use_when_no_cue_line_is_up() {
+    use std::cell::Cell;
+    use std::sync::Arc;
+    // Line 1 of g_BtlSimpleHelpMes (TOBtlOpenSignWindow): the command's name at 0x7500; line 0 at 0x7400.
+    let cue = Cell::new(0u32);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, byte) in out.iter_mut().enumerate() {
+            let a = at + i as u32;
+            *byte = match a {
+                0x0133_f510..=0x0133_f513 => cue.get().to_le_bytes()[(a - 0x0133_f510) as usize],
+                0x0133_f514 | 0x0133_f524 => 7,
+                0x0133_f518..=0x0133_f51b => 0x7400u32.to_le_bytes()[(a - 0x0133_f518) as usize],
+                0x0133_f520 => 1,
+                0x0133_f528..=0x0133_f52b => 0x7500u32.to_le_bytes()[(a - 0x0133_f528) as usize],
+                0x7400 => 0x36,
+                0x7500 => 0x38,
+                _ => 0,
+            };
+        }
+        true
+    };
+    let battle = Arc::new(ffx_state::Snapshot {
+        world: ffx_state::World {
+            battle: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut cache = super::TextCache::default();
+    assert_eq!(super::capture(&reader, &battle, &mut cache).battle_status.as_deref(), Some(&b"\x38"[..]));
+    cue.set(1);
+    assert_eq!(super::capture(&reader, &battle, &mut cache).battle_status.as_deref(), Some(&b"\x36"[..]));
+    let field = Arc::new(ffx_state::Snapshot::default());
+    assert!(super::capture(&reader, &field, &mut cache).battle_status.is_none());
+}
