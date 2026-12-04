@@ -7,10 +7,8 @@ repo="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 root=$repo
 # shellcheck source=tools/shared.sh
 . "$repo/tools/shared.sh"   # $shared and take_build_lock
-export FFX_RUST_DIR="${FFX_RUST_DIR:-$shared/upstream/ffx-rust}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$shared/.build/cargo-target}"
 export FFX_NO_STEAM=1
-cd "$repo/native"
 cap=("$repo/tools/capped.sh" nice -n 15)
 command="${1:-}"
 platform="${2:-linux}"
@@ -22,7 +20,14 @@ case "$platform" in
 esac
 own="$repo/.build/native/$platform/$plugin"   # this checkout's own copy of the plug-in it built last
 # cargo is a heavy build: one at a time on the machine, with Unity builds too (install-unity only copies a file)
-case "$command" in build|test|clippy) take_build_lock ;; esac
+case "$command" in
+    build|test|clippy)
+        FFX_RUST_DIR="$("$repo/tools/ffx-rust-source.sh" --write-config)"
+        export FFX_RUST_DIR
+        take_build_lock
+        ;;
+esac
+cd "$repo/native"
 case "$command" in
     build)
         if [[ "$platform" == linux ]]; then

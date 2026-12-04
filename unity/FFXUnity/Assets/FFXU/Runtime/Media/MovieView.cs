@@ -27,6 +27,15 @@ namespace FFXU.Runtime.Media
         /// <summary>The game's opening story movie (movie list row 0, <c>OPN_us</c>/<c>OPN_jp</c>; it plays in
         /// room 371, znkd1300). "Skip the intro" skips it.</summary>
         public const uint OpeningMovieId = 0;
+        /// <summary>Whether the opening story movie is skipped: by <c>--skip-opening</c>, by <c>--skip-intro=on</c>, or
+        /// by a run that ends itself or loads a developer save (<see cref="UserSettings.Automated"/>) unless
+        /// <c>--skip-intro=off</c>. The saved "Skip intro" setting skips only the start-up, never this story movie.</summary>
+        internal static bool SkipsOpeningMovie(bool automated, bool skipOpening, string? skipIntroArg) =>
+            skipOpening || UserSettings.Switch(skipIntroArg, automated);
+        /// <summary>This run's <see cref="SkipsOpeningMovie"/>, read once (the movie's frame must not search the command line).</summary>
+        private static bool? _skipsOpening;
+        private static bool SkipsOpening => _skipsOpening ??=
+            SkipsOpeningMovie(UserSettings.Automated, GameSettings.Flag("skip-opening"), GameSettings.Arg("skip-intro"));
         /// <summary>The Unity frame of the last skip press, and of the frame the picture went (the same frame).</summary>
         public int SkipPressFrame { get; private set; } = -1;
         public int SkipPictureFrame { get; private set; } = -1;
@@ -182,8 +191,10 @@ namespace FFXU.Runtime.Media
                 }
                 else return;
             }
+            // The opening story movie is part of the story, not of the start-up "intro": the owner's "Skip intro" left
+            // the Otherworld match unseen (2026-12-04). Only runs that end themselves (checks, devsaves) skip it now.
             if (state.playing && (Keyboard.current?.endKey.wasPressedThisFrame == true
-                || (UI.OptionsPanel.SkipIntro && state.id == OpeningMovieId)) && Skip()) return;
+                || (state.id == OpeningMovieId && SkipsOpening)) && Skip()) return;
             if (_failed)
             {
                 // No picture to show: end the movie as soon as the game allows (retried each frame until it does).

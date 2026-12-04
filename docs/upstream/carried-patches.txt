@@ -1,0 +1,4 @@
+# Carried patches applied to a clean copy of the pinned upstream/ffx-rust revision.
+# See docs/upstream/README.md for why each patch is carried and how to drop it.
+# Order matters: patches are applied top to bottom.
+ffx-host-resource-leak.patch
