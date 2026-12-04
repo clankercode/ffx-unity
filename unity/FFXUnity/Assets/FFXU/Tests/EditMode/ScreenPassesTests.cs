@@ -123,6 +123,60 @@ namespace FFXU.Tests
             Assert.That(ScreenPassesRuntime.ClassicLook(arg, forceClassic), Is.EqualTo(classic));
         }
 
+        /// <summary>An encoding as native <c>shatter::Frame::encode_into</c> writes it: one piece of six vertices.</summary>
+        private static byte[] ShatterFrame(uint update, float opacity, int pieces)
+        {
+            var b = new List<byte>();
+            b.AddRange(new[] { (byte)'B', (byte)'R', (byte)'K', (byte)'S' });
+            void W(uint v) => b.AddRange(BitConverter.GetBytes(v));
+            void F(float v) => b.AddRange(BitConverter.GetBytes(v));
+            W(update); W(1); W(1); W(1); W(0); F(opacity); W(1); W(0); W((uint)pieces);
+            for (int p = 0; p < pieces; p++)
+                for (int half = 0; half < 2; half++)
+                {
+                    W(6);
+                    for (int k = 0; k < 16; k++) F(k % 5 == 0 ? 1 : 0);
+                    for (int j = 0; j < 8; j++) { F(j < 6 ? -0.5f + 0.1f * j : 0); F(0.25f); F(0.5f); }
+                    for (int j = 0; j < 8; j++) { F(j < 6 ? 0.1f * j : 0); F(0.75f); }
+                    for (int j = 0; j < 8; j++) { F(half == 0 ? 1 : 0.25f); F(0.5f); F(0.5f); F(1); }
+                }
+            return b.ToArray();
+        }
+
+        [Test]
+        public void DecodesTheShatter()
+        {
+            var s = new BattleShatter();
+            Assert.That(s.Decode(ShatterFrame(90, 0.5f, 2)), Is.True);
+            Assert.That((s.Update, s.Renders, s.Captures, s.Armed, s.Once, s.Opacity, s.BattleStatus), Is.EqualTo((90u, 1u, 1u, true, false, 0.5f, 1u)));
+            Assert.That(s.Pieces.Count, Is.EqualTo(2));
+            Assert.That(s.Drawn, Is.True);
+            var first = s.Pieces[1].First;
+            Assert.That(first.Count, Is.EqualTo(6));
+            Assert.That(first.Position[5].x, Is.EqualTo(0f).Within(1e-6));
+            Assert.That(first.Position[0], Is.EqualTo(new Vector3(-0.5f, 0.25f, 0.5f)));
+            Assert.That(first.Uv[3], Is.EqualTo(new Vector2(0.3f, 0.75f)));
+            Assert.That(first.Matrix[0, 0], Is.EqualTo(1f));
+            Assert.That(s.Pieces[0].Second.Colour[0].r, Is.EqualTo(0.25f));
+            // not one, or cut short
+            Assert.That(s.Decode(new byte[] { 1, 2, 3 }), Is.False);
+            var cut = ShatterFrame(91, 1, 1);
+            Assert.That(s.Decode(cut.AsSpan(0, cut.Length - 1)), Is.False);
+            Assert.That(s.Drawn, Is.False);
+            Assert.That(s.Decode(ShatterFrame(92, 1, 0)), Is.True);
+            Assert.That(s.Drawn, Is.False, "a render with no pieces draws nothing");
+        }
+
+        [Test]
+        public void TheShardsAreTheGamesTriangles()
+        {
+            Assert.That(BattleShatter.IndicesFor(6)!.Length, Is.EqualTo(24));
+            Assert.That(BattleShatter.IndicesFor(8)!.Length, Is.EqualTo(36));
+            Assert.That(BattleShatter.IndicesFor(7), Is.Null);
+            foreach (int k in BattleShatter.Indices6) Assert.That(k, Is.InRange(0, 5));
+            foreach (int k in BattleShatter.Indices8) Assert.That(k, Is.InRange(0, 7));
+        }
+
         /// <summary>
         /// The classic composite on the CPU, the shader's arithmetic in gamma: each quad (c = 2 tex v, or v) premultiplied,
         /// clamped, ONE / INV_SRC_ALPHA. The sepia alone over mid grey lands where the game's capture does.
