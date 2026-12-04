@@ -597,8 +597,8 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 else radius = .36f * size.magnitude;
             }
-            else if (b.HasHead && HeadFrame(GameStateView.FieldPoint(b.Head), GameStateView.FieldPoint(new Vector3(b.Head.x, b.Feet, b.Head.z)), box,
-                         out var headCentre, out float headRadius))
+            else if (b.HasHead && HeadFrame(GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)),
+                         GameStateView.FieldPoint(new Vector3(b.HeadX, b.Feet, b.HeadZ)), box, out var headCentre, out float headRadius))
             {
                 // lane B28: on the head the game itself keeps for the model (its point 1), not on all of it
                 centre = headCentre; radius = headRadius;

@@ -37,8 +37,7 @@ namespace FFXU.Runtime.UI.Battle
         /// 1, or an older library.
         /// </summary>
         public bool HasHead;
-        public UnityEngine.Vector3 Head;
-        public float Feet;
+        public float HeadX, HeadY, HeadZ, Feet;
         public bool TriggerReady => (Left & 1) != 0;
         public bool OverdriveReady => (Left & 2) != 0;
         public bool InOrder => (Flags & 1) != 0;
@@ -218,8 +217,8 @@ namespace FFXU.Runtime.UI.Battle
                 bool limits = size >= 12 + BattlerInfo.NameBytes + 3;
                 x.Limit = limits ? b[o + 52] : 0; x.LimitMax = limits ? b[o + 53] : 0; x.Left = limits ? b[o + 54] : 0;
                 x.HasHead = size >= 72 && b[o + 55] == 1;
-                x.Head = x.HasHead ? new UnityEngine.Vector3(F32(b, o + 56), F32(b, o + 60), F32(b, o + 64)) : default;
-                x.Feet = x.HasHead ? F32(b, o + 68) : 0;
+                x.HeadX = x.HasHead ? F32(b, o + 56) : 0; x.HeadY = x.HasHead ? F32(b, o + 60) : 0;
+                x.HeadZ = x.HasHead ? F32(b, o + 64) : 0; x.Feet = x.HasHead ? F32(b, o + 68) : 0;
             }
             int at = header + battlers * size;
             TurnCount = Math.Min(turns, MaxTurns);
