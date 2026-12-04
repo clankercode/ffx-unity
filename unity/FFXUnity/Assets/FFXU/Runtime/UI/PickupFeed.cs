@@ -162,14 +162,14 @@ namespace FFXU.Runtime.UI
                 Icon.style.justifyContent = Justify.Center;
                 Icon.style.alignItems = Align.Center;
                 Glyph = new Label { pickingMode = PickingMode.Ignore };
-                Glyph.style.fontSize = 14; Glyph.style.color = new Color32(14, 30, 40, 255);
+                Glyph.style.fontSize = 14; Glyph.style.color = (Color)new Color32(14, 30, 40, 255);
                 Glyph.style.unityFontStyleAndWeight = FontStyle.Bold;
                 Glyph.style.paddingLeft = Glyph.style.paddingRight = Glyph.style.paddingTop = Glyph.style.paddingBottom = 0;
                 Glyph.style.marginLeft = Glyph.style.marginRight = Glyph.style.marginTop = Glyph.style.marginBottom = 0;
                 Icon.Add(Glyph);
                 Text = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
                 Text.style.fontSize = 19;
-                Text.style.color = new Color32(244, 245, 236, 255);
+                Text.style.color = (Color)new Color32(244, 245, 236, 255);
                 Text.style.paddingLeft = Text.style.paddingRight = Text.style.paddingTop = Text.style.paddingBottom = 0;
                 Text.style.marginLeft = Text.style.marginRight = Text.style.marginTop = Text.style.marginBottom = 0;
                 Root.Add(Icon); Root.Add(Text);

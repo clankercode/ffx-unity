@@ -522,14 +522,23 @@ pub unsafe extern "C" fn ffxu_pickups(g: *mut Game, out: *mut Buf) -> i32 {
                 let mut s = lock();
                 (s.pending.take(), std::mem::take(&mut s.events))
             };
-            if let Some(claim) = pending
-                && !g.enqueue_boundary_job(move |exec| close(exec, &claim))
-            {
-                return -1;
+            let mut refused = false;
+            if let Some(claim) = pending {
+                let job = claim.clone();
+                if !g.enqueue_boundary_job(move |exec| close(exec, &job)) {
+                    // asked again at the next call; the claims still go out
+                    let mut s = lock();
+                    s.pending.get_or_insert(claim);
+                    refused = true;
+                }
             }
             g.held = encode(&events);
             *out = Buf::from_slice(&g.held);
-            i32::from(!out.ptr.is_null())
+            if refused {
+                -1
+            } else {
+                i32::from(!out.ptr.is_null())
+            }
         })
     }
 }

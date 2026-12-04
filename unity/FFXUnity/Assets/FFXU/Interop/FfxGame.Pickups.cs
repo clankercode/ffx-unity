@@ -48,11 +48,11 @@ namespace FFXU.Interop
         public bool Pickups(List<PickupClaim> into)
         {
             int r = ffxu_pickups(_game, out var buffer);
-            if (r <= 0 || buffer.Ptr == IntPtr.Zero) return r == 0;
+            if (buffer.Ptr == IntPtr.Zero || buffer.Length == 0) return r >= 0;
             var bytes = new byte[buffer.Length];
             Marshal.Copy(buffer.Ptr, bytes, 0, bytes.Length);
             ParsePickups(bytes, into);
-            return true;
+            return r >= 0;
         }
 
         /// <summary>The claims in <paramref name="bytes"/> (the header's layout); a cut-off one is dropped.</summary>

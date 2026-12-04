@@ -16,7 +16,8 @@
 void ffxu_set_pickup_toasts(ffxu_game *g, int32_t on);
 
 /* Claims since the last call, held (copy before the next call on g); 1 when
- * nonempty, 0 when none, -1 when a close could not be queued. With toasts on,
+ * nonempty, 0 when none, -1 when a close could not be queued (the claims are
+ * still in *out, and the close is asked again at the next call). With toasts on,
  * a call also queues the pending claim's close for the next frame boundary
  * (Msg_CloseWindow, what the confirm press makes the script's wait call).
  * Each claim, little-endian, padded to 4 bytes:
