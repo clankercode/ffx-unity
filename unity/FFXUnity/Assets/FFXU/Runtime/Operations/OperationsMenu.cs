@@ -141,6 +141,10 @@ namespace FFXU.Runtime.Operations
             s.width = Length.Percent(36); s.minWidth = 420; s.maxHeight = Length.Percent(84);
             var content = new VisualElement { pickingMode = PickingMode.Ignore };
             content.AddToClassList("pc-content");
+            // pc-content's basis is 0 (the PC menu's shell has a fixed height); this box grows with its rows instead,
+            // so the content must keep its own height or the help line draws over the heading
+            content.style.flexBasis = StyleKeyword.Auto;
+            content.style.flexShrink = 1;
             box.Add(content);
             Ui.Label(content, "pc-heading", "Operations");
             _list = ui.Menu(content, "operations-rows");
