@@ -22,7 +22,7 @@ namespace FFXU.Runtime
         internal static bool Automated => _automated ??= IsAutomated(Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0));
         private static bool? _automated;
         internal static bool IsAutomated(string[] args, int devsave) => Boot.IsSelfEnding(args) || devsave > 0;
-        internal static readonly int[] FrameLimits = { 30, 60, 120, 144, 160, 240, -1 };
+        internal static readonly int[] FrameLimits = { 30, 60, 90, 120, 144, 160, 240, -1 };
         internal static readonly string[] VoiceLanguages = { "", "en", "jp" };
         private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
         private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
@@ -61,6 +61,11 @@ namespace FFXU.Runtime
         // the command line sets them for the run.
         [NonSerialized] public bool RemasteredEffects = FxSwitch("fx-remaster"), RemasteredPyreflies = FxSwitch("fx-pyreflies"), RemasteredFootsteps = FxSwitch("fx-footsteps");
         private static bool FxSwitch(string name) => !bool.TryParse(GameSettings.Arg(name), out bool on) || on;
+
+        // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
+        // quick save key, never the save list or Load), and how many quick saves rotate
+        public bool AnywhereSaves = true;
+        public int QuickSlots = 10;
 
         // lane B16 (pickup-toasts): "Item pickups: Toast / Classic message" on the Game page. False (the default): what a
         // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
@@ -144,7 +149,7 @@ namespace FFXU.Runtime
 
         private void Clamp()
         {
-            if (Array.IndexOf(FrameLimits, FrameLimit) < 0 && FrameLimit != 90) FrameLimit = 160;
+            if (Array.IndexOf(FrameLimits, FrameLimit) < 0) FrameLimit = 160;
             if (Width < 320 || Height < 240 || Width > 16384 || Height > 16384) Width = Height = 0;
             WindowMode = Mathf.Clamp(WindowMode, -1, 2);
             Monitor = Mathf.Clamp(Monitor, -1, 63);
@@ -160,6 +165,7 @@ namespace FFXU.Runtime
             Movies = Bounded(Movies, 0, 1);
             Background = Bounded(Background, 0, 1);
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
+            QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();
