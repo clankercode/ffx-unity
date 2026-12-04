@@ -37,7 +37,8 @@ namespace FFXU.Runtime
     internal sealed class OpsCamerasTest : MonoBehaviour
     {
         private const double StallSeconds = 5;
-        private const float FollowLimit = 3.5f, WalkAngleLimit = 30;
+        // the boom is 3.2 leader heights at the default zoom, plus the smoothing's lag while walking; first person is at the head
+        private const float ThirdFollowLimit = 4.5f, FirstFollowLimit = 1f, WalkAngleLimit = 30;
         private const int FrameRate = 60;
         private Keyboard? _keys;
         private string? _clipDir;
@@ -93,7 +94,13 @@ namespace FFXU.Runtime
 
         private void Press(params Key[] keys)
         {
-            _keys ??= InputSystem.AddDevice<Keyboard>();
+            if (_keys == null)
+            {
+                // a desktop run can lose the focus to another window; Unity then disables a plain keyboard and drops the
+                // check's keys (BattleWalkCheck's fix): while the check runs, input flows without focus
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _keys = InputSystem.AddDevice<Keyboard>();
+            }
             _keys.MakeCurrent();
             InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
         }
@@ -226,13 +233,15 @@ namespace FFXU.Runtime
             if (!Host.Game!.RequestBattle(int.Parse(parts[0], CultureInfo.InvariantCulture), int.Parse(parts[1], CultureInfo.InvariantCulture), int.Parse(parts[2], CultureInfo.InvariantCulture)))
             { Finish(false, $"the battle was refused: {Host.Game.LastError}"); yield break; }
             _clip?.Start("battle", 300);
-            bool suspended = false;
+            bool suspended = false, battleSeen = false;
             double since = Time.realtimeSinceStartupAsDouble;
             while (!_finish)
             {
                 var s = State!;
-                if (s.World.Battle) { Progress("in the battle"); if (modes.Drawn != CameraMode.Game) { Verdict(false, $"Third person drawn in the battle ({modes.Drawn})"); yield break; } suspended = true; }
+                // this coroutine runs before the cameras' LateUpdate: what they drew answers the state of the frame before
+                if (s.World.Battle && battleSeen) { Progress("in the battle"); if (modes.Drawn != CameraMode.Game) { Verdict(false, $"Third person drawn in the battle ({modes.Drawn})"); yield break; } suspended = true; }
                 else if (!suspended) Progress($"waiting for the battle ({Time.realtimeSinceStartupAsDouble - since:F0} s)");
+                battleSeen |= s.World.Battle;
                 if (suspended && s.Menus.BattleWindow != 0) break;
                 if (!suspended && Time.realtimeSinceStartupAsDouble - since > 30) { Finish(false, "no battle within 30 s"); yield break; }
                 yield return null;
@@ -271,46 +280,87 @@ namespace FFXU.Runtime
         /// </summary>
         private IEnumerator Walk(CameraModes modes, CameraMode mode, string tag)
         {
+            // out of the entrance first, with the game's own camera: the leader starts where little floor is open
+            modes.Ask(CameraMode.Game);
+            yield return Frames(3);
+            Press(Key.UpArrow);
+            yield return Seconds(1.5, $"{tag}: walking into the open with the game's camera");
+            Press();
+            yield return Seconds(.5, $"{tag}: stopped");
             modes.Ask(mode);
             yield return Seconds(1, $"{tag}: settling");
+            // a room change or a scene on the way (the last walk may have reached an exit) holds the mode: wait for it
+            double drawnBy = Time.realtimeSinceStartupAsDouble + 30;
+            while (modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < drawnBy && !_finish)
+            {
+                if (State is { } w && !w.World.PlayerControl && Time.realtimeSinceStartupAsDouble % 1 < .02) Host.TapUpdates(0x1c, 2);
+                Progress($"{tag}: waiting to be drawn ({modes.Suspended})");
+                yield return null;
+            }
             Verdict(modes.Drawn == mode, $"{CameraMath.Names[(int)mode]} is drawn ({modes.Drawn}, waiting on: {modes.Suspended})");
             if (_finish) yield break;
             var cam = StateView3D.ClassicCamera!;
             var game = modes.GameForward;
-            // turn the view a quarter from the game's (the game's camera stays where it was)
-            modes.OrbitYaw = Mathf.Atan2(game.x, game.y) * Mathf.Rad2Deg + 90;
+            // turn the view away from the game's (90° or more, so a missing input turn would walk the leader off the
+            // view's forward), towards the longest run of open floor, so the walk is not stopped by a wall
+            var here = Leader(State!)!.Value;
+            float gameYaw = Mathf.Atan2(game.x, game.y) * Mathf.Rad2Deg, bestYaw = gameYaw + 90, bestRun = -2;
+            double waitWalls = Time.realtimeSinceStartupAsDouble + 4.5;
+            while (!modes.HasWalls && Time.realtimeSinceStartupAsDouble < waitWalls) { Progress($"{tag}: reading the room's walk mesh"); yield return null; }
+            foreach (float offset in new[] { 90f, -90f, 135f, -135f, 180f })
+            {
+                float yaw = gameYaw + offset;
+                var dir = new Vector2(Mathf.Sin(yaw * Mathf.Deg2Rad), Mathf.Cos(yaw * Mathf.Deg2Rad));
+                float run = modes.OpenRun(here, dir, 200);
+                Debug.Log($"ffx selftest ops-cameras: {tag}: open floor {run:F0} units at {offset:F0}° from the game's view");
+                if (run > bestRun + (bestRun < 0 ? 0 : 10)) { bestRun = run; bestYaw = yaw; }
+            }
+            Debug.Log($"ffx selftest ops-cameras: {tag}: view turned {Mathf.DeltaAngle(gameYaw, bestYaw):F0}° from the game's, open floor {bestRun:F0} units ahead (leader height {modes.LeaderHeight:F1})");
+            modes.OrbitYaw = bestYaw;
             yield return Seconds(.6, $"{tag}: turned a quarter");
             Shot(tag + "-turned");
             _clip?.Start(tag, 240);
             var start = Leader(State!)!.Value;
             var viewForward = cam.transform.forward;
+            var turnAtStart = GameInput.Turn;
             float worst = 0;
             Press(Key.UpArrow);
-            double end = Time.realtimeSinceStartupAsDouble + 2.5;
+            double end = Time.realtimeSinceStartupAsDouble + 1.5;
             var last = start;
+            var stop = start;
+            Vector3? early = null;
+            string level = State!.World.Level;
             double lastMoved = Time.realtimeSinceStartupAsDouble;
+            string ended = "the time was up";
             while (Time.realtimeSinceStartupAsDouble < end && !_finish)
             {
-                if (State is not { } s || Leader(s) is not { } p) { yield return null; continue; }
+                yield return null;
+                if (State is not { } s || Leader(s) is not { } p) continue;
+                // measured only while the mode is drawn in the same room: an exit on the way ends the walk there
+                if (s.World.Level != level || s.World.MapChange) { ended = "the room changed"; break; }
+                if (modes.Drawn != mode) { ended = $"the mode was suspended ({modes.Suspended})"; break; }
+                stop = p;
+                if (early == null && new Vector2(p.x - start.x, p.z - start.z).magnitude >= 10) early = p;
                 if ((p - last).sqrMagnitude > .25f) { last = p; lastMoved = Time.realtimeSinceStartupAsDouble; Progress($"{tag}: walking at {p:F0}"); }
-                else if (Time.realtimeSinceStartupAsDouble - lastMoved > StallSeconds) break;
-                if (!s.World.PlayerControl) break;
+                else if (Time.realtimeSinceStartupAsDouble - lastMoved > StallSeconds) { ended = "the leader stopped"; break; }
                 float apart = (cam.transform.position - (p + Vector3.up * modes.LeaderHeight * .5f)).magnitude / Mathf.Max(1, modes.LeaderHeight);
                 worst = Mathf.Max(worst, apart);
-                yield return null;
             }
             Press();
             yield return Frames(6);
-            var stop = Leader(State!)!.Value;
+            Debug.Log($"ffx selftest ops-cameras: {tag}: the walk ended because {ended}");
             var walked = stop - start;
-            float angle = CameraMath.WalkAngle(walked, viewForward);
+            // the heading over the first 10 units, before a wall on the way can turn the walk
+            float angle = CameraMath.WalkAngle((early ?? stop) - start, viewForward);
+            float whole = CameraMath.WalkAngle(walked, viewForward);
             float flat = new Vector2(walked.x, walked.z).magnitude;
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx selftest ops-cameras: {0}: walked {1:F1} units from {2:F0} to {3:F0}; view forward {4:F2}; game forward {5:F2}; angle {6:F1}°; turn {7}; camera at most {8:F2} leader heights away; cost {9:F3} ms",
-                tag, flat, start, stop, viewForward, game, angle, GameInput.Turn, worst, modes.CostMs));
-            Verdict(flat > modes.LeaderHeight * .8f, $"{tag}: the leader walked ({flat:F1} units)");
-            Verdict(angle < WalkAngleLimit, $"{tag}: forward walked away from the camera (path {angle:F1}° from the view's forward, limit {WalkAngleLimit}°)");
-            Verdict(worst < FollowLimit, $"{tag}: the camera followed within {FollowLimit} leader heights (at most {worst:F2})");
+                "ffx selftest ops-cameras: {0}: walked {1:F1} units from {2:F0} to {3:F0}; view forward {4:F2}; game forward {5:F2}; angle {6:F1}° over the first 10 units ({11:F1}° over the whole walk); turn at the start {10}, at the end {7}; camera at most {8:F2} leader heights away; cost {9:F3} ms",
+                tag, flat, start, stop, viewForward, game, angle, GameInput.Turn, worst, modes.CostMs, turnAtStart, whole));
+            Verdict(flat > 10, $"{tag}: the leader walked ({flat:F1} units)");
+            Verdict(angle < WalkAngleLimit, $"{tag}: forward walked away from the camera (its first 10 units {angle:F1}° from the view's forward, the whole walk {whole:F1}°; limit {WalkAngleLimit}°)");
+            float limit = mode == CameraMode.Third ? ThirdFollowLimit : FirstFollowLimit;
+            Verdict(worst < limit, $"{tag}: the camera followed within {limit} leader heights (at most {worst:F2})");
             if (mode == CameraMode.First) Verdict(modes.HiddenRenderers > 0, $"first: the leader's model is hidden ({modes.HiddenRenderers} renderers)");
             yield return Cost(modes, tag);
             modes.Ask(CameraMode.Game);
