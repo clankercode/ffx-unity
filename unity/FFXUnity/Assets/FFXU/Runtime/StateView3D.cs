@@ -489,6 +489,17 @@ namespace FFXU.Runtime
             GameRoot(a) * Matrix4x4.Rotate(Quaternion.Euler(0, 0, 180)) * RowMajor(a.Bones[element].Matrix);
 
         /// <summary>
+        /// Lane R5: the part of the model in <paramref name="a"/>'s slot nearest its root that the game poses this update
+        /// (<see cref="BoneDriver.Tick"/>): with a skeleton, the bone highest in it whose element <paramref name="a"/> has a
+        /// solid matrix for; without one, the first rigid part. Null: none.
+        /// </summary>
+        internal Transform? PosedPart(Actor a)
+        {
+            if (!_actors.TryGetValue(a.Slot, out var n) || n.Instance == null || n.Bones == null) return null;
+            return n.Bones.PosedPart(a, n.Root.transform);
+        }
+
+        /// <summary>
         /// Lane R5: where the game has element <paramref name="element"/> of a character in the world, as a place and a
         /// turn taken apart as the drawing takes a bone's matrix apart, between <paramref name="previous"/> (null: none)
         /// and <paramref name="a"/> by <paramref name="alpha"/>, as the characters are drawn. False when the element is
@@ -588,6 +599,24 @@ namespace FFXU.Runtime
                 _rigid = rigid.ToArray();
             }
             public void Invalidate() => _decoded = -1;
+            /// <summary>Lane R5: the part nearest <paramref name="root"/> that <see cref="Tick"/> poses for <paramref name="a"/> (null: none).</summary>
+            public Transform? PosedPart(Actor a, Transform root)
+            {
+                Transform? best = null; int least = int.MaxValue;
+                foreach (var (target, _, element, _) in _bones)
+                {
+                    if (element < 0 || element >= a.Bones.Count) continue;
+                    var global = RowMajor(a.Bones[element].Matrix);
+                    if (global == Matrix4x4.identity || !new Pose(global).Solid) continue;
+                    int depth = 0;
+                    for (var t = target; t != null && t != root; t = t.parent) depth++;
+                    if (depth < least) { least = depth; best = target; }
+                }
+                if (_bones.Length != 0) return best;
+                foreach (var (t, id, _) in _rigid)
+                    if (id < a.Models.Count && !a.Models[id].Skinned && a.Models[id].Base < a.Bones.Count) return t;
+                return null;
+            }
             /// <summary>
             /// The bones the game does not pose back at the model's rest pose (after an override; the next
             /// <see cref="Tick"/> poses the others). Call it before the characters are posed, or the frame shows them.

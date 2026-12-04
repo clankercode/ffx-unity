@@ -304,28 +304,100 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AWeaponHiddenAtTheFallIsTakenUpOnlyOnceTheGameShowsItAndNeverOnTheWayBack()
+        public void AWeaponHiddenAtTheFallIsTakenUpOnlyOnceTheGameShowsIt()
         {
             // at the fall: one the game shows is held by its grip as drawn; a hidden one's drawn place is stale, it waits
             Assert.That(RagdollWeapon.Decide(pending: false, shown: true, returning: false), Is.EqualTo(RagdollWeapon.Hold.Drawn));
             Assert.That(RagdollWeapon.Decide(pending: false, shown: false, returning: false), Is.EqualTo(RagdollWeapon.Hold.Wait));
-            // while the body lies: it waits while hidden, and is taken by the grip from the game's own matrices once shown
+            // while the body lies: it waits while hidden, and is taken into the lying hand by the game's own grip once shown
             Assert.That(RagdollWeapon.Decide(pending: true, shown: false, returning: false), Is.EqualTo(RagdollWeapon.Hold.Wait));
             Assert.That(RagdollWeapon.Decide(pending: true, shown: true, returning: false), Is.EqualTo(RagdollWeapon.Hold.GameGrip));
-            // on the way back the game poses the fighter: a weapon still waiting stays the game's, shown or not
-            Assert.That(RagdollWeapon.Decide(pending: true, shown: true, returning: true), Is.EqualTo(RagdollWeapon.Hold.Game));
-            Assert.That(RagdollWeapon.Decide(pending: true, shown: false, returning: true), Is.EqualTo(RagdollWeapon.Hold.Game));
+            // on the way back: it waits while hidden, and follows the body once shown (never left at the game's standing fighter)
+            Assert.That(RagdollWeapon.Decide(pending: true, shown: false, returning: true), Is.EqualTo(RagdollWeapon.Hold.Wait));
+            Assert.That(RagdollWeapon.Decide(pending: true, shown: true, returning: true), Is.EqualTo(RagdollWeapon.Hold.Follow));
+        }
+
+        [Test]
+        public void AWeaponHiddenAtTheFallAndShownOnTheRevivalFollowsTheBodyAndIsJudgedAtTheHandBack()
+        {
+            // hidden at the fall: it waits, held by nothing, and the hand-back does not hand it over
+            var w = new RagdollWeapon { Slot = 4, Model = "w066" };
+            w.Pending = RagdollWeapon.Decide(pending: false, shown: false, returning: false) == RagdollWeapon.Hold.Wait;
+            Assert.That(w.Pending && !w.HandedBack);
+            // shown on the revival: it follows the body
+            Assert.That(RagdollWeapon.Decide(pending: true, shown: true, returning: true), Is.EqualTo(RagdollWeapon.Hold.Follow));
+            w.Pending = false; w.Following = true;
+            Assert.That(w.HandedBack, "a weapon taken on the way back is handed back, and so judged");
+
+            // where it is drawn on the way back: the game's placement moved by Δ (the body off the game's place), by the
+            // body's weight. The game has the fighter at the origin facing +z; its weapon 0.5 to its right, 1 up.
+            var gameFighterAt = Vector3.zero; var gameFighterTurn = Quaternion.identity;
+            var gameWeaponAt = new Vector3(.5f, 1, 0); var gameWeaponTurn = Quaternion.Euler(0, 0, 90);
+            // the body is drawn 20 units back and turned a quarter, getting up
+            var bodyAt = new Vector3(0, 0, -20); var bodyTurn = Quaternion.Euler(0, 90, 0);
+            var delta = RagdollPlacement.Delta(bodyAt, bodyTurn, gameFighterAt, gameFighterTurn);
+            var hand = new Vector3(1, .3f, -19); var handTurn = Quaternion.Euler(10, 20, 30);
+            // weight 1 (lying, rising): in the hand
+            var (at1, turn1) = RagdollPlacement.Weapon(delta, gameWeaponAt, gameWeaponTurn, hand, handTurn, 1);
+            Assert.That((at1 - hand).magnitude, Is.LessThan(1e-4f));
+            Assert.That(Quaternion.Angle(turn1, handTurn), Is.LessThan(.01f));
+            // weight 0: the game's placement of the weapon, carried with the body (it follows the drawn body, not the game's fighter)
+            var (at0, turn0) = RagdollPlacement.Weapon(delta, gameWeaponAt, gameWeaponTurn, hand, handTurn, 0);
+            Assert.That((at0 - (bodyAt + bodyTurn * gameWeaponAt)).magnitude, Is.LessThan(1e-4f));
+            Assert.That(Quaternion.Angle(turn0, bodyTurn * gameWeaponTurn), Is.LessThan(.01f));
+            Assert.That((at0 - gameWeaponAt).magnitude, Is.GreaterThan(15f), "not at the game's standing fighter while the body is elsewhere");
+            // by the hand-back the body is on the game's place (Δ nothing) and the weight 0: exactly the game's placement
+            var home = RagdollPlacement.Delta(gameFighterAt, gameFighterTurn, gameFighterAt, gameFighterTurn);
+            var (atEnd, turnEnd) = RagdollPlacement.Weapon(home, gameWeaponAt, gameWeaponTurn, hand, handTurn, 0);
+            Assert.That((atEnd - gameWeaponAt).magnitude, Is.LessThan(1e-4f));
+            Assert.That(Quaternion.Angle(turnEnd, gameWeaponTurn), Is.LessThan(.01f));
+
+            // the hand-back judges it with the others: with figures it passes; without (not measured) it fails by name
+            var why = new System.Text.StringBuilder();
+            var figures = new List<(string, float, float)> { ("w004", .23f, .10f), ("w066 (taken on the way back)", .12f, .05f) };
+            Assert.That(WeaponVerdict.HandBack(figures, why), Is.True, why.ToString());
+            figures[1] = ("w066 (taken on the way back)", -1, .05f);
+            why.Clear();
+            Assert.That(WeaponVerdict.HandBack(figures, why), Is.False);
+            Assert.That(why.ToString(), Does.Contain("w066").And.Contain("not measured"));
+        }
+
+        [Test]
+        public void AWeaponVerdictFailsAWeaponWithoutAFigure()
+        {
+            var why = new System.Text.StringBuilder();
+            // hand-back: a jump or a distance from the game's placement not measured (-1) fails, by name
+            Assert.That(WeaponVerdict.HandBack(new List<(string, float, float)> { ("w004", -1, .1f) }, why), Is.False);
+            Assert.That(why.ToString(), Does.Contain("w004 not measured"));
+            why.Clear();
+            Assert.That(WeaponVerdict.HandBack(new List<(string, float, float)> { ("w004", .2f, -1) }, why), Is.False);
+            why.Clear();
+            // and over a limit fails; within passes; no weapon passes
+            Assert.That(WeaponVerdict.HandBack(new List<(string, float, float)> { ("w004", 3.84f, .1f) }, why), Is.False, "the old pop");
+            why.Clear();
+            Assert.That(WeaponVerdict.HandBack(new List<(string, float, float)> { ("w004", .2f, .1f), ("w066", .1f, 0) }, why), Is.True);
+            Assert.That(WeaponVerdict.HandBack(new List<(string, float, float)>(), why), Is.True);
+            // the switch: one per weapon that lay in the hand; -1 fails by name
+            Assert.That(WeaponVerdict.Switch(new List<(string, float)> { ("w004", 0), ("w066", -1) }, why), Is.False);
+            Assert.That(why.ToString(), Does.Contain("w066 not measured"));
+            why.Clear();
+            // lying: a held weapon without a figure fails; one hidden at the fall (waiting) is the game's and passes
+            Assert.That(WeaponVerdict.Lying(new List<(string, float, float, bool)> { ("w004", -1, .08f, false) }, why), Is.False);
+            why.Clear();
+            Assert.That(WeaponVerdict.Lying(new List<(string, float, float, bool)> { ("w066", -1, -1, true) }, why), Is.True, "hidden at the fall, left to the game");
+            Assert.That(WeaponVerdict.Lying(new List<(string, float, float, bool)> { ("w004", 0, .08f, false), ("w066", -1, -1, true) }, why), Is.True);
         }
 
         [Test]
         public void AClearedWeaponHoldsNothingOfItsLastFall()
         {
             var w = new RagdollWeapon { Slot = 3, Bone = 7, Element = 50, Parent = 0, Model = "w004", Pending = true, Laid = true, Switching = true,
-                TipKnown = true, GameGripKnown = true, TipFromGame = .2f, SwitchMove = .1f };
+                TipKnown = true, GameGripKnown = true, TipFromGame = .2f, SwitchMove = .1f, HoldUntilShown = true, Following = true };
             w.Over.KeepShown = true;
             w.Clear();
             Assert.That((w.Slot, w.Bone, w.Element, w.Parent, w.Model), Is.EqualTo((-1, -1, -1, -1, "")));
-            Assert.That(w.Pending || w.Laid || w.Switching || w.TipKnown || w.GameGripKnown, Is.False);
+            Assert.That(w.Pending || w.Laid || w.Switching || w.TipKnown || w.GameGripKnown || w.HoldUntilShown || w.Following, Is.False);
+            Assert.That(w.HandedBack, Is.False);
             Assert.That((w.TipFromGame, w.SwitchMove), Is.EqualTo((-1f, -1f)));
             Assert.That(w.TipPart == null && w.Reference == null);
         }

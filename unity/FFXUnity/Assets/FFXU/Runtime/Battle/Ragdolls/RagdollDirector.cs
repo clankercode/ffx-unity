@@ -34,6 +34,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>The self-check's drawing-only KOs (battler indices; the game's state is not touched): a bit per battler.</summary>
         internal static uint SimulatedKo;
+        /// <summary>
+        /// The self-check's drawing-only hidden weapon (its slot; -1 none): treated as hidden by the game at the fall and
+        /// while the body lies, so it is taken up on the way back. Nothing of the game changes.
+        /// </summary>
+        internal static int SimulatedHiddenWeapon = -1;
         /// <summary>The self-check's switch over the setting (null: the setting).</summary>
         internal static bool? Forced;
 
@@ -90,49 +95,48 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>Each held weapon's figures at the last hand-back, for the logs.</summary>
         public readonly System.Text.StringBuilder LastHandBackWeapons = new();
         /// <summary>
-        /// The checks: the most a held weapon's far end moved at the switch to the game's pose of its parts (the way back's
-        /// start), the grip's correction taken in (-1: none measured since the last revive); each weapon's figure.
+        /// The checks: each weapon handed back at the last hand-back, with its figures (-1: not measured), for <see
+        /// cref="WeaponVerdict.HandBack"/>; and how many were handed back.
         /// </summary>
-        public float LastSwitch = -1;
-        public readonly System.Text.StringBuilder LastSwitches = new();
+        public readonly List<(string Name, float Jump, float FromGame)> HandBackFigures = new();
+        public int HandedWeaponCount;
+        /// <summary>The checks: the weapons bound to the fighter at the last hand-back (held or waiting), and those still waiting (hidden all the way).</summary>
+        public int HandBackWeaponCount;
+        public readonly System.Text.StringBuilder PendingAtHandBack = new();
+        /// <summary>The checks: each weapon that lay in the hand at the last revive, with its far end's move at the switch (-1: not measured).</summary>
+        public readonly List<(string Name, float Move)> SwitchFigures = new();
+        /// <summary>The checks: the weapons that lay in the hand that the game never showed on the way back (kept as they lay, no switch).</summary>
+        public readonly System.Text.StringBuilder KeptAsItLay = new();
 
         /// <summary>
-        /// For the checks: the most any of a body's held weapons, as drawn, has moved in the frame of the hand that holds
-        /// it since it was taken (-1: none held, or none of it drawn). The far end of each, through the transforms it is
-        /// drawn with.
+        /// For the checks, while the body lies: each weapon bound to it, with how far its far end, as drawn, has moved in
+        /// the frame of the hand that holds it since it was taken, and its grip as drawn against the grip from the game's
+        /// own matrices (its weapon's root against its hand) at the far end (the grip a weapon hidden at the fall is taken
+        /// up by). -1: not measured. One waiting to be shown (hidden at the fall) is listed as such.
         /// </summary>
-        internal static float WeaponFromHand(RagdollBody body)
+        internal static List<(string Name, float Drift, float Grip, bool Waiting)> LyingFigures(RagdollBody body)
         {
-            float most = -1;
+            var figures = new List<(string, float, float, bool)>();
             for (int i = 0; i < body.WeaponCount; i++)
             {
                 var w = body.Weapons[i];
-                if (w.Slot < 0 || w.Pending || Tip(w) is not { } tip) continue;
-                var hand = body.Bones[w.Bone];
-                most = Mathf.Max(most, (Quaternion.Inverse(hand.rotation) * (tip - hand.position) - w.Tip).magnitude);
+                if (w.Slot < 0) continue;
+                if (w.Pending) { figures.Add((w.Model, -1, -1, true)); continue; }
+                float drift = -1, grip = -1;
+                if (Tip(w) is { } tip)
+                {
+                    var hand = body.Bones[w.Bone];
+                    drift = (Quaternion.Inverse(hand.rotation) * (tip - hand.position) - w.Tip).magnitude;
+                }
+                if (w.GameGripKnown && w.TipKnown)
+                {
+                    // the far end's place in the hand's frame under each grip (the root's offset and its turn together)
+                    var tipInWeapon = Quaternion.Inverse(w.GripTurn) * (w.Tip - w.GripAt);
+                    grip = (w.GameGripAt + w.GameGripTurn * tipInWeapon - w.Tip).magnitude;
+                }
+                figures.Add((w.Model, drift, grip, false));
             }
-            return most;
-        }
-
-        /// <summary>
-        /// For the checks: each held weapon's grip as drawn against the grip from the game's own matrices (its weapon's
-        /// root against its hand), taken at the fall: the most they differ, in units at the far end (-1: none to
-        /// compare). The game's grip is what a weapon the game hides at the fall is taken up by, once shown.
-        /// </summary>
-        internal static float WeaponGrips(RagdollBody body, System.Text.StringBuilder into)
-        {
-            float most = -1;
-            for (int i = 0; i < body.WeaponCount; i++)
-            {
-                var w = body.Weapons[i];
-                if (w.Slot < 0 || w.Pending || !w.GameGripKnown) continue;
-                // the far end's place in the hand's frame under each grip (the root's offset and its turn together)
-                var tipInWeapon = Quaternion.Inverse(w.GripTurn) * (w.Tip - w.GripAt);
-                float apart = (w.GameGripAt + w.GameGripTurn * tipInWeapon - w.Tip).magnitude;
-                most = Mathf.Max(most, apart);
-                into.Append(into.Length == 0 ? "" : "; ").Append(w.Model).Append(' ').Append(apart.ToString("F2"));
-            }
-            return most;
+            return figures;
         }
 
         /// <summary>The weapons a body holds, for the logs: each one's model and slot.</summary>
@@ -310,7 +314,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             {
                 var body = _bodies[i];
                 if (world.OverrideOf(body.Slot) != body.Over || FindActor(s, body.Slot, body.ActorId) is not { } a) { Release(world, body); continue; }
-                if (body.Returning) Return(world, view, s, a, body, now);
+                if (body.Returning) { Return(world, view, s, a, body, now); if (body.Returning) Unfreeze(s, body); }
             }
         }
 
@@ -801,11 +805,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 held.Element = w.ParentBone; held.Parent = w.Parent;
                 // the grip from the game's own matrices: its weapon's root against its hand, interpolated as drawn
                 held.GameGripKnown = GameGrip(view, a, aBefore, alpha, body.Elements[bone], w, out held.GameGripAt, out held.GameGripTurn);
-                bool shown = weaponRoot.gameObject.activeInHierarchy && GameStateView.Drawn(w);
+                // the self-check may treat one as hidden at the fall (drawing only: nothing of the game changes)
+                bool shown = weaponRoot.gameObject.activeInHierarchy && GameStateView.Drawn(w) && SimulatedHiddenWeapon != w.Slot;
                 var action = RagdollWeapon.Decide(pending: false, shown, returning: false);
                 held.Pending = action == RagdollWeapon.Hold.Wait;
                 body.WeaponCount++;
-                if (action == RagdollWeapon.Hold.Drawn && !Grip(world, body, held, weaponRoot, fromGame: false)) { held.Slot = -1; continue; }
+                if (action == RagdollWeapon.Hold.Drawn && !Grip(world, s, body, held, weaponRoot, fromGame: false)) { held.Slot = -1; continue; }
                 int skinned = 0, rigid = 0;
                 if (world.ActorModel(w.Slot) is { } drawn) foreach (var part in drawn.Parts) { if (part.Renderer is SkinnedMeshRenderer) skinned++; else rigid++; }
                 var hand = body.Bones[bone];
@@ -824,10 +829,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// Takes a weapon over: its root by the hand (the grip as drawn now, or <paramref name="fromGame"/> the grip from
-        /// the game's matrices), its parts as drawn now kept (Direct), drawn while the body lies. False when the slot
-        /// has no model to take.
+        /// the game's matrices). Lying: its parts as drawn now kept (Direct), drawn while the body lies. <paramref
+        /// name="following"/> (first shown on the way back): its parts the game's, its hiding the game's; it follows the
+        /// body onto the game's placement (<see cref="Weapons"/>). False when the slot has no model to take.
         /// </summary>
-        private static bool Grip(StateView3D world, RagdollBody body, RagdollWeapon held, Transform weaponRoot, bool fromGame)
+        private static bool Grip(StateView3D world, Snapshot s, RagdollBody body, RagdollWeapon held, Transform weaponRoot, bool fromGame, bool following = false)
         {
             var hand = body.Bones[held.Bone];
             var handTurn = Quaternion.Inverse(hand.rotation);
@@ -840,12 +846,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             held.Over.RootPosition = hand.position + hand.rotation * held.GripAt;
             held.Over.RootRotation = hand.rotation * held.GripTurn;
-            held.Over.Direct = true;
+            held.Over.Direct = !following;
             held.Over.Weight = 0;
-            held.Over.KeepShown = true;
+            held.Over.KeepShown = !following;
             if (!world.SetOverride((ushort)held.Slot, held.Over)) return false;
             held.Pending = false;
-            held.Reference = ReferencePart(world, (ushort)held.Slot);
+            held.Following = following;
+            held.Laid = held.Switching = held.HoldUntilShown = false;
+            held.Reference = FindActor(s, (ushort)held.Slot, held.ActorId) is { } w ? ReferencePart(world, w) : null;
             held.GameRootFromHand = (weaponRoot.position - hand.position).magnitude;
             // its far end: one part and a point on it, kept (the checks read it every frame). In the hand's frame: the grip,
             // then the far end in the weapon's own frame (its parts as posed now, which Direct keeps)
@@ -858,7 +866,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// A held weapon the game hid at the fall, shown now: taken up by the grip from the game's own matrices (its weapon
-        /// against its hand, this frame), never from where it was drawn last. While it is hidden it stays the game's.
+        /// against its hand, this frame), never from where it was drawn last. While the body lies it goes into the lying
+        /// hand; on the way back it follows the body onto the game's placement, as the other weapons do. While it is
+        /// hidden it stays the game's.
         /// </summary>
         private void TakeUp(StateView3D world, GameStateView view, Snapshot s, RagdollBody body)
         {
@@ -870,16 +880,26 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var held = body.Weapons[i];
                 if (!held.Pending || held.Slot < 0) continue;
                 if (FindActor(s, (ushort)held.Slot, held.ActorId) is not { } w) { held.Slot = -1; continue; }
-                // shown by the game this frame: posed by it and placed at its own place (UpdateActors), never a stale one
-                bool shown = GameStateView.Drawn(w) && world.ActorRoot(w.Slot) is { } r && r.gameObject.activeInHierarchy;
+                // shown by the game this frame: posed by it and placed at its own place (UpdateActors), never a stale one.
+                // The self-check may keep one hidden while the body lies (drawing only), to take it up on the way back.
+                bool shown = GameStateView.Drawn(w) && world.ActorRoot(w.Slot) is { } r && r.gameObject.activeInHierarchy
+                    && !(SimulatedHiddenWeapon == held.Slot && !body.Returning);
                 var action = RagdollWeapon.Decide(pending: true, shown, body.Returning);
-                if (action == RagdollWeapon.Hold.Game) { held.Slot = -1; continue; }
-                if (action != RagdollWeapon.Hold.GameGrip || world.ActorRoot(w.Slot) is not { } weaponRoot) continue;
+                if (action is not (RagdollWeapon.Hold.GameGrip or RagdollWeapon.Hold.Follow) || world.ActorRoot(w.Slot) is not { } weaponRoot) continue;
+                // an element the skeleton does not drive: the bone nearest the weapon where the game has it now (its
+                // place at the fall, hidden, may have been stale)
+                if (held.Parent == a.Slot && Array.IndexOf(body.Elements, held.Element) < 0)
+                {
+                    int nearest = GameNearestBone(body, a, aBefore, alpha, GameRootPoint(view, w));
+                    if (nearest >= 0) held.Bone = nearest;
+                }
                 // the grip this frame (the game may have moved its fighter since the fall: the relation holds, not the place)
                 if (!GameGrip(view, a, aBefore, alpha, body.Elements[held.Bone], w, out held.GameGripAt, out held.GameGripTurn)) continue;
                 held.GameGripKnown = true;
-                if (!Grip(world, body, held, weaponRoot, fromGame: true)) { held.Slot = -1; continue; }
-                Debug.Log($"ffx ragdolls: weapon #{held.Slot} ({held.Model}) shown by the game at update {s.Update}: taken into the lying hand by the game's own grip");
+                bool following = action == RagdollWeapon.Hold.Follow;
+                if (!Grip(world, s, body, held, weaponRoot, fromGame: true, following)) { held.Slot = -1; continue; }
+                Debug.Log($"ffx ragdolls: weapon #{held.Slot} ({held.Model}) shown by the game at update {s.Update}: "
+                    + (following ? "follows the body on its way back, by the game's own grip" : "taken into the lying hand by the game's own grip"));
             }
         }
 
@@ -964,12 +984,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var body in director._bodies)
             {
                 bool delta = false;
-                Vector3 deltaAt = default; Quaternion deltaTurn = Quaternion.identity;
+                (Vector3 At, Quaternion Turn) moved = (default, Quaternion.identity);
                 if (body.Returning && world.ActorRoot(body.Slot) is { } bodyRoot && FindActor(s, body.Slot, body.ActorId) is { } a)
                 {
                     // Δ: where the body is drawn against where the game has it (the drawn root includes the rise's lift)
-                    deltaTurn = bodyRoot.rotation * Quaternion.Inverse(GameRootTurn(view, a));
-                    deltaAt = bodyRoot.position - deltaTurn * GameRootPoint(view, a);
+                    moved = RagdollPlacement.Delta(bodyRoot.position, bodyRoot.rotation, GameRootPoint(view, a), GameRootTurn(view, a));
                     delta = true;
                 }
                 for (int i = 0; i < body.WeaponCount; i++)
@@ -984,13 +1003,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     var root = world.ActorRoot((ushort)held.Slot);
                     if (delta && FindActor(s, (ushort)held.Slot, held.ActorId) is { } w)
                     {
-                        // the game's placement of the weapon this frame (interpolated as the characters are placed), moved by Δ
-                        var target = deltaAt + deltaTurn * GameRootPoint(view, w);
-                        var targetTurn = deltaTurn * GameRootTurn(view, w);
+                        // the game's placement of the weapon this frame (interpolated as the characters are placed)
+                        var gameAt = GameRootPoint(view, w);
+                        var gameTurn = GameRootTurn(view, w);
                         // in the hand: the parts as the game poses them now, turned back into the pose they lay in (the
                         // reference part, one the game poses, stays where it lay in the hand; the body's weight blends that
                         // into the game's placement). The parts hang under the root: their pose in its frame is the game's.
-                        // Without such a part there is nothing to correct by: the switch is measured all the same.
+                        // Without such a part there is nothing to correct by: the switch is measured all the same. A weapon
+                        // first taken on the way back never lay in the hand: its grip is the game's own, nothing to correct.
                         Vector3 fixAt = default; Quaternion fixTurn = Quaternion.identity;
                         if (held.Laid && held.Reference != null && root != null)
                         {
@@ -1003,15 +1023,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
                             inHandTurn *= fixTurn;
                         }
                         if (held.Switching && root != null) MeasureSwitch(held, root, fixAt, fixTurn);
-                        float weight = body.Over.Weight;
-                        held.Over.RootPosition = Vector3.Lerp(target, inHand, weight);
-                        held.Over.RootRotation = Quaternion.Slerp(targetTurn, inHandTurn, weight);
+                        (held.Over.RootPosition, held.Over.RootRotation) = RagdollPlacement.Weapon(moved, gameAt, gameTurn, inHand, inHandTurn, body.Over.Weight);
                         // the checks: the far end as drawn against where the game's placement moved by Δ puts it (the
                         // hand-back hands it to the game's, so this is the jump it will make, whatever the motion)
                         if (director.Measure && root != null && Tip(held) is { } far)
                         {
                             var inWeapon = Quaternion.Inverse(root.rotation) * (far - root.position);
                             var drawnTip = held.Over.RootPosition + held.Over.RootRotation * inWeapon;
+                            var (target, targetTurn) = RagdollPlacement.Weapon(moved, gameAt, gameTurn, inHand, inHandTurn, 0);
                             held.TipFromGame = (drawnTip - (target + targetTurn * inWeapon)).magnitude;
                         }
                     }
@@ -1034,12 +1053,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private static void MeasureSwitch(RagdollWeapon held, Transform root, Vector3 fixAt, Quaternion fixTurn)
         {
             held.Switching = false;
-            if (Instance is not { Measure: true } director || Tip(held) is not { } far) return;
+            if (Instance is not { Measure: true } || Tip(held) is not { } far) return;
             var inverse = Quaternion.Inverse(root.rotation);
             held.SwitchMove = (fixAt + fixTurn * (inverse * (far - root.position)) - held.FallTip).magnitude;
-            director.LastSwitch = Mathf.Max(director.LastSwitch, held.SwitchMove);
-            director.LastSwitches.Append(director.LastSwitches.Length == 0 ? "" : "; ").Append(held.Model).Append(' ').Append(held.SwitchMove.ToString("F2"))
-                .Append(held.Reference == null ? " (no part the game poses)" : "");
             string reference = held.Reference == null ? "no part the game poses: no correction"
                 : $"the reference part {(held.FallAt - inverse * (held.Reference.position - root.position)).magnitude:F2} units and "
                   + $"{Quaternion.Angle(held.FallTurn, inverse * held.Reference.rotation):F1}° from the pose it lay with (the grip takes it)";
@@ -1048,31 +1064,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>
-        /// One of a weapon's parts the game poses, to measure its pose by: with a skeleton (skinned parts), the bone
-        /// nearest the root in the hierarchy (the game poses bones, not the rigid parts beside them); without one, its
-        /// first rigid part (posed by the game then). Null: none.
+        /// One of a weapon's parts the game poses, to measure its pose by (<see cref="StateView3D.PosedPart"/>): with a
+        /// skeleton, the bone highest in it that has an element the game gives a solid matrix this update; without one,
+        /// its first rigid part. Null: none (the switch then corrects nothing, and is measured all the same).
         /// </summary>
-        private static Transform? ReferencePart(StateView3D world, ushort slot)
-        {
-            if (world.ActorModel(slot) is not { } drawn || world.ActorRoot(slot) is not { } root) return null;
-            Transform? best = null; int least = int.MaxValue;
-            bool skinned = false;
-            foreach (var part in drawn.Parts)
-            {
-                if (part.Renderer is not SkinnedMeshRenderer skin) continue;
-                skinned = true;
-                foreach (var bone in skin.bones)
-                {
-                    if (bone == null || !bone.IsChildOf(root)) continue;
-                    int depth = 0;
-                    for (var t = bone; t != root && t != null; t = t.parent) depth++;
-                    if (depth < least) { least = depth; best = bone; }
-                }
-            }
-            if (skinned) return best;
-            foreach (var part in drawn.Parts) return part.Renderer.transform;
-            return null;
-        }
+        private static Transform? ReferencePart(StateView3D world, Actor weapon) => world.PosedPart(weapon);
 
         // ---- getting up and running back -------------------------------------------------------------------------------
 
@@ -1105,18 +1101,17 @@ namespace FFXU.Runtime.Battle.Ragdolls
             body.Hurried = false;
             body.Over.Direct = false;
             body.Over.Weight = 1;
-            // from here the game's hiding shows at once (it shows the fighter: the rise waits for that), for the body and
-            // for its weapons: nothing stays drawn to vanish at the hand-back, or slides to where the game parks it
+            // from here the game's hiding of the body shows at once (it shows the fighter: the rise waits for that)
             body.Over.KeepShown = false;
-            if (Measure) { LastSwitch = -1; LastSwitches.Clear(); }
             // the weapons' parts are the game's to pose again, with the body's: their pose as they lay is kept first, so
-            // the grip can take the difference on the next drawing (Weapons) and the switch moves nothing. A weapon still
-            // hidden since the fall stays the game's.
+            // the grip can take the difference (Weapons) and the switch moves nothing. One the game hides now (with its
+            // fighter, while it lay) stays as it lay, drawn, until the game first shows it (Unfreeze): no blink. A weapon
+            // still waiting since the fall stays the game's until shown (TakeUp: it then follows the body).
             for (int i = 0; i < body.WeaponCount; i++)
             {
                 var held = body.Weapons[i];
                 if (held.Slot < 0 || held.Pending || world.OverrideOf((ushort)held.Slot) != held.Over) continue;
-                held.Laid = false;
+                held.Laid = held.Switching = false;
                 if (world.ActorRoot((ushort)held.Slot) is { } weaponRoot)
                 {
                     var inverse = Quaternion.Inverse(weaponRoot.rotation);
@@ -1126,19 +1121,38 @@ namespace FFXU.Runtime.Battle.Ragdolls
                         held.FallTurn = inverse * held.Reference.rotation;
                         held.Laid = true;
                     }
-                    if (Tip(held) is { } far) { held.FallTip = inverse * (far - weaponRoot.position); held.Switching = true; }
+                    if (Tip(held) is { } far) held.FallTip = inverse * (far - weaponRoot.position);
                 }
                 held.TipFromGame = -1;
-                held.Over.Direct = false;
                 held.Over.Weight = 0;
-                held.Over.KeepShown = false;
+                held.HoldUntilShown = true;
             }
+            Unfreeze(s, body);
             Array.Copy(body.LiePosition, body.Over.Position, body.Bones.Length);
             Array.Copy(body.LieRotation, body.Over.Rotation, body.Bones.Length);
             Array.Copy(body.LieScale, body.Over.Scale, body.Bones.Length);
             LastReviveUpdate = s.Update;
             Debug.Log($"ffx ragdolls: {a.Model}#{a.Slot} revived at update {s.Update}: gets up at {body.LiePoint:F1}, runs {way.magnitude:F1} "
                 + $"to {target:F1} in {body.Way.Total:F2} s{(body.Model.HasRun ? $" (the game's own run, {body.Model.RunFrames} updates seen)" : " (no run of it seen yet: hops)")}");
+        }
+
+        /// <summary>
+        /// On the way back (before the characters are posed): each weapon that lay in the hand and is held as it lay until
+        /// the game shows it goes to the game's posing of its parts once the game does, and its hiding becomes the game's.
+        /// The switch is measured on this frame's drawing.
+        /// </summary>
+        private static void Unfreeze(Snapshot s, RagdollBody body)
+        {
+            for (int i = 0; i < body.WeaponCount; i++)
+            {
+                var held = body.Weapons[i];
+                if (!held.HoldUntilShown || held.Slot < 0) continue;
+                if (FindActor(s, (ushort)held.Slot, held.ActorId) is not { } w || !GameStateView.Drawn(w)) continue;
+                held.HoldUntilShown = false;
+                held.Over.Direct = false;
+                held.Over.KeepShown = false;
+                held.Switching = held.TipKnown;
+            }
         }
 
         /// <summary>Where the game has the character's root this frame (interpolated as the model is placed).</summary>
@@ -1229,15 +1243,31 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _handedStep = body.LastStep;
             // each weapon's far end as drawn last frame (and how far that was from where the game's placement moved by Δ
             // put it): each must land in the game's hand as the body does
+            // every held weapon is listed, also one whose far end can't be read (it then has no figure, and fails the check);
+            // each that lay in the hand gives its switch figure too, unless the game never showed it on the way back
             _handedWeapons = 0;
+            if (Measure) { SwitchFigures.Clear(); KeptAsItLay.Clear(); PendingAtHandBack.Clear(); }
+            HandBackWeaponCount = 0;
             for (int i = 0; i < body.WeaponCount; i++)
             {
                 var held = body.Weapons[i];
-                if (held.Slot < 0 || held.Pending || world.OverrideOf((ushort)held.Slot) != held.Over || Tip(held) is not { } tip) continue;
+                if (held.Slot < 0) continue;
+                HandBackWeaponCount++;
+                if (held.Pending && Measure) PendingAtHandBack.Append(PendingAtHandBack.Length == 0 ? "" : ", ").Append(held.Model);
+                if (!held.HandedBack) continue;
+                if (Measure && !held.Following)
+                {
+                    if (held.HoldUntilShown) KeptAsItLay.Append(KeptAsItLay.Length == 0 ? "" : ", ").Append(held.Model);
+                    else SwitchFigures.Add((held.Model, held.SwitchMove));
+                }
                 int k = _handedWeapons++;
-                _handedWeaponPart[k] = held.TipPart; _handedWeaponLocal[k] = held.TipLocal; _handedWeaponAt[k] = tip;
-                _handedWeaponModel[k] = held.Model; _handedWeaponFromGame[k] = held.TipFromGame;
+                bool ours = world.OverrideOf((ushort)held.Slot) == held.Over;
+                var tip = ours ? Tip(held) : null;
+                _handedWeaponPart[k] = tip.HasValue ? held.TipPart : null; _handedWeaponLocal[k] = held.TipLocal; _handedWeaponAt[k] = tip ?? default;
+                _handedWeaponModel[k] = Measure && held.Following ? held.Model + " (taken on the way back)" : held.Model;
+                _handedWeaponFromGame[k] = ours ? held.TipFromGame : -1;
             }
+            HandedWeaponCount = _handedWeapons;
             Release(world, body);
             Debug.Log($"ffx ragdolls: battler {body.Battler} handed back to the game's pose at update {s.Update}"
                 + (body.Hurried ? $" (the game needed it {(now - body.NeededAt):F2} s before)" : ""));
@@ -1254,6 +1284,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // each weapon on its own: its far end's jump, and its distance from the game's placement moved by Δ the frame before
             LastHandBackWeapon = LastHandBackWeaponFromGame = -1;
             LastHandBackWeapons.Clear();
+            HandBackFigures.Clear();
             for (int i = 0; i < _handedWeapons; i++)
             {
                 float jump = _handedWeaponPart[i] is { } part && part != null ? (part.TransformPoint(_handedWeaponLocal[i]) - _handedWeaponAt[i]).magnitude : -1;
@@ -1261,8 +1292,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 LastHandBackWeapon = Mathf.Max(LastHandBackWeapon, jump);
                 LastHandBackWeaponFromGame = Mathf.Max(LastHandBackWeaponFromGame, fromGame);
                 if (Measure)
+                {
+                    HandBackFigures.Add((_handedWeaponModel[i], jump, fromGame));
                     LastHandBackWeapons.Append(i == 0 ? "" : "; ").Append(_handedWeaponModel[i]).Append(": jump ").Append(jump.ToString("F2"))
                         .Append(", from the game's placement the frame before ").Append(fromGame.ToString("F2"));
+                }
                 _handedWeaponPart[i] = null;
             }
             _handedWeapons = 0;
