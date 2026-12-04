@@ -599,22 +599,32 @@ namespace FFXU.Runtime
                 _rigid = rigid.ToArray();
             }
             public void Invalidate() => _decoded = -1;
-            /// <summary>Lane R5: the part nearest <paramref name="root"/> that <see cref="Tick"/> poses for <paramref name="a"/> (null: none).</summary>
+            /// <summary>
+            /// Lane R5: the part nearest <paramref name="root"/> that <see cref="Tick"/> poses for <paramref name="a"/> (null:
+            /// none), by Tick's own tests: a bone whose local pose the last decode found solid (<see cref="Locals"/>), or a
+            /// rigid part whose matrix is solid (a zero matrix hides it).
+            /// </summary>
             public Transform? PosedPart(Actor a, Transform root)
             {
                 Transform? best = null; int least = int.MaxValue;
-                foreach (var (target, _, element, _) in _bones)
+                if (_bones.Length != 0)
                 {
-                    if (element < 0 || element >= a.Bones.Count) continue;
-                    var global = RowMajor(a.Bones[element].Matrix);
-                    if (global == Matrix4x4.identity || !new Pose(global).Solid) continue;
-                    int depth = 0;
-                    for (var t = target; t != null && t != root; t = t.parent) depth++;
-                    if (depth < least) { least = depth; best = target; }
+                    if (_decoded < 0) return null;
+                    for (int i = 0; i < _bones.Length; i++)
+                    {
+                        if (!_present[i].Solid) continue;
+                        int depth = 0;
+                        for (var t = _bones[i].Target; t != null && t != root; t = t.parent) depth++;
+                        if (depth < least) { least = depth; best = _bones[i].Target; }
+                    }
+                    return best;
                 }
-                if (_bones.Length != 0) return best;
-                foreach (var (t, id, _) in _rigid)
-                    if (id < a.Models.Count && !a.Models[id].Skinned && a.Models[id].Base < a.Bones.Count) return t;
+                foreach (var (t, id, inv) in _rigid)
+                {
+                    if (id >= a.Models.Count || a.Models[id].Skinned) continue;
+                    int i = a.Models[id].Base;
+                    if (i < a.Bones.Count && new Pose(inv * RowMajor(a.Bones[i].Matrix)).Solid) return t;
+                }
                 return null;
             }
             /// <summary>
