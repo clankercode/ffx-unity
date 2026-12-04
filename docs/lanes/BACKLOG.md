@@ -132,6 +132,11 @@ entry, move it into that lane's brief and delete it here.
 - **Quicksave thumbnails had see-through holes** (owner, 2026-12-04; the six newest copied read-only to the main
   tree's `.scratch/owner-2026-12-04/quicksave-thumbs/`, up to 84% transparent). The thumbnail kept the camera
   picture's alpha. Fixed in the lead's lane `cursor-menus` (`SaveThumbnail.Opaque`, with a test).
+- **The F12 panel's "Pause updates" and the room map can let a held game run** (ops-cameras' review, 2026-12-05).
+  `StateOverlay.cs` (its pause toggle) and `MapView.cs` (its pause claim's resume and its close) call
+  `SetPaused(false)` directly, instead of `GameHost.HoldPause(owner, false)`, so they release every hold: the free
+  camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
+  to it and won't notice. Move both onto `HoldPause` with their own owners.
 
 ## World and movies
 
