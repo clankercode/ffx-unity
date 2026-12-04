@@ -468,9 +468,12 @@ namespace FFXU.Runtime.UI
         {
             if (CommandLineOwnsSize)
                 return RunDisplay.ForcesSize ? $"{RunDisplay.Width} × {RunDisplay.Height}" : "Current";
+            // Current stays Current until a drag or a saved hand resize. The live window size is not a choice.
+            if (_prefs.Width <= 0 && Sizes.SavedWidth <= 0 && !Sizes.Dragging)
+                return "Current";
             if (Sizes.Live && (Sizes.LiveWidth != _prefs.Width || Sizes.LiveHeight != _prefs.Height))
                 return $"{Sizes.LiveWidth} × {Sizes.LiveHeight}";
-            return _prefs.Width == 0 ? "Current" : $"{_prefs.Width} × {_prefs.Height}";
+            return _prefs.Width <= 0 ? "Current" : $"{_prefs.Width} × {_prefs.Height}";
         }
 
         /// <summary>A settled windowed resize, from the keeper. Does not apply a size: the window is already there.</summary>
@@ -507,6 +510,7 @@ namespace FFXU.Runtime.UI
             Sizes.SavedWidth = saved.Width;
             Sizes.SavedHeight = saved.Height;
             if (RunDisplay.SizeFromCommandLine && RunDisplay.ForcesSize) Sizes.CommandLine(RunDisplay.Width, RunDisplay.Height);
+            else if (saved.Width > 0 && saved.Height > 0) Sizes.Expect(saved.Width, saved.Height);
             if (UnityEngine.Object.FindAnyObjectByType<WindowSizeKeeper>() == null)
                 new GameObject("FFXU window size") { hideFlags = HideFlags.HideAndDontSave }.AddComponent<WindowSizeKeeper>();
             var s = UserSettings.Effective();

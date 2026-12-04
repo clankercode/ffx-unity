@@ -57,13 +57,14 @@ namespace FFXU.Runtime.UI
                 _answers[0] = q.Yes; _answers[1] = q.No;
                 // A load confirmation starts on Yes (Load). Ask the game to move there; the mark follows its cursor,
                 // so Confirm still does what the game has selected. Esc and B stay the game's cancel.
-                _buttons.Present(_answers, flash.Button, flash.Shown);
-                // Once, when the question opens: a load starts on Yes. Later Left/Right are the player's, not pulled back.
+                _buttons.Present(_answers, flash.Button, flash.QuestionSeq);
+                // Once per question, not once per save screen: Shown only rises when the screen opens.
+                // Mark it even when the game already has Yes, so a later Right is not pulled back.
                 int want = ConfirmCursor(s.Menus.SaveState, flash.Button);
-                if (_askedLoad != flash.Shown && want != flash.Button)
+                if (_askedLoad != flash.QuestionSeq)
                 {
-                    _askedLoad = flash.Shown;
-                    _buttons.Select(want, false);
+                    _askedLoad = flash.QuestionSeq;
+                    if (want != flash.Button) _buttons.Select(want, false);
                 }
             }
             else Ui.Text(_message, MessageView.Clean(flash.Message.Replace("@el@", "\n")));
