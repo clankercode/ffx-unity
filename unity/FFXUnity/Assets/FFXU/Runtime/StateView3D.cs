@@ -277,7 +277,7 @@ namespace FFXU.Runtime
                 _levelSince = Time.realtimeSinceStartupAsDouble;
                 _placedSeen = -1; _placedGrew = false; _placedStableSince = _levelSince;
             }
-            if (_noHold || IncomingReady(view))
+            if (_noHold || IncomingReady(view) && RootsLive(view))
             {
                 RevealHoldMs = _wantShow < 0 ? 0 : (Time.realtimeSinceStartupAsDouble - _wantShow) * 1000;
                 _wantShow = -1;
@@ -366,6 +366,22 @@ namespace FFXU.Runtime
             return RevealNow(c.Placed, c.Ready, c.Failed, c.Coming, loading || settling, false);
         }
 
+        /// <summary>
+        /// True when every character the snapshot is drawing already has an instance whose root is active in the
+        /// hierarchy. Activating on the reveal frame is a frame late (<c>activeInHierarchy</c> follows the parent),
+        /// so the hold stays up for that one frame. A model that cannot be read is not waited on.
+        /// </summary>
+        private bool RootsLive(GameStateView view)
+        {
+            foreach (var f in view.Actors())
+            {
+                if (!f.Shown || f.Actor.Model.Length == 0 || Unreadable(f.Actor.Model)) continue;
+                if (!_actors.TryGetValue(f.Actor.Slot, out var n) || n.Model != f.Actor.Model || n.Instance == null || !n.Root.activeInHierarchy)
+                    return false;
+            }
+            return true;
+        }
+
         private readonly HashSet<string> _unreadable = new();
 
         /// <summary>A model the library or Unity's own read has given up on (not waited for).</summary>
@@ -451,7 +467,7 @@ namespace FFXU.Runtime
                     var inst = Result(list[i]);
                     list.RemoveAt(i);
                     if (inst != null) { ParkReady(pair.Key, inst); parked++; }
-                    else _unreadable.Add(pair.Key);
+                    // one empty instantiate is not the model failing: try again next frame
                 }
                 if (list.Count == 0) done.Add(pair.Key);
             }
@@ -481,9 +497,9 @@ namespace FFXU.Runtime
             {
                 if (!f.Shown || f.Actor.Model.Length == 0) continue;
                 placed++;
-                bool on = _actors.TryGetValue(f.Actor.Slot, out var n) && n.Instance != null && n.Root.activeInHierarchy;
+                bool on = _actors.TryGetValue(f.Actor.Slot, out var n) && n.Model == f.Actor.Model && n.Instance != null && n.Root.activeInHierarchy;
                 if (on) drawing++;
-                else if (_library == null || !_library.Failed("chr", f.Actor.Model))
+                else if (!Unreadable(f.Actor.Model))
                 {
                     if (PopIns.Count < 32)
                         PopIns.Add($"{MapLevel} {f.Actor.Model}#{f.Actor.Slot} not drawing on the room's first frame");
