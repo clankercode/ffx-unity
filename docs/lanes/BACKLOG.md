@@ -279,6 +279,12 @@ entry, move it into that lane's brief and delete it here.
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
   Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
   placed.
+- **A faint green streak at the top of the battle intro** (screen-passes, 2026-12-05). In the devsave 7 battle
+  (3,0,0), during the battle camera's opening sweep, a thin green streak shows along the top. It shows in
+  Remastered around frames r116-132, and briefly in Classic around f108-112. It's part of the battle scene, not the
+  shatter: it was already there in round 8, before the smear fix. Pictures: `.scratch/landed/screen-passes/b23/tail/
+  sheet-green-streak-round8.png`. Check it against the game's own intro. If the game doesn't show it, it may be a
+  sky or far layer drawn past its range (see the GLCore far-plane item above).
 - **Cutscene skip follow-ups** (re-review of eb99f9f, landed 0a38773):
   - **Medium, self-test only.** `CutsceneSkipSelfTest.cs:118`: the progress key hashes `World.EventFrame`, which
     goes up every update while an event runs. A dialogue box that never advances still changes it, so the 5 s
