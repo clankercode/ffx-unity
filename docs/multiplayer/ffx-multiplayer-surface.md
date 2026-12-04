@@ -177,7 +177,10 @@ client implements:
   jitter, loss and bandwidth per direction; one-shot faults: Cut, Outage with a reconnect embargo, Stall,
   Half-open), set from F9 or `FFXMP_NETLAB=<preset>[,knob=value...]`. The wire is unchanged. A lab in FFXU would
   parse the shared vector, relay `netlab-proxy` `docs/netlab-presets.json`, the same way, so a preset such as
-  `wan100` means the same in every client.
+  `wan100` means the same in every client. Its preset texts give the typical one-way delay first (relay
+  `netlab-proxy` `e067034`, under review, not on main; wording only, the knobs are unchanged): jittery about 82 ms,
+  wifi-bad about 79 ms with 1-3 s stalls, mobile about 126 ms, awful about 305 ms. A preset picker takes the
+  `one_way` strings from that JSON rather than hard-coding them.
 
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
