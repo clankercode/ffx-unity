@@ -311,6 +311,18 @@ public sealed class TextureAnimationTests
         Assert.That(layers.Pending("/map/hiku/hiku00/"), Is.True);
     }
 
+    /// <summary>Every state of the pending rule (the review of 34cb5cf): read but not shown is still pending.</summary>
+    [Test]
+    public void ARoomsLayersArePendingUntilShown()
+    {
+        const string room = "/map/hiku/hiku00/";
+        Assert.That(MapLayers.IsPending(room, "", false, true), Is.True, "not read yet");
+        Assert.That(MapLayers.IsPending(room, "/map/other/", true, false), Is.True, "another room's layers are ready");
+        Assert.That(MapLayers.IsPending(room, room, true, false), Is.True, "read, not shown yet");
+        Assert.That(MapLayers.IsPending(room, room, true, true), Is.False, "read and shown");
+        Assert.That(MapLayers.IsPending(room, room, false, true), Is.False, "ready with no layers to show");
+    }
+
     [Test]
     public void TakingTheGamesFramesAllocatesNothing()
     {

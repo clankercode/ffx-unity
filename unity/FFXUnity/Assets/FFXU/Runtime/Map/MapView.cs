@@ -67,7 +67,7 @@ namespace FFXU.Runtime.RoomMap
         private int _baseW, _baseH, _pictureW = -1, _pictureH = -1, _pictureSignature;
         private float _pictureE = -1;
         private double _nextPlace;
-        private double _nextBase;
+        private double _nextBase, _nextTextureCheck;
         private float _pinch;
 
         // the markers: the game's own source first, then whatever else registered
@@ -252,10 +252,15 @@ namespace FFXU.Runtime.RoomMap
             bool changed = Moving || !_renderer.HasBase || bw != _baseW || bh != _baseH || Differs(pose, _basePose);
             long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             bool redrawn = false;
-            // (lane B19: a room material that took another texture, an animation's frame, is a change too; asked only
-            // when a redraw may be due, so at most 20 times a second at rest)
-            if (!_renderer.HasBase || moving || AlwaysRedraw || bw != _baseW || bh != _baseH
-                || now >= _nextBase && (changed || now >= _nextBase + .45 || _renderer.RefreshTextures() > 0))
+            // (lane B19: a room material that took another texture, an animation's frame, is a change too; asked at
+            // most 20 times a second, on its own clock: _nextBase only moves on a redraw, so it can't pace the check)
+            bool mustRedraw = !_renderer.HasBase || moving || AlwaysRedraw || bw != _baseW || bh != _baseH, textures = false;
+            if (!mustRedraw && now >= _nextBase && !changed && now < _nextBase + .45 && now >= _nextTextureCheck)
+            {
+                _nextTextureCheck = now + .05;
+                textures = _renderer.RefreshTextures() > 0;
+            }
+            if (mustRedraw || now >= _nextBase && (changed || now >= _nextBase + .45 || textures))
             {
                 _renderer.DrawRoom(frame);
                 redrawn = true;
