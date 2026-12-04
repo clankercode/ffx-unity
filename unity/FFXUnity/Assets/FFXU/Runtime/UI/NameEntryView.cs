@@ -43,6 +43,7 @@ namespace FFXU.Runtime.UI
         private string _lastError = "";
 
         internal bool Open => _open;
+        internal VisualElement Layer => _overlay;
         internal uint SessionSeq => _activeSeq;
         internal NameEntrySession? Session => _session;
         internal string CurrentText => _input.value ?? "";
