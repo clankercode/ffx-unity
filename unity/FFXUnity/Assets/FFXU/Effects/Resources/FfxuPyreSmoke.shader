@@ -98,7 +98,12 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float s = 0.5 + 0.5 * sin(6.2832 * t);
                 float u = 0.5 + 0.5 * sin(6.2832 * (t * 0.63 + 0.2));
                 float3 a = float3(0.0, 0.85, 1.0), b = float3(0.3, 0.35, 1.0), c = float3(0.95, 0.3, 1.0), d = float3(0.15, 1.0, 0.7);
-                return lerp(lerp(a, b, s), lerp(c, d, s), u);
+                float3 cool = lerp(lerp(a, b, s), lerp(c, d, s), u);
+                // now and then the warm end of a thin film: rose and pale gold, as a soap film shows between its blues
+                // narrow bands, fully saturated (a blend toward pale went grey-pink)
+                float g = smoothstep(0.82, 0.97, 0.5 + 0.5 * sin(6.2832 * (t * 0.41 + 0.55)));
+                float3 warm = lerp(float3(1.0, 0.2, 0.55), float3(1.0, 0.62, 0.12), 0.5 + 0.5 * sin(6.2832 * t * 1.3));
+                return lerp(cool, warm, g);
             }
             // a line's strength at a distance of d pixels from it, w pixels wide: about one pixel or more, never aliased
             float Line(float d, float w) { return exp(-Sqr(d / max(w, 0.7))); }
@@ -159,7 +164,9 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float sharp = saturate(1.25 - fp * 2.2);
                 float sig = 0.018 + 0.03 * share + 0.06 * fp;
                 float fil = (exp(-Sqr((n - 0.5) / sig)) + 0.45 * exp(-Sqr((n - 0.35) / (sig * 1.3)))) * body * sharp;
-                float haze = smoothstep(0.4, 0.9, n) * body * (0.22 + 0.3 * (1 - sharp));
+                // where the lines are too fine for the pixels they fade, and what they would have lit goes into the
+                // body instead (a far fiend's smoke keeps its glow, not just hair-lines)
+                float haze = lerp(smoothstep(0.4, 0.9, n), smoothstep(0.15, 0.85, n), 1 - sharp) * body * (0.22 + 1.0 * (1 - sharp));
                 float sheet = exp(-Sqr(across) * 3.2) * smoothstep(0.0, 0.25, share);
                 col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * (fil * 8.0 + haze * 3.0) * sheet;
 
@@ -199,7 +206,9 @@ Shader "FFXU/Remaster/PyreSmoke"
                 col += exp(-Sqr(r / 1.5)) * 3.2 * lerp(tint, 1, 0.6);                              // the white heart, small
                 col += exp(-Sqr(r / 4.5)) * 1.6 * tint;                       // its glow, in its own colour
                 col += exp(-r / 6.0) * 0.18 * tint;                            // the corona
-                col += exp(-Sqr(r / 16.0)) * 0.05 * tint;                     // the halo, gone well before the quad's edge
+                // a far light (a small quad) keeps a soft halo, so it reads as a spirit, not a point
+                float far = saturate((40.0 - extent) / 20.0);
+                col += exp(-Sqr(r / 16.0)) * (0.05 + 0.22 * far) * tint;                     // the halo, gone well before the quad's edge
                 // a faint level streak, as a lens draws from a bright point
                 col += exp(-Sqr(px.y / 0.7)) * exp(-abs(px.x) / (8.0 + 14.0 * breath)) * 0.08 * breath * lerp(tint, 1, 0.3);
                 // a broken rainbow ring, very faint: arcs, not a plain circle
@@ -225,7 +234,9 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float ang = atan2(xy.y, xy.x) + k * 0.3;
                 float rays = pow(saturate(0.5 + 0.5 * cos(ang * 8.0 + b.x * 6.28)), 18.0) * (0.6 + 0.4 * sin(ang * 3.0 + b.y * 9.0));
                 col += rays * exp(-rn / (0.12 + 0.2 * k)) * 0.9 * lerp(warm, 1, 0.5);
-                col += exp(-Sqr((rn - 0.15 - 0.6 * k) / 0.012)) * 0.25 * (1 - k) * Pal(b.x + ang * 0.16);
+                // a soft halo let go, growing and gone in about a third of a second (no ring: it read as a sticker)
+                float hk = saturate(a.z / 0.3);
+                col += exp(-Sqr(rn / (0.12 + 0.35 * hk))) * 0.35 * Sqr(1 - hk) * lerp(Pal(b.x), 1, 0.4);
                 return col * fade * window;
             }
 
