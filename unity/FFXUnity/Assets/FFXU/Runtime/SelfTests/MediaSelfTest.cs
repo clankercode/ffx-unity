@@ -77,8 +77,10 @@ namespace FFXU.Runtime
         /// <summary>--movie-from-title (with --skip-intro=off): a new game from the title, to the opening story movie
         /// (OPN, the one movie no developer save reaches).</summary>
         private bool _fromTitle;
-        /// <summary>The speed the game ran at while the movie's lip samples were taken (a capped movie runs below the request).</summary>
-        private double _movieRan;
+        /// <summary>The speed the game ran at at each lip sample (a capped movie runs below the request). Unity's picture
+        /// is about a second behind the game, so its last samples come after the game's movie ended and the request is back:
+        /// the median, not the highest, is the speed the movie ran at.</summary>
+        private readonly List<double> _movieRan = new();
         private double _titleTap;
         private int _titleKey;
         private int _menuStep;
@@ -437,7 +439,7 @@ namespace FFXU.Runtime
                 else
                 {
                     _lipSync.Add((now, (heard - _lip0) - (shown - _lipShown0)));
-                    _movieRan = Math.Max(_movieRan, game.RunningSpeed);
+                    _movieRan.Add(game.RunningSpeed);
                     if (_lipTrace.Count < 4000)
                         _lipTrace.Add((now, ((heard - _lip0) - (shown - _lipShown0)) * 1000, video.playbackSpeed, Time.unscaledDeltaTime * 1000, video.frame, MovieView.Instance?.HoldingForTest == true,
                             MovieView.Instance?.TargetTime ?? 0, MovieView.Instance?.HeardForTest ?? 0, MovieView.Instance?.HeardRateForTest ?? 0));
@@ -496,8 +498,9 @@ namespace FFXU.Runtime
                 {
                     lip.Sort();
                     double med = lip[lip.Count / 2];
-                    double pace = LipPace(game.Speed, _movieRan);
-                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; picture holds {MovieView.Instance?.HoldsForTest}; reader gaps {game.State.MovieGapFrames / 48.0:F0} ms in {game.State.MovieShortReads} short reads; game speed asked ×{game.Speed:G}, ran ×{_movieRan:G} in the movie; game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
+                    double ran = MedianOf(_movieRan);
+                    double pace = LipPace(game.Speed, ran);
+                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; picture holds {MovieView.Instance?.HoldsForTest}; reader gaps {game.State.MovieGapFrames / 48.0:F0} ms in {game.State.MovieShortReads} short reads; game speed asked ×{game.Speed:G}, ran ×{ran:G} in the movie (median); game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
                 }
             }
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
@@ -509,6 +512,15 @@ namespace FFXU.Runtime
         /// while the movie played (a capped movie's ×2, not the ×8 asked for), the request when no sample saw it run, and
         /// ×1 at least.</summary>
         internal static double LipPace(double asked, double ran) => Math.Max(1, ran > 0 ? ran : asked);
+
+        /// <summary>The median of <paramref name="values"/> (0 when empty).</summary>
+        internal static double MedianOf(List<double> values)
+        {
+            if (values.Count == 0) return 0;
+            var sorted = new List<double>(values);
+            sorted.Sort();
+            return sorted[sorted.Count / 2];
+        }
 
         internal static double? DrawnTicks(Interop.GameState s, uint? previous, uint current, float alpha)
         {
