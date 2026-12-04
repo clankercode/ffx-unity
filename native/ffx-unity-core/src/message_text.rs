@@ -414,11 +414,21 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
         text.battle_help = cache.resolve_guarded(&mut mem, 16, 0, 0x0133_f538, 0x80);
     }
     mem.writes.clear();
-    if snapshot.world.battle && mem.read::<u32>(SIMPLE_HELP) != 0 {
-        let at = mem.read::<u32>(SIMPLE_HELP + 8);
-        let table = mem.read::<u32>(SIMPLE_HELP + 4);
-        if at != 0 && table < 8 {
-            text.battle_status = cache.resolve_guarded(&mut mem, 17, table, at, STATUS_SOURCE);
+    // Line 0 is the cue's line ("Stole Grenade!", first strike, gil); line 1 the sign window, the name of the
+    // command being used (`TOBtlOpenSignWindow`, a Potion, an ability). The game draws both in the same place and
+    // closes the sign before it cues a line, so line 0 wins when both are shown.
+    if snapshot.world.battle {
+        for line in 0..2u32 {
+            let entry = SIMPLE_HELP + (line << 4);
+            if mem.read::<u32>(entry) == 0 {
+                continue;
+            }
+            let at = mem.read::<u32>(entry + 8);
+            let table = mem.read::<u32>(entry + 4);
+            if at != 0 && table < 8 {
+                text.battle_status = cache.resolve_guarded(&mut mem, 17, table, at, STATUS_SOURCE);
+                break;
+            }
         }
     }
     text
