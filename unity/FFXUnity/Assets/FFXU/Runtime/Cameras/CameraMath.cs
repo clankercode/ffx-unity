@@ -1,0 +1,175 @@
+// FFXU (lane B26, ops-cameras): the camera modes' arithmetic, kept free of Unity objects so the EditMode tests take it.
+#nullable enable
+using System;
+using UnityEngine;
+
+namespace FFXU.Runtime.Cameras
+{
+    /// <summary>The camera modes, in the operations menu's order.</summary>
+    public enum CameraMode { Game, Free, Third, First }
+
+    /// <summary>
+    /// The pure parts of the camera modes: when the game's camera wins, how the player's input is turned into the game
+    /// camera's frame, and how the third-person camera is kept clear of walls.
+    /// </summary>
+    public static class CameraMath
+    {
+        public static readonly string[] Names = { "Game", "Free", "Third person", "First person" };
+
+        // ---- the suspend rules ------------------------------------------------------------------------------------------
+
+        /// <summary>What the frame shows that a camera mode must give way to (the game's camera wins).</summary>
+        public struct Scene
+        {
+            /// <summary>A battle runs (its transition included).</summary>
+            public bool Battle;
+            /// <summary>The player has the control in the field (no event, cutscene or dialogue holds it).</summary>
+            public bool PlayerControl;
+            /// <summary>A menu is up: the game's own (field menu, shops, sphere grid, save screens) or FFXU's (Esc menu,
+            /// room map).</summary>
+            public bool Menu;
+            /// <summary>A full-screen movie shows.</summary>
+            public bool Movie;
+            /// <summary>The room is drawn in 3D (not a pre-rendered 2D background, whose layers only fit the game's view).</summary>
+            public bool Scene3d;
+            /// <summary>The room changes or loads.</summary>
+            public bool Loading;
+            /// <summary>The game has a party leader on the field to follow.</summary>
+            public bool Leader;
+        }
+
+        /// <summary>
+        /// The mode drawn for <paramref name="asked"/>: Free always (the game is held anyway); Third and First give way to
+        /// the game's camera in battles, cutscenes and other scenes without the player's control, movies, menus, rooms
+        /// drawn in 2D and room changes, and with no leader to follow.
+        /// </summary>
+        public static CameraMode Effective(CameraMode asked, in Scene s)
+        {
+            if (asked is CameraMode.Game or CameraMode.Free) return asked;
+            bool gameWins = s.Battle || !s.PlayerControl || s.Menu || s.Movie || !s.Scene3d || s.Loading || !s.Leader;
+            return gameWins ? CameraMode.Game : asked;
+        }
+
+        /// <summary>
+        /// Resuming waits until the scene has let go for <paramref name="settle"/> seconds (the control comes and goes
+        /// for a frame at a room change); suspending is immediate. Returns the mode to draw now; <paramref name="clearSince"/>
+        /// keeps when the scene last stopped holding the mode (-1 while it holds it).
+        /// </summary>
+        public static CameraMode Settled(CameraMode asked, CameraMode effective, double now, double settle, ref double clearSince)
+        {
+            if (effective != asked) { clearSince = -1; return effective; }
+            if (asked is CameraMode.Game or CameraMode.Free) { clearSince = now; return asked; }
+            if (clearSince < 0) clearSince = now;
+            return now - clearSince >= settle ? asked : CameraMode.Game;
+        }
+
+        // ---- the input turn ---------------------------------------------------------------------------------------------
+
+        /// <summary>A direction on the ground (x and z of <paramref name="v"/>), of length 1; zero when it has none.</summary>
+        public static Vector2 Flat(Vector3 v)
+        {
+            var f = new Vector2(v.x, v.z);
+            return f.sqrMagnitude > 1e-8f ? f.normalized : Vector2.zero;
+        }
+
+        /// <summary>
+        /// The turn that takes a direction given in the view's frame (x right, y forward on the screen) into the game
+        /// camera's: the game steers by its own camera, so "forward" pressed with the view looking along
+        /// <paramref name="viewForward"/> must reach the game as the direction that moves the character that way. Each
+        /// camera is given by its forward and right on the ground (Unity's x and z, as the cameras' transforms give them,
+        /// so no handedness is assumed). (x', y') = (T.x x + T.y y, T.z x + T.w y). The identity when one is missing.
+        /// </summary>
+        public static Vector4 TurnFor(Vector2 viewForward, Vector2 viewRight, Vector2 gameForward, Vector2 gameRight)
+        {
+            if (viewForward == Vector2.zero || gameForward == Vector2.zero || viewRight == Vector2.zero || gameRight == Vector2.zero)
+                return new Vector4(1, 0, 0, 1);
+            // a pressed (x, y) means the ground direction x viewRight + y viewForward; written in the game camera's
+            // frame its components are the dot products with the game's right and forward (both of length 1 and at a
+            // right angle on the ground)
+            return new Vector4(Vector2.Dot(viewRight, gameRight), Vector2.Dot(viewForward, gameRight),
+                Vector2.Dot(viewRight, gameForward), Vector2.Dot(viewForward, gameForward));
+        }
+
+        /// <summary>As above, for cameras whose right is their forward turned a quarter clockwise seen from above (as
+        /// Unity's, y up: on the ground (x, z), right = (forward.y, -forward.x)).</summary>
+        public static Vector4 TurnFor(Vector2 viewForward, Vector2 gameForward) =>
+            TurnFor(viewForward, new Vector2(viewForward.y, -viewForward.x), gameForward, new Vector2(gameForward.y, -gameForward.x));
+
+        /// <summary>The direction pressed as the turn gives it (x right, y forward).</summary>
+        public static Vector2 Apply(Vector4 turn, Vector2 v) => new Vector2(turn.x * v.x + turn.y * v.y, turn.z * v.x + turn.w * v.y);
+
+        /// <summary>
+        /// Four direction bits (up 1, down 2, left 4, right 8: the arrows, or the XInput d-pad) turned, then taken to the
+        /// nearest of the eight directions, since the game reads them as a d-pad. Opposite bits held together cancel, as
+        /// a d-pad's do; nothing pressed (or all cancelled) stays as it was.
+        /// </summary>
+        public static int TurnDirections(int bits, Vector4 turn)
+        {
+            var v = new Vector2(((bits & 8) != 0 ? 1 : 0) - ((bits & 4) != 0 ? 1 : 0), ((bits & 1) != 0 ? 1 : 0) - ((bits & 2) != 0 ? 1 : 0));
+            if (v == Vector2.zero) return bits;
+            var t = Apply(turn, v);
+            if (t.sqrMagnitude < 1e-6f) return 0;
+            // eighths of a turn, anticlockwise from right
+            int octant = ((int)Mathf.Round(Mathf.Atan2(t.y, t.x) / (Mathf.PI / 4)) % 8 + 8) % 8;
+            return Octants[octant];
+        }
+        // right, up-right, up, up-left, left, down-left, down, down-right
+        private static readonly int[] Octants = { 8, 9, 1, 5, 4, 6, 2, 10 };
+
+        /// <summary>The left stick (XInput: x right, y up) turned; its length kept, within the axis' range.</summary>
+        public static void TurnStick(ref short x, ref short y, Vector4 turn)
+        {
+            if (x == 0 && y == 0) return;
+            var t = Apply(turn, new Vector2(x, y));
+            // a turn is a rotation (length 1); a diagonal may pass the square's corner, so clamp each axis
+            x = (short)Mathf.Clamp(Mathf.RoundToInt(t.x), -32768, 32767);
+            y = (short)Mathf.Clamp(Mathf.RoundToInt(t.y), -32768, 32767);
+        }
+
+        /// <summary>The angle in degrees between where a character walked and the view's forward, both on the ground.</summary>
+        public static float WalkAngle(Vector3 walked, Vector3 viewForward)
+        {
+            Vector2 a = Flat(walked), b = Flat(viewForward);
+            if (a == Vector2.zero || b == Vector2.zero) return 180;
+            return Vector2.Angle(a, b);
+        }
+
+        // ---- the third-person camera ------------------------------------------------------------------------------------
+
+        /// <summary>Where a camera at <paramref name="yaw"/> and <paramref name="pitch"/> (degrees; pitch above the
+        /// horizon looks down) sits <paramref name="distance"/> from <paramref name="pivot"/>.</summary>
+        public static Vector3 Orbit(Vector3 pivot, float yaw, float pitch, float distance) =>
+            pivot - Quaternion.Euler(pitch, yaw, 0) * Vector3.forward * distance;
+
+        /// <summary>
+        /// The camera pulled in along the boom from <paramref name="pivot"/> to <paramref name="wanted"/> so it stays
+        /// clear of the room's walls. <paramref name="floor"/> answers, for a point's x and z, how far it is outside the
+        /// walkable floor (0 on it) and the floor's height there. The walls stand at the floor's edge, so the boom may
+        /// reach <paramref name="margin"/> past the edge and no further; and it stays <paramref name="above"/> over the
+        /// floor below it. <paramref name="least"/> is the shortest the boom gets.
+        /// </summary>
+        public static Vector3 ClampBoom(Vector3 pivot, Vector3 wanted, Func<float, float, Vector2> floor, float margin, float above, float least, int steps = 24)
+        {
+            var boom = wanted - pivot;
+            float length = boom.magnitude;
+            if (length < 1e-4f) return wanted;
+            var dir = boom / length;
+            float allowed = length;
+            for (int i = 1; i <= steps; i++)
+            {
+                float at = length * i / steps;
+                var p = pivot + dir * at;
+                if (floor(p.x, p.z).x > margin) { allowed = length * (i - 1) / steps; break; }
+            }
+            allowed = Mathf.Max(Mathf.Min(allowed, length), Mathf.Min(least, length));
+            var result = pivot + dir * allowed;
+            var below = floor(result.x, result.z);
+            if (below.x <= margin && result.y < below.y + above) result.y = below.y + above;
+            return result;
+        }
+
+        /// <summary>Exponential smoothing: how far to move towards a target this frame for a time constant of
+        /// <paramref name="seconds"/> (0: at once).</summary>
+        public static float Follow(float dt, float seconds) => seconds <= 0 ? 1 : 1 - Mathf.Exp(-Mathf.Max(0, dt) / seconds);
+    }
+}
