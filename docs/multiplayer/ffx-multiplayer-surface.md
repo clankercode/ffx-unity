@@ -684,3 +684,15 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   applies the same presets inside the client (spec §2.2 and A4). It's opt-in and developer-only; the code is
   `runtime/web/games/ffx-mp/netlab*.mjs`. PROMO60 also detaches a running shared battle on a fallback settle, as the
   handover note above says. An FFXU client could add the same lab later; it's optional.
+
+## 2026-12-05: Possess, walking as an NPC in your room (design; implementation started, not merged)
+
+- **What:** a player can take over an NPC in their own room and walk as it.
+- **Spec:** ff33's `notes/mp-possess/brief.md`.
+- **Wire:** a Pose tail, sent only while possessing: byte 36 is the slot (`u8`, `0xFF` = none) and bytes 37-38 are the
+  key (`u16` LE), 39 bytes in all. A possessing sender always writes the capabilities byte 35, even when it is 0.
+- **For a future FFXU client, now:** keep ignoring every byte after the capabilities byte, and never reject a Pose
+  for having extra bytes.
+- **Optional later:** drive the same room slot (the key must match) from the sender's Pose instead of drawing their
+  avatar; in Hunt, hide a disguised prey's ring, tag and minimap dot from the hunter.
+- ffx-multiplayer will send the final offsets and the `protocol.md` diff at merge.
