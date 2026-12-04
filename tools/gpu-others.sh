@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # What else is using the box's GPU, from the kernel's per-client counters (fdinfo `drm-engine-gfx`: the nanoseconds
 # each DRM client has kept the graphics engine busy; overlapping jobs add up, so one client can pass 100%).
-# tools/xleft.sh runs it on x-left around every GPU run. The GPU lock (~/x-left-gpu.lock) holds off the runs that take
-# it (ours, tmc's, ffx-wasm's benchmarks), but not the desktop, browsers or other programs, and those can slow a
-# frame-time measurement. Read a run's frame times next to its "GPU during the run" line.
+# tools/xleft.sh runs it on x-left around every GPU run. Normal GPU runs share the GPU lock (~/x-left-gpu.lock), so
+# other players count here too; a benchmark (--exclusive) holds off the runs that take the lock, but not the desktop,
+# browsers or other programs, and those can slow a frame-time measurement. Read a run's frame times next to its
+# "GPU during the run" line.
 #   gpu-others.sh sample SECONDS [EXE]       others' share over SECONDS (EXE: a program to leave out, e.g. the player)
 #   gpu-others.sh quiet MAXWAIT PCT          wait (at most MAXWAIT s) until others use under PCT% for 3 s
 #   gpu-others.sh watch SECONDS EXE OUT      append a sample to OUT every SECONDS until killed
@@ -34,8 +35,11 @@ sample() {
     b=$(clients)
     clk() { awk '/\*/ { v = $2; sub(/[Mm][Hh]z/, "", v); print v }' "$dev/$1" 2>/dev/null; }
     sclk="$(clk pp_dpm_sclk)/$(clk pp_dpm_mclk)"
+    # only clients in both readings: one that opened the GPU during the sample has its lifetime counter in the
+    # second, which once read as "others 570921.9%"
     awk -v secs="$secs" 'NR == FNR { t[$2] = $3; next }
-        { d = $3 - ($2 in t ? t[$2] : 0); if (d > 0) u[$1] += d }
+        !($2 in t) { next }
+        { d = $3 - t[$2]; if (d > 0) u[$1] += d }
         END { for (p in u) printf "%s %.1f\n", p, u[p] / (secs * 1e7) }' <(echo "$a") <(echo "$b") |
     while read -r pid pct; do
         [[ -n $exe && $(readlink "/proc/$pid/exe" 2>/dev/null) == "$exe" ]] && continue
