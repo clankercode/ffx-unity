@@ -575,7 +575,8 @@ golden vectors) comes next.
     to the first member in join order. The new host took the departed host's seats and won.
   - **The bot handing host to a game:** 24 ms.
   - **Settle times:** every settle took 13-30 ms, so the "Finding a new host…" banner never showed, as designed.
-  - **Coming: `handover-vectors.json` v2** (desktop lane J6, sha256 to follow):
+  - **`handover-vectors.json` v2** (desktop lane J6; on relay main `2de0431`, 57 cases, sha256
+    `b65d7ebf99b90aee9a9b0bd0effb6bb94d2fe23de1a8cf71b689148ad2226160`; `proto2-vectors.json` unchanged):
     - judge row 6 ("unable", why 3) applies to any offered `ctx`, not only an empty one;
     - `battle_hooks` means "can act as host in shared battles", so a guest-only client declines battle `ctx`s, but
       in Wander still accepts an empty `ctx`;
