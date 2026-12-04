@@ -96,6 +96,8 @@ namespace FFXU.Runtime.UI
             _body = new VisualElement(); _body.AddToClassList("save-body"); _panel.Add(_body);
             _body.Add(_list); _list.AddToClassList("save-list");
             var details = new ScrollView(); details.AddToClassList("save-details"); _body.Add(details);
+            // no key or pad moves this column: where a question shortens it, it clips rather than show a dead scroll bar
+            details.verticalScrollerVisibility = ScrollerVisibility.Hidden;
             _picture.AddToClassList("save-picture"); details.Add(_picture);
             _picture.style.display = DisplayStyle.None;
             _details = Ui.Label(details, "ui-copy");

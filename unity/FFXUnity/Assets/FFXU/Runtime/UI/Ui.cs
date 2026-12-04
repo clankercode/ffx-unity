@@ -605,17 +605,23 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Where the notice sits: its stylesheet place (top right of the screen), or for the Saves page's own toast the
-        /// right end of the page's title row, inside the panel, where it covers neither the panel's edge nor its text.
+        /// right end of the page's title row, inside the panel's content edge (its border and padding: 3 + 12 at the
+        /// top, 1 + 20 at the right). There it is smaller (save-notice-page) so it ends above the page's action bar at
+        /// any UI scale, and covers neither the panel's edge nor its text.
         /// </summary>
         private void PlaceNotice(Rect? panel)
         {
-            if (panel is not { } at || _saveNoticeBox.parent is not { } root)
+            var root = _saveNoticeBox.parent;
+            bool onPage = panel != null && root != null;
+            _saveNoticeBox.EnableInClassList("save-notice-page", onPage);
+            if (!onPage)
             {
                 _saveNoticeBox.style.top = StyleKeyword.Null; _saveNoticeBox.style.right = StyleKeyword.Null;
                 return;
             }
-            _saveNoticeBox.style.top = at.yMin - root.worldBound.yMin + 12;
-            _saveNoticeBox.style.right = root.worldBound.xMax - at.xMax + 18;
+            var at = panel!.Value;
+            _saveNoticeBox.style.top = at.yMin - root!.worldBound.yMin + 15;
+            _saveNoticeBox.style.right = root.worldBound.xMax - at.xMax + 21;
         }
 
         private void OnRepaired(IReadOnlyList<SaveRepair> repairs)

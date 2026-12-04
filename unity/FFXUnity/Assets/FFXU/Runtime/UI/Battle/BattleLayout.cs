@@ -20,6 +20,8 @@ namespace FFXU.Runtime.UI.Battle
             var e = new VisualElement { name = Name, pickingMode = PickingMode.Ignore };
             e.style.position = Position.Absolute;
             e.style.left = e.style.top = e.style.right = e.style.bottom = 0;
+            // lane B14: BattleHudView.Cover moves it off screen under the Esc menu; a dynamic transform keeps that cheap
+            e.usageHints = UsageHints.DynamicTransform;
             root.Add(e);
             return e;
         }
