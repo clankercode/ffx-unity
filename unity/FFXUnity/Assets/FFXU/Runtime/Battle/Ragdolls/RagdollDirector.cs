@@ -77,6 +77,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public float LastHandBackMotion = -1;
         /// <summary>How far the weapon's root moved at the hand-back (-1: no weapon held).</summary>
         public float LastHandBackWeapon = -1;
+
+        /// <summary>
+        /// For the checks: how far the middle of a body's weapon, as drawn, is from the hand that holds it (-1: no weapon
+        /// held, or none of it drawn). Allocates nothing; reads the renderers' bounds.
+        /// </summary>
+        internal static float WeaponFromHand(StateView3D world, RagdollBody body)
+        {
+            if (body.WeaponSlot < 0 || world.ActorModel((ushort)body.WeaponSlot) is not { } drawn) return -1;
+            var parts = Vector3.zero; int count = 0;
+            foreach (var part in drawn.Parts) if (part.Renderer.enabled) { parts += part.Renderer.bounds.center; count++; }
+            return count == 0 ? -1 : (parts / count - body.Bones[body.WeaponBone].position).magnitude;
+        }
         public uint LastHandBackUpdate, LastReviveUpdate;
         public double HookMs, HookMsMost, HookStepMs, HookFollowMs;
         public long HookFrames, HookBytes, HookBytesMost, HookSteps;
@@ -638,6 +650,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 body.WeaponGrip = body.Bones[bone].worldToLocalMatrix * weaponRoot.localToWorldMatrix;
                 body.WeaponOver.RootPosition = weaponRoot.position; body.WeaponOver.RootRotation = weaponRoot.rotation;
                 world.SetOverride(w.Slot, body.WeaponOver);
+                // where the weapon's drawn parts are against the hand (a weapon drawn away from the hand shows here)
+                var parts = Vector3.zero; int count = 0;
+                if (world.ActorModel(w.Slot) is { } drawn) foreach (var part in drawn.Parts) if (part.Renderer.enabled) { parts += part.Renderer.bounds.center; count++; }
+                var hand = body.Bones[bone].position;
+                Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}) on element {w.ParentBone}: the hand at {hand:F1}, the weapon's root {weaponRoot.position:F1} "
+                    + $"({(weaponRoot.position - hand).magnitude:F1} from it), its parts' middle {(count > 0 ? (parts / count).ToString("F1") : "none drawn")}"
+                    + $"{(count > 0 ? $" ({(parts / count - hand).magnitude:F1} from the hand)" : "")}");
                 return;
             }
         }
