@@ -58,7 +58,7 @@ tools/test-box.sh (not published) fetch <stamp>/data/r146
 - `DIR/fps-N.csv` has one row per frame: the game's update, the effect capture shown (update, draws, vertices), what was drawn, and the picture's mean brightness in a 16 x 9 grid.
 - It fails when Unity refused a mesh upload (`Mesh.vertices is too small`): that is an effect capture drawn with the last capture's vertices, which made build 011's lamps flicker.
 
-A hidden run on test-box-2 draws about 4 frames a second, so measure frame rates on test-box only.
+Measure frame rates with a GPU run on test-box (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
 
 ## Manual save round trip
 
