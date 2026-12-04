@@ -39,7 +39,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         // ---- its weapon (an actor of its own, bound to one of its elements) ----
         public int WeaponSlot = -1, WeaponBone = -1;
-        public readonly StateView3D.BodyOverride WeaponOver = new() { OwnsRoot = true, KeepShown = true };
+        // Direct: the weapon's own parts keep the pose they had when it fell (the game's matrices for them carry the
+        // holder's place); its root follows the hand
+        public readonly StateView3D.BodyOverride WeaponOver = new() { Direct = true, OwnsRoot = true, KeepShown = true };
         public Matrix4x4 WeaponGrip;
 
         // ---- for the checks ----
