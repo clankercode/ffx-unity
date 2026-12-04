@@ -92,7 +92,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                     }
                     trace?.Append(Line(sh)).Append('\n');
                 }
-                if (shots != null && sh.Drawn && shot < 600)
+                // the clip: every frame from the request until a second after the last piece (a 60 fps cap)
+                if (shots != null && shot < 900 && (gameUpdates == 0 || unchecked((host.View.Current?.Update ?? 0) - lastDrawnUpdate) < 30))
                 {
                     yield return new WaitForEndOfFrame();
                     ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"shatter-{shot++:D4}.png"));

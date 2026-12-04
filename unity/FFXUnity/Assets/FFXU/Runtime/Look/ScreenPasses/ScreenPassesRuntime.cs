@@ -74,7 +74,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
 
         private void LateUpdate()
         {
-            Classic = ForcedClassic ?? ClassicLook(GameSettings.Arg("dream-look"), GameSettings.ForceClassic);
+            Classic = ForcedClassic ?? ClassicLook(GameSettings.Arg("screen-look") ?? GameSettings.Arg("dream-look"), GameSettings.ForceClassic);
             var host = GameHost.Instance;
             var view = host?.View;
             if (host?.Game == null || view?.Current is not { } s) { Show(false); ShowShatter(false); return; }
