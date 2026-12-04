@@ -13,7 +13,9 @@ TOLERANCE = 12
 CLASSIC_CHECKPOINT = "ffxu classic checkpoint: look=classic effects=classic"
 # Repeated exact-update launches still disagree on the effect payload. Report
 # these scores for context; use same-session frozen A/B to judge changes.
-NOISY_SAVES = frozenset({51, 53, 67, 96})
+# 22: its held update falls during a full-screen movie and the scene after it, whose timing moves with the game's speed
+# and the movie's decode; identical code scored 10 to 98 there (the lead's timing runs, 2026-12-04).
+NOISY_SAVES = frozenset({22, 51, 53, 67, 96})
 
 
 def checkpoint(log, exit_code, picture, expected_level, expected_update):

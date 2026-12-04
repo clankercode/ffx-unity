@@ -37,7 +37,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use ffx_bridge::Mem as _;
 use ffx_host::exec::Exec;
@@ -1285,6 +1285,7 @@ fn movie_open(e: &mut Exec, args: &Args) -> Ret {
             u.packets = 0;
             u.frames = 0;
         }
+        apply_movie_cap(e, skip);
         if let Ok(mut c) = movie_clock().lock() {
             c.reset();
         }
@@ -1322,6 +1323,7 @@ fn movie_terminate(e: &mut Exec, args: &Args) -> Ret {
                 e.release(at);
             }
         }
+        apply_movie_cap(e, false);
         if let Ok(mut t) = skip().lock()
             && t.seq == seq
             && t.seq != 0
@@ -1341,6 +1343,67 @@ fn movie_terminate(e: &mut Exec, args: &Args) -> Ret {
         seq,
     });
     ret
+}
+
+/// The game speed asked for (f64 bits), whatever a movie caps it to; [`set_requested_speed`] keeps it.
+static REQUESTED_SPEED: AtomicU64 = AtomicU64::new(0x3ff0_0000_0000_0000);
+/// A full-screen movie with its picture undecoded is playing: the game runs at most [`movie_speed_cap`].
+static MOVIE_CAPPED: AtomicBool = AtomicBool::new(false);
+
+/// The highest game speed a full-screen movie plays at with its picture undecoded (B18 slice 3): above it Unity's
+/// picture no longer keeps lip sync within 45 ms on test-box. `FFXU_MOVIE_SPEED_CAP` overrides it (the measurement).
+#[must_use]
+pub fn movie_speed_cap() -> f64 {
+    static C: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *C.get_or_init(|| {
+        std::env::var("FFXU_MOVIE_SPEED_CAP")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 1.0)
+            .unwrap_or(MOVIE_SPEED_CAP)
+    })
+}
+/// [`movie_speed_cap`]'s default.
+pub const MOVIE_SPEED_CAP: f64 = 2.0;
+
+/// The speed the game runs at for a request: the request, or the movie's cap while a capped movie plays (never
+/// raised: a request below the cap stays as asked).
+#[must_use]
+pub fn effective_speed(requested: f64, capped: bool, cap: f64) -> f64 {
+    if capped { requested.min(cap) } else { requested }
+}
+
+/// Keeps the speed asked for; the speed to run at now (capped while a capped movie plays).
+pub fn set_requested_speed(speed: f64) -> f64 {
+    REQUESTED_SPEED.store(speed.to_bits(), Ordering::Release);
+    effective_speed(speed, MOVIE_CAPPED.load(Ordering::Acquire), movie_speed_cap())
+}
+
+/// The speed asked for (not the movie's cap).
+#[must_use]
+pub fn requested_speed() -> f64 {
+    f64::from_bits(REQUESTED_SPEED.load(Ordering::Acquire))
+}
+
+/// Turns the movie's cap on or off and applies the speed it gives to the game's clock.
+fn apply_movie_cap(e: &Exec, on: bool) {
+    let was = MOVIE_CAPPED.swap(on, Ordering::AcqRel);
+    if was == on {
+        return;
+    }
+    let requested = requested_speed();
+    let speed = effective_speed(requested, on, movie_speed_cap());
+    let clock = &e.shared().clock;
+    clock.set_speed(speed);
+    crate::stretch::set_requested(clock.speed());
+    if on && speed < requested {
+        static LOGGED: AtomicBool = AtomicBool::new(false);
+        if !LOGGED.swap(true, Ordering::AcqRel) {
+            ffx_host::log::note(&format!(
+                "ffx-unity: a full-screen movie plays at most at ×{speed:.2} (asked ×{requested:.2}): Unity's picture keeps lip sync up to there"
+            ));
+        }
+    }
 }
 
 /// The full-screen movie whose picture the game does not decode (B18 slice 3): the game's VP8 decode set its speed
@@ -1670,6 +1733,14 @@ pub fn movie_state(shared: &ffx_host::exec::Shared) -> MovieState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_capped_movie_runs_at_most_at_the_cap_and_never_faster_than_asked() {
+        assert!((effective_speed(8.0, true, 2.0) - 2.0).abs() < 1e-12);
+        assert!((effective_speed(1.5, true, 2.0) - 1.5).abs() < 1e-12);
+        assert!((effective_speed(0.5, true, 2.0) - 0.5).abs() < 1e-12);
+        assert!((effective_speed(8.0, false, 2.0) - 8.0).abs() < 1e-12);
+    }
 
     #[test]
     fn a_vp8_packet_is_a_shown_frame_by_its_tags_show_bit() {

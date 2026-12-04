@@ -39,6 +39,9 @@ namespace FFXU.Runtime
         /// <summary>Half-second trace of the movie's sync: (wall time, sound lead on the picture, game updates less the movie
         /// frame times two-ish, stretch rate, game less sound clock in ms): which clock left which.</summary>
         private readonly List<(double at, double lead, double gameLead, double rate, double gap, string timing)> _syncTrace = new();
+        /// <summary>Per Unity frame (B18 slice 3's stall profile): wall time, heard less shown (ms), the decoder's speed,
+        /// the frame's own time (ms), the decoder frame.</summary>
+        private readonly List<(double at, double lip, float speed, float dt, long frame, bool held)> _lipTrace = new();
         private double _syncTraceAt = double.NegativeInfinity;
         private long _syncUpdates0 = -1, _syncFrame0;
         private double _syncHeard0;
@@ -428,7 +431,12 @@ namespace FFXU.Runtime
             {
                 double shown = video.frame / video.frameRate;
                 if (double.IsNaN(_lip0)) (_lip0, _lipShown0) = (heard, shown);
-                else _lipSync.Add((now, (heard - _lip0) - (shown - _lipShown0)));
+                else
+                {
+                    _lipSync.Add((now, (heard - _lip0) - (shown - _lipShown0)));
+                    if (_lipTrace.Count < 4000)
+                        _lipTrace.Add((now, ((heard - _lip0) - (shown - _lipShown0)) * 1000, video.playbackSpeed, Time.unscaledDeltaTime * 1000, video.frame, MovieView.Instance?.HoldingForTest == true));
+                }
             }
             if (_syncUpdates0 < 0) { _syncUpdates0 = s.Updates; _syncFrame0 = frame; _syncHeard0 = heard; }
             if (now >= _syncTraceAt + .5)
@@ -472,6 +480,9 @@ namespace FFXU.Runtime
             double worst = 0;
             foreach (var (at, lead) in medians) worst = Math.Max(worst, Math.Abs(lead - (sy / n + slope * (at - sx / n))));
             var st = game.State;
+            if (GameSettings.Flag("movie-lip-trace"))
+                foreach (var t in _lipTrace)
+                    Debug.Log(FormattableString.Invariant($"ffx: movie lip trace: {t.at:F3} {t.lip:F1} {t.speed:F3} {t.dt:F1} {t.frame} {(t.held ? 1 : 0)}"));
             foreach (var t in _syncTrace)
                 Debug.Log(FormattableString.Invariant($"ffx: movie sync trace: {t.at:F2} s, sound less movie {t.lead * 1000:F1} ms, game less movie {t.gameLead * 1000:F1} ms, stretch rate {t.rate:F3}, game less sound clock {t.gap:F1} ms; host {t.timing}"));
             {
@@ -482,7 +493,7 @@ namespace FFXU.Runtime
                     double med = lip[lip.Count / 2];
                     // in wall ms: movie seconds over the movie's pace (the game's speed, ×1 at most)
                     double pace = Math.Max(1, game.Speed);
-                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
+                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; picture holds {MovieView.Instance?.HoldsForTest}; game speed asked ×{game.Speed:G}, ran ×{game.RunningSpeed:G}; game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
                 }
             }
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
