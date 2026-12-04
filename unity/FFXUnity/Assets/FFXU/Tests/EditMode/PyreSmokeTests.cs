@@ -39,11 +39,15 @@ namespace FFXU.Tests
                 var f = PyreFlight.Make(Centre, Radius, Centre, 77u, i, PyreSmoke.Flies);
                 delays.Add(f.Delay);
                 if (f.Omega > 0) clockwise++;
-                Assert.That(f.Life, Is.InRange(2.5f, 5f));
+                Assert.That(f.Life, Is.InRange(2.5f, 5.5f));
                 Assert.That(f.Hue, Is.InRange(0f, 1f));
             }
             for (int i = 1; i < delays.Count; i++) Assert.That(delays[i], Is.GreaterThan(delays[i - 1]), "they leave one after another");
-            Assert.That(delays[delays.Count - 1] - delays[0], Is.InRange(0.8f, 1.6f), "over about a second, as the game's do");
+            Assert.That(delays[delays.Count - 3] - delays[0], Is.InRange(0.8f, 1.6f), "over about a second, as the game's do");
+            Assert.That(delays[delays.Count - 1] - delays[0], Is.LessThan(2.6f), "the last two a little later");
+            float least = 9, most = 0;
+            for (int i = 1; i < delays.Count - 2; i++) { least = Mathf.Min(least, delays[i] - delays[i - 1]); most = Mathf.Max(most, delays[i] - delays[i - 1]); }
+            Assert.That(most, Is.GreaterThan(least * 1.8f), "not evenly");
             Assert.That(clockwise, Is.InRange(1, PyreSmoke.Flies - 1), "some turn each way");
         }
 
@@ -94,7 +98,7 @@ namespace FFXU.Tests
             // gone out: the smoke stays, ending where the light went out, then is gone a history later
             n = PyreFlight.TrailAges(4.5f, 4f, ages);
             Assert.That(ages[0], Is.EqualTo(4f));
-            Assert.That(PyreFlight.TrailAges(5.01f, 4f, ages), Is.LessThan(2), "nothing left");
+            Assert.That(PyreFlight.TrailAges(4f + PyreFlight.History + 0.01f, 4f, ages), Is.LessThan(2), "nothing left");
             Assert.That(PyreFlight.TrailAges(0f, 4f, ages), Is.EqualTo(0), "nothing before it leaves");
         }
 
@@ -114,7 +118,8 @@ namespace FFXU.Tests
         {
             var f = Fly();
             Assert.That(PyreFlight.Light(f, -0.1f), Is.EqualTo(0));
-            Assert.That(PyreFlight.Light(f, 0.2f), Is.EqualTo(1).Within(1e-4f));
+            Assert.That(PyreFlight.Light(f, 0.1f), Is.InRange(0.05f, 0.6f), "it blooms in, no pop");
+            Assert.That(PyreFlight.Light(f, 0.5f), Is.EqualTo(1).Within(1e-4f));
             Assert.That(PyreFlight.Light(f, f.Life - 0.3f), Is.InRange(0.01f, 0.9f));
             Assert.That(PyreFlight.Light(f, f.Life + 0.01f), Is.EqualTo(0));
             Assert.That(PyreFlight.End(f), Is.EqualTo(f.Delay + f.Life + PyreFlight.History));

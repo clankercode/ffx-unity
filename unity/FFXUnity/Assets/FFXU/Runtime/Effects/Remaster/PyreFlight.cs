@@ -32,12 +32,12 @@ namespace FFXU.Runtime.Effects.Remaster
     public static class PyreFlight
     {
         /// <summary>Seconds of smoke a fly trails, and the time between its points.</summary>
-        public const float History = 1.0f;
+        public const float History = 1.3f;
         /// <summary>Trail points at most: one every <see cref="Step"/>, the newest and the oldest end.</summary>
         public const int MaxSamples = 50;
         public const float Step = History / 48f;
         /// <summary>Seconds the death's flash lasts.</summary>
-        public const float Flash = 0.6f;
+        public const float Flash = 0.9f;
 
         /// <summary>A well-mixed 32-bit hash of three words (PCG's output step).</summary>
         public static uint Hash(uint seed, uint index, uint k)
@@ -51,6 +51,22 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>A number in [0, 1) from three words.</summary>
         public static float Rand(uint seed, uint index, uint k) => (Hash(seed, index, k) >> 8) * (1f / 16777216f);
 
+        /// <summary>
+        /// When the <paramref name="index"/>th of <paramref name="count"/> flies leaves the body (burst seconds): the
+        /// first after 0.06 s, the others over about 1.2 s in uneven gaps (short ones, now and then a pause), the last
+        /// two later still. Increasing with the index.
+        /// </summary>
+        public static float LeaveAt(uint seed, int index, int count)
+        {
+            float Gap(int g) { float r = Rand(seed, (uint)g, 40); return r < 0.3f ? 0.25f + 2.2f * r : 0.15f + 0.3f * r; }
+            int main = count > 4 ? count - 2 : count;
+            float total = 0, upTo = 0;
+            for (int g = 1; g < main; g++) { float gap = Gap(g); total += gap; if (g <= index) upTo += gap; }
+            float at = 0.06f + (total > 0 ? 1.15f * upTo / total : 0);
+            if (index >= main) at += (index - main + 1) * (0.25f + 0.2f * Rand(seed, (uint)index, 41));
+            return at;
+        }
+
         /// <summary>The <paramref name="index"/>th of <paramref name="count"/> flies of a burst at <paramref name="centre"/>.</summary>
         public static PyreFly Make(Vector3 centre, float radius, Vector3 start, uint seed, int index, int count)
         {
@@ -60,9 +76,12 @@ namespace FFXU.Runtime.Effects.Remaster
             var flat = new Vector2(start.x - centre.x, start.z - centre.z);
             f.Rho0 = flat.magnitude;
             f.Theta0 = f.Rho0 > 1e-4f ? Mathf.Atan2(flat.y, flat.x) : R(0) * 2 * Mathf.PI;
-            // they leave the body one after another over a little more than a second, as the game's do
-            f.Delay = 0.06f + 1.15f * Mathf.Pow((index + 0.5f * R(1)) / Mathf.Max(1, count), 0.9f);
-            f.Life = 3.0f + 1.5f * R(2);
+            // they leave the body one after another over a little more than a second, as the game's do, but not
+            // evenly: in twos and threes with pauses between (each gap a hash of the burst and the gap's number, so
+            // every fly sees the same sums), and the last two linger behind, then drift up alone for longer
+            f.Delay = LeaveAt(seed, index, count);
+            bool late = index >= count - 2 && count > 4;
+            f.Life = late ? 3.6f + 0.6f * R(2) : 3.0f + 1.5f * R(2);
             f.Omega = (R(3) < 0.5f ? -1 : 1) * (0.55f + 0.85f * R(4));
             f.Rise = 0.45f + 0.35f * R(5);
             f.Kick = 0.3f + 0.45f * R(6);
@@ -79,7 +98,8 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             float t = Mathf.Max(0, age);
             float theta = f.Theta0 + f.Omega * t + 0.4f * (Mathf.Sin(1.3f * t + f.Phase.x) - Mathf.Sin(f.Phase.x));
-            float rho = f.Rho0 + radius * (f.Kick * (1 - Mathf.Exp(-t / 0.3f)) + 0.1f * t);
+            // thrown out a little, then spreading slowly as they rise: the burst opens and thins out
+            float rho = f.Rho0 + radius * (f.Kick * (1 - Mathf.Exp(-t / 0.3f)) + 0.17f * t);
             // they rise, and faster as they go: spirits drawn upwards
             float y = f.Start.y + radius * (f.Rise * t + 0.2f * t * t);
             float wander = radius * 0.24f * Mathf.Clamp01(t / 0.6f);
@@ -108,8 +128,9 @@ namespace FFXU.Runtime.Effects.Remaster
         public static float Light(in PyreFly f, float age)
         {
             if (age < 0 || age > f.Life) return 0;
-            float rise = Mathf.Clamp01(age / 0.12f), fall = Mathf.Clamp01((f.Life - age) / 0.9f);
-            return rise * fall * fall * (3 - 2 * fall);
+            // a soft bloom as it leaves the body, a long quiet fade at its end
+            float rise = Mathf.Clamp01(age / 0.35f), fall = Mathf.Clamp01((f.Life - age) / 1.6f);
+            return rise * rise * (3 - 2 * rise) * fall * fall * (3 - 2 * fall);
         }
 
         /// <summary>Burst seconds after which nothing of the fly shows (its smoke gone too).</summary>
