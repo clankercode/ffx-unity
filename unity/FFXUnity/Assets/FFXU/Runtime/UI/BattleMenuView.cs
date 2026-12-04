@@ -246,7 +246,8 @@ namespace FFXU.Runtime.UI
                 }
                 var hand = _hands[_handsOpen].Mark;
                 hand.userData = i; hand.EnableInClassList("target-mark-on", i == target.Character);
-                _hands[_handsOpen++] = (hand, GameStateView.FieldPoint(a.Position) + 16 * Vector3.up);
+                // lane R5: over the body where it is drawn (a KO'd fighter's ragdoll lies where it fell)
+                _hands[_handsOpen++] = (hand, StateView3D.BodyPoint(a) + 16 * Vector3.up);
             }
         }
 
