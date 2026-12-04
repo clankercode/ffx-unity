@@ -53,8 +53,9 @@ namespace FFXU.Runtime
         private readonly List<string> _verdicts = new();
         private bool _failed;
         private float _costSeconds;
-        private double _costOnMs, _costOffMs, _costHookMs, _costHookMost;
+        private double _costOnMs, _costOffMs, _costHookMs, _costHookMost, _costGameFrom;
         private long _costFrames, _costOffFrames, _costBytes, _costBytesMost, _costHookFrames;
+        private (double StepMs, double FollowMs, long Steps) _costSplit;
         private int _costPhase;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -397,14 +398,15 @@ namespace FFXU.Runtime
                     Progress($"three bodies falling ({director.Bodies.Count})");
                     if (now - _since < 4) break;
                     director.TakeCost();
-                    _costPhase = 1; _since = now; _costFrames = 0; _costOnMs = 0;
+                    _costPhase = 1; _since = now; _costFrames = 0; _costOnMs = 0; _costGameFrom = s.GameTime;
                     Debug.Log($"ffx selftest ragdolls: cost: measuring {_costSeconds} s with {director.Bodies.Count} bodies at update {s.Update}");
                     break;
                 case 1:
                     Progress("measuring with ragdolls on");
                     _costOnMs += dt; _costFrames++;
                     if (now - _since < _costSeconds) break;
-                    (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost();
+                    (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit);
+                    _costGameFrom = s.GameTime - _costGameFrom;
                     Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
                     RagdollDirector.Forced = false;
                     _costPhase = 2; _since = now;
@@ -420,12 +422,16 @@ namespace FFXU.Runtime
                     _costOffMs += dt; _costOffFrames++;
                     if (now - _since < _costSeconds) break;
                     double on = _costOnMs / Math.Max(1, _costFrames), off = _costOffMs / Math.Max(1, _costOffFrames);
+                    double perSixtieth = _costHookMs * _costHookFrames / Math.Max(1.0 / 60, _costGameFrom * 60);
                     string line = $"cost at {Screen.width}x{Screen.height} on {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}): "
                         + $"ragdolls on {on:F3} ms a frame ({_costFrames} frames, {1000 / on:F0} fps), off {off:F3} ms ({_costOffFrames} frames, {1000 / off:F0} fps); "
-                        + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}) over {_costHookFrames} frames, "
+                        + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}) over {_costHookFrames} frames: "
+                        + $"Physics.Simulate {_costSplit.StepMs:F3}, the pushers and bounds {_costSplit.FollowMs:F3}, the rest {_costHookMs - _costSplit.StepMs - _costSplit.FollowMs:F3}; "
+                        + $"{_costSplit.Steps} physics steps over {_costGameFrom:F2} s of game time, so {perSixtieth:F3} ms for each 1/60 s of it (a 60 fps frame); "
                         + $"{_costBytes} bytes allocated in all ({(double)_costBytes / Math.Max(1, _costHookFrames):F1} a frame, most {_costBytesMost} in one)";
                     Debug.Log($"ffx selftest ragdolls: {line}");
-                    Verdict(_costHookMs < .3, $"three ragdolls cost {_costHookMs:F3} ms a frame (under 0.3)");
+                    // the budget is a frame's: at 60 fps a frame carries one step; uncapped, a frame carries a share of one
+                    Verdict(perSixtieth < .3, $"three ragdolls cost {perSixtieth:F3} ms for each 1/60 s of game time, a 60 fps frame (under 0.3)");
                     Verdict(_costBytes == 0, $"nothing allocated a frame ({_costBytes} bytes over {_costHookFrames} frames)");
                     Next(Step.Done, now);
                     break;
