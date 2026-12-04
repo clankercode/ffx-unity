@@ -41,5 +41,15 @@ counter, the end, and the movie's sound stream (the Vorbis side, which is a sepa
   ×1.15 phases gone, and less CPU at every speed.
 
 FFXU works around the effect for lip-sync without this change: the movie's picture follows the heard sound
-(`MovieView.SoundClock`), so it doesn't depend on the game's speed being steady. The change would lift the movie speed
-ceiling itself, which is out of scope for B18.
+(`MovieView.SoundClock`), so it doesn't depend on the game's speed being steady.
+
+**What FFXU does now (B18 slice 3, no host patch).** FFXU wraps the two decoder entries through ffx-host's port table
+(`native/ffx-unity-core/src/media.rs`, `movie_decode` and `movie_get_frame`). For the full-screen movie's decoder only,
+`vpx_codec_decode` reads the packet's show bit and returns at once; `vpx_codec_get_frame` hands back a zeroed I420
+stand-in image of the movie's size for a shown packet. The decode loop, the frame queue, the frame counter, the end and
+the movie's sound run as before. `--game-movie-decode` turns the game's decode back on for an A/B.
+
+With the skip, a movie on test-box reaches ×2 to ×4 (was about ×1.45). Above ×2, Unity's picture keeps lip sync to the
+movie's own sound, but the movie's sound runs a few percent behind the game's mix and the picture's cadence steps grow,
+so a full-screen movie plays at most at ×2 for now (`MOVIE_SPEED_CAP`); the game's requested speed comes back at the
+movie's end. The host option above would still be the cleaner fix, and would let FFXU drop both wrappers.
