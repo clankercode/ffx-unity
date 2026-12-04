@@ -42,6 +42,24 @@ tools/sweep.sh all
 
 The sweep runs once per save, serially in CPU-rendered Xvfb. The local Markdown and JSON reports (`.scratch/sweep/`) distinguish successful captures from exact map/update matches. Mean difference is a diagnostic, not a PASS threshold; compare exact matches first. Missing images and timed-out games are reported, not silently skipped. Use `--timeout SECONDS` to change the per-player deadline.
 
+## Room animation check
+
+`--selftest-room-anim=DIR` (with `--devsave=N`) walks to a room and writes what every drawn frame showed, at each frame rate cap asked for. Room 146 (bsyt03, the Monks' Chamber and its lamps) from developer save 8, on the test box's GPU:
+
+```sh
+tools/test-box.sh (not published) run --timeout 420 -- --devsave=8 --language=en --assume-focus --selftest-room-anim=r146 \
+  --room-anim-walk=17/83,42/84,146 --room-anim-fps=30,144,0 --room-anim-seconds=6 --room-anim-shots=12 \
+  --room-anim-picture-every=100000
+tools/test-box.sh (not published) fetch <stamp>/data/r146
+```
+
+- `--room-anim-walk` lists the rooms to walk through by map number (`/` between alternatives when the story picks the event); the walk is the room map check's, over the walk mesh, and it confirms dialogs on the way.
+- `--room-anim-fps` lists the caps to measure at (0 is uncapped). Reading the picture back every frame holds the frame rate near 50, so `--room-anim-picture-every=N` reads only every Nth; the last `--room-anim-shots` frames of each cap are always kept as pictures.
+- `DIR/fps-N.csv` has one row per frame: the game's update, the effect capture shown (update, draws, vertices), what was drawn, and the picture's mean brightness in a 16 x 9 grid.
+- It fails when Unity refused a mesh upload (`Mesh.vertices is too small`): that is an effect capture drawn with the last capture's vertices, which made build 011's lamps flicker.
+
+A hidden run on test-box-2 draws about 4 frames a second, so measure frame rates on test-box only.
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
