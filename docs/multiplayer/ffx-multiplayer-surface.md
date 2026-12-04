@@ -417,3 +417,33 @@ yet; those runs are next.
   door pips, snap tracking and labels are optional. The spec is ff33's `notes/mp-minimap/design.md` (sections 4.4,
   4.6, 5 and 6) with shared byte vectors in `notes/mp-minimap/mapmark-vectors.json`, and the mod's `docs/design.md`
   section 3.12. FFXU's own minimap (lane B12) is where the blips would draw. Nothing changes now.
+
+## 2026-12-04: the browser's minimap conformance merged (ffx-wasm `merge-perf1` `ae304d8`)
+
+ffx-wasm made the browser client conform to the shared minimap above. Its notes sharpen what a conforming client
+does, beyond the merge notice:
+- **The prey notice** ("The hunter can now see prey on the minimap in the same area") goes to everyone but the host,
+  and only when the host turns `minimap_prey` on live. It is suppressed while a client replays the room on joining
+  and while it catches up after a dropped link. Those are two separate flags, and only Welcome or ResumeDone ends the
+  catch-up.
+- **Fairness:** the hunter can't place marks at all, and a HostChanged reclassifies who is hunter and prey.
+- **A mark in another room** shows as a notice, "<name> pinged room N", not on the minimap.
+- **For a future FFXU client:** the same rules apply; the spec and the byte vectors are as listed above. Nothing
+  changes now.
+
+## 2026-12-04: the boot id merged in the mod's chat (mod main `2e619f5`)
+
+The boot id described above is now in ffx-multiplayer's mod main (909 tests passed). Protocol 2 only.
+- **Decoder:** read `boot` only when features bit 1 is set. Refuse a Welcome that has the bit but no boot, a boot of
+  0, or 8 extra bytes without the bit. A relay without BOOT answers features 0, so no fallback to v1 is needed.
+- **Same boot on a fresh Welcome:** keep the chat state. **Another or no boot:** drop the seen message ids and
+  history cursors, forget the last DM partner, and detach DM threads (their text stays, but they can't be sent to).
+  Blocks follow names.
+- **Lines missed during a resumed outage** (World and Region history above the scope's ChatHistoryDone mark) count as
+  unread, with no notice and no speech bubble. A gap in sequence numbers adds one system line, "Earlier messages
+  were missed."
+- **The relay side** (branch `welcome-boot`, `0387818`) ships with the relay's chat merge; it isn't on the public
+  relay yet.
+- **Specs:** the mod's `docs/design.md` section 3.11 at `2e619f5`; the relay's `docs/protocol.md` at `0387818`.
+- **For a future FFXU client:** implement the BOOT bit and boot-scoped chat state with the chat client. Nothing
+  changes now.
