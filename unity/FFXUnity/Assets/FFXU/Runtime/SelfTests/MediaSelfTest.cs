@@ -68,6 +68,12 @@ namespace FFXU.Runtime
         private IDisposable? _catchRegistration;
         private readonly StringBuilder _catchReport = new();
         private UnityEngine.InputSystem.Keyboard? _movieKeys;
+        /// <summary>The owner's build-020 steps (--movie-owner-steps): their step, its start, the open, the decoder frame
+        /// held in the menu, and the longest still picture since a step (a stall).</summary>
+        private bool _ownerSteps;
+        private int _ownerStep;
+        private double _ownerAt, _ownerOpenAt, _ownerTraceAt, _ownerStill = -1, _ownerLongestStill;
+        private long _ownerFrame = -1, _ownerPausedFrame;
         private int _moviePhase, _requestFrame, _traced;
         private long _requestUpdate;
         private long _pulled, _underruns, _dropped, _firstFrame, _stretchIn, _stretchOut, _switches;
@@ -99,10 +105,13 @@ namespace FFXU.Runtime
             test._liveSpeed = GameSettings.Flag("movie-speed-live");
             test._pauseCheck = GameSettings.Flag("movie-speed-pause");
             test._catchUp = GameSettings.Flag("movie-catch-up");
+            test._ownerSteps = GameSettings.Flag("movie-owner-steps");
             // Without --movie-natural the movie is skipped in the press frame, before the pause check's steps run; the
             // catch-up check restarts the decoder on purpose, which the cadence check would count as a jump.
             if (test._pauseCheck && (!test._speedCheck || !test._natural))
                 test._misuse = "--movie-speed-pause needs --movie-speed-check and --movie-natural";
+            else if (test._ownerSteps && (!test._natural || test._pauseCheck || test._liveSpeed || test._catchUp))
+                test._misuse = "--movie-owner-steps needs --movie-natural, without the pause, live or catch-up checks";
             else if (test._catchUp && (!test._natural || test._speedCheck))
                 test._misuse = "--movie-catch-up needs --movie-natural and runs without --movie-speed-check";
             test._started = Time.realtimeSinceStartupAsDouble;
@@ -265,6 +274,7 @@ namespace FFXU.Runtime
                 if (!game.IsPaused && !playback.paused) SampleSoundLead(game, playback.frame, now, video);
             }
             if (_pauseCheck && _moviePhase == 2 && movie.PictureVisible && !CheckMoviePause(game, movie, now)) return;
+            if (_ownerSteps && _moviePhase < 3) OwnerSteps(game, movie, playback, now);
             if (_catchUp && _moviePhase >= 1 && _moviePhase != 3 && !CheckCatchUp(game, movie, playback, now)) return;
             switch (_moviePhase)
             {
@@ -628,6 +638,75 @@ namespace FFXU.Runtime
             _catchSeeks = movie.Seeks;
             _catchCleared = false;
             _catchPhase = CatchBack;
+        }
+
+        /// <summary>The owner's build-020 case (B18): a movie entered at the game's speed (×8 asked), dropped to ×1 mid-movie,
+        /// then the Esc menu opened, the speed set to ×2 in it and the menu closed. Each step logs the time to the first
+        /// picture, the native queue, the heard sound against the picture shown and the game's frame, and the longest
+        /// still picture since the step before (a stall).</summary>
+        private void OwnerSteps(Interop.FfxGame game, MovieView movie, Interop.MoviePlayback p, double now)
+        {
+            var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
+            if (_ownerOpenAt == 0 && movie.MovieName.Length > 0) { _ownerOpenAt = now; OwnerLog(game, movie, p, now, "opened"); }
+            if (_ownerOpenAt == 0) return;
+            bool paused = game.IsPaused || p.paused;
+            if (video.frame != _ownerFrame || paused) { _ownerStill = -1; _ownerFrame = video.frame; }
+            else if (_ownerStill < 0) _ownerStill = now;
+            else _ownerLongestStill = Math.Max(_ownerLongestStill, now - _ownerStill);
+            if (now - _ownerTraceAt >= .5) { _ownerTraceAt = now; OwnerLog(game, movie, p, now, "trace"); }
+            switch (_ownerStep)
+            {
+                case 0 when movie.PictureVisible && video.frame >= 0:
+                    OwnerLog(game, movie, p, now, FormattableString.Invariant($"first picture {now - _ownerOpenAt:F3} s after the open"));
+                    _ownerStep++; _ownerAt = now;
+                    break;
+                case 1 when now - _ownerAt >= 3:
+                    OwnerLog(game, movie, p, now, "step: speed to ×1");
+                    game.SetSpeed(1);
+                    _ownerStep++; _ownerAt = now; _ownerLongestStill = 0;
+                    break;
+                case 2 when now - _ownerAt >= 4:
+                    OwnerLog(game, movie, p, now, "step: Esc menu open");
+                    _movieKeys ??= UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+                    _movieKeys.MakeCurrent();
+                    MovieEscape(true);
+                    _ownerStep++; _ownerAt = now;
+                    break;
+                case 3:
+                    MovieEscape(false);
+                    if (!game.IsPaused) { if (now - _ownerAt > 2) Finish(false, "owner steps: Esc did not open the menu over the movie"); break; }
+                    _ownerPausedFrame = video.frame;
+                    _ownerStep++; _ownerAt = now;
+                    break;
+                case 4 when now - _ownerAt >= 1:
+                    game.SetSpeed(2);
+                    OwnerLog(game, movie, p, now, "step: speed set to ×2 in the menu; Esc closes it");
+                    MovieEscape(true);
+                    _ownerStep++; _ownerAt = now;
+                    break;
+                case 5:
+                    MovieEscape(false);
+                    if (!game.IsPaused && video.frame > _ownerPausedFrame)
+                    {
+                        OwnerLog(game, movie, p, now, FormattableString.Invariant($"resumed at decoder frame {video.frame} (held at {_ownerPausedFrame}) {now - _ownerAt:F3} s after the close"));
+                        _ownerStep++; _ownerAt = now; _ownerLongestStill = 0;
+                    }
+                    else if (now - _ownerAt > 3) Finish(false, "owner steps: the movie did not resume after the Esc menu");
+                    break;
+                case 6 when now - _ownerAt >= 4:
+                    OwnerLog(game, movie, p, now, "step: 4 s at ×2 after the menu");
+                    _ownerStep++;
+                    break;
+            }
+        }
+
+        private void OwnerLog(Interop.FfxGame game, MovieView movie, Interop.MoviePlayback p, double now, string what)
+        {
+            var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
+            var s = game.State;
+            double heard = Interop.FfxGame.MovieHeard(out double rate);
+            double shown = video.frame >= 0 && video.frameRate > 0 ? video.frame / video.frameRate : double.NaN;
+            Debug.Log(FormattableString.Invariant($"ffx: movie owner steps: {what}; at {now - _ownerOpenAt:F2} s, speed ×{game.Speed:G}, paused {game.IsPaused}, native frame {p.frame} ({p.frame * 1001.0 / 30000:F2} s), decoder frame {video.frame} at {video.playbackSpeed:F3}×, movie sound heard {heard:F3} s less picture shown {(heard >= 0 ? (heard - shown) * 1000 : double.NaN):F0} ms, picture behind the game's frame {movie.HeardBehind * 1000:F0} ms, queue {s.AudioQueuedMs:F1} ms, stretch rate {rate:F3}, slips {s.MovieSlips}, longest still picture since the last step {_ownerLongestStill:F3} s; {game.Timing()}"));
         }
 
         private void MovieEscape(bool pressed) => UnityEngine.InputSystem.InputSystem.QueueStateEvent(_movieKeys!,
