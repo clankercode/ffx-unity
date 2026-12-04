@@ -1,0 +1,614 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime.Battle.Ragdolls;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using Unity.Collections;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Lane R5's check, <c>--selftest-ragdolls --devsave=12 --battle=34,0,0 --party=01000405ff020306</c>: in that battle
+    /// (Yuna, Tidus, Wakka against the Besaid fiends) it KOs Tidus <b>in the drawing only</b> (FFXU draws him as KO'd;
+    /// the game's Tidus is not KO'd and fights on), checks that the body falls and rests on the floor inside the arena,
+    /// switches ragdolls off and on again (the body stands up as the game's and falls again), has Yuna summon Valefor
+    /// through the menus (the party leaves; the body stays and is pushed when Valefor lands), dismisses Valefor (the
+    /// party comes back; the body still lies), revives the body (the drawing-only KO ends), checks that it gets up where
+    /// it lies, runs back and is handed to the game's pose with no jump before Tidus's next command, and lets the battle
+    /// go on with the game's boosters to its end. Once a second it logs the game's own state (the update, HP, CTB, the
+    /// turn order, the game's positions): the game advances across every switch.
+    /// <para>
+    /// <c>--ragdoll-shots=DIR</c>: stills at each step. <c>--ragdoll-clip=DIR</c>: every drawn frame of the fall, the
+    /// aeon's landing and the way back (JPEG, read back without stalling the frame; the frame rate capped at 60), with
+    /// each frame's game time in <c>DIR/frames.csv</c>. <c>--ragdoll-cost=S</c> instead KOs all three fighters in the
+    /// drawing and measures S seconds with ragdolls on, then S with them off: the frame time, the ragdolls' own time
+    /// and what they allocate a frame.
+    /// </para>
+    /// </summary>
+    [DefaultExecutionOrder(210)]
+    internal sealed class RagdollSelfTest : MonoBehaviour
+    {
+        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0, Right = 0xcd, F2 = 0x3c, F4 = 0x3e;
+        private enum Step { Field, Battle, Fall, Switch, Refall, Summon, Arrive, Dismiss, Back, Revive, Return, Finish, Cost, Done }
+        private Step _step;
+        private double _started, _since, _lastProgress, _nextLog, _nextTap, _deadline;
+        private uint _tapAt, _lastUpdate;
+        private string _progress = "", _menuSeen = "", _menuState = "";
+        private string? _shotDir, _clipDir, _battle, _party;
+        private int _ko, _shots, _switches, _rights, _rightsFor = -1;
+        private bool _finish, _waitingOnGame;
+        private readonly StringBuilder _line = new();
+        private Vector3 _restAt;
+        private int _impulsesBefore, _pushesBefore;
+        private uint _commandUpdate, _switchUpdate, _onUpdate;
+        private double _switchAt;
+        private readonly List<string> _verdicts = new();
+        private bool _failed;
+        private float _costSeconds;
+        private double _costOnMs, _costOffMs, _costHookMs, _costHookMost;
+        private long _costFrames, _costOffFrames, _costBytes, _costBytesMost, _costHookFrames;
+        private int _costPhase;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-ragdolls")) new GameObject("Ragdoll check").AddComponent<RagdollSelfTest>();
+        }
+
+        private void Awake()
+        {
+            _shotDir = GameSettings.Arg("ragdoll-shots");
+            _clipDir = GameSettings.Arg("ragdoll-clip");
+            _battle = GameSettings.Arg("battle") ?? "34,0,0";
+            _party = GameSettings.Arg("party") ?? "01000405ff020306";
+            _ko = GameSettings.Int("ragdoll-ko", 0);
+            _costSeconds = GameSettings.Int("ragdoll-cost", 0);
+            _started = _lastProgress = Time.realtimeSinceStartupAsDouble;
+            RagdollDirector.Forced = true;
+            if (_clipDir != null || _costSeconds > 0) QualitySettings.vSyncCount = 0;
+            if (_clipDir != null) Application.targetFrameRate = 60;
+            else if (_costSeconds > 0) Application.targetFrameRate = -1;
+            if (_clipDir != null) { _clip = new ClipWriter(Path.GetFullPath(_clipDir)); StartCoroutine(ClipFrames()); }
+        }
+
+        /// <summary>The clip's frames: each read at the end of its frame, as drawn.</summary>
+        private IEnumerator ClipFrames()
+        {
+            var end = new WaitForEndOfFrame();
+            while (!_finish)
+            {
+                yield return end;
+                if (GameHost.Instance?.View is { Current: { } s } view) _clip!.Frame(s, view);
+            }
+        }
+
+        // ---- progress: the 5 s stall rule ------------------------------------------------------------------------------
+
+        /// <summary>The check moved on: <paramref name="what"/> (logged once per change).</summary>
+        private void Progress(string what)
+        {
+            if (what == _progress) return;
+            _progress = what;
+            _lastProgress = Time.realtimeSinceStartupAsDouble;
+            Debug.Log($"ffx selftest ragdolls: {what}");
+        }
+
+        /// <summary>
+        /// The check waits for something the game is playing (a fall, an aeon's entry, the way back, a fiend's turn): the
+        /// game's updates moving on count as progress, up to the step's deadline.
+        /// </summary>
+        private void WaitOnGame(double seconds) { _waitingOnGame = true; if (_deadline <= 0) _deadline = _since + seconds; }
+
+        private void Verdict(bool ok, string what)
+        {
+            _verdicts.Add($"{(ok ? "ok" : "FAILED")}: {what}");
+            Debug.Log($"ffx selftest ragdolls: check {(ok ? "ok" : "FAILED")}: {what}");
+            if (!ok) _failed = true;
+        }
+
+        private void LateUpdate()
+        {
+            if (_finish || GameHost.Instance is not { } host) return;
+            if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            double now = Time.realtimeSinceStartupAsDouble;
+            var s = host.View.Current;
+            if (now - _started > GameSettings.Int("selftest-timeout", 300)) { Finish(false, $"timed out at step {_step} ({_progress})"); return; }
+            if (host.Game is not { } game || s == null || StateView3D.Instance is not { } world || RagdollDirector.Instance is not { } director) return;
+            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; if (_waitingOnGame) _lastProgress = now; }
+            if (_deadline > 0 && now > _deadline) { Finish(false, $"step {_step} took too long ({_progress}), update {s.Update}"); return; }
+            if (now - _lastProgress > 5) { Finish(false, $"no progress for 5 s at step {_step} ({_progress}), update {s.Update}"); return; }
+            if (s.World.Battle && now >= _nextLog) { _nextLog = now + 1; State(s, director); }
+            _waitingOnGame = false;
+            switch (_step)
+            {
+                case Step.Field:
+                    WaitOnGame(120);
+                    Progress($"waiting for the field (level {s.World.Level})");
+                    if (s.World.Battle || !s.World.PlayerControl || world.MapLevel != s.World.Level || world.Posed.Models == 0 || world.ModelsPending != 0) { _since = now; _deadline = 0; break; }
+                    if (now - _since < 1.5) break;
+                    var parts = _battle!.Split(',');
+                    if (_party is { Length: 16 })
+                    {
+                        var party = new byte[8];
+                        for (int i = 0; i < 8; i++) party[i] = Convert.ToByte(_party.Substring(2 * i, 2), 16);
+                        game.SetBattleParty(party);
+                    }
+                    if (!game.RequestBattle(int.Parse(parts[0], CultureInfo.InvariantCulture), int.Parse(parts[1], CultureInfo.InvariantCulture),
+                        int.Parse(parts[2], CultureInfo.InvariantCulture))) { Finish(false, "cannot queue the battle"); break; }
+                    Debug.Log($"ffx selftest ragdolls: battle {_battle} asked at update {s.Update}, party {_party}");
+                    Next(Step.Battle, now);
+                    break;
+                case Step.Battle:
+                    WaitOnGame(90);
+                    Progress("waiting for the battle's first command window");
+                    if (!s.World.Battle || world.MapLevel != s.World.Level || world.ModelsPending != 0 || s.Menus.BattleWindow == 0) break;
+                    if (now - _since < 2) break;
+                    if (_costSeconds > 0)
+                    {
+                        RagdollDirector.SimulatedKo = 1u << 0 | 1u << 1 | 1u << 4;
+                        Debug.Log($"ffx selftest ragdolls: the three fighters KO'd in the drawing only at update {s.Update}, for the cost");
+                        Next(Step.Cost, now);
+                        break;
+                    }
+                    Shot("before-ko", s);
+                    _clip?.Start("fall", 150);
+                    RagdollDirector.SimulatedKo = 1u << _ko;
+                    Debug.Log($"ffx selftest ragdolls: battler {_ko} KO'd in the drawing only at update {s.Update} (the game's HP {Hp(s, _ko)}, not KO'd)");
+                    Next(Step.Fall, now);
+                    break;
+                case Step.Fall:
+                case Step.Refall:
+                {
+                    WaitOnGame(12);
+                    var body = Body(director);
+                    Progress(body == null ? "waiting for the ragdoll" : "falling");
+                    if (body == null) { if (now - _since > 4) Finish(false, "no ragdoll was made for the KO"); break; }
+                    // at rest: barely moving, at least two and a half seconds after the fall
+                    if (now - _since < 2.5 || body.LastMotion > 3f || body.Rig is not { } rig) break;
+                    float lowest = rig.Lowest() - director.FloorHeight;
+                    var hips = rig.Hips(1);
+                    var d = hips - director.Arena.Centre; d.y = 0;
+                    float inside = director.Arena.Radius - d.magnitude;
+                    Verdict(Mathf.Abs(lowest) < 2.5f && hips.y > director.FloorHeight && inside > 0,
+                        $"{(_step == Step.Refall ? "after the switch the body fell again and" : "the body")} came to rest on the floor (its lowest point {lowest:F2} from it, "
+                        + $"its hips {hips.y - director.FloorHeight:F1} above, joints apart at most {rig.Stretch():F2}), inside the arena ({inside:F1} from its edge); "
+                        + $"fastest {body.MostSpeed:F1} units/s, {director.Rescues} rescue(s) from under the floor");
+                    _restAt = hips;
+                    Shot(_step == Step.Refall ? "lying-again" : "lying", s);
+                    Next(_step == Step.Refall ? Step.Summon : Step.Switch, now);
+                    break;
+                }
+                case Step.Switch:
+                {
+                    // ragdolls off and on again while the body lies: the game runs on as before
+                    WaitOnGame(10);
+                    if (_switches == 0 && now - _since > .5)
+                    {
+                        RagdollDirector.Forced = false; _switches = 1; _switchUpdate = s.Update; _switchAt = now;
+                        Debug.Log($"ffx selftest ragdolls: ragdolls switched OFF at update {s.Update}");
+                    }
+                    else if (_switches == 1 && now - _switchAt > 2)
+                    {
+                        Verdict(director.Bodies.Count == 0 && s.Update - _switchUpdate >= 40,
+                            $"switched off: every body handed back, and the game ran {s.Update - _switchUpdate} updates in the {now - _switchAt:F1} s after");
+                        Shot("switched-off", s);
+                        RagdollDirector.Forced = true; _switches = 2; _onUpdate = s.Update; _switchAt = now;
+                        _clip?.Start("refall", 120);
+                        Debug.Log($"ffx selftest ragdolls: ragdolls switched ON at update {s.Update}");
+                    }
+                    else if (_switches == 2 && now - _switchAt > 2)
+                    {
+                        Verdict(s.Update - _onUpdate >= 40, $"switched on: the game ran {s.Update - _onUpdate} updates in the {now - _switchAt:F1} s after");
+                        Next(Step.Refall, now);
+                        _since = _switchAt;
+                    }
+                    Progress($"switching ragdolls off and on ({_switches} of 2)");
+                    break;
+                }
+                case Step.Summon:
+                    Progress("choosing Summon for Yuna");
+                    if (Aeon(s) != null)
+                    {
+                        _impulsesBefore = director.Impulses; _pushesBefore = Body(director)?.Pushes ?? 0;
+                        _clip?.Start("aeon", 600);
+                        Next(Step.Arrive, now);
+                        break;
+                    }
+                    Menu(host, s, now, "Summon", 0, 0, false);
+                    break;
+                case Step.Arrive:
+                {
+                    WaitOnGame(40);
+                    var aeon = Aeon(s);
+                    var body = Body(director);
+                    Progress($"the aeon arrives ({(aeon == null ? "none" : $"{aeon.Model} {(GameStateView.Drawn(aeon) ? "shown" : "not shown")}")}, {director.Impulses - _impulsesBefore} push(es))");
+                    if (body?.Rig is not { } rig) { Finish(false, "the body was dropped while the aeon came"); break; }
+                    if (director.Impulses > _impulsesBefore && body.Pushes > _pushesBefore && _shots < 40 && !_pushedShot) { _pushedShot = true; Shot("pushed", s); }
+                    // the aeon stands and its command window is open: the party is off the field
+                    if (aeon == null || !GameStateView.Drawn(aeon) || s.Menus.BattleWindow == 0 || now - _since < 4) break;
+                    var fighter = BattleHudView.ActorOf(s, _ko);
+                    var hips = rig.Hips(1);
+                    var gameAt = fighter == null ? hips : GameStateView.FieldPoint(fighter.Position);
+                    float fromRest = Flat(hips - _restAt), fromGame = Flat(hips - gameAt);
+                    Verdict(fighter != null && fromRest < 80f && (fighter.Hidden != 0 || !GameStateView.Drawn(fighter)),
+                        $"the body stayed while the game took its fighter off: the game's {fighter?.Model} at {gameAt:F1}, hide 0x{fighter?.Hidden:x}; "
+                        + $"the body {fromRest:F1} from where it rested, {fromGame:F1} from the game's fighter");
+                    Verdict(director.Impulses > _impulsesBefore && body.Pushes > _pushesBefore,
+                        $"the aeon's arrival pushed the body ({director.Impulses - _impulsesBefore} push(es): {director.LastImpulse}; kick {body.PushedSpeed:F1} units/s)");
+                    Verdict(director.Shoves > 0, $"other characters' bodies shoved it: {director.Shoves} contact(s) with the capsules of a fiend, the aeon or a "
+                        + $"standing fighter so far ({director.PushersAwake} awake now)");
+                    Shot("aeon", s);
+                    Next(Step.Dismiss, now);
+                    break;
+                }
+                case Step.Dismiss:
+                {
+                    var aeon = Aeon(s);
+                    Progress("dismissing the aeon");
+                    if (aeon == null || !GameStateView.Drawn(aeon)) { Next(Step.Back, now); break; }
+                    Menu(host, s, now, "Dismiss", 0, 2, true);
+                    break;
+                }
+                case Step.Back:
+                {
+                    WaitOnGame(40);
+                    var fighter = BattleHudView.ActorOf(s, _ko);
+                    bool shown = fighter != null && GameStateView.Drawn(fighter);
+                    Progress($"the party comes back (the game's fighter {(shown ? "shown" : "not shown")})");
+                    if (!shown || s.Menus.BattleWindow == 0 || now - _since < 1.5) break;
+                    // revive it while another fighter chooses: the way back plays at its own pace (its own window would hurry it)
+                    if (s.Menus.BattleCharacter == _ko) { Menu(host, s, now, "Attack", 0, 0, false); break; }
+                    var body = Body(director);
+                    float fromRest = body?.Rig is { } rig ? Flat(rig.Hips(1) - _restAt) : float.NaN;
+                    Verdict(body?.Rig != null && fromRest < 120f, $"after the aeon the body still lies where it was pushed ({fromRest:F1} from where it first rested)");
+                    Shot("party-back", s);
+                    _clip?.Start("return", 150);
+                    RagdollDirector.SimulatedKo = 0;
+                    Debug.Log($"ffx selftest ragdolls: battler {_ko} revived in the drawing only at update {s.Update}");
+                    _revivedFrom = body?.Rig?.Hips(1) ?? Vector3.zero;
+                    Next(Step.Revive, now);
+                    break;
+                }
+                case Step.Revive:
+                {
+                    WaitOnGame(5);
+                    var body = Body(director);
+                    Progress("getting up");
+                    if (body is { Returning: true })
+                    {
+                        Verdict(Flat(body.LiePoint - _revivedFrom) < 6f, $"it gets up where it lies ({body.LiePoint:F1}) and runs back over "
+                            + $"{body.Way.Run:F2} s ({(body.Model.HasRun ? $"the game's own run, {body.Model.RunFrames} updates of it seen" : "hops: no run of it seen")})");
+                        Next(Step.Return, now);
+                    }
+                    else if (body == null) Finish(false, "the body was handed back without a way back");
+                    break;
+                }
+                case Step.Return:
+                {
+                    WaitOnGame(6);
+                    if (s.Menus.BattleWindow != 0 && s.Menus.BattleCharacter == _ko && _commandUpdate == 0) _commandUpdate = s.Update;
+                    var body = Body(director);
+                    Progress(body == null ? "handed back" : "running back");
+                    if (body != null || director.LastHandBack < 0) break;
+                    uint at = director.LastHandBackUpdate;
+                    Verdict(director.LastHandBack < 2f + 1.5f * director.LastHandBackMotion,
+                        $"handed back to the game's pose at update {at}: the bones moved at most {director.LastHandBack:F2} units into it "
+                        + $"(the frame before, {director.LastHandBackMotion:F2}); a fighter is about 18 tall");
+                    Verdict(_commandUpdate == 0 || at <= _commandUpdate + 8, _commandUpdate == 0 ? "handed back before the fighter's next command window"
+                        : $"the fighter's command window opened at update {_commandUpdate}, the hand-back came at {at}");
+                    Shot("back", s);
+                    Next(Step.Finish, now);
+                    break;
+                }
+                case Step.Finish:
+                    // the battle goes on to its end with the game's own boosters: the game's state keeps advancing
+                    WaitOnGame(150);
+                    Progress("the battle goes on to its end");
+                    if (!s.World.Battle || s.Menus.BattleEnd.Open)
+                    {
+                        Verdict(true, $"the battle reached its end at update {s.Update}");
+                        Next(Step.Done, now);
+                        break;
+                    }
+                    if (now >= _nextTap)
+                    {
+                        _nextTap = now + .55;
+                        if (!s.Boosters.Powerup) host.Tap(F2);
+                        else if (!s.Boosters.AutoBattle) host.Tap(F4);
+                        else if (s.Menus.BattleWindow != 0) host.Tap(Confirm);
+                    }
+                    break;
+                case Step.Cost:
+                    Cost(director, s, now);
+                    break;
+                case Step.Done:
+                {
+                    var (ms, most, frames, bytes, bytesMost) = director.TakeCost();
+                    Finish(!_failed, $"{_verdicts.Count} check(s), {Failures()} failed; {director.Falls} fall(s), {director.Returns} hand-back(s), "
+                        + $"{director.Impulses} push(es), {director.Shoves} shove(s), {director.Stepped} physics steps; the last second's ragdoll cost "
+                        + $"{ms:F3} ms a frame (most {most:F3}) over {frames} frame(s), {bytes} bytes");
+                    break;
+                }
+            }
+        }
+
+        private bool _pushedShot;
+        private Vector3 _revivedFrom;
+        private ClipWriter? _clip;
+
+        private int Failures() { int n = 0; foreach (var v in _verdicts) if (v.StartsWith("FAILED", StringComparison.Ordinal)) n++; return n; }
+
+        private static float Flat(Vector3 v) { v.y = 0; return v.magnitude; }
+
+        private void Next(Step step, double now) { _step = step; _since = now; _lastProgress = now; _deadline = 0; _menuSeen = _menuState = ""; }
+
+        /// <summary>The cost: S seconds with three bodies, then S with ragdolls off (the frame time, and the ragdolls' own time and allocation).</summary>
+        private void Cost(RagdollDirector director, Snapshot s, double now)
+        {
+            WaitOnGame(4 * _costSeconds + 20);
+            float dt = Time.unscaledDeltaTime * 1000f;
+            switch (_costPhase)
+            {
+                case 0:
+                    Progress($"three bodies falling ({director.Bodies.Count})");
+                    if (now - _since < 4) break;
+                    director.TakeCost();
+                    _costPhase = 1; _since = now; _costFrames = 0; _costOnMs = 0;
+                    Debug.Log($"ffx selftest ragdolls: cost: measuring {_costSeconds} s with {director.Bodies.Count} bodies at update {s.Update}");
+                    break;
+                case 1:
+                    Progress("measuring with ragdolls on");
+                    _costOnMs += dt; _costFrames++;
+                    if (now - _since < _costSeconds) break;
+                    (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost();
+                    Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
+                    RagdollDirector.Forced = false;
+                    _costPhase = 2; _since = now;
+                    Debug.Log($"ffx selftest ragdolls: cost: ragdolls switched OFF at update {s.Update}");
+                    break;
+                case 2:
+                    Progress("ragdolls off, settling");
+                    if (now - _since < 1) break;
+                    _costPhase = 3; _since = now; _costOffFrames = 0; _costOffMs = 0;
+                    break;
+                case 3:
+                    Progress("measuring with ragdolls off");
+                    _costOffMs += dt; _costOffFrames++;
+                    if (now - _since < _costSeconds) break;
+                    double on = _costOnMs / Math.Max(1, _costFrames), off = _costOffMs / Math.Max(1, _costOffFrames);
+                    string line = $"cost at {Screen.width}x{Screen.height} on {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}): "
+                        + $"ragdolls on {on:F3} ms a frame ({_costFrames} frames, {1000 / on:F0} fps), off {off:F3} ms ({_costOffFrames} frames, {1000 / off:F0} fps); "
+                        + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}) over {_costHookFrames} frames, "
+                        + $"{_costBytes} bytes allocated in all ({(double)_costBytes / Math.Max(1, _costHookFrames):F1} a frame, most {_costBytesMost} in one)";
+                    Debug.Log($"ffx selftest ragdolls: {line}");
+                    Verdict(_costHookMs < .3, $"three ragdolls cost {_costHookMs:F3} ms a frame (under 0.3)");
+                    Verdict(_costBytes == 0, $"nothing allocated a frame ({_costBytes} bytes over {_costHookFrames} frames)");
+                    Next(Step.Done, now);
+                    break;
+            }
+        }
+
+        private RagdollBody? Body(RagdollDirector director)
+        {
+            foreach (var b in director.Bodies) if (b.Battler == _ko) return b;
+            return null;
+        }
+
+        private static Actor? Aeon(Snapshot s)
+        {
+            foreach (var a in s.Actors) if (a.Kind == 3) return a;
+            return null;
+        }
+
+        private static int Hp(Snapshot s, int battler)
+        {
+            foreach (var b in s.Battlers) if (b.Index == battler) return b.Hp;
+            return -1;
+        }
+
+        /// <summary>The game's own state, once a second: what must keep advancing whatever is drawn.</summary>
+        private void State(Snapshot s, RagdollDirector director)
+        {
+            _line.Clear();
+            _line.Append($"ffx selftest ragdolls: game update {s.Update} time {s.GameTime:F2}; ragdolls {(director.On ? "on" : "off")}, {director.Bodies.Count} body(ies); battlers");
+            foreach (var b in s.Battlers)
+            {
+                if (!b.Exists) continue;
+                _line.Append($" {b.Index}:hp{b.Hp}/ctb{b.Ctb}{(b.Dead ? "/KO" : "")}");
+            }
+            var v = BattleData.Shared.View;
+            _line.Append("; order");
+            for (int k = 0; k < v.TurnCount && k < 6; k++) _line.Append(' ').Append(v.Order[k].Actor);
+            _line.Append("; the game's positions");
+            foreach (var a in s.Actors)
+            {
+                if (a.Kind != 0 && a.Kind != 1 && a.Kind != 3 || !GameStateView.Drawn(a) && a.Kind != 0) continue;
+                var p = GameStateView.FieldPoint(a.Position);
+                _line.Append($" {a.Model}#{a.Slot}({p.x:F0},{p.y:F0},{p.z:F0})");
+            }
+            if (_step != Step.Cost)
+            {
+                var (ms, most, frames, bytes, _) = director.TakeCost();
+                if (frames > 0) _line.Append($"; ragdolls {ms:F3} ms a frame (most {most:F3}) over {frames} frame(s), {bytes} bytes");
+            }
+            Debug.Log(_line.ToString());
+        }
+
+        /// <summary>
+        /// One menu press at a time, chosen from what the game shows once the last press has settled (PoseSelfTest's
+        /// way). On whoever's turn it is: the command <paramref name="row"/> by its name; without it, at the top level
+        /// <paramref name="fallback"/> (or with <paramref name="sideways"/> one Right first: the side list), and in a
+        /// list <paramref name="deep"/>. The 5 s rule: a window that stays the same with no press taken is no progress;
+        /// while no window is open (someone acts) the game's updates are.
+        /// </summary>
+        private void Menu(GameHost host, Snapshot s, double now, string row, int fallback, int deep, bool sideways)
+        {
+            var m = s.Menus;
+            string state = $"{m.BattleWindow:x}/{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
+            if (state != _menuState) { _menuState = state; _lastProgress = now; }
+            if (m.BattleWindow == 0 || BattleData.Shared.View.ActingActor != BattleView.NoActor) { _waitingOnGame = true; return; }
+            if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return;
+            if (_rightsFor != m.BattleCharacter) { _rightsFor = m.BattleCharacter; _rights = 0; }
+            int press = 0;
+            if (m.BattleTarget.Open) press = Confirm;
+            else if (m.BattleIds.Length >= 2)
+            {
+                int wanted = Row(m, row);
+                if (wanted < 0 && m.BattleDepth == 0 && sideways && _rights == 0) press = Right;
+                else
+                {
+                    if (wanted < 0) wanted = m.BattleDepth == 0 && !(sideways && _rights > 0) ? fallback : deep;
+                    press = m.BattleCursor == wanted ? Confirm : m.BattleCursor < wanted ? Down : Up;
+                }
+                Debug.Log($"ffx selftest ragdolls: window of character {m.BattleCharacter}, level {m.BattleDepth}, cursor {m.BattleCursor}, for '{row}': {Rows(m)}");
+            }
+            if (press == 0) return;
+            string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
+            bool settled = seen == _menuSeen;
+            _menuSeen = seen;
+            _nextTap = now + .7;
+            if (press == Confirm && !settled) return;
+            if (press == Right) _rights++;
+            host.TapUpdates(press, 1);
+            _tapAt = s.Update;
+            _lastProgress = now;
+        }
+
+        private static UiText? Text => BattleData.Shared.Text;
+        private static int Id(Menus m, int row) => m.BattleIds[2 * row] | m.BattleIds[2 * row + 1] << 8;
+        private static int Row(Menus m, string name)
+        {
+            if (Text is not { } text) return -1;
+            for (int i = 0; 2 * i + 1 < m.BattleIds.Length; i++)
+                if (string.Equals(text.Kernel(Id(m, i)), name, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+        private static string Rows(Menus m)
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; 2 * i + 1 < m.BattleIds.Length; i++) sb.Append(i == 0 ? "" : ", ").Append(Text?.Kernel(Id(m, i)));
+            return sb.ToString();
+        }
+
+        // ---- pictures ---------------------------------------------------------------------------------------------------
+
+        private void Shot(string tag, Snapshot s)
+        {
+            if (_shotDir == null) return;
+            Directory.CreateDirectory(_shotDir);
+            string file = Path.Combine(Path.GetFullPath(_shotDir), $"{++_shots:00}-{tag}.png");
+            StartCoroutine(Capture(file, s.Update));
+        }
+
+        private static IEnumerator Capture(string file, uint update)
+        {
+            yield return new WaitForEndOfFrame();
+            Texture2D? rgba = null, rgb = null;
+            try
+            {
+                rgba = ScreenCapture.CaptureScreenshotAsTexture();
+                // the classic target's alpha is a blend channel, not the picture's transparency
+                rgb = new Texture2D(rgba.width, rgba.height, TextureFormat.RGB24, false);
+                rgb.SetPixels32(rgba.GetPixels32()); rgb.Apply();
+                File.WriteAllBytes(file, rgb.EncodeToPNG());
+                Debug.Log($"ffx selftest ragdolls: picture {file} at update {update}");
+            }
+            finally
+            {
+                if (rgba != null) Destroy(rgba);
+                if (rgb != null) Destroy(rgb);
+            }
+        }
+
+        /// <summary>
+        /// Every drawn frame of a clip, read back from the GPU without waiting for it and written as JPEG on a worker
+        /// thread, so the capture does not slow the frames it captures; each frame's game time goes to frames.csv.
+        /// </summary>
+        private sealed class ClipWriter
+        {
+            private readonly string _dir;
+            private string _tag = "";
+            private int _left, _frame;
+            private readonly StreamWriter _csv;
+            private int _pending;
+            public ClipWriter(string dir)
+            {
+                _dir = dir;
+                Directory.CreateDirectory(dir);
+                _csv = new StreamWriter(Path.Combine(dir, "frames.csv")) { AutoFlush = true };
+                _csv.WriteLine("clip,frame,update,alpha,game_time_s,real_time_s");
+            }
+            public void Start(string tag, int frames) { _tag = tag; _left = frames; _frame = 0; Directory.CreateDirectory(Path.Combine(_dir, tag)); }
+            public void Frame(Snapshot s, GameStateView view)
+            {
+                if (_left <= 0) return;
+                if (_pending > 6) { _csv.WriteLine($"{_tag},skipped,{s.Update},{view.Alpha:F3},,{Time.realtimeSinceStartupAsDouble:F4}"); return; }
+                _left--;
+                var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                string file = Path.Combine(_dir, _tag, $"{_frame:0000}.jpg");
+                _csv.WriteLine($"{_tag},{_frame},{s.Update},{view.Alpha:F3},{(s.Update - 1 + view.Alpha) / 30.0:F4},{Time.realtimeSinceStartupAsDouble:F4}");
+                _frame++;
+                _pending++;
+                int w = rt.width, h = rt.height;
+                var format = rt.graphicsFormat;
+                AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+                {
+                    RenderTexture.ReleaseTemporary(rt);
+                    if (request.hasError) { _pending--; return; }
+                    var data = new NativeArray<byte>(request.GetData<byte>(), Allocator.Persistent);
+                    bool flip = SystemInfo.graphicsUVStartsAtTop;
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            if (flip) Flip(data, w, h);
+                            var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 88);
+                            File.WriteAllBytes(file, jpg.ToArray());
+                            jpg.Dispose();
+                        }
+                        finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _pending); }
+                    });
+                });
+            }
+            private static void Flip(NativeArray<byte> data, int w, int h)
+            {
+                int row = w * 4;
+                var temp = new byte[row];
+                var a = new byte[row];
+                for (int y = 0; y < h / 2; y++)
+                {
+                    NativeArray<byte>.Copy(data, y * row, temp, 0, row);
+                    NativeArray<byte>.Copy(data, (h - 1 - y) * row, a, 0, row);
+                    NativeArray<byte>.Copy(a, 0, data, y * row, row);
+                    NativeArray<byte>.Copy(temp, 0, data, (h - 1 - y) * row, row);
+                }
+            }
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_finish) return;
+            _finish = true;
+            RagdollDirector.SimulatedKo = 0;
+            foreach (var v in _verdicts) Debug.Log($"ffx selftest ragdolls: {v}");
+            Debug.Log($"ffx selftest ragdolls: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            // the clip's last frames are written on worker threads
+            yield return new WaitForSecondsRealtime(1.5f);
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

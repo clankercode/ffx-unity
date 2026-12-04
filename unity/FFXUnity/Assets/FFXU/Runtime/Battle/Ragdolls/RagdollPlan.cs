@@ -89,7 +89,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// The plan for a skeleton of <paramref name="parent"/> links (a parent comes before its children; -1 none),
-        /// the bones' rest matrices in the model's space, and what each bone carries of the skin.
+        /// the bones' places in the skin's space (model from bone, as the skin was bound: <see cref="Measure"/>), and
+        /// what each bone carries of the skin in that space.
         /// </summary>
         public static RagdollPlan Build(int[] parent, Matrix4x4[] rest, SkinMoment[] skin, float size, Options? options = null)
         {
@@ -236,20 +237,27 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// What each of <paramref name="bones"/> carries of a model's skin (by the skin's area, so a dense head of hair
-        /// weighs no more than its size), in the rest space <paramref name="rest"/> gives; the skin's size at rest.
-        /// False when no mesh of the model can be read.
+        /// weighs no more than its size), in the model root's space with the skin as bound (the mesh as stored), and
+        /// each bone's place there in that pose (<paramref name="bind"/>, root from bone; a bone without a bind matrix
+        /// of its own gets its parent's and its rest matrix, <paramref name="parents"/> and <paramref name="rests"/>).
+        /// False when no mesh of the model can be read. Allocates (once per model).
         /// </summary>
-        public static bool Measure(ClassicLibrary.Instance model, List<Transform> bones, Matrix4x4[] rest, SkinMoment[] into, out float size)
+        public static bool Measure(ClassicLibrary.Instance model, List<Transform> bones, List<int> parents, List<Matrix4x4> rests,
+            Matrix4x4[] bind, SkinMoment[] into, out float size)
         {
             size = 0;
             Array.Clear(into, 0, into.Length);
+            var known = new bool[bones.Count];
             var number = new Dictionary<Transform, int>(bones.Count);
             for (int i = 0; i < bones.Count; i++) number[bones[i]] = i;
             Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
             bool any = false;
+            var root = model.Root.transform;
             foreach (var part in model.Parts)
             {
                 if (part.Renderer is not SkinnedMeshRenderer skin || part.Mesh == null || !part.Mesh.isReadable) continue;
+                // the skin's space carried to the model root's (each mesh may hang elsewhere under it)
+                var toRoot = root.worldToLocalMatrix * skin.transform.localToWorldMatrix;
                 var mesh = part.Mesh;
                 mesh.GetVertices(Vertices); mesh.GetBoneWeights(Weights); mesh.GetBindposes(Binds);
                 var joints = skin.bones;
@@ -267,40 +275,40 @@ namespace FFXU.Runtime.Battle.Ragdolls
                         _area[a] += third; _area[b] += third; _area[c] += third;
                     }
                 }
-                // each joint's bone here, and its bind matrix carried to the model's rest space
                 var bone = new int[Binds.Count];
-                var place = new Matrix4x4[Binds.Count];
                 for (int j = 0; j < Binds.Count; j++)
                 {
                     bone[j] = joints[j] != null && number.TryGetValue(joints[j], out int i) ? i : -1;
-                    if (bone[j] >= 0) place[j] = rest[bone[j]] * Binds[j];
+                    if (bone[j] >= 0 && !known[bone[j]]) { bind[bone[j]] = toRoot * Binds[j].inverse; known[bone[j]] = true; }
                 }
                 for (int v = 0; v < Vertices.Count; v++)
                 {
                     float area = _area[v];
                     if (area <= 0) continue;
                     var w = Weights[v];
-                    var p = Vertices[v];
-                    Carry(into, bone, place, w.boneIndex0, w.weight0 * area, p, ref min, ref max);
-                    Carry(into, bone, place, w.boneIndex1, w.weight1 * area, p, ref min, ref max);
-                    Carry(into, bone, place, w.boneIndex2, w.weight2 * area, p, ref min, ref max);
-                    Carry(into, bone, place, w.boneIndex3, w.weight3 * area, p, ref min, ref max);
+                    var p = toRoot.MultiplyPoint3x4(Vertices[v]);
+                    if (float.IsNaN(p.x + p.y + p.z) || float.IsInfinity(p.x + p.y + p.z)) continue;
+                    min = Vector3.Min(min, p); max = Vector3.Max(max, p);
+                    Carry(into, bone, w.boneIndex0, w.weight0 * area, p);
+                    Carry(into, bone, w.boneIndex1, w.weight1 * area, p);
+                    Carry(into, bone, w.boneIndex2, w.weight2 * area, p);
+                    Carry(into, bone, w.boneIndex3, w.weight3 * area, p);
                 }
                 any = true;
             }
+            // a bone the skin does not name (the nodes above the skeleton) sits where its parent and rest matrix put it
+            for (int i = 0; i < bones.Count; i++)
+                if (!known[i]) bind[i] = (parents[i] >= 0 ? bind[parents[i]] : Matrix4x4.identity) * rests[i];
             if (!any || float.IsInfinity(min.x)) return false;
             var box = max - min;
             size = Mathf.Max(box.x, Mathf.Max(box.y, box.z));
             return size > 1e-4f;
         }
 
-        private static void Carry(SkinMoment[] into, int[] bone, Matrix4x4[] place, int joint, float w, Vector3 p, ref Vector3 min, ref Vector3 max)
+        private static void Carry(SkinMoment[] into, int[] bone, int joint, float w, Vector3 p)
         {
             if (w <= 0 || (uint)joint >= (uint)bone.Length || bone[joint] < 0) return;
-            var at = place[joint].MultiplyPoint3x4(p);
-            if (float.IsNaN(at.x + at.y + at.z) || float.IsInfinity(at.x + at.y + at.z)) return;
-            into[bone[joint]].Add(at, w);
-            min = Vector3.Min(min, at); max = Vector3.Max(max, at);
+            into[bone[joint]].Add(p, w);
         }
     }
 }

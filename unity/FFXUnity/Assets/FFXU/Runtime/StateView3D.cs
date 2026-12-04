@@ -426,7 +426,8 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Hands the character in <paramref name="slot"/> to <paramref name="over"/>, or back to the game (null: the
-        /// bones the game does not pose go back to rest). False when no model is attached there.
+        /// bones the game does not pose go back to rest). False when no model is attached there. Called from
+        /// <see cref="BeforeActors"/>, the change shows in the same frame.
         /// </summary>
         internal bool SetOverride(ushort slot, BodyOverride? over)
         {
@@ -550,10 +551,14 @@ namespace FFXU.Runtime
                 _rigid = rigid.ToArray();
             }
             public void Invalidate() => _decoded = -1;
-            /// <summary>Every bone back at the model's rest pose (after an override: the game poses only some of them).</summary>
+            /// <summary>
+            /// The bones the game does not pose back at the model's rest pose (after an override; the next
+            /// <see cref="Tick"/> poses the others). Call it before the characters are posed, or the frame shows them.
+            /// </summary>
             public void Rest()
             {
-                foreach (var (target, _, _, rest) in _bones) SetLocal(target, new Pose(rest));
+                for (int i = 0; i < _bones.Length; i++)
+                    if (!_present[i].Solid || _decoded < 0) SetLocal(_bones[i].Target, new Pose(_bones[i].RestMatrix));
             }
             /// <summary>The game's pose of the newest update, bone by bone in its parent's space (rest where the game has none).</summary>
             public void Present(Vector3[] position, Quaternion[] rotation, Vector3[] scale)
