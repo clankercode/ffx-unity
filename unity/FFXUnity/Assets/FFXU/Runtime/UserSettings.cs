@@ -62,6 +62,11 @@ namespace FFXU.Runtime
         [NonSerialized] public bool RemasteredEffects = FxSwitch("fx-remaster"), RemasteredPyreflies = FxSwitch("fx-pyreflies"), RemasteredFootsteps = FxSwitch("fx-footsteps");
         private static bool FxSwitch(string name) => !bool.TryParse(GameSettings.Arg(name), out bool on) || on;
 
+        // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
+        // quick save key, never the save list or Load), and how many quick saves rotate
+        public bool AnywhereSaves = true;
+        public int QuickSlots = 10;
+
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 
@@ -151,6 +156,7 @@ namespace FFXU.Runtime
             Movies = Bounded(Movies, 0, 1);
             Background = Bounded(Background, 0, 1);
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
+            QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();

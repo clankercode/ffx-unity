@@ -42,6 +42,31 @@ namespace FFXU.Runtime.Saves
         internal bool Busy => _packed != null || _write != null || _read != null || _loading;
         internal event Action<string>? Notice;
         internal event Action? LoadQueued;
+        /// <summary>A quick save finished: its entry, or null when it was refused or its write failed.</summary>
+        internal event Action<SaveEntry?>? QuickSaveDone;
+        /// <summary>The picture of the quick save that just finished (PNG), if it has one.</summary>
+        internal byte[]? LastPicture { get; private set; }
+        private string? _label;
+        private byte[]? _png;
+        private SaveEntry? _thenLoad;
+        private Task<byte[]>? _thenRead;
+
+        /// <summary>
+        /// "Undo a load": keeps the current progress as a quick save labelled <paramref name="label"/>, then loads
+        /// <paramref name="entry"/>. The entry is read first and the rotation spares it, so the new quick save can
+        /// never remove the save being loaded. If the quick save fails, nothing is loaded
+        /// (<see cref="QuickSaveDone"/> gets null).
+        /// </summary>
+        internal void SaveThenLoad(FfxGame game, Task<byte[]?>? thumbnail, string label, SaveEntry entry)
+        {
+            if (Busy) return;
+            Save(game, thumbnail, label);
+            if (_packed == null) return;
+            _thenLoad = entry;
+            _thenRead = Task.Run(() => _library.Load(entry));
+            // if the pack is refused the read is dropped: its failure, if any, is then nobody's to report
+            _thenRead.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        }
         internal SaveController(string data) => _library = new SaveLibrary(data);
         internal Task<List<SaveEntry>> Read() => Task.Run(_library.Read);
         internal Task Delete(SaveEntry entry) => Task.Run(() => _library.Delete(entry));
@@ -100,12 +125,14 @@ namespace FFXU.Runtime.Saves
             _overwrite = overwrite;
         }
 
-        internal void Save(FfxGame game, Task<byte[]?>? thumbnail)
+        /// <summary>A quick save (a rotating one, in the Anywhere book), or the pack for a numbered save.</summary>
+        internal void Save(FfxGame game, Task<byte[]?>? thumbnail, string? label = null)
         {
             if (Busy) return;
             if (!game.RequestSavePack()) { Notice?.Invoke(game.LastError); return; }
             _packed = new byte[SaveLibrary.SaveSize];
             _thumbnail = thumbnail;
+            _label = label;
         }
 
         internal void Load(SaveEntry entry)
@@ -128,7 +155,10 @@ namespace FFXU.Runtime.Saves
                     var metadata = FfxGame.SaveResponseText(_text);
                     bool numbered = _numbered, classic = _classic;
                     var overwrite = _overwrite;
-                    _numbered = false; _overwrite = null;
+                    string label = _label ?? SaveLibrary.QuickLabel;
+                    string? protect = _thenLoad is { Stock: false } ? _thenLoad.Id : null;
+                    var thenRead = _thenRead;
+                    _numbered = false; _overwrite = null; _label = null;
                     if (code == 1)
                     {
                         _numberedWrite = numbered;
@@ -137,12 +167,19 @@ namespace FFXU.Runtime.Saves
                             // Disk work never depends indefinitely on a GPU callback.
                             byte[]? png = thumbnail != null && await Task.WhenAny(thumbnail, Task.Delay(2000)) == thumbnail
                                 ? await thumbnail : null;
-                            if (!numbered) return _library.Save(packed, metadata, png, "Quick save", false);
+                            _png = png;
+                            if (thenRead != null) { try { await thenRead; } catch (Exception) { } } // its failure is the load's to report
+                            if (!numbered) return _library.Save(packed, metadata, png, label, false, protect);
                             _library.WriteNumbered(classic, overwrite, packed, metadata, png);
                             return overwrite ?? new SaveEntry();
                         });
                     }
-                    else Notice?.Invoke(code == -2 ? "Save details are too large." : metadata);
+                    else
+                    {
+                        _thenLoad = null; _thenRead = null;
+                        Notice?.Invoke(code == -2 ? "Save details are too large." : metadata);
+                        if (!numbered) QuickSaveDone?.Invoke(null);
+                    }
                 }
             }
             if (_write is { IsCompleted: true } write)
@@ -150,10 +187,23 @@ namespace FFXU.Runtime.Saves
                 _write = null;
                 if (write.IsCompletedSuccessfully)
                 {
+                    LastPicture = _numberedWrite ? null : _png;
                     Notice?.Invoke(_numberedWrite ? "Game saved." : "Saved here.");
                     if (_numberedWrite) NumberedSaved?.Invoke();
+                    else
+                    {
+                        if (_thenLoad != null) { _classic = _thenLoad.Classic; _read = _thenRead; }
+                        _thenLoad = null; _thenRead = null;
+                        QuickSaveDone?.Invoke(write.Result);
+                    }
                 }
-                else Notice?.Invoke(write.Exception?.GetBaseException().Message ?? "Save canceled.");
+                else
+                {
+                    _thenLoad = null; _thenRead = null;
+                    Notice?.Invoke(write.Exception?.GetBaseException().Message ?? "Save canceled.");
+                    if (!_numberedWrite) QuickSaveDone?.Invoke(null);
+                }
+                _png = null;
             }
             if (_read is { IsCompleted: true } read)
             {

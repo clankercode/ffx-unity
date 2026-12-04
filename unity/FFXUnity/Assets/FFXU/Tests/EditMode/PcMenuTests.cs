@@ -248,7 +248,9 @@ namespace FFXU.Tests
             var back = new PauseView.MenuKeys { Back = true, Escape = true };
             var confirm = new PauseView.MenuKeys { Confirm = true };
             // Home → Settings, then through every category and into each page's rows once to warm caches.
-            _view.HandleOpenInput(down); _view.HandleOpenInput(confirm); _view.TickOpen(_snapshot, false);
+            _view.HandleOpenInput(down); _view.HandleOpenInput(down); // past Saves (lane B14) to Settings
+            Assert.That(_view.Cursor, NUnit.Framework.Is.EqualTo((int)PauseView.HomeRow.Settings));
+            _view.HandleOpenInput(confirm); _view.TickOpen(_snapshot, false);
             for (int c = 0; c < OptionsPanel.Categories.Length; c++)
             {
                 _view.HandleOpenInput(right); _view.HandleOpenInput(down); _view.HandleOpenInput(up);
