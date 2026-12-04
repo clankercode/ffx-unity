@@ -92,10 +92,8 @@ struct Session {
     language: String,
     default_name: String,
     default_tokens: Vec<KeyEntry>,
-    /// Allowed single glyphs (or CJK password words) -> exact game-code bytes.
+    /// Allowed single glyphs -> exact game-code bytes.
     allowed: HashMap<String, Vec<u8>>,
-    /// True for CJK airship passwords where entries are whole words.
-    whole_word_password: bool,
     /// Pre-serialized JSON payload for `ffxu_name_entry_info`.
     info_json: String,
 }
@@ -297,15 +295,21 @@ fn add_keyboard_aliases(allowed: &mut HashMap<String, Vec<u8>>) {
 }
 
 /// Encodes and validates a submitted UTF-8 string against a session's rules.
+/// For a character target, a blank name or the decoded default name itself
+/// gives the default's exact tokens (so a default whose decoded text does not
+/// round-trip glyph by glyph still commits, and `MenuItem_KeysMatch` sets `+0x13`).
 fn validate_and_encode(
     input: &str,
     target: i32,
     max_chars: usize,
     max_bytes: usize,
+    default_name: &str,
     default_tokens: &[KeyEntry],
     allowed: &HashMap<String, Vec<u8>>,
-    whole_word_password: bool,
 ) -> Result<Vec<KeyEntry>, String> {
+    if target >= 0 && !default_tokens.is_empty() && !default_name.is_empty() && input == default_name {
+        return Ok(default_tokens.to_vec());
+    }
     if input.is_empty() || (target >= 0 && input.trim().is_empty()) {
         if target >= 0 {
             if default_tokens.is_empty() {
@@ -315,18 +319,6 @@ fn validate_and_encode(
         }
         // Password screens allow an empty submission (matches state 4 finish).
         return Ok(Vec::new());
-    }
-
-    if whole_word_password && let Some(bytes) = allowed.get(input) {
-        let entries = tokenize_game_bytes(bytes);
-        if entries.len() > max_chars {
-            return Err(format!("name is too long (maximum {max_chars} characters)"));
-        }
-        let total_bytes: usize = entries.iter().map(|&e| entry_byte_len(e)).sum();
-        if total_bytes > max_bytes {
-            return Err("name is too long".into());
-        }
-        return Ok(entries);
     }
 
     let mut entries = Vec::new();
@@ -379,32 +371,44 @@ fn read_key_table(
             break;
         };
         let raw = read_raw_text(exec, text_ptr);
-        for entry in tokenize_game_bytes(&raw) {
-            let n = entry_byte_len(entry);
-            if n == 0 {
-                continue;
-            }
-            let slice = &entry[..n];
-            let display = decode_text(lang, slice);
-            if display.is_empty() {
-                continue;
-            }
-            allowed
-                .entry(display.clone())
-                .or_insert_with(|| slice.to_vec());
-            // Also register the lossless charset glyph if it differs (e.g. quotes).
-            if let Some(lossless) = classic().decode(lang, slice)
-                && !lossless.is_empty()
-                && !lossless.starts_with('{')
-            {
-                allowed.entry(lossless).or_insert_with(|| slice.to_vec());
-            }
-            if seen.insert(display.clone()) {
-                chars.push(display);
-            }
-        }
+        add_row_glyphs(lang, &raw, allowed, &mut chars, &mut seen);
     }
     chars
+}
+
+/// Registers each glyph of one key row (game-code bytes) as its own key, as
+/// `MenuItem_TypeKey` types one token per column of a row.
+fn add_row_glyphs(
+    lang: &str,
+    raw: &[u8],
+    allowed: &mut HashMap<String, Vec<u8>>,
+    chars: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) {
+    for entry in tokenize_game_bytes(raw) {
+        let n = entry_byte_len(entry);
+        if n == 0 {
+            continue;
+        }
+        let slice = &entry[..n];
+        let display = decode_text(lang, slice);
+        if display.is_empty() {
+            continue;
+        }
+        allowed
+            .entry(display.clone())
+            .or_insert_with(|| slice.to_vec());
+        // Also register the lossless charset glyph if it differs (e.g. quotes).
+        if let Some(lossless) = classic().decode(lang, slice)
+            && !lossless.is_empty()
+            && !lossless.starts_with('{')
+        {
+            allowed.entry(lossless).or_insert_with(|| slice.to_vec());
+        }
+        if seen.insert(display.clone()) {
+            chars.push(display);
+        }
+    }
 }
 
 /// Builds a `Session` on the game thread when name entry enters input state 4.
@@ -493,16 +497,13 @@ fn build_session(exec: &mut Exec, seq: u32, window: u32, target: i32) -> Result<
             .min(MAX_KEY_ROWS as u32);
         let mut chars = Vec::new();
         let mut seen = HashSet::new();
+        // Each password entry is a key row: `MenuItem_TypeKey` types the
+        // token at the cursor's column (`cell % 5`) of `PasswordText_GetEntry(cell / 5)`,
+        // one glyph per key, exactly like the other languages' rows.
         for i in 0..total {
             if let Ok(ptr) = exec.call_cdecl(PASSWORD_TEXT_GET_ENTRY, &[i]) {
                 let raw = read_raw_text(exec, ptr);
-                let text = decode_text(lang, &raw);
-                if !text.is_empty() {
-                    allowed.entry(text.clone()).or_insert_with(|| raw.clone());
-                    if seen.insert(text.clone()) {
-                        chars.push(text);
-                    }
-                }
+                add_row_glyphs(lang, &raw, &mut allowed, &mut chars, &mut seen);
             }
         }
         if !chars.is_empty() {
@@ -570,7 +571,6 @@ fn build_session(exec: &mut Exec, seq: u32, window: u32, target: i32) -> Result<
         default_name,
         default_tokens,
         allowed,
-        whole_word_password: cjk_password,
         info_json,
     })
 }
@@ -694,6 +694,16 @@ fn commit_on_game_thread(
     Ok(line)
 }
 
+/// The active session for a submit made for session `seq`: a submit for an
+/// earlier naming (the Magus Sisters' next sister, a later screen) is refused.
+fn session_for_submit(state: &State, seq: u32) -> Result<Session, &'static str> {
+    match &state.active {
+        None => Err("name entry is not active"),
+        Some(a) if seq == 0 || a.seq != seq => Err("name entry session changed; submit again"),
+        Some(a) => Ok(a.clone()),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_name_entry_seq(_: *mut Game) -> u32 {
     ACTIVE_SEQ.load(Ordering::Acquire)
@@ -725,6 +735,7 @@ pub unsafe extern "C" fn ffxu_name_entry_info(g: *mut Game, out: *mut Buf) -> i3
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_name_entry_submit(
     g: *mut Game,
+    seq: u32,
     name_utf8: *const c_char,
     err: *mut c_char,
     err_cap: u32,
@@ -735,21 +746,23 @@ pub unsafe extern "C" fn ffxu_name_entry_submit(
     };
     unsafe {
         with_game(g, |g| {
-            let session = {
-                let s = lock();
-                s.active.clone()
-            };
-            let Some(session) = session else {
-                return write_error(err, err_cap, "name entry is not active");
+            // One guard from the seq check to marking the session submitted, so
+            // `observe` cannot open a new session in between that this submit
+            // would then clear. (The game thread never holds the boundary lock
+            // while taking this one, so enqueueing under it cannot deadlock.)
+            let mut s = lock();
+            let session = match session_for_submit(&s, seq) {
+                Ok(s) => s,
+                Err(msg) => return write_error(err, err_cap, msg),
             };
             let entries = match validate_and_encode(
                 text,
                 session.target,
                 session.max_chars,
                 session.max_bytes,
+                &session.default_name,
                 &session.default_tokens,
                 &session.allowed,
-                session.whole_word_password,
             ) {
                 Ok(e) => e,
                 Err(msg) => return write_error(err, err_cap, &msg),
@@ -764,7 +777,6 @@ pub unsafe extern "C" fn ffxu_name_entry_submit(
                 return write_error(err, err_cap, &msg);
             }
 
-            let mut s = lock();
             s.submitted = Some((window, target));
             s.active = None;
             HAS_STATE.store(true, Ordering::Release);
@@ -812,15 +824,15 @@ mod tests {
         let allowed = ascii_allowed();
         let default = vec![[0x63, 0, 0, 0], [0x64, 0, 0, 0]];
         assert_eq!(
-            validate_and_encode("", 0, 8, 17, &default, &allowed, false).unwrap(),
+            validate_and_encode("", 0, 8, 17, "", &default, &allowed).unwrap(),
             default
         );
         assert_eq!(
-            validate_and_encode("   ", 8, 8, 17, &default, &allowed, false).unwrap(),
+            validate_and_encode("   ", 8, 8, 17, "", &default, &allowed).unwrap(),
             default
         );
         assert_eq!(
-            validate_and_encode("", -1, 10, 31, &[], &allowed, false).unwrap(),
+            validate_and_encode("", -1, 10, 31, "", &[], &allowed).unwrap(),
             Vec::<KeyEntry>::new()
         );
     }
@@ -833,23 +845,23 @@ mod tests {
         let default = vec![[0x50, 0, 0, 0]];
 
         // Valid 8-char name.
-        let ok = validate_and_encode("StarPlay", 0, 8, 17, &default, &allowed, false).unwrap();
+        let ok = validate_and_encode("StarPlay", 0, 8, 17, "", &default, &allowed).unwrap();
         assert_eq!(ok.len(), 8);
 
         // 9 chars exceeds max_chars 8.
-        let err = validate_and_encode("StarPlay1", 0, 8, 17, &default, &allowed, false).unwrap_err();
+        let err = validate_and_encode("StarPlay1", 0, 8, 17, "", &default, &allowed).unwrap_err();
         assert!(err.contains("8"), "unexpected error: {err}");
 
         // 6 × 3-byte chars = 18 bytes > max_bytes 17 even though 6 <= max_chars 8.
-        let err = validate_and_encode("★★★★★★", 0, 8, 17, &default, &allowed, false).unwrap_err();
+        let err = validate_and_encode("★★★★★★", 0, 8, 17, "", &default, &allowed).unwrap_err();
         assert!(err.contains("too long"), "unexpected error: {err}");
 
         // Disallowed character rejected.
-        let err = validate_and_encode("Tidus@", 0, 8, 17, &default, &allowed, false).unwrap_err();
+        let err = validate_and_encode("Tidus@", 0, 8, 17, "", &default, &allowed).unwrap_err();
         assert!(err.contains("@"), "unexpected error: {err}");
 
         // Control character rejected.
-        let err = validate_and_encode("Ti\ndus", 0, 8, 17, &default, &allowed, false).unwrap_err();
+        let err = validate_and_encode("Ti\ndus", 0, 8, 17, "", &default, &allowed).unwrap_err();
         assert!(err.contains("control"), "unexpected error: {err}");
     }
 
@@ -864,11 +876,65 @@ mod tests {
     }
 
     #[test]
-    fn cjk_whole_word_password_matches_entry() {
-        let mut allowed = HashMap::new();
-        allowed.insert("GODHAND".into(), vec![0x50, 0x51, 0x52]);
-        let entries =
-            validate_and_encode("GODHAND", -1, 10, 31, &[], &allowed, true).unwrap();
-        assert_eq!(entries, vec![[0x50, 0, 0, 0], [0x51, 0, 0, 0], [0x52, 0, 0, 0]]);
+    fn password_is_typed_glyph_by_glyph() {
+        let allowed = ascii_allowed();
+        let g = allowed["G"][0];
+        let entries = validate_and_encode("GG", -1, 10, 31, "", &[], &allowed).unwrap();
+        assert_eq!(entries, vec![[g, 0, 0, 0], [g, 0, 0, 0]]);
+        // A password row's whole text is not one key.
+        let mut rows = HashMap::new();
+        rows.insert("GODHAND".to_string(), vec![0x50, 0x51, 0x52]);
+        assert!(validate_and_encode("GODHAND", -1, 10, 31, "", &[], &rows).is_err());
+    }
+
+    #[test]
+    fn default_text_commits_the_default_tokens() {
+        // A default whose glyphs are not all in the grid (a 3-byte token).
+        let default = vec![[0x04, 0x2c, 0x30, 0], [0x50, 0, 0, 0]];
+        let allowed = ascii_allowed();
+        assert_eq!(
+            validate_and_encode("★A", 0, 8, 17, "★A", &default, &allowed).unwrap(),
+            default
+        );
+        // The password has no default.
+        assert!(validate_and_encode("★A", -1, 8, 31, "★A", &default, &allowed).is_err());
+    }
+
+    #[test]
+    fn encoded_entries_never_exceed_the_key_table() {
+        let allowed = ascii_allowed();
+        let long = "A".repeat(64);
+        assert!(validate_and_encode(&long, -1, MAX_KEYS, 255, "", &[], &allowed).is_err());
+        let ok = validate_and_encode(&"A".repeat(MAX_KEYS), -1, MAX_KEYS, 255, "", &[], &allowed)
+            .unwrap();
+        assert_eq!(ok.len(), MAX_KEYS);
+        assert!(ok.len() < ITEM_KEYS_SLOTS, "the last slot stays the terminator");
+        // Tokenizing the game's own bytes stops at the same cap.
+        assert_eq!(tokenize_game_bytes(&[0x50; 64]).len(), MAX_KEYS);
+    }
+
+    fn session(seq: u32) -> Session {
+        Session {
+            seq,
+            window: 0x1000,
+            target: 0,
+            max_chars: 8,
+            max_bytes: MAX_CHAR_NAME_BYTES,
+            language: "us".into(),
+            default_name: String::new(),
+            default_tokens: Vec::new(),
+            allowed: HashMap::new(),
+            info_json: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_submit_for_another_session_is_refused() {
+        let mut state = State::new();
+        assert!(session_for_submit(&state, 1).is_err());
+        state.active = Some(session(2));
+        assert!(session_for_submit(&state, 1).is_err(), "stale seq");
+        assert!(session_for_submit(&state, 0).is_err(), "no seq");
+        assert_eq!(session_for_submit(&state, 2).unwrap().seq, 2);
     }
 }

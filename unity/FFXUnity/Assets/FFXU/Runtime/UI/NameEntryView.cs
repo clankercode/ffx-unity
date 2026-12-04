@@ -242,7 +242,7 @@ namespace FFXU.Runtime.UI
             _actionButtons.Clear();
             if (_session == null || _allowed == null) return;
 
-            if (_allowed.HasSpace && !_allowed.WholeWordPassword)
+            if (_allowed.HasSpace)
                 AddActionButton(NameEntryRules.OskAction.Space, "Space");
             AddActionButton(NameEntryRules.OskAction.Backspace, "Backspace");
             if (_session.target >= 0 && !string.IsNullOrEmpty(_session.default_name))
@@ -276,8 +276,6 @@ namespace FFXU.Runtime.UI
             if (_pages.Count == 0) return;
             _pageIndex = Math.Clamp(_pageIndex, 0, _pages.Count - 1);
             var page = _pages[_pageIndex];
-            bool wide = _allowed?.WholeWordPassword == true;
-            _grid.EnableInClassList("name-entry-grid-wide", wide);
 
             for (int i = 0; i < page.Keys.Length; i++)
             {
@@ -290,7 +288,6 @@ namespace FFXU.Runtime.UI
                     FocusInputEnd();
                 }) { text = display, focusable = false };
                 btn.AddToClassList("name-entry-key");
-                if (wide) btn.AddToClassList("name-entry-key-wide");
                 _grid.Add(btn);
                 _keyButtons.Add(btn);
             }
@@ -412,7 +409,7 @@ namespace FFXU.Runtime.UI
             if (east) { Backspace(); UpdateSelectionVisuals(); return; }
             if (north)
             {
-                if (_allowed is { HasSpace: true, WholeWordPassword: false })
+                if (_allowed is { HasSpace: true })
                     TypeGlyph(" ");
                 else
                 {
@@ -424,7 +421,7 @@ namespace FFXU.Runtime.UI
             }
             if (dx != 0 || dy != 0)
             {
-                int cols = _allowed?.WholeWordPassword == true ? 3 : NameEntryRules.OskColumns;
+                int cols = NameEntryRules.OskColumns;
                 NameEntryRules.MoveOsk(
                     ref _inActions,
                     ref _keyIndex,
@@ -477,11 +474,6 @@ namespace FFXU.Runtime.UI
         private void TypeGlyph(string glyph)
         {
             if (_session == null || _allowed == null) return;
-            if (_allowed.WholeWordPassword)
-            {
-                SetText(glyph, updateWarning: true);
-                return;
-            }
             string current = _input.value ?? "";
             int max = Math.Max(1, _session.max_chars);
             if (current.Length >= max)
@@ -525,7 +517,7 @@ namespace FFXU.Runtime.UI
                 SetStatus(error, isError: true);
                 return false;
             }
-            if (!_game.SubmitNameEntry(finalText, out string nativeError))
+            if (!_game.SubmitNameEntry(_activeSeq, finalText, out string nativeError))
             {
                 _lastError = nativeError;
                 SetStatus(nativeError, isError: true);
