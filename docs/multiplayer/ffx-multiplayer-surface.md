@@ -587,3 +587,8 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   - parse a Start with or without the byte;
   - advertise `PARITY_RULES` only once FFXU follows both rules.
   - Nothing changes now: FFXU takes no battle seat.
+- **ParityV2 (design, 2026-12-05; ffx-multiplayer implementing, the browser next):** a new pose capability
+  `PARITY_RULES2 = 4`. BattleStart rules **bit 1 (`2`)** is set only when every member advertises it, and it
+  requires bit 0 (V1). With it on, the monster AI turn workers' `Random`/`Random16` draws come from a private stream
+  seeded from the Start's `brnd[2]`; nothing else changes on the wire. Spec: ff33's
+  `notes/mp-battleparity/brnd2-findings.md` §3. Only a client that joins shared battles needs it.
