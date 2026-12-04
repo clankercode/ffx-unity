@@ -179,6 +179,10 @@ entry, move it into that lane's brief and delete it here.
       `research/ffx/2026-12-04-audio-speedup.md` ("Stock FMV").
   - **The Otherworld opening was always skipped** (owner, 2026-12-04): "Skip intro" also skipped the opening story
     movie (`OPN_us`). Fixed in lane `cursor-menus`: Skip intro skips only the start-up; automated runs still skip it.
+- **Music and ambience at 1×, the rest at game speed** (owner, 2026-12-05: "the bg music is sped up which it
+  should not be"; a setting for players; no FMOD-style pitch artifacts). Slice 2's stretch runs on the whole mix,
+  so the music is sped with it. Brief: `briefs/B24-audio-buses.md` (buses out of ffx-rust's mixer, music and
+  ambience on the wall clock, a per-bus stretch, Signalsmith Stretch against WSOLA).
 - **Movies at the game's speed, with pitch-true sound** (owner, 2026-12-04: Yuna's movie after the cloister played
   at ×1, jumping half a second every half second, at game speed ×2). `MovieView` plays at ×1 and only seeks to
   follow. Brief: `briefs/B18-movie-speed.md` (high-quality time-stretch, no GPL/LGPL).
