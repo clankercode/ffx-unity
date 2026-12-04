@@ -13,6 +13,7 @@
 #     .build/player and the progress-build staging.
 # Removed once published (FFXU_PROGRESS_DIR/NNN-*/ exists), except the newest: progress-build staging,
 #   .build/release-NNN and .scratch/release-NNN-* folders.
+# Removed when no checkout builds from it: old patched ffx-rust copies in .build/ffx-rust-patched/.
 # Never removed: anything a running process uses (its program or working folder), .scratch/refs, the
 #   Unity mirror and lock, gd-ffx state, the sweep's data, the Cargo targets, anything outside the repo.
 # Listed only: worktrees with no unlanded commits and nothing uncommitted. Remove each with
@@ -37,7 +38,8 @@ used() { awk -v d="$1" 'index($0, d "/") == 1 || $0 == d { found = 1 } END { exi
 protected() {
     case $1 in
         .scratch/refs | .scratch/refs/* | .scratch/unity-mirror* | .scratch/unity.lock | .scratch/gd-ffx* \
-            | .scratch/b5/sweep-data* | .build/cargo-target* | .build/gd-ffx-target* | .build/player) return 0 ;;
+            | .scratch/b5/sweep-data* | .build/cargo-target* | .build/gd-ffx-target* \
+            | .build/ffx-rust-patched* | .build/player) return 0 ;;
     esac
     return 1
 }
@@ -72,14 +74,37 @@ while IFS= read -r -d '' dir; do
     drop "${dir#./}" "temporary Unity project"
 done < <(find .scratch -maxdepth 1 -type d -name 'unity-head.*' -mmin "+$age" -print0)
 
+# patched ffx-rust copies (tools/ffx-rust-source.sh) that no checkout builds from: each patch change
+# makes a new one (about 95 MB). Kept: the one the current patch list makes, any a checkout's
+# native/.cargo/config.toml names, and any in use.
+if [[ -d .build/ffx-rust-patched ]]; then
+    wanted=$(
+        { [[ -x tools/ffx-rust-source.sh ]] && FFX_RUST_DIR='' tools/ffx-rust-source.sh 2>/dev/null || true
+          for cfg in native/.cargo/config.toml "$wt_root"/*/native/.cargo/config.toml; do
+              [[ -f $cfg ]] && sed -n 's|.*path = "\([^"]*\)/crates/ffx-host".*|\1|p' "$cfg"
+          done
+        } | sed -n 's|.*/\.build/ffx-rust-patched/\([^/]*\)$|\1|p' | sort -u)
+    while IFS= read -r -d '' dir; do
+        name=${dir##*/}
+        [[ $name == .tmp-* ]] && continue   # a copy being made right now (ffx-rust-source.sh's lock)
+        grep -qxF -- "$name" <<<"$wanted" && continue
+        used "$main/.build/ffx-rust-patched/$name" && continue
+        path=".build/ffx-rust-patched/$name"
+        kb=$(du -sk -- "$path" | cut -f1)
+        freed=$((freed + kb))
+        printf '%8s  %s  (patched ffx-rust copy no checkout builds from)\n' "$(numfmt --to=iec $((kb * 1024)))" "$path"
+        if (( apply )); then rm -rf -- "$path"; fi
+    done < <(find .build/ffx-rust-patched -mindepth 1 -maxdepth 1 -type d -print0)
+fi
+
 # player copies; the copy's change time (ctime), as rsync -a keeps the build's own mtime
 while IFS= read -r -d '' exe; do
     dir=$(dirname -- "${exe#./}")
     case ${dir##*/} in linux64 | win64) dir=$(dirname -- "$dir") ;; esac
     case $dir in .scratch | .build | .build/player | .build/release-[0-9][0-9][0-9] | .scratch/release-*) continue ;; esac
     drop "$dir" "player copy, over $age minutes old"
-done < <(find .scratch .build \( -path .build/cargo-target -o -path .build/gd-ffx-target -o -path .scratch/unity-mirror \
-    -o -path .scratch/refs -o -path .scratch/b5/sweep-data \) -prune -o -name FFXUnity.x86_64 -cmin "+$age" -print0 2>/dev/null)
+done < <(find .scratch .build \( -path .build/cargo-target -o -path .build/gd-ffx-target -o -path .build/ffx-rust-patched \
+    -o -path .scratch/unity-mirror -o -path .scratch/refs -o -path .scratch/b5/sweep-data \) -prune -o -name FFXUnity.x86_64 -cmin "+$age" -print0 2>/dev/null)
 
 # progress-build staging, once published
 if [[ -n ${FFXU_PROGRESS_DIR:-} && -d $FFXU_PROGRESS_DIR ]]; then

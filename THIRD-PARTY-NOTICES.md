@@ -5,7 +5,10 @@ ported from [gd-ffx](https://github.com/yutamago/gd-ffx), available under either
 the [MIT](upstream/gd-ffx/LICENSE-MIT) or [Apache-2.0](upstream/gd-ffx/LICENSE-APACHE)
 license. The game core links to [ffx-rust](https://github.com/yutamago/ffx-rust),
 also available under either the [MIT](upstream/ffx-rust/LICENSE-MIT) or
-[Apache-2.0](upstream/ffx-rust/LICENSE-APACHE) license. The native Anywhere
+[Apache-2.0](upstream/ffx-rust/LICENSE-APACHE) license. At native build time,
+FFXU exports the pinned `ffx-rust` commit into `.build/ffx-rust-patched/` and
+applies the carried patches listed in `docs/upstream/carried-patches.txt`
+(keeping the original licence and copyright notices intact). The native Anywhere
 loader adapts `ffx-host/src/harness.rs` from the pinned ffx-rust submodule
 under those same licences; copyright (c) 2026 the ffx-rust contributors.
 

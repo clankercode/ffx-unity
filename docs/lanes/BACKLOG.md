@@ -59,6 +59,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## UI polish
 
+- **A game window above the Esc menu box stays bright** (display-saves, 2026-12-04, picture
+  `.scratch/landed/display-saves/menu-over-choice.png` once landed). The pause backdrop (`PcMenuBackdrop`) dims only
+  the 3D world, behind every UI element. `Ui.KeepMenuAbove` puts the menu after the game's windows, so the menu box
+  covers any overlap, but a window in the gap above the box (the new-game choice's title, "Character Advancement
+  System Selection") shows at full brightness while the rest of the game is dimmed. Dim the game's own windows too
+  while the menu is open (one shared overlay between the game's windows and the pause layer, or the windows' own
+  tint), without hiding or moving them.
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
   notice and label with a small, cute, chibi-style chocobo running happily. It must be FFXU's own original art: an
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
@@ -240,8 +247,16 @@ entry, move it into that lane's brief and delete it here.
 
 ## The game's memory
 
-- **Carry the host heap fix** (the owner, 2026-12-04: "yes"): given to ffx-unity-agy1 as lane `heap-fix`, top
-  priority (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 1).
+- **Carry the host heap fix** (the owner, 2026-12-04: "yes"): landed 37c7a0c (lane `heap-fix`, agy1), with the
+  review's follow-ups in e1abb79.
+
+## Effects
+
+- **The Destruction Sphere's pedestal shows a ghost arm** (owner, build 016; fx-reflections didn't reach it). The
+  framebuffer-copy flip (fx-reflections, landed 0f7cc0e) fixed the effects it reached (Valefor's encounter, Ammes,
+  save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
+  Needs: an owner save at the Besaid pedestal, or a developer save or map jump that reaches it with the sphere
+  placed.
 
 ## Assigned elsewhere (kept here until landed)
 

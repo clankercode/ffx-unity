@@ -44,7 +44,8 @@ The owner, 2026-12-04, build 011, Besaid temple:
 - **Room 146** (`bsyt03`): frames at 30 and 144 fps (`--fx-fps`-style cap or `Application.targetFrameRate`); the
   candles' brightness per frame plotted or listed, with no frame-to-frame flicker beyond the game's own flame
   animation.
-- **No regression:** the sweep (`tools/sweep.py`) no worse, Classic and Remastered.
+- **No regression:** the sweep no worse on the saves your change can touch (RULES: no full sweep without asking),
+  Classic and Remastered.
 - **Real GPU:** one visible run on x-left (`tools/xleft.sh`) in each room.
 - Native tests for the import, EditMode tests, a Linux build, the privacy check.
 
