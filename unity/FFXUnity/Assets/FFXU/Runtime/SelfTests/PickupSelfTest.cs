@@ -41,6 +41,8 @@ namespace FFXU.Runtime.SelfTests
             _started = Time.realtimeSinceStartupAsDouble;
             _worker = GameSettings.Int("pickup-worker", 16);
             _shots = GameSettings.Arg("pickup-shots");
+            // a relative folder is under the run's data folder (where tools/test-box.sh (not published) fetch finds it)
+            if (!string.IsNullOrEmpty(_shots) && !Path.IsPathRooted(_shots)) _shots = Path.Combine(Paths.Data, _shots);
             _toast = PickupToasts.Active;
             if (GameSettings.Arg("devsave") == null) Finish(false, "pass --devsave=N (save 7: Besaid's beach)");
         }
