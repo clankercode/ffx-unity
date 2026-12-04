@@ -40,11 +40,15 @@ native queue's mean delay plus Unity's DSP buffer (about 200 ms, capped at
 0.5 s), so it meets its sound; it holds a frame when it runs ahead. The offset
 was not measured against a real output device. When the decoder supports it,
 nonstandard speeds follow the measured native movie rate, with a small rate
-adjustment (at most 8%) to correct drift instead of periodic seeks. One seek
-still catches the picture up when it is more than a second off, as after a
+adjustment (at most 8%) to correct drift instead of periodic seeks. A seek
+still catches the picture up when it is more than a second behind, as after a
 decoder restart from frame 0 while the game's movie is seconds in (a refused
-skip, a replacement that appears, goes or fails to decode); a paused movie
-does not move, so Escape never jumps. The measured rate belongs to the native
+skip, a replacement that appears, goes or fails to decode). A seek takes time
+to land (0.07 to 0.34 s on test-box) while the game moves on, so it aims that
+far ahead (the rate times the longest recent seek, at most 0.5 s), starts no
+second seek while one is in flight, and refines once if the picture lands
+more than 0.25 s behind. A picture ahead is held rather than sought back. A
+paused movie does not move and never refines, so Escape never jumps. The measured rate belongs to the native
 movie: a pause or a decoder restart keeps it, and only the next movie starts
 again from 1×. Known issue: a replacement with its own soundtrack
 (`ReplaceSound`) plays that sound through the `VideoPlayer`, so at speeds other
@@ -109,7 +113,8 @@ so they pass muted. Add `--audio` to hear them.
   second 12 removes it again. Each time the picture must be back within 0.25 s
   of the game's movie time no more than 1 s after its first frame; the
   `ffx: movie catch-up:` lines give the lead when it came back, the time to
-  settle and the seeks. `--movie-screenshot=PATH` requests a local screenshot
+  settle, the seeks and how long the last one took to land (the
+  `catch-up trace` lines follow it every 0.1 s meanwhile). `--movie-screenshot=PATH` requests a local screenshot
   before the end.
   Never commit it. Both exit on their own after the verdict
   (a 15 s fallback exit covers a stalled quit).
