@@ -123,9 +123,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     clock every 2 s (`tools/gpu-others.sh`; the line `GPU during the run: ...` in the run's output, and
     `.scratch/xleft/STAMP.gpu-others.txt`); an `--exclusive` run first waits up to 30 s for them to be quiet. Cite
     that line with every frame time or GPU cost. A figure taken while others used more than about 10%, or at
-    different clocks, isn't comparable: rerun it with `--exclusive`. Under light load the Radeon drops its shader
-    clock (2100 to 800 MHz) and its memory clock (500 to 100 MHz, which slowed a cost run's frames by about 1 ms), so
-    compare only segments taken at the same clocks.
+    different clocks, isn't comparable: rerun it with `--exclusive`. **The CPU counts too:** the line ends with the
+    box's CPU busy share (all 16 cores, this run included). Shared runs and ffx-wasm's browsers can starve the game
+    thread while the GPU looks quiet (2026-12-04: CPU load 23.6 on 16 cores, others 13% of the GPU, and movie-speed's
+    game thread ran 4x slower). Treat a game-thread or frame time taken above about 60% box CPU as contended too.
+    `--exclusive` holds off other GPU runs but not browsers or builds, so check the CPU figure on exclusive runs as
+    well. Under light load the Radeon drops its shader clock (2100 to 800 MHz) and its memory clock (500 to 100 MHz,
+    which slowed a cost run's frames by about 1 ms), so compare only segments taken at the same clocks.
   - **Self-checks that walk or press must stop when they're stuck** (the owner, 2026-12-04, after a walk pressed at
     Besaid's temple guard for minutes). If the position or the step hasn't changed for about 5 s, fail at once and say
     where; give each run a timeout that fits it (minutes, not a quarter of an hour).

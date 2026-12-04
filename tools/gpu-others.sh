@@ -23,16 +23,25 @@ clients() {
             /^drm-engine-gfx:/ && id != "" { print pid, id, $2 }' 2>/dev/null | sort -k2,2 -u
 }
 
-# one sample: "<others' %> <GPU busy %> <shader clock MHz> <top three, name:%,...>"
+# the box's CPU counters: "busy total" jiffies over every core (busy leaves out idle and iowait)
+cpu_ticks() { awk '/^cpu / { t = 0; for (i = 2; i <= NF; i++) t += $i; print t - $5 - $6, t; exit }' /proc/stat; }
+
+# one sample: "<others' %> <GPU busy %> <shader clock MHz> <top three, name:%,...> <box CPU busy %>"
+# The CPU column is the whole box's (this run included): shared runs and browsers can starve the game thread while
+# the GPU looks quiet (2026-12-04: load 23.6 on 16 cores, others 13% of the GPU, the game thread 4x slower).
 sample() {
-    local secs=$1 exe=${2:-} a b busy=0 n=0 i sclk
+    local secs=$1 exe=${2:-} a b busy=0 n=0 i sclk c0 c1 cpu
     [[ -n $exe ]] && exe=$(readlink -f -- "$exe")
+    c0=$(cpu_ticks)
     a=$(clients)
     for ((i = 0; i < secs * 4; i++)); do
         sleep 0.25
         busy=$((busy + $(cat "$dev/gpu_busy_percent" 2>/dev/null || echo 0))); n=$((n + 1))
     done
     b=$(clients)
+    c1=$(cpu_ticks)
+    cpu=$(awk -v a="$c0" -v b="$c1" 'BEGIN { split(a, x, " "); split(b, y, " "); d = y[2] - x[2]; v = 0
+        if (d > 0) v = 100 * (y[1] - x[1]) / d; printf "%d", v }')
     clk() { awk '/\*/ { v = $2; sub(/[Mm][Hh]z/, "", v); print v }' "$dev/$1" 2>/dev/null; }
     sclk="$(clk pp_dpm_sclk)/$(clk pp_dpm_mclk)"
     # only clients in both readings: one that opened the GPU during the sample has its lifetime counter in the
@@ -44,20 +53,20 @@ sample() {
     while read -r pid pct; do
         [[ -n $exe && $(readlink "/proc/$pid/exe" 2>/dev/null) == "$exe" ]] && continue
         printf '%s %s\n' "$pct" "$(ps -o comm= -p "$pid" 2>/dev/null | tr ' ' _ || echo "$pid")"
-    done | sort -rn | awk -v busy=$((busy / (n ? n : 1))) -v sclk="${sclk:-?}" '
+    done | sort -rn | awk -v busy=$((busy / (n ? n : 1))) -v sclk="${sclk:-?}" -v cpu="$cpu" '
         { tot += $1; if (NR <= 3) top = top (top ? "," : "") $2 ":" $1 }
-        END { printf "%.1f %d %s %s\n", tot, busy, sclk, (top ? top : "-") }'
+        END { printf "%.1f %d %s %s %d\n", tot, busy, sclk, (top ? top : "-"), cpu }'
 }
 
 case ${1:-} in
     sample)
         shift
-        read -r tot busy sclk top < <(sample "$@")
-        printf "others' graphics-engine time %s%% (%s); GPU busy %s%%; shader/memory clock %s MHz\n" "$tot" "$top" "$busy" "$sclk" ;;
+        read -r tot busy sclk top cpu < <(sample "$@")
+        printf "others' graphics-engine time %s%% (%s); GPU busy %s%%; shader/memory clock %s MHz; box CPU busy %s%%\n" "$tot" "$top" "$busy" "$sclk" "$cpu" ;;
     quiet)
         shift; waited=0
         while :; do
-            read -r tot busy sclk top < <(sample 3)
+            read -r tot busy sclk top cpu < <(sample 3)
             if awk -v t="$tot" -v p="$2" 'BEGIN { exit !(t < p) }'; then
                 printf "GPU quiet after %ss: others %s%% (%s)\n" "$waited" "$tot" "$top"; exit 0; fi
             waited=$((waited + 3))
@@ -68,11 +77,14 @@ case ${1:-} in
         shift
         while :; do printf '%s %s\n' "$(date +%T)" "$(sample "$1" "$2")" >> "$3"; done ;;
     summary)
+        # field 6 (box CPU busy) is missing from samples written before 2026-12-04's CPU column
         awk '{ s += $2; if ($2 > m) { m = $2; at = $1 " " $5 } b += $3; n++
+               if ($6 ~ /^[0-9]+$/) { cs += $6; cn++; if ($6 > cm) cm = $6 }
                split($4, c, "/"); if (c[1] ~ /^[0-9]+$/) { if (lo == "" || c[1] < lo) lo = c[1]; if (c[1] > hi) hi = c[1] }
                if (c[2] ~ /^[0-9]+$/) { if (mlo == "" || c[2] < mlo) mlo = c[2]; if (c[2] > mhi) mhi = c[2] } }
-            END { if (n) printf "others %.1f%% on average, %.1f%% at most (%s), over %d samples; GPU busy %d%% on average; shader clock %s-%s MHz, memory clock %s-%s MHz\n",
-                                  s / n, m, at, n, b / n, lo, hi, mlo, mhi
+            END { if (n) printf "others %.1f%% on average, %.1f%% at most (%s), over %d samples; GPU busy %d%% on average; shader clock %s-%s MHz, memory clock %s-%s MHz%s\n",
+                                  s / n, m, at, n, b / n, lo, hi, mlo, mhi,
+                                  (cn ? sprintf("; box CPU busy %d%% on average, %d%% at most", cs / cn, cm) : "")
                   else print "no samples" }' "$2" ;;
     *) sed -n '2,9p' "$0" >&2; exit 2 ;;
 esac
