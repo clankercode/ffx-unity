@@ -18,6 +18,14 @@ entry, move it into that lane's brief and delete it here.
   snapshot (`docs/formats/battle.md` and ffx-rust's menu docs; add fields where missing) and its input timing.
   **Group with:** `battle-ui-3`'s follow-up (one battle-UI lane, after agy1's lands).
 
+- **Monsters' CTB pictures are too zoomed out** (owner, 2026-12-04, picture in the main tree's
+  `.scratch/owner-2026-12-04/ctb-monster-zoomed-out.png`: Geosgaeno small in its circle, hard to see). A person is
+  framed from their head bones; a monster is framed from its whole renderers' bounds (`BattlePortraits.cs` around
+  line 540), so a big or long monster shrinks to fit, and any wide part (tails, effect meshes) makes it smaller.
+  Frame a monster on its head or upper body (a head bone if the skeleton names one, else the upper part of the
+  posed bones' box), fill the circle, and keep the face in it; check a few shapes (Geosgaeno, Sinspawn, a flan, a
+  bird, Valefor). **Group with:** Battle UI 4 (the Overdrive screens) or agy1's `battle-ui-3` follow-up.
+
 ## UI polish
 
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
@@ -67,6 +75,27 @@ entry, move it into that lane's brief and delete it here.
 - **Text input** (owner, 2026-12-04): given to ffx-unity-agy1 as lane `name-entry` (FFXU's own text box for the
   game's name entry). Its follow-up covers any other place the game asks for text.
 
+- **Al Bhed shows as English** (owner, 2026-12-04). The game stores Al Bhed lines in English and converts each
+  letter at draw time: `TOConvAlbhedWord` (ffx-rust `docs/formats/system.md`) keeps a letter the player has learned
+  (the 26 bits at `0x011307a0`, set by the primers; `0x018763e0` forces none or all) and translates the others.
+  FFXU draws the stored text unconverted. Do the same per-letter conversion where the game does (which windows
+  and speakers are Al Bhed: find the flag the game checks), from the snapshot's known-letter bits (add them), in
+  messages, subtitles and battle lines; Japanese kana by the documented shift. A test with no letters known, some
+  known, and all known. **Group with:** the message-text lane (key prompts, choice fade).
+- **The Al Bhed compilation sphere's "select save data" menu never closes, and the mouse walks the character**
+  (owner, 2026-12-04). Two bugs:
+  1. After the sphere's save menu (the game's own save/load flow: `SaveLoadView` or FFXU's `AnywhereLoadView`,
+     depending on `OwnSaveScreen`), FFXU keeps the menu up; the player can move with it still open.
+  2. With control back and the menu still drawn, hovering its rows moves the character forward and back in small
+     stutters: `MenuList`'s hover sends Up/Down taps to the game (`MenuList.Select` → `host.TapUpdates`) even
+     though the game's menu is gone, so the taps walk Tidus. A list must stop sending taps the moment the game's
+     own menu is closed (check the game's menu state, not just the view being shown).
+  Reproduce with a save at an Al Bhed compilation sphere (the owner may hand one over). **Group with:** the
+  message-text lane, or a saves follow-up.
+- **Quicksave thumbnails had see-through holes** (owner, 2026-12-04; the six newest copied read-only to the main
+  tree's `.scratch/owner-2026-12-04/quicksave-thumbs/`, up to 84% transparent). The thumbnail kept the camera
+  picture's alpha. Fixed in the lead's lane `cursor-menus` (`SaveThumbnail.Opaque`, with a test).
+
 ## World and movies
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
@@ -114,6 +143,17 @@ entry, move it into that lane's brief and delete it here.
   heaviest rooms first (bench a few large ones), then cut the redraw's cost (draw at a lower resolution while
   dragging, or cull parts outside the view). Goes to the next map round.
 
+- **Pausing a cutscene leaves its sound playing** (owner, 2026-12-04). The Esc menu sets
+  `AudioListener.pause` (Unity's own sources) and parks the game, but the game's own sound comes through FFXU's
+  native mix, which keeps playing what's queued (and movie-speed found the movie's reader kept running under the
+  menu: fixed on lane `movie-speed`, b2eb8fa). Check whether that fix covers a cutscene's voices and music too,
+  or the native mix must hold all its channels while the game is parked. **Give to:** `movie-speed` (it owns the
+  pause/sound path) as a follow-up check.
+- **3D objects animate in steps too, and Baaj's underwater cutscene has texture glitches** (owner, 2026-12-04:
+  developer save 15, into the water, then the cutscene with the fish-men). The choppiness at speed is not only
+  textures: moving 3D objects show it too. Likely the same cause as the item below (FFXU draws the newest game
+  update, and interpolates characters but maybe not map objects or effects). Measure with save 15 at x1/x2/x4 on
+  x-left. **Group with:** the effect texture frames item below.
 - **Battle effects' animated textures lose frames at higher game speed** (owner, 2026-12-04: "the faster the
   speed, the fewer frames of the texture are drawn, so it gets more framier"). At x2 and 60 fps every game frame
   should still be drawn, at x4 and 120 fps the same, and so on. Likely cause: FFXU draws the effects only from the
