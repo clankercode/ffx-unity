@@ -135,5 +135,61 @@ text in `docs/lanes/BACKLOG.md`; move each into this brief when you start it and
 3. **The UX self-check stops at the choice** (`--selftest-ux` phase 4 on map 46): find which landed change broke it,
    fix it, and keep the self-check green.
 
+### Slice 2, item 1: opening quotes (moved from the backlog)
+
+- **Opening quotes point the wrong way** (owner, 2026-12-04, Zanarkand, Auron's "We called it "Sin.""). Both
+  double quotes come out as the closing curly quote (U+201D), so the opening one faces the wrong way. Find where
+  the game's quote code becomes a character (the native message text or `MessageView`), then either open and
+  close by context (after a space, a line start or an opening bracket: U+201C, otherwise U+201D; the same for
+  single quotes) or draw a straight `"`. Add a test on that line. Small; it goes to the next lane that touches
+  `MessageView` or `message_text`.
+
+**What slice 2 found and built.** The quote comes from the game's own charset table, not from FFXU: the Western
+table (`ffxsjistbl_us.bin`, shared by English, French, German, Italian and Spanish) has U+201D at the straight
+double quote's slot (character 0x0c) and U+2019 at the apostrophe's (0x11). The game's text uses that one slot for
+both ends of a quotation (Auron's line in `znkd0801`, message 1: `We called it ”{19:70}.”`). Its separate “ and ”
+slots (0x64, 0x65) and German „ already face the right way.
+- **Double quotes** (`message_text::display`): only the 0x0c slot is turned by context. It opens (U+201C) at a line
+  or page start, at a choice row, after the pen's line restarts, tabs and spaces, after whitespace, an opening
+  bracket or quote, or `¿`/`¡`. Codes that draw nothing (colour, waits, the other pen codes) keep the context
+  before them; a variable or name counts as text. Otherwise it closes (U+201D). Checked over every event text in the
+  five Western languages (800 straight quotes) with no quote that faces the wrong way afterwards.
+- **Single quotes stay U+2019.** Every word-initial one in the English event text is an elision (`'em` 53,
+  `'cause`, `'bout`, `'Course`, `'Tis`...), none opens a quotation, so the context rule would turn 83 correct
+  apostrophes the wrong way.
+
+### Slice 2, item 2: pen arguments (moved from the backlog)
+
+- **Log unsupported game-text pen arguments once each** (B13's review, 2026-12-04). `MessageView.Clean` drops
+  `{07:xx}` codes it doesn't support without saying so. Log each unsupported argument once, as it already does for
+  other unhandled codes. The reviewer left draft tests for this, plus a warm-capture allocation check for
+  `message_text`, in `.scratch/followups/text-vars-pen-args-and-alloc-tests.patch` (not applied: the logging isn't
+  written yet). Small; it goes to the next lane that touches `MessageView`.
+
+### Slice 2, item 3: the UX self-check (moved from the backlog)
+
+- **The UX self-check stops at the choice** (B7's review). `--selftest-ux` times out in phase 4 on map 46 (the
+  game's choice, before any menu step) on ffxu-dev's own build 012 too, so it's older than B7. Phases 1-3 move the
+  choice cursor with mouse and touch through `MessageView`'s choice rows; phase 4 waits for the touch pick to close
+  the choice. Find which landed change broke it (the choice rows, the pointer path, or focus: the run had
+  `focus False`), fix it, and keep the self-check in the landing checks. Next lane that touches `MessageView` or
+  `UiSelfTest`, or a small fix lane.
+
+**What slice 2 found and built (items 2 and 3).**
+- **Pen arguments:** `MessageView` logs each `{07:xx}` argument it does not draw once (editor and development
+  builds), from a 256-entry table, so a repeat allocates nothing; other unknown codes are still logged once per
+  opcode. A group-3 code the core could not expand shows as `[23:fa]` in development builds only. When the
+  native expansion panics on a line, that line is not expanded again until its window shows other text (the
+  window shows its raw text, battle help nothing); the other lines still expand. A panic while reading the game's
+  memory turns expansion off for the session. A warm capture of a dictionary line allocates nothing (the
+  reviewer's tests).
+- **The UX self-check was never broken by a landed change.** The failing run was build 012 (`d669450`) on x-alpha
+  (software GL, `focus False`): the choice closed but player control never came back. The same build 012 passes on
+  x-left, as do ffxu-dev at `43da206` headless with and without `--assume-focus` and in a GPU window, so no bisect
+  was needed. x-alpha is barred from player runs since then. What changed: `--selftest-ux` now fails 5 s after its
+  step stops advancing (once the save has loaded), listing the choice cursor, player control, the menu's warm-up,
+  the open windows and focus, instead of running to the 100 s timeout. Checked on purpose with `--devsave=6` (no
+  choice in reach): it failed 5 s into phase 1 with "choice cursor none ... windows: none".
+
 Commit in your worktree, `lane(pickup-toasts): ...`. When a slice is green, ask the lead to land it. Report at most
 400 words.

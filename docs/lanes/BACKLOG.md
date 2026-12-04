@@ -7,11 +7,54 @@ entry, move it into that lane's brief and delete it here.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): given to ffx-unity-agy1 as lane
   `battle-ui-3` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 5).
-- **Battle dialogue windows may show over the Esc menu** (B14's visual review, 2026-12-04; suspected, not seen in
-  any picture). The Esc menu moves the battle HUD (`battle-safe`) off screen, but battle dialogue windows sit in
-  `MessageView` on the root, not in `battle-safe`, so the cover misses them. Check with a battle that speaks while
-  the Esc menu is open; if it shows, hide or cover `MessageView` the same way. Small; goes with the next battle-UI
-  or menu lane.
+- **Game messages draw over the Esc menu** (owner, 2026-12-04, build 020, with a picture: a tutorial line over the
+  Saves page; B14's review had suspected it for battle lines): given to grok-4.7 lane `display-saves`
+  (`docs/lanes/briefs/BATCH-grok-2026-12-04.md`, section 1).
+
+- **Overdrive interfaces** (owner, 2026-12-04: "implement overdrive interfaces"). agy1's `battle-ui-3` adds the
+  gauge and the Overdrive command; this is the next step, each character's own Overdrive screen drawn by FFXU in
+  both looks: Tidus's Swordplay timing bar, Wakka's Slots reels, Lulu's Fury (stick turns), Auron's Bushido
+  (button entry), Kimahri's Ronso Rage list, Yuna's Grand Summon, Rikku's Mix grid. Find each one's state in the
+  snapshot (`docs/formats/battle.md` and ffx-rust's menu docs; add fields where missing) and its input timing.
+  **Group with:** `battle-ui-3`'s follow-up (one battle-UI lane, after agy1's lands).
+
+- **Monsters' CTB pictures are too zoomed out** (owner, 2026-12-04, picture in the main tree's
+  `.scratch/owner-2026-12-04/ctb-monster-zoomed-out.png`: Geosgaeno small in its circle, hard to see). A person is
+  framed from their head bones; a monster is framed from its whole renderers' bounds (`BattlePortraits.cs` around
+  line 540), so a big or long monster shrinks to fit, and any wide part (tails, effect meshes) makes it smaller.
+  Frame a monster on its head or upper body (a head bone if the skeleton names one, else the upper part of the
+  posed bones' box), fill the circle, and keep the face in it; check a few shapes (Geosgaeno, Sinspawn, a flan, a
+  bird, Valefor). **Group with:** Battle UI 4 (the Overdrive screens) or agy1's `battle-ui-3` follow-up.
+
+- **The battle menus walk the cursor wrongly, and hovering makes it swing** (owner, 2026-12-04, build 020, four
+  bugs with one root):
+  1. **Items (and other two-column lists) move two rows at a time.** The game lays its battle Item, Magic,
+     Skill and Special lists out in two columns; FFXU draws one column (`BattleMenuView.Render`, rows from
+     `BattleIds`) and walks the game's cursor there with Up/Down taps (`MenuList.Pump` → `CursorIntent.Next`),
+     as if one tap were one row. In the game Down moves two entries and Right one, so a pick by keyboard or
+     mouse lands on the wrong item. Read the list's column count from the snapshot (add it: the battle window's
+     layout), and either draw the grid as the game has it or map a row to its (column, row) and send Left/Right
+     and Up/Down to reach it.
+  2. **Hovering a row makes the game's cursor swing between items** (all vertical menus). One cause is (1): a
+     tap moves two, so the walk overshoots and turns back until `_attempts` runs out. A second: (3)'s reflow
+     moves rows under a still pointer, so a new row is picked. Fix (1) and (3), then let a hover pick only when
+     the pointer moves (not when the rows move under it), and stop the walk once a tap moved the cursor the
+     wrong way (re-plan from the game's cursor, don't keep tapping).
+  3. **The help line resizes the command panel.** `_help` is the panel's last child and the panel is pinned at its
+     bottom, so a help text of another line count moves every row. Draw the help for the item under the cursor
+     elsewhere: its own box with a fixed height (two lines) above the panel or along the bottom of the screen.
+  5. **Items show no count** (owner, 2026-12-04: "item menu needs item count along with the item"). The game's
+     Item list draws each item's count at the right of its cell; FFXU's rows are names only. Read the count with
+     each id (the save's item stock, or the battle list's own record) and draw it right-aligned in the row, in
+     both looks; the same for the field menu's Items when FFXU draws it.
+  4. **Empty slots show as `0x00ff`.** The game's grids hold `0x00ff` for an empty cell; `UiText.Kernel` falls
+     back to the id in hex for any id with no name. Treat the game's empty ids as blank rows (not selectable),
+     and keep the hex fallback for development builds only.
+  **Group with:** the CTB framing and Overdrive items above (one battle-UI lane after agy1's `battle-ui-3`).
+- **Battle status lines are not shown** (owner, 2026-12-04: "Stole Grenade" never appears). The game shows a
+  one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
+  Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
+  own duration, in both looks. **Group with:** the battle-menu item above.
 
 ## UI polish
 
@@ -25,26 +68,78 @@ entry, move it into that lane's brief and delete it here.
   still shows only a progress bar. Have `ffx_import::setup::import_all` report each job's name into the classic
   library's recent-files ring, and show the same file list there as the loading screen does (no showcase model:
   nothing is loaded yet). About 1-2 h with the native change, tests and pictures. B8 part 3, after part 2 lands.
-- **Log unsupported game-text pen arguments once each** (B13's review, 2026-12-04). `MessageView.Clean` drops
-  `{07:xx}` codes it doesn't support without saying so. Log each unsupported argument once, as it already does for
-  other unhandled codes. The reviewer left draft tests for this, plus a warm-capture allocation check for
-  `message_text`, in `.scratch/followups/text-vars-pen-args-and-alloc-tests.patch` (not applied: the logging isn't
-  written yet). Small; it goes to the next lane that touches `MessageView`.
 - **One list of self-ending flags** (B6's review, 2026-12-04). The flags that make a run end itself are listed three
   times: `Boot.SelfEndingFlags`, `FpsHud.AutomationPrefixes` and `GameHost.IsToolRun`. Have `FpsHud` and `GameHost`
   call `Boot.IsSelfEnding`. Small; it goes to the next lane that touches `Boot` or `FpsHud`.
 
-- **Opening quotes point the wrong way** (owner, 2026-12-04, Zanarkand, Auron's "We called it "Sin.""). Both
-  double quotes come out as the closing curly quote (U+201D), so the opening one faces the wrong way. Find where
-  the game's quote code becomes a character (the native message text or `MessageView`), then either open and
-  close by context (after a space, a line start or an opening bracket: U+201C, otherwise U+201D; the same for
-  single quotes) or draw a straight `"`. Add a test on that line. Small; it goes to the next lane that touches
-  `MessageView` or `message_text`.
+- **The other self-checks that press still wait for their timeout** (B16 slice 2's review, 2026-12-04).
+  `--selftest-ux` now fails 5 s after its step stops advancing and lists what it waited for. `--selftest-menu`,
+  `--selftest-battle`, `--selftest-title` and `--selftest-speed` (`UiSelfTest`) still run to `--selftest-timeout`
+  (100 s), against RULES.md's 5 s rule. Give them the same rule (`UxStalled` generalised by check). Small; the next
+  lane that touches `UiSelfTest`.
+- **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
+  music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
+  yet confirmed: `MessageView.Render` draws a window at 65% opacity while the game opens or closes it (`State` 1
+  or 3) and at 100% when open, so the game's own open and close animation shows as two jumps. Capture the title's
+  choice windows at 60 fps on x-left, then fade by the game's own open/close progress (or a short eased fade in
+  FFXU, 0.15-0.2 s), the same for every message window. Small; next free slot, or the next lane that touches
+  `MessageView`.
+- **Consistent mouse cursor** (owner, 2026-12-04): shown on every clickable menu, hidden in play after 2-3 s idle.
+  The lead's first fix is lane `cursor-menus` (the load screen showed no cursor); a Sonnet survey lists every
+  clickable surface and the open questions (pad use, movies, battle, focus) for the follow-up.
+
+- **Settings → Controls lists only the game's buttons** (owner, 2026-12-04: "should list our custom controls too.
+  Perhaps we can have 2 columns: Gameplay and Extra"). FFXU's own keys (Esc menu, quick save/load, speed steps,
+  `-` for the FPS graph, the map, F12, Ctrl+Shift+Right skip, Home/End and the rest) are listed nowhere. Show
+  them on the Controls page in a second column ("FFXU" or "Extra") beside the game's ("Gameplay"), rebindable
+  where the code reads a binding (move hard-coded keys into `GameInput`'s bindings with defaults), with the
+  same capture row and conflict check. **Group with:** the message-text lane's key icons (both need a key's
+  display name per device).
+- **The Settings rail kept the old category marked** (owner, 2026-12-04): up and down changed the page but not
+  the mark. Fixed in the lead's lane `cursor-menus` (`PauseView.HandleOpenInput` redraws when the category
+  changes, with a test).
+- **Key and button prompts show no key** (owner, 2026-12-04, picture in the main tree's
+  `.scratch/owner-2026-12-04/key-prompt-missing.png`: a tutorial window reads ": Go down." with nothing before the
+  colon). The game's text has a button icon there (`{BTN:n}`, code `0x0b`, `docs/formats/text.md`), and FFXU's
+  message text drops it. Draw the icon for the player's current device: the key bound to that game button for
+  keyboard (from `GameInput`'s bindings), and the pad's glyph for a pad (Xbox or PlayStation by the pad), at the
+  text's size. The same in battle help, the field menu and every other text view. "For later" (owner).
+  **Group with:** the next `MessageView` lane (the new-game choice fade above, and any message-text work).
+- **Text input** (owner, 2026-12-04): given to ffx-unity-agy1 as lane `name-entry` (FFXU's own text box for the
+  game's name entry). Its follow-up covers any other place the game asks for text.
+
+- **Al Bhed shows as English** (owner, 2026-12-04). The game stores Al Bhed lines in English and converts each
+  letter at draw time: `TOConvAlbhedWord` (ffx-rust `docs/formats/system.md`) keeps a letter the player has learned
+  (the 26 bits at `0x011307a0`, set by the primers; `0x018763e0` forces none or all) and translates the others.
+  FFXU draws the stored text unconverted. Do the same per-letter conversion where the game does (which windows
+  and speakers are Al Bhed: find the flag the game checks), from the snapshot's known-letter bits (add them), in
+  messages, subtitles and battle lines; Japanese kana by the documented shift. A test with no letters known, some
+  known, and all known. **Group with:** the message-text lane (key prompts, choice fade).
+- **The Al Bhed compilation sphere's "select save data" menu never closes, and the mouse walks the character**
+  (owner, 2026-12-04). Two bugs:
+  1. After the sphere's save menu (the game's own save/load flow: `SaveLoadView` or FFXU's `AnywhereLoadView`,
+     depending on `OwnSaveScreen`), FFXU keeps the menu up; the player can move with it still open.
+  2. With control back and the menu still drawn, hovering its rows moves the character forward and back in small
+     stutters: `MenuList`'s hover sends Up/Down taps to the game (`MenuList.Select` → `host.TapUpdates`) even
+     though the game's menu is gone, so the taps walk Tidus. A list must stop sending taps the moment the game's
+     own menu is closed (check the game's menu state, not just the view being shown).
+  Reproduce with a save at an Al Bhed compilation sphere (the owner may hand one over). **Group with:** the
+  message-text lane, or a saves follow-up.
+- **Quicksave thumbnails had see-through holes** (owner, 2026-12-04; the six newest copied read-only to the main
+  tree's `.scratch/owner-2026-12-04/quicksave-thumbs/`, up to 84% transparent). The thumbnail kept the camera
+  picture's alpha. Fixed in the lead's lane `cursor-menus` (`SaveThumbnail.Opaque`, with a test).
 
 ## World and movies
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
+- **Movies upscaled live on the GPU** (owner, 2026-12-04: "I was using FSR for upscaling on the GPU live. Can we
+  do that too?"). No full offline upscale is wanted: the native-size AV1 set plays, and FFXU upscales each movie
+  frame on the GPU as it's shown (AMD FSR 1's EASU and RCAS passes, MIT-licensed, as a compute or fragment pass
+  on the VideoPlayer's texture before it's drawn), with a setting (Off / FSR / Bilinear) and sharpness. The same
+  pass can serve the game's render scale below 100% (the "Upscaling and anti-aliasing" item). Measure the cost
+  per frame at 1080p and 4K on x-left; check licences before copying any shader code (MIT is fine, no GPL).
+  **Group with:** the AV1 movie swap below, then the upscaling item.
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
@@ -53,6 +148,26 @@ entry, move it into that lane's brief and delete it here.
   the sound, with progress shown in B8's first-run screen. Nothing is shipped; the cache lives in the player's
   data folder. Check first whether Unity's own VP8 path already shows every movie on Linux and Windows (the
   owner's "skipped" opening was the intro option, not a decode failure). Goes to B6's follow-up or B8 part 2.
+  - **The owner's AV1 set** (owner, 2026-12-04: "might be a good idea to fix this when we replace the videos with
+    the upscaled av1 versions"). exe-wasm-conversion-ffx-test's answer (2026-12-04):
+    - **There is no full upscaled set.** The complete AV1 set is at the native size; upscales exist only as three
+      comparison clips (`upscale-private/`: syuin_us, ill_us, bts_us). A full upscale would be a new job for the owner.
+    - **Where:** the `fullenc` folder of the owner's extract (exe-wasm-conversion-ffx-test has the path; it is from
+      the owner's own install: never in the repo, never shipped).
+      `native-crf30/picture/<name>.webm` (64 pictures, silent AV1 Main, yuv420p, CRF 30, 1280x720 at 30000/1001; six
+      at 640x480), each with a `<name>.json` ledger (frames, fps, size, `source_picture_start_ms`, `duration_ms`).
+      `movie-audio/<name>.opus` (89, Ogg Opus 48 kHz stereo, plus 6 silent ledger-only entries).
+      `native-crf30-handoff.json` (schema `ff33-fullenc-handoff-v1`) maps each game movie name to its picture and
+      sound; names are lowercase (`OPN_us` is `opn_us.webm` + `opn_us.opus`). 95 game names share 31 pictures (US and
+      JP share a picture when only speech differs); the English list plays `*_jp` for 22 movies with no `_us`.
+    - **Timing:** the same frame counts as the originals, drift at most 2 ms; apply both ledgers' start offsets
+      (picture `source_picture_start_ms`, sound `source_audio_start`) or sync drifts by a few ms.
+    - **Playback lessons:** the game has no real seek (`PVideoPlaybackWin32_seek` returns 1; used only to skip to the
+      end); above x1, gate the picture on the sound's consumed position. Unity's VideoPlayer AV1 support depends on
+      the platform: check Linux and Windows before relying on it. More in ff33's research note
+      `research/ffx/2026-12-04-audio-speedup.md` ("Stock FMV").
+  - **The Otherworld opening was always skipped** (owner, 2026-12-04): "Skip intro" also skipped the opening story
+    movie (`OPN_us`). Fixed in lane `cursor-menus`: Skip intro skips only the start-up; automated runs still skip it.
 - **Movies at the game's speed, with pitch-true sound** (owner, 2026-12-04: Yuna's movie after the cloister played
   at ×1, jumping half a second every half second, at game speed ×2). `MovieView` plays at ×1 and only seeks to
   follow. Brief: `briefs/B18-movie-speed.md` (high-quality time-stretch, no GPL/LGPL).
@@ -61,12 +176,66 @@ entry, move it into that lane's brief and delete it here.
   plays a room's `textureAnimation.ags`. Brief: `briefs/B19-room-animations.md`.
 - **Hair, tassels, sleeves and weapons at wrong angles; Valefor not shown** (owner, 2026-12-04, pictures kept in
   the main tree's `.scratch/owner-2026-12-04/9.png`, `10.png`). Brief: `briefs/B17-character-pose.md`.
+- **Opened chests look opened on the map** (owner, 2026-12-04). The minimap and room map mark chests by their model
+  (`f002`, `f170`: `MapMarkers.cs` around line 97) and draw every one the same. Once a chest is opened, draw it
+  differently (an open or hollow icon, dimmer), from the game's own state: the chest's treasure flag in the save
+  (find the flag the chest's script checks; B16's pickup work knows the grant path) or the chest model's opened
+  motion, whichever the game itself uses, so an opened chest stays opened after a reload. A test with one opened
+  and one closed chest. **Group with:** the next map round (below).
 - **Dragging the room map in a large room is close to its GPU budget** (B12's bench, 2026-12-04). In Besaid
   Village (79 parts, 53 blended layers) the room map costs 0.96 ms of GPU time while the room is redrawn every
   frame, against a 1 ms budget; a larger room may go over. The minimap there also costs 0.33 ms on the main
   thread against the 0.3 ms aimed for. Numbers and method: the Cost section of `Runtime/Map/README.md`. Find the
   heaviest rooms first (bench a few large ones), then cut the redraw's cost (draw at a lower resolution while
   dragging, or cull parts outside the view). Goes to the next map round.
+
+- **Baaj's fire (room 165) should be sepia, with a vignette** (owner, 2026-12-04: the burning-temple cutscene
+  before the fight). The game tints the whole screen there (a screen filter or colour-matrix the event script
+  sets, likely the same mechanism as other flashback tints). Find the call and its parameters (ffx-rust's event
+  docs, the script of room 165), add it to the snapshot, then draw it: Classic look with the game's own colour
+  matrix / filter texture, Remastered look with a shader (sepia grade and soft vignette). **Group with:** the
+  battle-entry transition below (both are full-screen passes driven by the game's state).
+- **The battle-entry screen effect is missing** (owner, 2026-12-04: its sound plays, nothing shows). The game
+  breaks or swirls the field picture into the battle. Find the effect's state (the battle start transition: its
+  start, progress and kind) and draw it as a full-screen pass over the last field frame, Classic and Remastered.
+  **Group with:** the sepia item above.
+- **Klikk is not drawn in its battle** (owner, 2026-12-04; the owner's own save 19, a game save, not developer
+  save 19: a read-only copy is in the main tree's `.scratch/owner-2026-12-04/baaj/ffx_019-klikk`; load it with
+  `--loadpack`, never write to it, and delete any copies on x-left afterwards). The cutscene's Klikk and the CTB
+  portrait show it, and some particles play, but the battle model is missing from the near cameras; a far camera
+  showed Klikk's body at about twice its size. So the model loads, but with a wrong scale (and maybe position):
+  likely a battle model scale field FFXU doesn't apply, or applies twice, for this monster. Log Klikk's actor
+  scale and world matrix in battle against the cutscene's, then fix the scale path for every monster that sets it.
+  **Group with:** the CTB framing item (both read monster models in battle) or the next world/battle model lane.
+- **Rikku keeps her goggles on, and the Al Bhed have no guns, in Baaj** (owner, 2026-12-04, the cutscene after
+  Klikk). Rikku takes her goggles off in that scene, and FFXU still draws them; several Al Bhed hold their hands
+  as if holding guns, and no gun is drawn. Both look like parts of a model the game switches on or off, or
+  attaches, during an event: a mesh group or texture the event's model commands hide or show (goggles), and a
+  weapon model attached to a bone (guns). Log the event's model and part commands for those actors against
+  what FFXU draws, then honour them (hidden parts, attached props) for every character. Use the owner's save 19
+  above and play on past Klikk. **Group with:** Klikk's scale (same scene and save) and the "hair, tassels,
+  sleeves and weapons" item (props attached to bones).
+- **Pausing a cutscene leaves its sound playing** (owner, 2026-12-04). The Esc menu sets
+  `AudioListener.pause` (Unity's own sources) and parks the game, but the game's own sound comes through FFXU's
+  native mix, which keeps playing what's queued (and movie-speed found the movie's reader kept running under the
+  menu: fixed on lane `movie-speed`, b2eb8fa). Check whether that fix covers a cutscene's voices and music too,
+  or the native mix must hold all its channels while the game is parked. **Give to:** `movie-speed` (it owns the
+  pause/sound path) as a follow-up check.
+- **3D objects animate in steps too, and Baaj's underwater cutscene has texture glitches** (owner, 2026-12-04:
+  developer save 15, into the water, then the cutscene with the fish-men). The choppiness at speed is not only
+  textures: moving 3D objects show it too. Likely the same cause as the item below (FFXU draws the newest game
+  update, and interpolates characters but maybe not map objects or effects). Measure with save 15 at x1/x2/x4 on
+  x-left. **Group with:** the effect texture frames item below.
+- **Battle effects' animated textures lose frames at higher game speed** (owner, 2026-12-04: "the faster the
+  speed, the fewer frames of the texture are drawn, so it gets more framier"). At x2 and 60 fps every game frame
+  should still be drawn, at x4 and 120 fps the same, and so on. Likely cause: FFXU draws the effects only from the
+  newest game update it decoded (`EffectDrawView.Tick`, `fresh = decoded != _seen`), so at xN with N game updates
+  between two drawn frames, N-1 texture frames are never shown; the game's own texture-animation step may also be
+  tied to its update, not to time. Find out which: count the game updates between drawn frames at x1/x2/x4 on
+  x-left with the fps limit at 60/120/240, and the texture frame drawn each time. The fix makes texture animation
+  frames follow the game's time and drawn time together (drawn at the frame that matches each drawn moment), or
+  shows each game update when the frame budget allows. **Group with:** B19 room-animations' follow-up (the same
+  `textureAnimation` timing for rooms) or the movie-speed lane's time work.
 
 ## The game's memory
 
@@ -84,16 +253,32 @@ entry, move it into that lane's brief and delete it here.
 
 ## Found while landing B7 (2026-12-04)
 
-- **The UX self-check stops at the choice** (B7's review). `--selftest-ux` times out in phase 4 on map 46 (the
-  game's choice, before any menu step) on ffxu-dev's own build 012 too, so it's older than B7. Phases 1-3 move the
-  choice cursor with mouse and touch through `MessageView`'s choice rows; phase 4 waits for the touch pick to close
-  the choice. Find which landed change broke it (the choice rows, the pointer path, or focus: the run had
-  `focus False`), fix it, and keep the self-check in the landing checks. Next lane that touches `MessageView` or
-  `UiSelfTest`, or a small fix lane.
 - **A 3-4 ms spike on the first frame after the game parks** (B7's review, x-left GPU). In `StateView3D` and
   `Effects`, with or without the menu; it shows as a slow menu open. Goes to the world and effects owners (R1's
   follow-up, or a world-fixes lane). R3's traces (2026-12-04) put it in the late-update scripts phase of the open
   frame, about 4.0 ms of 7.5 ms, with rendering at about 1 ms, whatever the menu's background.
+
+- **An animation layer that survives model replacement** (owner, 2026-12-04: "with animations, would it be worth
+  considering a new animation system to port stuff to? Something where if we replace the models with new models
+  later, it will 'just work'"). Design first (a spec for the owner to approve), then lanes. Today FFXU copies the
+  game's posed bones onto the classic model each update and blends the last two updates; that ties every pose to
+  the classic skeleton's bone list. The proposal the lead gave the owner:
+  1. **A canonical rig per skeleton family.** The game already shares skeletons (`chr/skl/kNNN` motion groups) and
+     names each motion `character << 16 | number` with a frame and speed in the snapshot. Map each family's bones
+     once onto a canonical rig (Unity Humanoid for people, a named generic rig for each monster family), with the
+     rest-pose correction.
+  2. **Pose retargeting by default.** Each frame, the game's pose goes onto the canonical rig, and from it onto
+     whatever model is shown. A replacement model rigged to the canonical rig then moves with every motion the game
+     plays, with no clips authored.
+  3. **Clip overrides by the game's ids.** A content pack may register its own clip for a (character, motion); FFXU
+     samples it at the game's motion frame and speed, so it stays in step with the game, which still owns position,
+     timing and events.
+  4. **Sampled at the drawn moment.** Poses and clips are sampled at the render time between game updates, so
+     motion stays smooth at any game speed and frame rate (the "framiness at speed" items above).
+  5. **Everything that reads bones goes through the rig:** weapons and attachments by named sockets, ragdolls,
+     cloth, CTB portraits' head framing, effects that sample the body, the hand-back.
+  Cost to check: retargeting every visible character every frame within the 100 fps budget (Burst jobs, no
+  allocations). **Group with:** the speed/animation items (effect textures, 3D objects at speed).
 
 ## Remaster look
 
