@@ -264,6 +264,26 @@ namespace FFXU.Tests
             }), Is.EqualTo(0));
         }
 
+        /// <summary>Up and down on the Settings rail change the page, and the rail marks the new one (it stayed on
+        /// the old category: the owner, 2026-12-04).</summary>
+        [Test]
+        public void TheCategoryRailFollowsUpAndDown()
+        {
+            Build();
+            var down = new PauseView.MenuKeys { Down = true };
+            var up = new PauseView.MenuKeys { Up = true };
+            _view.HandleOpenInput(down); _view.HandleOpenInput(down); // past Saves (lane B14) to Settings
+            _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true }); _view.TickOpen(_snapshot, false);
+            Assert.That(_view.RailCursorForTest, NUnit.Framework.Is.EqualTo(0));
+            _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
+            Assert.That(_view.SettingsCategory, NUnit.Framework.Is.EqualTo(1));
+            Assert.That(_view.RailCursorForTest, NUnit.Framework.Is.EqualTo(1), "the rail marks the page shown");
+            _view.HandleOpenInput(up); _view.HandleOpenInput(up); _view.TickOpen(_snapshot, false);
+            int last = OptionsPanel.Categories.Length - 1;
+            Assert.That(_view.SettingsCategory, NUnit.Framework.Is.EqualTo(last), "up from the first wraps to the last");
+            Assert.That(_view.RailCursorForTest, NUnit.Framework.Is.EqualTo(last));
+        }
+
         [Test]
         public void HomeAndFeaturesPagesDoNotAllocate()
         {
