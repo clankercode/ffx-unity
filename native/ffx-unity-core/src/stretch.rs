@@ -263,6 +263,14 @@ impl TimeStretch for Wsola {
     fn process(&mut self, input: &[f32], rate: f64, out: &mut Vec<f32>) {
         let rate = rate.clamp(*RATES.start(), *RATES.end());
         self.input.extend_from_slice(input);
+        if (rate - 1.0).abs() < f64::EPSILON {
+            // nothing to splice: the sound as it is (a splice's copy length would be infinite)
+            let n = self.frames().saturating_sub(AHEAD + 1);
+            self.copy(0.0, n, out);
+            self.consume(n as f64);
+            self.copy_left = 0;
+            return;
+        }
         loop {
             if self.copy_left > 0 {
                 // input as it is, between two splices (keeps frames back for the interpolation)
@@ -397,7 +405,11 @@ pub fn requested() -> f64 {
 #[derive(Debug, Clone)]
 pub struct GameRate {
     at: f64,
+    /// The update count at the window's start.
     updates: u32,
+    /// The update count at the last call.
+    seen: u32,
+    /// The time of the last call that saw an update.
     last_change: f64,
     measured: f64,
     rate: f64,
@@ -417,6 +429,7 @@ impl Default for GameRate {
         Self {
             at: 0.0,
             updates: 0,
+            seen: 0,
             last_change: 0.0,
             measured: 1.0,
             rate: 1.0,
@@ -465,12 +478,16 @@ impl GameRate {
     pub fn observe(&mut self, requested: f64, updates: u32, mixed: f64, now: f64) -> f64 {
         let requested = if requested.is_nan() { 1.0 } else { requested.clamp(*RATES.start(), *RATES.end()) };
         if !self.started {
-            *self = Self { at: now, at_last: now, updates, last_change: now, measured: requested, started: true, ..Self::default() };
+            *self = Self { at: now, at_last: now, updates, seen: updates, last_change: now, measured: requested, started: true, ..Self::default() };
         }
-        let done = updates.wrapping_sub(self.updates);
-        if done > 0 && done < 1 << 30 {
+        // an update since the last call (not since the window's start: that would keep the stall from counting until
+        // the window closed, and hold the clock between updates at the last one)
+        let moved = updates.wrapping_sub(self.seen);
+        if moved > 0 && moved < 1 << 30 {
             self.last_change = now;
         }
+        self.seen = updates;
+        let done = updates.wrapping_sub(self.updates);
         let elapsed = now - self.at;
         if elapsed >= Self::WINDOW {
             if done < 1 << 30 {
@@ -937,10 +954,84 @@ mod tests {
         assert!(worst < 0.045, "{:.1} ms after the stall", worst * 1000.0);
     }
 
+    /// A stall is the time since the last update, wherever the windows fall: at ×2, one update just after a window
+    /// opens and then none, the sound goes back to 1× [`GameRate::STALL`] after that update (the review: it took up to a
+    /// window more, while the sound kept stretching against a stopped game).
+    #[test]
+    fn a_stall_counts_from_the_last_update() {
+        let mut g = GameRate::default();
+        let block = f64::from(BLOCK as u32) / f64::from(RATE) / 2.0;
+        let (mut now, mut mixed) = (0.0, 0.0);
+        let mut updates = 0u32;
+        // steady ×2 for 3 s
+        while now < 3.0 {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                updates = (now * 60.0) as u32;
+            }
+            let _ = g.observe(2.0, updates, mixed, now);
+            mixed += 2.0 * block;
+            now += block;
+        }
+        // one update more, then none
+        updates += 1;
+        let last = now;
+        let mut back = None;
+        while now < last + 1.0 {
+            if g.observe(2.0, updates, mixed, now) == 1.0 && back.is_none() {
+                back = Some(now - last);
+            }
+            mixed += block;
+            now += block;
+        }
+        let back = back.expect("the sound goes back to 1×");
+        assert!(back < GameRate::STALL + 2.0 * block, "back to 1× {:.0} ms after the last update", back * 1000.0);
+    }
+
+    /// Between two updates the game's clock moves on at the measured speed (up to one update), so the gap doesn't read
+    /// in steps of an update.
+    #[test]
+    fn between_updates_the_games_clock_moves_on() {
+        let mut g = GameRate::default();
+        let (mut now, mut mixed) = (0.0, 0.0);
+        let dt = 1.0 / 600.0;
+        let mut gaps = Vec::new();
+        while now < 4.0 {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let updates = (now * 60.0) as u32;
+            let rate = g.observe(2.0, updates, mixed, now);
+            if now > 3.0 {
+                gaps.push(g.gap());
+            }
+            mixed += rate * dt;
+            now += dt;
+        }
+        // with the clock held at the last update the gap saws by a whole update (33 ms of game time) between them
+        let (lo, hi) = gaps.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+        assert!(hi - lo < 0.5 / GameRate::UPDATES, "the gap saws by {:.1} ms", (hi - lo) * 1000.0);
+    }
+
     #[test]
     fn a_slow_request_follows_the_updates_down_to_the_request() {
         let (rate, mean, _, _) = closed_loop(&mut GameRate::default(), 0.5, |_| 15.0, 20.0, 5.0);
         assert!((mean - 0.5).abs() < 0.01 && (rate - 0.5).abs() < 0.05, "{rate} {mean}");
+    }
+
+    /// Exactly 1× through the stretch itself (the [`Stretcher`] bypasses it before): the sound as it is, and a later
+    /// rate still stretches (the review: a splice's copy length was infinite, and the stretch stuck).
+    #[test]
+    fn the_stretch_itself_at_exactly_1x_passes_the_sound_and_carries_on() {
+        let input = sine(220.0, 1.0);
+        let mut w = Wsola::new(BLOCK);
+        let at_1 = run(&mut w, &input, 1.0);
+        assert!(at_1.iter().all(|x| x.is_finite()));
+        let held = w.held_frames();
+        assert_eq!(at_1.len() / 2 + held, input.len() / 2, "every frame out or held, none added");
+        assert!(at_1.iter().zip(&input).all(|(a, b)| (a - b).abs() < 1e-6), "as it is");
+        let at_2 = run(&mut w, &input, 2.0);
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = (at_2.len() / 2) as f64 / (input.len() / 2) as f64;
+        assert!((ratio - 0.5).abs() < 0.05, "×2 after ×1: {ratio:.3}");
     }
 
     #[test]

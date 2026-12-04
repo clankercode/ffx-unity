@@ -165,12 +165,13 @@ pub fn audio_target() -> usize {
             .map_or(AUDIO_TARGET, |v| v.clamp(1_600, AUDIO_MAX_QUEUE))
     })
 }
-/// Whether the stretch may run at `rate` now: always when it runs already (or at 1×, where it doesn't), and to start
-/// only with the queue at its target. It holds a window (its delay) before any output, so starting it on a low queue
-/// (after a load drained it) runs the queue dry (test-box, 2026-12-04: one underrun at the first update after each load
-/// at ×2, none with the stretch off).
-fn stretch_may_start(rate: f64, running: bool, queued: usize) -> bool {
-    rate == 1.0 || running || queued >= audio_target()
+/// Whether the stretch may run at `rate` now, for a push of `frames` onto `queued`: always when it runs already (or at
+/// 1×, where it doesn't), and to start only with the push that brings the queue to its target. It holds a window (its
+/// delay) before any output, so it starts on a full queue, not on one a load drained. The feeder tops the queue up to
+/// the target and no further (`ffx_host::audio::feed_due_to`): before a push the queue is always below it, so the
+/// push's own frames count (a check on the queue alone never opened in play: test-box, 2026-12-04).
+fn stretch_may_start(rate: f64, running: bool, queued: usize, frames: usize) -> bool {
+    rate == 1.0 || running || queued + frames >= audio_target()
 }
 
 /// Underruns recorded with their time and update (the first ones only).
@@ -440,7 +441,7 @@ impl AudioQueue {
     /// The first underruns, as (milliseconds since the first start, game update) pairs, oldest first.
     #[must_use]
     pub fn underrun_times(&self) -> Vec<(u64, u64)> {
-        let n = usize::try_from(self.underruns.load(Ordering::Relaxed)).unwrap_or(usize::MAX).min(UNDERRUN_SLOTS);
+        let n = usize::try_from(self.underruns.load(Ordering::Acquire)).unwrap_or(usize::MAX).min(UNDERRUN_SLOTS);
         (0..n)
             .map(|i| (self.underrun_at[i].load(Ordering::Relaxed), self.underrun_update[i].load(Ordering::Relaxed)))
             .collect()
@@ -583,7 +584,7 @@ impl AudioQueue {
             now.duration_since(st.start).as_secs_f64(),
         );
         // until the queue is back at its target the mix plays as it is (a few blocks), and the clocks start with it
-        if !stretch_may_start(rate, st.stretcher.active(), self.queued()) {
+        if !stretch_may_start(rate, st.stretcher.active(), self.queued(), block.len() / 2) {
             rate = st.rate.hold();
         }
         st.last = rate;
@@ -687,12 +688,15 @@ impl AudioQueue {
         }
         let n = if r.playing { queued.min(frames) } else { 0 };
         if r.playing && n < frames {
-            let n = self.underruns.fetch_add(1, Ordering::Relaxed);
+            // the slot first, then the count that shows it (released, read acquired): a reader never sees a slot unset
+            let n = self.underruns.load(Ordering::Relaxed);
             if let Some(slot) = usize::try_from(n).ok().filter(|&n| n < UNDERRUN_SLOTS) {
                 #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
                 self.underrun_at[slot].store(now.duration_since(epoch()).as_millis() as u64, Ordering::Relaxed);
                 self.underrun_update[slot].store(u64::from(crate::media::updates()), Ordering::Relaxed);
             }
+            // one writer (the audio thread, under the ring's lock): no other increment between the load and this
+            self.underruns.store(n + 1, Ordering::Release);
             r.playing = false;
         }
         for (d, s) in out.iter_mut().zip(r.samples.drain(..2 * n)) {
@@ -1775,14 +1779,32 @@ mod tests {
     }
 
     /// After a load drained the queue, the stretch (which holds its window before any output) starts only once the
-    /// queue is back at its target; once running it isn't stopped by a low queue (that would click and restart).
+    /// queue is back at its target; once running it isn't stopped by a low queue (that would click and restart). Driven
+    /// by the feeder's own top-up (`feed_due_to`) on a queue the device drains: it starts in play, and not before the
+    /// queue is full again.
     #[test]
     fn the_stretch_starts_only_on_a_full_queue() {
         let target = audio_target();
-        assert!(!stretch_may_start(2.0, false, target - 1));
-        assert!(stretch_may_start(2.0, false, target));
-        assert!(stretch_may_start(2.0, true, 0), "running: carries on");
-        assert!(stretch_may_start(1.0, false, 0), "1×: nothing to start");
+        let block = 1600;
+        assert!(!stretch_may_start(2.0, false, target - block - 1, block));
+        assert!(stretch_may_start(2.0, false, target - block, block));
+        assert!(stretch_may_start(2.0, true, 0, block), "running: carries on");
+        assert!(stretch_may_start(1.0, false, 0, block), "1×: nothing to start");
+        // the feeder's looks every 4 ms (192 frames drained between), from an empty queue (a load)
+        let mut queued = 0usize;
+        let mut started_at = None;
+        for look in 0..100 {
+            let (due, _) = ffx_host::audio::feed_due_to(target, Some(queued), 0, 0);
+            for _ in 0..due {
+                if started_at.is_none() && stretch_may_start(2.0, false, queued, block) {
+                    started_at = Some((look, queued + block));
+                }
+                queued += block;
+            }
+            queued = queued.saturating_sub(192);
+        }
+        let (look, full) = started_at.expect("the stretch starts in play");
+        assert!(full >= target, "started on a queue of {full} frames, below the target {target} (look {look})");
     }
 
     #[test]
