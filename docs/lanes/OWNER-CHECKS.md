@@ -43,6 +43,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
    ones told at the campfire: the game's sepia, grain and vignette should cover the whole picture. The flashback
    was checked only with an edited stand-in save, never on your own path.
    Result:
+8. **Naming screens** (landed fed2676; in the first build after 030). FFXU now draws the game's naming screen
+   itself. Try it when the game asks for a name: Tidus at the start, and an aeon when you first get one (Valefor
+   after Besaid's Cloister). Type with the keyboard, then with a pad: the name should be kept in your save, and Esc
+   or Default gives the game's name. Naming an aeon hasn't been run live, because no developer save reaches one
+   without a Cloister or a boss. Tidus and the airship password were checked in English, Japanese, Korean and
+   Chinese.
+   Result:
 
 ## Done
 
