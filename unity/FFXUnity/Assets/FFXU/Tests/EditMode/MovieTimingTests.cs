@@ -34,11 +34,12 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void AtOtherSpeedsAPictureAheadIsHeldUnlessItIsHalfASecondOfPlayAhead()
+        public void AtOtherSpeedsAPictureAheadIsHeldUnlessItIsASecondOfPlayAhead()
         {
-            Assert.That(new MovieView.SeekGate().Due(3.9, 0, follow: true, paused: false, rate: 8), Is.False, "held: 0.49 s of play");
-            Assert.That(new MovieView.SeekGate().Due(4.1, 0, follow: true, paused: false, rate: 8), Is.True);
-            Assert.That(new MovieView.SeekGate().Due(1.1, 0, follow: true, paused: false, rate: 1.5), Is.True, "over a second ahead");
+            Assert.That(new MovieView.SeekGate().Due(7.9, 0, follow: true, paused: false, rate: 8), Is.False, "held: 0.99 s of play");
+            Assert.That(new MovieView.SeekGate().Due(8.1, 0, follow: true, paused: false, rate: 8), Is.True);
+            Assert.That(new MovieView.SeekGate().Due(.9, 0, follow: true, paused: false, rate: .5), Is.False, "held: under a second");
+            Assert.That(new MovieView.SeekGate().Due(1.1, 0, follow: true, paused: false, rate: .5), Is.True, "over a second ahead");
         }
 
         [Test]
@@ -66,9 +67,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(gate.Due(-5, 1, true, false, 2), Is.True);
             gate.Landed(1.05);
             Assert.That(gate.Ahead(true, false, 2), Is.EqualTo(.5).Within(1e-9), "a shorter one halves the gap");
-            Assert.That(gate.Due(-5, 2, true, false, 2), Is.True);
-            gate.Landed(4);
-            Assert.That(gate.Ahead(true, false, 2), Is.EqualTo(2 * MovieView.SeekGate.MostAhead).Within(1e-9), "capped");
+            Assert.That(gate.Due(-5, 3, true, false, 2), Is.True);
+            gate.Landed(6);
+            Assert.That(gate.Ahead(true, false, 2), Is.EqualTo(2 * MovieView.SeekGate.MostAhead).Within(1e-9), "capped at a second");
         }
 
         [Test]
@@ -80,8 +81,33 @@ namespace FFXU.Tests.EditMode
             Assert.That(gate.Due(-.4, .5, true, paused: true, rate: 2), Is.False, "paused: the lead stays, no jump");
             Assert.That(gate.Due(-.2, .5, true, false, 2), Is.False, "within 0.25 s: the trim");
             Assert.That(gate.Due(-.4, .5, true, false, 2), Is.True, "refine");
-            gate.Landed(.6);
-            Assert.That(gate.Due(-.4, 2.7, true, false, 2), Is.False, "the refine window is over");
+            gate.Landed(.9);
+            Assert.That(gate.Due(-.4, 1.4, true, false, 2), Is.False, "no second refine: the trim takes the rest");
+            Assert.That(gate.Due(-1.5, 1.4, true, false, 2), Is.True, "a real catch-up still seeks");
+            gate.Landed(1.7);
+            Assert.That(gate.Due(-.4, 2.2, true, false, 2), Is.True, "and gets its own refine");
+            gate.Landed(2.4);
+            Assert.That(gate.Due(-.4, 6, true, false, 2), Is.False, "outside any window");
+        }
+
+        /// <summary>The original bug: the call site skipped every seek at speeds other than 1×. Decide is that call site's
+        /// whole decision, guards included.</summary>
+        [Test]
+        public void TheCallSiteSeeksAtOtherSpeedsButNeverBeforeTheFirstFrame()
+        {
+            double? to = new MovieView.SeekGate().Decide(started: true, canSeek: true, time: 12, lead: -12, now: 0,
+                follow: true, paused: false, rate: 2, looping: false, length: 33, last: 32.9);
+            Assert.That(to, Is.EqualTo(12 + 2 * MovieView.SeekGate.FirstSeek).Within(1e-9), "aims ahead");
+            Assert.That(new MovieView.SeekGate().Decide(false, true, 12, -12, 0, true, false, 2, false, 33, 32.9), Is.Null, "no frame yet");
+            Assert.That(new MovieView.SeekGate().Decide(true, false, 12, -12, 0, true, false, 2, false, 33, 32.9), Is.Null, "can't seek");
+            Assert.That(new MovieView.SeekGate().Decide(true, true, 32.5, -30, 0, true, false, 2, false, 33, 32.9),
+                Is.EqualTo(32.9).Within(1e-9), "clamped at the last frame");
+            Assert.That(new MovieView.SeekGate().Decide(true, true, 32.5, -30, 0, true, false, 2, true, 33, 32.9),
+                Is.EqualTo((32.5 + 2 * MovieView.SeekGate.FirstSeek) % 33).Within(1e-9), "a loop wraps");
+            Assert.That(new MovieView.SeekGate().Decide(true, true, 12, -12, 0, false, false, 1, false, 33, 32.9),
+                Is.EqualTo(12), "1×: to the game's time itself");
+            Assert.That(new MovieView.SeekGate().Decide(true, true, 12, -12, 0, true, true, 2, false, 33, 32.9),
+                Is.EqualTo(12), "paused: no aim ahead");
         }
 
         [Test]
@@ -111,41 +137,59 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.DecoderSpeed(true, 2, 0), Is.EqualTo(2f));
         }
 
-        /// <summary>The blocking case: the decoder starts again at frame 0 (a refused skip, a replacement appearing or
-        /// going) while the game's movie is seconds in. Each seek takes <paramref name="seekTook"/> wall seconds to land,
-        /// with the decoder's frame and time frozen meanwhile, and the game moves on. MovieView's rules: the gate, the aim
-        /// ahead, the trim, and holding a picture more than 0.32 s ahead. The picture must be within 0.25 s within a second
-        /// of the restart, and stay there by the trim (a held overshoot drains at the game's speed). test-box's seeks took
-        /// 0.07 to 0.34 s; one of 0.5 s or more, longer than the first guess, needs a second seek and can't fit a second.</summary>
-        [Test]
-        public void ARestartedDecoderCatchesUpWithinASecond(
-            [Values(.5, 1.5, 2.0, 4.0, 8.0)] double speed, [Values(.03, .1, .344, .45)] double seekTook,
-            [Values(5.0, 12.0)] double start)
+        /// <summary>One decoder restart from frame 0 while the game's movie is <paramref name="start"/> s in, through
+        /// MovieView's own rules (Decide, DecoderSpeed, HoldAhead); each seek takes <paramref name="seekTook"/> wall seconds
+        /// to land with the decoder's frame frozen meanwhile, and the game moves on at <paramref name="speed"/>. Returns
+        /// when the picture was first within 0.25 s, the seeks, and the worst lead from half a second after that.</summary>
+        private static (double CaughtAt, int Seeks, double WorstAfter) Restart(double speed, double seekTook, double start, double seconds)
         {
             var gate = new MovieView.SeekGate();
             double game = start, picture = 0, dt = 1.0 / 60, landAt = -1, landTo = 0, caughtAt = -1, worstAfter = 0;
-            bool ahead = false;
+            bool held = false;
             int seeks = 0;
-            for (double now = 0; now < 8; now += dt)
+            for (double now = 0; now < seconds; now += dt)
             {
                 if (landAt >= 0 && now >= landAt) { picture = landTo; landAt = -1; gate.Landed(now); }
                 double lead = picture - game;
-                if (landAt < 0 && gate.Due(lead, now, follow: true, paused: false, rate: speed))
+                if (landAt < 0 && gate.Decide(true, true, game, lead, now, true, false, speed, false, 1000, 999) is double to)
                 {
-                    landTo = game + gate.Ahead(true, false, speed);
+                    landTo = to;
                     landAt = now + seekTook;
                     seeks++;
                 }
                 bool frozen = landAt >= 0;
                 if (caughtAt < 0 && !frozen && Math.Abs(lead) <= .25) caughtAt = now;
                 if (caughtAt >= 0 && now > caughtAt + .5) worstAfter = Math.Max(worstAfter, Math.Abs(lead));
-                ahead = lead > (ahead ? .12 : .32);
-                if (!frozen && !ahead) picture += MovieView.DecoderSpeed(true, speed, lead) * dt;
+                held = MovieView.HoldAhead(true, held, lead);
+                if (!frozen && !held) picture += MovieView.DecoderSpeed(true, speed, lead) * dt;
                 game += speed * dt;
             }
+            return (caughtAt, seeks, worstAfter);
+        }
+
+        /// <summary>The blocking case (a refused skip, a replacement appearing or going): within 0.25 s within a second, by
+        /// one seek or one more to refine, then the trim alone. test-box's seeks took 0.07 to 0.36 s.</summary>
+        [Test]
+        public void ARestartedDecoderCatchesUpWithinASecond(
+            [Values(.5, 1.5, 2.0, 4.0, 8.0)] double speed, [Values(.03, .1, .344, .45)] double seekTook,
+            [Values(5.0, 12.0)] double start)
+        {
+            var (caughtAt, seeks, worstAfter) = Restart(speed, seekTook, start, 8);
             Assert.That(caughtAt, Is.GreaterThanOrEqualTo(0).And.LessThanOrEqualTo(1), "within 0.25 s within a second");
             Assert.That(seeks, Is.InRange(1, 2), "one seek, or one more to refine");
             Assert.That(worstAfter, Is.LessThanOrEqualTo(.25), "then follows by the trim");
+        }
+
+        /// <summary>Seeks slower than the first guess, up to the in-flight limit: two seeks at most (no chain of refines,
+        /// each landing behind), caught up within two seconds, and then the trim alone.</summary>
+        [Test]
+        public void ASlowDecoderStillCatchesUpWithTwoSeeksAtMost(
+            [Values(.5, 1.6, 4.0, 8.0)] double speed, [Values(.55, .7, .9)] double seekTook)
+        {
+            var (caughtAt, seeks, worstAfter) = Restart(speed, seekTook, 12, 10);
+            Assert.That(caughtAt, Is.GreaterThanOrEqualTo(0).And.LessThanOrEqualTo(2));
+            Assert.That(seeks, Is.InRange(1, 2));
+            Assert.That(worstAfter, Is.LessThanOrEqualTo(.25));
         }
 
         /// <summary>Escape at 2×: the game's movie and the decoder both stand still for 3 s, then go on. The lead the trim

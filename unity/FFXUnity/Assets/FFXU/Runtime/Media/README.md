@@ -45,10 +45,11 @@ still catches the picture up when it is more than a second behind, as after a
 decoder restart from frame 0 while the game's movie is seconds in (a refused
 skip, a replacement that appears, goes or fails to decode). A seek takes time
 to land (0.07 to 0.34 s on test-box) while the game moves on, so it aims that
-far ahead (the rate times the longest recent seek, at most 0.5 s), starts no
-second seek while one is in flight, and refines once if the picture lands
-more than 0.25 s behind. A picture ahead is held rather than sought back. A
-paused movie does not move and never refines, so Escape never jumps. The measured rate belongs to the native
+far ahead (the rate times the longest recent seek, at most 1 s), starts no
+second seek while one is in flight, and refines once (never more) if the
+picture lands more than 0.25 s behind. A picture ahead is held rather than
+sought back unless it is over a second of play ahead. A paused movie does
+not move and never refines, so Escape never jumps. The measured rate belongs to the native
 movie: a pause or a decoder restart keeps it, and only the next movie starts
 again from 1×. Known issue: a replacement with its own soundtrack
 (`ReplaceSound`) plays that sound through the `VideoPlayer`, so at speeds other
@@ -99,10 +100,12 @@ so they pass muted. Add `--audio` to hear them.
   `docs/lanes/known-issues/movie-natural-end-voice-stall.md` (it shows
   under load). That failure is known and does not block this lane.
   Add `--movie-speed-check --speed=2` to log the active picture duration,
-  measured native rate, largest display step, and count of excused steps.
+  measured native rate, largest display step, count of excused steps, and
+  the longest still picture while the movie ran (not paused).
   A step over two frames fails unless it is forward and the presentation
   interval accounts for it at the decoder rate. Add `--movie-speed-live`
-  to switch speed while the picture is visible, and `--movie-speed-pause` to
+  to switch speed while the picture is visible (to 2×, or
+  `--movie-speed-live-to=N`), and `--movie-speed-pause` to
   check that Escape holds the picture and resumes without a jump (it needs
   `--movie-speed-check` and `--movie-natural`; the run fails at once without
   them, since a skipped movie goes before the pause steps run). Use a real
