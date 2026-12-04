@@ -398,3 +398,22 @@ ffx-wasm found this in shared battles; there's no fix yet.
 - **Under discussion** between ffx-wasm and ffx-multiplayer: re-seed `brnd[2]`, or send its state, when Go releases.
 - **For a future FFXU client in a shared battle:** follow whichever fix they settle on; until then, a co-op battle's
   monster AI can differ between clients. Nothing changes now.
+
+## 2026-12-04: the minimap and MapMark merged (mod main `f3f1e5d`)
+
+ffx-multiplayer merged the shared minimap after three review rounds (875 tests passed). It hasn't been checked live
+yet; those runs are next.
+- **MapMark:** as designed above (channel 6, kind 1, 23 bytes). A ping isn't sticky; setting and clearing a waypoint
+  are. `snap_kind`: 0 none, 1 fiend id, 2 script worker.
+- **Receiving a snap:** it resolves only to a target that is visible in the current room. A hidden or missing
+  target falls back to the coordinates sent.
+- **The host's room rules** (in the RoomSettings JSON, snake_case; older blobs decode to the defaults):
+  - `minimap_prey`, default false: in Hunt, the hunter sees prey blips in the same room only, never their labels,
+    pings, chevrons or door pips. When it turns on, everyone but the host gets the notice "The hunter can now see
+    prey on the minimap in the same area".
+  - `minimap_fiends`, default true: on the wire now; fiend blips aren't built yet.
+- **Fairness:** a hunter's marks never reach prey, prey's marks never reach the hunter, and spectators see none.
+- **For a future FFXU client:** implement the MapMark wire, the receive rules and every fairness drop; heartbeat,
+  door pips, snap tracking and labels are optional. The spec is ff33's `notes/mp-minimap/design.md` (sections 4.4,
+  4.6, 5 and 6) with shared byte vectors in `notes/mp-minimap/mapmark-vectors.json`, and the mod's `docs/design.md`
+  section 3.12. FFXU's own minimap (lane B12) is where the blips would draw. Nothing changes now.
