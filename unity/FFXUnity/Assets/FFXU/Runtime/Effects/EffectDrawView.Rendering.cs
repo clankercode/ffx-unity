@@ -52,7 +52,7 @@ namespace FFXU.Runtime.Effects
         private readonly Dictionary<string, Texture2D> _textures = new();
         private readonly Dictionary<string, (Task<TextureResult> Work, int Attempts, uint Retry)> _loads = new();
         private readonly Dictionary<(string Texture, Look State, bool Linear), Material> _materials = new();
-        private readonly List<(Material Material, int Pass, int First, int Count)> _parts = new(256);
+        private readonly List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> _parts = new(256);
         private readonly HashSet<string> _shownIds = new(), _shownTextures = new();
         private readonly Shader _shader = Resources.Load<Shader>("ClassicEffect");
         private readonly Mesh _mesh = new Mesh { name = "FFX FXDR" };
@@ -70,6 +70,8 @@ namespace FFXU.Runtime.Effects
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
         private const MeshUpdateFlags UploadFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
 
+        private byte[] _topologies = Array.Empty<byte>();
+
         internal EffectDrawView() => _mesh.MarkDynamic();
 
         internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch)
@@ -79,8 +81,7 @@ namespace FFXU.Runtime.Effects
             if (fresh)
             {
                 _seen = decoded; _level = state.World.Level;
-                int bytes = game.EffectDrawsInto(state.Update, ref _bytes);
-                bool valid = Capture.Decode(_bytes, bytes);
+                bool valid = ReadCapture(game, state.Update);
                 // The ABI can fall back to the latest capture if this update is not ready.
                 // Owners must always be fetched for the update actually decoded.
                 if (!valid || Capture.Update < state.Update) _seen = -1;
@@ -94,7 +95,7 @@ namespace FFXU.Runtime.Effects
                     long owned = game.FxOwnedUpdate;
                     if (owned >= 0 && owned != Capture.Update)
                     {
-                        valid = Capture.Decode(_bytes, game.EffectDrawsInto((uint)owned, ref _bytes));
+                        valid = ReadCapture(game, (uint)owned);
                         if (!valid || Capture.Update < state.Update) _seen = -1;
                         _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
                         _fxOwnersLength = valid ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
@@ -110,6 +111,15 @@ namespace FFXU.Runtime.Effects
             Build(state.Update, fetch);
         }
 
+        private bool ReadCapture(FfxGame game, uint update)
+        {
+            int bytes = game.EffectDrawsInto(update, ref _bytes, ref _topologies, out int topologyLength);
+            if (!Capture.Decode(_bytes, bytes)) return false;
+            if (topologyLength < 0 || Capture.ApplyTopologies(_topologies, topologyLength)) return true;
+            Capture.Clear();
+            return false;
+        }
+
         private void Build(uint update, TextureFetcher fetch)
         {
             _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
@@ -118,7 +128,9 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
-                if (d.Pass > PassAfterPost || d.Vertices == 0 || d.IndexCount < 3) continue;
+                int stride = d.LineList ? 2 : 3;
+                var topology = d.LineList ? MeshTopology.Lines : MeshTopology.Triangles;
+                if (d.Pass > PassAfterPost || d.Vertices == 0 || d.IndexCount < stride) continue;
                 // Lane R1: a recreated effect stands in for this draw's effect (its id, or its game event).
                 string id = _owners.IdAt(i, _level);
                 uint fxOwner = FxOwner(i);
@@ -131,15 +143,7 @@ namespace FFXU.Runtime.Effects
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
                 int first = used;
-                for (int k = 0; k + 2 < d.IndexCount; k += 3)
-                {
-                    int a = Capture.Indices[d.IndexFirst + k], b = Capture.Indices[d.IndexFirst + k + 1], c = Capture.Indices[d.IndexFirst + k + 2];
-                    if (a >= d.Vertices || b >= d.Vertices || c >= d.Vertices || a == b || b == c || a == c) continue;
-                    a += d.First; b += d.First; c += d.First;
-                    if (!ValidPoint(Capture.Positions[a]) || !ValidPoint(Capture.Positions[b]) || !ValidPoint(Capture.Positions[c])) continue;
-                    if (!KeepUnset && (Unset(Capture.Colours[a]) || Unset(Capture.Colours[b]) || Unset(Capture.Colours[c]))) continue;
-                    _indices[used++] = a; _indices[used++] = c; _indices[used++] = b; // X mirror reverses winding.
-                }
+                used = AppendPrimitives(Capture, d, _indices, used);
                 if (used == first) continue;
                 bool fb = d.Texture == FrameBufferName;
                 string textureKey = state.Textured ? d.Texture : "";
@@ -153,9 +157,9 @@ namespace FFXU.Runtime.Effects
                 if (id != null) _shownIds.Add(id);
                 drawn++;
                 int last = _parts.Count - 1;
-                if (last >= 0 && _parts[last] is var p && p.Material == material && p.Pass == d.Pass)
-                    _parts[last] = (material, d.Pass, p.First, used - p.First);
-                else _parts.Add((material, d.Pass, first, used - first));
+                if (last >= 0 && _parts[last] is var p && p.Material == material && p.Pass == d.Pass && p.Topology == topology)
+                    _parts[last] = (material, d.Pass, p.First, used - p.First, topology);
+                else _parts.Add((material, d.Pass, first, used - first, topology));
             }
             Shown = (drawn, textured, update);
             if (used == 0) return;
@@ -165,11 +169,11 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Puts one capture's vertices and its parts' triangles in <paramref name="mesh"/>, replacing the last
+        /// Puts one capture's vertices and its parts' primitives in <paramref name="mesh"/>, replacing the last
         /// capture's whole. The arrays may be longer than what is used.
         /// </summary>
         public static void Upload(Mesh mesh, Vector3[] positions, Color[] colours, Vector2[] uvs, int vertices, int[] indices,
-            List<(Material Material, int Pass, int First, int Count)> parts)
+            List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> parts)
         {
             // The last capture goes first, triangles and all: Unity refuses a vertex upload that is smaller than
             // what the mesh's triangles still name, and the mesh then keeps the old vertices under the new parts
@@ -182,9 +186,43 @@ namespace FFXU.Runtime.Effects
             mesh.indexFormat = IndexFormat.UInt32;
             mesh.subMeshCount = parts.Count;
             for (int i = 0; i < parts.Count; i++)
-                mesh.SetIndices(indices, parts[i].First, parts[i].Count, MeshTopology.Triangles, i, false);
+                mesh.SetIndices(indices, parts[i].First, parts[i].Count, parts[i].Topology, i, false);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 40000f);
         }
+
+        /// <summary>
+        /// Appends draw <paramref name="d"/>'s primitives to <paramref name="indices"/> from <paramref name="used"/> on,
+        /// as capture-wide vertex indices, and returns the new count. A line-list draw (render data kind 1) gives two
+        /// indices per line, any other draw three per triangle with the winding reversed for the X mirror. Primitives
+        /// out of range, degenerate or with an invalid vertex are dropped; a trailing partial primitive is ignored.
+        /// </summary>
+        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used)
+        {
+            int stride = d.LineList ? 2 : 3;
+            for (int k = 0; k <= d.IndexCount - stride; k += stride)
+            {
+                int a = capture.Indices[d.IndexFirst + k], b = capture.Indices[d.IndexFirst + k + 1];
+                if (a >= d.Vertices || b >= d.Vertices || a == b) continue;
+                a += d.First; b += d.First;
+                if (!ValidVertex(capture, a) || !ValidVertex(capture, b)) continue;
+                if (d.LineList)
+                {
+                    indices[used++] = a; indices[used++] = b;
+                }
+                else
+                {
+                    int c = capture.Indices[d.IndexFirst + k + 2];
+                    if (c >= d.Vertices) continue;
+                    c += d.First;
+                    if (a == c || b == c || !ValidVertex(capture, c)) continue;
+                    indices[used++] = a; indices[used++] = c; indices[used++] = b; // X mirror reverses winding.
+                }
+            }
+            return used;
+        }
+
+        private static bool ValidVertex(Frame capture, int i) =>
+            ValidPoint(capture.Positions[i]) && (KeepUnset || !Unset(capture.Colours[i]));
 
         private static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
 
