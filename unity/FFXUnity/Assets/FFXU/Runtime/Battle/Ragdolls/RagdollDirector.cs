@@ -16,8 +16,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
     /// <para>
     /// It only reads: the snapshots, FFXU's battle view and the drawn models. It never writes to the game, sends no
     /// input and never pauses, steps or speeds it (<c>RagdollTests</c> checks the compiled code for it). Physics runs on
-    /// the game's clock: two fixed steps per game update (none while paused, more at a higher speed), drawn between
-    /// the last two as the characters are. Nothing runs while no one is KO'd.
+    /// the game's clock: a fixed step for each 1/60 s of the snapshot's game time (none while paused, more at a
+    /// higher speed), drawn between the last two updates as the characters are. Nothing runs while no one is KO'd.
     /// </para>
     /// </summary>
     internal sealed class RagdollDirector
