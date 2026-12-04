@@ -20,11 +20,28 @@ case "$platform" in
 esac
 own="$repo/.build/native/$platform/$plugin"   # this checkout's own copy of the plug-in it built last
 # cargo is a heavy build: one at a time on the machine, with Unity builds too (install-unity only copies a file)
+# Cargo's fingerprint for a workspace member is the same in every checkout (it hashes the path relative to the
+# workspace), and freshness is by file times. So with one shared target, a checkout whose files are older than
+# another checkout's last build gets that build's library and test binary as "fresh" (2026-12-05: progress build
+# 025 shipped battle-menus' unlanded plug-in, and its native tests ran baaj-models' test binary). When the last
+# build came from another checkout, mark this checkout's crates newer, so Cargo rebuilds them from this source
+# (only our crates; the shared ffx-rust copy is the same everywhere and stays cached).
+own_crates_newest() {
+    local stamp="$CARGO_TARGET_DIR/.ffxu-last-checkout"
+    if [[ "$(cat "$stamp" 2>/dev/null)" != "$repo" ]]; then
+        find "$repo/native/ffx-unity-core" "$repo/native/ffx-import" "$repo/native/ffx-state-cs" \
+             "$repo/native/ffxu-cli" "$repo/native/include" -type f -exec touch -- {} +
+        mkdir -p "$CARGO_TARGET_DIR"
+        printf '%s\n' "$repo" > "$stamp"
+        printf 'native: the shared Cargo target was last built from another checkout; rebuilding this one'"'"'s crates\n' >&2
+    fi
+}
 case "$command" in
     build|test|clippy)
         FFX_RUST_DIR="$("$repo/tools/ffx-rust-source.sh" --write-config)"
         export FFX_RUST_DIR
         take_build_lock
+        own_crates_newest
         ;;
 esac
 cd "$repo/native"

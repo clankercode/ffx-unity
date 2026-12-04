@@ -116,6 +116,9 @@ namespace FFXU.Interop
         public bool IsRunning => _game != IntPtr.Zero && ffxu_is_running(_game) != 0;
         public string LastError => _game == IntPtr.Zero ? _startError : ReadText((b, n) => ffxu_last_error(_game, b, n));
         public GameState State => Parse<GameState>(ReadText((b, n) => ffxu_state(_game, b, n)));
+        /// <summary>The host's main-thread timing since the last call (a new window each call): updates, update and flip ms,
+        /// the main thread's busy, wait and sleep ms per update. A diagnostic.</summary>
+        public string Timing() => ReadText((b, n) => ffxu_timing(_game, b, n));
         public long SnapshotUpdate => _game == IntPtr.Zero ? -1 : ffxu_snapshot_update(_game);
 
         private int ReadSnapshots(byte[] b, uint n) => ffxu_snapshots_held(_game, out _prev, out _curr, b, n);
@@ -156,10 +159,34 @@ namespace FFXU.Interop
 
         public bool RequestBattle(int field, int group, int formation) => ffxu_request_battle(_game, field, group, formation) != 0;
         public bool SetBattleParty(byte[] party) => ffxu_set_battle_party(_game, party, (uint)party.Length) != 0;
+        /// <summary>Self-checks only: party actor <paramref name="actor"/>'s Overdrive gauge full at the first turn menu.</summary>
+        public bool SelfCheckFullGauge(int actor) => ffxu_selfcheck_full_gauge(_game, (uint)actor) != 0;
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
+        /// <summary>Seconds of the game's mix between the mixer and what is heard (the native queue and the time-stretch,
+        /// not Unity's DSP buffer), and the rate the mix is stretched at now (1: as it is): a stock movie's picture is
+        /// that far behind the game's movie frame, at that rate. Cheap (no JSON).</summary>
+        public static double AudioHeardBehind(out double rate) => ffxu_audio_heard_behind(out rate);
+
+        /// <summary>The manager movie's sound as heard, in movie seconds (-1: no sound track, -2: not playing yet), from
+        /// where its reads fell in the game's mix (not Unity's DSP buffer), and the rate the mix is stretched at now:
+        /// a stock movie's picture clock. Cheap (no JSON).</summary>
+        public static double MovieHeard(out double rate) => ffxu_movie_heard(out rate);
+
+        /// <summary>The player's pause (the Esc menu) holds the game's sound in place, or lets it go on: voices, music and
+        /// a movie's stream resume from where they stopped (the native mix keeps playing under Unity's listener pause,
+        /// which does not stop an <c>OnAudioFilterRead</c> source).</summary>
+        public static bool SetAudioPaused(bool on)
+        {
+            // the Esc menu calls this with or without a game (and its tests without a plugin): never fail the menu
+            try { return ffxu_audio_set_paused(on ? 1 : 0) != 0; }
+            catch (DllNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+        /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
+        public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
         public double Speed => ffxu_speed(_game);
         public bool SetPaused(bool on) => ffxu_set_paused(_game, Bit(on)) != 0;
         public bool IsPaused => ffxu_is_paused(_game) != 0;
@@ -307,8 +334,18 @@ namespace FFXU.Interop
     {
         [SerializeField] private bool running, booted, focused, audio_running;
         [SerializeField] private string outcome = "", stopped = "", error = "";
+        [SerializeField] private double audio_heard_frames;
         [SerializeField] private double seconds, game_time, audio_queued_ms, audio_mean_queued_ms, audio_output_latency_ms, audio_latency_ms;
+        [SerializeField] private double audio_stretch_rate = 1, audio_stretch_ms, audio_stretch_max_ms, audio_stretch_mean_us, audio_stretch_worst_us;
         [SerializeField] private long updates, flips, event_frame, audio_queued, audio_mean_queued, audio_underruns, audio_pulled, audio_dropped;
+        [SerializeField] private long audio_stretch_in, audio_stretch_out, audio_stretch_blocks, audio_stretch_held, audio_stretch_switches, audio_clock_ms;
+        [SerializeField] private bool audio_stretch_enabled = true;
+        [SerializeField] private long[] audio_underrun_ms = Array.Empty<long>(), audio_underrun_updates = Array.Empty<long>();
+        [SerializeField] private long[] audio_underrun_had = Array.Empty<long>(), audio_underrun_asked = Array.Empty<long>(), audio_underrun_since_push_us = Array.Empty<long>();
+        [SerializeField] private long[] snapshot_updates = Array.Empty<long>(), snapshot_ticks = Array.Empty<long>();
+        [SerializeField] private long movie_slips;
+        [SerializeField] private long[] audio_stretch_start_ms = Array.Empty<long>(), audio_stretch_start_updates = Array.Empty<long>(), audio_stretch_start_queued = Array.Empty<long>();
+        [SerializeField] private double audio_stretch_switch_step, audio_stretch_join_step, audio_stretch_gap_ms, audio_stretch_worst_gap_ms;
         [SerializeField] private int map, previous_map, entrance, story;
         [SerializeField] private int[] keys = Array.Empty<int>();
         [SerializeField] private string[] message_boxes = Array.Empty<string>();
@@ -339,6 +376,54 @@ namespace FFXU.Interop
         public double AudioLatencyMs => audio_latency_ms;
         public long AudioPulled => audio_pulled;
         public long AudioDropped => audio_dropped;
+        /// <summary>The rate the game's mix was last time-stretched at (1: bypassed, at the game's 1×), its mean delay on
+        /// the sound in ms (0 bypassed) and its bound, and the mixed frames that went in and played frames that came
+        /// out since the start.</summary>
+        public double AudioStretchRate => audio_stretch_rate;
+        public double AudioStretchMs => audio_stretch_ms;
+        public double AudioStretchMaxMs => audio_stretch_max_ms;
+        public long AudioStretchIn => audio_stretch_in;
+        public long AudioStretchOut => audio_stretch_out;
+        /// <summary>Mixed frames the stretch holds now, not yet queued.</summary>
+        public long AudioStretchHeld => audio_stretch_held;
+        /// <summary>The mixed frames heard so far (played back, mapped onto the mix through the stretch's pushes).</summary>
+        public double AudioHeardFrames => audio_heard_frames;
+        /// <summary>The stretch's switches on and off, and the largest step across a join where it switched and across
+        /// any other join (second difference over the block's mean; a click shows as a switch step well above the
+        /// join step).</summary>
+        public long AudioStretchSwitches => audio_stretch_switches;
+        public bool AudioStretchEnabled => audio_stretch_enabled;
+        /// <summary>The first underruns' times (ms on <see cref="AudioClockMs"/>'s clock) and game updates.</summary>
+        public long[] AudioUnderrunMs => audio_underrun_ms;
+        public long[] AudioUnderrunUpdates => audio_underrun_updates;
+        /// <summary>What the first underruns found: frames queued, frames asked, and microseconds since the last push
+        /// (<see cref="long.MaxValue"/>: none yet).</summary>
+        public long[] AudioUnderrunHad => audio_underrun_had;
+        public long[] AudioUnderrunAsked => audio_underrun_asked;
+        public long[] AudioUnderrunSincePushUs => audio_underrun_since_push_us;
+        /// <summary>The last snapshots' update numbers and the game's ticks (30 a second at 1×) when each came: a
+        /// snapshot's update counts host frames, which run one or more ticks each.</summary>
+        public long[] SnapshotUpdates => snapshot_updates;
+        public long[] SnapshotTicks => snapshot_ticks;
+        /// <summary>The manager movie's sound reads that came more than a chunk late: its voice ran dry or was paused.</summary>
+        public long MovieSlips => movie_slips;
+        /// <summary>The stretch's first starts: times (ms on <see cref="AudioClockMs"/>'s clock), game updates, and frames
+        /// queued after the starting push.</summary>
+        public long[] AudioStretchStartMs => audio_stretch_start_ms;
+        public long[] AudioStretchStartUpdates => audio_stretch_start_updates;
+        public long[] AudioStretchStartQueued => audio_stretch_start_queued;
+        public long AudioClockMs => audio_clock_ms;
+        /// <summary>The game's clock less the sound's while the stretch runs, now and at most (two seconds after each
+        /// start), in wall milliseconds; 0 at 1×.</summary>
+        public double AudioStretchGapMs => audio_stretch_gap_ms;
+        public double AudioStretchWorstGapMs => audio_stretch_worst_gap_ms;
+        public double AudioStretchSwitchStep => audio_stretch_switch_step;
+        public double AudioStretchJoinStep => audio_stretch_join_step;
+        /// <summary>Blocks stretched since the start, and the mean and longest time one took on the mixer's thread
+        /// (µs; a 1,600-frame block is 33,333 µs of sound).</summary>
+        public long AudioStretchBlocks => audio_stretch_blocks;
+        public double AudioStretchMeanUs => audio_stretch_mean_us;
+        public double AudioStretchWorstUs => audio_stretch_worst_us;
     }
 #pragma warning restore CS0649
 }

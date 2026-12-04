@@ -110,6 +110,9 @@ text_export!(ffxu_state, |g: &Game| {
     g.sample();
     g.state().to_string()
 });
+// The host's main-thread timing since the last call (updates, update and flip ms, the main thread's busy, wait and
+// sleep ms per update), then a new window: a diagnostic for what holds the game's speed back.
+text_export!(ffxu_timing, |g: &Game| g.shared().map(|s| s.clock.timing()).unwrap_or_default());
 
 fn update(bytes: Option<&std::sync::Arc<Vec<u8>>>) -> i64 {
     bytes
@@ -208,6 +211,12 @@ pub unsafe extern "C" fn ffxu_set_battle_party(g: *mut Game, party: *const u8, l
         })
     }
 }
+/// The self-check's full Overdrive gauge for party actor `actor` at the
+/// battle's first turn menu (lane B21); refused outside a self-check.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.fill_gauge_for_self_check(actor))) }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32 {
     unsafe {
@@ -249,6 +258,58 @@ pub unsafe extern "C" fn ffxu_request_results(g: *mut Game, buf: *mut c_char, ca
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_set_speed(g: *mut Game, speed: f64) -> f64 {
     unsafe { with_game(g, |g| g.set_speed(speed)) }
+}
+/// Allows the game mix's time-stretch at speeds other than 1× (the default) or turns it off, so the mix plays as it is
+/// at every speed. Process-wide; returns the setting.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_audio_set_stretch(on: i32) -> i32 {
+    crate::stretch::set_enabled(on != 0);
+    i32::from(crate::stretch::enabled())
+}
+/// How far the heard sound is behind the game's mixer, in seconds of the mix (the native queue and the time-stretch,
+/// not Unity's own buffer), and in `rate` (when not null) the rate the mix is stretched at now (1: as it is): a stock
+/// movie's picture is shown that much behind the game's movie frame, at that rate (the heard sound is its clock). Cheap
+/// (no JSON); 0 and 1 before the output runs.
+///
+/// # Safety
+/// `rate` is null or points to a writable `f64`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_audio_heard_behind(rate: *mut f64) -> f64 {
+    let (behind, r) = BRIDGE
+        .get()
+        .map_or((0.0, 1.0), |b| (b.audio.heard_behind() / f64::from(crate::platform::AUDIO_RATE), b.audio.stretch_rate()));
+    if !rate.is_null() {
+        // SAFETY: the caller passes null or a writable f64
+        unsafe { rate.write(r) };
+    }
+    behind
+}
+/// The player's pause (the Esc menu) holds the game's sound where it is (1) or lets it go on (0): every voice, the
+/// music and a movie's stream stop in place and resume from there. Returns 1 when the output was there to hold.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_audio_set_paused(on: i32) -> i32 {
+    BRIDGE.get().map_or(0, |b| {
+        b.audio.set_paused(on != 0);
+        1
+    })
+}
+
+/// The manager movie's sound as heard (movie seconds; -1: no sound track, -2: not playing yet) and in `rate` (if not
+/// null) the mix's stretch rate now.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_movie_heard(rate: *mut f64) -> f64 {
+    let (heard, r) = BRIDGE.get().map_or((crate::media::MovieHeard::NoSound, 1.0), |b| {
+        (crate::media::movie_heard(b.audio.heard_frames()), b.audio.stretch_rate())
+    });
+    if !rate.is_null() {
+        // SAFETY: the caller passes null or a writable f64
+        unsafe { rate.write(r) };
+    }
+    match heard {
+        crate::media::MovieHeard::NoSound => -1.0,
+        crate::media::MovieHeard::NotYet => -2.0,
+        crate::media::MovieHeard::At(f) => f / f64::from(crate::platform::AUDIO_RATE),
+    }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_speed(g: *mut Game) -> f64 {

@@ -40,16 +40,26 @@ struct Pair {
     interval: f64,
 }
 
+/// Snapshots' game ticks kept ([`Snapshots::ticks`]): more than Unity's frame can be behind.
+const TICK_MARKS: usize = 16;
+
 /// The newest two snapshots.
 #[derive(Default)]
 pub struct Snapshots {
     pair: Mutex<Pair>,
+    /// The last snapshots' (update, game ticks when it came), in a ring at `ticks_at` (diagnostics).
+    ticks: Mutex<([(u32, u32); TICK_MARKS], usize)>,
 }
 
 impl Snapshots {
     /// A new snapshot came (the game's main thread: only stores it).
     pub fn push(&self, s: &Arc<Snapshot>, text: FrameText) {
         let now = Instant::now();
+        if let Ok(mut t) = self.ticks.lock() {
+            let at = t.1;
+            t.0[at] = (s.update, crate::media::updates());
+            t.1 = (at + 1) % TICK_MARKS;
+        }
         let Ok(mut p) = self.pair.lock() else { return };
         if let Some(at) = p.at {
             let dt = now.duration_since(at).as_secs_f64().clamp(0.001, 0.5);
@@ -66,6 +76,15 @@ impl Snapshots {
             bytes: OnceLock::new(),
         }));
         p.at = Some(now);
+    }
+
+    /// The last snapshots' update numbers with the game's ticks (`Sg_MainLoop` calls, 30 a second at 1×) when each
+    /// came, oldest first. A snapshot's `update` counts the host's frames, which run one or more ticks each: the drawn
+    /// game time is the ticks, interpolated between the two snapshots drawn (B18's sync check).
+    #[must_use]
+    pub fn ticks(&self) -> Vec<(u32, u32)> {
+        let Ok(t) = self.ticks.lock() else { return Vec::new() };
+        (0..TICK_MARKS).map(|k| t.0[(t.1 + k) % TICK_MARKS]).filter(|m| *m != (0, 0)).collect()
     }
 
     /// The newest update number, or -1 before the first snapshot.
@@ -180,6 +199,21 @@ pub fn observe(shared: &ffx_host::exec::Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each snapshot is kept with the game's ticks when it came (a host frame runs one or more ticks), newest last.
+    #[test]
+    fn each_snapshot_keeps_the_games_ticks_when_it_came() {
+        let s = Snapshots::default();
+        assert!(s.ticks().is_empty());
+        for u in 1..=20u32 {
+            s.push(&Arc::new(Snapshot { update: u, ..Snapshot::default() }), FrameText::default());
+        }
+        let t = s.ticks();
+        assert_eq!(t.len(), TICK_MARKS, "the last {TICK_MARKS} only");
+        assert_eq!(t.first().map(|m| m.0), Some(20 - TICK_MARKS as u32 + 1));
+        assert_eq!(t.last().map(|m| m.0), Some(20), "oldest first");
+        assert!(t.windows(2).all(|w| w[1].1 >= w[0].1), "ticks never go back");
+    }
 
     #[test]
     fn the_newest_two_with_their_encoding() {

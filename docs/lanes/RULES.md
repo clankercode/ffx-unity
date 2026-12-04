@@ -65,7 +65,11 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   installed and never rebuilds it, and `native.sh test` doesn't install one either (2026-12-04: a lane's player
   ran a plug-in hours older than its native tests). `install-unity` installs only the plug-in your own worktree's
   last `build` produced (kept in `.build/native/`, with the commit it was built at), never the shared Cargo
-  target's, which holds whichever lane built last; it refuses if your worktree hasn't built one. The tools share
+  target's, which holds whichever lane built last; it refuses if your worktree hasn't built one. Cargo can't
+  tell checkouts apart in the shared target (same fingerprint, freshness by file time), so `native.sh` makes
+  your crates newer whenever another checkout built last ("native: the shared Cargo target was last built from
+  another checkout"; 2026-12-05: a build got another lane's plug-in and test binary). Before trusting a run, check
+  your installed plug-in has your change (`nm -D` for a new export, `strings` for a new log line). The tools share
   what must be machine-wide through the main tree (`tools/shared.sh`): the Unity lock (one heavy
   Unity job on the machine at a time), the reference pictures (`.scratch/refs`) and the Cargo
   target. Your `.scratch/` (logs, your Unity mirror, whose first build takes several minutes)

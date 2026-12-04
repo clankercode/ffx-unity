@@ -21,6 +21,9 @@ pub(crate) static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
 enum Job {
     Party([u8; 8]),
     Request(Request),
+    /// The self-check's full Overdrive gauge for this actor, at the battle's
+    /// first turn menu (`crate::battle::fill_gauge_for_self_check`).
+    FullGauge(u32, u32),
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -126,6 +129,15 @@ fn discount_hold(shared: &Shared, held: f64) {
             mem.write(PLAY_TIME_LAST, (f64::from(stamp) - held) as f32);
         }
     }
+}
+
+/// Whether the game is parked at its frame boundary (FFXU's pause, the Esc menu): the movie's read hook stops feeding
+/// its sound then, since the FMOD thread that reads it is not parked (B18).
+pub(crate) fn parked() -> bool {
+    FRAME_JOBS.get().is_some_and(|(b, _)| {
+        let s = b.state();
+        s.parked && s.requested
+    })
 }
 
 // TrophyGetError is the first unconditional call inside the original animate
@@ -386,6 +398,7 @@ impl Game {
     pub(crate) fn state(&self) -> Value {
         let shared = self.shared();
         let a = self.bridge.audio.stats();
+        let st = self.bridge.audio.stretch_stats();
         let (queued_ms, mean_ms) = crate::audio::latency(a.queued, a.mean_queued);
         let mut d = json!({
             "running": self.running(), "booted": shared.is_some(), "error": self.last_error(),
@@ -395,9 +408,23 @@ impl Game {
             "audio_mean_queued": a.mean_queued, "audio_pulled": a.pulled, "audio_dropped": a.dropped,
             "audio_queued_ms": queued_ms, "audio_mean_queued_ms": mean_ms,
             "audio_output_latency_ms": 0.0, "audio_latency_ms": mean_ms,
+            "audio_stretch_rate": st.rate, "audio_stretch_blocks": st.blocks, "audio_stretch_mean_us": st.mean_us, "audio_stretch_worst_us": st.worst_us, "audio_stretch_ms": 1000.0 * st.delay, "audio_stretch_max_ms": 1000.0 * st.latency as f64 / f64::from(crate::platform::AUDIO_RATE),
+            "audio_stretch_in": st.frames_in, "audio_stretch_out": st.frames_out, "audio_stretch_held": st.held, "audio_heard_frames": self.bridge.audio.heard_frames(), "audio_underrun_ms": self.bridge.audio.underrun_times().iter().map(|u| u.0).collect::<Vec<_>>(), "audio_underrun_updates": self.bridge.audio.underrun_times().iter().map(|u| u.1).collect::<Vec<_>>(), "audio_clock_ms": self.bridge.audio.clock_ms(), "audio_stretch_enabled": crate::stretch::enabled(), "audio_stretch_gap_ms": st.gap_ms, "audio_stretch_worst_gap_ms": st.worst_gap_ms, "audio_stretch_switches": st.switches, "audio_stretch_start_ms": st.starts.iter().map(|x| x.0).collect::<Vec<_>>(), "audio_stretch_start_updates": st.starts.iter().map(|x| x.1).collect::<Vec<_>>(), "audio_stretch_start_queued": st.starts.iter().map(|x| x.2).collect::<Vec<_>>(), "audio_stretch_switch_step": st.switch_step, "audio_stretch_join_step": st.join_step,
             "keys": self.bridge.keys_down(), "message_boxes": self.bridge.message_boxes()
                 .into_iter().map(|(t, m)| format!("{t}: {m}")).collect::<Vec<_>>(),
         });
+        // what each underrun found (beside the literal: one more key there passes `json!`'s recursion limit)
+        let found = self.bridge.audio.underrun_details();
+        d["audio_underrun_had"] = json!(found.iter().map(|u| u.0).collect::<Vec<_>>());
+        d["audio_underrun_asked"] = json!(found.iter().map(|u| u.1).collect::<Vec<_>>());
+        d["audio_underrun_since_push_us"] = json!(found.iter().map(|u| u.2).collect::<Vec<_>>());
+        d["movie_slips"] = json!(crate::media::movie_slips());
+        let (gap_frames, short_reads) = crate::media::movie_gaps();
+        d["movie_gap_frames"] = json!(gap_frames);
+        d["movie_short_reads"] = json!(short_reads);
+        let marks = crate::snapshots::global().ticks();
+        d["snapshot_updates"] = json!(marks.iter().map(|m| m.0).collect::<Vec<_>>());
+        d["snapshot_ticks"] = json!(marks.iter().map(|m| m.1).collect::<Vec<_>>());
         if let Some(s) = shared {
             let snap = crate::state::snapshot(&s);
             d["updates"] = json!(snap.updates);
@@ -451,12 +478,14 @@ impl Game {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *pending = speed;
-        if let Some(s) = self.shared() {
+        let speed = if let Some(s) = self.shared() {
             s.clock.set_speed(speed);
             s.clock.speed()
         } else {
             speed
-        }
+        };
+        crate::stretch::set_requested(speed);
+        speed
     }
 
     pub(crate) fn set_fast(&mut self, enabled: bool) -> bool {
@@ -541,6 +570,16 @@ impl Game {
     pub(crate) fn set_battle_party(&mut self, party: [u8; 8]) -> bool {
         self.enqueue(Job::Party(party))
     }
+
+    /// Queues the self-check's full Overdrive gauge for `actor`; refused at
+    /// once outside a self-check (lane B21).
+    pub(crate) fn fill_gauge_for_self_check(&mut self, actor: u32) -> bool {
+        if !crate::battle::self_check_running(std::env::args_os()) {
+            eprintln!("ffx: full Overdrive gauge refused: no self-check is running");
+            return self.fail("full Overdrive gauge refused: no self-check is running");
+        }
+        self.enqueue(Job::FullGauge(actor, 0))
+    }
 }
 
 /// Why the game failed to boot or ended with an error, else the last rejected
@@ -586,8 +625,41 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         let Some(shared) = weak.upgrade() else { return };
+        // a full gauge waits for the battle's first turn menu (its depth byte 0)
+        let (jobs, later): (Vec<Job>, Vec<Job>) = jobs.into_iter().partition(|j| {
+            !matches!(j, Job::FullGauge(..)) || crate::battle::first_turn_menu(shared.arena())
+        });
+        if !later.is_empty() {
+            inbox
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(later);
+        }
         for job in jobs {
             match job {
+                Job::FullGauge(actor, tries) => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let done = crate::battle::fill_gauge_for_self_check(
+                        &mut mem,
+                        crate::battle::self_check_running(std::env::args_os()),
+                        actor,
+                    );
+                    // the actor's record may still be filling in at the first menu: asked again for 600 updates
+                    if done.as_ref().is_err_and(|e| e.contains("no full mark")) && tries < 600 {
+                        inbox
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(Job::FullGauge(actor, tries + 1));
+                        continue;
+                    }
+                    let line = done.unwrap_or_else(|e| e);
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
                 Job::Party(party) => {
                     shared.arena().write_bytes(0x0113_07e8, &party);
                     if let Ok(mut v) = results.lock() {
@@ -676,6 +748,7 @@ fn run_game(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         s.clock.set_speed(*speed);
+        crate::stretch::set_requested(s.clock.speed());
         if let Ok(mut slot) = shared.lock() {
             *slot = Some(Arc::clone(s));
         }
