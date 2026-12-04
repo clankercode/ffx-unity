@@ -158,10 +158,11 @@ namespace FFXU.Runtime
                 }
                 else if (!_pending || _pendingW != width || _pendingH != height)
                 { _pending = true; _pendingW = width; _pendingH = height; _pendingSince = now; }
-                else if (now - _pendingSince >= SettleSeconds)
+                else if (now - _pendingSince >= WindowApply.ExpireSeconds)
                 {
-                    // The window never arrived at the size we applied. That is the window manager, not a choice,
-                    // and it must not block a later hand resize.
+                    // The window never arrived at the size we applied. That is the compositor, not a choice,
+                    // and it must not block a later hand resize. Same wait as the apply: a configure can undo
+                    // SetResolution for a moment, and that moment is not a give-up.
                     _expect = false; _opened = true; _openW = width; _openH = height; _openSince = now; _pending = false;
                 }
                 return false;
@@ -200,34 +201,43 @@ namespace FFXU.Runtime
     }
 
     /// <summary>
-    /// A size this run asked the window for. On Wayland the first <c>SetResolution</c> is applied, then a configure
-    /// already in the queue puts the opening size back, in the same frame. Ask again for a few frames, then stop,
-    /// so a window the compositor will not resize is not fought every frame. Already there: no call (a second one flashes).
+    /// A size this run asked the window for. The compositor's configure is the authority: after
+    /// <c>SetResolution</c>, a configure already in the queue can put the opening size back. Re-apply when a
+    /// configure reports a size that is not the request, until the window reports the request or
+    /// <see cref="ExpireSeconds"/> pass. Then give up, and do not save that size. A sample at the moment of the
+    /// apply is not a new configure. A later sample is, even with the same numbers. Already there: no call (a second one flashes).
     /// </summary>
     internal struct WindowApply
     {
-        internal const int Tries = 8;
+        internal const double ExpireSeconds = 2;
         internal int Width, Height, Mode;
         internal bool Pending;
-        private int _left;
+        private double _until, _appliedAt;
 
-        internal bool Request(int width, int height, int mode, int screenW, int screenH, int screenMode)
+        internal bool Request(int width, int height, int mode, int screenW, int screenH, int screenMode, double now)
         {
             Width = width;
             Height = height;
             Mode = mode;
             if (screenW == width && screenH == height && screenMode == mode) { Pending = false; return false; }
             Pending = true;
-            _left = Tries;
+            _until = now + ExpireSeconds;
+            _appliedAt = now;
             return true;
         }
 
-        internal bool Again(int screenW, int screenH, int screenMode)
+        /// <summary>
+        /// True when a sample later than the apply reports a size that is not the request. The same moment is not a
+        /// new configure (the apply has not been answered yet). A later sample is, even when the numbers match the
+        /// last one: the compositor sent the opening size again.
+        /// </summary>
+        internal bool OnConfigure(int screenW, int screenH, int screenMode, double now)
         {
             if (!Pending) return false;
             if (screenW == Width && screenH == Height && screenMode == Mode) { Pending = false; return false; }
-            if (_left <= 1) { Pending = false; return false; }
-            _left--;
+            if (now >= _until) { Pending = false; return false; }
+            if (now <= _appliedAt) return false;
+            _appliedAt = now;
             return true;
         }
     }
