@@ -84,10 +84,32 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// </summary>
         internal static float WeaponFromHand(StateView3D world, RagdollBody body)
         {
-            if (body.WeaponSlot < 0 || world.ActorModel((ushort)body.WeaponSlot) is not { } drawn) return -1;
-            var parts = Vector3.zero; int count = 0;
-            foreach (var part in drawn.Parts) if (part.Renderer.enabled) { parts += part.Renderer.bounds.center; count++; }
-            return count == 0 ? -1 : (parts / count - body.Bones[body.WeaponBone].position).magnitude;
+            if (body.WeaponSlot < 0 || !WeaponTip(world, (ushort)body.WeaponSlot, out var tip)) return -1;
+            var hand = body.Bones[body.WeaponBone];
+            // the tip where the hand holds it now, against where it held it at the fall
+            return (Quaternion.Inverse(hand.rotation) * (tip - hand.position) - body.WeaponTip).magnitude;
+        }
+
+        /// <summary>
+        /// The weapon's skinned bone farthest from its root, in the world: the blade's tip as drawn (a skinned mesh's
+        /// renderer bounds do not follow its bones; the bones are what it is drawn with). False without bones.
+        /// </summary>
+        private static bool WeaponTip(StateView3D world, ushort slot, out Vector3 tip)
+        {
+            tip = default;
+            if (world.ActorModel(slot) is not { } drawn || world.ActorRoot(slot) is not { } root) return false;
+            float most = -1;
+            foreach (var part in drawn.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer skin || !skin.enabled) continue;
+                foreach (var bone in skin.bones)
+                {
+                    if (bone == null) continue;
+                    float d = (bone.position - root.position).sqrMagnitude;
+                    if (d > most) { most = d; tip = bone.position; }
+                }
+            }
+            return most >= 0;
         }
         public uint LastHandBackUpdate, LastReviveUpdate;
         public double HookMs, HookMsMost, HookStepMs, HookFollowMs;
@@ -646,17 +668,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 int bone = Array.IndexOf(body.Elements, (int)w.ParentBone);
                 if (bone < 0 || world.ActorRoot(w.Slot) is not { } weaponRoot || !weaponRoot.gameObject.activeInHierarchy) continue;
                 body.WeaponSlot = w.Slot; body.WeaponBone = bone;
-                // as drawn last frame: the weapon's root in the bone's space (no guess at the game's conventions)
-                body.WeaponGrip = body.Bones[bone].worldToLocalMatrix * weaponRoot.localToWorldMatrix;
+                // as drawn last frame: the weapon's root in the hand's frame, rotations and world units only
+                var hand = body.Bones[bone];
+                var handTurn = Quaternion.Inverse(hand.rotation);
+                body.WeaponGripAt = handTurn * (weaponRoot.position - hand.position);
+                body.WeaponGripTurn = handTurn * weaponRoot.rotation;
                 body.WeaponOver.RootPosition = weaponRoot.position; body.WeaponOver.RootRotation = weaponRoot.rotation;
                 world.SetOverride(w.Slot, body.WeaponOver);
-                // where the weapon's drawn parts are against the hand (a weapon drawn away from the hand shows here)
-                var parts = Vector3.zero; int count = 0;
-                if (world.ActorModel(w.Slot) is { } drawn) foreach (var part in drawn.Parts) if (part.Renderer.enabled) { parts += part.Renderer.bounds.center; count++; }
-                var hand = body.Bones[bone].position;
-                Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}) on element {w.ParentBone}: the hand at {hand:F1}, the weapon's root {weaponRoot.position:F1} "
-                    + $"({(weaponRoot.position - hand).magnitude:F1} from it), its parts' middle {(count > 0 ? (parts / count).ToString("F1") : "none drawn")}"
-                    + $"{(count > 0 ? $" ({(parts / count - hand).magnitude:F1} from the hand)" : "")}");
+                body.WeaponTip = WeaponTip(world, w.Slot, out var tip) ? Quaternion.Inverse(hand.rotation) * (tip - hand.position) : Vector3.zero;
+                Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}) on element {w.ParentBone}: its root {(weaponRoot.position - hand.position).magnitude:F1} "
+                    + $"from the hand, its farthest bone {body.WeaponTip.magnitude:F1}");
                 return;
             }
         }
@@ -669,10 +690,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             {
                 if (body.WeaponSlot < 0) continue;
                 if (world.OverrideOf((ushort)body.WeaponSlot) != body.WeaponOver) { body.WeaponSlot = -1; continue; }
-                var m = body.Bones[body.WeaponBone].localToWorldMatrix * body.WeaponGrip;
-                var forward = (Vector3)m.GetColumn(2); var up = (Vector3)m.GetColumn(1);
-                body.WeaponOver.RootPosition = m.GetColumn(3);
-                if (forward.sqrMagnitude > 1e-10f && up.sqrMagnitude > 1e-10f) body.WeaponOver.RootRotation = Quaternion.LookRotation(forward, up);
+                // rigid: the weapon's root keeps its place and turn in the hand's frame (rotations and world units only;
+                // a matrix taken apart into a look rotation lost the model's flip, and the blade pointed the other way)
+                var hand = body.Bones[body.WeaponBone];
+                body.WeaponOver.RootPosition = hand.position + hand.rotation * body.WeaponGripAt;
+                body.WeaponOver.RootRotation = hand.rotation * body.WeaponGripTurn;
                 // the weapon was placed before this frame's bones: put it where the hand is now
                 if (world.ActorRoot((ushort)body.WeaponSlot) is { } root) root.SetPositionAndRotation(body.WeaponOver.RootPosition, body.WeaponOver.RootRotation);
             }
