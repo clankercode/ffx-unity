@@ -114,7 +114,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float fa = max(fpv.y / 1.6, 1e-4), fm = max(fpv.x / 3.1, 1e-6);
                 // strong by the light, gone at the tail; the ribbon's own edges never show
                 float fade = pow(saturate(1 - share), 0.95) * saturate(share * 40 + 0.25) * lit;
-                float edges = smoothstep(1.0, 0.5, abs(across));
+                float edges = Sqr(smoothstep(1.0, 0.25, abs(across)));
                 if (fade * edges < 0.002) return 0;
 
                 // the smoke's own coordinates: when it was made (along), across, and time
@@ -144,15 +144,18 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float wj = wpx + (1 - keep) * 0.8 * spread / fa;
                     // the line itself, and the smoke it lights round it (a soft glow some pixels wide, wider as it spreads)
                     float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj) + 0.22 * exp(-Sqr(d / (wj * 4.0 + 6.0)));
-                    col += Pal(hue + 0.21 * j + share * 0.55 + t * 0.05 + w.y * 0.35) * strand * norm * facing;
+                    col += Pal(hue + 0.17 * j + share * 1.1 + t * 0.05 + w.y * 0.45) * strand * norm * facing;
                 }
-                col *= 3.6;
+                // the light's energy running back along its smoke: slow waves of brightness, made at the light and
+                // carried down the trail as the smoke ages
+                float wave = 0.7 + 0.6 * pow(0.5 + 0.5 * sin(6.2832 * (share * 2.2 - t * 0.9) + seed * 20.0), 3.0);
+                col *= 3.6 * wave;
 
                 // the smoke the strands leave, sliced by the light: faint caustic lines of the warped noise, growing
                 // as the smoke spreads, broken where the smoke is thin
                 float3 q = p + (0.35 + 1.5 * share) * float3(w.x, w.y, 0.4 * w.x);
                 float n = Fbm(q, 4, fp) * 1.15 + 0.5;
-                float body = saturate((Fbm(q * 0.55 + float3(11, 5, 2), 2, fp) + 0.02) * 3.0);
+                float body = saturate((Fbm(q * 0.55 + float3(11, 5, 2), 2, fp) - 0.02) * 3.6);
                 float sharp = saturate(1.25 - fp * 2.2);
                 float sig = 0.018 + 0.03 * share + 0.06 * fp;
                 float fil = (exp(-Sqr((n - 0.5) / sig)) + 0.45 * exp(-Sqr((n - 0.35) / (sig * 1.3)))) * body * sharp;
@@ -191,14 +194,14 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float pulse = 0.7 + 0.3 * breath + 0.06 * sin(t * 13.7 + seed * 13);
                 float2 px = xy * extent;
                 float r = rn * extent / (0.85 + 0.25 * breath);
-                float3 tint = Pal(hue + t * 0.05);
+                float3 tint = Pal(hue + 0.1 * sin(t * 0.7 + seed * 9.0));
                 float3 col = 0;
-                col += exp(-Sqr(r / 1.8)) * 4.5;                              // the white heart, small
-                col += exp(-Sqr(r / 4.5)) * 1.3 * tint;                       // its glow, in its own colour
+                col += exp(-Sqr(r / 1.5)) * 3.2 * lerp(tint, 1, 0.6);                              // the white heart, small
+                col += exp(-Sqr(r / 4.5)) * 1.6 * tint;                       // its glow, in its own colour
                 col += exp(-r / 6.0) * 0.18 * tint;                            // the corona
                 col += exp(-Sqr(r / 16.0)) * 0.05 * tint;                     // the halo, gone well before the quad's edge
                 // a faint level streak, as a lens draws from a bright point
-                col += exp(-Sqr(px.y / 0.7)) * exp(-abs(px.x) / 20.0) * 0.14 * lerp(tint, 1, 0.3);
+                col += exp(-Sqr(px.y / 0.7)) * exp(-abs(px.x) / (8.0 + 14.0 * breath)) * 0.08 * breath * lerp(tint, 1, 0.3);
                 // a broken rainbow ring, very faint: arcs, not a plain circle
                 float ang = atan2(px.y, px.x);
                 float arcs = saturate(0.5 + 0.8 * sin(ang * 3.0 + seed * 30 + t * 0.7));
@@ -213,9 +216,10 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float2 xy = a.xy;
                 float rn = length(xy);
                 float window = smoothstep(1.0, 0.8, rn);
-                float fade = Sqr(1 - k) * saturate(a.z * 30);
+                // a soft bloom in (no hard pop), then a slow fade
+                float fade = Sqr(1 - k) * smoothstep(0.0, 0.16, a.z);
                 float3 warm = float3(0.95, 0.75, 1.0);
-                float3 col = exp(-Sqr(rn / (0.05 + 0.08 * k))) * 3.0 * lerp(warm, 1, 0.6);
+                float3 col = exp(-Sqr(rn / (0.05 + 0.08 * k))) * 1.8 * lerp(warm, 1, 0.4);
                 col += exp(-Sqr(rn / 0.3)) * 0.25 * warm;
                 // rays: eight, uneven, turning a little as they fade
                 float ang = atan2(xy.y, xy.x) + k * 0.3;

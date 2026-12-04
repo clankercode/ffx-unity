@@ -382,7 +382,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 lastSide = side;
                 _side[i] = side;
                 float since = age - _ages[i], share = Mathf.Clamp01(since / PyreFlight.History);
-                float half = b.Radius * (0.035f + 0.3f * Mathf.Pow(share, 0.75f));
+                float half = b.Radius * (0.035f + 0.24f * Mathf.Pow(share, 0.75f));
                 // no wider than the turn is tight (wider, the inner edge folds back on itself and shows as a fan of spikes)
                 if (i > 0 && i < n - 1)
                 {
