@@ -111,7 +111,9 @@ namespace FFXU.Runtime.UI
                 // pointer (a list opening, a help line growing) send it an enter but no move, so they don't pick.
                 row.Element.RegisterCallback<PointerMoveEvent>(e =>
                 {
-                    if (e.pointerType != PointerType.mouse || _hovered == i) return;
+                    if (e.pointerType != PointerType.mouse) return;
+                    // the same row again picks only when keys moved the game's cursor off it and no walk is under way
+                    if (_hovered == i && (_cursor == i || _intent.Target >= 0)) return;
                     _hovered = i;
                     Select(i, false);
                 });
