@@ -83,7 +83,10 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float s = 0, a = 0.5, f = 1;
                 for (int i = 0; i < octaves; i++)
                 {
-                    s += a * Noise(p) * saturate(1.6 - fp * f * 3.0);
+                    // this octave and every finer one are gone at this footprint: stop (the same picture, cheaper far away)
+                    float keep = saturate(1.6 - fp * f * 3.0);
+                    if (keep <= 0) break;
+                    s += a * Noise(p) * keep;
                     // a turn between octaves, so no axis shows
                     p = float3(0.80 * p.x - 0.60 * p.z, p.y, 0.60 * p.x + 0.80 * p.z) * 2.03 + float3(5.1, 1.7, 9.3);
                     a *= 0.5; f *= 2.03;
@@ -151,7 +154,9 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float wj = wpx + (1 - keep) * 0.8 * spread / fa;
                     // the line itself, and the smoke it lights round it (a soft glow some pixels wide, wider as it spreads)
                     float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj) + 0.08 * exp(-Sqr(d / (wj * 2.5 + 2.0)));
-                    col += Pal(hue + 0.17 * j + share * 1.1 + t * 0.05 + w.y * 0.45) * strand * norm * facing;
+                    // most of a wide ribbon is far from any one strand: its colour is worked out only where it shows
+                    [branch] if (strand > 0.002)
+                        col += Pal(hue + 0.17 * j + share * 1.1 + t * 0.05 + w.y * 0.45) * strand * norm * facing;
                 }
                 // the light's energy running back along its smoke: slow waves of brightness, made at the light and
                 // carried down the trail as the smoke ages
@@ -161,16 +166,20 @@ Shader "FFXU/Remaster/PyreSmoke"
                 // the smoke the strands leave, sliced by the light: faint caustic lines of the warped noise, growing
                 // as the smoke spreads, broken where the smoke is thin
                 float3 q = p + (0.35 + 1.5 * share) * float3(w.x, w.y, 0.4 * w.x);
-                float n = Fbm(q, 3, fp) * 1.2 + 0.5;
+                // the body first: it is nothing over about half the smoke, and there the finer noise is not paid for
                 float body = saturate((Fbm(q * 0.55 + float3(11, 5, 2), 1, fp) * 1.2 - 0.02) * 3.6);
-                float sharp = saturate(1.25 - fp * 2.2);
-                float sig = 0.018 + 0.03 * share + 0.06 * fp;
-                float fil = (exp(-Sqr((n - 0.5) / sig)) + 0.45 * exp(-Sqr((n - 0.35) / (sig * 1.3)))) * body * sharp;
-                // where the lines are too fine for the pixels they fade, and what they would have lit goes into the
-                // body instead (a far fiend's smoke keeps its glow, not just hair-lines)
-                float haze = lerp(smoothstep(0.4, 0.9, n), smoothstep(0.15, 0.85, n), 1 - sharp) * body * (0.22 + 1.0 * (1 - sharp));
                 float sheet = exp(-Sqr(across) * 3.2) * smoothstep(0.0, 0.25, share);
-                col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * (fil * 8.0 + haze * 3.0) * sheet;
+                [branch] if (body * sheet > 0)
+                {
+                    float n = Fbm(q, 3, fp) * 1.2 + 0.5;
+                    float sharp = saturate(1.25 - fp * 2.2);
+                    float sig = 0.018 + 0.03 * share + 0.06 * fp;
+                    float fil = (exp(-Sqr((n - 0.5) / sig)) + 0.45 * exp(-Sqr((n - 0.35) / (sig * 1.3)))) * body * sharp;
+                    // where the lines are too fine for the pixels they fade, and what they would have lit goes into the
+                    // body instead (a far fiend's smoke keeps its glow, not just hair-lines)
+                    float haze = lerp(smoothstep(0.4, 0.9, n), smoothstep(0.15, 0.85, n), 1 - sharp) * body * (0.22 + 1.0 * (1 - sharp));
+                    col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * (fil * 8.0 + haze * 3.0) * sheet;
+                }
 
                 // motes: now and then a glint caught in the smoke, twinkling
                 float cell = floor(made * 12.0);
@@ -214,9 +223,13 @@ Shader "FFXU/Remaster/PyreSmoke"
                 // a faint level streak, as a lens draws from a bright point
                 col += exp(-Sqr(px.y / 0.7)) * exp(-abs(px.x) / (6.0 + 8.0 * breath)) * 0.08 * breath * lerp(tint, 1, 0.3);
                 // a broken rainbow ring, very faint: arcs, not a plain circle
-                float ang = atan2(px.y, px.x + 1e-5);   // atan2(0, 0) is undefined on GL
-                float arcs = saturate(0.5 + 0.8 * sin(ang * 3.0 + seed * 30 + t * 0.7));
-                col += exp(-Sqr((length(px) - 22.0) / 1.6)) * pow(arcs, 6.0) * 0.02 * Pal(ang * 0.16 + hue);
+                float ring = exp(-Sqr((length(px) - 22.0) / 1.6));
+                [branch] if (ring > 0.001)
+                {
+                    float ang = atan2(px.y, px.x + 1e-5);   // atan2(0, 0) is undefined on GL
+                    float arcs = saturate(0.5 + 0.8 * sin(ang * 3.0 + seed * 30 + t * 0.7));
+                    col += ring * pow(arcs, 6.0) * 0.02 * Pal(ang * 0.16 + hue);
+                }
                 return col * lit * pulse * window;
             }
 
