@@ -48,7 +48,7 @@ infrequent asset fetches return exact-sized copies.
 
 The topology overload of `EffectDrawsInto` copies unchanged FXDR and one
 parallel topology byte per draw from a single held call. Byte 1 means indexed
-lines; 0 retains the legacy triangle path. A topology length of −1 means the
+lines; 0 retains the legacy triangle path. A topology length of -1 means the
 running ABI 3 plugin predates this additive export.
 
 Unity 6000.3's .NET Standard 2.1 Mono player does not ship `System.Text.Json`
