@@ -508,10 +508,12 @@ namespace FFXU.Runtime.SelfTests
                 h = (h ^ (ulong)(int)Math.Round(a.Position.x * 2)) * 1099511628211UL;
                 h = (h ^ (ulong)(int)Math.Round(a.Position.z * 2)) * 1099511628211UL;
             }
+            bool hasOpenMsg = false;
             for (int i = 0; i < s.Messages.Count; i++)
             {
                 var m = s.Messages[i];
                 if (m.State == 0) continue;
+                hasOpenMsg = true;
                 h = (h ^ m.Window) * 1099511628211UL;
                 h = (h ^ m.State) * 1099511628211UL;
                 h = (h ^ m.Mode) * 1099511628211UL;
@@ -523,6 +525,10 @@ namespace FFXU.Runtime.SelfTests
                     h = (h ^ m.Text[m.Text.Length - 1]) * 1099511628211UL;
                 }
             }
+            // Only count EventFrame during non-interactive cutscene playback with no open dialogue,
+            // so a stuck dialogue box or idle field state still trips the 5s stall check.
+            if (!hasOpenMsg && !s.World.PlayerControl && s.World.Map != PcMenuRouting.TitleMap && s.World.Map != 0)
+                h = (h ^ s.World.EventFrame) * 1099511628211UL;
             if (_progressAt < 0 || h != _lastProgressKey)
             {
                 _lastProgressKey = h;
