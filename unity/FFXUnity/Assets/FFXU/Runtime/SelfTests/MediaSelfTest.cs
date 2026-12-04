@@ -151,7 +151,8 @@ namespace FFXU.Runtime
             if (_misuse.Length > 0) { Finish(false, _misuse); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             int seconds = Math.Max(2, GameSettings.Int("media-seconds", 5));
-            double limit = _movie ? (_natural ? 300 : 180) : seconds + 90;
+            // From the title the prologue's scenes (campfire, Zanarkand) play out at ×1 before the opening movie.
+            double limit = _movie ? (_fromTitle ? 1200 : _natural ? 300 : 180) : seconds + 90;
             if (now - _started > limit) { Finish(false, $"timed out (movie phase {_moviePhase})"); return; }
             var host = GameHost.Instance;
             var game = host?.Game;
