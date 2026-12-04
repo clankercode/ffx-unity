@@ -237,6 +237,12 @@ entry, move it into that lane's brief and delete it here.
   textures: moving 3D objects show it too. Likely the same cause as the item below (FFXU draws the newest game
   update, and interpolates characters but maybe not map objects or effects). Measure with save 15 at x1/x2/x4 on
   x-left. **Group with:** the effect texture frames item below.
+- **Opening movie (OPN, room 371) at ×2: not run live; needs the prologue walked or a save before it**
+  (movie-speed slice 3, 2026-12-05). The self-test's `--movie-from-title` gets from the title through the
+  campfire to znkd06/znkd10/znkd05, then stalls: the Zanarkand prologue needs Tidus walked, Confirm taps can't
+  do it, no developer save is before OPN, and map jump is disabled. OPN takes the same decode-skip and ×2 cap path
+  as every other full-screen movie. The lead asks the owner to watch it at ×2 in the next build. To run it live:
+  walk the prologue with `MapSelfTest`'s exit walker, or use a save from before the opening.
 - **Battle effects' animated textures lose frames at higher game speed** (owner, 2026-12-04: "the faster the
   speed, the fewer frames of the texture are drawn, so it gets more framier"). At x2 and 60 fps every game frame
   should still be drawn, at x4 and 120 fps the same, and so on. Likely cause: FFXU draws the effects only from the
