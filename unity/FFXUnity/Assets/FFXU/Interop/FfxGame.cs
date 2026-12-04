@@ -352,6 +352,8 @@ namespace FFXU.Interop
         [SerializeField] private long[] snapshot_updates = Array.Empty<long>(), snapshot_ticks = Array.Empty<long>();
         [SerializeField] private long movie_slips;
         [SerializeField] private long movie_undecoded_packets;
+        [SerializeField] private double movie_gap_frames;
+        [SerializeField] private long movie_short_reads;
         [SerializeField] private long movie_undecoded_frames;
         [SerializeField] private long[] audio_stretch_start_ms = Array.Empty<long>(), audio_stretch_start_updates = Array.Empty<long>(), audio_stretch_start_queued = Array.Empty<long>();
         [SerializeField] private double audio_stretch_switch_step, audio_stretch_join_step, audio_stretch_gap_ms, audio_stretch_worst_gap_ms;
@@ -420,6 +422,9 @@ namespace FFXU.Interop
         /// (B18 slice 3; 0 with --game-movie-decode).</summary>
         public long MovieUndecodedPackets => movie_undecoded_packets;
         public long MovieUndecodedFrames => movie_undecoded_frames;
+        /// <summary>Silence the movie's reader left in its stream after its sound began: frames, and reads that came short.</summary>
+        public double MovieGapFrames => movie_gap_frames;
+        public long MovieShortReads => movie_short_reads;
         /// <summary>The stretch's first starts: times (ms on <see cref="AudioClockMs"/>'s clock), game updates, and frames
         /// queued after the starting push.</summary>
         public long[] AudioStretchStartMs => audio_stretch_start_ms;

@@ -1774,6 +1774,45 @@ mod tests {
         (crossed / 1600.0).ceil() * 1600.0 + late
     }
 
+    /// The movie's voice read as the game runs at `speed`: one read per game update (as `EventSystem::update` reads),
+    /// each update mixing 1600 frames, the read late by up to an update; at every speed the heard movie sound tracks
+    /// the mix within a mix block.
+    #[test]
+    fn the_movies_heard_sound_tracks_the_mix_at_every_game_speed() {
+        let mut worsts = Vec::new();
+        for speed in [1.0_f64, 2.0, 4.0, 8.0] {
+            let (sound, start) = (0x1_2501, 96_000.0);
+            let mut c = MovieClock::default();
+            c.read(sound, 40_000.0, CHUNK_FRAMES);
+            c.read(sound, 40_000.0, CHUNK_FRAMES);
+            let mut mixed = start;
+            let mut reads = 2_u32;
+            let mut worst = 0.0_f64;
+            // 60 s of movie at this speed: the mix pushes a block per update; a chunk is read at the first update after
+            // the voice passed its start (reads - 2 chunks), late by a pseudo-random part of that update
+            let mut seed = 0x2545_f491_u32;
+            while mixed < start + 60.0 * 48_000.0 {
+                mixed += 1600.0;
+                while start + f64::from(reads - 1) * CHUNK_FRAMES <= mixed {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    let late = f64::from(seed % 1600);
+                    reads += 1;
+                    c.read(sound, mixed + late / speed.max(1.0), CHUNK_FRAMES);
+                }
+                // heard: the mix as played, a block behind what is pushed
+                let heard = mixed - 1600.0;
+                if heard > start + 4.0 * CHUNK_FRAMES {
+                    let MovieHeard::At(at) = c.heard(heard) else { panic!("anchored at ×{speed}") };
+                    worst = worst.max((at - (heard - start)).abs());
+                }
+            }
+            worsts.push((speed, worst, c.slips()));
+        }
+        assert!(worsts.iter().all(|w| w.1 <= 3_200.0 && w.2 == 0), "heard off the mix (speed, worst frames, slips): {worsts:?}");
+    }
+
     #[test]
     fn the_movies_heard_sound_is_where_its_reads_put_it_in_the_mix() {
         let (sound, start) = (0x1_2501, 96_000.0);
