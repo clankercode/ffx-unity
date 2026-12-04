@@ -56,15 +56,22 @@ int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);
 /* ffxu_battle_overdrive (lane B28): the Overdrive mini-game's window of the
  * newest update, read from the game's own records (docs/formats/overdrive.md);
- * the game reads the presses and applies the result itself. 64 bytes, little-endian:
- *    0 u32 magic "FXOD"        4 u16 version (1)        6 u16 bytes (64)
- *    8 u32 update             12 u8 kind (0 none, 1 Tidus's Swordplay)
+ * the game reads the presses and applies the result itself. 128 bytes, little-endian:
+ *    0 u32 magic "FXOD"        4 u16 version (2)        6 u16 bytes (128)
+ *    8 u32 update             12 u8 kind (0 none, 1 Tidus's Swordplay, 2 Auron's Bushido, 3 Lulu's Fury)
  *   13 u8 the shared timer (1 opened, 2 running)       14 i16 the window's state (1..10)
  *   16 f32 the time limit, s  20 f32 the time left, s   24 f32 the time the game shows
  *   28 i16[8] Swordplay's bar, the game's units: start, y, length, the zone's
  *      first and last point (inclusive), its width, the marker, its step a frame
- *   44 u8 the result (1 hit)  45.. 0
- * Writes 64 bytes to out (cap at least 64); returns 64, 0 without a game. */
+ *   44 u8 the result (1 hit / the whole sequence)
+ *   45 u8 Bushido: the sequence's length (at most 16)   46 i16 the buttons pressed so far
+ *   48 u16[16] Bushido's buttons (pad bits: 0x1000 up, 0x2000 right, 0x4000 down,
+ *      0x8000 left, 0x4 L1, 0x8 R1, 0x1 L2, 0x2 R2, 0x10 triangle, 0x20 circle,
+ *      0x40 cross, 0x80 square)
+ *   80 i16 Fury: the gauge    82 i16 its full width     84 u8 presses   85 u8 the level (hits)
+ *   86 u8 directions so far   87 u8 control (0 keyboard: Left and Right in turn; 1 the stick)
+ *   88 u8[16] the directions (4 right, 5 down, 6 left, 7 up)   104.. 0
+ * Writes 128 bytes to out (cap at least 128); returns 128, 0 without a game. */
 int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
 
 #endif
