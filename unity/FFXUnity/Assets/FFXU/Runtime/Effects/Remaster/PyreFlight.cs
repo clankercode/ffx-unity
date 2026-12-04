@@ -64,7 +64,7 @@ namespace FFXU.Runtime.Effects.Remaster
             f.Delay = 0.06f + 1.15f * Mathf.Pow((index + 0.5f * R(1)) / Mathf.Max(1, count), 0.9f);
             f.Life = 3.0f + 1.5f * R(2);
             f.Omega = (R(3) < 0.5f ? -1 : 1) * (0.55f + 0.85f * R(4));
-            f.Rise = 0.35f + 0.35f * R(5);
+            f.Rise = 0.45f + 0.35f * R(5);
             f.Kick = 0.3f + 0.45f * R(6);
             f.Hue = R(7);
             f.Size = 0.8f + 0.45f * R(8);
@@ -80,7 +80,8 @@ namespace FFXU.Runtime.Effects.Remaster
             float t = Mathf.Max(0, age);
             float theta = f.Theta0 + f.Omega * t + 0.4f * (Mathf.Sin(1.3f * t + f.Phase.x) - Mathf.Sin(f.Phase.x));
             float rho = f.Rho0 + radius * (f.Kick * (1 - Mathf.Exp(-t / 0.3f)) + 0.1f * t);
-            float y = f.Start.y + radius * (f.Rise * t + 0.09f * t * t);
+            // they rise, and faster as they go: spirits drawn upwards
+            float y = f.Start.y + radius * (f.Rise * t + 0.2f * t * t);
             float wander = radius * 0.24f * Mathf.Clamp01(t / 0.6f);
             // the spiral: a tight turn round its own path, a turn or two a second, as it rises
             float coil = radius * 0.2f * Mathf.Clamp01(t / 0.5f);
