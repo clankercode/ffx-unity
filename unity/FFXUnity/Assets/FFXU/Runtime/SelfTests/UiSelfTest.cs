@@ -14,7 +14,7 @@ namespace FFXU.Runtime.UI
         private enum Check { None, Menu, Battle, Ux, Title, Speed }
         private Check _check;
         private int _phase, _frame;
-        private double _entered, _started, _readySince = -1, _nextBattleInput;
+        private double _entered, _started, _readySince = -1, _nextBattleInput, _hideWaitFrom = -1;
         private string _shotDir;
         private readonly HashSet<string> _shots = new();
         private bool _picked, _finish;
@@ -158,8 +158,16 @@ namespace FFXU.Runtime.UI
                 case 3 when choice?.Cursor == 0 && now - _entered > 0.22:
                     Pointer(choice, 1, true, UnityEngine.UIElements.PointerType.touch); Next(now); break;
                 // ---- The PC menu (lane B7's steps 4-16) ----
+                case 4 when choice == null && s.World.PlayerControl && ui.Pause.Warm && now - _entered > 0.5
+                    && UserSettings.Current.AutoHideCursor && UnityEngine.Cursor.visible:
+                    // Escape waits for the idle hide, so phase 5 sees the menu show the cursor again (not one never hidden).
+                    if (_hideWaitFrom < 0) _hideWaitFrom = now;
+                    if (now - _hideWaitFrom > CursorPolicy.HideAfter + 2.5)
+                    { Finish(false, $"the cursor still shows {now - _hideWaitFrom:0.0} s into play with the mouse idle ({ui.MenuUpReasonForTest()})"); break; }
+                    break;
                 case 4 when choice == null && s.World.PlayerControl && ui.Pause.Warm && now - _entered > 0.5:
                     if (!_picked) { Finish(false, "the touch click did not pick option 1"); break; }
+                    if (UserSettings.Current.AutoHideCursor) Debug.Log("ffx selftest: ok   the cursor hid in play before Escape");
                     Debug.Log("ffx selftest: ok   the confirm picks option 1 (picked seen: True); the choice closed");
                     _uxKeyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
                     _uxKeyboard.MakeCurrent();
@@ -244,7 +252,8 @@ namespace FFXU.Runtime.UI
                     Finish(false, $"the gil request did not resolve within 5 s (applied {ui.Pause.AppliedGil})"); break;
                 case 15 when ui.Pause.Screen == "Home" && now - _entered > 0.25 && !_savesChecked:
                     // The owner's bug (2026-12-04): the load screen took clicks with no cursor. Open the Saves page
-                    // after the cursor has had time to hide, and see it shown there.
+                    // with the cursor hidden (the Esc menu kept it shown), and see the page show it again.
+                    UnityEngine.Cursor.visible = false;
                     ui.Pause.SelectHome(PauseView.HomeRow.Saves); _savesChecked = true; _entered = now; break;
                 case 15 when ui.SavesPageOpen && now - _entered > 0.3:
                     if (!UnityEngine.Cursor.visible || !ui.MenuUpForTest) { Finish(false, "the cursor is hidden on the Saves page"); break; }
