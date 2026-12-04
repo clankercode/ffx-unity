@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.Battle.Overdrive;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -19,6 +20,9 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _root, _safe, _party;
         private readonly BattlePortraits _portraits = new();
         private readonly CtbBar _bar;
+        /// <summary>Lane B28: the Overdrive mini-games' screens.</summary>
+        private readonly OverdriveScreens _overdrive;
+        internal OverdriveScreens Overdrive => _overdrive;
         private readonly List<Gauge> _gauges = new();
         private readonly List<int> _gaugeActors = new();
 
@@ -58,6 +62,7 @@ namespace FFXU.Runtime.UI
             _party.AddToClassList("battle-party");
             _party.style.right = BattleLayout.Margin; _party.style.bottom = BattleLayout.Margin;
             Ui.Show(_party, false);
+            _overdrive = new OverdriveScreens(_safe);
         }
 
         internal void Render(Snapshot s, UiText text)
@@ -95,6 +100,7 @@ namespace FFXU.Runtime.UI
                 MeasuredTicks += took; RenderTicks += took;
                 MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
+            _overdrive.Render(text.Game, s);
             if (_battle && !s.World.Battle) _portraits.Clear();
             _battle = s.World.Battle;
 
@@ -129,6 +135,7 @@ namespace FFXU.Runtime.UI
                 MeasuredTicks += took; TickTicks += took;
                 MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
+            _overdrive.Place(GameHost.Instance?.View.Alpha ?? 1f);
             if (_popCount == 0 || Ui.Camera == null) return;
             for (int i = 0; i < _popCount; i++)
             {

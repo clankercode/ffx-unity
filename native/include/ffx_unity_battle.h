@@ -54,5 +54,17 @@ int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
 /* A battler's name in the game's encoding, NUL-terminated (not UTF-8: decode
  * with ffxu_decode_text). Returns its byte length, 0 for none. */
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);
+/* ffxu_battle_overdrive (lane B28): the Overdrive mini-game's window of the
+ * newest update, read from the game's own records (docs/formats/overdrive.md);
+ * the game reads the presses and applies the result itself. 64 bytes, little-endian:
+ *    0 u32 magic "FXOD"        4 u16 version (1)        6 u16 bytes (64)
+ *    8 u32 update             12 u8 kind (0 none, 1 Tidus's Swordplay)
+ *   13 u8 the shared timer (1 opened, 2 running)       14 i16 the window's state (1..10)
+ *   16 f32 the time limit, s  20 f32 the time left, s   24 f32 the time the game shows
+ *   28 i16[8] Swordplay's bar, the game's units: start, y, length, the zone's
+ *      first and last point (inclusive), its width, the marker, its step a frame
+ *   44 u8 the result (1 hit)  45.. 0
+ * Writes 64 bytes to out (cap at least 64); returns 64, 0 without a game. */
+int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
 
 #endif
