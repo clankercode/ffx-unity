@@ -496,9 +496,7 @@ namespace FFXU.Runtime
                 {
                     lip.Sort();
                     double med = lip[lip.Count / 2];
-                    // in wall ms: movie seconds over the movie's pace (the speed the game ran at while the movie played, so a
-                    // capped movie's ×2, not the ×8 asked for; ×1 at least)
-                    double pace = Math.Max(1, _movieRan);
+                    double pace = LipPace(game.Speed, _movieRan);
                     Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end); movie sound slips (reads over a chunk late) {game.State.MovieSlips}; picture holds {MovieView.Instance?.HoldsForTest}; reader gaps {game.State.MovieGapFrames / 48.0:F0} ms in {game.State.MovieShortReads} short reads; game speed asked ×{game.Speed:G}, ran ×{_movieRan:G} in the movie; game picture decode {(game.State.MovieUndecodedPackets > 0 ? $"skipped ({game.State.MovieUndecodedPackets} packets, {game.State.MovieUndecodedFrames} frames)" : "on")}"));
                 }
             }
@@ -507,6 +505,11 @@ namespace FFXU.Runtime
 
         /// <summary>The game ticks Unity draws: the ticks when the previous and current snapshots came, <paramref name="alpha"/>
         /// of the way between (null when either snapshot is no longer in the native record).</summary>
+        /// <summary>What a lip figure's movie seconds are divided by to give wall seconds: the speed the game ran at
+        /// while the movie played (a capped movie's ×2, not the ×8 asked for), the request when no sample saw it run, and
+        /// ×1 at least.</summary>
+        internal static double LipPace(double asked, double ran) => Math.Max(1, ran > 0 ? ran : asked);
+
         internal static double? DrawnTicks(Interop.GameState s, uint? previous, uint current, float alpha)
         {
             long? prev = null, cur = null;

@@ -25,6 +25,18 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.SoundClock(1, false, .05, .085, 2, 2).time, Is.EqualTo(0), "never before the start");
         }
 
+        /// <summary>A capped movie's lip figures are in wall ms at the speed the movie ran, not the speed asked: asked ×8,
+        /// capped at ×2, 100 movie ms are 50 wall ms (dividing by 8 showed 12.5).</summary>
+        [Test]
+        public void ACappedMoviesLipFiguresDivideByTheSpeedItRan()
+        {
+            Assert.That(FFXU.Runtime.MediaSelfTest.LipPace(8, 2), Is.EqualTo(2));
+            Assert.That(100 / FFXU.Runtime.MediaSelfTest.LipPace(8, 2), Is.EqualTo(50));
+            Assert.That(FFXU.Runtime.MediaSelfTest.LipPace(1.5, 1.5), Is.EqualTo(1.5), "uncapped: asked and ran agree");
+            Assert.That(FFXU.Runtime.MediaSelfTest.LipPace(0.5, 0.5), Is.EqualTo(1), "below ×1 the movie keeps its own pace");
+            Assert.That(FFXU.Runtime.MediaSelfTest.LipPace(3, 0), Is.EqualTo(3), "no sample saw it run: the request");
+        }
+
         /// <summary>Before the movie's sound starts the first frame waits for it, at most half a second behind the game; a
         /// movie with no sound track keeps the game's time and measured rate.</summary>
         [Test]
