@@ -282,3 +282,24 @@ They show the layout, not the game.
 Lato Regular by Łukasz Dziedzic is bundled under the SIL Open Font License,
 version 1.1; see [Lato-LICENSE.txt](Lato-LICENSE.txt). Game text is decoded
 at runtime; game artwork and font files are not distributed here.
+
+### Name entry (`NameEntryView`)
+
+When the game opens its name-entry screen (menu slot `0xe`, `Menus.MainMask & 0x4000`,
+for Tidus, an aeon, or the airship password) and enters input state 4, the native core
+(`native/ffx-unity-core/src/abi/name_entry.rs`) reads the active target, prompt text,
+default name, `MenuItem_CellTable` character cap, and the exact allowed key tables for
+the active language. `NameEntryView` polls `FfxGame.NameEntrySeq()` with zero per-frame
+allocations while closed, opens a modal over the scene pre-filled with the default name,
+captures game input so keys never leak to the game, and supports direct keyboard typing,
+mouse clicks, and gamepad navigation over a built-in on-screen keyboard. Submitting
+validates against the game's length and character rules (falling back to the default
+name when blank for character targets), writes the tokenized 4-byte entries to
+`g_TkMenuItemKeyUse`, and advances the window to state 5 so `MenuNameEntry_Commit`
+writes the save name, sets the default-match flag, unlocks aeon achievements, chains
+the Magus Sisters (`15..=17`), and closes the screen cleanly.
+
+Player check: `--selftest-name-entry` (with `--devsave=N` or `--loadpack=PATH`, or
+`=newgame` from the title) drives to a naming moment, checks the default name and live
+rules, captures `--name-entry-shots=DIR`, submits a custom name (default `Blitz`,
+override with `--name-entry-value=NAME`), and verifies `Save.Members[target].Name`.

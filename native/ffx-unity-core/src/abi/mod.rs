@@ -16,6 +16,7 @@ mod import_recent; // lane B8 (loading screens)
 mod map; // lane B12 (map)
 mod media;
 pub(crate) mod message_text;
+pub(crate) mod name_entry;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;
 mod setup;
