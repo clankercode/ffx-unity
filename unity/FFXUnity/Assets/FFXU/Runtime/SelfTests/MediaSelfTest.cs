@@ -68,6 +68,14 @@ namespace FFXU.Runtime
         private IDisposable? _catchRegistration;
         private readonly StringBuilder _catchReport = new();
         private UnityEngine.InputSystem.Keyboard? _movieKeys;
+        /// <summary>--media-menu-pause: the step, its start, the output peaks before, in and after the menu, the counters at
+        /// its start, and the report.</summary>
+        private bool _menuPause, _menuOk;
+        private int _menuStep;
+        private double _menuAt;
+        private float _menuPeakBefore, _menuPeakIn, _menuPeakAfter;
+        private long _menuPulled, _menuMixed, _menuQueued;
+        private string _menuIn = "", _menuReport = "";
         /// <summary>The owner's build-020 steps (--movie-owner-steps): their step, its start, the open, the decoder frame
         /// held in the menu, and the longest still picture since a step (a stall).</summary>
         private bool _ownerSteps;
@@ -106,10 +114,13 @@ namespace FFXU.Runtime
             test._pauseCheck = GameSettings.Flag("movie-speed-pause");
             test._catchUp = GameSettings.Flag("movie-catch-up");
             test._ownerSteps = GameSettings.Flag("movie-owner-steps");
+            test._menuPause = GameSettings.Flag("media-menu-pause");
             // Without --movie-natural the movie is skipped in the press frame, before the pause check's steps run; the
             // catch-up check restarts the decoder on purpose, which the cadence check would count as a jump.
             if (test._pauseCheck && (!test._speedCheck || !test._natural))
                 test._misuse = "--movie-speed-pause needs --movie-speed-check and --movie-natural";
+            else if (test._menuPause && (!test._natural || test._pauseCheck || test._ownerSteps))
+                test._misuse = "--media-menu-pause needs --movie-natural, without the pause or owner steps";
             else if (test._ownerSteps && (!test._natural || test._pauseCheck || test._liveSpeed || test._catchUp))
                 test._misuse = "--movie-owner-steps needs --movie-natural, without the pause, live or catch-up checks";
             else if (test._catchUp && (!test._natural || test._speedCheck))
@@ -358,8 +369,11 @@ namespace FFXU.Runtime
                             Finish(false, $"no map change within {NaturalEndWait:F0} s after the movie's natural end: see {StallIssue}");
                         break;
                     }
+                    if (_menuPause && !MenuPauseDone(game, now)) break;
                     string second = _secondMovie.Length == 0 ? "no later movie reached" : "later movie " + _secondMovie;
                     if (_secondMovie.Contains("ended=True")) { Finish(false, "a later movie read as ended at its start: " + _secondMovie); break; }
+                    if (_menuPause && _menuReport.Length > 0) Debug.Log("ffx: media menu pause: " + _menuReport);
+                    if (_menuPause && !_menuOk) { Finish(false, "the Esc menu did not hold the game's sound: " + _menuReport); break; }
                     if (_natural)
                         Finish(true, $"movie advanced from frame {_firstFrame}, cleared its picture after its natural end, and game continued on map {world.Map}{(_catchUp ? FormattableString.Invariant($"; catch-up at {game.Speed:G}×: {_catchReport}, worst {_catchWorstSettle:F2} s, longest still picture after it came back {_catchLongestStill:F3} s") : "")}");
                     else if (_readPeakAfter > 0)
@@ -708,6 +722,62 @@ namespace FFXU.Runtime
             double heard = Interop.FfxGame.MovieHeard(out double rate);
             double shown = video.frame >= 0 && video.frameRate > 0 ? video.frame / video.frameRate : double.NaN;
             Debug.Log(FormattableString.Invariant($"ffx: movie owner steps: {what}; at {now - _ownerOpenAt:F2} s, speed ×{game.Speed:G}, paused {game.IsPaused}, native frame {p.frame} ({p.frame * 1001.0 / 30000:F2} s), decoder frame {video.frame} at {video.playbackSpeed:F3}×, movie sound heard {heard:F3} s less picture shown {(heard >= 0 ? (heard - shown) * 1000 : double.NaN):F0} ms, picture behind the game's frame {movie.HeardBehind * 1000:F0} ms, queue {s.AudioQueuedMs:F1} ms, stretch rate {rate:F3}, slips {s.MovieSlips}, longest still picture since the last step {_ownerLongestStill:F3} s; {game.Timing()}"));
+        }
+
+        /// <summary>--media-menu-pause (B18, the owner's "audio keeps playing" in a paused cutscene): on the scene after the
+        /// movie, 2 s in, the Esc menu opens for 2 s and closes. The game's own sound (voices, music through the native
+        /// mix) must go silent and hold: no frame pulled past the fade, nothing mixed, the queue kept; and come back
+        /// after. Each window logs the output level, the frames pulled and mixed, and the queue. True when done.</summary>
+        private bool MenuPauseDone(Interop.FfxGame game, double now)
+        {
+            var s = game.State;
+            float level = game.MovieState().output_level;
+            switch (_menuStep)
+            {
+                case 0:
+                    _menuAt = now; _menuStep++;
+                    break;
+                case 1:
+                    _menuPeakBefore = Math.Max(_menuPeakBefore, level);
+                    if (now - _menuAt < 2) break;
+                    _movieKeys ??= UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+                    _movieKeys.MakeCurrent();
+                    MovieEscape(true);
+                    _menuAt = now; _menuStep++;
+                    break;
+                case 2:
+                    MovieEscape(false);
+                    if (!game.IsPaused) { if (now - _menuAt > 2) { _menuReport = "the Esc menu did not open"; return true; } break; }
+                    // past the 5 ms fade (two of Unity's DSP buffers): what is held from here on
+                    if (now - _menuAt < .1) break;
+                    (_menuPulled, _menuMixed, _menuQueued) = (GameHost.Instance?.AudioFrames ?? 0, s.AudioStretchIn, s.AudioQueued);
+                    _menuAt = now; _menuStep++;
+                    break;
+                case 3:
+                    _menuPeakIn = Math.Max(_menuPeakIn, level);
+                    if (now - _menuAt < 2) break;
+                    long pulled = (GameHost.Instance?.AudioFrames ?? 0) - _menuPulled, mixed = s.AudioStretchIn - _menuMixed;
+                    _menuIn = FormattableString.Invariant($"in the menu {now - _menuAt:F1} s: output peak RMS {_menuPeakIn:F5}, {pulled} frames pulled, {mixed} mixed, queue {_menuQueued} → {s.AudioQueued} frames");
+                    _menuOk = _menuPeakIn < 1e-4 && mixed == 0 && Math.Abs(s.AudioQueued - _menuQueued) <= 1;
+                    MovieEscape(true);
+                    _menuAt = now; _menuStep++;
+                    break;
+                case 4:
+                    MovieEscape(false);
+                    if (game.IsPaused) { if (now - _menuAt > 2) { _menuOk = false; _menuReport = "the Esc menu did not close; " + _menuIn; return true; } break; }
+                    _menuAt = now; _menuStep++;
+                    break;
+                case 5:
+                    _menuPeakAfter = Math.Max(_menuPeakAfter, level);
+                    if (now - _menuAt < 2) break;
+                    _menuOk &= _menuPeakAfter > 1e-4;
+                    _menuReport = FormattableString.Invariant($"before the menu output peak RMS {_menuPeakBefore:F5}; {_menuIn}; after it 2 s peak RMS {_menuPeakAfter:F5}");
+                    _menuStep++;
+                    return true;
+                default:
+                    return true;
+            }
+            return false;
         }
 
         private void MovieEscape(bool pressed) => UnityEngine.InputSystem.InputSystem.QueueStateEvent(_movieKeys!,
