@@ -526,3 +526,10 @@ golden vectors) comes next.
 - **Spec:** ff33's `notes/mp-hosthand/spec.md`; its §8 is the client checklist.
 - **For a future FFXU client:** a Unity client is named in the gate, so a client that implements it should follow §8
   and the timing rule above. Nothing changes now.
+- **Contract drafted (2026-12-04, in its first review, details may still move):** the relay repo's branch
+  `handover-contract` at `ad48fe1`. `docs/protocol.md` §7 ("Host handover (HANDOVER, feature bit 2)") is written to
+  build from alone; §7.9 is the client checklist. `docs/proto2-vectors.json` has a "handover" section of golden
+  frames V1-V24, and `docs/handover-vectors.json` has the candidate's judge (11 rows, 34 cases).
+  - A client copies `ctx` from BattleStart.
+  - A "Make host" button is optional; accepting an offer of the host role is not.
+  - Rooms without bit 2 keep today's HostChanged behaviour. ffx-multiplayer will say when the relay's side merges.
