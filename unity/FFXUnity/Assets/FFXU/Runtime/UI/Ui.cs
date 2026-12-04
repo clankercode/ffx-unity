@@ -829,6 +829,7 @@ namespace FFXU.Runtime.UI
             if (ReferenceEquals(Game, game) && Language == code) return;
             Game = game; Language = code;
             _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
+            _help = default; _status = default;
         }
 
         internal string Raw(byte[] bytes) => Cached(bytes, _raw, true);
@@ -868,12 +869,30 @@ namespace FFXU.Runtime.UI
             return Game.MessageText(snapshot.Update, message.Window, Language) ?? Decoded(message.Text);
         }
 
-        internal string BattleHelp(Snapshot snapshot) =>
-            MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue, Language) ?? "");
+        internal string BattleHelp(Snapshot snapshot) => _help.Read(this, snapshot.Update, uint.MaxValue);
 
         /// <summary>The battle's status line ("Stole Grenade!"), "" while the game shows none (lane B21).</summary>
-        internal string BattleStatus(Snapshot snapshot) =>
-            MessageView.Clean(Game.MessageText(snapshot.Update, uint.MaxValue - 1, Language) ?? "");
+        internal string BattleStatus(Snapshot snapshot) => _status.Read(this, snapshot.Update, uint.MaxValue - 1);
+
+        private PerUpdate _help, _status;
+
+        /// <summary>
+        /// One of the native library's battle lines, read again only when the game's update changes (a frame drawn
+        /// between two updates reuses it): no native call, string or markup pass on those frames (lane B21).
+        /// </summary>
+        private struct PerUpdate
+        {
+            private bool _read;
+            private uint _update;
+            private string _language, _text;
+
+            internal string Read(UiText owner, uint update, uint window)
+            {
+                if (_read && update == _update && ReferenceEquals(_language, owner.Language)) return _text;
+                _read = true; _update = update; _language = owner.Language;
+                return _text = MessageView.Clean(owner.Game.MessageText(update, window, owner.Language) ?? "");
+            }
+        }
 
         // All current non-Tk kit calls belong to the old Flash Esc pages. Keep
         // their encoding explicit and do not interpret literal UTF-8 as TO markup.

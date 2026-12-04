@@ -26,6 +26,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <c>--battle-ui-item</c> then uses the first item and waits for the game's status line;
     /// <c>--battle-ui-command=Steal</c> instead uses that top command on its first target, passing the turns of
     /// characters who lack it with Attack (<c>--party=HEX</c> picks the battle party, as for the pose check).
+    /// <c>--battle-ui-full-gauge=ACTOR</c> has the native library fill that party actor's Overdrive gauge at the
+    /// first turn menu (self-checks only), for the Overdrive gauge and tab.
     ///
     /// The gear exchange opens only with 200 pieces of gear held, which no developer save has. With pictures asked
     /// for, the check ends by laying that screen out from a made-up state (<see cref="BattleEndView.Staged"/>): the
@@ -48,6 +50,11 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Turns passed with Attack while the acting character lacks <see cref="_command"/>; whether this one's target was confirmed.</summary>
         private int _turnsPassed;
         private bool _passConfirmed;
+        /// <summary>The item confirmed (id, count then; -1 none) and whether its action was seen running.</summary>
+        private int _itemId = -1, _itemCount = -1;
+        private bool _actionSeen;
+        /// <summary><c>--battle-ui-full-gauge</c>'s actor (-1 none): phase 1 waits for its gauge to read full.</summary>
+        private int _fullGauge = -1;
         private string? _clipDir;
         private int _clipFrames;
         private string _walkSummary = "";
@@ -127,10 +134,22 @@ namespace FFXU.Runtime.UI.Battle
                         Debug.Log(host.Game.SetBattleParty(bytes) ? $"ffx battle-ui: battle party {party}" : "ffx battle-ui: --party not written");
                     }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle"); break; }
+                    // the Overdrive proof: no developer save has a full gauge, so the native library fills one at the
+                    // first turn menu (self-checks only)
+                    if (GameSettings.Arg("battle-ui-full-gauge") is { } gauge && int.TryParse(gauge, out int gaugeActor))
+                    {
+                        if (!host.Game.SelfCheckFullGauge(gaugeActor)) { Finish(false, "the full gauge was refused: " + host.Error); break; }
+                        _fullGauge = gaugeActor;
+                    }
                     Next(now); break;
                 // the command window is open: the bar shows the order with the chooser on top
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                     && now - _entered > 1.5 && (hud.Portraits.Pending == 0 || now - _entered > 25):
+                    if (_fullGauge >= 0 && data.View.Find(_fullGauge) is { } filled && !filled.LimitFull)
+                    {
+                        if (now - _entered > 6.5) { Finish(false, $"actor {_fullGauge}'s gauge is not full 5 s into the battle ({filled.Limit}/{filled.LimitMax}, left {filled.Left})"); break; }
+                        break;
+                    }
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     if (!CheckOverdrive(ui, hud, data, out _overdriveSummary)) { Finish(false, _overdriveSummary); break; }
                     Shot("bar-choosing");
@@ -383,6 +402,15 @@ namespace FFXU.Runtime.UI.Battle
         }
 
 
+        /// <summary>The count the open list shows for <paramref name="id"/> while it is an item list; null otherwise.</summary>
+        private static int? CountOf(CommandList list, int id)
+        {
+            if (!list.Open || list.ValuePart != 2) return null;
+            for (int i = 0; i < list.Count; i++)
+                if (list.Cells[i].Id == id && list.Cells[i].HasValue) return (int)list.Cells[i].Value;
+            return null;
+        }
+
         /// <summary>
         /// One step of using an item: Confirm on each top command until a list that counts items opens, Confirm its
         /// first item, Confirm its target, then wait for the game's status line ("… used") and take a picture of it.
@@ -399,10 +427,21 @@ namespace FFXU.Runtime.UI.Battle
                 Debug.Log($"ffx battle-ui: status line \"{status}\"");
             }
             string used = _command ?? "item";
-            if (_statusSeen.Length > 0 && _itemStep == 3) return (true, $"{used} used, the status line read \"{_statusSeen}\"");
-            // slice 5 is still open: the item is used, but a status line the game doesn't show is noted, not failed
-            if (_itemStep == 3 && now - _statusAt > 12) return (true, $"{used} used; no status line seen in 12 s");
-            if (_itemStep != 3 && now - _statusAt > (_itemStep == 5 ? 20 : 5))
+            if (_itemStep == 3)
+            {
+                // proof it was used: the target window closed and the game ran the action (its actor acting), or the
+                // item's count went down
+                var view = BattleData.Shared.View;
+                if (!s.Menus.BattleTarget.Open && view.ActingActor != BattleView.NoActor) _actionSeen = true;
+                if (_command == null && _itemId >= 0 && CountOf(view.List, _itemId) is { } left && left < _itemCount) _actionSeen = true;
+                if (s.Menus.BattleTarget.Open && now - _statusAt > 5)
+                    return (false, $"{used}: the target window is still open 5 s after Confirm");
+                if (_actionSeen && _statusSeen.Length > 0) return (true, $"{used} used, the status line read \"{_statusSeen}\"");
+                if (_actionSeen && now - _statusAt > 12) return (true, $"{used} used (the action ran); no status line seen in 12 s");
+                if (!_actionSeen && now - _statusAt > 12) return (false, $"{used}: no action ran within 12 s of Confirm");
+                return null;
+            }
+            if (now - _statusAt > (_itemStep == 5 ? 20 : 5))
                 return (false, $"item use stuck at step {_itemStep} (list {(list.Open ? $"level {list.Depth} cursor {list.Cursor} part {list.ValuePart}" : "closed")}, target {s.Menus.BattleTarget.Open}, status \"{status}\")");
             if (now < _nextTap) return null;
             switch (_itemStep)
@@ -434,10 +473,11 @@ namespace FFXU.Runtime.UI.Battle
                     for (int i = 0; i < list.Count && first < 0; i++) if (!list.Cells[i].Blank && !list.Cells[i].Locked) first = i;
                     if (first < 0) return (false, "the item list has nothing to use");
                     if (list.Cursor != first) { host.TapUpdates(CommandList.Step(list.Cursor, first, list.Columns, list.Count), 2); _nextTap = now + 0.3; return null; }
+                    _itemId = list.Cells[first].Id; _itemCount = list.Cells[first].HasValue ? (int)list.Cells[first].Value : -1;
                     Tap(host, now); _itemStep = 2; _statusAt = now; return null;
                 case 2: // the target: Confirm
                     if (!s.Menus.BattleTarget.Open || now - _statusAt < 0.6) return null;
-                    Tap(host, now); _itemStep = 3; _statusAt = now; return null;
+                    Tap(host, now); _itemStep = 3; _actionSeen = false; _statusAt = now; return null;
                 case 5: // passing a turn: Confirm Attack's target, then back to step 0 at the next character's top commands
                     if (s.Menus.BattleTarget.Open) { if (!_passConfirmed && now - _statusAt > 0.6) { Tap(host, now); _passConfirmed = true; _statusAt = now; } return null; }
                     if (_passConfirmed && list.Open && list.Depth == 0 && now - _statusAt > 1.0) { _itemStep = 0; _itemRow = 0; _statusAt = now; }
