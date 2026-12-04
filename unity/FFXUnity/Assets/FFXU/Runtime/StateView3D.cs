@@ -367,6 +367,7 @@ namespace FFXU.Runtime
         }
 
         private readonly HashSet<string> _unreadable = new();
+        private readonly Dictionary<string, int> _instantiateFails = new();
 
         /// <summary>A model the library or Unity's own read has given up on (not waited for).</summary>
         private bool Unreadable(string model) =>
@@ -481,8 +482,13 @@ namespace FFXU.Runtime
                     if (parked >= 1) continue;
                     var inst = Result(list[i]);
                     list.RemoveAt(i);
-                    if (inst != null) { ParkReady(pair.Key, inst); parked++; }
-                    // one empty instantiate is not the model failing: try again next frame
+                    if (inst != null) { ParkReady(pair.Key, inst); parked++; _instantiateFails.Remove(pair.Key); }
+                    else
+                    {
+                        _instantiateFails.TryGetValue(pair.Key, out int fails);
+                        _instantiateFails[pair.Key] = ++fails;
+                        if (fails >= 2) _unreadable.Add(pair.Key);
+                    }
                 }
                 if (list.Count == 0) done.Add(pair.Key);
             }
@@ -673,7 +679,8 @@ namespace FFXU.Runtime
                 }
                 // A slot can already have an empty node while a spare instance sits staged. The reveal counts that
                 // spare as ready; claim it, or the first frame draws the room without this character.
-                if (n.Instance == null && a.Model.Length > 0 && TakeStaged(a.Model, a.Id) is { } staged)
+                // A hidden actor must not take the spare the reveal counted for a shown one.
+                if (f.Shown && n.Instance == null && a.Model.Length > 0 && TakeStaged(a.Model, a.Id) is { } staged)
                 {
                     if (n.Loading != null) _spareLoads.Add(n);
                     else if (n != staged) Destroy(n.Root);

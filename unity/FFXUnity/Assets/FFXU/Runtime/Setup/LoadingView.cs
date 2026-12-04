@@ -293,6 +293,12 @@ namespace FFXU.Runtime.Setup
 
         private void StageSpare(ClassicLibrary.Instance model, double now)
         {
+            if (_spare != null && _spare != model)
+            {
+                _spare.DisposeCloth();
+                if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject);
+                _sparePivot = null;
+            }
             _spare = model;
             _spareStagedAt = now;
             _spareStaged = true;
@@ -561,6 +567,17 @@ namespace FFXU.Runtime.Setup
             _cancel.Cancel();
             _cancel.Dispose();
             _cancel = new CancellationTokenSource();
+            // A spare still instantiating must not arrive later and replace the model we park here.
+            if (_spareTask != null)
+            {
+                var late = _spareTask;
+                _spareTask = null;
+                _spareCancel.Cancel();
+                _spareCancel.Dispose();
+                _spareCancel = new CancellationTokenSource();
+                late.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } made) { made.DisposeCloth(); UnityEngine.Object.Destroy(made.Root); } },
+                    TaskScheduler.FromCurrentSynchronizationContext());
+            }
             // an instance that finished as the wait ended is dropped when it arrives
             _instancing?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); UnityEngine.Object.Destroy(late.Root); } },
                 TaskScheduler.FromCurrentSynchronizationContext());
