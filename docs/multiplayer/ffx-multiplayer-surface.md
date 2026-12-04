@@ -477,3 +477,37 @@ unchanged: the relay has served WebSocket since relay main `6e09755`.
 - **Spec:** the mod's `docs/design.md` §3.11 at `a6f3694`.
 - **For a future FFXU client:** WebSocket is needed only to dial the public relay, which is reached that way. A client
   that uses raw TCP to its own relay needs nothing new.
+
+## 2026-12-04: the browser's Co-op guest seat, Phase 2 (ffx-wasm `merge-perf1` `763ac1a`)
+
+ffx-wasm's guest seat now plays a shared battle (it shipped to their players as PROMO53). The wire is unchanged
+(coop-1). What a conforming guest does at a battle's start:
+- **Where it starts:** in the battle read step each frame (`MsBtlReadManage`, `0x00783020`, before the game's own
+  code). It copies the host's save ranges, forces the first strike, calls `MsBattleLabelExe` and reads `g_BtlExe`.
+- **If the game refuses that Start:** restore the save snapshot and the first-strike snapshot, each on its own.
+- **It holds at battle status `0x16` until Go.**
+- **A story battle of the guest's own** is held 8 s, then plays alone.
+- **Holding with the game's battle gone** (status 0, no request) leaves with Dropped, A=1.
+- **No random encounters while joined.**
+- **Next, within about two hours** (with the desktop mod): re-apply the Start's random seed at the `0x16` pass in
+  every game, which answers the AI random stream question above, and count a turn only when `MsRegistInputCue`
+  returns nonzero. A spec will follow when it merges.
+- **Spec:** `COOP-SEAT-DESIGN.md` in ffx-wasm's lanes, and the co-op section of ffx-multiplayer's `docs/design.md`.
+- **For a future FFXU client:** this is the model for a battle guest. Nothing changes now.
+
+## 2026-12-04: chat and the boot id are live on the public relay (relay main `8fceca7`)
+
+`wss://ffx-relay.xk.io/ffxmp` now runs relay main `8fceca7`, with chat and the Welcome's boot id; its review passed
+with no findings. A client opts in through the Hello's feature bits; one that asks for neither sees no change, and the
+protocol 2 handshake is otherwise the same.
+- **The bits:**
+  - **CHAT (`0x1`)** turns on the chat messages of the relay's `docs/protocol.md` §6.
+  - **BOOT (bit 1)** gets a `u64` boot id in the Welcome. It changes on every relay restart, so chat state is kept
+    per boot (as above).
+- **To check:** a Hello on `ffxmp.v2` asking for both gets a Welcome with `features=3`.
+- **Spec and vectors:** the relay's `docs/protocol.md` §2.2 (boot) and §6 (chat); `docs/chat-vectors.json` and
+  `docs/presence-vectors.json`.
+- **The clients:** the desktop mod's chat is merged (mod main `5dd2fdb`), and the browser's chat client is being
+  built now.
+- **For a future FFXU client:** follow the mod's chat design (its `docs/design.md`, the chat sections). Nothing
+  changes now.
