@@ -495,6 +495,17 @@ ffx-wasm's guest seat now plays a shared battle (it shipped to their players as 
 - **Spec:** `COOP-SEAT-DESIGN.md` in ffx-wasm's `mpweb` lane (an untracked lane document; Phase 2 is §2.4-2.6),
   and the co-op section of ffx-multiplayer's `docs/design.md`.
 - **For a future FFXU client:** this is the model for a battle guest. Nothing changes now.
+- **Fixes in progress (2026-12-05, ffx-wasm #265, not live yet):**
+  - **Pose speed NaN:** the browser's co-op Pose sent speed = NaN, so desktops rejected every browser Pose. With
+    them went its capabilities, so Starts carried rules=0 and the browser was invisible in F9 and on the minimap.
+    The fix sends a finite speed and range-checks it before sending, as the desktop's `TryRead` does. A client that
+    decodes Pose rejects NaN and out-of-range fields the same way (the layout's rejects are listed above).
+  - **Until the browser sends Cmd (Phase 3),** its co-op seat joins with `JoinRoom` `spectator: 1`. It gets no
+    seats, nobody waits on it, it fights battles locally, and it still advertises `PARITY_RULES`. Spec:
+    ffx-multiplayer's `notes/mp-common/coop-seat-review-2026-12-04.md` item 7, and the relay's `protocol.md`
+    §JoinRoom and §7.7.
+  - **A guest leaves the shared battle** on the host's End, or on a Seat that hands its seats away (#255b, detach).
+  - **For a future FFXU client:** the same three rules apply to a guest seat. Nothing changes now.
 
 ## 2026-12-04: chat and the boot id are live on the public relay (relay main `8fceca7`)
 
