@@ -199,7 +199,7 @@ namespace FFXU.Runtime.UI
             Mathf.Clamp(x / 512f * view.x - size.x * 0.5f, 8, Mathf.Max(8, view.x - size.x - 8)),
             Mathf.Clamp(y / 448f * view.y - size.y - 16, 8, Mathf.Max(8, view.y - size.y - 8)));
 
-        internal void Render(Snapshot snap, UiText text)
+        internal void Render(Snapshot snap, UiText text, uint hidden = 0)
         {
             Body = "";
             Choices = null;
@@ -208,6 +208,8 @@ namespace FFXU.Runtime.UI
             foreach (var m in snap.Messages)
             {
                 if (m.State == 0) continue;
+                // Lane B16: a chest's "Obtained X!" window the pickup toasts replace (closed by the core) is never drawn.
+                if (m.Window < 32 && (hidden & (1u << m.Window)) != 0) continue;
                 // test20's window 2 supplies the cursor; the visible labels are baked into the map art.
                 if (snap.World.Map == 0x17 && m.Window == 2 && (m.Mode & 2) != 0 && m.Choice >= 0)
                 {

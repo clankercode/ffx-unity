@@ -1048,6 +1048,7 @@ dependencies = [
  "ffx-host",
  "ffx-import",
  "ffx-kernel",
+ "ffx-menu",
  "ffx-pcui",
  "ffx-script",
  "ffx-state",

@@ -85,6 +85,39 @@ headers are the reference for each function and its JSON fields.
   queues eight party slots to update at the game-thread frame boundary
   before a subsequent battle request. An empty slot is `0xff`.
   `ffxu_set_speed` changes the real-clock multiplier, clamped to 0.25–8×.
+- **Saves** (`abi/saves.rs`): `ffxu_request_save_pack` packs the live game
+  the way the game packs a save, and `ffxu_request_load_pack` loads 0x6900
+  save bytes into either book. Both run at the frame boundary and recheck
+  there. `ffxu_save_availability` (1 free control in the field, 2 blocked,
+  3 battle, 4 the title with its menu idle) and `ffxu_load_availability`
+  (1 allowed, 2 blocked, 3 battle, 5 a map change is queued, 6 the title is
+  not ready) are the last boundary's answers, for a front end to enable or
+  disable its buttons; the load makes the same check itself.
+  - **The title is judged by the game's own state, not by `g_SaveData`.** Its
+    menu takes input when the title script (`test20`) waits in its choice:
+    message window 2 open as a choice window with its rows laid out, no fade
+    (`g_FadeActive`) and no queued map jump. After a game has been played,
+    `g_SaveData` keeps that game's maps, and a title reached again (a game
+    over: the title's first visit, the logo, the opening, Start) has the
+    opening as its previous map, not the logo. A load is also allowed while
+    the game holds its own Load screen open for the front end (the title's
+    Load choice).
+  - **A save is never left empty** (`abi/saves/guard.rs`). The game writes a
+    save by opening it with `_wfopen(L"wb")`, which empties the file, and
+    then writing it; a stop between the two used to lose the slot. Both of
+    the game's writers (the autosave's and the save menu's) are chained:
+    before one runs, its slot is copied to `ffx_NNN.bak` when it holds a
+    good save (size and CRC), through a temporary file and a rename; when it
+    returns with the slot empty or short, that copy is put back.
+    `ffxu_take_save_guard` reports each write (`saved`, `kept`, `failed`)
+    with its book and slot. A slot left empty by a stop is restored by the
+    front end (`SaveLibrary.Repair`). The fix that belongs in ffx-host is in
+    `docs/upstream/ffx-host-atomic-save-write.md`.
+  - `ffxu_saves_test_hook` is for self-checks. Action 1: from free control
+    in the field, back to the title the way a game over goes. Action 2: the
+    game's next save write stops the game between its open and its write
+    (`tests/save_guard.rs`). Action 3: the next write fails after its open
+    emptied the file, and the game goes on.
 - `ffxu_request_map_jump` returns an error. The pinned host has no map-jump
   request at the main-thread frame boundary. Its script-native transition
   assumes an active event/worker and managed transition state. Exposing it

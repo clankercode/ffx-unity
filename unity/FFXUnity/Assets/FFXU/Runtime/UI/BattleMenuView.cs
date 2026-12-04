@@ -142,6 +142,12 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>Lane B14: the target marks draw above the Esc menu, so they are hidden while it is open.</summary>
+        internal void Cover()
+        {
+            for (int i = 0; i < _hands.Count; i++) Ui.Show(_hands[i].Mark, false);
+        }
+
         internal void Place()
         {
             _end.Tick(Time.unscaledDeltaTime);
