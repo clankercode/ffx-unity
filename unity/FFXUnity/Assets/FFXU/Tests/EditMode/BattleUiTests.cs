@@ -404,6 +404,34 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheGamesEmptyIdsReadAsBlankWithoutAskingTheGame()
+        {
+            Assert.That(FFXU.Runtime.UI.UiText.Empty(0x00ff) && FFXU.Runtime.UI.UiText.Empty(0xffff) && FFXU.Runtime.UI.UiText.Empty(0xfffe), Is.True);
+            Assert.That(FFXU.Runtime.UI.UiText.Empty(0x3119) || FFXU.Runtime.UI.UiText.Empty(0), Is.False, "real ids are looked up");
+            // no game bound: an empty id never reaches it, in a development build (hex) or a release one
+            var text = new FFXU.Runtime.UI.UiText();
+            foreach (int id in new[] { 0x00ff, 0xffff, 0xfffe })
+            {
+                Assert.That(text.Kernel(id, true), Is.Empty, $"0x{id:x4}, hex on");
+                Assert.That(text.Kernel(id, false), Is.Empty, $"0x{id:x4}, hex off");
+            }
+        }
+
+        [Test]
+        public void AClickOnAGreyedRowMovesTheCursorButDoesNotConfirm()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "test", false);
+            var picks = new List<(int Row, bool Confirm)>();
+            list.Present(new[] { "Attack", "Steal", "Item" }, 0, 0, null, (row, confirm) => picks.Add((row, confirm)),
+                null, new[] { false, true, false });
+            list.Select(1, true);
+            list.Select(2, true);
+            list.Select(1, false);
+            Assert.That(picks, Is.EqualTo(new List<(int, bool)> { (1, false), (2, true), (1, false) }));
+        }
+
+        [Test]
         public void InAShortLastLineTheRowGoesFirst()
         {
             // 11 entries in two columns: entry 10 is alone on its line, so Right there would be clamped
