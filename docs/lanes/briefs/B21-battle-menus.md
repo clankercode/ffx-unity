@@ -83,8 +83,9 @@ started it): locked commands greyed out, and the Overdrive gauge and Overdrive a
 - **Overdrive:** a picture with a full gauge and the Overdrive command shown.
 - **x-left:** the self-check passes headless, plus one visible GPU run with a 60 fps clip of keyboard and mouse
   walking the Item list. No `--exclusive` is needed unless you cite a frame time.
-- **Gates:** native tests, clippy, EditMode tests, the Unity check, a Linux build, the privacy check, and the sweep
-  no worse.
+- **Gates:** native tests, clippy, EditMode tests, the Unity check, a Linux build and the privacy check. No full
+  sweep: this lane doesn't change rooms. If you touch anything a room draws, sweep only the few battle saves that show
+  it (RULES).
 
 ## Files
 

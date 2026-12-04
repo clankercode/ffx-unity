@@ -136,6 +136,12 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - `tools/xleft.sh sweep all|N...`: the developer-save sweep on the box, with the shared reference pictures; the
     results come back to `.scratch/sweep/`. Its players always use software GL under Xvfb (the references were made
     that way). It runs on x-left only (see below).
+    **Sweep only the saves your change can touch** (the owner, 2026-12-04: a full sweep took about 35 s a save, over
+    an hour, and long runs slow every lane). It draws in software on the CPU, so it adds to the box's CPU load. Pick
+    the saves that show what you changed, and list them: `tools/xleft.sh sweep 7 18 45`. A handful is usually
+    enough. A full `sweep all` is the lead's call, for changes that touch every room (the importer, the shared
+    renderer, the camera, the core's load path). Ask before running one, and run it at most once per lane. A lane
+    brief that says "the sweep no worse" means the saves your change can affect.
   - Every run has the box's one shared, read-only game copy and a fresh data folder per run; its log comes back to
     `.scratch/xleft/`, and `tools/xleft.sh fetch STAMP/...` brings back what it wrote.
   - **No player runs on x-alpha** (the owner, 2026-12-04: "we should only run it on boxes where we use the gpu";
