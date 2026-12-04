@@ -88,4 +88,5 @@ After applying in a separate ffx-rust checkout, run
   on entry and stored on ffx-host's captured VFX frame would remove Unity's FXDR sidecar,
   and per-draw primitive topology would remove the local pre-capture scan.
 - [The movie decode wait](ffx-host-movie-decode-wait.md) — a movie above 1× waits on its game-side
-  VP8 decode, which FFXU never draws; the trace and a suggested option to skip it.
+  VP8 decode, which FFXU never draws; the trace and a suggested option to skip it. FFXU now skips it
+  locally (no host patch): see the note at the end of that page.
