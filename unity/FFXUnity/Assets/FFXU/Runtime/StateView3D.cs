@@ -429,6 +429,37 @@ namespace FFXU.Runtime
                 StartStage(pair.Key, asset.Result);
                 started++;
             }
+            // Put a staged instance on the slot now, hidden. The reveal counts a spare as ready; if the pool
+            // drops it before the room is shown, the first frame has no instance (n032 on the way back to the village).
+            ClaimForHold(view);
+        }
+
+        private const int HiddenLayer = 31;
+
+        /// <summary>Claims a staged or pooled instance onto each shown slot, on the layer the world camera skips.</summary>
+        private void ClaimForHold(GameStateView view)
+        {
+            foreach (var f in view.Actors())
+            {
+                var a = f.Actor;
+                if (!f.Shown || a.Model.Length == 0 || Unreadable(a.Model)) continue;
+                if (_actors.TryGetValue(a.Slot, out var held) && held.Model == a.Model && held.Instance != null) continue;
+                if (TakeStaged(a.Model, a.Id) is not { } staged) continue;
+                if (held != null && held != staged)
+                {
+                    if (held.Loading != null) _spareLoads.Add(held);
+                    else Destroy(held.Root);
+                }
+                SetLayer(staged.Root, HiddenLayer);
+                staged.Root.SetActive(true);
+                _actors[a.Slot] = staged;
+            }
+        }
+
+        private static void SetLayer(GameObject root, int layer)
+        {
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                t.gameObject.layer = layer;
         }
 
         private void StartStage(string model, ClassicLibrary.Asset asset)
@@ -673,6 +704,7 @@ namespace FFXU.Runtime
                 }
                 if (n.Instance == null && a.Model.Length != 0 && !_library!.Failed("chr", a.Model) && f.Shown) pending++;
                 n.Root.SetActive(f.Shown && n.Instance != null && !HideCharacters);
+                if (n.Instance != null && f.Shown) SetLayer(n.Root, 0);
                 if (!f.Shown || n.Instance == null) continue;
                 n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
@@ -689,6 +721,19 @@ namespace FFXU.Runtime
             if (_layers.Pending(MapLevel) || _mapAnimations?.Loading == true || _layers.Animations?.Loading == true) pending++;
             Posed = (models, posed); ModelsPending = pending;
             if (models > 0) TrimReady();
+            TrimPool();
+        }
+
+        /// <summary>The pool keeps a few models for the next room. Called after this frame has claimed what it needs.</summary>
+        private void TrimPool()
+        {
+            while (_actorPool.Count > 16)
+            {
+                var n = _actorPool[0].Node;
+                _actorPool.RemoveAt(0);
+                n.Instance?.DisposeCloth();
+                Destroy(n.Root);
+            }
         }
 
         /// <summary>Staged models the room did not claim are dropped (a few are kept, for the next room of the same people).</summary>
@@ -753,8 +798,8 @@ namespace FFXU.Runtime
         {
             if (n.Instance == null) { Destroy(n.Root); return; }
             n.Root.SetActive(false); n.Bones!.Invalidate();
-            _actorPool.Add((n.Model,n));
-            if (_actorPool.Count > 16) { _actorPool[0].Node.Instance?.DisposeCloth(); Destroy(_actorPool[0].Node.Root); _actorPool.RemoveAt(0); }
+            _actorPool.Add((n.Model, n));
+            // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
         }
         /// <summary>A staged or pooled instance of <paramref name="model"/>, or null when the room still has to load one.</summary>
         private ActorNode? TakeStaged(string model, ushort id)
