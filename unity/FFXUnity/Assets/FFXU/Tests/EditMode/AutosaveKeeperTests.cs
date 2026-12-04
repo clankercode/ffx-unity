@@ -23,12 +23,7 @@ namespace FFXU.Tests.EditMode
         [TearDown]
         public void TearDown() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 
-        private static byte[] Save(int seed)
-        {
-            var bytes = new byte[SaveLibrary.SaveSize];
-            new Random(seed).NextBytes(bytes);
-            return bytes;
-        }
+        private static byte[] Save(int seed) => TestSaves.Good(seed);
 
         private static void Write(string directory, byte[] bytes, int minute)
         {

@@ -93,6 +93,75 @@ and show it for about 1.5 s.
   Mono, so it is not used. `--pc-menu-alloc-trace` adds per-system growth and
   the slow systems around each open, to find allocators.
 
+### The Saves page (lane B14)
+
+The Esc menu's Home page has a **Saves** row after Resume. It shows FFXU's save
+screen (`AnywhereLoadView`, "menu mode") in place of the menu's box while the
+menu stays open: the game is held, the input is the menu's, and the backdrop
+stays up. `PauseView` only has the hooks (`SavesPage`, `SavesInput`,
+`SavesBusy`, `CanQuickSave`, `QuickSaveAndQuit`, `LeftQuit`); `Ui` owns the
+page. While a save or load from the page is on its way the menu stays open
+(the pad's View button waits for it).
+
+- **Above the list:** Quick save, Load the latest quick save, and a quiet line
+  in game time ("Last saved 12 min ago (quick save)"; it counts the autosave,
+  quick saves, sphere saves and saves FFXU made or kept, and after a load with
+  no save since it says "Loaded a save N min ago, not saved since").
+- **On the highlighted save:** Load, Keep as a save, Rename, Pin / Unpin, Delete.
+  What is shown and enabled is one table, `SaveRules.Actions`. Load and Quick
+  save follow the game's own answers (`FfxGame.LoadAvailability` and
+  `SaveAvailability`): allowed with free control in the field or on the world
+  map, and Load also on the title. Elsewhere they are shown disabled with the
+  reason on the button ("Load · Not in battle", "Load · Not during a
+  cutscene"). Browsing, details, keeping, renaming, pinning and deleting work
+  everywhere the menu opens, battle included.
+- **Keep as a save** copies the autosave or a quick save byte for byte, with its
+  sidecar and picture, to the next free numbered slot of the same book
+  (`SaveLibrary.KeepAsSave`), then highlights the new row. Books never mix: the
+  Classic autosave becomes a Classic save; the Anywhere autosave and every quick
+  save become Anywhere saves.
+- **Rename** writes the sidecar's label, never the game's file. An empty name
+  gives "Save N" or "Quick save" back. A named save keeps its name when saved
+  over. **Delete** asks first; a deleted numbered save's bytes stay beside its
+  old place as `ffx_NNN.bak` until the number is used again. The autosave can't
+  be renamed or deleted: the game writes it again.
+- **Undo a load.** A load from this page first writes a quick save "Before
+  loading <name>" when Anywhere saves are on, saving is allowed here and the
+  game was played since the last save or load (`SaveProgress`; play is
+  counted in game updates, with 60 of tolerance for the updates the held game
+  spends on requests). The autosave never counts here: the room a load enters
+  writes it again, so it is no copy of the progress. The confirmation then says
+  the progress is kept. If that save fails, nothing is loaded. These saves are
+  marked as such when made (`SaveEntry.undo`, never judged by their label) and
+  rotate among themselves (the newest 3), so loading again and again never
+  pushes out a quick save the player made, and the rotation never removes the
+  save being loaded.
+- **Rotation** goes by the order quick saves were made (`SaveEntry.sequence`),
+  never by the clock, and never removes the save just written.
+- **Controls** are the save screen's: arrows or the d-pad move, C / Enter / pad
+  South choose, Left and Right switch the book (and pick Cancel or the action
+  in a confirmation), X / Esc / pad East go back one step. Up from the first
+  save reaches the bar; Confirm on a save reaches its actions. In menu mode
+  nothing on the page takes UI Toolkit's focus (every press comes from the
+  menu), except the rename box: there Enter renames and Esc cancels.
+- **F6 is the quick save key** during play (`GameInput.OwnKey`; the game's
+  default tables bind nothing to it, and F5 stays the game's HUD toggle). The
+  save is packed at the next frame boundary and written on a worker, and its
+  notice (top right) carries the save's picture; the page's Quick save shows the
+  same toast at the right end of the page's title row, inside the panel. Older
+  notices give way to the page. Where saving is off the notice
+  says why. The key is off in self-ending runs, like the speed keys.
+- **Quit page:** a third row, "Quick save and quit", where a quick save can be
+  made. It quits only after the save is written; a failure stays on the page
+  with the reason. Leaving the page (or the menu) before the save is written
+  cancels the quit; the save itself is still made.
+- **Settings, Game page:** "Save anywhere" (`UserSettings.AnywhereSaves`; "Off ·
+  pure run" hides Quick save, Keep as a save, the F6 key, the save before a load
+  and "Quick save and quit", never the list or Load) and "Quick save slots"
+  (`UserSettings.QuickSlots`, default 10: how many unpinned quick saves rotate;
+  lowering it removes nothing at once, since each new quick save removes at
+  most one old one).
+
 Script dialogue and battle help use the live window's native macro resolver
 before snapshot publication, and stored alongside the held snapshot without copying its game state. `UiText.Message` retains TO formatting tokens
 for `MessageView.Layout`; `UiText.Raw` and `UiText.BattleHelp` return plain
@@ -112,6 +181,8 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
   named, back one, the notice hidden); the UX check runs the same step after the menu's.
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
+- `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
+  `--selftest-saves-menu=quit --devsave=7`: the Saves page (see `docs/dev-tools.md`)
 - Add `--ux-shots=DIR` to save PNGs of the screens visited in that run; the
   same flag also captures opening, autosave, save/load, results and grid
   screens when visited manually. Use a fresh data directory per check.
@@ -123,7 +194,9 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 `Battle/BattleData`: the native battle view (`ffxu_battle_view`) parsed once per
 update, the battlers' names, and the results model. The models in
 `Battle/BattleModel.cs` have no Unity types and are covered by
-`Tests/EditMode/BattleUiTests.cs`.
+`Tests/EditMode/BattleUiTests.cs`. While the Esc menu is open (its glass dims
+only a little), `BattleHudView.Cover` moves `battle-safe` off screen and hides
+the damage numbers, and `BattleMenuView.Cover` hides the target marks.
 
 - **Names.** A battler's name is the battle actor's own (the one
   `MsBtlReadMonster` copied in), decoded in the player's language. The game

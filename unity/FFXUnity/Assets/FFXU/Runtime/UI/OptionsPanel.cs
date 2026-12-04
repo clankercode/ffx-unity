@@ -134,7 +134,13 @@ namespace FFXU.Runtime.UI
             }, "speed");
             // lane R5: read every game update, so it takes effect at once (bodies lying about are handed back)
             Choice(3, "KO'd fighters", () => _prefs.Ragdolls ? "Ragdoll" : "Classic", _ => _prefs.Ragdolls = !_prefs.Ragdolls, "ragdolls");
+            Choice(3, "Item pickups", () => PickupToasts.Forced is { } forced ? (forced ? "Toast" : "Classic message") + " (this run)"
+                : _prefs.ClassicPickups ? "Classic message" : "Toast", _ => _prefs.ClassicPickups = !_prefs.ClassicPickups, "pickups");
             Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
+            // lane B14 (save-anywhere)
+            Choice(3, "Save anywhere", () => _prefs.AnywhereSaves ? "On" : "Off · pure run", _ => _prefs.AnywhereSaves = !_prefs.AnywhereSaves);
+            Choice(3, "Quick save slots", () => _prefs.QuickSlots.ToString(System.Globalization.CultureInfo.InvariantCulture), d =>
+                _prefs.QuickSlots = QuickSlotChoices[Cycle(Array.IndexOf(QuickSlotChoices, NearestQuickSlots(_prefs.QuickSlots)), d, QuickSlotChoices.Length)]);
             Choice(3, "Text language · restart", () => _prefs.TextLanguage.Length == 0 ? "Game default" : _prefs.TextLanguage.ToUpperInvariant(), d =>
             {
                 var codes = GameSettings.GameLanguages;
@@ -411,6 +417,13 @@ namespace FFXU.Runtime.UI
             { Debug.LogWarning($"ffx: could not save settings ({e.GetType().Name})"); }
         }
         private static string OnOff(bool on) => on ? "On" : "Off";
+        internal static readonly int[] QuickSlotChoices = { 3, 5, 10, 15, 20, 30, 50 };
+        internal static int NearestQuickSlots(int slots)
+        {
+            int best = QuickSlotChoices[0];
+            foreach (int choice in QuickSlotChoices) if (Math.Abs(choice - slots) < Math.Abs(best - slots)) best = choice;
+            return best;
+        }
         private static string ModeName(FullScreenMode mode) => mode switch
         {
             FullScreenMode.FullScreenWindow => "Borderless",
