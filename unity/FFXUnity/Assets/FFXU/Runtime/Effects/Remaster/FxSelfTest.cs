@@ -266,10 +266,12 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly List<double>[] _gpuOf = { new List<double>(), new List<double>() };
         private readonly List<double> _paired = new List<double>();
         private long _cpuBusy, _cpuAll;
-        // the GPU's memory clock (amdgpu drops it at light load, and every frame slows): a segment counts only at the
-        // clock the first one had; others are logged and left out
+        // the GPU's memory clock (amdgpu drops it at light load, and every frame slows): every segment is kept with the
+        // clock it ended at, and the figure is taken at the clock most segments had (the first one's alone could be
+        // the odd one out: x-left went from 625 to 500 MHz after the first segment and stayed there)
         private string _memoryClock, _firstMemoryClock;
         private int _leftOut;
+        private readonly List<(int on, double gpu, double frame, double alloc, string clock)> _segs = new();
         private ProfilerRecorder _gpuRecorder, _allocRecorder;
         private readonly FrameTiming[] _timings = new FrameTiming[1];
 
@@ -335,6 +337,26 @@ namespace FFXU.Runtime.Effects.Remaster
             return text.ToString();
         }
 
+        // the segments at the memory clock most of them had: the sums, the medians' lists, and each with-segment against
+        // the two without on either side of it (at that clock too)
+        private void Tally()
+        {
+            var counts = new Dictionary<string, int>();
+            foreach (var g in _segs) counts[g.clock] = counts.TryGetValue(g.clock, out int c) ? c + 1 : 1;
+            int most = -1;
+            foreach (var kv in counts) if (kv.Value > most) { most = kv.Value; _firstMemoryClock = kv.Key; }
+            for (int i = 0; i < _segs.Count; i++)
+            {
+                var g = _segs[i];
+                if (g.clock != _firstMemoryClock) { _leftOut++; continue; }
+                _gpu[g.on] += g.gpu; _frameMs[g.on] += g.frame; _alloc[g.on] += g.alloc;
+                _segments[g.on]++;
+                _gpuOf[g.on].Add(g.gpu);
+                if (g.on == 1 && i > 0 && i + 1 < _segs.Count && _segs[i - 1].clock == g.clock && _segs[i + 1].clock == g.clock)
+                    _paired.Add(g.gpu - 0.5 * (_segs[i - 1].gpu + _segs[i + 1].gpu));
+            }
+        }
+
         private static ProfilerRecorder Recorder(ProfilerCategory category, string name)
         {
             try { return ProfilerRecorder.StartNew(category, name); }
@@ -350,25 +372,15 @@ namespace FFXU.Runtime.Effects.Remaster
                 {
                     int on = _segment % 2 == 1 ? 1 : 0;
                     string box = Box();
-                    if (_firstMemoryClock == null) _firstMemoryClock = _memoryClock ?? "";
-                    bool steady = (_memoryClock ?? "") == _firstMemoryClock;
-                    if (!steady) _leftOut++;
-                    else
-                    {
-                        _gpu[on] += _gpuSum / _n; _frameMs[on] += _frameSum / _n; _alloc[on] += (double)_allocSum / _n;
-                        _segments[on]++;
-                        _gpuOf[on].Add(_gpuSum / _n);
-                        // each segment with bursts against the mean of the two without on either side of it
-                        var off = _gpuOf[0];
-                        if (on == 0 && _gpuOf[1].Count > 0 && off.Count >= 2) _paired.Add(_gpuOf[1][_gpuOf[1].Count - 1] - 0.5 * (off[off.Count - 1] + off[off.Count - 2]));
-                    }
-                    Debug.Log($"ffx selftest {Name}: cost segment {_segment} ({(on == 1 ? _cost + " burst(s)" : "none")}){(steady ? "" : " LEFT OUT (memory clock moved)")}: {_n} frames, GPU {_gpuSum / _n:F3} ms, frame {_frameSum / _n:F2} ms, {(double)_allocSum / _n:F1} B allocated a frame; box {box} [{pyreflies.Describe()}]");
+                    _segs.Add((on, _gpuSum / _n, _frameSum / _n, (double)_allocSum / _n, _memoryClock ?? ""));
+                    Debug.Log($"ffx selftest {Name}: cost segment {_segment} ({(on == 1 ? _cost + " burst(s)" : "none")}), memory clock {_memoryClock}: {_n} frames, GPU {_gpuSum / _n:F3} ms, frame {_frameSum / _n:F2} ms, {(double)_allocSum / _n:F1} B allocated a frame; box {box} [{pyreflies.Describe()}]");
                 }
                 _segment++;
                 if (_segment == _costSegments + 1)
                 {
                     pyreflies.Kill();
                     _gpuRecorder.Dispose(); _allocRecorder.Dispose();
+                    Tally();
                     int a = Math.Max(1, _segments[1]), b = Math.Max(1, _segments[0]);
                     double withMedian = Median(_gpuOf[1]), withoutMedian = Median(_gpuOf[0]);
                     double gpu = withMedian - withoutMedian, alloc = _alloc[1] / a - _alloc[0] / b;
