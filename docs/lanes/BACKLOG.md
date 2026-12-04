@@ -5,8 +5,9 @@ entry, move it into that lane's brief and delete it here.
 
 ## Battle UI
 
-- **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): given to ffx-unity-agy1 as lane
-  `battle-ui-3` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 5).
+- **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
+  `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
+  bugs and status lines below, which touch the same files.
 - **Game messages draw over the Esc menu** (owner, 2026-12-04, build 020, with a picture: a tutorial line over the
   Saves page; B14's review had suspected it for battle lines): given to grok-4.7 lane `display-saves`
   (`docs/lanes/briefs/BATCH-grok-2026-12-04.md`, section 1).
@@ -27,7 +28,7 @@ entry, move it into that lane's brief and delete it here.
   bird, Valefor). **Group with:** Battle UI 4 (the Overdrive screens) or agy1's `battle-ui-3` follow-up.
 
 - **The battle menus walk the cursor wrongly, and hovering makes it swing** (owner, 2026-12-04, build 020, four
-  bugs with one root):
+  bugs with one root; **given to lane B21 `battle-menus`**, with the status lines below):
   1. **Items (and other two-column lists) move two rows at a time.** The game lays its battle Item, Magic,
      Skill and Special lists out in two columns; FFXU draws one column (`BattleMenuView.Render`, rows from
      `BattleIds`) and walks the game's cursor there with Up/Down taps (`MenuList.Pump` → `CursorIntent.Next`),
