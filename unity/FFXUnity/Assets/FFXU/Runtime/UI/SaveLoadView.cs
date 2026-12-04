@@ -11,7 +11,7 @@ namespace FFXU.Runtime.UI
         private readonly MenuList _list, _buttons;
         private readonly List<string> _rows = new();
         private readonly string[] _answers = new string[2];
-        private int _version = -1, _top;
+        private int _version = -1, _top, _askedLoad = -1;
         private bool _open;
 
         internal SaveLoadView(VisualElement root, Ui ui)
@@ -26,6 +26,10 @@ namespace FFXU.Runtime.UI
             _message = Ui.Label(_dialog); _buttons = ui.Menu(_dialog, "save-buttons", true);
             Ui.Show(_dim, false);
         }
+
+        /// <summary>Loading (0xb..0x11) confirms on the first button (Yes / Load). Saving keeps the game's button.</summary>
+        internal static int ConfirmCursor(uint saveState, int gameButton) =>
+            saveState is >= 0xb and <= 0x11 ? 0 : gameButton;
 
         internal void Render(Snapshot s, FlashScreens flash)
         {
@@ -51,7 +55,17 @@ namespace FFXU.Runtime.UI
             {
                 Ui.Text(_message, MessageView.Clean(q.Text.Replace("@el@", "\n")));
                 _answers[0] = q.Yes; _answers[1] = q.No;
-                _buttons.Present(_answers, flash.Button, flash.Shown);
+                // A load confirmation starts on Yes (Load). Ask the game to move there; the mark follows its cursor,
+                // so Confirm still does what the game has selected. Esc and B stay the game's cancel.
+                _buttons.Present(_answers, flash.Button, flash.QuestionSeq);
+                // Once per question, not once per save screen: Shown only rises when the screen opens.
+                // Mark it even when the game already has Yes, so a later Right is not pulled back.
+                int want = ConfirmCursor(s.Menus.SaveState, flash.Button);
+                if (_askedLoad != flash.QuestionSeq)
+                {
+                    _askedLoad = flash.QuestionSeq;
+                    if (want != flash.Button) _buttons.Select(want, false);
+                }
             }
             else Ui.Text(_message, MessageView.Clean(flash.Message.Replace("@el@", "\n")));
         }

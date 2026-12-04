@@ -82,6 +82,28 @@ namespace FFXU.Runtime.Setup
         private Task<ClassicLibrary.Instance?>? _instancing;
         private CancellationTokenSource _cancel = new();
         private bool _chosen;
+        // The next showcase, instantiated and hidden during play (at most one). The screen adopts it, so the first
+        // frame already has the picture. --no-showcase-spare is the old path, for the before clip.
+        private static readonly bool NoSpare = GameSettings.Flag("no-showcase-spare");
+        private string _spareName = "", _spareLabel = "";
+        private Task<ClassicLibrary.Instance?>? _spareTask;
+        private ClassicLibrary.Instance? _spare;
+        private Transform? _sparePivot;
+        private bool _spareStaged, _spareDrawn;
+        private double _spareStagedAt;
+        private CancellationTokenSource _spareCancel = new();
+        private readonly List<(Renderer Renderer, Material Material, int Submesh, int Pass)> _spareDraws = new();
+        private Matrix4x4 _spareView, _spareProjection;
+        /// <summary>The spare's model, once it is staged (empty before).</summary>
+        internal string SpareReady => _spareStaged ? _spareName : "";
+        /// <summary>What staging and the first draw of the spare cost, on the frame they ran.</summary>
+        internal double SpareMs { get; private set; }
+        /// <summary>Managed memory after the spare was staged, and the rise from before its instantiate.</summary>
+        internal long SpareBytes { get; private set; }
+        internal long SpareDelta { get; private set; }
+        /// <summary>True when the screen's first visible frame already had the model's picture.</summary>
+        internal bool ModelOnFirstFrame { get; private set; }
+        private long _spareBefore;
         private Matrix4x4 _view, _projection;
         private readonly List<(Renderer Renderer, Material Material, int Submesh, int Pass)> _draws = new();
         private readonly List<Material> _materials = new();
@@ -135,6 +157,7 @@ namespace FFXU.Runtime.Setup
         /// <summary>Called every frame: <paramref name="waiting"/> is true while the next area is not drawn yet.</summary>
         internal void Tick(bool waiting, double now, ClassicLibrary? library, ShowcaseMemory memory)
         {
+            MaintainSpare(library, memory, now, waiting);
             if (waiting && !_waiting) Begin(now, library);
             _waiting = waiting;
             bool show = waiting && now - _since >= Delay;
@@ -206,7 +229,179 @@ namespace FFXU.Runtime.Setup
             if (library.Held("chr", pick.Model) is not { } asset) return;
             (_modelName, _modelLabel) = (pick.Model, pick.Name);
             EnsureStage();
+            if (_spareName == pick.Model && (_spare != null || _spareTask != null))
+            {
+                AdoptSpare(now);
+                return;
+            }
             _instancing = asset.Instantiate(_stage!.transform, _cancel.Token);
+        }
+
+        /// <summary>
+        /// The model to hold in advance: the one the screen would turn, or the next one once that is on screen.
+        /// Null when the screen is already turning it and no other held model is known.
+        /// </summary>
+        private string? WantSpare(ClassicLibrary library, ShowcaseMemory memory, out string label)
+        {
+            label = "";
+            var best = memory.Pick(model => library.Held("chr", model) != null);
+            if (best == null) return null;
+            if (ShowcaseShown.Length > 0 && best.Model == _modelName)
+            {
+                var next = memory.Pick(model => library.Held("chr", model) != null, _modelName);
+                if (next == null) return null;
+                label = next.Name;
+                return next.Model;
+            }
+            if (best.Model == _modelName || best.Model == _spareName) return null;
+            label = best.Name;
+            return best.Model;
+        }
+
+        private void MaintainSpare(ClassicLibrary? library, ShowcaseMemory memory, double now, bool waiting)
+        {
+            if (NoShowcase || NoSpare || library == null) return;
+            if (_spareTask is { IsCompleted: true } done)
+            {
+                _spareTask = null;
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                var inst = done.IsCompletedSuccessfully ? done.Result : null;
+                if (inst != null) StageSpare(inst, now);
+                else _spareName = _spareLabel = "";
+                SpareMs = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                SpareBytes = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+                SpareDelta = _spareBefore > 0 ? SpareBytes - _spareBefore : 0;
+                Debug.Log($"ffx showcase spare: {(_spareStaged ? _spareName : "failed")} staged in {SpareMs:F1} ms, "
+                    + $"{_spareDraws.Count} draw(s), memory {SpareBytes / 1048576.0:F1} MB (delta {SpareDelta / 1048576.0:F1} MB)");
+            }
+            // The first draw (a texture and a shader compile) waits for the screen: doing it during play was a
+            // 30 ms frame. The screen adopts a staged spare and draws it on the frame it appears.
+            // Don't replace the spare the screen is about to adopt.
+            // While a screen is up, or in the second after it hides, keep the spare: replacing it instantiates on
+            // the frames the new room appears.
+            if (waiting || _alpha > 0) return;
+            if (WantSpare(library, memory, out var label) is not { } want) return;
+            if (want == _spareName || want == _modelName) return;
+            DropSpare();
+            if (library.Held("chr", want) is not { } asset) return;
+            EnsureStage();
+            _spareName = want;
+            _spareLabel = label;
+            _spareBefore = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+            _spareTask = asset.Instantiate(_stage!.transform, _spareCancel.Token);
+        }
+
+        private void StageSpare(ClassicLibrary.Instance model, double now)
+        {
+            if (_spare != null && _spare != model)
+            {
+                _spare.DisposeCloth();
+                if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject);
+                _sparePivot = null;
+            }
+            _spare = model;
+            _spareStagedAt = now;
+            _spareStaged = true;
+            // Stage writes the shown model's fields. Park those, stage the spare, then park the spare's fields.
+            var savedModel = _model;
+            var savedPivot = _pivot;
+            var savedDraws = new List<(Renderer, Material, int, int)>(_draws);
+            var savedView = _view;
+            var savedProjection = _projection;
+            var savedStaged = _stagedAt;
+            _model = model;
+            _pivot = null;
+            Stage(model, now);
+            _sparePivot = _pivot;
+            _spareDraws.Clear();
+            _spareDraws.AddRange(_draws);
+            _spareView = _view;
+            _spareProjection = _projection;
+            _model = savedModel;
+            _pivot = savedPivot;
+            _draws.Clear();
+            _draws.AddRange(savedDraws);
+            _view = savedView;
+            _projection = savedProjection;
+            _stagedAt = savedStaged;
+            HideFromWorld();
+        }
+
+        private void DrawSpare(double now)
+        {
+            if (_spare == null || _sparePivot == null) return;
+            // Draw through the shown path for one frame, then put it back. The screen is hidden, so this only warms
+            // the texture. The cost is the frame this runs on (logged with the stage).
+            var savedModel = _model;
+            var savedPivot = _pivot;
+            var savedDraws = new List<(Renderer, Material, int, int)>(_draws);
+            var savedView = _view;
+            var savedProjection = _projection;
+            var savedName = _modelName;
+            var savedLabel = _modelLabel;
+            var savedShown = ShowcaseShown;
+            var savedStaged = _stagedAt;
+            _model = _spare;
+            _pivot = _sparePivot;
+            _draws.Clear();
+            _draws.AddRange(_spareDraws);
+            _view = _spareView;
+            _projection = _spareProjection;
+            _modelName = _spareName;
+            _modelLabel = _spareLabel;
+            _stagedAt = _spareStagedAt - 1;
+            ShowcaseShown = " ";
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            Render(now);
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            SpareMs += ms;
+            _model = savedModel;
+            _pivot = savedPivot;
+            _draws.Clear();
+            _draws.AddRange(savedDraws);
+            _view = savedView;
+            _projection = savedProjection;
+            _modelName = savedName;
+            _modelLabel = savedLabel;
+            _stagedAt = savedStaged;
+            ShowcaseShown = savedShown;
+            _spareDrawn = true;
+            Debug.Log($"ffx showcase spare: first draw {ms:F1} ms (stage+draw {SpareMs:F1} ms)");
+        }
+
+        private void AdoptSpare(double now)
+        {
+            if (_spareTask != null)
+            {
+                _instancing = _spareTask;
+                _spareTask = null;
+                _spareName = "";
+                return;
+            }
+            if (_spare == null) return;
+            _model = _spare;
+            _pivot = _sparePivot;
+            _draws.Clear();
+            _draws.AddRange(_spareDraws);
+            _view = _spareView;
+            _projection = _spareProjection;
+            _modelName = _spareName;
+            _modelLabel = _spareLabel;
+            _stagedAt = _spareStagedAt;
+            _spare = null;
+            _sparePivot = null;
+            _spareDraws.Clear();
+            _spareStaged = false;
+            bool drawn = _spareDrawn;
+            _spareDrawn = false;
+            _spareName = "";
+            if (drawn && _draws.Count > 0)
+            {
+                ModelOnFirstFrame = true;
+                if (ShowcaseShown.Length == 0) ShowcaseShown = _modelName;
+                if (_modelLabel.Length > 0) { _name.text = _modelLabel; Ui.Show(_name, true); }
+            }
+            else if (now - _stagedAt >= 0.15) { /* Render this frame: the gate below sees _stagedAt */ }
         }
 
         private void EnsureStage()
@@ -361,6 +556,7 @@ namespace FFXU.Runtime.Setup
             if (ShowcaseShown.Length == 0)
             {
                 ShowcaseShown = _modelName;
+                if (_shownAt > 0 && Math.Abs(now - _shownAt) < 0.001) ModelOnFirstFrame = true;
                 _name.text = _modelLabel;
                 Ui.Show(_name, _modelLabel.Length > 0);
             }
@@ -371,22 +567,62 @@ namespace FFXU.Runtime.Setup
             _cancel.Cancel();
             _cancel.Dispose();
             _cancel = new CancellationTokenSource();
+            // A spare still instantiating must not arrive later and replace the model we park here.
+            if (_spareTask != null)
+            {
+                var late = _spareTask;
+                _spareTask = null;
+                _spareCancel.Cancel();
+                _spareCancel.Dispose();
+                _spareCancel = new CancellationTokenSource();
+                late.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } made) { made.DisposeCloth(); UnityEngine.Object.Destroy(made.Root); } },
+                    TaskScheduler.FromCurrentSynchronizationContext());
+                // The name belonged to the task we just cancelled. Leaving it set makes WantSpare skip that model.
+                if (_spare == null) { _spareName = _spareLabel = ""; _spareStaged = false; }
+            }
             // an instance that finished as the wait ended is dropped when it arrives
             _instancing?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); UnityEngine.Object.Destroy(late.Root); } },
                 TaskScheduler.FromCurrentSynchronizationContext());
-            if (_model != null) _model.DisposeCloth();
-            if (_pivot != null) UnityEngine.Object.Destroy(_pivot.gameObject);
+            // Park the model just shown as the spare, so the next screen adopts it instead of instantiating it
+            // again on the frames the room appears.
+            if (_model != null && _pivot != null)
+            {
+                if (_spare != null && _spare != _model) { _spare.DisposeCloth(); if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject); }
+                _spare = _model; _sparePivot = _pivot; _spareName = _modelName; _spareLabel = _modelLabel;
+                _spareView = _view; _spareProjection = _projection; _spareStagedAt = _stagedAt;
+                _spareDraws.Clear(); _spareDraws.AddRange(_draws);
+                _spareStaged = true; _spareDrawn = _draws.Count > 0;
+            }
+            else if (_pivot != null) UnityEngine.Object.Destroy(_pivot.gameObject);
             _model = null; _pivot = null; _instancing = null; _chosen = false;
             _modelName = _modelLabel = ""; ShowcaseShown = "";
+            ModelOnFirstFrame = false;
             _draws.Clear();
             Ui.Show(_name, false);
             _art.style.backgroundImage = StyleKeyword.None;
             if (_target != null) { _target.Release(); UnityEngine.Object.Destroy(_target); _target = null; }
         }
 
+        private void DropSpare()
+        {
+            _spareCancel.Cancel();
+            _spareCancel.Dispose();
+            _spareCancel = new CancellationTokenSource();
+            _spareTask?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); UnityEngine.Object.Destroy(late.Root); } },
+                TaskScheduler.FromCurrentSynchronizationContext());
+            if (_spare != null) _spare.DisposeCloth();
+            if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject);
+            else if (_spare != null) UnityEngine.Object.Destroy(_spare.Root);
+            _spare = null; _sparePivot = null; _spareTask = null;
+            _spareName = _spareLabel = "";
+            _spareStaged = _spareDrawn = false;
+            _spareDraws.Clear();
+        }
+
         internal void Dispose()
         {
             Release();
+            DropSpare();
             _commands?.Release(); _commands = null;
             if (_stage != null) UnityEngine.Object.Destroy(_stage);
         }

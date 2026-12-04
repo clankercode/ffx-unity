@@ -40,6 +40,13 @@ namespace FFXU.Runtime.Setup
         internal static readonly string[] PictureFlags = { "--map-shots", "--map-bench", "--look-shot", "--look-bench", "--battle-ui-shots", "--firstrun-shot-dir", "--movie-screenshot" };
         /// <summary>True while the screen is up (or fading); the check and the timing read it.</summary>
         internal bool Shown { get; private set; }
+        /// <summary>The spare staged during play, and whether the screen's first visible frame already showed its model.</summary>
+        internal string SpareReady => _view?.SpareReady ?? "";
+        internal bool ModelOnFirstFrame => _view?.ModelOnFirstFrame ?? false;
+        internal double SpareMs => _view?.SpareMs ?? 0;
+        internal long SpareBytes => _view?.SpareBytes ?? 0;
+        internal long SpareDelta => _view?.SpareDelta ?? 0;
+        internal string ShowcaseShown => _view?.ShowcaseShown ?? "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -52,7 +59,8 @@ namespace FFXU.Runtime.Setup
         {
             Instance = this;
             bool check = GameSettings.Arg("loading-check") != null;
-            _off = GameSettings.Flag("no-loading-screen") || IsAutomated(Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0)) && !check;
+            _off = GameSettings.Flag("no-loading-screen")
+                || IsAutomated(Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0)) && !check && !GameSettings.Flag("selftest-popin");
             if (check) StartCoroutine(Check(GameSettings.Arg("loading-check")!));
         }
 
@@ -104,7 +112,8 @@ namespace FFXU.Runtime.Setup
             }
             bool waiting = !shown && MapPrefetch.IsMapLevel(level) && SetupFlow.Instance is not { Covering: true }
                 && MovieView.Instance is not { PictureVisible: true };
-            if (_view == null) { if (!waiting) return; Build(); }
+            // Build during play too, so the next showcase can be instantiated before a wait begins.
+            if (_view == null) { if (!waiting && !shown) return; Build(); }
             _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory);
             // While it shows, the screen holds the input: Escape opens no PC menu behind it (the menu draws below,
             // at sort order 10) and held keys are let go, so nothing moves unseen (PcMenuRouting: screenCaptured).
