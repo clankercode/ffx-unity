@@ -5,8 +5,9 @@ entry, move it into that lane's brief and delete it here.
 
 ## Battle UI
 
-- **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): given to ffx-unity-agy1 as lane
-  `battle-ui-3` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 5).
+- **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
+  `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
+  bugs and status lines below, which touch the same files.
 - **Game messages draw over the Esc menu** (owner, 2026-12-04, build 020, with a picture: a tutorial line over the
   Saves page; B14's review had suspected it for battle lines): given to grok-4.7 lane `display-saves`
   (`docs/lanes/briefs/BATCH-grok-2026-12-04.md`, section 1).
@@ -27,7 +28,7 @@ entry, move it into that lane's brief and delete it here.
   bird, Valefor). **Group with:** Battle UI 4 (the Overdrive screens) or agy1's `battle-ui-3` follow-up.
 
 - **The battle menus walk the cursor wrongly, and hovering makes it swing** (owner, 2026-12-04, build 020, four
-  bugs with one root):
+  bugs with one root; **given to lane B21 `battle-menus`**, with the status lines below):
   1. **Items (and other two-column lists) move two rows at a time.** The game lays its battle Item, Magic,
      Skill and Special lists out in two columns; FFXU draws one column (`BattleMenuView.Render`, rows from
      `BattleIds`) and walks the game's cursor there with Up/Down taps (`MenuList.Pump` → `CursorIntent.Next`),
@@ -58,6 +59,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## UI polish
 
+- **A game window above the Esc menu box stays bright** (display-saves, 2026-12-04, picture
+  `.scratch/landed/display-saves/menu-over-choice.png` once landed). The pause backdrop (`PcMenuBackdrop`) dims only
+  the 3D world, behind every UI element. `Ui.KeepMenuAbove` puts the menu after the game's windows, so the menu box
+  covers any overlap, but a window in the gap above the box (the new-game choice's title, "Character Advancement
+  System Selection") shows at full brightness while the rest of the game is dimmed. Dim the game's own windows too
+  while the menu is open (one shared overlay between the game's windows and the pause layer, or the windows' own
+  tint), without hiding or moving them.
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
   notice and label with a small, cute, chibi-style chocobo running happily. It must be FFXU's own original art: an
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
