@@ -61,6 +61,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private Transform[]? _handedBones;
         private Vector3[] _handedDrawn = Array.Empty<Vector3>();
         private float _handedStep;
+        private Transform? _handedWeapon;
+        private Vector3 _handedWeaponAt;
         // the checks' cost of a frame: the two hooks' own time and allocation (not the posing between them)
         private long _frameTicks, _frameBytes, _frameStepTicks, _frameFollowTicks;
         private int _frameSteps;
@@ -73,6 +75,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public float LastHandBack = -1;
         /// <summary>The most any bone moved between the two frames before (the motion the jump compares with).</summary>
         public float LastHandBackMotion = -1;
+        /// <summary>How far the weapon's root moved at the hand-back (-1: no weapon held).</summary>
+        public float LastHandBackWeapon = -1;
         public uint LastHandBackUpdate, LastReviveUpdate;
         public double HookMs, HookMsMost, HookStepMs, HookFollowMs;
         public long HookFrames, HookBytes, HookBytesMost, HookSteps;
@@ -174,9 +178,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 }
                 else if (ko && body is { Returning: true })
                 {
-                    // KO'd again on the way back: limp from where it is drawn
-                    Release(world, body);
+                    // KO'd again on the way back: limp from where it is drawn. Its overrides stay on until the fall's own
+                    // replace them (handing back in between would put the bones the game does not pose back to rest)
+                    Release(world, body, keepOverrides: true);
                     if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && Fall(world, view, s, a, b.Index)) _frameBuilt = true;
+                    // what the new fall did not take over goes back to the game (all of it, when there was no fall)
+                    Unhold(world, body);
                 }
                 else if (!ko && body is { Returning: false })
                 {
@@ -632,7 +639,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             float lowest = float.MaxValue;
             foreach (var p in body.Drawn) lowest = Mathf.Min(lowest, p.y);
-            body.LieLowest = Mathf.Max(0, lowest - body.Floor);
+            // signed: a body lying a little into the floor starts its rise there (no pop up), and the shift fades as it rises
+            body.LieLowest = lowest - body.Floor;
             // where the model's root is now: the bones' local poses were taken about it
             if (world.ActorRoot(a.Slot) is { } now_) { body.LiePoint = now_.position; body.KoTurn = now_.rotation; }
             else body.LiePoint = body.Over.RootPosition;
@@ -741,6 +749,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (_handedDrawn.Length < body.Drawn.Length) _handedDrawn = new Vector3[body.Drawn.Length];
             Array.Copy(body.Drawn, _handedDrawn, body.Drawn.Length);
             _handedStep = body.LastStep;
+            // the weapon's tip and root as drawn last frame: it must land in the game's hand as the body does
+            _handedWeapon = body.WeaponSlot >= 0 && world.OverrideOf((ushort)body.WeaponSlot) == body.WeaponOver ? world.ActorRoot((ushort)body.WeaponSlot) : null;
+            if (_handedWeapon != null) _handedWeaponAt = _handedWeapon.position;
             Release(world, body);
             Debug.Log($"ffx ragdolls: battler {body.Battler} handed back to the game's pose at update {s.Update}"
                 + (body.Hurried ? $" (the game needed it {(DrawnTimeOf(s) - body.NeededAt):F2} s before)" : ""));
@@ -756,18 +767,30 @@ namespace FFXU.Runtime.Battle.Ragdolls
             for (int i = 0; i < bones.Length; i++) if (bones[i] != null) most = Mathf.Max(most, (bones[i].position - _handedDrawn[i]).magnitude);
             LastHandBack = most;
             LastHandBackMotion = _handedStep;
-            Debug.Log($"ffx ragdolls: hand-back: the bones moved at most {most:F2} units into the game's pose (the frame before: {_handedStep:F2})");
+            LastHandBackWeapon = _handedWeapon != null ? (_handedWeapon.position - _handedWeaponAt).magnitude : -1;
+            _handedWeapon = null;
+            Debug.Log($"ffx ragdolls: hand-back: the bones moved at most {most:F2} units into the game's pose (the frame before: {_handedStep:F2})"
+                + (LastHandBackWeapon >= 0 ? $", the weapon {LastHandBackWeapon:F2}" : ", no weapon held"));
         }
 
-        /// <summary>Gives the character (and its weapon) back to the game's pose and drops its rig.</summary>
-        private void Release(StateView3D world, RagdollBody body)
+        /// <summary>
+        /// Gives the character (and its weapon) back to the game's pose and drops its rig. With
+        /// <paramref name="keepOverrides"/> (a new fall follows at once) the overrides stay for the fall to replace.
+        /// </summary>
+        private void Release(StateView3D world, RagdollBody body, bool keepOverrides = false)
         {
             body.Rig?.Destroy();
             body.Rig = null;
+            if (!keepOverrides) Unhold(world, body);
+            _bodies.Remove(body);
+        }
+
+        /// <summary>Hands a body's character and weapon back to the game, if they are still this body's.</summary>
+        private static void Unhold(StateView3D world, RagdollBody body)
+        {
             if (world.OverrideOf(body.Slot) == body.Over) world.SetOverride(body.Slot, null);
             if (body.WeaponSlot >= 0 && world.OverrideOf((ushort)body.WeaponSlot) == body.WeaponOver) world.SetOverride((ushort)body.WeaponSlot, null);
             body.WeaponSlot = -1;
-            _bodies.Remove(body);
         }
 
         /// <summary>The battle is over (or the setting off): every body back to the game, the physics world emptied.</summary>

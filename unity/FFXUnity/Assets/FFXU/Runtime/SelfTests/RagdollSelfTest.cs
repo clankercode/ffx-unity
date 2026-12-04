@@ -29,8 +29,8 @@ namespace FFXU.Runtime
     /// <c>--ragdoll-shots=DIR</c>: stills at each step. <c>--ragdoll-clip=DIR</c>: every drawn frame of the fall, the
     /// aeon's landing and the way back (JPEG, read back without stalling the frame; the frame rate capped at 60), with
     /// each frame's game time in <c>DIR/frames.csv</c>. <c>--ragdoll-cost=S</c> instead KOs all three fighters in the
-    /// drawing and measures S seconds with ragdolls on, then S with them off: the frame time, the ragdolls' own time
-    /// and what they allocate a frame.
+    /// drawing: at 60 fps it measures the ragdolls' own time and allocation a frame while they fall and come to rest
+    /// (S/2 + 1 s), then while they lie (S/2 s); then, uncapped, the frame time over S seconds with ragdolls on and S off.
     /// </para>
     /// </summary>
     [DefaultExecutionOrder(210)]
@@ -53,7 +53,7 @@ namespace FFXU.Runtime
         private readonly List<string> _verdicts = new();
         private bool _failed;
         private float _costSeconds;
-        private double _costOnMs, _costOffMs, _costHookMs, _costHookMost, _costGameFrom;
+        private double _costOnMs, _costOffMs, _costHookMs, _costHookMost;
         private long _costFrames, _costOffFrames, _costBytes, _costBytesMost, _costHookFrames;
         private (double StepMs, double FollowMs, long Steps) _costSplit;
         private int _costPhase;
@@ -75,9 +75,7 @@ namespace FFXU.Runtime
             _costSeconds = GameSettings.Int("ragdoll-cost", 0);
             _started = _lastProgress = Time.realtimeSinceStartupAsDouble;
             RagdollDirector.Forced = true;
-            if (_clipDir != null || _costSeconds > 0) QualitySettings.vSyncCount = 0;
-            if (_clipDir != null) Application.targetFrameRate = 60;
-            else if (_costSeconds > 0) Application.targetFrameRate = -1;
+            if (_clipDir != null || _costSeconds > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = FrameRate; }
             if (_clipDir != null) { _clip = new ClipWriter(Path.GetFullPath(_clipDir)); StartCoroutine(ClipFrames()); }
         }
 
@@ -122,11 +120,11 @@ namespace FFXU.Runtime
         {
             if (_finish || GameHost.Instance is not { } host) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
-            // the clip's pace (one picture per 1/60 s) and the cost's free frame rate, over whatever the settings set
-            if (_clipDir != null && Application.targetFrameRate != 60 || _costSeconds > 0 && Application.targetFrameRate != -1)
+            // the clip's pace (one picture per 1/60 s) and the cost's frame rates, over whatever the settings set
+            if ((_clipDir != null || _costSeconds > 0) && Application.targetFrameRate != FrameRate)
             {
                 QualitySettings.vSyncCount = 0;
-                Application.targetFrameRate = _clipDir != null ? 60 : -1;
+                Application.targetFrameRate = FrameRate;
             }
             double now = Time.realtimeSinceStartupAsDouble;
             var s = host.View.Current;
@@ -164,6 +162,7 @@ namespace FFXU.Runtime
                     if (_costSeconds > 0)
                     {
                         RagdollDirector.SimulatedKo = 1u << 0 | 1u << 1 | 1u << 4;
+                        director.TakeCost();
                         Debug.Log($"ffx selftest ragdolls: the three fighters KO'd in the drawing only at update {s.Update}, for the cost");
                         Next(Step.Cost, now);
                         break;
@@ -319,9 +318,10 @@ namespace FFXU.Runtime
                     Progress(body == null ? "handed back" : "running back");
                     if (body != null || director.LastHandBack < 0) break;
                     uint at = director.LastHandBackUpdate;
-                    Verdict(director.LastHandBack < 2f + 1.5f * director.LastHandBackMotion,
+                    float weapon = director.LastHandBackWeapon;
+                    Verdict(director.LastHandBack < 2f + 1.5f * director.LastHandBackMotion && weapon < 2f + 1.5f * director.LastHandBackMotion,
                         $"handed back to the game's pose at update {at}: the bones moved at most {director.LastHandBack:F2} units into it "
-                        + $"(the frame before, {director.LastHandBackMotion:F2}); a fighter is about 18 tall");
+                        + $"(the frame before, {director.LastHandBackMotion:F2}), {(weapon >= 0 ? $"the weapon {weapon:F2}" : "no weapon held")}; a fighter is about 18 tall");
                     Verdict(_commandUpdate == 0 || at <= _commandUpdate + 8, _commandUpdate == 0 ? "handed back before the fighter's next command window"
                         : $"the fighter's command window opened at update {_commandUpdate}, the hand-back came at {at}");
                     Shot("back", s);
@@ -387,56 +387,69 @@ namespace FFXU.Runtime
 
         private void Next(Step step, double now) { _step = step; _since = now; _lastProgress = now; _deadline = 0; _menuSeen = _menuState = ""; }
 
-        /// <summary>The cost: S seconds with three bodies, then S with ragdolls off (the frame time, and the ragdolls' own time and allocation).</summary>
+        /// <summary>
+        /// The cost, in three parts. At 60 fps (a frame carries one physics step), from the moment the three bodies
+        /// fall: the ragdolls' own time a frame while they tumble and then lie (the budget, 0.3 ms) and what they
+        /// allocate. Then uncapped, S seconds with ragdolls on and S with them off: the frame time.
+        /// </summary>
         private void Cost(RagdollDirector director, Snapshot s, double now)
         {
-            WaitOnGame(4 * _costSeconds + 20);
+            WaitOnGame(4 * _costSeconds + 30);
             float dt = Time.unscaledDeltaTime * 1000f;
             switch (_costPhase)
             {
                 case 0:
-                    Progress($"three bodies falling ({director.Bodies.Count})");
-                    if (now - _since < 4) break;
-                    director.TakeCost();
-                    _costPhase = 1; _since = now; _costFrames = 0; _costOnMs = 0; _costGameFrom = s.GameTime;
-                    Debug.Log($"ffx selftest ragdolls: cost: measuring {_costSeconds} s with {director.Bodies.Count} bodies at update {s.Update}");
+                    // at 60 fps from the fall on (falling and coming to rest is the dearest part)
+                    Progress($"three bodies falling, at 60 fps ({director.Bodies.Count})");
+                    if (now - _since < 1 + _costSeconds * .5) break;
+                    (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit);
+                    Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
+                    CostLine("falling and coming to rest, at 60 fps");
+                    _costPhase = 1; _since = now;
                     break;
                 case 1:
-                    Progress("measuring with ragdolls on");
-                    _costOnMs += dt; _costFrames++;
-                    if (now - _since < _costSeconds) break;
+                    Progress($"three bodies lying, at 60 fps ({director.Bodies.Count})");
+                    if (now - _since < _costSeconds * .5) break;
+                    double fallingMs = _costHookMs;
+                    long fallingBytes = _costBytes;
                     (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit);
-                    _costGameFrom = s.GameTime - _costGameFrom;
-                    Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
-                    RagdollDirector.Forced = false;
-                    _costPhase = 2; _since = now;
-                    Debug.Log($"ffx selftest ragdolls: cost: ragdolls switched OFF at update {s.Update}");
+                    CostLine("lying, at 60 fps");
+                    Verdict(Math.Max(fallingMs, _costHookMs) < .3, $"three ragdolls cost {fallingMs:F3} ms a frame falling and {_costHookMs:F3} lying, at 60 fps (under 0.3)");
+                    Verdict(fallingBytes + _costBytes == 0, $"nothing allocated a frame ({fallingBytes + _costBytes} bytes)");
+                    _costFree = true;
+                    _costPhase = 2; _since = now; _costFrames = 0; _costOnMs = 0;
+                    Debug.Log($"ffx selftest ragdolls: cost: uncapped, {_costSeconds} s with ragdolls on from update {s.Update}");
                     break;
                 case 2:
-                    Progress("ragdolls off, settling");
-                    if (now - _since < 1) break;
-                    _costPhase = 3; _since = now; _costOffFrames = 0; _costOffMs = 0;
+                    Progress("frame time, ragdolls on, uncapped");
+                    if (now - _since < .5) break;
+                    _costOnMs += dt; _costFrames++;
+                    if (now - _since < _costSeconds + .5) break;
+                    RagdollDirector.Forced = false;
+                    _costPhase = 3; _since = now;
+                    Debug.Log($"ffx selftest ragdolls: cost: ragdolls switched OFF at update {s.Update}");
                     break;
                 case 3:
-                    Progress("measuring with ragdolls off");
+                    Progress("frame time, ragdolls off, uncapped");
+                    if (now - _since < 1) break;
                     _costOffMs += dt; _costOffFrames++;
-                    if (now - _since < _costSeconds) break;
+                    if (now - _since < _costSeconds + 1) break;
                     double on = _costOnMs / Math.Max(1, _costFrames), off = _costOffMs / Math.Max(1, _costOffFrames);
-                    double perSixtieth = _costHookMs * _costHookFrames / Math.Max(1.0 / 60, _costGameFrom * 60);
-                    string line = $"cost at {Screen.width}x{Screen.height} on {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}): "
-                        + $"ragdolls on {on:F3} ms a frame ({_costFrames} frames, {1000 / on:F0} fps), off {off:F3} ms ({_costOffFrames} frames, {1000 / off:F0} fps); "
-                        + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}) over {_costHookFrames} frames: "
-                        + $"Physics.Simulate {_costSplit.StepMs:F3}, the pushers and bounds {_costSplit.FollowMs:F3}, the rest {_costHookMs - _costSplit.StepMs - _costSplit.FollowMs:F3}; "
-                        + $"{_costSplit.Steps} physics steps over {_costGameFrom:F2} s of game time, so {perSixtieth:F3} ms for each 1/60 s of it (a 60 fps frame); "
-                        + $"{_costBytes} bytes allocated in all ({(double)_costBytes / Math.Max(1, _costHookFrames):F1} a frame, most {_costBytesMost} in one)";
-                    Debug.Log($"ffx selftest ragdolls: {line}");
-                    // the budget is a frame's: at 60 fps a frame carries one step; uncapped, a frame carries a share of one
-                    Verdict(perSixtieth < .3, $"three ragdolls cost {perSixtieth:F3} ms for each 1/60 s of game time, a 60 fps frame (under 0.3)");
-                    Verdict(_costBytes == 0, $"nothing allocated a frame ({_costBytes} bytes over {_costHookFrames} frames)");
+                    Debug.Log($"ffx selftest ragdolls: cost at {Screen.width}x{Screen.height} on {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), uncapped: "
+                        + $"ragdolls on {on:F3} ms a frame ({_costFrames} frames, {1000 / on:F0} fps), off {off:F3} ms ({_costOffFrames} frames, {1000 / off:F0} fps)");
                     Next(Step.Done, now);
                     break;
             }
         }
+
+        private bool _costFree;
+        /// <summary>60 for the clip and the cost's budget (one physics step a frame); free for the cost's frame time.</summary>
+        private int FrameRate => _costFree ? -1 : 60;
+
+        private void CostLine(string what) => Debug.Log($"ffx selftest ragdolls: cost {what}, at {Screen.width}x{Screen.height} on {SystemInfo.graphicsDeviceName}: "
+            + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}) over {_costHookFrames} frames: Physics.Simulate {_costSplit.StepMs:F3}, "
+            + $"the pushers and bounds {_costSplit.FollowMs:F3}, the rest {_costHookMs - _costSplit.StepMs - _costSplit.FollowMs:F3}; {_costSplit.Steps} physics steps "
+            + $"({(double)_costSplit.Steps / Math.Max(1, _costHookFrames):F2} a frame); {_costBytes} bytes allocated (most {_costBytesMost} in a frame)");
 
         private RagdollBody? Body(RagdollDirector director)
         {
