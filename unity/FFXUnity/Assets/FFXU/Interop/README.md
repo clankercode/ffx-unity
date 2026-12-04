@@ -77,6 +77,13 @@ player's own levels. None of these operate on the Flash opening.
 `false` (no finished result follows) means the archive is not open, the kind
 or a string is invalid, or no worker could start.
 
+`TextureAnimationsInto` (`ffxu_texture_animations`, `FfxGame.TexAnim.cs`)
+copies the frame each of the map's texture animations shows into a buffer the
+caller keeps (nothing allocated once it has grown): the layout is in
+`native/include/ffx_unity_texanim.h`. `Runtime/TextureAnimations.cs` asks once
+per game update, and only in a room whose import has animations; the game is
+read only while it is asked.
+
 `RequestMapJump` is not supported: it always returns `false`. The upstream
 title-load harness calls `Native_MapJump` only after a save has armed the
 destination, from the title, with ctrl work 0 swapped in as the current
@@ -92,6 +99,6 @@ and `ParametersResult` polls the ticket without allocating. A successful gil
 request returns the authoritative gil plus one. N1 currently grants one update
 to run a job, publishes the result in the next snapshot, and parks again. `CloseUnexpectedPcMenu` is a
 recovery request, not a way to operate the original menu. The native library
-exports 121 `ffxu_*` symbols at this revision (`nm -D`).
+exports 123 `ffxu_*` symbols at this revision (`nm -D`).
 
 Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker. `ClassicRecentJson` (`ffxu_classic_recent`, `abi/import_recent.rs`) lists the latest classic imports and their state for the loading screen; any thread.

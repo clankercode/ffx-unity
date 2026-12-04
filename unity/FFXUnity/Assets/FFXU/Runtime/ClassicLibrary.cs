@@ -186,6 +186,12 @@ namespace FFXU.Runtime
                 return _materials[(index, order)] = m;
             }
 
+            /// <summary>Lane B19: adds the materials made so far for glTF material <paramref name="index"/> (a 3D map has one per render order).</summary>
+            internal void MaterialsOf(int index, List<Material> into)
+            {
+                foreach (var made in _materials) if (made.Key.Item1 == index) into.Add(made.Value);
+            }
+
             internal async Task<Instance?> Instantiate(Transform parent, CancellationToken cancel)
             {
                 var root = new GameObject(_kind + " " + _name);

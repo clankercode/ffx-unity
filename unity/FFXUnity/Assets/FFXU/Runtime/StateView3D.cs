@@ -25,6 +25,10 @@ namespace FFXU.Runtime
         private string _parkedLevel = "", _loadingLevel = "";
         private Task<ClassicLibrary.Instance?>? _loadingMap;
         private readonly MapLayers _layers = new();
+        // lane B19: the shown 3D map's texture animations (null: it has none), and both kinds for the checks
+        private TextureAnimations? _mapAnimations;
+        internal TextureAnimations? MapAnimations => _mapAnimations;
+        internal TextureAnimations? LayerAnimations => _layers.Animations;
         private readonly MapPrefetch _prefetch = new();
         private readonly Dictionary<(uint, int), List<ClassicLibrary.Part>> _objectNodes = new();
         private readonly Dictionary<uint, SceneObject> _previousObjects = new();
@@ -130,6 +134,9 @@ namespace FFXU.Runtime
                     foreach (var obj in prev.Objects) _previousObjects.TryAdd(obj.Id, obj);
             }
             if (!s.Menus.EscMenu || _globalTime < 0) _globalTime = ClassicMaterials.SetTime(view.Previous, s, view.Alpha);
+            // lane B19: the layers' and the map's texture animations take the frames the game shows
+            _layers.Animate(host.Game, view.Decoded);
+            _mapAnimations?.Tick(host.Game, view.Decoded, _library.TextureRequests);
             UpdateObjects(view, s);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             UpdateActors(view);
@@ -184,6 +191,9 @@ namespace FFXU.Runtime
                 model.Root.transform.localScale = Vector3.one * ClassicLibrary.MapScale;
                 model.Root.SetActive(true);
             }
+            // lane B19: the map left gets its own textures back; the one shown plays its animations
+            _mapAnimations?.Dispose();
+            _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", level) : null;
             _layers.Show(level);
             IndexObjects();
             Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")}");
@@ -534,6 +544,7 @@ namespace FFXU.Runtime
         {
             foreach (var actor in _actors.Values) actor.Instance?.DisposeCloth();
             foreach (var actor in _actorPool) actor.Node.Instance?.DisposeCloth();
+            _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;
         }

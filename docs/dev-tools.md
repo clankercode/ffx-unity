@@ -55,8 +55,20 @@ tools/xleft.sh fetch <stamp>/data/r146
 
 - `--room-anim-walk` lists the rooms to walk through by map number (`/` between alternatives when the story picks the event); the walk is the room map check's, over the walk mesh, and it confirms dialogs on the way.
 - `--room-anim-fps` lists the caps to measure at (0 is uncapped). Reading the picture back every frame holds the frame rate near 50, so `--room-anim-picture-every=N` reads only every Nth; the last `--room-anim-shots` frames of each cap are always kept as pictures.
-- `DIR/fps-N.csv` has one row per frame: the game's update, the effect capture shown (update, draws, vertices), what was drawn, and the picture's mean brightness in a 16 x 9 grid.
+- `DIR/fps-N.csv` has one row per frame: the game's update, the effect capture shown (update, draws, vertices), what was drawn, the frame each of the room's texture animations shows (`tex_frames`, `|` between them, -1 while a material still has its own texture), and the picture's mean brightness in a 16 x 9 grid.
 - It fails when Unity refused a mesh upload (`Mesh.vertices is too small`): that is an effect capture drawn with the last capture's vertices, which made build 011's lamps flicker.
+
+A room with texture animations (developer save 52 starts in kami01, whose 2D layers have six of 16 frames; save 7 in bsil00, whose 3D sea has one of 32), as a clip of every rendered frame:
+
+```sh
+tools/xleft.sh run --timeout 300 -- --devsave=52 --language=en --assume-focus --selftest-room-anim=kami01 \
+  --room-anim-fps=60 --room-anim-seconds=8 --room-anim-shots=300 --room-anim-shot-scale=2 \
+  --room-anim-picture-every=100000 --room-anim-expect-frames=4
+```
+
+- The check logs the room's animations (name, frames, materials) once their frames' textures are read.
+- `--room-anim-expect-frames=N` fails unless some animation showed N different frames in one measurement. It then holds the game for 1.5 s and fails unless no frame changes meanwhile and one changes again after: the animations run on the game's clock.
+- `--room-anim-shots` goes up to 600 and `--room-anim-shot-scale=N` keeps every Nth pixel each way. Reading every picture back slows the player below the cap, so check the CSV's `dt` of the kept frames before encoding: a clip is real speed only when they are 16.7 ms apart (`ffmpeg -framerate 60`) or 33.3 ms apart (`-framerate 30`).
 
 Measure frame rates with a GPU run on x-left (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
 
