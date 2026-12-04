@@ -512,3 +512,17 @@ protocol 2 handshake is otherwise the same.
   built now.
 - **For a future FFXU client:** follow the mod's chat design (its `docs/design.md`, the chat sections). Nothing
   changes now.
+
+## 2026-12-04: confirmed host handover (design only)
+
+ffx-multiplayer designed a confirmed handover of the host role; the contract (the relay's `protocol.md` §7 and its
+golden vectors) comes next.
+- **Feature bit 2, HANDOVER (`0x4`).** Seven new counted message types: `0x17`-`0x19` client to server and
+  `0x9B`-`0x9E` server to client.
+- **Timing:** answer the offers and probes from the game's frame update (Unity's `Update()`), never from a network
+  thread. A game paused with `Time.timeScale = 0` still runs `Update()`, and must not send the new ReportLink
+  "paused" bit then.
+- **The public relay runs `--no-handover`** until both the browser and Unity clients grant bit 2.
+- **Spec:** ff33's `notes/mp-hosthand/spec.md`; its §8 is the client checklist.
+- **For a future FFXU client:** a Unity client is named in the gate, so a client that implements it should follow §8
+  and the timing rule above. Nothing changes now.
