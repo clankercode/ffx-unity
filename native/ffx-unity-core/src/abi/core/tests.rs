@@ -46,7 +46,7 @@ fn wait_for(g: *mut Game, mut ready: impl FnMut() -> bool) {
 // On a real Besaid scene, exercise the capture callback with both predicate results.
 // Restore the scene counters before resuming the normal game update.
 fn check_besaid_glow_order(g: *mut Game) {
-    use crate::abi::classic::ffxu_effect_draws_held;
+    use crate::abi::classic::{ffxu_effect_draws_held, ffxu_effect_draws_with_topology_held};
     use ffx_host::table::{Args, Conv};
     use ffx_host::vfx::{DRAW_MOST_VFX, MAGIC_ID};
     let (tx, rx) = std::sync::mpsc::channel();
@@ -102,7 +102,20 @@ fn check_besaid_glow_order(g: *mut Game) {
         let read_glow = |requested: i64| {
             let mut buf = Buf::default();
             assert_eq!(unsafe { ffxu_effect_draws_held(g, requested, &mut buf) }, 1);
-            let bytes = unsafe { slice::from_raw_parts(buf.ptr, buf.len as usize) };
+            let bytes = unsafe { slice::from_raw_parts(buf.ptr, buf.len as usize) }.to_vec();
+            let mut kinds = Buf::default();
+            assert_eq!(
+                unsafe { ffxu_effect_draws_with_topology_held(g, requested, &mut buf, &mut kinds) },
+                1
+            );
+            assert_eq!(
+                unsafe { slice::from_raw_parts(buf.ptr, buf.len as usize) },
+                bytes
+            );
+            assert_eq!(
+                kinds.len,
+                u32::from_le_bytes(bytes[20..24].try_into().unwrap())
+            );
             assert_eq!(&bytes[..4], b"FXDR");
             (
                 u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
