@@ -5,8 +5,6 @@ using FFXU.Runtime;
 using FFXU.Runtime.Effects.Remaster;
 using NUnit.Framework;
 using UnityEngine;
-using UnityEngine.TestTools.Constraints;
-using Is = UnityEngine.TestTools.Constraints.Is;
 
 public sealed class EffectReplacementTests
 {
@@ -398,12 +396,9 @@ public sealed class EffectReplacementTests
         }
     }
 
-    /// <summary>Runs <paramref name="body"/> once (the first call of a method may allocate), then requires it to allocate nothing.</summary>
-    private static void NoAllocation(string what, Action body)
-    {
-        body();
-        Assert.That(() => body(), Is.Not.AllocatingGCMemory(), what);
-    }
+    // this thread's allocations only: Unity's Is.Not.AllocatingGCMemory() also counts what other threads allocate
+    // meanwhile, and failed this test now and then for that (FFXU.Tests.Allocations)
+    private static void NoAllocation(string what, Action body) => FFXU.Tests.Allocations.None(what, body);
 
     [Test]
     public void TheSeamsPerFrameCallsDoNotAllocate()

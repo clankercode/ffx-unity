@@ -4,6 +4,19 @@
 - **-** toggles the compact FPS HUD (top left: FPS over the last 0.5 s and a 240-frame graph); on by default in dev builds, off in release; `--fps`/`--no-fps` override it for one run, and F9 hides it.
 - **F9** toggles display frame timings: the last 240 samples, FPS, mean, p50, p99, and worst. The line chart has guides at 6.25 ms (160 fps) and 10 ms (100 fps). The chart clips at 16.7 ms; the numbers do not.
 - **Shift+F12** toggles compact field/battle state. **F12** opens the developer panel. It captures game input while open and provides actor and snapshot views, developer-save and battle requests, and native speed. Hold and Next lock or refresh the view only: they do not stop or single-step the native game.
+- **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
+
+## Character pose check
+
+`--selftest-pose --devsave=N` waits for the field and logs, per character, what the snapshot gives its model (`ffx pose:` lines): shown or hidden, position, the root matrix's scale, which bones are posed, which cloth surfaces the cloth frame matches, what a weapon is bound to, and where the character is in the camera's view. Each report also logs the pose time, the host's memory, and the people and objects the game itself has hidden, with its flags and their positions (`not shown by the game`): a model missing from a report has its reason there. Options:
+
+- `--battle=F,G,N` (and `--party=HEX`, eight bytes, the battle party first): the same in that battle. `--pose-summon` then has Yuna summon her first aeon and reports while it arrives. Developer save 12 with `--battle=34,0,0 --party=01000405ff020306` gives Yuna, Tidus and Wakka.
+- `--pose-then=N[,N...]` loads those developer saves one after another in the same process (`--pose-repeat=K` runs the list K times): a long session.
+- `--pose-walk=MAP[,MAP...]` walks the player through the exit to each map number in turn: a room change as a player makes it.
+- `--pose-watch=S` follows a `--loadpack` scene for S seconds instead, with a report after each map change (`--pose-tap` confirms through the talking).
+- `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
+
+**Character size.** A model is drawn at the size in its root matrix, as the game's own drawing does (`StateView3D.RootScale`). Checked in a picture on a real GPU: Valefor, 4.00, beside Yuna in battle 34. Known, not verified in a picture: `f010` in `mcfr11` (developer save 80), whose root matrix gives 1.30. Not tested: large fiends and airships. Every other character seen in the lane's runs (the party, people, objects, weapons, one fiend) had 1.00.
 
 ## Benchmarks
 
@@ -66,6 +79,24 @@ Two checks, each on a fresh data folder (`tools/xleft.sh run --headless -- ...` 
 2. `--selftest-saves-menu=quit --devsave=7`: the Quit page's third row, "Quick save and quit", must write one quick save and end the run.
 
 Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
+
+## Room animation check
+
+`--selftest-room-anim=DIR` (with `--devsave=N`) walks to a room and writes what every drawn frame showed, at each frame rate cap asked for. Room 146 (bsyt03, the Monks' Chamber and its lamps) from developer save 8, on the test box's GPU:
+
+```sh
+tools/xleft.sh run --timeout 420 -- --devsave=8 --language=en --assume-focus --selftest-room-anim=r146 \
+  --room-anim-walk=17/83,42/84,146 --room-anim-fps=30,144,0 --room-anim-seconds=6 --room-anim-shots=12 \
+  --room-anim-picture-every=100000
+tools/xleft.sh fetch <stamp>/data/r146
+```
+
+- `--room-anim-walk` lists the rooms to walk through by map number (`/` between alternatives when the story picks the event); the walk is the room map check's, over the walk mesh, and it confirms dialogs on the way.
+- `--room-anim-fps` lists the caps to measure at (0 is uncapped). Reading the picture back every frame holds the frame rate near 50, so `--room-anim-picture-every=N` reads only every Nth; the last `--room-anim-shots` frames of each cap are always kept as pictures.
+- `DIR/fps-N.csv` has one row per frame: the game's update, the effect capture shown (update, draws, vertices), what was drawn, and the picture's mean brightness in a 16 x 9 grid.
+- It fails when Unity refused a mesh upload (`Mesh.vertices is too small`): that is an effect capture drawn with the last capture's vertices, which made build 011's lamps flicker.
+
+A hidden run on x-alpha draws about 4 frames a second, so measure frame rates on x-left only.
 
 ## Manual save round trip
 

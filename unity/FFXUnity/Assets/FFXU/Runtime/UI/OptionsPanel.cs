@@ -20,7 +20,11 @@ namespace FFXU.Runtime.UI
         private static readonly int Glow = Shader.PropertyToID("_ffx_glow");
         private static readonly FullScreenMode[] Modes = { FullScreenMode.FullScreenWindow, FullScreenMode.Windowed, FullScreenMode.ExclusiveFullScreen };
         private static readonly string[] ModeNames = { "Borderless", "Windowed", "Fullscreen" };
-        internal static readonly string[] Categories = { "Display", "Graphics", "Audio", "Game", "Controls", "Interface" };
+        // lane R3: the Developer page is the last category, in dev builds only (DeveloperPage.Available).
+        internal static readonly string[] Categories = DeveloperPage.Pages(
+            new[] { "Display", "Graphics", "Audio", "Game", "Controls", "Interface" }, DeveloperPage.Available);
+        /// <summary>The Developer page's index, or -1 in a build without it.</summary>
+        internal static readonly int DeveloperPageIndex = DeveloperPage.Available ? Categories.Length - 1 : -1;
         /// <summary>Pages whose settings change the picture: the live scene shows behind them, not the still.</summary>
         private static readonly bool[] LivePreview = { true, true, false, false, false, false };
         internal const int DisplayPage = 0, GraphicsPage = 1, AudioPage = 2, GamePage = 3, ControlsPage = 4, InterfacePage = 5;
@@ -153,8 +157,42 @@ namespace FFXU.Runtime.UI
             { _prefs.UiScale = Mathf.Clamp(Mathf.Round((_prefs.UiScale + d * 0.05f) * 20) / 20, 0.8f, 1.3f); _ui.SetScale(_prefs.UiScale); });
             Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => { _prefs.AutoHideCursor = !_prefs.AutoHideCursor; Cursor.visible = true; });
             Choice(5, "Show FPS", () => OnOff(FpsHud.Visible), _ => { FpsHud.Visible = !FpsHud.Visible; _prefs.ShowFps = FpsHud.Visible; });
+            // lane R3: the backdrop reads the mode each frame, so a change shows behind the menu at once.
+            Choice(5, "Menu background", () => Looks.MenuBackgroundSettings.ModeNames[(int)PcMenuBackdrop.Settings.Mode], d =>
+            {
+                int modes = Looks.MenuBackgroundSettings.ModeNames.Length;
+                PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)(((int)PcMenuBackdrop.Settings.Mode + d + modes) % modes);
+            }, "menu-background");
+            if (DeveloperPageIndex >= 0)
+            {
+                Looks.CausticGlassDeveloperRows.Register(() => PcMenuBackdrop.Settings);
+                BuildDeveloperPage();
+            }
             _ui.SetScale(_prefs.UiScale);
             for (int i = 0; i < _pages.Length; i++) Refresh(i, true);
+        }
+
+        // lane R3: the Developer page's rows are whatever features have added to DeveloperPage, drawn as the other
+        // pages' rows are. Rows added after the menu was built appear at the next open (Show).
+        private int _developerVersion = -1;
+        private void BuildDeveloperPage()
+        {
+            int page = DeveloperPageIndex;
+            _developerVersion = DeveloperPage.Version;
+            _pages[page].Clear(); _rows[page].Clear();
+            string section = null;
+            foreach (var row in DeveloperPage.Rows)
+            {
+                if (row.Section != section)
+                {
+                    section = row.Section;
+                    var header = new Label(section) { pickingMode = PickingMode.Ignore };
+                    header.style.fontSize = 17; header.style.color = new Color(0.675f, 0.878f, 0.831f);
+                    header.style.marginTop = 6; header.style.marginBottom = 4; header.style.flexShrink = 0;
+                    _pages[page].Add(header);
+                }
+                Choice(page, row.Name, row.Read, row.Change);
+            }
         }
 
         /// <summary>The run's settings: the saved ones with this run's command-line overrides, cached until a change.</summary>
@@ -257,6 +295,7 @@ namespace FFXU.Runtime.UI
         {
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
+            if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
             for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();

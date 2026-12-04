@@ -10,6 +10,11 @@ entry, move it into that lane's brief and delete it here.
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
   and unobtrusive, and play while the save is written. Goes to a UI-polish lane after B7, B8 and B10, or to the
   remaster art pass.
+- **The full import shows its files too** (B8 part 2's review, 2026-12-04). The welcome's "Preparing your game."
+  screen, during the optional full import (`ffxu_setup_import_all`: hundreds of maps and characters over minutes),
+  still shows only a progress bar. Have `ffx_import::setup::import_all` report each job's name into the classic
+  library's recent-files ring, and show the same file list there as the loading screen does (no showcase model:
+  nothing is loaded yet). About 1-2 h with the native change, tests and pictures. B8 part 3, after part 2 lands.
 - **Log unsupported game-text pen arguments once each** (B13's review, 2026-12-04). `MessageView.Clean` drops
   `{07:xx}` codes it doesn't support without saying so. Log each unsupported argument once, as it already does for
   other unhandled codes. The reviewer left draft tests for this, plus a warm-capture allocation check for
@@ -48,6 +53,12 @@ entry, move it into that lane's brief and delete it here.
   plays a room's `textureAnimation.ags`. Brief: `briefs/B19-room-animations.md`.
 - **Hair, tassels, sleeves and weapons at wrong angles; Valefor not shown** (owner, 2026-12-04, pictures kept in
   the main tree's `.scratch/owner-2026-12-04/9.png`, `10.png`). Brief: `briefs/B17-character-pose.md`.
+- **Dragging the room map in a large room is close to its GPU budget** (B12's bench, 2026-12-04). In Besaid
+  Village (79 parts, 53 blended layers) the room map costs 0.96 ms of GPU time while the room is redrawn every
+  frame, against a 1 ms budget; a larger room may go over. The minimap there also costs 0.33 ms on the main
+  thread against the 0.3 ms aimed for. Numbers and method: the Cost section of `Runtime/Map/README.md`. Find the
+  heaviest rooms first (bench a few large ones), then cut the redraw's cost (draw at a lower resolution while
+  dragging, or cull parts outside the view). Goes to the next map round.
 
 ## Saves
 
@@ -74,7 +85,8 @@ entry, move it into that lane's brief and delete it here.
   `UiSelfTest`, or a small fix lane.
 - **A 3-4 ms spike on the first frame after the game parks** (B7's review, x-left GPU). In `StateView3D` and
   `Effects`, with or without the menu; it shows as a slow menu open. Goes to the world and effects owners (R1's
-  follow-up, or a world-fixes lane).
+  follow-up, or a world-fixes lane). R3's traces (2026-12-04) put it in the late-update scripts phase of the open
+  frame, about 4.0 ms of 7.5 ms, with rendering at about 1 ms, whatever the menu's background.
 
 ## Remaster look
 
@@ -103,10 +115,10 @@ entry, move it into that lane's brief and delete it here.
   TAA, FSR and STP all need. Make them real in the Remastered look (R2), with proof that the Classic picture at
   scale 1.0 with AA off is unchanged (one sweep save under 0.5/255), then show the rows again.
 
-- **Caustic glass behind the Esc menu** (owner, 2026-12-04): a reusable caustics source and a blur-from-mask pass,
-  first as the Esc menu's moving water-glass backdrop, with a dev-only Developer page (polarity and the look's
-  values). Brief: `briefs/R3-caustic-glass.md`. Next lane when fewer than 8 agents are running; the menu wiring
-  waits for B7 to land.
+- **Caustic glass: what R3 left** (R3 landed 2026-12-04 as ea06d35; `Runtime/Look/README.md`). The masked blur costs
+  0.43 ms GPU per application on x-left against the brief's 0.35 ms goal. The brief's "blur over a captured still"
+  variant under the glass was neither built nor measured (the camera keeps drawing behind the menu). Not run:
+  Windows, and the Developer page with a real pad or mouse beyond the UX check. Next lane that touches the look.
 
 - **KO'd fighters ragdoll** (owner, 2026-12-04: "when they're KO'd we should just let them ragdoll"). Drawing
   only: a KO'd party member falls as a physics body and stays down instead of getting up to run off for an aeon. An

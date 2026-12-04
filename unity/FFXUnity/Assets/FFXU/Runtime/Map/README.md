@@ -51,7 +51,7 @@ one run:
 | `MapRenderer.cs` | The command buffers that draw the picture. |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
 | `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). |
-| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`). |
+| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`), and the walk to another room (`MapRoute` in `MapData.cs`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
 
@@ -64,6 +64,41 @@ The picture is made in two steps, so the costly one need not run every frame:
    view by a homography of the ground plane, which is exact for points at the player's height. The markers and the
    frame (vignette, ring, shape in alpha) are drawn over it.
 
+### Which of the room's materials are drawn
+
+Measured over all 163 imported maps: every blended pass in the game's map files is the same blend, source alpha
+over the picture. No map file has an added pass. Of 2065 blended materials, 1835 write depth and reach full alpha:
+real surfaces (ground mixes, a plaza's emblem, planks, grass, ice) that blend only to soften their edges. The light
+shafts, glows and shadow layers use the very same blend, so the blend cannot tell them apart. `MapSurfaces` goes by
+what a material does:
+
+| Material | Drawn |
+| --- | --- |
+| No blend | Whole (pass 0), cut by its texture's alpha where the game cuts it. |
+| Water | Whole, as a flat tone. |
+| Source alpha over the picture, depth written | As a layer (pass 1), after the solid parts, in the game's render-queue order, with the game's depth test and depth write. Each pixel covers what is below it by its alpha: nothing under 0.5, everything from 0.9. |
+| The same, no depth written | Left out: a film over the scene. |
+| Any other blend or blend operation | Left out. |
+| A layer whose texture is one flat colour that is dark, or shaped only by its alpha | Left out: a shadow or a blob of light (`MapSurfaces.Film`; 7 materials in the whole game). |
+| The 2D rooms' painted layers | Left out. |
+
+Two-sided parts (cloth, thatch, leaves) are cut above head height only where they hang over the walkable floor,
+within 4 units of it: there they would hide the room (a ceiling, an awning over the path). Beside the floor they
+are kept. The first version cut them everywhere, which left a patchwork of holes in the roofs of Besaid Village's
+huts (their domes are part single-sided, part two-sided).
+
+Known: each of those huts still shows a small opening in its roof over the doorway. The walkable floor runs in
+through the door, so the roof above it counts as hanging over the floor. It shows the door from above and was
+accepted for this slice.
+
+An interior's reach beyond its floor stops half way to its geometry's furthest side (`WalkGeometry.ReachWithin`):
+its walls stand at the floor's edge, and what lies further out is the view through a door or a window.
+
+The alpha cut is what keeps the shafts out: the lodge's light shaft reaches alpha 0.31 and its window light on the
+floor 0.47, while a surface reaches 1. Leaving every blended material out, as the first version did, left holes in
+the ground and the huts of Besaid Village. A film's texture is not readable, so its tone is read once per texture
+when the room is set (one 64 x 64 mip drawn and read back), never per frame.
+
 While the player walks, the room's picture is redrawn at 20 Hz, a little wider than the circle; the markers and the
 glide between redraws run at the full frame rate. When neither the camera nor any marker moved, both pictures are
 drawn again only about twice a second (so that a door that opened or a light that changed still shows). While the
@@ -72,18 +107,38 @@ every frame (the ring around the player moves).
 
 ## Cost
 
-Measured with `--map-bench` at Besaid's beach (developer save 7), 1920x1080, Vulkan, on a Radeon RX 5700 XT (RADV),
-six seconds a phase, each beside a baseline without the map (2026-12-04):
+Measured with `--map-bench`, 1920x1080, Vulkan, on a Radeon RX 5700 XT (RADV), six seconds a phase, each beside a
+baseline without the map (2026-12-04). Two rooms: Besaid's beach (developer save 7; 73 parts, 24 of them blended
+layers) and Besaid Village (reached on foot with `--map-walk=17` from developer save 8; 79 parts, 53 blended layers,
+seven exits), which is the heaviest room measured so far.
 
-| | GPU, over the baseline | The map on the main thread |
-| --- | --- | --- |
-| Minimap, standing | 0.01 ms | 0.19 ms |
-| Minimap, walking | 0.03 ms | 0.31 ms |
-| Minimap, the room redrawn every frame (worst case) | 0.16 ms | 0.67 ms |
-| Room map, open | 0.27 ms | 0.33 ms |
-| Room map, the room redrawn every frame (dragging) | 0.80 ms | 0.79 ms |
+| | Beach: GPU, over the baseline | Beach: main thread | Village: GPU, over the baseline | Village: main thread |
+| --- | --- | --- | --- | --- |
+| Minimap, standing | 0.01 ms | 0.18 ms | 0.02 ms | 0.33 ms |
+| Minimap, walking | 0.03 ms | 0.28 ms | 0.07 ms | 0.33 ms |
+| Minimap, the room redrawn every frame (worst case) | 0.16 ms | 0.71 ms | 0.28 ms | 1.24 ms |
+| Room map, open | 0.27 ms | 0.22 ms | 0.27 ms | 0.26 ms |
+| Room map, the room redrawn every frame (dragging) | 0.73 ms | 0.65 ms | 0.96 ms | 1.20 ms |
 
-The baselines were 1.59 ms of GPU time a frame. The map allocated nothing in any phase (0 bytes a frame).
+The baselines were 1.56 ms of GPU time a frame at the beach and 1.43 to 1.51 ms in the village; other lanes' players
+were running on the same card during the runs, so read the village's GPU column to about 0.05 ms. The map allocated
+nothing in any phase (0 bytes a frame).
+
+The blended layers are cheap: with `--map-layers=off` the village's worst cases were 0.23 ms (minimap) and 0.93 ms
+(room map) of GPU time, so the layers add 0.02 to 0.06 ms.
+
+A second run after the frame's later changes (the same room, a busier box: 3.9 ms a frame without the map, where
+the first run had 2.8 ms) gave the same GPU cost (0.03, 0.04, 0.24, 0.27 and 0.95 ms down the village's column) and
+a main thread about a third slower in every phase, the baseline without the map included (0.45, 0.42, 1.56, 0.34
+and 1.51 ms).
+
+Known:
+
+- The village's minimap costs 0.33 ms on the main thread, standing or walking, just over the 0.3 ms the lane aimed
+  for. At the beach, drawing accounts for 0.03 of the 0.18 ms; the rest is the per-frame work around it (the state
+  checks, the actors' places, placing the UI) and has not been split further.
+- Dragging the village's room map costs 0.96 ms of GPU time, close to the 1 ms budget. A larger room than this one
+  may go over it.
 
 **The floor field.** `WalkGeometry` bakes a small texture over the room: for each texel, the distance to the walkable
 floor and the height of the nearest floor. `MapSurface.shader` reads it to drop everything far from the floor and
@@ -118,11 +173,24 @@ Markers come only from the game's live state and the room's own script. Nothing 
 **When markers meet.** The player's arrow is drawn last and never moves. An exit, a save sphere or a chest that
 overlaps it, or one another, is moved aside on the screen (`MapMarkers.Spread`); people stay where they stand. A
 thing the player stands on (its middle within half the arrow's radius) is not moved: it stays under the arrow.
+Known: because people are never moved, a person's dot can sit half under a chest or an exit beside it.
+
+**Under the room map's frame.** A marker under the legend bar, the title, the badge or the compass is not drawn
+(`MapView.UnderChrome`): the frame would be drawn over it. The player's arrow always is, and the compass fades back
+while the arrow is under it. The title and the compass sit on dark backings, so they stay readable when the room is
+zoomed or slid under them.
+
+Known, from the layout review (all polish): with the arrow at the compass the "YOU" tag is not shown, because the
+compass still counts as taken while it is faded; the arrow itself is dimmed when the room is slid until it lies under
+the title, the badge or the legend bar; and `UnderChrome` is asked with a marker's radius, so a save sphere's ring
+can reach a few units under the edge of the title or the legend.
 
 **Labels.** In the room map `MapLabels.Place` puts each exit's label above, below, right or left of its marker, near
 or further off, on the side with the most room, and joins the two with a line from the marker's edge. Neither the
 label nor its line may touch the player's arrow, its tag, another marker, or a label or line placed before. An exit
-the player stands on is named beside the arrow and its tag as one group, never through them.
+the player stands on is named beside the arrow and its tag as one group, never through them. Two names keep 6 units
+apart. A name with no free place is not shown. The player's "YOU" tag goes below the arrow, or above, right or left
+of it when a marker, the compass or the legend is in the way (`MapLabels.TagSide`), and is hidden when none is free.
 
 Not shown, because the data is not in the state API yet: the current objective's direction (the game's guide map
 destination marker) and the game's own "minimap off" flag. Both need a small native read.
@@ -144,9 +212,13 @@ tools/unity.sh test                       # EditMode: RoomMapTests
 Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a private display:
 
 ```sh
-# pictures: the minimap, eight frames of the opening, the room map and two orbited views
+# pictures: the minimap, eight frames of the opening, the room map, two orbited views, and one with the room slid
+# until the player is under the compass
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-shots=<dir>
 # another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
+# or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP
+# the room as the first version drew it (no blended layers, two-sided parts cut everywhere), for a before-and-after pair: --map-layers=off
+# a name shown in place of the place's (a long one, to see that it fits): --map-name=TEXT
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
 # walking, the room map, each beside a baseline without the map
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>

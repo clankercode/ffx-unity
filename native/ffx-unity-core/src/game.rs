@@ -630,6 +630,7 @@ fn run_game(
     crate::media::register(&mut table);
     crate::movie_eof::register(&mut table);
     crate::fmod_trace::register(&mut table);
+    crate::cloth_note::register(&mut table);
     if crate::abi::diagnostics::atel_stall_enabled() {
         crate::atel_stall::register(&mut table);
     }

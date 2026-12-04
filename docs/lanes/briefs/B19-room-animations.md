@@ -11,11 +11,14 @@ The owner, 2026-12-04, build 011, Besaid temple:
 
 ## What the lead found
 
-- **The cloister of trials is `bsyt04`**, and room 146 is **`bsyt03`** (the owner's log: `TK:Init Scene:146` then
-  `/map/bsyt/bsyt03/`). FFXU draws both as **"2D layers only"**: no 3D map, only `MapLayers`.
-- **The game loads a texture animation for these rooms**: `map/bsyt/bsyt04/2d/mdl/D3D11/textureAnimation.ags.phyre`
-  (Phyre animation sets), beside the 2D model. FFXU's `MapLayers.cs` never plays texture animations (no UV,
-  frame or texture swap per update), so the wall stands still.
+- **Corrected by the lane (2026-12-04):** the Cloister of Trials is **`bsyt01`** ("Besaid - Trials", map 122), a 3D
+  room; its wall is script-moved map parts and draw groups (they slide when a glyph is used), and it has no texture
+  animation file. `bsyt04` is the Nuns' Chamber (147) and **`bsyt03`** the Monks' Chamber (146, the candle room; the
+  owner's log: `TK:Init Scene:146` then `/map/bsyt/bsyt03/`).
+- **Texture animations are still a real gap:** 146 of 196 map files have a multi-frame `textureAnimation.ags`
+  (2D: kami01, guad01, hiku21-30...; 3D: bsil00, lchb*, kino*...); bsyt03's and bsyt04's have one frame each.
+  FFXU's `MapLayers.cs` never plays them. The game steps each layer's frame per tick in the field code, so playing
+  them exactly needs a small native read (approved: a new module in ffx-unity-core and one ABI call).
 - **The candle flicker** at high fps: find whether the candles are 2D layers, effects (`EffectView`,
   `EffectDrawView`) or field objects, and why they flicker only above 30 fps. Likely causes: drawn on game updates
   and hidden on interpolated frames, an animation frame index interpolated between unrelated frames, or a
@@ -35,7 +38,7 @@ The owner, 2026-12-04, build 011, Besaid temple:
 
 ## Checks
 
-- **The cloister** (`bsyt04`): a developer save or `--loadpack` in the cloister (say which). Frames over a few
+- **The cloister** (`bsyt01`): a developer save or `--loadpack` in the cloister (say which). Frames over a few
   seconds that show the wall's animation moving as in the game (compare with the reference oracle's frames if
   available, `.scratch/refs`, or the game's own behaviour described in ffx-rust's docs).
 - **Room 146** (`bsyt03`): frames at 30 and 144 fps (`--fx-fps`-style cap or `Application.targetFrameRate`); the

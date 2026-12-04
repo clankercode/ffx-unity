@@ -129,8 +129,10 @@ headers are the reference for each function and its JSON fields.
   "FXBV" bytes ([`include/ffx_unity_battle.h`](include/ffx_unity_battle.h)): the
   turn order as the game's own CTB window lists it (`MsGetCTBlist`), the same
   list with the command being chosen applied, who acts on whom, each battler's
-  name bytes, icon number, haste and slow, the overkills so far, and each
-  character's AP toward the next sphere level. It is read on the game thread at
+  name bytes, icon number, haste and slow, the overkills so far, each
+  character's AP toward the next sphere level, the rows of the game's own CTB
+  window (to check a front end's list against), and, while the results screen's
+  gear exchange runs, the gear held in the game's order (version 2). It is read on the game thread at
   each update boundary. The list function writes into the game's memory, so it
   runs on a copy-on-write overlay: the game itself is not touched.
   `ffxu_battler_name` copies one battler's name, still in the game's encoding;

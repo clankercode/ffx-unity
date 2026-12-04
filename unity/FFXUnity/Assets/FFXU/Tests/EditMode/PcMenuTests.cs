@@ -4,9 +4,7 @@ using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
-using UnityEngine.TestTools.Constraints;
 using UnityEngine.UIElements;
-using Is = UnityEngine.TestTools.Constraints.Is;
 
 namespace FFXU.Tests
 {
@@ -206,12 +204,12 @@ namespace FFXU.Tests
             Build();
             var none = new PauseView.MenuKeys();
             for (int i = 0; i < 3; i++) { _view.HandleOpenInput(none); _view.TickOpen(_snapshot, false); _view.Options.Tick(true, i); }
-            Assert.That(() =>
+            Assert.That(Allocations.Least(() =>
             {
                 _view.HandleOpenInput(none);
                 _view.TickOpen(_snapshot, false);
                 _view.Options.Tick(true, 10);
-            }, Is.Not.AllocatingGCMemory());
+            }), Is.EqualTo(0));
         }
 
         [Test]
@@ -235,7 +233,7 @@ namespace FFXU.Tests
                 options.Navigate(true, false, false, false, false);      // and back
             }
             Walk(); Walk();
-            Assert.That(Walk, Is.Not.AllocatingGCMemory());
+            Assert.That(Allocations.Least(Walk), Is.EqualTo(0));
         }
 
         [Test]
@@ -256,14 +254,14 @@ namespace FFXU.Tests
                 _view.HandleOpenInput(right); _view.HandleOpenInput(down); _view.HandleOpenInput(up);
                 _view.HandleOpenInput(back); _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
             }
-            Assert.That(() =>
+            Assert.That(Allocations.Least(() =>
             {
                 for (int c = 0; c < OptionsPanel.Categories.Length; c++)
                 {
                     _view.HandleOpenInput(right); _view.HandleOpenInput(down); _view.HandleOpenInput(up);
                     _view.HandleOpenInput(back); _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
                 }
-            }, Is.Not.AllocatingGCMemory());
+            }), Is.EqualTo(0));
         }
 
         [Test]
@@ -277,14 +275,14 @@ namespace FFXU.Tests
             _view.SelectHome(PauseView.HomeRow.Features); _view.TickOpen(_snapshot, false);
             _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
             _view.BackForTest(); _view.TickOpen(_snapshot, false);
-            Assert.That(() =>
+            Assert.That(Allocations.Least(() =>
             {
                 _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
                 _view.HandleOpenInput(up); _view.TickOpen(_snapshot, false);
                 _view.SelectHome(PauseView.HomeRow.Features); _view.TickOpen(_snapshot, false);
                 _view.HandleOpenInput(down); _view.TickOpen(_snapshot, false);
                 _view.BackForTest(); _view.TickOpen(_snapshot, false);
-            }, Is.Not.AllocatingGCMemory());
+            }), Is.EqualTo(0));
         }
 
         [Test]
@@ -294,7 +292,7 @@ namespace FFXU.Tests
             float level = 0.5f; bool muted = false;
             var row = new PcMenuAudioRow(parent, "Music", () => level, () => muted, (v, m) => { level = v; muted = m; });
             row.Step(1); row.Step(-1); row.ToggleMute(); row.ToggleMute();
-            Assert.That(() => { row.Step(1); row.Step(-1); row.ToggleMute(); row.ToggleMute(); }, Is.Not.AllocatingGCMemory());
+            Assert.That(Allocations.Least(() => { row.Step(1); row.Step(-1); row.ToggleMute(); row.ToggleMute(); }), Is.EqualTo(0));
             Assert.That(row.ValueText, NUnit.Framework.Is.EqualTo("50%"));
             row.ToggleMute();
             Assert.That(row.ValueText, NUnit.Framework.Is.EqualTo(PcMenuAudioRow.MutedText));
@@ -304,14 +302,15 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// The control: the constraint must see a known allocation on this Mono, or every "does not allocate" test
-        /// above would pass on a counter that always reads 0.
+        /// The control: the count must see a known allocation on this Mono, or every "does not allocate" test
+        /// above would pass on a counter that always reads 0. (The count is <see cref="Allocations.Least"/>:
+        /// Unity's Is.Not.AllocatingGCMemory() also counts other threads' allocations and failed now and then.)
         /// </summary>
         [Test]
-        public void TheAllocationConstraintSeesAKnownAllocation()
+        public void TheAllocationCountSeesAKnownAllocation()
         {
             object sink = null;
-            Assert.That(() => { sink = new byte[64]; }, Is.AllocatingGCMemory());
+            Assert.That(Allocations.Least(() => { sink = new byte[64]; }), Is.GreaterThan(0));
             Assert.That(sink, NUnit.Framework.Is.Not.Null);
         }
 
@@ -321,8 +320,7 @@ namespace FFXU.Tests
             var s = Field();
             var route = EscapeRoute.None;
             route = PcMenuRouting.Route(s, false);
-            // A statement body: a lambda that returns a value is not a TestDelegate.
-            Assert.That(() => { route = PcMenuRouting.Route(s, false); }, Is.Not.AllocatingGCMemory());
+            Assert.That(Allocations.Least(() => { route = PcMenuRouting.Route(s, false); }), Is.EqualTo(0));
             Assert.That(route, NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
         }
     }

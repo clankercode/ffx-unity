@@ -90,7 +90,8 @@ never the other way round.
 
 - **EditMode tests:** the rig builder on a test skeleton (body count, joints, limits); the hand-back blend arrives at
   the target pose within its budget; physics doesn't step while paused and steps 1.5 times as far at ×1.5.
-- **Player runs** (`--language=en`, private Xvfb, `--assume-focus`, a fresh `--data-dir` under `.scratch`), from a
+- **Player runs** (`--language=en`, `--assume-focus`, a fresh `--data-dir`; on x-alpha or x-left through
+  `tools/xleft.sh`, never on this machine, as RULES.md says), from a
   developer save or `--loadpack` in a battle where a party member can be KO'd and an aeon summoned (say which).
   A self-check flag `--selftest-ragdolls` drives it:
   - KO a member (the F12 tools or the game's own path), and check that the body falls and comes to rest on the
@@ -114,6 +115,8 @@ never the other way round.
 - **Small, named changes allowed in:** `StateView3D.cs` (a seam so a body's bones can be driven by someone other than
   the game's pose, with a blend weight; keep `BoneDriver`'s cost when unused), `UserSettings.cs` and B7's page (the
   setting, after B7 lands), and B10's target marker (to follow a moved body; coordinate with lane `battle-ui`).
+  Battle-ui's slice 2 changes the battle UI and lands soon: build the rig, the physics and the `StateView3D` seam
+  first, and touch the target marker only after `git merge ffxu-dev` has brought slice 2 in.
 - If FFXU's battle view needs a field it doesn't have (for example the game's revive moment, or when the party leaves
   for an aeon), add it to `native/ffx-unity-core/src/battle.rs` as an additive field, without changing the ABI's
   version or existing fields.
