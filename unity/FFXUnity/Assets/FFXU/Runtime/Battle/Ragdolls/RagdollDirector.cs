@@ -101,12 +101,25 @@ namespace FFXU.Runtime.Battle.Ragdolls
             float most = -1;
             foreach (var part in drawn.Parts)
             {
-                if (part.Renderer is not SkinnedMeshRenderer skin || !skin.enabled) continue;
-                foreach (var bone in skin.bones)
+                if (!part.Renderer.enabled) continue;
+                if (part.Renderer is SkinnedMeshRenderer skin)
                 {
-                    if (bone == null) continue;
-                    float d = (bone.position - root.position).sqrMagnitude;
-                    if (d > most) { most = d; tip = bone.position; }
+                    foreach (var bone in skin.bones)
+                    {
+                        if (bone == null) continue;
+                        float d = (bone.position - root.position).sqrMagnitude;
+                        if (d > most) { most = d; tip = bone.position; }
+                    }
+                    continue;
+                }
+                // a rigid part: the far end of its mesh, through the transform it is drawn with
+                var t = part.Renderer.transform;
+                var b = part.Mesh.bounds;
+                for (int c = 0; c < 8; c++)
+                {
+                    var corner = t.TransformPoint(new Vector3((c & 1) == 0 ? b.min.x : b.max.x, (c & 2) == 0 ? b.min.y : b.max.y, (c & 4) == 0 ? b.min.z : b.max.z));
+                    float d = (corner - root.position).sqrMagnitude;
+                    if (d > most) { most = d; tip = corner; }
                 }
             }
             return most >= 0;
@@ -676,8 +689,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 body.WeaponOver.RootPosition = weaponRoot.position; body.WeaponOver.RootRotation = weaponRoot.rotation;
                 world.SetOverride(w.Slot, body.WeaponOver);
                 body.WeaponTip = WeaponTip(world, w.Slot, out var tip) ? Quaternion.Inverse(hand.rotation) * (tip - hand.position) : Vector3.zero;
-                Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}) on element {w.ParentBone}: its root {(weaponRoot.position - hand.position).magnitude:F1} "
-                    + $"from the hand, its farthest bone {body.WeaponTip.magnitude:F1}");
+                int skinned = 0, rigid = 0;
+                if (world.ActorModel(w.Slot) is { } drawn) foreach (var part in drawn.Parts) { if (part.Renderer is SkinnedMeshRenderer) skinned++; else rigid++; }
+                Debug.Log($"ffx ragdolls: weapon #{w.Slot} ({w.Model}) on element {w.ParentBone}: {skinned} skinned and {rigid} rigid part(s); "
+                    + $"its root {(weaponRoot.position - hand.position).magnitude:F1} from the hand, its tip {body.WeaponTip.magnitude:F1}");
                 return;
             }
         }
