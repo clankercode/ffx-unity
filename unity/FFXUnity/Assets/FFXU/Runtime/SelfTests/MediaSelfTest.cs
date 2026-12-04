@@ -30,6 +30,9 @@ namespace FFXU.Runtime
         /// <summary>The sound's lead on the picture while the movie plays (B18): wall seconds and the mix seconds heard
         /// minus the native movie's seconds, sampled each Unity frame.</summary>
         private readonly List<(double at, double lead)> _soundLead = new();
+        /// <summary>The drawn game time less the heard mix time (game seconds), from the audio sample's start.</summary>
+        private readonly List<(double at, double gap)> _drawnGap = new();
+        private double _drawn0 = double.NaN, _heard0;
         /// <summary>Half-second trace of the movie's sync: (wall time, sound lead on the picture, game updates less the movie
         /// frame times two-ish, stretch rate, game less sound clock in ms): which clock left which.</summary>
         private readonly List<(double at, double lead, double gameLead, double rate, double gap, string timing)> _syncTrace = new();
@@ -149,6 +152,15 @@ namespace FFXU.Runtime
                 {
                     var t = game.State;
                     _stretchTrace.Add((now, t.AudioStretchIn, t.AudioStretchOut));
+                    // the drawn game time (Unity draws the previous update and Alpha of the way to the current one) less
+                    // the heard mix time, from the sample's start; a stall's frames and a cut are left out
+                    var v = host.View;
+                    if (v.Current != null && _stallPhase != 1 && !game.IsPaused)
+                    {
+                        double drawn = (v.Current.Update - 1 + v.Alpha) / 30.0, heard = t.AudioHeardFrames / 48000.0;
+                        if (double.IsNaN(_drawn0)) (_drawn0, _heard0) = (drawn, heard);
+                        else _drawnGap.Add((now, (drawn - _drawn0) - (heard - _heard0)));
+                    }
                 }
                 if (now - _warmup < seconds || _stallPhase == 1) return;
                 var state = game.State;
@@ -179,6 +191,18 @@ namespace FFXU.Runtime
                     : switches >= 2 && state.AudioStretchSwitchStep <= 2 * Math.Max(1, state.AudioStretchJoinStep);
                 for (int i = 0; i < state.AudioUnderrunMs.Length; i++)
                     Debug.Log(FormattableString.Invariant($"ffx: media underrun {i + 1}: game update {state.AudioUnderrunUpdates[i]}, {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0:F2} s before the verdict (the sample's start {(state.AudioClockMs - state.AudioUnderrunMs[i]) / 1000.0 - (now - _warmup):F2} s before it); stretch {(state.AudioStretchEnabled ? "on" : "off")}"));
+                // the sound against what is drawn: the range of the drawn-less-heard gap over the sample after 2 s (its
+                // level is the queue and the stretch's delay, the same at every speed: the range is what moves), in wall ms
+                {
+                    var g = _drawnGap.FindAll(x => x.at >= _warmup + 2).ConvertAll(x => x.gap);
+                    if (g.Count > 1)
+                    {
+                        g.Sort();
+                        double sp = Math.Max(1, game.Speed), med = g[g.Count / 2];
+                        double lo = g[(int)(g.Count * .01)], hi = g[(int)(g.Count * .99)];
+                        Debug.Log(FormattableString.Invariant($"ffx: media drawn sync: {g.Count} frames, drawn game less heard sound from its median: 1st percentile {(lo - med) * 1000 / sp:F1} ms, 99th {(hi - med) * 1000 / sp:F1} ms, extremes {(g[0] - med) * 1000 / sp:F1} to {(g[^1] - med) * 1000 / sp:F1} ms (wall, over the game's speed {sp:G}); raw update-count gap worst {state.AudioStretchWorstGapMs:F1} ms"));
+                    }
+                }
                 // what holds the game's speed: the main thread's time per update over the sample
                 Debug.Log($"ffx: media host timing over the sample: {game.Timing()}");
                 for (int i = 0; i < state.AudioStretchStartMs.Length; i++)
