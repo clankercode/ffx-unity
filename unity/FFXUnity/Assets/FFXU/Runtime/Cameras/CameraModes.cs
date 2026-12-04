@@ -94,6 +94,9 @@ namespace FFXU.Runtime.Cameras
         private readonly object _pauseOwner = new object();
         private bool _holding, _locked;
         private Vector3 _freePosition, _pivot, _eye;
+        // the walls' distance field, cells a side: fine enough (a few units in a room) that the third-person boom stops
+        // at the floor's edge and not in the bushes past it; built once a room, off the main thread
+        private const int WallFieldSize = 192;
         private float _yaw, _pitch = 15, _zoom = 1, _freeFov = 60;
         private bool _hasPivot, _hasEye;
         private CameraMode _was = CameraMode.Game;
@@ -428,7 +431,7 @@ namespace FFXU.Runtime.Cameras
                 {
                     (_walk, _exits) = done.IsCompletedSuccessfully ? done.Result : (null, Array.Empty<MapExit>());
                     _walkLoading = null;
-                    Debug.Log(_walk != null ? $"ffx cameras: {level}: the walls are the walk mesh's ({_walk.OpenTriangles} open triangles, {_exits.Length} exits)"
+                    Debug.Log(_walk != null ? $"ffx cameras: {level}: the walls are the walk mesh's ({_walk.OpenTriangles} open triangles, {_exits.Length} exits, cells of {_walk.FieldRect.z / _walk.FieldSize:F1} units)"
                         : $"ffx cameras: {level}: no walk mesh ({done.Exception?.GetBaseException().Message ?? "none in the map's data"}): the boom is not clamped");
                 }
                 return;
@@ -438,7 +441,7 @@ namespace FFXU.Runtime.Cameras
             _walkLoading = Task.Run(() =>
             {
                 var data = MapData.Parse(game.ClassicMapGameData(level), map);
-                return (data?.Walk != null ? WalkGeometry.Build(data.Walk, null, 96) : null, data?.Exits ?? Array.Empty<MapExit>());
+                return (data?.Walk != null ? WalkGeometry.Build(data.Walk, null, WallFieldSize) : null, data?.Exits ?? Array.Empty<MapExit>());
             });
         }
 

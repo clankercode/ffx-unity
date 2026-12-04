@@ -321,9 +321,9 @@ namespace FFXU.Runtime
             }
             Debug.Log($"ffx selftest ops-cameras: {tag}: view turned {Mathf.DeltaAngle(gameYaw, bestYaw):F0}° from the game's, open floor {bestRun:F0} units ahead (leader height {modes.LeaderHeight:F1})");
             modes.OrbitYaw = bestYaw;
+            _clip?.Start(tag, 240);
             yield return Seconds(.6, $"{tag}: turned a quarter");
             Shot(tag + "-turned");
-            _clip?.Start(tag, 240);
             var start = Leader(State!)!.Value;
             var viewForward = cam.transform.forward;
             var turnAtStart = GameInput.Turn;
