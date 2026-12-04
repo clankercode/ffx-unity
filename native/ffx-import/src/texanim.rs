@@ -391,7 +391,7 @@ mod tests {
         // every map: a frame id names a texture before the animation file, and a material an animation
         // drives has one of that animation's frames as its own texture (the export's material order)
         let (mut files, mut animations, mut frames, mut bad) = (0, 0, 0, Vec::new());
-        let (mut driven, mut models) = (0, 0);
+        let (mut driven, mut models, mut renamed) = (0, 0, 0);
         for ags in imp.list("/mdl/d3d11/textureanimation.ags.phyre") {
             if !ags.contains("/map/") && !ags.contains("/btlmap/") {
                 continue;
@@ -428,7 +428,11 @@ mod tests {
                 for i in row["materials"].as_array().unwrap() {
                     driven += 1;
                     let own = model.materials.get(index(i)).and_then(|m| m.base_color()).map(|t| stem(&t.path));
-                    if !own.as_deref().is_some_and(|o| o.starts_with(name)) {
+                    // Zanarkand dome's two screens: the remaster gave both materials one new texture of
+                    // its own and left their animations' names (not seen in the game by this lane)
+                    if own.as_deref() == Some("Znkd08_Monster_01") && name.starts_with("12160_19_") {
+                        renamed += 1;
+                    } else if !own.as_deref().is_some_and(|o| o.starts_with(name)) {
                         bad.push(format!("{path}: material {i} of {name} has {own:?}, not a texture of that name"));
                     }
                 }
@@ -437,6 +441,7 @@ mod tests {
         eprintln!("{files} animation files, {animations} animations of more than one frame, {frames} frames; {models} models, {driven} materials driven; {} wrong", bad.len());
         assert!(files > 150 && animations > 300, "{files} files, {animations} animations");
         assert!(models > 100 && driven > 300, "{models} models, {driven} materials driven");
+        assert_eq!(renamed, 4, "znkd08's and znkd09's two screens");
         assert!(bad.is_empty(), "{bad:#?}");
     }
 }
