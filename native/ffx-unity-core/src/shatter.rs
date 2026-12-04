@@ -63,7 +63,7 @@ pub struct Frame {
     /// Renders that drew (`+0x75` set after the call), and frame captures.
     pub renders: u32,
     pub captures: u32,
-    /// Times the glass was set up ([`SETUP`]): the battle's transition starts next update.
+    /// Times the glass was set up ([`SETUP`], once per piece), in the update the first piece is drawn.
     pub setups: u32,
     /// Before the last drawing render: `+5` (draw), `+6` (one draw per arming:
     /// the pieces thin out), and its opacity `+8`.
@@ -144,9 +144,11 @@ fn u8_at(read: Read, at: u32) -> Option<u8> {
     read(at, &mut b).then_some(b[0])
 }
 
+/// `N` (at most 16) floats at `at`; read into the stack (the render's hook reads thousands a call).
 fn floats<const N: usize>(read: Read, at: u32) -> Option<[f32; N]> {
-    let mut b = vec![0u8; 4 * N];
-    if at == 0 || !read(at, &mut b) {
+    let mut b = [0u8; 64];
+    let b = b.get_mut(..4 * N)?;
+    if at == 0 || !read(at, b) {
         return None;
     }
     Some(std::array::from_fn(|k| {

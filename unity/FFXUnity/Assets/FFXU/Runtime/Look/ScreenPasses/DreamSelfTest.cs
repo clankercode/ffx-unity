@@ -19,6 +19,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// draws its dream (phase 5), and fails when:
     /// <list type="bullet">
     /// <item>the game is stuck (no new update for 5 s), or the time runs out (<c>--selftest-timeout</c>, 240 s);</item>
+    /// <item>the dream phase is 5 on a dream map but no dream layer is drawn (as the capture sees it) within 5 s;</item>
     /// <item>the dream phase is 5 and the game drew its layers, but FFXU draws no dream layer within 5 s, or the
     /// picture does not change with it;</item>
     /// <item>the game's grain, sepia and vignette are not all among the quads it drew;</item>
@@ -79,12 +80,16 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 if (error != null) { Finish(false, error); yield break; }
             }
             // until the game draws its dream: confirm what it asks (the flashback's messages)
-            double tapped = 0, report = 0;
+            double tapped = 0, report = 0, phase5 = 0;
             host.Capture(this, true);
             while (!_runtime.Dream.Drawn)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 var s = host.View.Current;
+                // phase 5 is the game drawing its dream: no layer drawn within 5 s of it is a failure, not a wait
+                if (_runtime.Dream.Phase != 5 || !DreamFilter.IsDreamMap(_runtime.Dream.Map)) phase5 = 0;
+                else if (phase5 == 0) phase5 = now;
+                else if (now - phase5 > StuckSeconds) { Finish(false, $"the dream phase is 5 but no dream layer was drawn in {StuckSeconds} s: map {_runtime.Dream.Map}, fade {_runtime.Dream.Fade:F2}, calls {_runtime.Dream.Calls}, quads {_runtime.Dream.Quads.Count}"); yield break; }
                 if (Late()) { Finish(false, $"no dream drawn in time: map {s?.World.Map}, dream on {_runtime.Dream.On}, phase {_runtime.Dream.Phase}, fade {_runtime.Dream.Fade:F2}, calls {_runtime.Dream.Calls}"); yield break; }
                 if (Stuck()) { Finish(false, $"stuck at update {lastUpdate} (map {s?.World.Map}) waiting for the dream (on {_runtime.Dream.On}, phase {_runtime.Dream.Phase})"); yield break; }
                 if (s != null && !s.World.PlayerControl && now - tapped > .7) { host.TapUpdates(0x1c, 2); tapped = now; }

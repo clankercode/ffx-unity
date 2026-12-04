@@ -15,8 +15,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// <c>--screen-bench=FILE</c>: the screen passes' GPU cost on any field (a <c>--devsave</c>), the game held, vsync
     /// off. Each phase runs <c>--screen-bench-seconds</c> (5) after a second to settle:
     /// <list type="bullet">
-    /// <item>none; the transition's field copy gated (the default: no copy on a plain field), and on every frame (the
-    /// first fix);</item>
+    /// <item>none; the transition's field copy at the game's glass size (the default, every field frame), and at the
+    /// picture's size;</item>
     /// <item>the flashback filter in each look, drawn from a stand-in of the game's state (its three full-screen
     /// layers as the game drew them at full strength in room 165: grain, sepia, vignette);</item>
     /// <item>eight copies a frame of a window-sized and of a 3840×2160 picture in the camera's colour format (the

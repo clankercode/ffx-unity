@@ -98,6 +98,29 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         private static uint W(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(at, 4));
         private static float F(ReadOnlySpan<byte> b, int at) => BitConverter.Int32BitsToSingle((int)W(b, at));
 
+        /// <summary>
+        /// How the game's glass UVs follow the pieces' places while they rest (a transition's first update): the
+        /// least-squares <c>k</c> in <c>u - 0.5 = k.x * x</c>, <c>v - 0.5 = k.y * y</c> over the first halves. Not quite
+        /// 0.5: the random encounter's glass measured (0.566, 0.424) at every window size (test-box, 2026-12-05), so its
+        /// edge pieces reach u = -0.06..1.06. 0.5 where a slope cannot be read or is far from it.
+        /// </summary>
+        public static Vector2 UvSlope(BattleShatter s)
+        {
+            double xu = 0, xx = 0, yv = 0, yy = 0;
+            foreach (var (a, _) in s.Pieces)
+                for (int j = 0; j < a.Count; j++)
+                {
+                    Vector3 p = a.Position[j]; Vector2 uv = a.Uv[j];
+                    xu += p.x * (uv.x - 0.5); xx += p.x * p.x; yv += p.y * (uv.y - 0.5); yy += p.y * p.y;
+                }
+            static float Slope(double num, double den)
+            {
+                float k = den > 1e-6 ? (float)(num / den) : 0.5f;
+                return k >= 0.35f && k <= 0.75f ? k : 0.5f;
+            }
+            return new Vector2(Slope(xu, xx), Slope(yv, yy));
+        }
+
         /// <summary>The game's triangles for a six- or eight-vertex piece (<c>BrokenScreenEffect_fillIndices</c>).</summary>
         public static readonly int[] Indices6 = { 0, 4, 1, 0, 1, 2, 0, 2, 3, 0, 3, 5, 0, 5, 4, 1, 4, 5, 5, 2, 1, 3, 2, 5 };
         public static readonly int[] Indices8 = { 0, 4, 6, 0, 6, 1, 0, 1, 2, 0, 2, 3, 1, 6, 7, 1, 7, 2, 4, 5, 7, 4, 7, 6, 0, 3, 4, 3, 5, 4, 3, 2, 7, 3, 7, 5 };

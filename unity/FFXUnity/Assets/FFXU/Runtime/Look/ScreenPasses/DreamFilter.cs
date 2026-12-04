@@ -43,6 +43,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         public uint Calls { get; private set; }
         public readonly List<Quad> Quads = new List<Quad>(8);
 
+        /// <summary>The maps <c>drawDreamEffect</c> draws the filter on (0xa5 = 165, Baaj's fire, among them).</summary>
+        public static bool IsDreamMap(uint map) => map is 0x86 or 0xa5 or 0xbf or 0xf9 or 0xfc or 0x129 or 0x187;
+
         /// <summary>The game drew the filter this update (phase 5 and at least one quad).</summary>
         public bool Drawn => Calls > 0 && Quads.Count > 0;
 

@@ -8,9 +8,10 @@ using UnityEngine.Rendering.Universal;
 namespace FFXU.Runtime.Looks.ScreenPasses
 {
     /// <summary>
-    /// The game's full-screen passes FFXU draws from its state (lane B23): the flashback ("dream") filter. Each
-    /// update it reads what the game drew (<see cref="DreamFilter"/>) and, while the game draws the filter, adds a
-    /// pass on the world camera: under the Classic look the game's own quads with its own <c>Noise.dds</c>,
+    /// The game's full-screen passes FFXU draws from its state (lane B23): the battle-entry transition
+    /// (<see cref="BattleShatter"/>, <see cref="ShatterPass"/>) and the flashback ("dream") filter. Each update it
+    /// reads what the game drew (<see cref="DreamFilter"/>) and, while the game draws the filter, adds a pass on the
+    /// world camera: under the Classic look the game's own quads with its own <c>Noise.dds</c>,
     /// <c>Vignette.dds</c> and dirt textures read from the player's install; under the Remastered look FFXU's sepia
     /// grade, soft film grain and vignette, driven by the same phase and fade. Both cover the whole window at any
     /// aspect, and hold while the game is paused (the game redraws its saved records then).
@@ -25,22 +26,27 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         public readonly BattleShatter Shatter = new BattleShatter();
         /// <summary>Frames the transition pass was enqueued in (for the checks).</summary>
         public int ShatterFramesDrawn { get; internal set; }
-        /// <summary>The field is drawn (no battle): the transition pass may copy it for its glass.</summary>
-        internal bool FieldShown { get; private set; }
         /// <summary>When the glass is copied (<c>--shatter-copy</c>), and whether this frame copies it.</summary>
         internal readonly ShatterCopy Copy = new ShatterCopy { Current = ShatterCopy.Parse(GameSettings.Arg("shatter-copy")) };
         internal bool CopyThisFrame { get; private set; }
         /// <summary>The update the glass was last copied in, copies made, and transitions whose glass was not copied in
-        /// the two updates before their first piece (a set-up FFXU never drew; the glass is then an older picture).</summary>
+        /// the two updates before their first piece (the field frame FFXU drew last is then not the game's).</summary>
         internal uint CopiedUpdate;
+        /// <summary>
+        /// The current transition's glass is a copy of the field it started from: copied within
+        /// <see cref="FreshUpdates"/> updates before its first piece. A copy left from an earlier field (a battle that
+        /// starts from a cutscene, another game loaded) is not drawn: the battle shows instead of an old picture.
+        /// </summary>
+        internal bool GlassFresh { get; private set; }
+        internal const uint FreshUpdates = 30;
+        /// <summary>The current transition's resting UV slope (<see cref="BattleShatter.UvSlope"/>), read on its first update.</summary>
+        internal Vector2 GlassUvSlope { get; private set; } = new Vector2(0.5f, 0.5f);
         /// <summary>The camera picture's colour format (what the glass copies), once the pass has seen it.</summary>
         internal UnityEngine.Experimental.Rendering.GraphicsFormat FrameFormat;
         public int CopiesMade { get; internal set; }
         public int MissedSetUps { get; private set; }
         private uint _lastShatterUpdate;
         private bool _wasDrawn;
-        /// <summary>The pieces' y the other way up (<c>--shatter-flip</c>), for the first live study of their space.</summary>
-        internal bool ShatterFlipY = GameSettings.Flag("shatter-flip");
         /// <summary>Classic (the game's quads) or Remastered (FFXU's grade); <c>--dream-look=classic|remastered</c> wins.</summary>
         public bool Classic { get; internal set; }
         /// <summary>The checks' switches: draw nothing (a before picture, a cost baseline), or force a look.</summary>
@@ -107,16 +113,22 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             if (DreamOverride != null && !Dream.Decode(DreamOverride)) Dream.Clear();
             // on the field (no battle, no map change) the pass keeps a copy of the picture for the glass; it draws while
             // the game draws the pieces
-            FieldShown = !s.World.Battle && !s.World.MapChange && Shatter.BattleStatus == 0;
-            CopyThisFrame = Copy.Frame(FieldShown);
+            bool fieldShown = !s.World.Battle && !s.World.MapChange && Shatter.BattleStatus == 0;
+            CopyThisFrame = Copy.Frame(fieldShown);
             if (Shatter.Update != _lastShatterUpdate)
             {
                 _lastShatterUpdate = Shatter.Update;
-                // a transition's first piece: its glass is fresh when copied in this update or the two before
-                if (Shatter.Drawn && !_wasDrawn && (CopiedUpdate == 0 || unchecked(Shatter.Update - CopiedUpdate) > 2))
+                if (Shatter.Drawn && !_wasDrawn)
                 {
-                    MissedSetUps++;
-                    Debug.LogWarning($"ffxu shatter: the glass was not copied before update {Shatter.Update} (last copy at update {CopiedUpdate}, copy {Copy.Current})");
+                    // a transition's first piece: its glass is the game's when copied in this update or the two before
+                    uint age = unchecked(Shatter.Update - CopiedUpdate);
+                    GlassFresh = CopiedUpdate != 0 && age <= FreshUpdates;
+                    GlassUvSlope = BattleShatter.UvSlope(Shatter);
+                    if (CopiedUpdate == 0 || age > 2)
+                    {
+                        MissedSetUps++;
+                        Debug.LogWarning($"ffxu shatter: the glass was not copied before update {Shatter.Update} (last copy at update {CopiedUpdate}, copy {Copy.Current}{(GlassFresh ? "" : "; not drawn")})");
+                    }
                 }
                 _wasDrawn = Shatter.Drawn;
             }

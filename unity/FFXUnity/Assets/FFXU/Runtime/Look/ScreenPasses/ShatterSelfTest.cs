@@ -17,7 +17,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
     /// follows the transition the game draws until the battle's first command window. It fails when:
     /// <list type="bullet">
     /// <item>the game is stuck (no new update for 5 s), or the time runs out (<c>--selftest-timeout</c>, 120 s);</item>
-    /// <item>the battle starts with no transition frames (the game drew no pieces), or FFXU drew none of them;</item>
+    /// <item>the battle starts with no transition frames (the game drew no pieces within 5 s of the battle, or by its
+    /// first command window), or FFXU drew none of them;</item>
     /// <item>the pieces do not fall (their opacity never drops below 1 before the battle);</item>
     /// <item>the glass was not copied in the two updates before the first piece (<see cref="ShatterCopy"/>).</item>
     /// </list>
@@ -75,6 +76,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             if (shots != null) { Directory.CreateDirectory(shots); Application.targetFrameRate = 60; QualitySettings.vSyncCount = 0; }
             int gameUpdates = 0, framesBefore = _runtime.ShatterFramesDrawn, missedBefore = _runtime.MissedSetUps, copiesBefore = _runtime.CopiesMade, maxPieces = 0, shot = 0;
             uint lastSeen = 0, firstUpdate = 0, lastDrawnUpdate = 0;
+            double battleSince = 0;
             float minOpacity = 2;
             bool sampled = false;
             // until the battle's first command window (or the transition ended long ago)
@@ -106,7 +108,9 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 }
                 var s = host.View.Current;
                 if (s != null && s.World.Battle && gameUpdates > 0 && !sh.Drawn && unchecked(s.Update - lastDrawnUpdate) > 60) break;
-                if (s != null && s.World.Battle && gameUpdates == 0 && s.Menus.BattleWindow != 0) break;
+                if (s != null && s.World.Battle && battleSince == 0) battleSince = Time.realtimeSinceStartupAsDouble;
+                // the game draws its first piece in the update the battle starts: none 5 s on is a battle with no transition
+                if (s != null && s.World.Battle && gameUpdates == 0 && (s.Menus.BattleWindow != 0 || Time.realtimeSinceStartupAsDouble - battleSince > StuckSeconds)) break;
                 yield return null;
             }
             // the clip's last pictures are read back and written on worker threads
@@ -118,8 +122,10 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                 gameUpdates, firstUpdate, lastDrawnUpdate, maxPieces, minOpacity, ffxuFrames, shot, _runtime.CopiedUpdate, _runtime.CopiesMade - copiesBefore, _runtime.Copy.Current);
             if (shots != null)
             {
-                summary += string.Format(CultureInfo.InvariantCulture, "; the field picture before the request: mean {0:F1}", _firstMean);
-                if (_firstMean < 8) { Finish(false, "the pictures are black (the field before the request reads black): " + summary); yield break; }
+                float firstMean = Volatile.Read(ref _firstMean);
+                summary += string.Format(CultureInfo.InvariantCulture, "; the field picture before the request: mean {0:F1}", firstMean);
+                if (firstMean < 0) { Finish(false, "the first picture was never read back: " + summary); yield break; }
+                if (firstMean < 8) { Finish(false, "the pictures are black (the field before the request reads black): " + summary); yield break; }
             }
             if (gameUpdates == 0) { Finish(false, "the battle started with no transition frames: " + summary); yield break; }
             if (ffxuFrames == 0) { Finish(false, "the game drew the transition but FFXU drew none of it: " + summary); yield break; }
@@ -129,6 +135,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         }
 
         private int _pending;
+        /// <summary>The first picture's mean brightness, written on a worker thread (-1 until it is).</summary>
         private float _firstMean = -1;
 
         /// <summary>
@@ -167,7 +174,7 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                         {
                             long sum = 0;
                             for (int i = 0; i < data.Length; i += 4) sum += data[i] + data[i + 1] + data[i + 2];
-                            _firstMean = sum / (3f * Math.Max(1, data.Length / 4));
+                            Volatile.Write(ref _firstMean, sum / (3f * Math.Max(1, data.Length / 4)));
                         }
                         var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 90);
                         File.WriteAllBytes(file, jpg.ToArray());

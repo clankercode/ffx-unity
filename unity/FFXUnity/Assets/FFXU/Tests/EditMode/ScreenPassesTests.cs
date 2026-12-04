@@ -169,6 +169,44 @@ namespace FFXU.Tests
             Assert.That(s.Drawn, Is.False, "a render with no pieces draws nothing");
         }
 
+        /// <summary>One six-vertex piece whose first half's UVs follow its places as <c>0.5 + k p</c>.</summary>
+        private static byte[] RestingGlass(Vector2 k, params Vector2[] places)
+        {
+            var b = new List<byte>();
+            b.AddRange(new[] { (byte)'B', (byte)'R', (byte)'K', (byte)'S' });
+            void W(uint v) => b.AddRange(BitConverter.GetBytes(v));
+            void F(float v) => b.AddRange(BitConverter.GetBytes(v));
+            W(73); W(1); W(1); W(106); W(1); W(0); F(1); W(4); W(0); W(1280); W(720); W(1);
+            for (int half = 0; half < 2; half++)
+            {
+                W(6);
+                for (int i = 0; i < 16; i++) F(i % 5 == 0 ? 1 : 0);
+                for (int j = 0; j < 8; j++) { var p = j < places.Length ? places[j] : Vector2.zero; F(p.x); F(p.y); F(0.25f); }
+                for (int j = 0; j < 8; j++) { var p = j < places.Length ? places[j] : Vector2.zero; F(half == 0 ? 0.5f + k.x * p.x : 0); F(half == 0 ? 0.5f + k.y * p.y : 0); }
+                for (int j = 0; j < 8; j++) { F(1); F(1); F(1); F(1); }
+            }
+            return b.ToArray();
+        }
+
+        [Test]
+        public void TheRestingGlassSlopeIsTheGames()
+        {
+            var s = new BattleShatter();
+            var places = new[] { new Vector2(-1, 1), new Vector2(-0.9f, 0.4f), new Vector2(0.2f, -0.3f), new Vector2(0.95f, -1), new Vector2(0.5f, 0.6f), new Vector2(-0.2f, -0.8f) };
+            Assert.That(s.Decode(RestingGlass(new Vector2(0.566f, 0.424f), places)), Is.True);
+            var k = BattleShatter.UvSlope(s);
+            Assert.That(k.x, Is.EqualTo(0.566f).Within(1e-4));
+            Assert.That(k.y, Is.EqualTo(0.424f).Within(1e-4));
+            // the left edge (x = -1) scaled by 0.5 / k samples the copy's own edge, not past it
+            float leftU = 0.5f - 0.566f;
+            Assert.That(0.5f + (leftU - 0.5f) * (0.5f / k.x), Is.EqualTo(0f).Within(1e-4));
+            // no pieces, or a slope far from the game's: the plain 0.5
+            s.Clear();
+            Assert.That(BattleShatter.UvSlope(s), Is.EqualTo(new Vector2(0.5f, 0.5f)));
+            Assert.That(s.Decode(RestingGlass(new Vector2(2, -1), places)), Is.True);
+            Assert.That(BattleShatter.UvSlope(s), Is.EqualTo(new Vector2(0.5f, 0.5f)));
+        }
+
         [Test]
         public void TheGlassIsCopiedEveryFieldFrame()
         {
