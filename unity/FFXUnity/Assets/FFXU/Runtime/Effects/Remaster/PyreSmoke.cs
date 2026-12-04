@@ -415,7 +415,8 @@ namespace FFXU.Runtime.Effects.Remaster
                 var view = p - eyeAt;
                 float since = age - _ages[i], share = Mathf.Clamp01(since / PyreFlight.History);
                 float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
-                float half = Mathf.Max(_half[i], 3f * dist * pxPerDist);
+                // never thinner on the screen than a few pixels, more as the smoke spreads (a far fiend's smoke keeps a body)
+                float half = Mathf.Max(_half[i], (3f + 7f * Mathf.Sqrt(share)) * dist * pxPerDist);
                 var side = _side[i];
                 float light = PyreFlight.Light(f, _ages[i]);
                 // across given times the half-width (the shader divides by the interpolated half-width): each piece
