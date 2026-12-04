@@ -62,7 +62,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private Vector3[] _handedDrawn = Array.Empty<Vector3>();
         private float _handedStep;
         // the checks' cost of a frame: the two hooks' own time and allocation (not the posing between them)
-        private long _frameTicks, _frameBytes;
+        private long _frameTicks, _frameBytes, _frameStepTicks, _frameFollowTicks;
+        private int _frameSteps;
         private bool _frameWorked, _frameBuilt;
 
         // ---- for the checks ----
@@ -73,8 +74,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>The most any bone moved between the two frames before (the motion the jump compares with).</summary>
         public float LastHandBackMotion = -1;
         public uint LastHandBackUpdate, LastReviveUpdate;
-        public double HookMs, HookMsMost;
-        public long HookFrames, HookBytes, HookBytesMost;
+        public double HookMs, HookMsMost, HookStepMs, HookFollowMs;
+        public long HookFrames, HookBytes, HookBytesMost, HookSteps;
         public bool Measure = GameSettings.Flag("selftest-ragdolls");
         public IReadOnlyList<RagdollBody> Bodies => _bodies;
         public float FloorHeight => _floorSet && _floor != null ? _floor.transform.position.y : float.NaN;
@@ -123,7 +124,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             if (!Measure) { Before(world, view); return; }
             long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = GC.GetAllocatedBytesForCurrentThread();
-            _frameTicks = 0; _frameBytes = 0; _frameWorked = _frameBuilt = false;
+            _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
             Before(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
             _frameBytes += GC.GetAllocatedBytesForCurrentThread() - b;
@@ -140,6 +141,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (!_frameWorked || _frameBuilt) return;
             double ms = _frameTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookMs += ms; HookMsMost = Math.Max(HookMsMost, ms);
+            HookStepMs += _frameStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            HookFollowMs += _frameFollowTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            HookSteps += _frameSteps;
             HookBytes += _frameBytes; HookBytesMost = Math.Max(HookBytesMost, _frameBytes);
             HookFrames++;
         }
@@ -209,9 +213,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // the steps for the game time this update carried; the pushers move from where they were to the game's pose over them
             for (int k = 1; k <= steps; k++)
             {
+                long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 foreach (var pusher in _pushers.Values) if (pusher.Awake) pusher.Follow(k == 1, (float)k / steps);
                 Bounds();
+                long t1 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Physics.Simulate(RagdollClock.Step);
+                if (Measure) { long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); _frameFollowTicks += t1 - t0; _frameStepTicks += t2 - t1; _frameSteps++; }
                 Stepped++;
             }
             if (steps > 0) foreach (var body in _bodies) body.Rig?.Stepped();
@@ -262,10 +269,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>The checks' per-frame cost since the last call (a fall's rig is made once and left out), then counted afresh.</summary>
-        public (double Ms, double Most, long Frames, long Bytes, long BytesMost) TakeCost()
+        public (double Ms, double Most, long Frames, long Bytes, long BytesMost) TakeCost() => TakeCost(out _);
+
+        /// <summary>
+        /// As <see cref="TakeCost()"/>, with where the time went: <c>Simulate</c>'s own time, the pushers' following and
+        /// the bounds, all in ms a frame, and the physics steps taken (one per 1/60 s of game time).
+        /// </summary>
+        public (double Ms, double Most, long Frames, long Bytes, long BytesMost) TakeCost(out (double StepMs, double FollowMs, long Steps) split)
         {
+            double frames = Math.Max(1, HookFrames);
+            split = (HookStepMs / frames, HookFollowMs / frames, HookSteps);
             var r = (HookFrames == 0 ? 0 : HookMs / HookFrames, HookMsMost, HookFrames, HookBytes, HookBytesMost);
-            HookMs = HookMsMost = 0; HookFrames = HookBytes = HookBytesMost = 0;
+            HookMs = HookMsMost = HookStepMs = HookFollowMs = 0; HookFrames = HookBytes = HookBytesMost = HookSteps = 0;
             return r;
         }
 
