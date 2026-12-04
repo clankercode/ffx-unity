@@ -583,6 +583,18 @@ golden vectors) comes next.
     - no v1 case changes its answer, and the relay binary is unchanged.
   - Full note: ff33's `notes/mp-hosthand/notify-live-results.md`. Nothing changes for FFXU now: it has no
     multiplayer client yet.
+- **The browser client's handover (2026-12-05, #255, live as PROMO59 on ffx-wasm merge-perf1 `72dc7aa`).** This is
+  relay protocol §7 with the v2 vectors; the code is ffx-wasm's `runtime/web/games/ffx-mp/handover*.mjs`.
+  **For a future FFXU client in handover rooms:**
+  - ask for HANDOVER in Hello;
+  - answer HostOffer and HostProbe from the game loop only, never from a socket callback;
+  - judge offers with the v2 vectors: a client that can't run battles or fiends declines with why 3;
+  - on a fallback settle, end any shared battle that hasn't started yet (the desktop mod's §7.6 behaviour is the
+    reference).
+- **The browser chat panel (2026-12-05, #247, PROMO58 on merge-perf1 `2465937`):** it uses the existing CHAT relay
+  feature with no protocol change. Streamer mode masks DM text, and `/w` sends only to an exact handle. The spec is
+  ffx-multiplayer's CHAT section; the browser code is `runtime/web/games/ffx-mp/chat*.mjs`. FFXU follows it if it
+  adds a chat panel.
 
 ## 2026-12-04: the mod's MODFIX rules (mod main `a2075cb`)
 
