@@ -361,3 +361,14 @@ is ordered. It stays dormant behind `FFXMP_G5B_HOLD` and is off by default. The 
 - **Battle Away:** channel 3, kind `0x0d`, 6 bytes: kind, `battle_id u32`, `on u8`.
 
 **For a future FFXU client:** nothing is needed. A client that doesn't advertise bit 0 keeps the takeover off.
+
+## 2026-12-04: the browser's Co-op guest seat (design only)
+
+ffx-wasm's design for the browser as a battle guest in Co-op rooms (modes 1-3) is in
+`/data/other/uewasm-lanes/mpweb/COOP-SEAT-DESIGN.md`. It's a design only, with no code yet.
+- **Messages:** the existing channel 3 ones. The browser receives Start, Go, Seat and End, and sends Ready, Hash,
+  Cmd, Limit, Reel, Dropped and Away. It uses Pose capabilities byte 35.
+- **G5b:** it adds nothing to the wire. Until its G5b echo gate is proven, the browser refuses a Start with bit 7
+  set by sending Dropped with A=9; once proven, it advertises bit 0.
+- **For a future FFXU client:** this is the model for a guest seat: its ordering rules (§1.4) and its echo gate
+  (§3.4). Nothing changes now.
