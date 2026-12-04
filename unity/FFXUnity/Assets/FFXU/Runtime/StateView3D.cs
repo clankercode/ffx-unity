@@ -492,6 +492,12 @@ namespace FFXU.Runtime
         /// <summary>Puts claimed instances on their slots. The old picture has had its last frame.</summary>
         private void InstallClaims()
         {
+            // A map change that never finished must not put that room's models on the room still showing.
+            if (_claimLevel.Length > 0 && _claimLevel != MapLevel)
+            {
+                ReleaseClaims();
+                return;
+            }
             foreach (var pair in _claimed)
             {
                 if (_actors.TryGetValue(pair.Key, out var held) && held != pair.Value) ReleaseNode(held);
