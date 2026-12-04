@@ -82,10 +82,13 @@ namespace FFXU.Runtime.Effects.Remaster
             float rho = f.Rho0 + radius * (f.Kick * (1 - Mathf.Exp(-t / 0.3f)) + 0.1f * t);
             float y = f.Start.y + radius * (f.Rise * t + 0.09f * t * t);
             float wander = radius * 0.24f * Mathf.Clamp01(t / 0.6f);
+            // the spiral: a tight turn round its own path, a turn or two a second, as it rises
+            float coil = radius * 0.2f * Mathf.Clamp01(t / 0.5f);
+            float phi = f.Phase.z + Mathf.Sign(f.Omega) * (5.5f + 3.5f * f.Rate.x - 2.5f) * t;
             return new Vector3(
-                centre.x + rho * Mathf.Cos(theta) + wander * Mathf.Sin(f.Rate.x * t + f.Phase.x),
-                y + wander * 0.6f * Mathf.Sin(f.Rate.y * t + f.Phase.y),
-                centre.z + rho * Mathf.Sin(theta) + wander * Mathf.Sin(f.Rate.z * t + f.Phase.z));
+                centre.x + rho * Mathf.Cos(theta) + wander * Mathf.Sin(f.Rate.x * t + f.Phase.x) + coil * Mathf.Cos(phi),
+                y + wander * 0.6f * Mathf.Sin(f.Rate.y * t + f.Phase.y) + coil * 0.35f * Mathf.Sin(phi * 0.5f),
+                centre.z + rho * Mathf.Sin(theta) + wander * Mathf.Sin(f.Rate.z * t + f.Phase.z) + coil * Mathf.Sin(phi));
         }
 
         /// <summary>
