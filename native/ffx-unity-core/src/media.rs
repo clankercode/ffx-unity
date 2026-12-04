@@ -848,9 +848,10 @@ impl MovieClock {
                 let anchor = self.anchor().unwrap_or(heard);
                 let cap = f64::from(n) * CHUNK_FRAMES;
                 let at = (heard - anchor).clamp(0.0, cap);
-                // stream chunk k is read k + 1; older than the kept reads: the oldest kept one's start
+                // stream chunk k is read k + 1 (the end of the last chunk read is that chunk's end, not a next one's
+                // start); older than the kept reads: the oldest kept one's start
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a chunk number
-                let chunk = (at / CHUNK_FRAMES).floor() as u32;
+                let chunk = ((at / CHUNK_FRAMES).floor() as u32).min(n - 1);
                 let read = (chunk + 1).max((n + 1).saturating_sub(CLOCK_KEPT as u32));
                 let within = (at - f64::from(read - 1) * CHUNK_FRAMES).max(0.0);
                 let (before, delivered) = self.kept[read as usize % CLOCK_KEPT];
