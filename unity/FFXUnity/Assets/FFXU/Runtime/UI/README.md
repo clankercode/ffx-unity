@@ -22,7 +22,10 @@ are run overrides, not saved preferences; their rows say "(command line)". The
 intro preference is exposed as `OptionsPanel.SkipIntro`; the startup notice is
 drawn by Unity. The opening plays by default in every build; a saved Skip
 intro still wins. Self-ending runs (`Boot.IsSelfEnding`) and `--devsave` skip
-it unless `--skip-intro=off`, a run override that is never saved. `[` / `]`
+it unless `--skip-intro=off`, a run override that is never saved. Skip intro
+skips only the start-up: the opening story movie (the Otherworld match,
+`OPN_us`) is part of the story and plays unless the run is automated,
+`--skip-intro=on` or `--skip-opening` (`MovieView.SkipsOpeningMovie`). `[` / `]`
 and Ctrl+Shift+Down / Up step the game speed (saved like the Game page's row)
 and show it for about 1.5 s.
 
