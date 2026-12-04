@@ -49,6 +49,9 @@
 .save-notice { position: absolute; top: 72px; right: 24px; max-width: 520px; padding: 8px 16px; flex-direction: row; align-items: center; background-color: rgba(20, 57, 68, 0.9); border-width: 1px; border-color: #4c777a; border-radius: 4px; }
 .save-notice-text { white-space: normal; flex-shrink: 1; margin: 0; font-size: 18px; color: #f1e9cd; }
 .save-notice-picture { width: 96px; height: 54px; margin-right: 12px; flex-shrink: 0; background-color: #091f29; }
+/* The Saves page's own toast, in its title row: short enough to end above the page's action bar. */
+.save-notice-page { padding: 4px 12px; }
+.save-notice-page .save-notice-picture { width: 64px; height: 36px; margin-right: 10px; }
 /* The Esc menu's Saves page: the action bar, the keys' highlight (nothing there takes UI Toolkit's focus), the hint. */
 .save-menu-bar { align-items: center; margin-bottom: 6px; }
 .save-last { color: #c3ddd4; font-size: 16px; margin: 0 0 3px 8px; flex-shrink: 1; white-space: normal; }
