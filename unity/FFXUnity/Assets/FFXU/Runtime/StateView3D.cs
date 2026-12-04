@@ -39,6 +39,8 @@ namespace FFXU.Runtime
         private BesaidTest? _test;
         private readonly bool _noMorph = GameSettings.Flag("no-morph");
         public string MapLevel { get; private set; } = "";
+        /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
+        internal ClassicLibrary? Library => _library;
         public (int Models, int PosedBones) Posed { get; private set; }
         public (int Meshes, int Moved) Morphed { get; private set; }
         public int ObjectsPlaced { get; private set; }
@@ -129,7 +131,11 @@ namespace FFXU.Runtime
             }
             if (!s.Menus.EscMenu || _globalTime < 0) _globalTime = ClassicMaterials.SetTime(view.Previous, s, view.Alpha);
             UpdateObjects(view, s);
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
             UpdateActors(view);
+            // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            PoseMs = PoseMs <= 0 ? ms : PoseMs + (ms - PoseMs) * .03;
         }
 
         private void UpdateMap(Snapshot s)
@@ -344,6 +350,10 @@ namespace FFXU.Runtime
                 n.Root.SetActive(f.Shown && n.Instance != null && !HideCharacters);
                 if (!f.Shown || n.Instance == null) continue;
                 n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
+                // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
+                var size = RootScale(a.World);
+                if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
+                n.Root.transform.localScale = size;
                 models++;
                 posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha);
             }
@@ -352,7 +362,42 @@ namespace FFXU.Runtime
             foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
             Posed = (models, posed); ModelsPending = pending;
         }
+        /// <summary>
+        /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
+        /// row's length x 1000, one a local axis. Most characters' is 1; the game draws an aeon larger this way
+        /// (Valefor: 4). <see cref="GameStateView.FieldTransform"/> normalises the axes, so the placement applies
+        /// it. One for an axis without a length (a parked object's matrix is all zero, and it is not drawn).
+        /// </summary>
+        public static Vector3 RootScale(float[] world)
+        {
+            static float Axis(float[] m, int r)
+            {
+                float x = m[4 * r], y = m[4 * r + 1], z = m[4 * r + 2];
+                float length = Mathf.Sqrt(x * x + y * y + z * z) * 1000f;
+                return length > 1e-3f && !float.IsNaN(length) && !float.IsInfinity(length) ? length : 1f;
+            }
+            return new Vector3(Axis(world, 0), Axis(world, 1), Axis(world, 2));
+        }
+        /// <summary>The time a frame's character placement and posing takes, in milliseconds (a running average).</summary>
+        public double PoseMs { get; private set; }
         public Transform? ActorRoot(ushort slot) => _actors.TryGetValue(slot, out var n) ? n.Root.transform : null;
+        /// <summary>
+        /// For the checks (<c>--selftest-pose</c>): how the model of the character in <paramref name="a"/>'s slot
+        /// takes its bones from the snapshot. False when no model is attached.
+        /// </summary>
+        internal bool DescribePose(Actor a, System.Text.StringBuilder into)
+        {
+            if (!_actors.TryGetValue(a.Slot, out var n) || n.Instance == null || n.Bones == null)
+            {
+                into.Append(a.Model.Length == 0 ? "no model name" : _library != null && _library.Failed("chr", a.Model) ? "model failed to load"
+                    : n == null ? "no node" : n.Loading != null ? "model instantiating" : "model loading");
+                return false;
+            }
+            var t = n.Root.transform;
+            into.Append($"root {(n.Root.activeSelf ? "on" : "off")} at {t.position:F1} scale {t.lossyScale.x:F3}, ");
+            n.Bones.Describe(a, into);
+            return true;
+        }
         private void Pool(ActorNode n)
         {
             if (n.Instance == null) { Destroy(n.Root); return; }
@@ -410,6 +455,31 @@ namespace FFXU.Runtime
                 _rigid = rigid.ToArray();
             }
             public void Invalidate() => _decoded = -1;
+            /// <summary>The driven bones by what the snapshot holds for them (the checks; allocates).</summary>
+            public void Describe(Actor a, System.Text.StringBuilder sb)
+            {
+                int posed = 0, none = 0;
+                List<int> identity = new(), zero = new(), outside = new();
+                foreach (var (_, _, element, _) in _bones)
+                {
+                    if (element < 0) { none++; continue; }
+                    if (element >= a.Bones.Count) { outside.Add(element); continue; }
+                    var global = RowMajor(a.Bones[element].Matrix);
+                    if (global == Matrix4x4.identity) identity.Add(element);
+                    else if (!new Pose(global).Solid) zero.Add(element);
+                    else posed++;
+                }
+                sb.Append($"driven {_bones.Length} of {a.Bones.Count} element(s): {posed} posed, {none} without an element");
+                void List(string name, List<int> list)
+                {
+                    if (list.Count == 0) return;
+                    sb.Append($", {list.Count} {name} [");
+                    for (int i = 0; i < list.Count && i < 40; i++) sb.Append(i == 0 ? "" : " ").Append(list[i]);
+                    sb.Append(list.Count > 40 ? " ...]" : "]");
+                }
+                List("identity", identity); List("zero", zero); List("out of range", outside);
+                if (_rigid.Length != 0) sb.Append($"; {_rigid.Length} rigid part(s)");
+            }
             private void Locals(Actor a, Pose[] into)
             {
                 for (int i = 0; i < _bones.Length; i++)

@@ -43,8 +43,13 @@ yet.
 
 ## 2026-12-04 update
 
-- **The relay's WebSocket transport is designed, not built:** `notes/mp-ws/design.md` in ff33's notes. It's for
-  the browser client. Desktop and native clients keep raw TCP on port 33333, unchanged.
+- **The relay's WebSocket transport is merged** (relay main `6e09755`; it was only designed when this section was
+  first written): the same binary protocol, v1 and protocol 2 with resume, over RFC 6455 binary frames on the same
+  port, where the first bytes `GET ` select WebSocket. Spec: the relay's `docs/protocol.md` §1.1; conformance:
+  `docs/ws-conformance.md`. A session resumes across transports (TCP to WebSocket and back), and that's tested. The
+  production URL `wss://relay.ffx.xk.io/ffxmp` is not live yet (no tunnel). FFXU needs nothing new: desktop and
+  native clients keep raw TCP on port 33333, unchanged; WebSocket only if FFXU ever targets WebGL or must pass a
+  proxy. The design: `notes/mp-ws/design.md` in ff33's notes.
   - **If FFXU ever targets WebGL:** `wss://<relay-host>/ffxmp`, subprotocol `ffxmp.v1` or `ffxmp.v2`, and one binary
     message per frame body. Section 2 of that design has the rules.
   - **Also, from the exe-wasm-conversion session's relay of the same design:** TLS at Caddy on port 443, while
@@ -172,7 +177,10 @@ client implements:
   jitter, loss and bandwidth per direction; one-shot faults: Cut, Outage with a reconnect embargo, Stall,
   Half-open), set from F9 or `FFXMP_NETLAB=<preset>[,knob=value...]`. The wire is unchanged. A lab in FFXU would
   parse the shared vector, relay `netlab-proxy` `docs/netlab-presets.json`, the same way, so a preset such as
-  `wan100` means the same in every client.
+  `wan100` means the same in every client. Its preset texts give the typical one-way delay first (relay
+  `netlab-proxy` `e067034`, under review, not on main; wording only, the knobs are unchanged): jittery about 82 ms,
+  wifi-bad about 79 ms with 1-3 s stalls, mobile about 126 ms, awful about 305 ms. A preset picker takes the
+  `one_way` strings from that JSON rather than hard-coding them.
 
 **What this means for FFXU:**
 - **Region scope:** it uses the live place index, the same value lane B12 now reads (`ffxu_save_place`) for the
@@ -302,3 +310,22 @@ ffx-multiplayer merged its world indicators on its main branch (`dcfc436`, after
   in real-time 3D rooms; a friend who leaves the room gets an exit lantern at their last in-room pose.
 - **For a future FFXU client:** the kind-6 refresh and hold, and the hunter exclusions. The look is FFXU's own.
   Nothing changes now.
+
+## 2026-12-04: the mod's resume and chat client merged
+
+ffx-multiplayer's mod main is `a7eb9ff` ("int-resume"): 100 files, 700 tests, after an integration review and each
+lane's own review. The chat server is still on its relay branch (review round 3); when it merges, the production relay
+(`127.0.0.1:33350`, and `wss://relay.ffx.xk.io/ffxmp` once the tunnel is up) is redeployed with chat.
+- **Chat client:** World, region, party and DM scopes, quick chat, blocks and mutes, Who. Contract: the relay's
+  `docs/protocol.md` §6; vectors: `docs/chat-vectors.json` (sha1 `0eaf5b6d…`).
+- **Protocol 2 resume:** offer v2, one supervisor per link, resume with the token within the relay's 30 s grace, then
+  catch up from ResumeDone (relay `protocol.md` §5).
+- **New rule for every client:** if a resume fails, do a fresh Hello and **re-send every Block**: a new session
+  starts with an empty block list.
+- **After a chat resume:** expect history-flagged Said frames and one ChatHistoryDone per scope listened to; dedupe
+  Said by message id.
+- **Resume UX:** per-player link state (Who bit 3 = reconnecting), a confirmed Remove for a stuck player, rejoin
+  attribution. Battle resume (G5): a shared battle survives a drop inside the grace.
+- **F9 view-only:** a read-only readout from the game keyboard (the mod's `docs/f9-control.md`).
+- **For FFXU:** these three rules (offer v2 and resume within the grace; re-send Blocks after a fresh Welcome; dedupe
+  resumed Said by id) go into a future FFXU client. Nothing changes now.

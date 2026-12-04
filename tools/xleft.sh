@@ -26,7 +26,8 @@
 #
 # Two boxes (FFXU_XLEFT_HOST, or --host before the command, e.g. tools/xleft.sh --host x-alpha run --headless ...):
 # - x-left: GPU runs and up to three headless runs; the game at /data/shared/ffx-game.
-# - x-alpha (48 cores, 123 GB, no GPU or desktop): headless runs and sweeps only, up to four at once; the game at
+# - x-alpha (48 cores, 123 GB; a GTX 1050 Ti whose driver is broken, so software GL only): no runs or sweeps since
+#   2026-12-04 (the owner: run only on boxes where we use the GPU); sync, dir, fetch and clean still work. The game at
 #   /mnt/work-nvme/shared/ffx-game, the lanes' folders at /mnt/work-nvme/shared/ffxu-runs/<lane>.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -36,6 +37,12 @@ case $host in
     x-alpha) base=/mnt/work-nvme/shared slots=4 gpu=0 ;;
     *) base=/data/shared slots=3 gpu=1 ;;
 esac
+# The owner, 2026-12-04: players run only on boxes where we use the GPU. x-alpha's GPU driver is broken (software GL
+# only), so its runs and sweeps are refused; sync, dir, fetch and clean still work there.
+if [[ $gpu == 0 && ${1:-} =~ ^(run|sweep)$ ]]; then
+    printf '%s: no working GPU, so no player runs there (the owner, 2026-12-04). Use x-left.\n' "$host" >&2
+    exit 2
+fi
 game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 # One folder per worktree on the box, so lanes don't replace each other's players.
 lane=$(basename -- "$root")
@@ -146,7 +153,7 @@ EOF
         # (/data/shared/ffxu-refs, synced from the main tree when they change), one headless slot for the whole sweep
         # (its players run one after another), and the results back in the lane's .scratch/sweep/. Its players stay on
         # a private Xvfb with software GL on either box, not tmc: the reference pictures were taken that way, so the
-        # scores keep their meaning. Prefer x-alpha for it.
+        # scores keep their meaning. x-left only, for now (see the host check above).
         shift
         common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
         refs_local=$(dirname -- "$common")/.scratch/refs/gd-ffx
