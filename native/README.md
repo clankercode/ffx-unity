@@ -31,7 +31,9 @@ the patches listed in `docs/upstream/carried-patches.txt`), writes the gitignore
 `native/.cargo/config.toml` pointing the `ffx-rust` workspace dependencies at it,
 sets `FFX_RUST_DIR`, uses `.build/cargo-target`, and runs Cargo through the shared
 cap. Run `tools/ffx-rust-source.sh --write-config` once before invoking `cargo`
-directly in `native/`. `install-unity` copies a previously built library into the
+directly in `native/` (`tools/wt.sh new` runs it for a new worktree). Update a
+dependency with `cargo update -p <crate>`: a plain `cargo update` keeps retrying the
+placeholder `ffx-rust` registry until it is stopped. `install-unity` copies a previously built library into the
 Unity project's `Assets/FFXU/Plugins/{Linux,Windows}/x86_64/`. The C smoke runs
 without game data; the headless test uses its own `.scratch/native/` documents
 subfolder and tests both real-clock pacing and the Besaid beach developer save.
