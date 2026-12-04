@@ -59,7 +59,8 @@ The owner, 2026-12-04:
 
 - **Native tests:** the pickup-window rule on the windows of at least three chests (gil, an item, a piece of
   equipment) and one key item; a story message with a variable that is not a pickup is not matched.
-- **Player runs** (`--language=en`, private Xvfb, `--assume-focus`, a fresh `--data-dir` under `.scratch`):
+- **Player runs** (`--language=en`, `--assume-focus`, a fresh `--data-dir`; on x-alpha or x-left through
+  `tools/xleft.sh`, never on this machine, as RULES.md says):
   from a developer save next to a chest (Besaid has several; pick one and say which), open it:
   - the toast appears with the right name and count;
   - the inventory gains exactly what the classic flow gives (compare with a run on the Classic setting: the same
@@ -79,6 +80,17 @@ The owner, 2026-12-04:
 - **Small, named changes allowed in:** `MessageView.cs` (skip drawing a window the rule claims), `UserSettings.cs`
   and B7's Gameplay page (the setting, after B7 lands), `abi/message_text.rs` (reading the pickup variable).
 - `enqueue_boundary_job` is the PC-menu lane's seam; use it, and don't change its contract.
+
+## Slice 2: the backlog's `MessageView` items
+
+After the toasts land, take the three backlog entries that wait for the next lane touching `MessageView` (full
+text in `docs/lanes/BACKLOG.md`; move each into this brief when you start it and delete it there):
+1. **Opening quotes point the wrong way** (Auron's "We called it "Sin.""): open and close by context, or a straight
+   quote, with a test.
+2. **Log unsupported game-text pen arguments once each**, with the reviewer's draft tests in
+   `.scratch/followups/text-vars-pen-args-and-alloc-tests.patch` (in the main tree).
+3. **The UX self-check stops at the choice** (`--selftest-ux` phase 4 on map 46): find which landed change broke it,
+   fix it, and keep the self-check green.
 
 Commit in your worktree, `lane(pickup-toasts): ...`. When a slice is green, ask the lead to land it. Report at most
 400 words.

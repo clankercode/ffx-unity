@@ -1,0 +1,369 @@
+diff --git a/crates/ffx-host/src/exec.rs b/crates/ffx-host/src/exec.rs
+index bea61ec3..6d33bbb6 100644
+--- a/crates/ffx-host/src/exec.rs
++++ b/crates/ffx-host/src/exec.rs
+@@ -1715,8 +1715,8 @@ impl Exec {
+ 
+     /// `free` on the shared heap.
+     pub fn release(&self, p: u32) {
+-        let mem = self.mem();
+-        self.heap().release(&mem, p);
++        let mut mem = self.mem();
++        self.heap().release(&mut mem, p);
+     }
+ 
+     /// A heap block's usable size.
+diff --git a/crates/ffx-host/src/gfx.rs b/crates/ffx-host/src/gfx.rs
+index f67d9fbc..f4d93676 100644
+--- a/crates/ffx-host/src/gfx.rs
++++ b/crates/ffx-host/src/gfx.rs
+@@ -714,6 +714,17 @@ fn buffer_now(
+     Some((desc, bytes(mem, r.copy, r.size)))
+ }
+ 
++/// A resource's arena copy, zeroed: a copy used to be new heap space, which
++/// nothing had written; now it is often a block another copy gave back.
++fn alloc_copy(e: &Exec, size: u32) -> u32 {
++    let size = size.max(16);
++    let copy = e.alloc(size);
++    if copy != 0 {
++        e.mem().write_bytes(copy, &vec![0; size as usize]);
++    }
++    copy
++}
++
+ /// The dynamic vertex and index buffers' bytes now (`D3D11_USAGE_DYNAMIC`,
+ /// not constant buffers). `seen`: they become what the stream last saw
+ /// of them, so the capture's `UpdateBuffer`s start from them (without the
+@@ -1036,7 +1047,7 @@ impl Gfx {
+         };
+         let (hr, h) = self.make(e, class::BUFFER, &what, a[3]);
+         if h != 0 {
+-            let copy = e.alloc(desc[0].max(16));
++            let copy = alloc_copy(e, desc[0]);
+             if let Some(b) = &init {
+                 e.mem().write_bytes(copy, b);
+             }
+@@ -1136,7 +1147,7 @@ impl Gfx {
+                 _ => 5,
+             };
+             if r.desc.get(usage).is_some_and(|&u| u >= 2) {
+-                r.copy = e.alloc(size.max(16));
++                r.copy = alloc_copy(e, size);
+                 let mut mem = e.mem();
+                 for (i, (pitch, slice, data)) in init.iter().enumerate() {
+                     let (off, row, rslice, _) = r.subs[i];
+@@ -1469,7 +1480,7 @@ impl Gfx {
+             return E_INVALIDARG;
+         };
+         if r.copy == 0 {
+-            r.copy = e.alloc(r.size.max(16));
++            r.copy = alloc_copy(e, r.size);
+             if r.copy == 0 {
+                 return E_OUTOFMEMORY;
+             }
+@@ -1754,6 +1765,24 @@ impl Gfx {
+         Ok(())
+     }
+ 
++    /// The last reference to resource `id` went: its arena copy back to
++    /// the heap, and what the stream last saw of it dropped. The copies
++    /// were kept for good: every room's vertex, index and texture copies
++    /// stayed on the 512 MB heap, which a long session filled (about 22 MB
++    /// a room; the game's allocations and `Map` then fail). The entry
++    /// stays, as the object does ([`Com::release`]): a `Map` of it would
++    /// make a new, zeroed copy.
++    fn free_copy(&mut self, e: &Exec, id: u32) {
++        if let Some(r) = self.resources.get_mut(&id) {
++            if r.copy != 0 {
++                e.release(r.copy);
++                r.copy = 0;
++            }
++            r.seen = Vec::new();
++            self.maps.retain(|&(resource, _), _| resource != id);
++        }
++    }
++
+     /// One method call: what it returns.
+     #[allow(clippy::too_many_lines)] // one arm per method
+     fn call(
+@@ -1783,8 +1812,11 @@ impl Gfx {
+                     crate::input::release(this);
+                     if let Some(v) = self.views.get(&this) {
+                         let r = v.resource;
+-                        self.com.release(r);
++                        if self.com.release(r) == 0 {
++                            self.free_copy(e, r);
++                        }
+                     }
++                    self.free_copy(e, this);
+                     if self.resources.contains_key(&this)
+                         || self.views.contains_key(&this)
+                         || self.descs.contains_key(&this)
+@@ -2791,6 +2823,53 @@ mod tests {
+         drop(rx);
+     }
+ 
++    /// A long session (FFXU, 2026-12-04): the copy of every buffer the
++    /// game released stayed on the heap. Needs `FFX_GAME_DIR` (the arena of
++    /// a booted image).
++    #[test]
++    fn a_released_buffers_copy_goes_back_to_the_heap() {
++        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
++            eprintln!("FFX_GAME_DIR is not set; skipping");
++            return;
++        };
++        let mut e = crate::boot(&std::path::Path::new(&dir).join("FFX.exe")).unwrap();
++        let config = Config {
++            backend: Choice::Null,
++            no_record: true,
++            ..Config::default()
++        };
++        let desc = SwapChainDesc([1280, 720, 60, 1, 0x1c, 0, 0, 1, 0, 0x20, 1, 0, 1, 0, 0]);
++        let mut g = Gfx::new(&e, config, desc, 0).unwrap();
++        let at = e.alloc(64);
++        let used = |e: &Exec| e.shared().heap.lock().unwrap().used();
++        let mut ends = Vec::new();
++        for _ in 0..16 {
++            e.mem().write(at, [0x4_0000u32, 2, 1, 0x1_0000, 0, 0]);
++            assert_eq!(g.create_buffer(&e, &[g.device, at, 0, at + 32]), S_OK);
++            let buffer: u32 = e.mem().read(at + 32);
++            assert_eq!(g.map(&e, &[g.context, buffer, 0, 5, 0, at + 48]), S_OK);
++            let copy: u32 = e.mem().read(at + 48);
++            assert_eq!(copy, g.resources[&buffer].copy);
++            // a copy starts zeroed, also in a block the last one gave back
++            assert_eq!(bytes(&e.mem(), copy, 64), [0; 64]);
++            e.mem().write_bytes(copy, &[0xff; 64]);
++            g.unmap(&e, &[g.context, buffer, 0]);
++            let class = g.com.class_of(buffer).unwrap();
++            assert_eq!(
++                g.call(&mut e, class, "IUnknown", "Release", &[buffer]),
++                Some(0)
++            );
++            assert_eq!(g.resources[&buffer].copy, 0);
++            ends.push(used(&e));
++        }
++        // 16 buffers of 256 KB took 4 MB. Now each copy is the heap's last
++        // block when it is given back, so the heap's end moves by the
++        // buffer's object alone (it stays, a few bytes).
++        let step = ends[1] - ends[0];
++        assert!(step < 0x400, "{ends:x?}");
++        assert!(ends.windows(2).all(|w| w[1] - w[0] == step), "{ends:x?}");
++    }
++
+     #[test]
+     fn the_back_buffer_is_the_swap_chains_description() {
+         let d = SwapChainDesc([
+diff --git a/crates/ffx-host/src/imports.rs b/crates/ffx-host/src/imports.rs
+index 9077440c..336814de 100644
+--- a/crates/ffx-host/src/imports.rs
++++ b/crates/ffx-host/src/imports.rs
+@@ -13,7 +13,7 @@
+ //! become forwarders to the real APIs (and FMOD, Iggy and the movies to
+ //! `rust_audio`, `ffx-swf` and `ffx-movie`); see docs/host.md.
+ 
+-use std::collections::HashMap;
++use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+ 
+ use ffx_bridge::Mem;
+ 
+@@ -157,7 +157,12 @@ pub const DATA: [(&str, u32); 4] = [
+ pub struct Heap {
+     range: (u32, u32),
+     next: u32,
+-    free: HashMap<u32, Vec<u32>>,
++    /// The freed blocks, smallest first: (size, address).
++    free: BTreeSet<(u32, u32)>,
++    /// The same blocks by address: each one's size.
++    freed: BTreeMap<u32, u32>,
++    /// The blocks given and not taken back.
++    live: HashSet<u32>,
+ }
+ 
+ /// The C runtime's per-thread state.
+@@ -207,14 +212,32 @@ impl Heap {
+         Ok(Self {
+             range: (at, at + HEAP_SIZE),
+             next: at,
+-            free: HashMap::new(),
++            free: BTreeSet::new(),
++            freed: BTreeMap::new(),
++            live: HashSet::new(),
+         })
+     }
+ 
+-    /// `malloc`: a 16-byte aligned block, or 0.
++    /// `malloc`: a 16-byte aligned block, or 0. The smallest freed block
++    /// that holds `size` (what it has past the size asked for stays a freed
++    /// block when a block fits there), else new space. A freed block used
++    /// to serve only a request of exactly its size, and freed neighbours
++    /// were never joined: a long session filled the heap while most of it
++    /// was free (FFXU, 2026-12-04: full after about 19 room loads).
+     pub fn alloc(&mut self, mem: &mut impl Mem, size: u32) -> u32 {
+         let rounded = size.max(1).next_multiple_of(16);
+-        if let Some(p) = self.free.get_mut(&rounded).and_then(Vec::pop) {
++        if let Some(&(had, p)) = self.free.range((rounded, 0)..).next() {
++            self.free.remove(&(had, p));
++            self.freed.remove(&p);
++            let rest = had - rounded;
++            if rest >= HEADER + 16 {
++                mem.write(p - 4, rounded);
++                let q = p + rounded + HEADER;
++                mem.write(q - 4, rest - HEADER);
++                self.free.insert((rest - HEADER, q));
++                self.freed.insert(q, rest - HEADER);
++            }
++            self.live.insert(p);
+             return p;
+         }
+         let Some(end) = self.next.checked_add(HEADER + rounded) else {
+@@ -226,16 +249,53 @@ impl Heap {
+         let p = self.next + HEADER;
+         mem.write(p - 4, rounded);
+         self.next = end;
++        self.live.insert(p);
+         p
+     }
+ 
+-    /// `free`.
+-    pub fn release(&mut self, mem: &impl Mem, p: u32) {
+-        if p == 0 || p < self.range.0 || p >= self.range.1 {
++    /// `free`: the block joins the freed blocks next to it. Only a block
++    /// this heap gave and has not taken back: a freed block now serves any
++    /// smaller request, so a block freed twice or a pointer into a block
++    /// must not put memory still in use among them. Neither must a block
++    /// whose size word was written over.
++    pub fn release(&mut self, mem: &mut impl Mem, p: u32) {
++        if !self.live.remove(&p) {
++            return;
++        }
++        let (mut at, mut size): (u32, u32) = (p, mem.read(p - 4));
++        if size == 0 || !size.is_multiple_of(16) || size > self.next - p {
++            return;
++        }
++        let after = at.wrapping_add(size).wrapping_add(HEADER);
++        if let Some(n) = self.freed.remove(&after) {
++            self.free.remove(&(n, after));
++            size += HEADER + n;
++        }
++        let before = self.freed.range(..at).next_back().map(|(&b, &n)| (b, n));
++        if let Some((b, n)) = before
++            && b + n + HEADER == at
++        {
++            self.freed.remove(&b);
++            self.free.remove(&(n, b));
++            at = b;
++            size += HEADER + n;
++        }
++        if at + size == self.next {
++            // the heap's last block: its space is new space again
++            self.next = at - HEADER;
+             return;
+         }
+-        let size: u32 = mem.read(p - 4);
+-        self.free.entry(size).or_default().push(p);
++        mem.write(at - 4, size);
++        self.free.insert((size, at));
++        self.freed.insert(at, size);
++    }
++
++    /// The bytes from the heap's start to the end of its last block, in use
++    /// or freed: what is left past it is what a request no freed block
++    /// holds can still take.
++    #[must_use]
++    pub fn used(&self) -> u32 {
++        self.next - self.range.0
+     }
+ 
+     /// A block's usable size.
+@@ -1306,6 +1366,90 @@ pub const TABLE: &[(&str, &str, Conv, usize, ImportFn)] = &[
+ mod tests {
+     use super::*;
+ 
++    /// The blocks from `start` to the heap's end: one after another, each
++    /// with its size in its header.
++    fn blocks(heap: &Heap, mem: &impl Mem, start: u32) -> Vec<u32> {
++        let (mut at, mut sizes) = (start, Vec::new());
++        while at < heap.next {
++            let size = heap.size_of(mem, at + HEADER);
++            sizes.push(size);
++            at += HEADER + size;
++        }
++        assert_eq!(at, heap.next);
++        sizes
++    }
++
++    #[test]
++    fn freed_blocks_serve_requests_of_other_sizes() {
++        let arena = Arena::new().unwrap();
++        let mut heap = Heap::new(&arena).unwrap();
++        let mut mem = crate::arena::ArenaRef(&arena);
++        let start = heap.next;
++        // a room's buffers, with a block that stays between and after them
++        let a = heap.alloc(&mut mem, 4096);
++        let b = heap.alloc(&mut mem, 65536);
++        let kept = heap.alloc(&mut mem, 32);
++        let c = heap.alloc(&mut mem, 1024);
++        let last = heap.alloc(&mut mem, 32);
++        let end = heap.next;
++        assert_eq!(blocks(&heap, &mem, start), [4096, 65536, 32, 1024, 32]);
++        // freed neighbours join, in either order
++        heap.release(&mut mem, b);
++        heap.release(&mut mem, a);
++        heap.release(&mut mem, c);
++        assert_eq!(
++            blocks(&heap, &mem, start),
++            [4096 + HEADER + 65536, 32, 1024, 32]
++        );
++        // freed twice, freed after it joined its neighbour, a pointer into
++        // a block that is in use, no block at all: nothing changes
++        heap.release(&mut mem, c);
++        heap.release(&mut mem, b);
++        heap.release(&mut mem, kept + 16);
++        heap.release(&mut mem, 0);
++        heap.release(&mut mem, end + HEADER);
++        assert_eq!(
++            blocks(&heap, &mem, start),
++            [4096 + HEADER + 65536, 32, 1024, 32]
++        );
++        assert_eq!(heap.free.len(), 2);
++        // the next room's sizes are others: the smallest freed block that
++        // holds each, and what is left of it stays free
++        assert_eq!(heap.alloc(&mut mem, 1000), c);
++        assert_eq!(heap.size_of(&mem, c), 1024);
++        let d = heap.alloc(&mut mem, 60000);
++        let e = heap.alloc(&mut mem, 9000);
++        assert_eq!((d, e), (a, a + 60000 + HEADER));
++        // 608 bytes are left of the two: 4096 + 16 + 65536 - 60000 - 16 - 9008 - 16
++        assert_eq!(heap.alloc(&mut mem, 600), e + 9008 + HEADER);
++        assert_eq!(heap.next, end, "no new space taken");
++        assert_eq!(blocks(&heap, &mem, start), [60000, 9008, 608, 32, 1024, 32]);
++        // everything of the room freed again is one block again
++        heap.release(&mut mem, e + 9008 + HEADER);
++        heap.release(&mut mem, d);
++        heap.release(&mut mem, e);
++        assert_eq!(
++            blocks(&heap, &mem, start),
++            [4096 + HEADER + 65536, 32, 1024, 32]
++        );
++        assert_eq!(heap.alloc(&mut mem, 4096 + HEADER + 65536), a);
++        // nothing free holds it: new space
++        let f = heap.alloc(&mut mem, 2048);
++        assert_eq!(f, end + HEADER);
++        // the heap's last blocks freed: its end comes back, joined with the
++        // freed block before them
++        heap.release(&mut mem, c);
++        heap.release(&mut mem, f);
++        assert_eq!(heap.next, end);
++        heap.release(&mut mem, last);
++        assert_eq!(heap.next, c - HEADER);
++        assert_eq!(blocks(&heap, &mem, start), [4096 + HEADER + 65536, 32]);
++        assert_eq!(heap.free.len(), 0);
++        assert_eq!(heap.live.len(), 2);
++        assert_eq!(heap.alloc(&mut mem, 4000), c);
++        let _ = kept;
++    }
++
+     #[test]
+     fn a_commit_inside_a_reservation_maps_nothing() {
+         let arena = Arena::new().unwrap();

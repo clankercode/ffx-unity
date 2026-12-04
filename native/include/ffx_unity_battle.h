@@ -5,14 +5,16 @@
  * snapshot does not carry, read at each update's boundary on the game thread.
  *
  * ffxu_battle_view: held bytes (copy before the next call), little-endian:
- *   header (48 bytes)
- *      0 u32 magic "FXBV"        4 u16 version (1)       6 u16 header bytes
+ *   header (52 bytes)
+ *      0 u32 magic "FXBV"        4 u16 version (2)       6 u16 header bytes
  *      8 u32 update             12 u8 in battle         13 u8 preview set
  *     14 u8 preview actor       15 u8 preview CTB rank  16 u32 preview targets
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
  *     24 u32 acting targets     28 u16 acting command   30 u8 battlers B
- *     31 u8 turns per list T    32 u16 overkills        36 u32 overkill AP bonus
- *     40 u8 battler bytes (56)  41 u8 characters C      44 u32 CTB window's marked actors
+ *     31 u8 turns per list T    32 u16 overkills        34 u16 gear rows G
+ *     36 u32 overkill AP bonus  40 u8 battler bytes (56) 41 u8 characters C
+ *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
+ *     48 u8 window rows W
  *   B battlers (56 bytes)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
@@ -25,6 +27,13 @@
  *   C characters (12 bytes)
  *      0 i32 AP the sphere level takes   4 u32 AP toward it
  *      8 u8 levels available             9 u8 levels spent
+ *   W rows of the game's own CTB window as it last arranged them (4 bytes, as
+ *   a turn): what the game itself lists, to check a front end's list against
+ *   G rows of the gear held, as the results screen's exchange lists them (8
+ *   bytes; none unless that screen is open and the spoils don't fit):
+ *      0 u16 id (0x5000 + slot)  2 u16 name record      4 u8 in use (0: a free slot)
+ *      5 u8 flags                6 u8 owner             7 u8 worn by (0xff nobody)
+ *   A row's name: ffxu_weapon_name(name record | owner << 16 | kana << 24).
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);

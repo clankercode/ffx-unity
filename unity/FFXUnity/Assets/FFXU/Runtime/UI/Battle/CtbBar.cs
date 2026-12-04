@@ -17,15 +17,17 @@ namespace FFXU.Runtime.UI.Battle
     /// moves say by how much ("+12", places up or down), and the chooser's next turn is marked.
     ///
     /// Rows are keyed by (actor, which of its turns), so a row slides to its new place when the order changes
-    /// (<see cref="Slide"/> seconds; input is never held). The row of who acts, and of who is aimed at, is larger
-    /// and its avatar live.
+    /// (<see cref="Slide"/> seconds; input is never held). The row of who acts, and of who is aimed at, is larger.
+    /// Every row's avatar is live; rows of one battler show the same picture.
     /// </summary>
     internal sealed class CtbBar
     {
-        internal const float Big = 58, Small = 34, Gap = 4, Travel = 54, Info = 46, RowWidth = Big + Travel + Info;
+        internal const float Big = 58, Small = 34, Gap = 4, Travel = 54, Info = 62, RowWidth = Big + Travel + Info;
         /// <summary>A row's slide to its new place, seconds (the brief: at most 0.2).</summary>
         internal const float Slide = 0.18f;
         private const float SmallScale = Small / Big, Half = Big / 2;
+        /// <summary>The picture inside a large avatar's ring (the style sheet's `.ctb-portrait` leaves 3 units all round).</summary>
+        private const float Picture = Big - 6;
 
         private readonly VisualElement _root, _rows;
         private readonly BattlePortraits _portraits;
@@ -87,8 +89,9 @@ namespace FFXU.Runtime.UI.Battle
                 int focus = v.ActingActor != BattleView.NoActor ? v.ActingActor : _model.Rows[0].Actor;
                 int focusTarget = choosing ? target.Character : Single(aimed);
                 if (focusTarget == focus) focusTarget = -1;
-                _portraits.Live(0, focus);
-                _portraits.Live(1, focusTarget);
+                // an avatar is drawn at the size it has on screen
+                float pixels = _root.panel is { } panel && panel.visualTree.layout.width > 0 ? Screen.width / panel.visualTree.layout.width : 1;
+                _portraits.Pass(focus, focusTarget, Mathf.CeilToInt(Picture * pixels), Mathf.CeilToInt(Picture * SmallScale * pixels));
                 bool names = _namesVersion != data.NamesVersion;
                 _namesVersion = data.NamesVersion;
                 float y = 0;
@@ -112,9 +115,8 @@ namespace FFXU.Runtime.UI.Battle
                         Ui.Text(e.Initial, name.Length > 0 ? Initial(name) : "");
                         e.Root.EnableInClassList("ctb-foe", b.Monster);
                     }
-                    e.Live = isFocus ? 0 : isTarget ? 1 : -1;
-                    e.Still = _portraits.Still(b, v);
-                    e.Portrait.Show(e.Live >= 0 && _portraits.Ready(e.Live) ? e.Live : e.Still);
+                    e.Cell = _portraits.Assign(row.Actor);
+                    e.Portrait.Show(e.Cell);
                     e.Show(row, b, big, isFocus, v.ActingActor == row.Actor && isFocus, _model.Previewing, choosing && Targetable(s, target, row.Actor));
                     e.MoveTo(y, Half + CtbModel.Shift(row.Ticks) * Travel, big ? 1 : SmallScale);
                     y += (big ? Big : Small) + Gap;
@@ -143,7 +145,7 @@ namespace FFXU.Runtime.UI.Battle
                 for (int i = 0; i < _entries.Count; i++)
                 {
                     var e = _entries[i];
-                    if (e.Key >= 0 && !e.Leaving) e.Portrait.Show(e.Live >= 0 && _portraits.Ready(e.Live) ? e.Live : e.Still);
+                    if (e.Key >= 0 && !e.Leaving) e.Portrait.Show(e.Cell);
                 }
             }
             if (_animating == 0) return;
@@ -246,7 +248,7 @@ namespace FFXU.Runtime.UI.Battle
             private readonly VisualElement _track, _info, _status;
             private readonly VisualElement[] _bands = new VisualElement[3];
             private readonly Label _ticks, _change, _statusText;
-            internal int Key = -1, Actor = -1, Live = -1, Still = -1;
+            internal int Key = -1, Actor = -1, Cell = -1;
             internal bool Seen, Leaving, Fresh, Pick;
             /// <summary>The slide's progress, 0..1 (1 at rest).</summary>
             internal float T = 1;

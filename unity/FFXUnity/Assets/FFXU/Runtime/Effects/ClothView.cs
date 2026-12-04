@@ -23,8 +23,10 @@ namespace FFXU.Runtime.Effects
         public readonly struct Segment
         {
             public readonly int Actor, Instance, Model, Piece, Count, PosAt, WeightAt;
-            internal Segment(int actor, int instance, int model, int piece, int count, int at)
-            { Actor = actor; Instance = instance; Model = model; Piece = piece; Count = count; PosAt = at + 16 * count; WeightAt = at + 28 * count; }
+            /// <summary>The mesh segment's own vertex count (the cloth object's is <see cref="Count"/>).</summary>
+            public readonly int MeshVertices;
+            internal Segment(int actor, int instance, int model, int piece, int count, int at, int meshVertices = 0)
+            { Actor = actor; Instance = instance; Model = model; Piece = piece; Count = count; PosAt = at + 16 * count; WeightAt = at + 28 * count; MeshVertices = meshVertices; }
         }
 
         public sealed class Frame
@@ -55,7 +57,7 @@ namespace FFXU.Runtime.Effects
                         if (b.Length - at < 80) return false;
                         uint n = U32(b, at + 12);
                         if (n * 32L > b.Length - at - 80) return false;
-                        Segments.Add(new Segment(actor, U16(b, at), U16(b, at + 4), U16(b, at + 6), (int)n, at + 80));
+                        Segments.Add(new Segment(actor, U16(b, at), U16(b, at + 4), U16(b, at + 6), (int)n, at + 80, (int)U32(b, at + 8)));
                         at += 80 + 32 * (int)n;
                     }
                 }
@@ -173,6 +175,7 @@ namespace FFXU.Runtime.Effects
             _retry = cur == null;
             if (fresh) { Updates++; if (cur == null) Late++; }
             if (cur == null) { cur = prev; prev = null; }
+            _last = cur;
             int next = 0, characters = 0, segments = 0, vertices = 0, weighted = 0, moving = 0, unmatched = 0;
             float most = 0;
             bool tidus = false;
@@ -260,6 +263,39 @@ namespace FFXU.Runtime.Effects
             if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
             Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
         }
+
+        /// <summary>
+        /// For the checks (<c>--selftest-pose</c>): character <paramref name="slot"/>'s cloth surfaces against the
+        /// last frame shown, and the frame's segments for it (allocates).
+        /// </summary>
+        internal void Describe(int slot, ClassicLibrary.Instance model, System.Text.StringBuilder sb, bool list = true)
+        {
+            bool full = list;
+            var frame = _last;
+            int matched = 0;
+            var missing = new System.Text.StringBuilder();
+            foreach (var item in model.Cloth)
+            {
+                if (frame != null && frame.Find(slot, item.Instance, item.Surface) >= 0) { matched++; continue; }
+                missing.Append($" {item.Surface.Model}/{item.Surface.Piece}x{item.Surface.Count}");
+            }
+            sb.Append($"{matched} of {model.Cloth.Count} surface(s) matched");
+            if (full && missing.Length != 0) sb.Append(" (unmatched model/piece x vertices:").Append(missing).Append(')');
+            if (frame == null) { sb.Append("; no cloth frame"); return; }
+            int segments = 0, empty = 0, weighted = 0;
+            var seen = new System.Text.StringBuilder();
+            foreach (var x in frame.Segments)
+            {
+                if (x.Actor != slot) continue;
+                segments++;
+                if (x.Count == 0) empty++;
+                for (int i = 0; i < x.Count; i++) if (frame.Weight(x, i) > 0) weighted++;
+                if (segments <= 24) seen.Append($" {x.Instance}:{x.Model}/{x.Piece}x{x.Count}of{x.MeshVertices}");
+            }
+            sb.Append($"; frame {frame.Update}: {segments} segment(s), {empty} with no vertices, {weighted} simulated vertices");
+            if (full && segments != 0) sb.Append(" (instance:model/piece x cloth vertices of mesh vertices:").Append(seen).Append(')');
+        }
+        private Frame _last;
 
         private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
         private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);

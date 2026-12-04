@@ -136,9 +136,56 @@ update, the battlers' names, and the results model. The models in
   badges, and during a preview how far the row moved. Rows slide to their new
   places in 0.18 s. Rows of possible targets can be hovered and clicked.
 - **Avatars** (`Battle/BattlePortraits`) are the battlers' own models drawn at
-  run time into one render texture with a command buffer: two live cells (who
-  acts, who is aimed at) and one still per party member or kind of fiend,
-  refreshed one at a time. Nothing of the game is stored.
+  run time into one render texture with a command buffer. Every battler in the
+  bar has one slot, drawn again every frame at the size it has on screen, and
+  all rows of that battler show it. Nothing of the game is stored. The draws
+  are handed to the frame's render context
+  (`ScriptableRenderContext.ExecuteCommandBuffer`); running the buffer at once
+  (`Graphics.ExecuteCommandBuffer`) cost the main thread three times as much.
+  Measured on a Radeon RX 5700 XT at 60 fps, a 1861×1024 window, dev save 7,
+  battle 3,0,0 with a target being chosen (12 rows, 4 avatars):
+
+  | | Vulkan | OpenGL core |
+  |---|---|---|
+  | The bar's own main-thread code, a frame | 0.078 to 0.082 ms, 0 B | 0.094 to 0.102 ms, 0 B |
+  | The same with the buffer run at once | 0.253 ms | not measured |
+  | GPU, bar on minus bar off | −0.01 to +0.14 ms | no GPU timing |
+  | Before (one avatar a frame, the acting one at about 29 a second) | 0.095 ms | 0.121 ms |
+
+  The GPU figure moves by about ±0.1 ms between runs (five of them), so it
+  says only that the avatars stay far under 0.5 ms. The cost
+  follows the models, not the number of battlers: four piranhas with the party
+  (6 avatars) took 0.093 ms, Sahagin Chiefs (5) 0.082 ms, and the Sinscales
+  of field 85 (5) 0.168 ms, the dearest seen and not looked into.
+- **The command window** names who is choosing, lists the game's commands or
+  targets with the game's own cursor, and ends with the game's help line for
+  what the cursor is on (`UiText.BattleHelp`). Under "Target" it names the one
+  battler aimed at, or "All enemies" / "All allies". A list longer than eight
+  rows (items, magic) shows eight around the cursor (`ListWindow.Top`) with a
+  line above and below saying how many more there are, so the window never
+  grows off the screen.
+- **The results** (`BattleEndView`) follow the game's own count, so Confirm, a
+  click or a tap skips it as in the game. Each character has the bar to the
+  next sphere level with a pip per level gained; "+N AP" and "+N gil" stay on
+  screen and fill as they are counted. The game fades the battle out before
+  this screen and draws its menu background, so the layer paints a backdrop of
+  its own. When the gear won does not fit, the game's exchange runs: the gear
+  held (rows from `ffxu_battle_view`, six shown as in the game, scrolled with
+  the game's Up and Down) beside the gear won. The exchange needs the panel's
+  height, and the AP is counted by then, so the characters' rows fold to name
+  and AP, two or three to a line. When a page is still too tall, only the
+  spoils give way. "Done" sends the game's Select
+  and "Back" its Cancel, and each button names the key bound to it
+  (`GameInput.BindingName`).
+- **A battle started from the F12 panel.** The open panel holds the player's
+  keys, so it closes once a battle it asked for runs. A request that fails
+  leaves it open with the reason, and one that gets no answer while the game's
+  update number stands still says the game is not updating. In build 010 a
+  battle won this way ended on a black screen with only the old results box,
+  until Confirm: the game fades the battle out there and nothing else was
+  drawn. The results screen's own backdrop ends that. Whether it was the black
+  screen the owner reported (2026-12-03) is not proven: that session's log is
+  gone, and theirs came right after a softlock that lane N2 has since fixed.
 - **Layout.** Everything anchored to the screen sits in
   `Battle/BattleLayout.Container` (an element named `battle-safe` that fills the
   panel). A safe area for wide and narrow screens only has to size that element.
@@ -146,7 +193,13 @@ update, the battlers' names, and the results model. The models in
 Player check: `--selftest-battle-ui --devsave=7 [--battle=F,G,N]` fights a
 battle to its end and checks the bar, the names and the results;
 `--battle-ui-shots=DIR` saves a picture of each stage, and `--battle-ui-cost`
-measures what the bar costs per frame (run it on a real GPU).
+measures what the bar costs per frame (run it on a real GPU). The exchange
+opens only with 200 pieces of gear held, which no developer save has: with
+pictures asked for, the check lays it out from a made-up state
+(`BattleEndView.Staged`) and names those pictures `staged-`. The same goes for
+what only a late save would show: the exchange and the results with seven
+characters, and a command list of fifteen rows (`BattleMenuView.StagedIds`).
+They show the layout, not the game.
 
 Lato Regular by Łukasz Dziedzic is bundled under the SIL Open Font License,
 version 1.1; see [Lato-LICENSE.txt](Lato-LICENSE.txt). Game text is decoded

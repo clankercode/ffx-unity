@@ -3,6 +3,7 @@ mod atel_stall;
 mod audio;
 mod battle;
 mod classic;
+mod cloth_note;
 mod encounters;
 mod esc;
 mod flash;
