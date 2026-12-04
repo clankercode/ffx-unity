@@ -223,18 +223,26 @@ namespace FFXU.Tests
 
         // ---- time: physics on the game's clock ----------------------------------------------------------------------
 
-        /// <summary>The steps for <paramref name="seconds"/> of frames at 60 a second while the game runs at <paramref name="speed"/>.</summary>
-        private static long StepsOver(float seconds, double speed, bool paused)
+        /// <summary>
+        /// The steps over <paramref name="seconds"/> of real time while the game runs at <paramref name="speed"/>: the game's
+        /// clock read once per update, the updates coming unevenly (10 to 30 a second, as on the real clock).
+        /// </summary>
+        private static long StepsOver(float seconds, double speed, bool paused) => StepsOver(seconds, speed, paused, out _);
+
+        private static long StepsOver(float seconds, double speed, bool paused, out double ran)
         {
             var clock = new RagdollClock();
-            long update = 1000;
-            double game = 0;
-            clock.Advance(update);
-            for (int frame = 0; frame < seconds * 60; frame++)
+            var rng = new System.Random(3);
+            double game = 100, real = 0;
+            clock.Advance(game);
+            while (real < seconds)
             {
-                if (!paused) game += speed / 60.0;
-                clock.Advance(update + (long)Math.Floor(game * 30 + 1e-9));
+                double gap = 1.0 / rng.Next(10, 31);
+                real += gap;
+                if (!paused) game += gap * speed;
+                clock.Advance(game);
             }
+            ran = game - 100;
             return clock.Steps;
         }
 
@@ -242,19 +250,23 @@ namespace FFXU.Tests
         public void PhysicsDoesNotStepWhilePausedAndGoesHalfAsFarAgainAtOneAndAHalf()
         {
             Assert.That(StepsOver(2, 1, true), Is.EqualTo(0), "paused");
-            long normal = StepsOver(2, 1, false), faster = StepsOver(2, 1.5, false);
-            Assert.That(normal, Is.EqualTo(2 * 30 * RagdollClock.StepsPerUpdate));
-            Assert.That(faster, Is.EqualTo(normal * 3 / 2));
-            Assert.That(faster * RagdollClock.Step, Is.EqualTo(1.5f * normal * RagdollClock.Step).Within(1e-4f), "1.5 times as far in game time");
+            long normal = StepsOver(4, 1, false, out double ran), faster = StepsOver(4, 1.5, false, out double ranFaster);
+            Assert.That(normal * RagdollClock.Step, Is.EqualTo(ran).Within(RagdollClock.Step), "a step of 1/60 s for each 1/60 s of game time, however the updates come");
+            Assert.That(faster * RagdollClock.Step, Is.EqualTo(ranFaster).Within(RagdollClock.Step));
+            Assert.That(ranFaster / ran, Is.EqualTo(1.5).Within(1e-6), "the game ran 1.5 times as far");
+            Assert.That((double)faster / normal, Is.EqualTo(1.5).Within(.01), "and so did physics");
         }
 
         [Test]
-        public void TheClockMakesUpForASlowFrameOnlySoFarAndForgetsABattle()
+        public void TheClockMakesUpForAHitchOnlySoFarAndForgetsABattle()
         {
             var clock = new RagdollClock();
-            Assert.That(clock.Advance(50), Is.EqualTo(0), "the first update seen runs nothing");
-            Assert.That(clock.Advance(51), Is.EqualTo(RagdollClock.StepsPerUpdate));
-            Assert.That(clock.Advance(51 + 40), Is.EqualTo(RagdollClock.MostUpdates * RagdollClock.StepsPerUpdate), "capped");
+            Assert.That(clock.Advance(50), Is.EqualTo(0), "the first reading runs nothing");
+            Assert.That(clock.Advance(50 + 1 / 30.0), Is.EqualTo(2));
+            Assert.That(clock.Advance(50 + 1 / 30.0 + 1 / 120.0), Is.EqualTo(0), "half a step is kept");
+            Assert.That(clock.Advance(50 + 1 / 30.0 + 2 / 120.0), Is.EqualTo(1), "and made up");
+            Assert.That(clock.Advance(60), Is.EqualTo(RagdollClock.MostSteps), "capped");
+            Assert.That(clock.Advance(60 + 1 / 60.0), Is.EqualTo(1), "the rest of a hitch is dropped");
             clock.Reset();
             Assert.That(clock.Advance(5), Is.EqualTo(0), "a new battle");
         }

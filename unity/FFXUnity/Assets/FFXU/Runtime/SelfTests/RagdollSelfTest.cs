@@ -193,30 +193,31 @@ namespace FFXU.Runtime
                 {
                     // ragdolls off and on again while the body lies: the game runs on as before
                     WaitOnGame(10);
-                    // the game's pace (updates a second) over 2 s before the switch, and over 2 s after each
-                    if (_switches == 0 && _beforeAt == 0) { _beforeAt = now; _beforeUpdate = s.Update; }
+                    // the game's own clock across each switch: its game time keeps pace with real time (the update number
+                    // is no measure: on the real clock the game runs one to several ticks an update, 10 to 30 updates a second)
+                    if (_switches == 0 && _beforeAt == 0) { _beforeAt = now; _beforeTime = s.GameTime; _beforeUpdate = s.Update; }
                     if (_switches == 0 && now - _beforeAt > 2)
                     {
-                        _paceBefore = (s.Update - _beforeUpdate) / (now - _beforeAt);
-                        RagdollDirector.Forced = false; _switches = 1; _switchUpdate = s.Update; _switchAt = now;
-                        Debug.Log($"ffx selftest ragdolls: ragdolls switched OFF at update {s.Update} (the game ran {_paceBefore:F1} updates a second before)");
+                        _paceBefore = (s.GameTime - _beforeTime) / (now - _beforeAt);
+                        RagdollDirector.Forced = false; _switches = 1; _switchUpdate = s.Update; _switchTime = s.GameTime; _switchAt = now;
+                        Debug.Log($"ffx selftest ragdolls: ragdolls switched OFF at update {s.Update} (game time {s.GameTime:F2}; the game's clock ran at {_paceBefore:F2} before)");
                     }
                     else if (_switches == 1 && now - _switchAt > 2)
                     {
-                        double pace = (s.Update - _switchUpdate) / (now - _switchAt);
-                        Verdict(director.Bodies.Count == 0 && pace > .7 * _paceBefore,
-                            $"switched off: every body handed back; the game ran {s.Update - _switchUpdate} updates in the {now - _switchAt:F1} s after "
-                            + $"({pace:F1} a second; {_paceBefore:F1} before the switch)");
+                        double pace = (s.GameTime - _switchTime) / (now - _switchAt);
+                        Verdict(director.Bodies.Count == 0 && s.Update > _switchUpdate && Math.Abs(pace - _paceBefore) < .1,
+                            $"switched off: every body handed back; the game ran on (updates {_switchUpdate} to {s.Update}), its clock at {pace:F2} "
+                            + $"(it ran at {_paceBefore:F2} before the switch)");
                         Shot("switched-off", s);
-                        RagdollDirector.Forced = true; _switches = 2; _onUpdate = s.Update; _switchAt = now;
+                        RagdollDirector.Forced = true; _switches = 2; _onUpdate = s.Update; _switchTime = s.GameTime; _switchAt = now;
                         _clip?.Start("refall", 120);
-                        Debug.Log($"ffx selftest ragdolls: ragdolls switched ON at update {s.Update}");
+                        Debug.Log($"ffx selftest ragdolls: ragdolls switched ON at update {s.Update} (game time {s.GameTime:F2})");
                     }
                     else if (_switches == 2 && now - _switchAt > 2)
                     {
-                        double pace = (s.Update - _onUpdate) / (now - _switchAt);
-                        Verdict(pace > .7 * _paceBefore, $"switched on: the game ran {s.Update - _onUpdate} updates in the {now - _switchAt:F1} s after "
-                            + $"({pace:F1} a second; {_paceBefore:F1} before the first switch)");
+                        double pace = (s.GameTime - _switchTime) / (now - _switchAt);
+                        Verdict(s.Update > _onUpdate && Math.Abs(pace - _paceBefore) < .1,
+                            $"switched on: the game ran on (updates {_onUpdate} to {s.Update}), its clock at {pace:F2} (it ran at {_paceBefore:F2} before the first switch)");
                         Next(Step.Refall, now);
                         _since = _switchAt;
                     }
@@ -366,7 +367,7 @@ namespace FFXU.Runtime
         private bool _pushedShot;
         private uint _finishFrom;
         private int _fallsBefore;
-        private double _beforeAt, _paceBefore;
+        private double _beforeAt, _paceBefore, _beforeTime, _switchTime;
         private uint _beforeUpdate;
         private int _dismissPresses;
         private string _dismissSeen = "";
@@ -599,18 +600,23 @@ namespace FFXU.Runtime
                 _dir = dir;
                 Directory.CreateDirectory(dir);
                 _csv = new StreamWriter(Path.Combine(dir, "frames.csv")) { AutoFlush = true };
+                // the picture's rows: read back bottom first on some graphics APIs (flip them when encoding the clip)
+                _csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}; {SystemInfo.graphicsDeviceType}");
                 _csv.WriteLine("clip,frame,update,alpha,game_time_s,real_time_s");
             }
+            /// <summary>The game time of the moment drawn: between the last two snapshots' clocks, as the characters are.</summary>
+            private static double Drawn(GameStateView view) =>
+                view.Previous is { } p && view.Current is { } c ? p.GameTime + (c.GameTime - p.GameTime) * view.Alpha : view.Current?.GameTime ?? 0;
             public void Start(string tag, int frames) { _tag = tag; _left = frames; _frame = 0; Directory.CreateDirectory(Path.Combine(_dir, tag)); }
             public void Frame(Snapshot s, GameStateView view)
             {
                 if (_left <= 0) return;
-                if (_pending > 6) { _csv.WriteLine($"{_tag},skipped,{s.Update},{view.Alpha:F3},,{Time.realtimeSinceStartupAsDouble:F4}"); return; }
+                if (_pending > 24) { _csv.WriteLine($"{_tag},skipped,{s.Update},{view.Alpha:F3},,{Time.realtimeSinceStartupAsDouble:F4}"); return; }
                 _left--;
                 var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
                 ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
                 string file = Path.Combine(_dir, _tag, $"{_frame:0000}.jpg");
-                _csv.WriteLine($"{_tag},{_frame},{s.Update},{view.Alpha:F3},{(s.Update - 1 + view.Alpha) / 30.0:F4},{Time.realtimeSinceStartupAsDouble:F4}");
+                _csv.WriteLine($"{_tag},{_frame},{s.Update},{view.Alpha:F3},{Drawn(view):F4},{Time.realtimeSinceStartupAsDouble:F4}");
                 _frame++;
                 _pending++;
                 int w = rt.width, h = rt.height;
