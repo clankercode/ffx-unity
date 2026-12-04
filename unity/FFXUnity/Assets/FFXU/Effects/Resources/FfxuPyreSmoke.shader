@@ -113,8 +113,8 @@ Shader "FFXU/Remaster/PyreSmoke"
                 // what a pixel spans: across units (fpv.y / 1.6) and seconds of the fly's age along the trail (fpv.x / 3.1)
                 float fa = max(fpv.y / 1.6, 1e-4), fm = max(fpv.x / 3.1, 1e-6);
                 // strong by the light, gone at the tail; the ribbon's own edges never show
-                float fade = pow(saturate(1 - share), 1.4) * saturate(share * 40 + 0.25) * lit;
-                float edges = smoothstep(1.0, 0.8, abs(across));
+                float fade = pow(saturate(1 - share), 0.95) * saturate(share * 40 + 0.25) * lit;
+                float edges = smoothstep(1.0, 0.5, abs(across));
                 if (fade * edges < 0.002) return 0;
 
                 // the smoke's own coordinates: when it was made (along), across, and time
@@ -142,10 +142,11 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float d = abs(across - off) / fa;
                     float facing = lerp(0.75, 0.55 + 0.45 * sin(ang), keep);
                     float wj = wpx + (1 - keep) * 0.8 * spread / fa;
-                    float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj);
+                    // the line itself, and the smoke it lights round it (a soft glow some pixels wide, wider as it spreads)
+                    float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj) + 0.22 * exp(-Sqr(d / (wj * 4.0 + 6.0)));
                     col += Pal(hue + 0.21 * j + share * 0.55 + t * 0.05 + w.y * 0.35) * strand * norm * facing;
                 }
-                col *= 3.2;
+                col *= 3.6;
 
                 // the smoke the strands leave, sliced by the light: faint caustic lines of the warped noise, growing
                 // as the smoke spreads, broken where the smoke is thin
@@ -156,8 +157,8 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float sig = 0.018 + 0.03 * share + 0.06 * fp;
                 float fil = (exp(-Sqr((n - 0.5) / sig)) + 0.45 * exp(-Sqr((n - 0.35) / (sig * 1.3)))) * body * sharp;
                 float haze = smoothstep(0.4, 0.9, n) * body * (0.22 + 0.3 * (1 - sharp));
-                float sheet = exp(-Sqr(across) * 2.0) * smoothstep(0.0, 0.25, share);
-                col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * (fil * 5.5 + haze * 2.0) * sheet;
+                float sheet = exp(-Sqr(across) * 3.2) * smoothstep(0.0, 0.25, share);
+                col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * (fil * 8.0 + haze * 3.0) * sheet;
 
                 // motes: now and then a glint caught in the smoke, twinkling
                 float cell = floor(made * 12.0);
@@ -201,7 +202,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 // a broken rainbow ring, very faint: arcs, not a plain circle
                 float ang = atan2(px.y, px.x);
                 float arcs = saturate(0.5 + 0.8 * sin(ang * 3.0 + seed * 30 + t * 0.7));
-                col += exp(-Sqr((length(px) - 30.0) / 1.8)) * arcs * arcs * 0.03 * Pal(ang * 0.16 + hue);
+                col += exp(-Sqr((length(px) - 30.0) / 1.8)) * pow(arcs, 6.0) * 0.02 * Pal(ang * 0.16 + hue);
                 return col * lit * pulse * window;
             }
 
