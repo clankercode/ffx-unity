@@ -232,7 +232,6 @@ namespace FFXU.Runtime
             var parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
             if (!Host.Game!.RequestBattle(int.Parse(parts[0], CultureInfo.InvariantCulture), int.Parse(parts[1], CultureInfo.InvariantCulture), int.Parse(parts[2], CultureInfo.InvariantCulture)))
             { Finish(false, $"the battle was refused: {Host.Game.LastError}"); yield break; }
-            _clip?.Start("battle", 300);
             bool suspended = false, battleSeen = false;
             double since = Time.realtimeSinceStartupAsDouble;
             while (!_finish)
@@ -242,12 +241,16 @@ namespace FFXU.Runtime
                 if (s.World.Battle && battleSeen) { Progress("in the battle"); if (modes.Drawn != CameraMode.Game) { Verdict(false, $"Third person drawn in the battle ({modes.Drawn})"); yield break; } suspended = true; }
                 else if (!suspended) Progress($"waiting for the battle ({Time.realtimeSinceStartupAsDouble - since:F0} s)");
                 battleSeen |= s.World.Battle;
-                if (suspended && s.Menus.BattleWindow != 0) break;
+                // judged once the battle is drawn: its map and models in, its first command window up
+                if (suspended && s.Menus.BattleWindow != 0 && StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.ModelsPending == 0) break;
                 if (!suspended && Time.realtimeSinceStartupAsDouble - since > 30) { Finish(false, "no battle within 30 s"); yield break; }
                 yield return null;
             }
             Verdict(suspended && modes.Suspended.Length > 0, $"the battle suspended Third person to Game ({modes.Suspended})");
+            _clip?.Start("battle", 120);
+            yield return Seconds(1, "the battle drawn with the game's camera");
             Shot("battle");
+            bool returning = false;
             // end it: Supercharge and Auto battle (the game's own boosters), confirming the turns and the results
             double nextTap = 0;
             while (!_finish)
@@ -255,6 +258,7 @@ namespace FFXU.Runtime
                 var s = State!;
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (!s.World.Battle && s.World.PlayerControl && modes.Drawn == CameraMode.Third) break;
+                if (!returning && !s.World.Battle) { returning = true; _clip?.Start("return", 300); }
                 if (s.World.Battle || !s.World.PlayerControl || s.Menus.BattleEnd.Open || s.World.MapChange) Progress($"ending the battle (battle {s.World.Battle}, results {s.Menus.BattleEnd.Open}, drawn {modes.Drawn}, waiting on {modes.Suspended})");
                 if (now >= nextTap)
                 {

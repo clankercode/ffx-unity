@@ -387,7 +387,8 @@ namespace FFXU.Runtime.Cameras
             _hasPivot = true;
             float pitch = Mathf.Clamp(_pitch, -10, 70);
             var wanted = CameraMath.Orbit(_pivot, _yaw, pitch, h * 3.2f * _zoom);
-            var at = CameraMath.ClampBoom(_pivot, wanted, _floor, h * .35f, h * .2f, h * .6f);
+            // the boom stops at the floor's edge: the room's bushes and rocks stand just past it
+            var at = CameraMath.ClampBoom(_pivot, wanted, _floor, 0, h * .2f, h * .6f);
             Place(camera, at, Quaternion.LookRotation(_pivot - at, Vector3.up), ThirdFov);
         }
 
