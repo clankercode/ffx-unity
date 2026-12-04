@@ -594,10 +594,13 @@ namespace FFXU.Runtime
         {
             if (world.MeasureSize(a) is not { } size) return;
             _sized.Add(a.Model);
-            bool ok = SizeMatches(size.Ratio);
+            // a character placed somewhere else between the two updates (its bones moved more than its own size) is not a
+            // blend Tick shows for long: there the newest update alone is the measure
+            float judged = JudgedRatio(size.Ratio, size.Unblended, size.Speed);
+            bool ok = SizeMatches(judged);
             Debug.Log($"ffx pose: size {tag} {a.Model}#{a.Slot} in {s.World.Level}{(s.World.Battle ? " (battle)" : "")} at update {s.Update}: game {size.Game:F2}, drawn {size.Drawn:F2}, ratio {size.Ratio:F2} over {size.Bones} bone(s)"
-                + $" (newest update alone {size.Unblended:F2}, blend {size.Blend:F2}, bones moved {size.Travel:F2} a update, {size.Speed:F2} of the size): {(ok ? "ok" : "DIFFERS")}");
-            if (!ok && _sizeFails.Count < 20) _sizeFails.Add($"{a.Model}#{a.Slot} ratio {size.Ratio:F2} at update {s.Update}");
+                + $" (newest update alone {size.Unblended:F2}, blend {size.Blend:F2}, bones moved {size.Travel:F2} a update, {size.Speed:F2} of the size{(judged != size.Ratio ? ", judged on the newest update: a jump" : "")}): {(ok ? "ok" : "DIFFERS")}");
+            if (!ok && _sizeFails.Count < 20) _sizeFails.Add($"{a.Model}#{a.Slot} ratio {judged:F2} at update {s.Update}");
         }
         /// <summary>Every two seconds between reports: each shown monster and aeon whose pose is complete.</summary>
         private void SizeSweep(StateView3D world, Snapshot s)
@@ -608,6 +611,12 @@ namespace FFXU.Runtime
         }
         /// <summary>A drawn size within <see cref="SizeTolerance"/> of the game's.</summary>
         internal static bool SizeMatches(float ratio) => Mathf.Abs(ratio - 1) <= SizeTolerance;
+        /// <summary>
+        /// The ratio the check judges: the blended one (as drawn), unless the bones moved more than the character's own size
+        /// in one update (a jump to another place, not a move; owner save 19, Klikk: 144 units in one update, blended 0.74,
+        /// newest update alone 0.93). Then the newest update alone.
+        /// </summary>
+        internal static float JudgedRatio(float blended, float newest, float speed) => speed > 1 ? newest : blended;
 
         private void Next(double now) { _phase++; _entered = now; _nextTap = now + 0.5; }
         private void Finish(bool pass, string why)

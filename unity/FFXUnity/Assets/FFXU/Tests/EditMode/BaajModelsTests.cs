@@ -75,5 +75,18 @@ namespace FFXU.Tests.EditMode
         {
             Assert.That(PoseSelfTest.SizeMatches(ratio), Is.EqualTo(ok));
         }
+
+        [Test]
+        public void AJumpIsJudgedOnTheNewestUpdate()
+        {
+            // owner save 19, Klikk at update 199: moved 19 times its size in one update; the blend between two places
+            // read 0.74, the newest update alone 0.93
+            Assert.That(PoseSelfTest.JudgedRatio(.74f, .93f, 18.96f), Is.EqualTo(.93f));
+            // a move, even a fast one: the blend, as drawn
+            Assert.That(PoseSelfTest.JudgedRatio(1.04f, .95f, .57f), Is.EqualTo(1.04f));
+            // a real size fault still fails either way (Klikk's old 1.9)
+            Assert.That(PoseSelfTest.SizeMatches(PoseSelfTest.JudgedRatio(1.9f, 1.9f, .1f)), Is.False);
+            Assert.That(PoseSelfTest.SizeMatches(PoseSelfTest.JudgedRatio(1.9f, 1.9f, 20f)), Is.False);
+        }
     }
 }

@@ -210,22 +210,18 @@ entry, move it into that lane's brief and delete it here.
   breaks or swirls the field picture into the battle. Find the effect's state (the battle start transition: its
   start, progress and kind) and draw it as a full-screen pass over the last field frame, Classic and Remastered.
   **Group with:** the sepia item above.
-- **Klikk is not drawn in its battle** (owner, 2026-12-04; the owner's own save 19, a game save, not developer
-  save 19: a read-only copy is in the main tree's `.scratch/owner-2026-12-04/baaj/ffx_019-klikk`; load it with
-  `--loadpack`, never write to it, and delete any copies on x-left afterwards). The cutscene's Klikk and the CTB
-  portrait show it, and some particles play, but the battle model is missing from the near cameras; a far camera
-  showed Klikk's body at about twice its size. So the model loads, but with a wrong scale (and maybe position):
-  likely a battle model scale field FFXU doesn't apply, or applies twice, for this monster. Log Klikk's actor
-  scale and world matrix in battle against the cutscene's, then fix the scale path for every monster that sets it.
-  **Group with:** the CTB framing item (both read monster models in battle) or the next world/battle model lane.
-- **Rikku keeps her goggles on, and the Al Bhed have no guns, in Baaj** (owner, 2026-12-04, the cutscene after
-  Klikk). Rikku takes her goggles off in that scene, and FFXU still draws them; several Al Bhed hold their hands
-  as if holding guns, and no gun is drawn. Both look like parts of a model the game switches on or off, or
-  attaches, during an event: a mesh group or texture the event's model commands hide or show (goggles), and a
-  weapon model attached to a bone (guns). Log the event's model and part commands for those actors against
-  what FFXU draws, then honour them (hidden parts, attached props) for every character. Use the owner's save 19
-  above and play on past Klikk. **Group with:** Klikk's scale (same scene and save) and the "hair, tassels,
-  sleeves and weapons" item (props attached to bones).
+- **Klikk is not drawn in its battle** — fixed on lane `baaj-models` (B22). Not a scale field: Klikk's root
+  matrix gives 1.00 everywhere. The game poses its element 1 in the cutscene and leaves it unposed (the identity) in
+  battle, and FFXU kept that bone's stale pose while placing its children as if it were at rest, so the whole body
+  was moved and scaled. A bone the game leaves unposed now goes back to its rest pose (`StateView3D.BoneDriver`), and
+  `--pose-size` checks every fiend's and aeon's drawn size against the game's (10%). The same bug misplaced the Al
+  Bhed's guns.
+- **Rikku keeps her goggles on, and the Al Bhed have no guns, in Baaj** — fixed on lane `baaj-models` (B22). The
+  guns: the bone fix above. The goggles: the game hides a model part with its hide flag (`Ch_ModelSetHide`); the
+  native core now reads it (`ffxu_hidden_parts`) and `HiddenParts` cuts away those submeshes, for every character.
+  Proven on developer save 3 (Rikku without goggles on the salvage ship, both looks). Not yet seen in the owner's
+  own cutscene: the watch can't get through Klikk's battle on its own (`--pose-fight` stalls at Rikku's command
+  window); the owner should play on past Klikk to confirm.
 - **Pausing a cutscene leaves its sound playing** (owner, 2026-12-04). The Esc menu sets
   `AudioListener.pause` (Unity's own sources) and parks the game, but the game's own sound comes through FFXU's
   native mix, which keeps playing what's queued (and movie-speed found the movie's reader kept running under the
