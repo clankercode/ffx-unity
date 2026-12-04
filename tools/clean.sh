@@ -37,7 +37,8 @@ used() { awk -v d="$1" 'index($0, d "/") == 1 || $0 == d { found = 1 } END { exi
 protected() {
     case $1 in
         .scratch/refs | .scratch/refs/* | .scratch/unity-mirror* | .scratch/unity.lock | .scratch/gd-ffx* \
-            | .scratch/b5/sweep-data* | .build/cargo-target* | .build/gd-ffx-target* | .build/player) return 0 ;;
+            | .scratch/b5/sweep-data* | .build/cargo-target* | .build/gd-ffx-target* \
+            | .build/ffx-rust-patched* | .build/player) return 0 ;;
     esac
     return 1
 }
@@ -78,8 +79,8 @@ while IFS= read -r -d '' exe; do
     case ${dir##*/} in linux64 | win64) dir=$(dirname -- "$dir") ;; esac
     case $dir in .scratch | .build | .build/player | .build/release-[0-9][0-9][0-9] | .scratch/release-*) continue ;; esac
     drop "$dir" "player copy, over $age minutes old"
-done < <(find .scratch .build \( -path .build/cargo-target -o -path .build/gd-ffx-target -o -path .scratch/unity-mirror \
-    -o -path .scratch/refs -o -path .scratch/b5/sweep-data \) -prune -o -name FFXUnity.x86_64 -cmin "+$age" -print0 2>/dev/null)
+done < <(find .scratch .build \( -path .build/cargo-target -o -path .build/gd-ffx-target -o -path .build/ffx-rust-patched \
+    -o -path .scratch/unity-mirror -o -path .scratch/refs -o -path .scratch/b5/sweep-data \) -prune -o -name FFXUnity.x86_64 -cmin "+$age" -print0 2>/dev/null)
 
 # progress-build staging, once published
 if [[ -n ${FFXU_PROGRESS_DIR:-} && -d $FFXU_PROGRESS_DIR ]]; then

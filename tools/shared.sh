@@ -5,6 +5,7 @@
 #   $shared/.scratch/unity.lock    one Unity job at a time on the machine
 #   $shared/.scratch/refs          the reference oracle's pictures
 #   $shared/.build/cargo-target    the Cargo build directory (Cargo locks it itself)
+#   $shared/.build/ffx-rust-patched patched copies of pinned upstream/ffx-rust (tools/ffx-rust-source.sh)
 # Each checkout keeps its own .scratch (logs, the Unity mirror and its Library) and .build/player.
 shared=$(cd -- "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
 

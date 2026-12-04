@@ -1,8 +1,37 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Locate the `ffx-rust` directory actually compiled for `ffx-host`:
+/// 1. the `ffx-host` patch path in `native/.cargo/config.toml` (authoritative for Cargo,
+///    always written as an absolute path by `tools/ffx-rust-source.sh --write-config`),
+/// 2. `FFX_RUST_DIR` if `config.toml` is absent,
+/// 3. the unpatched submodule `upstream/ffx-rust`.
+fn active_ffx_rust_dir(manifest_dir: &Path, upstream: &Path) -> PathBuf {
+    let cargo_cfg = manifest_dir.join("../.cargo/config.toml");
+    if let Ok(text) = std::fs::read_to_string(&cargo_cfg) {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("ffx-host")
+                && rest.starts_with([' ', '\t', '='])
+                && let Some(start) = rest.find("path = \"")
+                && let Some(end) = rest[start + "path = \"".len()..].find('"')
+            {
+                let host_path = &rest[start + "path = \"".len()..][..end];
+                if let Some(root) = Path::new(host_path).parent().and_then(Path::parent) {
+                    return root.to_path_buf();
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("FFX_RUST_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    upstream.to_path_buf()
+}
+
 fn main() {
-    let upstream = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../upstream/ffx-rust");
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let upstream = manifest_dir.join("../../upstream/ffx-rust");
     let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(&upstream)
@@ -22,9 +51,12 @@ fn main() {
     // docs/upstream/ffx-host-resource-leak.md). A walk of the blocks no longer finds that place then, so
     // `ffxu_host_memory` asks the heap instead (`abi/diagnostics.rs`).
     println!("cargo::rustc-check-cfg=cfg(ffx_host_heap_used)");
-    println!("cargo::rerun-if-changed=../../upstream/ffx-rust/crates/ffx-host/src/imports.rs");
-    let imports = upstream.join("crates/ffx-host/src/imports.rs");
-    if std::fs::read_to_string(imports).is_ok_and(|s| s.contains("pub fn used(&self) -> u32")) {
+    println!("cargo::rerun-if-env-changed=FFX_RUST_DIR");
+    println!("cargo::rerun-if-changed=../.cargo/config.toml");
+    let active = active_ffx_rust_dir(&manifest_dir, &upstream);
+    let imports = active.join("crates/ffx-host/src/imports.rs");
+    println!("cargo::rerun-if-changed={}", imports.display());
+    if std::fs::read_to_string(&imports).is_ok_and(|s| s.contains("pub fn used(&self) -> u32")) {
         println!("cargo::rustc-cfg=ffx_host_heap_used");
     }
     println!("cargo::rerun-if-changed=tests/smoke.c");
