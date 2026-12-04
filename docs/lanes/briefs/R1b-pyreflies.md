@@ -105,7 +105,9 @@ Look at your own frames every round, at full size and in crops, and say plainly 
 
 - `unity/FFXUnity/Assets/FFXU/Effects/Resources/FfxuPyreSmoke.shader` (from fx-remaster)
 - `unity/FFXUnity/Assets/FFXU/Runtime/Effects/Remaster/PyreSmoke.cs` (from fx-remaster)
-- `unity/FFXUnity/Assets/FFXU/Runtime/Effects/Remaster/FxSandbox.cs` (the `--fx-sandbox-smoke` flag)
+- `unity/FFXUnity/Assets/FFXU/Runtime/Effects/Remaster/FxSandbox.cs` (the `--fx-sandbox-smoke` flag). It isn't on
+  `ffxu-dev`: fx-remaster added it in c899a50 (284 lines), along with the beam/swirl sandbox. Bring over only the
+  sandbox frame and the smoke mode, not the VFX variants.
 - `unity/FFXUnity/Assets/FFXU/Runtime/Effects/Remaster/RemasterDefaults.cs:14`: the `InstallPyreflies` seam
 - `native/ffx-unity-core/src/fxevents.rs` (death events and owners)
 - 31d253f also rewrote URP settings assets (PC_RPAsset, DefaultVolumeProfile, URP global settings,
