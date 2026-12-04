@@ -38,6 +38,24 @@ namespace FFXU.Runtime
             QuitHome, QuitPage, QuitAsked,
         }
         private const int Limit = 420;
+
+        /// <summary>How long a step may go without moving on before the check fails and says where (RULES: a check
+        /// that presses stops when it is stuck). Steps on the menu alone have a few seconds; steps that wait for the
+        /// game itself (the boot into the field, play, a map load, a battle starting, the quit) have what that takes.
+        /// The picture holds count from their end (their <c>_at</c> is moved past the hold).</summary>
+        private static double StepLimit(Phase phase) => phase switch
+        {
+            Phase.Field => 150,                         // the boot and the developer save's map load
+            Phase.KeySaving or Phase.MenuSaving or Phase.Keeping or Phase.BattleKeeping or Phase.BattleRenaming
+                or Phase.BattleDeleting => 8,           // a write on a worker and the list read again
+            Phase.Play or Phase.Play2 => 25,            // seconds of play (Play2: up to 20 s for it to count)
+            Phase.Loading or Phase.Loading2 => 60,      // a load: the map, then control
+            Phase.BattleAsk => 30,                      // settled control before the battle is asked
+            Phase.BattleWait => 45,                     // the battle's map and its commands
+            Phase.Prompt2 or Phase.BattleRenameAccept => 56,  // a 50 s picture hold, then the press
+            Phase.QuitAsked => 135,                     // the save, then the quit (its own 130 s check)
+            _ => 6,
+        };
         private Phase _phase;
         private bool _done, _quit, _battle;
         private int _notices;
@@ -94,6 +112,15 @@ namespace FFXU.Runtime
                     + $"save {game.SaveAvailability}, load {game.LoadAvailability}, busy {ui.SaveBusy}, menu {ui.Pause.Screen}, "
                     + $"page listed {page.Listed} classic {page.ClassicBook} quick {page.QuickCount} slots {page.SlotCount} zone {page.ZoneName}, "
                     + $"selected {page.Selected?.Label}, status '{page.Status}', notice '{ui.SaveNotice}'");
+                return;
+            }
+            if (now - _at > StepLimit(_phase))
+            {
+                var w = s.World;
+                Finish(false, $"stuck in {_phase} for {now - _at:F0} s: map {w.Map:x}, control {w.PlayerControl}, battle {w.Battle}, "
+                    + $"loading {w.MapLoading}, save {game.SaveAvailability}, load {game.LoadAvailability}, busy {ui.SaveBusy}, "
+                    + $"menu {ui.Pause.Screen}, page listed {page.Listed} zone {page.ZoneName}, selected {page.Selected?.Label}, "
+                    + $"status '{page.Status}', notice '{ui.SaveNotice}'");
                 return;
             }
             if (ui.SaveNoticeSeq != _notices)
