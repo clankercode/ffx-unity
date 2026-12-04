@@ -71,6 +71,11 @@ namespace FFXU.Runtime
         /// <summary>--media-menu-pause: the step, its start, the output peaks before, in and after the menu, the counters at
         /// its start, and the report.</summary>
         private bool _menuPause, _menuOk;
+        /// <summary>--movie-from-title (with --skip-intro=off): a new game from the title, to the opening story movie
+        /// (OPN, the one movie no developer save reaches).</summary>
+        private bool _fromTitle;
+        private double _titleTap;
+        private int _titleKey;
         private int _menuStep;
         private double _menuAt;
         private float _menuPeakBefore, _menuPeakIn, _menuPeakAfter;
@@ -115,6 +120,7 @@ namespace FFXU.Runtime
             test._catchUp = GameSettings.Flag("movie-catch-up");
             test._ownerSteps = GameSettings.Flag("movie-owner-steps");
             test._menuPause = GameSettings.Flag("media-menu-pause");
+            test._fromTitle = GameSettings.Flag("movie-from-title");
             // Without --movie-natural the movie is skipped in the press frame, before the pause check's steps run; the
             // catch-up check restarts the decoder on purpose, which the cadence check would count as a jump.
             if (test._pauseCheck && (!test._speedCheck || !test._natural))
@@ -243,6 +249,7 @@ namespace FFXU.Runtime
             }
             var movie = MovieView.Instance;
             if (movie == null) return;
+            if (_fromTitle && _moviePhase == 0 && !movie.PictureVisible && !FromTitle(game, world, now)) return;
             var playback = movie.Playback;
             // the native state itself (MovieView resets its copy when it closes)
             var native = _moviePhase >= 2 ? game.MovieState() : playback;
@@ -793,6 +800,23 @@ namespace FFXU.Runtime
                 default:
                     return true;
             }
+            return false;
+        }
+
+        /// <summary>The title's way to a new game: Start through the campfire opening, New Game (row 0) on the title,
+        /// Confirm on what follows, until the opening movie shows. False while it is still on the way.</summary>
+        private bool FromTitle(Interop.FfxGame game, Api.World world, double now)
+        {
+            const int Confirm = 0x1c, Up = 0xc8, StartButton = 0x30, TitleMap = 0x17, OpeningMap = 0x15d;
+            if (_titleKey != 0 && now >= _titleTap - .45) { game.ScanInput(_titleKey, false); _titleKey = 0; }
+            if (now < _titleTap) return false;
+            if (world.Map == OpeningMap) _titleKey = StartButton;
+            else if (world.Map == TitleMap && UI.Ui.Instance?.Messages.TitleChoices is { Cursor: >= 0 } title)
+                _titleKey = title.Cursor == 0 ? Confirm : Up;
+            else if (game.MovieState().playing) return true;
+            else _titleKey = Confirm;
+            game.ScanInput(_titleKey, true);
+            _titleTap = now + .7;
             return false;
         }
 
