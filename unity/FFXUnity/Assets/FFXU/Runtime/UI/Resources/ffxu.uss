@@ -75,6 +75,9 @@
 #save-screen .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
 .save-tab { border-bottom-width: 3px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
 .save-tab-selected, .save-tab-selected:disabled { color: #ffe1aa; background-color: #21464d; border-bottom-color: #f3c787; opacity: 1; }
+/* a number at a row's right: an item's count, a spell's MP (lane B21) */
+.ui-count { margin-left: auto; padding-left: 10px; -unity-text-align: middle-right; color: #e4d6f5; flex-shrink: 0; }
+.ui-row-selected > .ui-count { color: #ffe1aa; }
 
 /* Name-entry modal over the scene (Tidus, aeons, airship password). */
 .name-entry-dimmer { background-color: rgba(6, 21, 28, 0.58); justify-content: center; align-items: center; }

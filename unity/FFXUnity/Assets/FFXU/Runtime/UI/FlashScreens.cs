@@ -11,7 +11,7 @@ namespace FFXU.Runtime.UI
         internal readonly SortedDictionary<int, SaveItem> Items = new();
         internal string Help = "", Count = "", Message, Tip = "";
         internal (string Text, string Yes, string No)? Question;
-        internal int Focus = -1, Button, Version, Shown, AutosaveSeq;
+        internal int Focus = -1, Button, Version, Shown, QuestionSeq, AutosaveSeq;
         internal double TipUntil, AutosaveUntil;
         private double _moviesAt;
         private int _lastSequence;
@@ -52,7 +52,7 @@ namespace FFXU.Runtime.UI
                 case "setSaveLoadFocus": Focus = int.TryParse(c.Arg(0), out var f) ? f : -1; break;
                 case "showPopUpStd": Message = c.Arg(0); break;
                 case "hidePopUpStd": Message = null; break;
-                case "showPopUpWithBtn": Question = (c.Arg(0), c.Arg(1), c.Arg(2)); Button = c.Arg(3) == "true" ? 0 : 1; break;
+                case "showPopUpWithBtn": Question = (c.Arg(0), c.Arg(1), c.Arg(2)); Button = c.Arg(3) == "true" ? 0 : 1; QuestionSeq++; break;
                 case "changeSelectedBtn": Button ^= 1; break;
                 case "hidePopUpWithBtn": Question = null; break;
             }

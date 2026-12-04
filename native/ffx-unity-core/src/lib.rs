@@ -20,4 +20,5 @@ mod movie_eof;
 mod platform;
 mod snapshots;
 mod state;
+mod stretch;
 mod texanim; // lane B19 (room-animations)

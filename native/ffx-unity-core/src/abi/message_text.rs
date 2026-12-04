@@ -60,6 +60,8 @@ pub unsafe extern "C" fn ffxu_message_text(
             };
             let text = if window == u32::MAX {
                 frame.text.battle_help.as_deref().unwrap_or_default()
+            } else if window == u32::MAX - 1 {
+                frame.text.battle_status.as_deref().unwrap_or_default()
             } else {
                 let Some(m) = snap.messages.iter().find(|m| u32::from(m.window) == window) else {
                     return -1;
