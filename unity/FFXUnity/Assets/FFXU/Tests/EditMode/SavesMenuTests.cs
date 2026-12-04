@@ -243,12 +243,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(page.Confirming, Is.True);
             Assert.That(page.Prompt, Is.EqualTo("Load Boss?"));
             Assert.That(asked, Is.EqualTo("Load Boss?"));
-            page.Navigate(false, false, false, false, true); // Cancel is the default choice
-            Assert.That(page.Confirming, Is.False);
-            Assert.That(loaded, Is.Null);
-            page.Navigate(false, false, false, false, true); // ask again
-            page.Navigate(false, false, false, true, false); // Right: the action
-            page.Navigate(false, false, false, false, true);
+            Assert.That(page.ConfirmAccepts, Is.True, "Load is selected, on the pad as on the keys");
+            Assert.That(page.ConfirmVerb, Is.EqualTo("Load"));
+            page.Navigate(false, false, false, false, true); // Confirm loads
             Assert.That(loaded, Is.SameAs(Pinned));
 
             page.GoBack(); // from the actions to the list, not out of the page

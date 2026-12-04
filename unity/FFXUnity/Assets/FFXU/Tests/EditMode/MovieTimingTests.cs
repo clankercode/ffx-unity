@@ -10,6 +10,108 @@ namespace FFXU.Tests.EditMode
     {
         private const double NativeFps = 30000.0 / 1001;
 
+        /// <summary>The stock movie's picture follows the heard sound: the movie seconds of it heard out of the native
+        /// queue and the stretch (from where its reads fell in the mix, not the game's frame), less Unity's buffer at the
+        /// stretch's rate, played at that rate. However the game's speed or its picture decoder jumps, the picture is
+        /// where the sound is.</summary>
+        [Test]
+        public void TheStockPictureIsWhereTheHeardSoundIs()
+        {
+            var (time, rate) = MovieView.SoundClock(10, false, 9.7, .085, 1.5, 1.15);
+            Assert.That(time, Is.EqualTo(9.7 - .085 * 1.5).Within(1e-9));
+            Assert.That(rate, Is.EqualTo(1.5), "the picture plays at the heard sound's rate, not the game's measured one");
+            (time, _) = MovieView.SoundClock(10, false, 10.3, .085, 1, 1);
+            Assert.That(time, Is.EqualTo(10.3 - .085).Within(1e-9), "the game's frame does not bound it: the sound leads");
+            Assert.That(MovieView.SoundClock(1, false, .05, .085, 2, 2).time, Is.EqualTo(0), "never before the start");
+        }
+
+        /// <summary>Before the movie's sound starts the first frame waits for it, at most half a second behind the game; a
+        /// movie with no sound track keeps the game's time and measured rate.</summary>
+        [Test]
+        public void ASilentMovieKeepsTheGamesTimeAndASoundWaitsAtMostHalfASecond()
+        {
+            var (time, rate) = MovieView.SoundClock(.3, false, -2, .085, 2, 1.9);
+            Assert.That(time, Is.EqualTo(0));
+            Assert.That(rate, Is.EqualTo(2));
+            Assert.That(MovieView.SoundClock(3, false, -2, .085, 2, 1.9).time, Is.EqualTo(2.5).Within(1e-9));
+            (time, rate) = MovieView.SoundClock(3, false, -1, .085, 2, 1.9);
+            Assert.That(time, Is.EqualTo(3));
+            Assert.That(rate, Is.EqualTo(1.9));
+        }
+
+        /// <summary>On the heard sound's clock the decoder runs at the sound's measured rate, closing its lead over a fifth
+        /// of a second (at most half the rate either way), and holds once a frame ahead.</summary>
+        [Test]
+        public void ThePictureFollowsTheHeardRateAndClosesItsLeadFast()
+        {
+            Assert.That(MovieView.FollowSpeed(1.5, 0), Is.EqualTo(1.5f).Within(1e-6));
+            Assert.That(MovieView.FollowSpeed(1.5, -.03), Is.EqualTo(1.65f).Within(1e-5), "30 ms behind: 10% faster");
+            Assert.That(MovieView.FollowSpeed(1.5, -.5), Is.EqualTo(2.25f).Within(1e-5), "at most half the rate faster");
+            Assert.That(MovieView.FollowSpeed(1, .5), Is.EqualTo(.5f).Within(1e-5), "at most half slower");
+            Assert.That(MovieView.FollowSpeed(double.NaN, double.NaN), Is.EqualTo(1f));
+            Assert.That(MovieView.HoldOnSound(false, .02, 30), Is.False);
+            Assert.That(MovieView.HoldOnSound(false, .04, 30), Is.True, "over a frame ahead: hold");
+            Assert.That(MovieView.HoldOnSound(true, .02, 30), Is.True, "held until half a frame");
+            Assert.That(MovieView.HoldOnSound(true, .01, 30), Is.False);
+            Assert.That(MovieView.HoldOnSound(false, 2, 30), Is.False, "two seconds ahead at 1×: a seek's, not a hold's");
+            Assert.That(MovieView.HoldOnSound(false, 2, 30, 8), Is.True, "at ×8 the seek waits until 8 s: the hold covers below");
+            Assert.That(MovieView.HoldOnSound(false, 8.5, 30, 8), Is.False);
+        }
+
+        /// <summary>The heard pace is the heard movie seconds over a third of a second; a pause, no sound or a restart
+        /// starts it again.</summary>
+        [Test]
+        public void TheHeardPaceIsTheSoundsRateOverAThirdOfASecond()
+        {
+            var pace = new MovieView.HeardPace();
+            double rate = 0;
+            for (int i = 0; i <= 30; i++) rate = pace.Observe(1.5 * i / 60.0, i / 60.0, false);
+            Assert.That(rate, Is.EqualTo(1.5).Within(1e-9));
+            Assert.That(pace.Observe(.5, .52, true), Is.Zero, "paused");
+            Assert.That(pace.Observe(.6, .55, false), Is.Zero, "too little since the pause");
+            Assert.That(pace.Observe(-1, .6, false), Is.Zero, "no sound track");
+        }
+
+        /// <summary>A replacement with its own soundtrack is Unity's sound: the game's movie time and measured rate as
+        /// they are. A missing or bad rate from the native side falls back to 1×.</summary>
+        [Test]
+        public void AReplacementsOwnSoundtrackKeepsTheGamesTime()
+        {
+            var (time, rate) = MovieView.SoundClock(10, true, 9.7, .085, 1.5, 1.15);
+            Assert.That(time, Is.EqualTo(10));
+            Assert.That(rate, Is.EqualTo(1.15));
+            (time, rate) = MovieView.SoundClock(10, false, 9.7, .085, double.NaN, 2);
+            Assert.That(rate, Is.EqualTo(1));
+            Assert.That(time, Is.EqualTo(9.7 - .085).Within(1e-9));
+            Assert.That(MovieView.SoundClock(10, false, double.NaN, .085, 1, 1.2).time, Is.EqualTo(10), "a bad clock: the game's");
+        }
+
+        /// <summary>A movie the game ended plays its last frames out with their queued sound: what was behind, in wall
+        /// seconds at the movie's rate, at most half a second.</summary>
+        [Test]
+        public void AnEndedMoviePlaysOutWhatWasBehindAtMostHalfASecond()
+        {
+            Assert.That(MovieView.EndTail(.2, 2), Is.EqualTo(.1).Within(1e-9));
+            Assert.That(MovieView.EndTail(.15, 1), Is.EqualTo(.15).Within(1e-9));
+            Assert.That(MovieView.EndTail(3, 1), Is.EqualTo(.5));
+            Assert.That(MovieView.EndTail(double.NaN, 1), Is.EqualTo(0));
+            Assert.That(MovieView.EndTail(.2, 0), Is.EqualTo(.5), "a stopped rate counts as a quarter: still bounded");
+        }
+
+        /// <summary>The game's fade is shown at the picture's moment: a fade-out the game starts at movie time 10 s does not
+        /// darken a picture still showing 9.8 s.</summary>
+        [Test]
+        public void TheFadeMeetsThePictureNotTheGamesFrame()
+        {
+            var ring = new MovieView.FadeRing();
+            var clear = new UnityEngine.Color(0, 0, 0, 0);
+            var dark = new UnityEngine.Color(0, 0, 0, .5f);
+            for (double t = 9; t < 10; t += 1 / 30.0) Assert.That(ring.At(t, t - .2, clear), Is.EqualTo(clear));
+            Assert.That(ring.At(10, 9.8, dark), Is.EqualTo(clear), "the picture is 0.2 s behind: not dark yet");
+            Assert.That(ring.At(10.2, 10.0, dark), Is.EqualTo(dark), "the picture reached the fade");
+            Assert.That(ring.At(1, .8, clear), Is.EqualTo(clear), "a restart starts the ring again");
+        }
+
         [Test]
         public void AtOtherSpeedsTheDecoderSeeksToCatchUpFromMoreThanASecondBehind()
         {
@@ -87,7 +189,20 @@ namespace FFXU.Tests.EditMode
             gate.Landed(1.7);
             Assert.That(gate.Due(-.4, 2.2, true, false, 2), Is.True, "and gets its own refine");
             gate.Landed(2.4);
+            Assert.That(gate.Due(-.4, 2.8, true, false, 2), Is.False, "the refine's landing opens no window");
             Assert.That(gate.Due(-.4, 6, true, false, 2), Is.False, "outside any window");
+        }
+
+        [Test]
+        public void ARefineThatNeverLandsStartsNoOther()
+        {
+            var gate = new MovieView.SeekGate();
+            Assert.That(gate.Due(-12, 0, true, false, 2), Is.True);
+            gate.Landed(.35);
+            Assert.That(gate.Due(-.4, .5, true, false, 2), Is.True, "refine");
+            // no seekCompleted: after the in-flight second, still inside the 2 s window of the catch-up's landing
+            Assert.That(gate.Due(-.4, 1.6, true, false, 2), Is.False, "no second refine");
+            Assert.That(gate.Due(-1.5, 1.6, true, false, 2), Is.True, "a real catch-up still seeks");
         }
 
         /// <summary>The original bug: the call site skipped every seek at speeds other than 1×. Decide is that call site's
