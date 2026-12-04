@@ -38,6 +38,7 @@ namespace FFXU.Runtime
         private readonly Dictionary<ushort, ActorNode> _actors = new();
         private readonly List<ushort> _missing = new();
         private readonly List<(string Name, ActorNode Node)> _actorPool = new();
+        private readonly HiddenParts _hidden = new(); // lane B22
         private long _decoded = -1;
         private float _globalTime = -1;
         private BesaidTest? _test;
@@ -325,12 +326,16 @@ namespace FFXU.Runtime
             public ClassicLibrary.Instance? Instance;
             public Task<ClassicLibrary.Instance?>? Loading;
             public BoneDriver? Bones;
+            /// <summary>Lane B22: the hidden models last applied to <see cref="Instance"/>'s submeshes.</summary>
+            public ulong HiddenApplied;
             public ActorNode(GameObject root, ushort id, string model) { Root=root; Id=id; Model=model; }
         }
         private void UpdateActors(GameStateView view)
         {
             int models = 0, posed = 0, pending = 0, attaches = 0;
             foreach (var n in _actors.Values) n.Seen = false;
+            // lane B22: the parts the game hides, for the update drawn
+            if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState) _hidden.Read(game, view.Decoded, drawnState.Update);
             foreach (var f in view.Actors())
             {
                 var a = f.Actor;
@@ -367,6 +372,7 @@ namespace FFXU.Runtime
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
                 n.Root.transform.localScale = size;
                 models++;
+                n.HiddenApplied = _hidden.Apply(n.Instance, _hidden.Mask(a.Slot), n.HiddenApplied);
                 posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha);
             }
             _missing.Clear();
@@ -412,7 +418,29 @@ namespace FFXU.Runtime
             var t = n.Root.transform;
             into.Append($"root {(n.Root.activeSelf ? "on" : "off")} at {t.position:F1} scale {t.lossyScale.x:F3}, ");
             n.Bones.Describe(a, into);
+            // lane B22: the parts the game hides, the size drawn against the game's, and what each part draws
+            into.Append($"; hidden models {HiddenParts.Describe(_hidden.Mask(a.Slot))} (applied {HiddenParts.Describe(n.HiddenApplied)})");
+            if (MeasureSize(a) is { } size) into.Append($"; size game {size.Game:F2} drawn {size.Drawn:F2} ratio {size.Ratio:F2} over {size.Bones} bone(s)");
+            into.Append("; parts");
+            foreach (var part in n.Instance.Parts)
+            {
+                var r = part.Renderer;
+                if (r == null) continue;
+                into.Append($" [{part.Meta.ModelId?.ToString() ?? "-"} {(r.enabled && r.gameObject.activeInHierarchy ? "on" : "off")} {r.bounds.size.magnitude:F1}]");
+            }
             return true;
+        }
+
+        /// <summary>
+        /// For the checks (lane B22): how large the character in <paramref name="a"/>'s slot is drawn against the size
+        /// the game poses it at: the mean distance of its driven bones from their centre, from the game's matrices
+        /// (<see cref="GameStateView.BonePoint"/>) and from the bones' transforms as drawn. Null without a model or with
+        /// fewer than four driven bones (a rigid model, a weapon).
+        /// </summary>
+        internal (float Game, float Drawn, float Ratio, int Bones)? MeasureSize(Actor a)
+        {
+            if (!_actors.TryGetValue(a.Slot, out var n) || n.Instance == null || n.Bones == null) return null;
+            return n.Bones.MeasureSize(a);
         }
         private void Pool(ActorNode n)
         {
@@ -432,12 +460,12 @@ namespace FFXU.Runtime
             root.transform.SetParent(transform, false);
             return new ActorNode(root,id,model);
         }
-        private sealed class BoneDriver
+        internal sealed class BoneDriver
         {
             private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix)[] _bones;
             private readonly (Transform Target, int Model, Matrix4x4 ParentInv)[] _rigid;
             private readonly Matrix4x4[] _globals;
-            private readonly Pose[] _present, _past;
+            private readonly Pose[] _present, _past, _rest;
             private long _decoded = -1;
             public BoneDriver(ClassicLibrary.Instance instance)
             {
@@ -460,6 +488,8 @@ namespace FFXU.Runtime
                         foreach (var t in skin.bones) Add(t);
                 _bones = bones.ToArray();
                 _globals = new Matrix4x4[_bones.Length]; _present = new Pose[_bones.Length]; _past = new Pose[_bones.Length];
+                _rest = new Pose[_bones.Length];
+                for (int i = 0; i < _bones.Length; i++) _rest[i] = new Pose(_bones[i].RestMatrix);
                 var rigid = new List<(Transform,int,Matrix4x4)>();
                 if (_bones.Length == 0)
                     foreach (var p in instance.Parts)
@@ -471,6 +501,33 @@ namespace FFXU.Runtime
                 _rigid = rigid.ToArray();
             }
             public void Invalidate() => _decoded = -1;
+            /// <summary>The game's spread of the driven bones against the drawn one (<see cref="StateView3D.MeasureSize"/>).</summary>
+            public (float Game, float Drawn, float Ratio, int Bones)? MeasureSize(Actor a)
+            {
+                var game = new List<Vector3>(); var drawn = new List<Vector3>();
+                foreach (var (target, _, element, _) in _bones)
+                {
+                    if (element < 0 || element >= a.Bones.Count || target == null) continue;
+                    var m = a.Bones[element].Matrix;
+                    var global = RowMajor(m);
+                    // only bones the game poses and shows: an identity or zero matrix says nothing of the size
+                    if (global == Matrix4x4.identity || !new Pose(global).Solid) continue;
+                    game.Add(GameStateView.BonePoint(a.World, m));
+                    drawn.Add(target.position);
+                }
+                if (game.Count < 4) return null;
+                static float Spread(List<Vector3> points)
+                {
+                    var c = Vector3.zero;
+                    foreach (var p in points) c += p;
+                    c /= points.Count;
+                    float sum = 0;
+                    foreach (var p in points) sum += Vector3.Distance(p, c);
+                    return sum / points.Count;
+                }
+                float g = Spread(game), d = Spread(drawn);
+                return (g, d, g > 1e-4f ? d / g : 0, game.Count);
+            }
             /// <summary>The driven bones by what the snapshot holds for them (the checks; allocates).</summary>
             public void Describe(Actor a, System.Text.StringBuilder sb)
             {
@@ -505,15 +562,27 @@ namespace FFXU.Runtime
                     into[i] = default;
                     if (element >= 0 && element < a.Bones.Count)
                     {
-                        var global = RowMajor(a.Bones[element].Matrix);
-                        if (global != Matrix4x4.identity)
+                        if (GameGlobal(RowMajor(a.Bones[element].Matrix)) is { } global)
                         {
                             var local = new Pose(SplitPose(p,global));
                             if (local.Solid) { into[i] = local; _globals[i] = p * local.Matrix; continue; }
                         }
                     }
+                    // not posed by the game this update: the model's own (rest) pose, which Tick gives the bone too
                     _globals[i] = p * rest;
                 }
+            }
+            /// <summary>The size a hidden (zero-matrix) bone is drawn at: its part shrinks to a point at its place.</summary>
+            internal const float HiddenScale = 1e-3f;
+            /// <summary>
+            /// Lane B22: the global pose a bone takes from the game's matrix for it, or null when the game leaves it
+            /// unposed (the identity): the bone then keeps its rest pose. A zero matrix is the game hiding the bone's part
+            /// (gd-ffx's Solid): a tiny scale at its place, so the part shrinks to a point and its children follow.
+            /// </summary>
+            internal static Matrix4x4? GameGlobal(Matrix4x4 global)
+            {
+                if (global == Matrix4x4.identity) return null;
+                return new Pose(global).Solid ? global : Matrix4x4.TRS(global.GetColumn(3), Quaternion.identity, Vector3.one * HiddenScale);
             }
             public int Tick(Actor a, Actor? prev, long decoded, float alpha)
             {
@@ -527,7 +596,10 @@ namespace FFXU.Runtime
                 int posed = 0;
                 for (int i = 0; i < _bones.Length; i++)
                 {
-                    if (!_present[i].Solid) continue;
+                    // lane B22: a bone the game leaves unposed (the identity, or no element) goes back to its rest pose,
+                    // the parent Locals placed its children under. Kept where an earlier update posed it, every child
+                    // was drawn moved and scaled by that stale pose (Klikk in battle: element 1, posed in the field).
+                    if (!_present[i].Solid) { SetLocal(_bones[i].Target, _rest[i]); continue; }
                     SetLocal(_bones[i].Target,blend ? Pose.Interpolate(_past[i],_present[i],alpha) : _present[i]);
                     posed++;
                 }
