@@ -740,6 +740,14 @@ namespace FFXU.Runtime
                 case 1:
                     _menuPeakBefore = Math.Max(_menuPeakBefore, level);
                     if (now - _menuAt < 2) break;
+                    // Esc opens the menu only when it routes there: not while a screen holds the input (the next map's
+                    // load, round 11's miss) or a game menu is up. Wait up to 10 s more for it.
+                    var route = UI.PcMenuRouting.Route(GameHost.Instance?.View.Current, GameHost.Instance?.Captured ?? true);
+                    if (route != UI.EscapeRoute.OpenMenu)
+                    {
+                        if (now - _menuAt > 12) { _menuReport = $"Esc never routed to the menu (route {route})"; return true; }
+                        break;
+                    }
                     _movieKeys ??= UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
                     _movieKeys.MakeCurrent();
                     MovieEscape(true);
@@ -747,7 +755,15 @@ namespace FFXU.Runtime
                     break;
                 case 2:
                     MovieEscape(false);
-                    if (!game.IsPaused) { if (now - _menuAt > 2) { _menuReport = "the Esc menu did not open"; return true; } break; }
+                    if (!game.IsPaused)
+                    {
+                        if (now - _menuAt > 2)
+                        {
+                            var r = UI.PcMenuRouting.Route(GameHost.Instance?.View.Current, GameHost.Instance?.Captured ?? true);
+                            _menuReport = $"the Esc menu did not open (route {r})"; return true;
+                        }
+                        break;
+                    }
                     // past the 5 ms fade (two of Unity's DSP buffers): what is held from here on
                     if (now - _menuAt < .1) break;
                     (_menuPulled, _menuMixed, _menuQueued) = (GameHost.Instance?.AudioFrames ?? 0, s.AudioStretchIn, s.AudioQueued);
