@@ -248,11 +248,9 @@ namespace FFXU.Runtime.Media
                 lead -= Math.Round(lead / _video.length) * _video.length;
             TargetTime = time;
             ShownLead = _video.frame >= 0 && _video.frameRate > 0 ? Wrap(_video.frame / _video.frameRate - time) : 0;
-            if (_video.frame >= 0 && _video.canSetTime && _seek.Due(lead, now, follow, paused, rate))
+            if (_seek.Decide(_video.frame >= 0, _video.canSetTime, time, lead, now, follow, paused, rate, _active.looping,
+                    _video.length, last) is double to)
             {
-                double to = time + _seek.Ahead(follow, paused, rate);
-                if (_active.looping && _video.length > 0) to %= _video.length;
-                else if (_video.length > 0) to = Math.Min(to, last);
                 if (follow)
                     Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName} seeks from {_video.time:F2} s to {to:F2} s (game {time:F2} s) at {speed:G}×"));
                 _video.time = to;
@@ -264,7 +262,7 @@ namespace FFXU.Runtime.Media
                 _video.playbackSpeed = playbackSpeed;
             // A movie that does not loop holds its last frame: a VideoPlayer past its end would start over.
             bool atEnd = !_active.looping && _video.frameCount > 0 && _video.frame >= (long)_video.frameCount - 1;
-            _ahead = follow ? lead > (_ahead ? .12 : .32) : _ahead ? lead > .02 && lead < 1 : lead > .1 && lead < 1;
+            _ahead = HoldAhead(follow, _ahead, lead);
             if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)
@@ -289,30 +287,51 @@ namespace FFXU.Runtime.Media
         internal static float DecoderSpeed(bool follow, double rate, double lead)
             => (float)(follow ? rate * (1 - Math.Clamp(lead * .4, -.08, .08)) : 1);
 
+        /// <summary>Whether the decoder holds its frame because the picture is ahead of the game (with hysteresis on
+        /// <paramref name="held"/>, whether it held last update).</summary>
+        internal static bool HoldAhead(bool follow, bool held, double lead)
+            => follow ? lead > (held ? .12 : .32) : held ? lead > .02 && lead < 1 : lead > .1 && lead < 1;
+
         /// <summary>When and where the decoder seeks to the game's movie time (at most once every half second).
         /// <para>At normal speed the picture follows by seeking to the game's time when it is more than 0.25 s off (0.045 s
         /// while paused), as before.</para>
         /// <para>At other speeds it follows by trimming the decoder's rate, and seeks only to catch up from more than a second
         /// behind: the decoder started again at frame 0 (a refused skip, a replacement that appeared, went or failed) while the
         /// game's movie is seconds in. A seek takes time to land (0.07 to 0.35 s on x-left) while the game moves on at its
-        /// speed, so the seek aims that far ahead: the rate times the longest recent seek. While a seek is in flight the
-        /// decoder still reports its old time, so no other seek starts until it lands (or a second has passed). For two
-        /// seconds after a landing a picture still over 0.25 s behind seeks once more. A picture ahead is held, not sought
-        /// back, unless it is more than half a second of play ahead. A pause doesn't move the lead and never refines, so at
-        /// those speeds Escape never jumps.</para></summary>
+        /// speed, so the seek aims that far ahead: the rate times the longest recent seek (at most a second). While a seek is
+        /// in flight the decoder still reports its old time, so no other seek starts until it lands (or a second has
+        /// passed). Within two seconds of a catch-up's landing a picture still over 0.25 s behind seeks once more, once: a
+        /// seek slower than its aim lands behind every time, and refining again would only chain freeze-and-jumps. A
+        /// picture ahead is held, not sought back, unless it is more than a second of play ahead (the most a seek aims
+        /// ahead). A pause doesn't move the lead and never refines, so at those speeds Escape never jumps.</para></summary>
         internal sealed class SeekGate
         {
             internal const double Interval = .5, Normal = .25, NormalPaused = .045, CatchUp = 1;
-            /// <summary>Wall seconds: the first guess at a seek's time, the most it may aim ahead for (and the most a
-            /// picture ahead is held instead of sought back), how long a seek may stay in flight, and the refine window.</summary>
-            internal const double FirstSeek = .35, MostAhead = .5, InFlight = 1, Refine = 2;
+            /// <summary>Wall seconds: the first guess at a seek's time, the most it may aim ahead for (and the most play a
+            /// picture ahead is held for instead of sought back), how long a seek may stay in flight, and the refine
+            /// window.</summary>
+            internal const double FirstSeek = .35, MostAhead = 1, InFlight = 1, Refine = 2;
             private double _next, _issued = -1, _landed = double.NegativeInfinity, _took = FirstSeek;
+            private bool _refining;
 
             /// <summary>Wall seconds the last seek took to land (negative before the first).</summary>
             public double LastTook { get; private set; } = -1;
 
             /// <summary>A new decode: seek at once when due. The learned seek time stays (it belongs to the decoder).</summary>
-            public void Reset() => (_next, _issued, _landed) = (0, -1, double.NegativeInfinity);
+            public void Reset() => (_next, _issued, _landed, _refining) = (0, -1, double.NegativeInfinity, false);
+
+            /// <summary>MovieView's seek decision: the time to seek the decoder to, or null to leave it. No seek before the
+            /// decoder's first frame (on Linux a seek then can leave it prepared with frame -1 forever) or when it can't
+            /// seek. <paramref name="time"/> is the game's movie time, <paramref name="lead"/> picture minus game, in movie
+            /// seconds; <paramref name="length"/> 0 when unknown and <paramref name="last"/> the last frame's time.</summary>
+            public double? Decide(bool started, bool canSeek, double time, double lead, double now, bool follow, bool paused,
+                double rate, bool looping, double length, double last)
+            {
+                if (!started || !canSeek || !Due(lead, now, follow, paused, rate)) return null;
+                double to = time + Ahead(follow, paused, rate);
+                if (looping && length > 0) return to % length;
+                return length > 0 ? Math.Min(to, last) : to;
+            }
 
             /// <summary>True when the decoder should seek now; <paramref name="lead"/> is picture minus game, in movie
             /// seconds, <paramref name="follow"/> says the decoder follows the native rate (speed other than 1×), and
@@ -320,17 +339,19 @@ namespace FFXU.Runtime.Media
             public bool Due(double lead, double now, bool follow, bool paused, double rate)
             {
                 if (now < _next) return false;
-                bool far;
+                bool far, refine = false;
                 if (!follow) far = Math.Abs(lead) > (paused ? NormalPaused : Normal);
                 else if (_issued >= 0 && now - _issued < InFlight) return false;
                 else
                 {
-                    double behind = !paused && now - _landed <= Refine ? Normal : CatchUp;
-                    far = lead < -behind || lead > Math.Max(CatchUp, rate * MostAhead);
+                    bool window = !paused && now - _landed <= Refine;
+                    refine = window && lead >= -CatchUp && lead < -Normal;
+                    far = refine || lead < -CatchUp || lead > Math.Max(CatchUp, rate * MostAhead);
                 }
                 if (!far) return false;
                 _next = now + Interval;
                 _issued = follow ? now : -1;
+                _refining = refine;
                 return true;
             }
 
@@ -345,7 +366,9 @@ namespace FFXU.Runtime.Media
                 // Biased long: aiming a little ahead is held for a moment; aiming behind needs another seek.
                 _took = Math.Clamp(LastTook > _took ? LastTook : (_took + LastTook) / 2, .02, MostAhead);
                 _issued = -1;
-                _landed = now;
+                // A refine's landing opens no window: at most one refine per catch-up.
+                _landed = _refining ? double.NegativeInfinity : now;
+                _refining = false;
             }
         }
 

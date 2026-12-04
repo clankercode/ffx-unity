@@ -23,6 +23,10 @@ namespace FFXU.Runtime
         private long _videoFrame = -1, _maxPictureStep, _firstVideoFrame, _startNativeFrame, _lastNativeFrame;
         private double _heldSeconds, _clipLength, _lastPictureAt;
         private int _largePictureSteps, _excusedPictureSteps;
+        /// <summary>The longest wall time the decoder's frame stood still while the game's movie went on (not paused, the
+        /// native frame advancing): a hold because the picture ran ahead, or a seek in flight.</summary>
+        private double _stillSince = -1, _longestStill, _longestStillAt;
+        private long _stillNativeFrom;
         private long _maxUnexplainedStep;
         private bool _speedCheck, _liveSpeed;
         private double _nextSpeed, _pauseAt;
@@ -39,6 +43,10 @@ namespace FFXU.Runtime
         private bool _catchUp, _catchCleared;
         private int _catchPhase, _catchSeeks;
         private double _catchAt, _catchMovieTime, _catchBackAt, _catchBackLead, _catchWorstSettle, _catchTraceAt;
+        /// <summary>The longest wall time the picture stood still after it came back while the game's movie went on (a seek
+        /// in flight, or a hold after aiming ahead), over the whole catch-up check.</summary>
+        private double _catchStillSince = -1, _catchLongestStill;
+        private long _catchStillFrame = -1, _catchStillNative;
         private string _catchWhat = "";
         private System.Threading.Tasks.Task<string>? _catchImport;
         private IDisposable? _catchRegistration;
@@ -158,6 +166,10 @@ namespace FFXU.Runtime
                             Debug.Log(FormattableString.Invariant($"ffx: movie display gap: {_videoFrame}→{video.frame} after {gap * 1000:F1}ms, native {playback.frame}, decoder {intervalRate:F3}×, frames due {due:F2}, excused {excused}"));
                     }
                 }
+                if (video.frame != _videoFrame || game.IsPaused || playback.paused) _stillSince = -1;
+                else if (_stillSince < 0) (_stillSince, _stillNativeFrom) = (now, playback.frame);
+                else if (playback.frame > _stillNativeFrom && now - _stillSince > _longestStill)
+                    (_longestStill, _longestStillAt) = (now - _stillSince, playback.frame * 1001.0 / 30000);
                 _lastPictureAt = now;
                 _videoFrame = video.frame;
                 _lastNativeFrame = playback.frame;
@@ -181,7 +193,9 @@ namespace FFXU.Runtime
                             break;
                         }
                         Debug.Log($"ffx: movie speed check: requested {game.Speed:G}×, decoder {video.playbackSpeed:G}×");
-                        if (_liveSpeed) _nextSpeed = game.SetSpeed(game.Speed == 1 ? 2 : 1);
+                        double liveTo = double.TryParse(GameSettings.Arg("movie-speed-live-to"), System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out var to) ? to : 2;
+                        if (_liveSpeed) _nextSpeed = game.SetSpeed(game.Speed == 1 ? liveTo : 1);
                     }
                     var shot = GameSettings.Arg("movie-screenshot");
                     if (!string.IsNullOrEmpty(shot)) ScreenCapture.CaptureScreenshot(Path.GetFullPath(shot));
@@ -213,7 +227,7 @@ namespace FFXU.Runtime
                     if (_speedCheck)
                     {
                         double visible = now - _pictureAt - _heldSeconds;
-                        Debug.Log(FormattableString.Invariant($"ffx: movie speed check: active picture {visible:F3}s (clip {_clipLength:F3}s; ideal {(_liveSpeed ? "variable" : FormattableString.Invariant($"{_clipLength / game.Speed:F3}s"))}), native {(_lastNativeFrame - _startNativeFrame) / Math.Max(.001, visible):F2} frames/s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest display step {_maxPictureStep} frames, excused steps {_excusedPictureSteps}/{_largePictureSteps}"));
+                        Debug.Log(FormattableString.Invariant($"ffx: movie speed check: active picture {visible:F3}s (clip {_clipLength:F3}s; ideal {(_liveSpeed ? "variable" : FormattableString.Invariant($"{_clipLength / game.Speed:F3}s"))}), native {(_lastNativeFrame - _startNativeFrame) / Math.Max(.001, visible):F2} frames/s, decoder frames {_firstVideoFrame}–{_videoFrame}, largest display step {_maxPictureStep} frames, excused steps {_excusedPictureSteps}/{_largePictureSteps}, longest still picture while the movie ran {_longestStill:F3}s (at movie {_longestStillAt:F2}s)"));
                     }
                     if (_speedCheck && (_maxUnexplainedStep > 2 || _pauseCheck && _pausePhase != 4))
                     {
@@ -245,7 +259,7 @@ namespace FFXU.Runtime
                     string second = _secondMovie.Length == 0 ? "no later movie reached" : "later movie " + _secondMovie;
                     if (_secondMovie.Contains("ended=True")) { Finish(false, "a later movie read as ended at its start: " + _secondMovie); break; }
                     if (_natural)
-                        Finish(true, $"movie advanced from frame {_firstFrame}, cleared its picture after its natural end, and game continued on map {world.Map}{(_catchUp ? FormattableString.Invariant($"; catch-up at {game.Speed:G}×: {_catchReport}, worst {_catchWorstSettle:F2} s") : "")}");
+                        Finish(true, $"movie advanced from frame {_firstFrame}, cleared its picture after its natural end, and game continued on map {world.Map}{(_catchUp ? FormattableString.Invariant($"; catch-up at {game.Speed:G}×: {_catchReport}, worst {_catchWorstSettle:F2} s, longest still picture after it came back {_catchLongestStill:F3} s") : "")}");
                     else if (_readPeakAfter > 0)
                         Finish(false, FormattableString.Invariant($"the movie's reads were not silent after the press (peak RMS {_readPeakAfter:F5})"));
                     else
@@ -347,6 +361,14 @@ namespace FFXU.Runtime
             var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
             // MovieView's own frame against its own target, both from its last LateUpdate (this Update runs before it).
             double lead = movie.ShownLead;
+            // From the picture's return until 5 s of movie after the last restart (not the end-of-movie hold).
+            if (_catchPhase is CatchSettle or CatchGo or CatchDone && movie.PictureVisible && !game.IsPaused
+                && movieTime < _catchMovieTime + 5)
+            {
+                if (video.frame != _catchStillFrame) (_catchStillSince, _catchStillFrame, _catchStillNative) = (now, video.frame, playback.frame);
+                else if (playback.frame > _catchStillNative) _catchLongestStill = Math.Max(_catchLongestStill, now - _catchStillSince);
+            }
+            else _catchStillFrame = -1;
             switch (_catchPhase)
             {
                 case CatchImport:
