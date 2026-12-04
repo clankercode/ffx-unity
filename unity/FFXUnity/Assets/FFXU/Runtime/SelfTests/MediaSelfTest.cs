@@ -38,7 +38,7 @@ namespace FFXU.Runtime
         private const double CatchUpLimit = 1, CatchUpNear = .25;
         private bool _catchUp, _catchCleared;
         private int _catchPhase, _catchSeeks;
-        private double _catchAt, _catchMovieTime, _catchBackAt, _catchBackLead, _catchWorstSettle;
+        private double _catchAt, _catchMovieTime, _catchBackAt, _catchBackLead, _catchWorstSettle, _catchTraceAt;
         private string _catchWhat = "";
         private System.Threading.Tasks.Task<string>? _catchImport;
         private IDisposable? _catchRegistration;
@@ -345,8 +345,8 @@ namespace FFXU.Runtime
             const double secondsPerFrame = 1001.0 / 30000;
             double movieTime = playback.frame * secondsPerFrame;
             var video = movie.GetComponent<UnityEngine.Video.VideoPlayer>();
-            double shown = video.frame >= 0 && video.frameRate > 0 ? video.frame / video.frameRate : 0;
-            double lead = shown - movie.TargetTime;
+            // MovieView's own frame against its own target, both from its last LateUpdate (this Update runs before it).
+            double lead = movie.ShownLead;
             switch (_catchPhase)
             {
                 case CatchImport:
@@ -368,18 +368,25 @@ namespace FFXU.Runtime
                     {
                         _catchBackAt = now;
                         _catchBackLead = lead;
+                        _catchTraceAt = 0;
                         _catchPhase = CatchSettle;
                         break;
                     }
                     if (now - _catchAt > 5) Finish(false, $"catch-up: the picture did not come back within 5 s after {_catchWhat} (cleared {_catchCleared})");
                     break;
                 case CatchSettle:
+                    if (now >= _catchTraceAt)
+                    {
+                        _catchTraceAt = now + .1;
+                        Debug.Log(FormattableString.Invariant(
+                            $"ffx: movie catch-up trace: +{now - _catchBackAt:F3}s frame {video.frame} target {movie.TargetTime:F3}s native {movieTime:F3}s lead {lead:+0.000;-0.000} decoder {video.playbackSpeed:F3}× playing {video.isPlaying} seeks {movie.Seeks - _catchSeeks}, last took {movie.LastSeekTook:F3}s"));
+                    }
                     if (Math.Abs(lead) <= CatchUpNear)
                     {
                         double settle = now - _catchBackAt;
                         _catchWorstSettle = Math.Max(_catchWorstSettle, settle);
                         string line = FormattableString.Invariant(
-                            $"{_catchWhat} at movie {_catchMovieTime:F2} s: picture back {_catchBackAt - _catchAt:F2} s later at {_catchBackLead:+0.00;-0.00} s, within {CatchUpNear:F2} s after {settle:F2} s ({lead:+0.000;-0.000} s), {movie.Seeks - _catchSeeks} seek(s)");
+                            $"{_catchWhat} at movie {_catchMovieTime:F2} s: picture back {_catchBackAt - _catchAt:F2} s later at {_catchBackLead:+0.00;-0.00} s, within {CatchUpNear:F2} s after {settle:F2} s ({lead:+0.000;-0.000} s), {movie.Seeks - _catchSeeks} seek(s), last took {movie.LastSeekTook:F3} s");
                         Debug.Log("ffx: movie catch-up: " + line);
                         _catchReport.Append(_catchReport.Length > 0 ? "; " : "").Append(line);
                         _catchPhase = _catchRegistration != null ? CatchGo : CatchDone;
