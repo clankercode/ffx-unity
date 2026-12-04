@@ -199,13 +199,17 @@ namespace FFXU.Runtime
             }
             ok &= Check("music", music, settings.Length > 1 ? settings[1] : true);
             ok &= Check("ambience", ambience, settings.Length > 2 ? settings[2] : true);
+            // one of them must have been measured: with neither heard (every voice tagged another bus, say) the pace
+            // checks above prove nothing
+            if (double.IsNaN(music) && double.IsNaN(ambience)) { ok = false; sb.Append("neither music nor ambience measured, WRONG; "); }
             string[] names = { "music", "ambience", "voice", "effects", "movie" };
             for (int b = 0; b < s.AudioBusWorstQuiet.Length && b < names.Length; b++)
             {
                 if (s.AudioBusWorstQuiet[b] > 0) { ok = false; sb.Append(names[b]).Append(FormattableString.Invariant($" went silent with sound in for {s.AudioBusWorstQuiet[b]} blocks; ")); }
                 if (b < s.AudioBusDropped.Length && s.AudioBusDropped[b] > 0) { ok = false; sb.Append(names[b]).Append(FormattableString.Invariant($" dropped {s.AudioBusDropped[b]} frames; ")); }
             }
-            bool sum = s.AudioBusSumWorst <= 1e-6;
+            // at 1× the blocks must have been checked at all (none checked would pass on nothing)
+            bool sum = s.AudioBusSumWorst <= 1e-6 && (speed != 1 || s.AudioBusSumChecked > 0);
             ok &= sum;
             sb.Append(FormattableString.Invariant($"1× sum checked on {s.AudioBusSumChecked} blocks, worst {s.AudioBusSumWorst:G3}{(sum ? "" : " WRONG")}"));
             note = sb.ToString();
