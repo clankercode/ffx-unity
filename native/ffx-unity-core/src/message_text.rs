@@ -200,6 +200,15 @@ fn expand(
 pub(crate) struct TextCache {
     // Both Atel banks and a separate slot for battle help.
     windows: [Option<Cached>; 17],
+    // Per slot, the text whose expansion panicked (its address, language and
+    // raw bytes: battle help always reads one address): it is not expanded
+    // again (its window shows the raw text, battle help shows nothing) until
+    // the slot shows other text, so one bad line neither panics every frame
+    // nor stops the other lines from expanding.
+    failed: [Option<Failed>; 17],
+    // Set once a panic escaped the expansion itself (reading the game's
+    // memory): expansion stays off for the session.
+    disabled: bool,
 }
 
 struct Cached {
@@ -215,7 +224,57 @@ struct Dependency {
     bytes: Option<Vec<u8>>,
 }
 
+struct Failed {
+    at: u32,
+    language: u8,
+    raw: Option<Vec<u8>>,
+}
+
 impl TextCache {
+    /// [`Self::resolve`], with a panic in the expansion kept to its own text
+    /// (see `failed`): `None` while that text is skipped.
+    fn resolve_guarded(
+        &mut self,
+        mem: &mut Overlay<'_>,
+        slot: usize,
+        window: u32,
+        at: u32,
+        limit: u32,
+    ) -> Option<Arc<[u8]>> {
+        let expanded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // Only while a slot holds a failed line: the raw bytes tell whether it is still showing.
+            if let Some(failed) = &self.failed[slot] {
+                if failed.at == at
+                    && failed.language == mem.language
+                    && failed.raw == read_game_text(mem, at, limit)
+                {
+                    return None;
+                }
+                self.failed[slot] = None;
+            }
+            Some(self.resolve(mem, slot, window, at, limit))
+        }));
+        expanded
+            .inspect_err(|_| {
+                eprintln!(
+                    "FFXU text: expanding the text at {at:#x} (slot {slot}) panicked; it shows raw until it changes"
+                );
+                mem.writes.clear();
+                mem.tracking = false;
+                mem.reads.take();
+                self.windows[slot] = None;
+                // A reader that panics here too escapes to `capture`, which turns expansion off.
+                let raw = read_game_text(mem, at, limit);
+                self.failed[slot] = Some(Failed {
+                    at,
+                    language: mem.language,
+                    raw,
+                });
+            })
+            .ok()
+            .flatten()
+    }
+
     fn resolve(
         &mut self,
         mem: &mut Overlay<'_>,
@@ -286,13 +345,22 @@ pub(crate) fn capture(
     snapshot: &Snapshot,
     cache: &mut TextCache,
 ) -> FrameText {
+    if cache.disabled {
+        return FrameText::default();
+    }
     // Catch inside the caller's cache guard, so a port panic cannot poison it
     // or unwind through the host's game-thread observer.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         capture_inner(reader, snapshot, cache)
     }))
     .unwrap_or_else(|_| {
-        *cache = TextCache::default();
+        eprintln!(
+            "FFXU text: reading the game's text panicked; windows show their raw text from now on"
+        );
+        *cache = TextCache {
+            disabled: true,
+            ..TextCache::default()
+        };
         FrameText::default()
     })
 }
@@ -314,13 +382,13 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
             if let Some(slot) = slot {
                 let at = mem.read::<u32>(MSG_WINDOWS + (bank * 8 + window) * 0x2c + 8);
                 if at != 0 && at != MSG_NONE {
-                    *slot = Some(cache.resolve(
+                    *slot = cache.resolve_guarded(
                         &mut mem,
                         (bank * 8 + window) as usize,
                         window,
                         at,
                         MAX_SOURCE,
-                    ));
+                    );
                 }
             }
         }
@@ -331,17 +399,54 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
         && to::LIBRA_AUTO.get(&mem) != 1
         && save::bridge::MENU.get(&mem) & 0x400 != 0
     {
-        text.battle_help = Some(cache.resolve(&mut mem, 16, 0, 0x0133_f538, 0x80));
+        text.battle_help = cache.resolve_guarded(&mut mem, 16, 0, 0x0133_f538, 0x80);
     }
     text
 }
 
+/// The Western charset's straight double quote (character 0x0c), which the
+/// table holds as U+201D: the game's text uses it for both ends of a quotation.
+const STRAIGHT_QUOTE: i32 = 0x0c;
+
+/// Whether a straight double quote after `ch` opens a quotation: at the
+/// start of a word (after whitespace, an opening bracket or quote, or
+/// Spanish `¿`/`¡`).
+fn opens_after(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '(' | '[' | '{' | '<' | '«' | '‘' | '“' | '„' | '¿' | '¡'
+        )
+}
+
+/// Whether a straight double quote after the control code `c` (with `arg`)
+/// opens a quotation: line and page breaks, choice rows and the pen's line
+/// restarts, tabs and spaces start one; codes that draw nothing (colour,
+/// waits, the other pen codes) keep what came before (`None`); a name,
+/// number or icon is text, so a quote after it closes.
+fn opens_after_code(c: u8, arg: u8) -> Option<bool> {
+    match c {
+        1..=3 | 0x10 => Some(true),
+        7 if matches!(arg, 0x31 | 0x32 | 0x38 | 0x40..=0xbf | 0xe1..=0xef) => Some(true),
+        5..=0x0f | 0x11 | 0x14 | 0x15 | 0x18 => None,
+        _ => Some(false),
+    }
+}
+
 /// Display form of TO text, keeping its control tokens and escaping literal
 /// braces. Use the same TO stepping as expansion (including zero arguments).
+///
+/// The Western table draws its straight double quote as U+201D wherever it
+/// stands (Auron's `We called it ”Sin.”`, `znkd0801`), so here it opens
+/// (U+201C) by context ([`opens_after`]) and closes otherwise. The table's
+/// own curly quotes and its apostrophe (U+2019, also every word-initial
+/// elision such as `’em`) are kept as they are.
 pub(crate) fn display(mut bytes: &[u8], language: ffx_text::Language, table: &[char]) -> String {
     use ffx_text::Language::{Japanese, Korean};
     use std::fmt::Write as _;
     let mut out = String::new();
+    let turn_quotes = table.get(STRAIGHT_QUOTE as usize) == Some(&'\u{201d}');
+    let mut opens = true;
     while let Some(&c) = bytes.first() {
         let len = msg::skip_code(|i| bytes.get(i as usize).copied().unwrap_or(0)) as usize;
         if len == 0 {
@@ -352,6 +457,11 @@ pub(crate) fn display(mut bytes: &[u8], language: ffx_text::Language, table: &[c
             break;
         }
         let token = &bytes[..len];
+        if !matches!(c, 4 | 0x2c..=0xff)
+            && let Some(next) = opens_after_code(c, token.get(1).copied().unwrap_or(0))
+        {
+            opens = next;
+        }
         match c {
             3 => out.push('\n'),
             4 | 0x2c..=0xff => {
@@ -375,6 +485,8 @@ pub(crate) fn display(mut bytes: &[u8], language: ffx_text::Language, table: &[c
                     };
                     let ch = if language == Korean && index == 10 {
                         Some(' ')
+                    } else if turn_quotes && index == STRAIGHT_QUOTE && opens {
+                        Some('\u{201c}')
                     } else {
                         usize::try_from(index)
                             .ok()
@@ -385,8 +497,11 @@ pub(crate) fn display(mut bytes: &[u8], language: ffx_text::Language, table: &[c
                         if ch == '{' || ch == '}' {
                             out.push(ch);
                         }
+                        opens = opens_after(ch);
                     } else if c != 0xfe {
+                        // An escaped glyph is text; 0xfe draws nothing and keeps the context.
                         let _ = write!(out, "{{c:{index:x}}}");
+                        opens = false;
                     }
                 }
             }

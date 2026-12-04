@@ -1,5 +1,44 @@
 use std::collections::BTreeMap;
 
+// Count allocations on this test's thread only; unrelated tests run concurrently. The crate's unit tests
+// may have only this one #[global_allocator].
+struct CountingAllocator;
+thread_local! {
+    static ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|count| {
+        if let Some(n) = count.get() {
+            count.set(Some(n + 1));
+        }
+    });
+}
+
+unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        count_allocation();
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        count_allocation();
+        unsafe { std::alloc::System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+        count_allocation();
+        unsafe { std::alloc::System.realloc(ptr, layout, size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
 #[test]
 fn panicking_reader_does_not_unwind_or_replace_original_snapshot() {
     use std::sync::Arc;
@@ -11,7 +50,17 @@ fn panicking_reader_does_not_unwind_or_replace_original_snapshot() {
         ..Default::default()
     });
     let reader = |_, _: &mut [u8]| panic!("test read failure");
-    let result = super::capture(&reader, &original, &mut super::TextCache::default());
+    let mut cache = super::TextCache::default();
+    let result = super::capture(&reader, &original, &mut cache);
+    let no_read =
+        |_, _: &mut [u8]| unreachable!("the cache must disable expansion after the first panic");
+    let reads = std::cell::Cell::new(0);
+    let reader_after_panic = |at, out: &mut [u8]| {
+        reads.set(reads.get() + 1);
+        no_read(at, out)
+    };
+    super::capture(&reader_after_panic, &original, &mut cache);
+    assert_eq!(reads.get(), 0);
     assert!(result.battle_help.is_none());
     assert!(result.windows.iter().all(Option::is_none));
     assert_eq!(original.messages[0].text, b"base");
@@ -133,7 +182,10 @@ fn live_window_expands_nested_dictionary_and_uses_the_renamed_save_member() {
     let original = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
     let mut cache = super::TextCache::default();
     let captured = super::capture(&reader, &original, &mut cache);
+    ALLOCATIONS.with(|count| count.set(Some(0)));
     let next = super::capture(&reader, &original, &mut cache);
+    let allocations = ALLOCATIONS.with(|count| count.replace(None));
+    assert_eq!(allocations, Some(0), "warm dictionary capture allocated");
     let text = captured.windows[0].as_ref().unwrap();
     assert_eq!(&**text, b"abcdef\x3a42");
     assert!(std::sync::Arc::ptr_eq(
@@ -244,4 +296,225 @@ fn cached_line_is_reused_but_reexpanded_after_live_variable_changes() {
     digit.set(9);
     let next = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
     assert_eq!(&*next, b"9");
+}
+
+/// The Western charset table's first 0x66 characters as the game ships them: the straight double quote's slot
+/// (0x0c) holds U+201D and the apostrophe's (0x11) U+2019; 0x64 and 0x65 are the explicit curly double quotes.
+fn western_table() -> Vec<char> {
+    let mut table: Vec<char> =
+        "0123456789 !\u{201d}#$%&\u{2019}()*+,-./:;<=>?ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_\u{2018}\
+                                abcdefghijklmnopqrstuvwxyz{|}~"
+            .chars()
+            .collect();
+    table.resize(0x64, ' ');
+    table.extend(['\u{201c}', '\u{201d}']);
+    table
+}
+
+/// Game code bytes for `text` in [`western_table`]: one byte per character (index + 0x30), `"` for slot 0x0c,
+/// `'` for slot 0x11 and `\n` for code 3.
+fn western_bytes(text: &str) -> Vec<u8> {
+    let table = western_table();
+    text.chars()
+        .map(|c| match c {
+            '\n' => 3,
+            '"' => 0x30 + 0x0c,
+            '\'' => 0x30 + 0x11,
+            c => 0x30 + table.iter().position(|&t| t == c).unwrap() as u8,
+        })
+        .collect()
+}
+
+fn western(bytes: &[u8]) -> String {
+    super::display(bytes, ffx_text::Language::English, &western_table())
+}
+
+#[test]
+fn straight_double_quotes_open_and_close_by_context() {
+    // Auron, Zanarkand (`znkd0801` message 1), and Tidus's answer (message 2).
+    assert_eq!(
+        western(&western_bytes("We called it \"Sin.\"")),
+        "We called it \u{201c}Sin.\u{201d}"
+    );
+    assert_eq!(western(&western_bytes("\"Sin\"?")), "\u{201c}Sin\u{201d}?");
+    // After a line break, an opening bracket and a pen code that draws nothing; a name variable is text.
+    let mut bytes = western_bytes("A:\n\"x\" (\"y\") ");
+    bytes.extend([0x0a, 0x41, 0x30 + 0x0c, 0x13, 0x30, 0x30 + 0x0c]);
+    assert_eq!(
+        western(&bytes),
+        "A:\n\u{201c}x\u{201d} (\u{201c}y\u{201d}) {0a:41}\u{201c}{13:30}\u{201d}"
+    );
+    // The table's own curly slots are left as they are.
+    assert_eq!(
+        western(&[0x30 + 0x65, 0x30 + 0x0a, 0x30 + 0x64]),
+        "\u{201d} \u{201c}"
+    );
+}
+
+#[test]
+fn apostrophes_stay_closing_single_quotes() {
+    // Word-initial single quotes in the game's English text are elisions ('em, 'cause, 'Tis), not openers.
+    assert_eq!(
+        western(&western_bytes("don't run 'em\n'Tis")),
+        "don\u{2019}t run \u{2019}em\n\u{2019}Tis"
+    );
+}
+
+#[test]
+fn zanarkand_quote_opens_from_the_installed_archive() {
+    use ffx_text::{Language::English, messages::MessageTable};
+    use std::path::Path;
+    let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+        eprintln!("skipping archive test: FFX_GAME_DIR is unset");
+        return;
+    };
+    let archive = ffx_import::Importer::open(Path::new(&game)).unwrap();
+    let messages = MessageTable::parse(
+        &archive
+            .read(&English.event_messages_path("znkd0801"))
+            .unwrap(),
+    )
+    .unwrap();
+    let table: Vec<char> = std::str::from_utf8(&archive.read(&English.charset_path()).unwrap())
+        .unwrap()
+        .chars()
+        .collect();
+    let line = |i: usize| {
+        super::display(
+            messages.messages[i].text.as_deref().unwrap(),
+            English,
+            &table,
+        )
+    };
+    let auron = line(1);
+    assert!(
+        auron.ends_with("We called it \u{201c}{19:70}.\u{201d}"),
+        "{auron}"
+    );
+    let tidus = line(2);
+    assert!(tidus.ends_with("\u{201c}{19:70}\u{201d}?"), "{tidus}");
+}
+
+#[test]
+fn a_panicking_line_is_skipped_until_it_changes_and_the_others_still_expand() {
+    use std::cell::Cell;
+    let bad_reads = Cell::new(0);
+    let expanding = Cell::new(false);
+    let reader = |at: u32, out: &mut [u8]| {
+        if (0x7000..0x7100).contains(&at) {
+            bad_reads.set(bad_reads.get() + 1);
+            // Only the first read panics (the expansion); the raw re-read that recognises the line works.
+            if expanding.replace(false) {
+                panic!("test expansion failure");
+            }
+        }
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = match at + i as u32 {
+                0x7200 => 0x35,
+                _ => 0,
+            };
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    expanding.set(true);
+    assert!(cache.resolve_guarded(&mut mem, 0, 0, 0x7000, 32).is_none());
+    expanding.set(false);
+    let reads_after_panic = bad_reads.get();
+    // Another window expands as before.
+    assert_eq!(
+        cache.resolve_guarded(&mut mem, 1, 1, 0x7200, 32).as_deref(),
+        Some(&b"\x35"[..])
+    );
+    // The bad line is not expanded again while it stays: only its raw text is read, to recognise it.
+    assert!(cache.resolve_guarded(&mut mem, 0, 0, 0x7000, 32).is_none());
+    assert!(bad_reads.get() > reads_after_panic);
+    assert!(cache.failed[0].is_some());
+    // Other text in the same window expands.
+    assert_eq!(
+        cache.resolve_guarded(&mut mem, 0, 0, 0x7200, 32).as_deref(),
+        Some(&b"\x35"[..])
+    );
+    assert!(!cache.disabled);
+}
+
+#[test]
+fn battle_help_expands_again_when_its_text_changes_at_the_same_address() {
+    use std::cell::Cell;
+    // Battle help always reads one address: a line that panicked must not hide the next one there.
+    let first = Cell::new(0x36u8);
+    let bad = Cell::new(true);
+    let expanding = Cell::new(false);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = match at + i as u32 {
+                0x7300 => first.get(),
+                _ => 0,
+            };
+        }
+        // Panic once, inside the expansion of the bad line; the raw re-read after it works.
+        if bad.get() && expanding.replace(false) {
+            panic!("test expansion failure");
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    expanding.set(true);
+    assert!(cache.resolve_guarded(&mut mem, 16, 0, 0x7300, 32).is_none());
+    expanding.set(false);
+    // The same line stays skipped.
+    assert!(cache.resolve_guarded(&mut mem, 16, 0, 0x7300, 32).is_none());
+    // New text at the same address expands.
+    bad.set(false);
+    first.set(0x37);
+    assert_eq!(
+        cache
+            .resolve_guarded(&mut mem, 16, 0, 0x7300, 32)
+            .as_deref(),
+        Some(&b"\x37"[..])
+    );
+}
+
+#[test]
+fn a_panic_while_recognising_a_failed_line_turns_expansion_off() {
+    use std::sync::Arc;
+    // Window 0 of bank 0 points at 0x7000, where every read panics (expansion and the raw re-read alike).
+    let reader = |at: u32, out: &mut [u8]| {
+        if (0x7000..0x7100).contains(&at) {
+            panic!("test read failure");
+        }
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = match at + i as u32 {
+                0x0132_6d78 => 0x00,
+                0x0132_6d79 => 0x70,
+                _ => 0,
+            };
+        }
+        true
+    };
+    let snapshot = Arc::new(ffx_state::Snapshot {
+        messages: vec![ffx_state::Message {
+            text: b"raw".to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut cache = super::TextCache::default();
+    let frame = super::capture(&reader, &snapshot, &mut cache);
+    assert!(frame.windows.iter().all(Option::is_none));
+    assert!(cache.disabled);
 }
