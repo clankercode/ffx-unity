@@ -43,7 +43,6 @@ fn main() {
         .and_then(|o| std::str::from_utf8(&o.stdout).ok())
         .unwrap_or("unknown")
         .trim();
-    println!("cargo::rustc-env=FFX_RUST_COMMIT={commit}");
     println!("cargo::rerun-if-changed=../../upstream/ffx-rust/.git/HEAD");
     println!("cargo::rerun-if-changed=../../upstream/ffx-rust/.git/refs");
     println!("cargo::rerun-if-changed=../../.git/index");
@@ -54,6 +53,16 @@ fn main() {
     println!("cargo::rerun-if-env-changed=FFX_RUST_DIR");
     println!("cargo::rerun-if-changed=../.cargo/config.toml");
     let active = active_ffx_rust_dir(&manifest_dir, &upstream);
+    // Say which carried patches are in: a patched copy is .build/ffx-rust-patched/<rev>-<patch hash>
+    // (tools/ffx-rust-source.sh), so `ffxu_version` reads e.g. "<commit>+patched-3961ab61f9cb".
+    let patches = active
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|_| active.join(".ffxu-patched-ready").is_file())
+        .and_then(|n| n.rsplit_once('-'))
+        .map_or_else(|| "+unpatched".to_owned(), |(_, hash)| format!("+patched-{hash}"));
+    println!("cargo::rustc-env=FFX_RUST_COMMIT={commit}{patches}");
+    println!("cargo::rerun-if-changed={}", active.join(".ffxu-patched-ready").display());
     let imports = active.join("crates/ffx-host/src/imports.rs");
     println!("cargo::rerun-if-changed={}", imports.display());
     if std::fs::read_to_string(&imports).is_ok_and(|s| s.contains("pub fn used(&self) -> u32")) {
