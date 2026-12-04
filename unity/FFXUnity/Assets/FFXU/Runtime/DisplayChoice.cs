@@ -204,17 +204,15 @@ namespace FFXU.Runtime
     /// A size this run asked the window for. The compositor's configure is the authority: after
     /// <c>SetResolution</c>, a configure already in the queue can put the opening size back. Re-apply when a
     /// configure reports a size that is not the request, until the window reports the request or
-    /// <see cref="ExpireSeconds"/> pass. Then give up, and do not save that size. The same configure is answered
-    /// once, so a window the compositor will not resize is not fought every frame. Already there: no call (a second one flashes).
+    /// <see cref="ExpireSeconds"/> pass. Then give up, and do not save that size. A sample at the moment of the
+    /// apply is not a new configure. A later sample is, even with the same numbers. Already there: no call (a second one flashes).
     /// </summary>
     internal struct WindowApply
     {
         internal const double ExpireSeconds = 2;
         internal int Width, Height, Mode;
         internal bool Pending;
-        private double _until;
-        private int _answeredW, _answeredH, _answeredMode;
-        private bool _answered;
+        private double _until, _appliedAt;
 
         internal bool Request(int width, int height, int mode, int screenW, int screenH, int screenMode, double now)
         {
@@ -224,21 +222,22 @@ namespace FFXU.Runtime
             if (screenW == width && screenH == height && screenMode == mode) { Pending = false; return false; }
             Pending = true;
             _until = now + ExpireSeconds;
-            _answered = false;
+            _appliedAt = now;
             return true;
         }
 
-        /// <summary>True when this configure undid the request and has not already been answered.</summary>
+        /// <summary>
+        /// True when a sample later than the apply reports a size that is not the request. The same moment is not a
+        /// new configure (the apply has not been answered yet). A later sample is, even when the numbers match the
+        /// last one: the compositor sent the opening size again.
+        /// </summary>
         internal bool OnConfigure(int screenW, int screenH, int screenMode, double now)
         {
             if (!Pending) return false;
             if (screenW == Width && screenH == Height && screenMode == Mode) { Pending = false; return false; }
             if (now >= _until) { Pending = false; return false; }
-            if (_answered && _answeredW == screenW && _answeredH == screenH && _answeredMode == screenMode) return false;
-            _answered = true;
-            _answeredW = screenW;
-            _answeredH = screenH;
-            _answeredMode = screenMode;
+            if (now <= _appliedAt) return false;
+            _appliedAt = now;
             return true;
         }
     }
