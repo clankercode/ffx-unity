@@ -49,6 +49,8 @@ namespace FFXU.Runtime.Media
         private Task<string>? _stock;
         private AudioReplacements.Movie? _replacement;
         private bool _visible, _failed, _requested, _muted;
+        /// <summary>The movie speed cap has been logged (once a run).</summary>
+        private static bool _capLogged;
         /// <summary>A skip was asked for this open: the picture stays black and the movie muted until Close.</summary>
         private bool _skipping;
         private bool _ahead;
@@ -259,6 +261,11 @@ namespace FFXU.Runtime.Media
             // game's speed does. A replacement with its own soundtrack is Unity's sound: the game's frame as it is.
             // the speed the game runs at (a full-screen movie may cap the one asked for)
             double speed = game.RunningSpeed;
+            if (!_capLogged && speed < game.Speed - 1e-6)
+            {
+                _capLogged = true;
+                Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName} plays at most at ×{speed:G} (asked ×{game.Speed:G}): the picture keeps lip sync up to there"));
+            }
             double now = Time.realtimeSinceStartupAsDouble;
             double measured = _rate.Observe(state.frame, now, paused, speed);
             bool ownSound = _replacement?.ReplaceSound == true && _video.audioTrackCount > 0;
