@@ -235,6 +235,8 @@ namespace FFXU.Runtime.Looks.ScreenPasses
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private readonly bool[] _arrows = new bool[4];
         private static Vector3 Flat(Vector3 v) => new(v.x, 0, v.z);
+        /// <summary>How near the examined object the player must stand (ff33 measured the pit's examine at about 8).</summary>
+        private const float Reach = 8.2f;
 
         private static Vector3? PlayerAt(GameHost host)
         {
@@ -275,7 +277,6 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             double nearer = Time.realtimeSinceStartupAsDouble, tapped = 0, told = 0;
             int flips = 0, tries = 0;
             bool arrived = false, straight = false;
-            float stood = 0;
             try
             {
                 while (true)
@@ -314,13 +315,22 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                             else if (++flips > 3) { fail($"the player is stuck at {p:F1}, {fromMarker:F1} from the marker, {Flat(face - p).magnitude:F1} from the examined object"); yield break; }
                             else { side = -side; best = float.MaxValue; nearer = now; Debug.Log($"ffxu dream check: steering mirrored at {p:F1}"); }
                         }
-                        if (arrived) { stood = Flat(goal - p).magnitude; Steer(Vector3.zero, side); Debug.Log($"ffxu dream check: at {p:F1}, {Flat(goal - p).magnitude:F1} from the marker, {Flat(face - p).magnitude:F1} from the examined object"); }
+                        if (arrived) { Steer(Vector3.zero, side); Debug.Log($"ffxu dream check: at {p:F1}, {Flat(goal - p).magnitude:F1} from the marker, {Flat(face - p).magnitude:F1} from the examined object"); }
                         else Steer(towards, side);
                         yield return null;
                         continue;
                     }
-                    // drifted off the spot (a push slid the player along the mound): back to it
-                    if (Flat(goal - p).magnitude > stood + 1.5f) { arrived = false; straight = true; best = float.MaxValue; nearer = now; continue; }
+                    // drifted far off the spot: walk back to it
+                    if (Flat(face - p).magnitude > 15) { arrived = false; straight = true; best = float.MaxValue; nearer = now; continue; }
+                    // out of the examine's reach (ff33: within about 8 units of the pit): a short step towards the object
+                    if (Flat(face - p).magnitude > Reach && now - tapped > 0.5)
+                    {
+                        Steer(Flat(face - p), side);
+                        for (int i = 0; i < 4; i++) yield return null;
+                        Steer(Vector3.zero, side);
+                        tapped = Time.realtimeSinceStartupAsDouble - 1.0;
+                        continue;
+                    }
                     // face the object (a two-frame push turns the player more than it moves them), let go, then confirm
                     // with a human-length hold (ff33: 120 ms taps fired the pit's examine)
                     if (now - tapped > 1.5)
