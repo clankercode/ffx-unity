@@ -1,0 +1,574 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Interop;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI
+{
+    /// <summary>
+    /// FFXU's modal name-entry dialog over the game scene (Tidus, aeons, airship password).
+    /// Polls <see cref="FfxGame.NameEntrySeq"/> with zero allocations while closed, captures game input
+    /// while open, enforces the game's length and allowed-character rules, falls back to the default name
+    /// when submitted blank, and supports keyboard, mouse, and gamepad (via a built-in on-screen keyboard).
+    /// </summary>
+    internal sealed class NameEntryView
+    {
+        private const double RepeatInitial = 0.35, RepeatRate = 0.09, ReleaseGuardCap = 0.5;
+        private const float StickDeadzone = 0.55f;
+
+        private const string KeyboardHelp = "Type a name or click keys · [Enter] Confirm · Blank uses default";
+        private const string XboxHelp = "[D-pad / Stick] Move · [A] Select · [B] Backspace · [LB / RB] Page · [Start] Confirm";
+        private const string PlayStationHelp = "[D-pad / Stick] Move · [×] Select · [○] Backspace · [L1 / R1] Page · [Options] Confirm";
+
+        private readonly VisualElement _overlay, _panel, _tabsRow, _grid, _actionsRow;
+        private readonly Label _title, _prompt, _counter, _status, _help;
+        private readonly TextField _input;
+        private readonly List<Button> _tabButtons = new();
+        private readonly List<Button> _keyButtons = new();
+        private readonly List<(NameEntryRules.OskAction Action, Button Button)> _actionButtons = new();
+
+        private FfxGame? _game;
+        private GameHost? _host;
+        private NameEntrySession? _session;
+        private NameEntryRules.AllowedSet? _allowed;
+        private List<NameEntryRules.OskPage> _pages = new();
+
+        private uint _activeSeq;
+        private bool _open, _releasing, _suppressFilter, _padMode, _playStation, _inActions;
+        private int _pageIndex, _keyIndex, _actionIndex, _lastDx, _lastDy;
+        private double _nextRepeat, _releaseUntil;
+        private string _lastError = "";
+
+        internal bool Open => _open;
+        internal uint SessionSeq => _activeSeq;
+        internal NameEntrySession? Session => _session;
+        internal string CurrentText => _input.value ?? "";
+        internal string LastError => _lastError;
+        internal Rect PanelBounds => _panel.worldBound;
+
+        internal NameEntryView(VisualElement root)
+        {
+            _overlay = new VisualElement { name = "name-entry-layer" };
+            _overlay.AddToClassList("ui-dimmer");
+            _overlay.AddToClassList("name-entry-dimmer");
+            root.Add(_overlay);
+
+            // Prevent UI Toolkit's built-in navigation from acting alongside our explicit gamepad handler.
+            _overlay.RegisterCallback<NavigationMoveEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+            _overlay.RegisterCallback<NavigationSubmitEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+            _overlay.RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+
+            _panel = Ui.Panel(_overlay, "name-entry-panel", 720);
+            _panel.style.position = Position.Relative;
+            _panel.AddToClassList("name-entry-panel");
+
+            var header = new VisualElement();
+            header.AddToClassList("name-entry-header");
+            _panel.Add(header);
+
+            _title = Ui.Label(header, "name-entry-title", "Name");
+            _prompt = Ui.Label(header, "name-entry-prompt", "");
+
+            var inputRow = new VisualElement();
+            inputRow.AddToClassList("name-entry-input-row");
+            _panel.Add(inputRow);
+
+            _input = new TextField { name = "name-entry-input", isDelayed = false };
+            _input.AddToClassList("name-entry-input");
+            _input.RegisterValueChangedCallback(OnTextChanged);
+            _input.RegisterCallback<KeyDownEvent>(OnInputKeyDown, TrickleDown.TrickleDown);
+            inputRow.Add(_input);
+
+            _counter = Ui.Label(inputRow, "name-entry-counter", "0 / 8");
+
+            _status = Ui.Label(_panel, "name-entry-status", "");
+
+            _tabsRow = new VisualElement();
+            _tabsRow.AddToClassList("name-entry-tabs");
+            _panel.Add(_tabsRow);
+
+            _grid = new VisualElement();
+            _grid.AddToClassList("name-entry-grid");
+            _panel.Add(_grid);
+
+            _actionsRow = new VisualElement();
+            _actionsRow.AddToClassList("name-entry-actions");
+            _panel.Add(_actionsRow);
+
+            _help = Ui.Label(_panel, "name-entry-help", KeyboardHelp);
+
+            Ui.Show(_overlay, false);
+        }
+
+        internal void Tick(GameHost host, FfxGame game, bool blockedByPause, double now)
+        {
+            _host = host;
+            _game = game;
+
+            if (_releasing)
+            {
+                bool held = Keyboard.current?.enterKey.isPressed == true
+                    || Keyboard.current?.numpadEnterKey.isPressed == true
+                    || Gamepad.current?.buttonSouth.isPressed == true
+                    || Gamepad.current?.startButton.isPressed == true;
+                if (!held || now >= _releaseUntil)
+                {
+                    _releasing = false;
+                    host.Capture(this, false);
+                }
+            }
+
+            uint seq = game.NameEntrySeq();
+            if (seq == 0)
+            {
+                if (_open) Close(host, now, keepReleaseGuard: true);
+                return;
+            }
+
+            if (!_open || seq != _activeSeq)
+            {
+                var info = game.NameEntryInfo();
+                if (info == null)
+                {
+                    if (_open) Close(host, now, keepReleaseGuard: false);
+                    return;
+                }
+                OpenSession(host, info);
+            }
+
+            if (!_open || blockedByPause || !host.Focused) return;
+            PollInput(now);
+        }
+
+        private void OpenSession(GameHost host, NameEntrySession session)
+        {
+            _session = session;
+            _allowed = new NameEntryRules.AllowedSet(session);
+            _pages = NameEntryRules.BuildOskPages(session);
+            _activeSeq = session.seq;
+            _open = true;
+            _releasing = false;
+            _lastError = "";
+            _pageIndex = 0;
+            _keyIndex = 0;
+            _inActions = false;
+            _lastDx = 0;
+            _lastDy = 0;
+
+            host.Capture(this, true);
+
+            Ui.Text(_title, NameEntryRules.Title(session));
+            string prompt = !string.IsNullOrWhiteSpace(session.prompt)
+                ? session.prompt
+                : (session.target < 0 ? "Enter a password." : "Enter a name.");
+            Ui.Text(_prompt, prompt);
+
+            string initial = NameEntryRules.InitialText(session);
+            SetText(initial, updateWarning: false);
+            SetStatus(NameEntryRules.DefaultHint(session), isError: false);
+
+            RebuildTabs();
+            RebuildActions();
+            RebuildGrid();
+            UpdateHelp();
+            UpdateSelectionVisuals();
+
+            Ui.Show(_overlay, true);
+            FocusInputEnd();
+        }
+
+        private void Close(GameHost host, double now, bool keepReleaseGuard)
+        {
+            _open = false;
+            _activeSeq = 0;
+            _session = null;
+            _allowed = null;
+            _input.Blur();
+            Ui.Show(_overlay, false);
+            if (keepReleaseGuard)
+            {
+                _releasing = true;
+                _releaseUntil = now + ReleaseGuardCap;
+            }
+            else
+            {
+                _releasing = false;
+                host.Capture(this, false);
+            }
+        }
+
+        private void RebuildTabs()
+        {
+            _tabsRow.Clear();
+            _tabButtons.Clear();
+            bool showTabs = _pages.Count > 1;
+            Ui.Show(_tabsRow, showTabs);
+            if (!showTabs) return;
+            for (int i = 0; i < _pages.Count; i++)
+            {
+                int index = i;
+                var btn = new Button(() =>
+                {
+                    _padMode = false;
+                    SwitchPage(index);
+                    FocusInputEnd();
+                }) { text = _pages[i].Label, focusable = false };
+                btn.AddToClassList("name-entry-tab");
+                _tabsRow.Add(btn);
+                _tabButtons.Add(btn);
+            }
+            UpdateTabVisuals();
+        }
+
+        private void RebuildActions()
+        {
+            _actionsRow.Clear();
+            _actionButtons.Clear();
+            if (_session == null || _allowed == null) return;
+
+            if (_allowed.HasSpace && !_allowed.WholeWordPassword)
+                AddActionButton(NameEntryRules.OskAction.Space, "Space");
+            AddActionButton(NameEntryRules.OskAction.Backspace, "Backspace");
+            if (_session.target >= 0 && !string.IsNullOrEmpty(_session.default_name))
+                AddActionButton(NameEntryRules.OskAction.Default, "Default");
+            if (_pages.Count > 1)
+                AddActionButton(NameEntryRules.OskAction.NextPage, "Next Page");
+            var confirm = AddActionButton(NameEntryRules.OskAction.Confirm, "Confirm");
+            confirm.AddToClassList("name-entry-confirm");
+
+            _actionIndex = Math.Max(0, _actionButtons.Count - 1);
+        }
+
+        private Button AddActionButton(NameEntryRules.OskAction action, string label)
+        {
+            var btn = new Button(() =>
+            {
+                _padMode = false;
+                RunAction(action);
+            }) { text = label, focusable = false };
+            btn.AddToClassList("save-button");
+            btn.AddToClassList("name-entry-action");
+            _actionsRow.Add(btn);
+            _actionButtons.Add((action, btn));
+            return btn;
+        }
+
+        private void RebuildGrid()
+        {
+            _grid.Clear();
+            _keyButtons.Clear();
+            if (_pages.Count == 0) return;
+            _pageIndex = Math.Clamp(_pageIndex, 0, _pages.Count - 1);
+            var page = _pages[_pageIndex];
+            bool wide = _allowed?.WholeWordPassword == true;
+            _grid.EnableInClassList("name-entry-grid-wide", wide);
+
+            for (int i = 0; i < page.Keys.Length; i++)
+            {
+                string glyph = page.Keys[i];
+                string display = glyph is " " or "\u3000" ? "␣" : glyph;
+                var btn = new Button(() =>
+                {
+                    _padMode = false;
+                    TypeGlyph(glyph);
+                    FocusInputEnd();
+                }) { text = display, focusable = false };
+                btn.AddToClassList("name-entry-key");
+                if (wide) btn.AddToClassList("name-entry-key-wide");
+                _grid.Add(btn);
+                _keyButtons.Add(btn);
+            }
+
+            if (_keyButtons.Count == 0) _inActions = true;
+            else _keyIndex = Math.Clamp(_keyIndex, 0, _keyButtons.Count - 1);
+            UpdateTabVisuals();
+            UpdateSelectionVisuals();
+        }
+
+        private void SwitchPage(int index)
+        {
+            if (_pages.Count <= 1) return;
+            _pageIndex = (index % _pages.Count + _pages.Count) % _pages.Count;
+            RebuildGrid();
+        }
+
+        private void OnTextChanged(ChangeEvent<string> e)
+        {
+            if (_suppressFilter || _session == null || _allowed == null) return;
+            _padMode = false;
+            UpdateHelp();
+            string filtered = NameEntryRules.FilterInput(e.newValue ?? "", _session, _allowed, out string warning);
+            if (filtered != (e.newValue ?? ""))
+            {
+                _suppressFilter = true;
+                _input.SetValueWithoutNotify(filtered);
+                _suppressFilter = false;
+                _input.SelectRange(filtered.Length, filtered.Length);
+            }
+            UpdateCounter();
+            if (warning.Length > 0) SetStatus(warning, isError: true);
+            else SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
+        }
+
+        private void OnInputKeyDown(KeyDownEvent e)
+        {
+            if (!_open) return;
+            if (e.keyCode is KeyCode.Return or KeyCode.KeypadEnter)
+            {
+                e.StopPropagation();
+                Submit();
+            }
+            else if (e.keyCode == KeyCode.Escape)
+            {
+                e.StopPropagation();
+            }
+        }
+
+        private void PollInput(double now)
+        {
+            var kb = Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.anyKey.wasPressedThisFrame)
+                {
+                    if (_padMode) { _padMode = false; UpdateHelp(); UpdateSelectionVisuals(); }
+                }
+                if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
+                {
+                    Submit();
+                    return;
+                }
+            }
+
+            var pad = Gamepad.current;
+            if (pad == null) return;
+
+            bool ps = pad is UnityEngine.InputSystem.DualShock.DualShockGamepad;
+            int dx = 0, dy = 0;
+            if (pad.dpad.left.isPressed || pad.leftStick.x.ReadValue() < -StickDeadzone) dx = -1;
+            else if (pad.dpad.right.isPressed || pad.leftStick.x.ReadValue() > StickDeadzone) dx = 1;
+            if (pad.dpad.up.isPressed || pad.leftStick.y.ReadValue() > StickDeadzone) dy = -1;
+            else if (pad.dpad.down.isPressed || pad.leftStick.y.ReadValue() < -StickDeadzone) dy = 1;
+
+            int moveDx = 0, moveDy = 0;
+            if (dx != 0 || dy != 0)
+            {
+                if (dx != _lastDx || dy != _lastDy)
+                {
+                    moveDx = dx; moveDy = dy;
+                    _nextRepeat = now + RepeatInitial;
+                }
+                else if (now >= _nextRepeat)
+                {
+                    moveDx = dx; moveDy = dy;
+                    _nextRepeat = now + RepeatRate;
+                }
+            }
+            _lastDx = dx;
+            _lastDy = dy;
+
+            bool south = pad.buttonSouth.wasPressedThisFrame;
+            bool east = pad.buttonEast.wasPressedThisFrame || pad.buttonWest.wasPressedThisFrame;
+            bool north = pad.buttonNorth.wasPressedThisFrame;
+            bool start = pad.startButton.wasPressedThisFrame;
+            int pageStep = pad.rightShoulder.wasPressedThisFrame ? 1 : pad.leftShoulder.wasPressedThisFrame ? -1 : 0;
+
+            if (moveDx != 0 || moveDy != 0 || south || east || north || start || pageStep != 0)
+            {
+                _playStation = ps;
+                ApplyPadStep(moveDx, moveDy, south, east, north, start, pageStep);
+            }
+        }
+
+        private void ApplyPadStep(int dx, int dy, bool south, bool east, bool north, bool start, int pageStep)
+        {
+            if (!_open || _session == null) return;
+            if (!_padMode)
+            {
+                _padMode = true;
+                _input.Blur();
+                UpdateHelp();
+            }
+            if (start) { Submit(); return; }
+            if (pageStep != 0 && _pages.Count > 1) { SwitchPage(_pageIndex + pageStep); return; }
+            if (east) { Backspace(); UpdateSelectionVisuals(); return; }
+            if (north)
+            {
+                if (_allowed is { HasSpace: true, WholeWordPassword: false })
+                    TypeGlyph(" ");
+                else
+                {
+                    _inActions = true;
+                    _actionIndex = Math.Max(0, _actionButtons.Count - 1);
+                }
+                UpdateSelectionVisuals();
+                return;
+            }
+            if (dx != 0 || dy != 0)
+            {
+                int cols = _allowed?.WholeWordPassword == true ? 3 : NameEntryRules.OskColumns;
+                NameEntryRules.MoveOsk(
+                    ref _inActions,
+                    ref _keyIndex,
+                    ref _actionIndex,
+                    _keyButtons.Count,
+                    _actionButtons.Count,
+                    cols,
+                    dx,
+                    dy);
+                UpdateSelectionVisuals();
+            }
+            if (south)
+            {
+                if (_inActions && _actionIndex >= 0 && _actionIndex < _actionButtons.Count)
+                    RunAction(_actionButtons[_actionIndex].Action);
+                else if (!_inActions && _pages.Count > 0 && _keyIndex >= 0 && _keyIndex < _pages[_pageIndex].Keys.Length)
+                    TypeGlyph(_pages[_pageIndex].Keys[_keyIndex]);
+                UpdateSelectionVisuals();
+            }
+        }
+
+        private void RunAction(NameEntryRules.OskAction action)
+        {
+            if (_session == null) return;
+            switch (action)
+            {
+                case NameEntryRules.OskAction.Space:
+                    TypeGlyph(" ");
+                    if (!_padMode) FocusInputEnd();
+                    break;
+                case NameEntryRules.OskAction.Backspace:
+                    Backspace();
+                    if (!_padMode) FocusInputEnd();
+                    break;
+                case NameEntryRules.OskAction.Default:
+                    SetText(_session.default_name ?? "", updateWarning: false);
+                    SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
+                    if (!_padMode) FocusInputEnd();
+                    break;
+                case NameEntryRules.OskAction.NextPage:
+                    SwitchPage(_pageIndex + 1);
+                    if (!_padMode) FocusInputEnd();
+                    break;
+                case NameEntryRules.OskAction.Confirm:
+                    Submit();
+                    break;
+            }
+        }
+
+        private void TypeGlyph(string glyph)
+        {
+            if (_session == null || _allowed == null) return;
+            if (_allowed.WholeWordPassword)
+            {
+                SetText(glyph, updateWarning: true);
+                return;
+            }
+            string current = _input.value ?? "";
+            int max = Math.Max(1, _session.max_chars);
+            if (current.Length >= max)
+            {
+                SetStatus($"Maximum {max} characters.", isError: true);
+                return;
+            }
+            SetText(current + glyph, updateWarning: true);
+        }
+
+        private void Backspace()
+        {
+            if (_session == null) return;
+            string current = _input.value ?? "";
+            if (current.Length == 0) return;
+            SetText(current.Substring(0, current.Length - 1), updateWarning: false);
+            SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
+        }
+
+        private void SetText(string value, bool updateWarning)
+        {
+            if (_session == null || _allowed == null) return;
+            string filtered = NameEntryRules.FilterInput(value ?? "", _session, _allowed, out string warning);
+            _suppressFilter = true;
+            _input.SetValueWithoutNotify(filtered);
+            _suppressFilter = false;
+            UpdateCounter();
+            if (updateWarning && warning.Length > 0) SetStatus(warning, isError: true);
+            else if (updateWarning) SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
+        }
+
+        private bool Submit()
+        {
+            if (!_open || _session == null || _allowed == null || _game == null) return false;
+            if (!NameEntryRules.ResolveForSubmit(_input.value ?? "", _session, _allowed, out string finalText, out string error))
+            {
+                _lastError = error;
+                SetStatus(error, isError: true);
+                return false;
+            }
+            if (!_game.SubmitNameEntry(finalText, out string nativeError))
+            {
+                _lastError = nativeError;
+                SetStatus(nativeError, isError: true);
+                return false;
+            }
+            _lastError = "";
+            if (_host != null) Close(_host, Time.realtimeSinceStartupAsDouble, keepReleaseGuard: true);
+            return true;
+        }
+
+        private void UpdateCounter()
+        {
+            int len = (_input.value ?? "").Length;
+            int max = _session != null ? Math.Max(1, _session.max_chars) : 8;
+            Ui.Text(_counter, $"{len} / {max}");
+            _counter.EnableInClassList("name-entry-counter-full", len >= max);
+        }
+
+        private void SetStatus(string text, bool isError)
+        {
+            Ui.Text(_status, text);
+            _status.EnableInClassList("name-entry-status-error", isError);
+        }
+
+        private void UpdateHelp()
+        {
+            string help = !_padMode ? KeyboardHelp : (_playStation ? PlayStationHelp : XboxHelp);
+            Ui.Text(_help, help);
+        }
+
+        private void UpdateTabVisuals()
+        {
+            for (int i = 0; i < _tabButtons.Count; i++)
+                _tabButtons[i].EnableInClassList("name-entry-tab-selected", i == _pageIndex);
+        }
+
+        private void UpdateSelectionVisuals()
+        {
+            for (int i = 0; i < _keyButtons.Count; i++)
+                _keyButtons[i].EnableInClassList("name-entry-selected", _padMode && !_inActions && i == _keyIndex);
+            for (int i = 0; i < _actionButtons.Count; i++)
+                _actionButtons[i].Button.EnableInClassList("save-button-selected", _padMode && _inActions && i == _actionIndex);
+        }
+
+        private void FocusInputEnd()
+        {
+            _input.Focus();
+            int len = (_input.value ?? "").Length;
+            _input.SelectRange(len, len);
+        }
+
+        // ---- Self-test hooks ----
+        internal void SetTextForTest(string value)
+        {
+            if (!_open) return;
+            SetText(value, updateWarning: true);
+        }
+
+        internal bool SubmitForTest() => Submit();
+
+        internal void PadStepForTest(int dx, int dy, bool south = false, bool east = false, bool north = false, bool start = false, int pageStep = 0)
+            => ApplyPadStep(dx, dy, south, east, north, start, pageStep);
+    }
+}
