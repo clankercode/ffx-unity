@@ -608,6 +608,10 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **WebSocket dial:** no retry on an HTTP 4xx ("The server refused the address (404): check the path"). 408 and 429
   count as busy: they're retried within the dial budget, then read "The server is busy (429): try again shortly".
 - **For a future FFXU client:** follow these three. Nothing changes now (FFXU has no multiplayer client yet).
+- **The browser matches it (2026-12-05, PROMO62 on ffx-wasm merge-perf1 `e6e74c0`), with one more rule:** a relay at
+  its connection limit (Error `not_allowed`, or Close 1008 `limit` or 4012) reads "The server is busy: try again
+  shortly" and isn't retried. Also, hunter and prey don't see each other's mark toasts. No protocol change. A
+  future FFXU client mirrors both rules.
 
 ## 2026-12-04: battle parity rules v1 (mod main `c5b076c`)
 
