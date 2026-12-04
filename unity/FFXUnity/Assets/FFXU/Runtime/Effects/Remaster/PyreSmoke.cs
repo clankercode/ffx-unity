@@ -332,7 +332,9 @@ namespace FFXU.Runtime.Effects.Remaster
                     // the light's quad: its flare fits inside and fades to nothing before its edge. Its size follows the
                     // burst's on the screen (a far, small burst has small lights, so they don't merge into one blob)
                     float share = b.Radius / Mathf.Max(1e-3f, dist * pxPerDist * 540f);
-                    float size = 56 * f.Size * Mathf.Clamp(share / DesignFlight, 0.55f, 1.2f);
+                    // the quad is as big as the light reaches (its glow and halo are gone by about 28 px of 540): every pixel of it
+                    // is paid for, and a burst has a dozen
+                    float size = 32 * f.Size * Mathf.Clamp(share / DesignFlight, 0.55f, 1.2f);
                     Quad(head, right, up, size * px, new Vector4(0, 0, age, 1), new Vector4(f.Hue, f.Seed, light, size));
                     lights++;
                 }
