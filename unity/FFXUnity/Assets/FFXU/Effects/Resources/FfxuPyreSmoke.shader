@@ -97,7 +97,7 @@ Shader "FFXU/Remaster/PyreSmoke"
             {
                 float s = 0.5 + 0.5 * sin(6.2832 * t);
                 float u = 0.5 + 0.5 * sin(6.2832 * (t * 0.63 + 0.2));
-                float3 a = float3(0.05, 0.8, 1.0), b = float3(0.35, 0.25, 1.0), c = float3(1.0, 0.25, 0.75), d = float3(0.1, 1.0, 0.65);
+                float3 a = float3(0.0, 0.85, 1.0), b = float3(0.3, 0.35, 1.0), c = float3(0.95, 0.3, 1.0), d = float3(0.15, 1.0, 0.7);
                 return lerp(lerp(a, b, s), lerp(c, d, s), u);
             }
             // a line's strength at a distance of d pixels from it, w pixels wide: about one pixel or more, never aliased
@@ -105,57 +105,76 @@ Shader "FFXU/Remaster/PyreSmoke"
 
             float3 Smoke(float4 a, float4 b, float2 fpv)
             {
-                float across = a.x, share = a.y, made = a.z;
+                // across comes times the half-width (b.w), both interpolated: a ribbon piece is a trapezoid, and across
+                // interpolated alone kinked at the triangles' diagonal
+                float across = clamp(a.x / max(b.w, 1e-6), -1, 1), share = a.y, made = a.z;
                 float hue = b.x, seed = b.y, lit = b.z;
                 float t = _PyreTime;
-                // the envelope: full along the middle, nothing at the ribbon's edges, the head end opening and the tail
-                // fading as the smoke thins out
-                // an irregular edge: the smoke's width breathes along the trail
-                float edge = 1.0 + 0.45 * Noise(float3(a.z * 2.3 + b.y * 31.0, sign(across) * 2.0, _PyreTime * 0.3));
-                float ax = abs(across) * edge;
-                float env = exp(-ax * ax * 2.2) * smoothstep(1.0, 0.72, abs(across)) * smoothstep(1.05, 0.6, ax);
-                env *= pow(saturate(1 - share), 1.35) * saturate(share * 30 + 0.15);
-                // the light's own wake: a thin glowing core along the newest smoke, so a light is never without its trail
-                float wake = exp(-Sqr(across / 0.22)) * exp(-share * 9.0) * lit;
-                if (env * lit < 0.002 && wake < 0.002) return 0;
+                // what a pixel spans: across units (fpv.y / 1.6) and seconds of the fly's age along the trail (fpv.x / 3.1)
+                float fa = max(fpv.y / 1.6, 1e-4), fm = max(fpv.x / 3.1, 1e-6);
+                // strong by the light, gone at the tail; the ribbon's own edges never show
+                float fade = pow(saturate(1 - share), 1.4) * saturate(share * 40 + 0.25) * lit;
+                float edges = smoothstep(1.0, 0.8, abs(across));
+                if (fade * edges < 0.002) return 0;
 
-                // the smoke's own coordinates: when it was made (along), across, and time; it curls more as it ages
+                // the smoke's own coordinates: when it was made (along), across, and time
                 float3 p = float3(made * 3.1 + seed * 41.0, across * (1.1 + 0.6 * share), t * 0.42 + seed * 17.0);
-                // the pixel's footprint in these units (before the warp, which only stretches it a little)
                 float fp = max(fpv.x, fpv.y);
-                float curl = 0.35 + 1.5 * share;
-                float3 w = float3(Fbm(p * 0.8 + float3(3.2, 7.1, 0), 2, fp), Fbm(p * 0.8 + float3(9.4, 1.3, 4.7), 2, fp), 0);
-                float3 q = p + curl * float3(w.x, w.y, 0.4 * w.x);
-                float n = Fbm(q, 4, fp) * 1.15 + 0.5;                   // about 0..1
-                float body = saturate((Fbm(q * 0.55 + float3(11, 5, 2), 2, fp) + 0.04) * 2.8);
+                float2 w = float2(Fbm(p * 0.8 + float3(3.2, 7.1, 0), 2, fp), Fbm(p * 0.8 + float3(9.4, 1.3, 4.7), 2, fp));
 
-                // filaments: the slice through the smoke's iso-surfaces, at three levels. Their width is set in the
-                // noise's own units, widened by the pixel's footprint there, so they stay smooth from pixel to pixel
-                // (screen derivatives of the warped noise flickered and left single dark pixels); where the
-                // footprint is large they fade into the smoke's body.
+                // the strands: four threads of light braided round the trail, one at the light, unwinding and
+                // curling as the smoke ages. Each is a line about a pixel wide where it is new (the laser's cut),
+                // softer and dimmer as it spreads; the one turned toward the camera is the brighter.
+                float3 col = 0;
+                float spread = 0.6 * pow(share, 0.6);
+                float wpx = 0.9 + 5.0 * share;
+                float norm = 1.0 / (0.5 + 0.5 * wpx);
+                [unroll] for (int j = 0; j < 4; j++)
+                {
+                    float sj = frac(seed * 7.13 + j * 0.618034);
+                    float rate = 5.0 + 5.0 * frac(sj * 3.7);
+                    float ang = 6.2832 * sj + rate * made
+                        + (2.0 + 2.5 * frac(sj * 9.1)) * share * ((j & 1) ? -1.0 : 1.0);
+                    // where the trail is foreshortened the twist turns faster than a pixel can show (it sawed back
+                    // and forth): there the strand's swing gives way to a wider, softer band over the same span
+                    float keep = saturate(1.3 - rate * fm * 2.5);
+                    float off = spread * (0.8 * cos(ang) * keep + w.x * (0.25 + 0.6 * share));
+                    float d = abs(across - off) / fa;
+                    float facing = lerp(0.75, 0.55 + 0.45 * sin(ang), keep);
+                    float wj = wpx + (1 - keep) * 0.8 * spread / fa;
+                    float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj);
+                    col += Pal(hue + 0.21 * j + share * 0.55 + t * 0.05 + w.y * 0.35) * strand * norm * facing;
+                }
+                col *= 3.2;
+
+                // the smoke the strands leave, sliced by the light: faint caustic lines of the warped noise, growing
+                // as the smoke spreads, broken where the smoke is thin
+                float3 q = p + (0.35 + 1.5 * share) * float3(w.x, w.y, 0.4 * w.x);
+                float n = Fbm(q, 4, fp) * 1.15 + 0.5;
+                float body = saturate((Fbm(q * 0.55 + float3(11, 5, 2), 2, fp) + 0.02) * 3.0);
                 float sharp = saturate(1.25 - fp * 2.2);
-                float sig = 0.022 + 0.03 * share + 0.06 * fp;
-                float f1 = exp(-Sqr((n - 0.50) / sig));
-                float f2 = exp(-Sqr((n - 0.34) / (sig * 1.4))) * 0.55;
-                float f3 = exp(-Sqr((n - 0.66) / (sig * 1.4))) * 0.45;
-                float fil = (f1 + f2 + f3) * body * sharp;
-                // the smoke's soft body between them, and what fine lines average to
-                float haze = smoothstep(0.35, 0.8, n) * body * (0.16 + 0.35 * (1 - sharp));
+                float sig = 0.018 + 0.03 * share + 0.06 * fp;
+                float fil = (exp(-Sqr((n - 0.5) / sig)) + 0.45 * exp(-Sqr((n - 0.35) / (sig * 1.3)))) * body * sharp;
+                float haze = smoothstep(0.4, 0.9, n) * body * (0.22 + 0.3 * (1 - sharp));
+                float sheet = exp(-Sqr(across) * 2.0) * smoothstep(0.0, 0.25, share);
+                col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * (fil * 5.5 + haze * 2.0) * sheet;
 
-                // the laser line: where the light has just passed, a hard bright line through the smoke's density,
-                // about a pixel and a half wide (fpv.y / 1.6: the across units a pixel spans)
-                float fa = max(fpv.y / 1.6, 1e-4);
-                float wob = 0.12 * Fbm(float3(made * 5.0 + seed * 7.0, t * 0.5, 3.0), 2);
-                float laser = Line(abs(across - wob) / fa, 1.3) * Sqr(saturate(1 - share * 3.2)) * (0.35 + 0.9 * smoothstep(0.35, 0.65, n));
+                // motes: now and then a glint caught in the smoke, twinkling
+                float cell = floor(made * 12.0);
+                uint hm = Hash(uint3((int)cell + 4096, (uint)(seed * 65536.0), 7u));
+                float hr = (hm & 1023u) / 1023.0;
+                if (hr > 0.72)
+                {
+                    float mc = (cell + 0.3 + 0.4 * ((hm >> 10) & 255u) / 255.0) / 12.0;
+                    float ac = spread * (((hm >> 18) & 255u) / 127.5 - 1.0);
+                    float dm = (made - mc) / fm, da = (across - ac) / fa;
+                    float tw = pow(saturate(sin(t * (3.0 + 5.0 * hr) + hr * 60.0)), 3.0) * saturate(share * 4);
+                    col += exp(-(dm * dm + da * da) / 1.6) * tw * 2.2 * lerp(Pal(hue + hr), 1, 0.5);
+                }
 
-                float h = hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6;
-                float3 film = Pal(h);
-                // brighter near the light: the energy it has just left there
-                float near = 1.0 + 1.6 * Sqr(saturate(1 - share * 1.8));
-                float3 col = film * (fil * 4.2 * near + haze * 1.3) + lerp(film, 1, 0.55) * laser * 2.6;
-                // the filaments' hearts go a little toward white, as a bright laser line does
-                col += f1 * body * 0.35 * saturate(1 - share * 1.5);
-                return col * env * lit + wake * 0.55 * lerp(Pal(hue + t * 0.05), 1, 0.4);
+                // the light's own wake: the strands meet in a bright thread just behind it
+                float wake = exp(-Sqr(across / max(0.12, fa * 1.2))) * exp(-share * 14.0) * lit;
+                return col * fade * edges + wake * 0.8 * lerp(Pal(hue + t * 0.05), 1, 0.5);
             }
 
             float3 Light(float4 a, float4 b)
@@ -165,21 +184,24 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float rn = length(xy);
                 float window = smoothstep(1.0, 0.7, rn);
                 if (window <= 0) return 0;
-                float2 px = xy * extent;
-                float r = rn * extent;
                 float t = _PyreTime;
-                float pulse = 0.72 + 0.2 * sin(t * 5.1 + seed * 40) + 0.08 * sin(t * 13.7 + seed * 13);
-                float3 tint = lerp(Pal(hue + t * 0.05), 1, 0.15);
+                // each breathes in its own time, like something alive
+                float breath = 0.5 + 0.5 * sin(t * (2.4 + 2.2 * seed) + seed * 40);
+                float pulse = 0.7 + 0.3 * breath + 0.06 * sin(t * 13.7 + seed * 13);
+                float2 px = xy * extent;
+                float r = rn * extent / (0.85 + 0.25 * breath);
+                float3 tint = Pal(hue + t * 0.05);
                 float3 col = 0;
-                col += exp(-Sqr(r / 3.2)) * 5.0;                            // the white heart
-                col += exp(-Sqr(r / 8.0)) * 1.2 * tint;                       // its glow
-                col += exp(-Sqr(r / 17.0)) * 0.3 * tint;                     // the halo, gone well before the quad's edge
-                // faint cross streaks, the horizontal one longer
-                col += (exp(-Sqr(px.y / 0.9)) * exp(-abs(px.x) / 15.0) * 0.2 + exp(-Sqr(px.x / 0.9)) * exp(-abs(px.y) / 9.0) * 0.08) * lerp(tint, 1, 0.4);
-                // a broken rainbow ring, faint: arcs, not a plain circle
+                col += exp(-Sqr(r / 1.8)) * 4.5;                              // the white heart, small
+                col += exp(-Sqr(r / 4.5)) * 1.3 * tint;                       // its glow, in its own colour
+                col += exp(-r / 6.0) * 0.18 * tint;                            // the corona
+                col += exp(-Sqr(r / 16.0)) * 0.05 * tint;                     // the halo, gone well before the quad's edge
+                // a faint level streak, as a lens draws from a bright point
+                col += exp(-Sqr(px.y / 0.7)) * exp(-abs(px.x) / 20.0) * 0.14 * lerp(tint, 1, 0.3);
+                // a broken rainbow ring, very faint: arcs, not a plain circle
                 float ang = atan2(px.y, px.x);
                 float arcs = saturate(0.5 + 0.8 * sin(ang * 3.0 + seed * 30 + t * 0.7));
-                col += exp(-Sqr((r - 30.0) / 1.8)) * arcs * arcs * 0.035 * Pal(ang * 0.16 + hue);
+                col += exp(-Sqr((length(px) - 30.0) / 1.8)) * arcs * arcs * 0.03 * Pal(ang * 0.16 + hue);
                 return col * lit * pulse * window;
             }
 
