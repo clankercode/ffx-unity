@@ -111,6 +111,9 @@ namespace FFXU.Runtime
             _camera.allowHDR = false;
             _camera.allowMSAA = false;
             _camera.nearClipPlane = .5f; // The snapshot exposes far only, as in gd-ffx.
+            // Layer 31 is the showcase and a character claimed for the next room. Skip it here: the loading
+            // screen also clears it, but only after it has staged a model, and not at all with the screen off.
+            _camera.cullingMask &= ~(1 << HiddenLayer);
             var additional = _camera.GetUniversalAdditionalCameraData();
             additional.renderPostProcessing = false;
             additional.requiresColorOption = CameraOverrideOption.On;
@@ -368,6 +371,11 @@ namespace FFXU.Runtime
 
         private readonly HashSet<string> _unreadable = new();
         private readonly Dictionary<string, int> _instantiateFails = new();
+        /// <summary>Instances claimed for the incoming room, not yet on a live slot (the old picture still uses those).</summary>
+        private readonly Dictionary<ushort, ActorNode> _claimed = new();
+        private readonly HashSet<ushort> _claimKeep = new();
+        private readonly List<ushort> _claimDrop = new();
+        private string _claimLevel = "";
 
         /// <summary>A model the library or Unity's own read has given up on (not waited for).</summary>
         private bool Unreadable(string model) =>
@@ -389,6 +397,8 @@ namespace FFXU.Runtime
                 if (a.Model != model || a.Instance == null) continue;
                 if (!_liveSlots.Contains(pair.Key)) n++;
             }
+            foreach (var pair in _claimed)
+                if (pair.Value.Model == model && pair.Value.Instance != null) n++;
             return n;
         }
 
@@ -407,6 +417,15 @@ namespace FFXU.Runtime
         private void PrepareIncoming(GameStateView view)
         {
             if (_noHold || _library == null) return;
+            // A new room gets its own two tries. Two failures hours apart must not make a model pop in forever.
+            var incoming = view.Current?.World.Level ?? "";
+            if (incoming != _claimLevel)
+            {
+                _claimLevel = incoming;
+                ReleaseClaims();
+                _unreadable.Clear();
+                _instantiateFails.Clear();
+            }
             NoteLive(view);
             DrainStaging();
             var need = new Dictionary<string, int>();
@@ -430,31 +449,69 @@ namespace FFXU.Runtime
                 StartStage(pair.Key, asset.Result);
                 started++;
             }
-            // Put a staged instance on the slot now, hidden. The reveal counts a spare as ready; if the pool
+            // Hold a staged instance aside, not on the live slot. The reveal counts it as ready; if the pool
             // drops it before the room is shown, the first frame has no instance (n032 on the way back to the village).
+            // Replacing the slot here would take the old room's character out of the picture still on screen.
             ClaimForHold(view);
         }
 
         private const int HiddenLayer = 31;
 
-        /// <summary>Claims a staged or pooled instance onto each shown slot, on the layer the world camera skips.</summary>
+        /// <summary>Claims a staged or pooled instance for each shown slot. The old picture keeps its own nodes.</summary>
         private void ClaimForHold(GameStateView view)
         {
+            _claimKeep.Clear();
             foreach (var f in view.Actors())
             {
                 var a = f.Actor;
                 if (!f.Shown || a.Model.Length == 0 || Unreadable(a.Model)) continue;
-                if (_actors.TryGetValue(a.Slot, out var held) && held.Model == a.Model && held.Instance != null) continue;
-                if (TakeStaged(a.Model, a.Id) is not { } staged) continue;
-                if (held != null && held != staged)
+                if (_actors.TryGetValue(a.Slot, out var live) && live.Model == a.Model && live.Instance != null) continue;
+                _claimed.TryGetValue(a.Slot, out var already);
+                if (already != null && already.Model == a.Model && already.Instance != null)
                 {
-                    if (held.Loading != null) _spareLoads.Add(held);
-                    else Destroy(held.Root);
+                    _claimKeep.Add(a.Slot);
+                    continue;
                 }
+                if (TakeStaged(a.Model, a.Id) is not { } staged) continue;
+                if (already != null) ReleaseNode(already);
                 SetLayer(staged.Root, HiddenLayer);
-                staged.Root.SetActive(true);
-                _actors[a.Slot] = staged;
+                staged.Root.SetActive(false);
+                _claimed[a.Slot] = staged;
+                _claimKeep.Add(a.Slot);
             }
+            _claimDrop.Clear();
+            foreach (var pair in _claimed)
+                if (!_claimKeep.Contains(pair.Key)) _claimDrop.Add(pair.Key);
+            foreach (var slot in _claimDrop)
+            {
+                ReleaseNode(_claimed[slot]);
+                _claimed.Remove(slot);
+            }
+        }
+
+        /// <summary>Puts claimed instances on their slots. The old picture has had its last frame.</summary>
+        private void InstallClaims()
+        {
+            foreach (var pair in _claimed)
+            {
+                if (_actors.TryGetValue(pair.Key, out var held) && held != pair.Value) ReleaseNode(held);
+                _actors[pair.Key] = pair.Value;
+            }
+            _claimed.Clear();
+        }
+
+        private void ReleaseClaims()
+        {
+            foreach (var pair in _claimed) ReleaseNode(pair.Value);
+            _claimed.Clear();
+        }
+
+        /// <summary>An instance goes back to the pool. An empty node is destroyed. Cloth is kept with the instance.</summary>
+        private void ReleaseNode(ActorNode n)
+        {
+            if (n.Instance != null) Pool(n);
+            else if (n.Loading != null) _spareLoads.Add(n);
+            else Destroy(n.Root);
         }
 
         private static void SetLayer(GameObject root, int layer)
@@ -662,6 +719,8 @@ namespace FFXU.Runtime
         private void UpdateActors(GameStateView view)
         {
             int models = 0, posed = 0, pending = 0, attaches = 0;
+            // The hold parked these off the live slots. Put them on now, and pool the picture that just ended.
+            InstallClaims();
             // Hand models the new room does not use back first, so its party takes them instead of loading copies.
             RetireUnseen(view);
             DrainSpareLoads();
@@ -674,7 +733,7 @@ namespace FFXU.Runtime
                 else if (n == null || n.Id != a.Id || n.Model != a.Model)
                 {
                     if (n != null) Pool(n);
-                    n = Rent(a.Model, a.Id);
+                    n = Rent(a.Model, a.Id, f.Shown);
                     _actors[a.Slot] = n;
                 }
                 // A slot can already have an empty node while a spare instance sits staged. The reveal counts that
@@ -711,7 +770,7 @@ namespace FFXU.Runtime
                 }
                 if (n.Instance == null && a.Model.Length != 0 && !_library!.Failed("chr", a.Model) && f.Shown) pending++;
                 n.Root.SetActive(f.Shown && n.Instance != null && !HideCharacters);
-                if (n.Instance != null && f.Shown) SetLayer(n.Root, 0);
+                if (n.Instance != null && f.Shown && n.Root.layer != 0) SetLayer(n.Root, 0);
                 if (!f.Shown || n.Instance == null) continue;
                 n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
@@ -844,9 +903,10 @@ namespace FFXU.Runtime
             }
         }
 
-        private ActorNode Rent(string model, ushort id)
+        private ActorNode Rent(string model, ushort id, bool shown)
         {
-            if (TakeStaged(model, id) is { } staged) return staged;
+            // A hidden actor must not take the spare the reveal counted for a shown one.
+            if (shown && TakeStaged(model, id) is { } staged) return staged;
             var root = new GameObject("Actor " + model);
             root.transform.SetParent(transform, false);
             return new ActorNode(root, id, model);
