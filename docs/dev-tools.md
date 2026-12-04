@@ -18,6 +18,24 @@
 
 **Character size.** A model is drawn at the size in its root matrix, as the game's own drawing does (`StateView3D.RootScale`). Checked in a picture on a real GPU: Valefor, 4.00, beside Yuna in battle 34. Known, not verified in a picture: `f010` in `mcfr11` (developer save 80), whose root matrix gives 1.30. Not tested: large fiends and airships. Every other character seen in the lane's runs (the party, people, objects, weapons, one fiend) had 1.00.
 
+## Ragdoll check
+
+KO'd fighters fall as ragdolls in the Remastered look (lane R5, `Runtime/Battle/Ragdolls/README.md`). The setting is "KO'd fighters: Ragdoll / Classic" on the Game page; `--ragdolls=on|off` overrides it for a run, and `--look=classic` always keeps the game's own behaviour.
+
+`--selftest-ragdolls` checks it in battle 34 with Yuna, Tidus and Wakka, on the test box only:
+
+```sh
+tools/xleft.sh run --headless --timeout 300 -- --devsave=12 --language=en --assume-focus --selftest-ragdolls \
+  --battle=34,0,0 --party=01000405ff020306 --ragdoll-shots=r5
+tools/xleft.sh fetch <stamp>/data/r5
+```
+
+- **The KO is drawing-only.** FFXU draws Tidus as KO'd; the game's Tidus is not KO'd and fights on. The check never writes to the game. It drives the battle as a player would: the menus and the game's own boosters.
+- **Steps:** the fall, where it checks that the body rests on the floor inside the arena. Then ragdolls off and on again while the body lies. Then Yuna summons Valefor: the body must stay put and be pushed when Valefor lands. Then Valefor is dismissed and the party comes back. Then the revive: the body gets up where it lies and runs back, the hand-back's jump is measured, and it must come before Tidus's next command. Last, the battle goes on to its end with the boosters.
+- Once a second it logs the game's state (`game update ... battlers ... order ... the game's positions`): the update, HP, CTB, the turn order and the game's positions keep advancing across every switch. Each check prints `check ok:` or `check FAILED:`, and the run ends with `PASS` or `FAIL`.
+- `--ragdoll-clip=DIR` saves every drawn frame of the fall, the aeon's landing and the way back. The frame rate is capped at 60, so there is one picture per 16.7 ms of game time. Each frame's game time is in `DIR/frames.csv`. Encode a clip with `ffmpeg -framerate 60`.
+- `--ragdoll-cost=S` KOs all three fighters in the drawing instead. It measures S seconds with ragdolls on, then S seconds with them off: the frame time, the ragdolls' own time a frame and what they allocate. Use it on a GPU run (`tools/xleft.sh run --timeout 180 --size 1920x1080 -- ...`).
+
 ## Benchmarks
 
 Build a Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`) and set `FFXU_GUI_ISOLATION` to the directory of the `isolating-gui-runs` skill. Then:

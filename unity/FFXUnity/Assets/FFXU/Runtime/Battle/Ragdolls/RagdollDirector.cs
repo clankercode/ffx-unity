@@ -275,7 +275,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private bool Fall(StateView3D world, GameStateView view, Snapshot s, Actor a, int battler)
         {
             var model = RagdollModels.Of(world, a.Slot, a.Model, _bones, _parents, _elements, _rests);
-            if (model?.Plan is not { } plan || world.ActorRoot(a.Slot) is not { } root || world.ActorModel(a.Slot) is not { } instance) return false;
+            if (model?.Plan is not { } plan || world.ActorRoot(a.Slot) is not { } root) return false;
             // a fighter that is not drawn (off the field for an aeon) has no pose to fall from: it falls once shown
             if (!root.gameObject.activeInHierarchy) return false;
             if (_bodies.Count == 0) { _clock.Reset(); _clock.Advance(s.Update); }
@@ -292,8 +292,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             body.Over.Position = new Vector3[n]; body.Over.Rotation = new Quaternion[n]; body.Over.Scale = new Vector3[n];
             body.Over.Direct = true; body.Over.Weight = 1;
             body.KoTurn = root.rotation;
-            if (!model.ForwardKnown) model.Forward = Facing(s, a, root);
-            var rig = new RagdollRig(plan, body.Bones, model.Bind, instance.Root.transform.localToWorldMatrix, _world!.transform, false, BodyMass, _material);
+            if (!RagdollModel.PartyForwardKnown && Facing(s, a, root) is { } forward)
+            {
+                RagdollModel.PartyForward = forward; RagdollModel.PartyForwardKnown = true;
+                Debug.Log($"ffx ragdolls: the party's models face {forward:F2} in their root's space");
+            }
+            var rig = new RagdollRig(plan, body.Bones, _world!.transform, false, BodyMass, _material);
             body.Rig = rig;
             // what the body was doing (the game's own motion of its root), and a stagger away from the fiends
             var velocity = Vector3.zero;
@@ -330,13 +334,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.zero;
         }
 
-        /// <summary>The model's forward in its root's space, until a run shows it: a fighter at its spot faces the fiends.</summary>
-        private static Vector3 Facing(Snapshot s, Actor a, Transform root)
+        /// <summary>The model's forward in its root's space: a fighter at its spot faces the fiends (null without fiends).</summary>
+        private static Vector3? Facing(Snapshot s, Actor a, Transform root)
         {
             var away = AwayFromFiends(s, a);
-            if (away == Vector3.zero) return Vector3.forward;
+            if (away == Vector3.zero) return null;
             var local = root.InverseTransformDirection(-away); local.y = 0;
-            return local.sqrMagnitude > 1e-6f ? local.normalized : Vector3.forward;
+            return local.sqrMagnitude > 1e-6f ? local.normalized : null;
         }
 
         /// <summary>The physics world of a battle: the floor at the party's feet, the arena around the fighters.</summary>
@@ -504,9 +508,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (near && pusher == null && !built)
                 {
                     var model = RagdollModels.Of(world, a.Slot, a.Model, _bones, _parents, _elements, _rests);
-                    if (model?.Plan is { } plan && world.ActorModel(a.Slot) is { } instance)
+                    if (model?.Plan is { } plan)
                     {
-                        pusher = new RagdollRig(plan, _bones, model.Bind, instance.Root.transform.localToWorldMatrix, _world!.transform, true, BodyMass);
+                        pusher = new RagdollRig(plan, _bones, _world!.transform, true, BodyMass);
                         _pushers[a.Slot] = pusher;
                         built = true;
                     }
@@ -586,7 +590,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 body.LieScale[i] = t.localScale;
                 body.Drawn[i] = t.position;
             }
-            body.LiePoint = body.Over.RootPosition;
+            // where the model's root is now: the bones' local poses were taken about it
+            if (world.ActorRoot(a.Slot) is { } now_) { body.LiePoint = now_.position; body.KoTurn = now_.rotation; }
+            else body.LiePoint = body.Over.RootPosition;
             rig.Destroy();
             body.Rig = null;
             body.Returning = true;
@@ -666,7 +672,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             var gameTurn = GameRootTurn(view, a);
             var place = Vector3.Lerp(game, body.LiePoint, offset);
             var dir = game - body.LiePoint; dir.y = 0;
-            var forward = gameTurn * body.Model.Forward; forward.y = 0;
+            var forward = gameTurn * RagdollModel.PartyForward; forward.y = 0;
             var face = dir.sqrMagnitude > 1e-4f && forward.sqrMagnitude > 1e-6f ? Quaternion.FromToRotation(forward.normalized, dir.normalized) * gameTurn : gameTurn;
             Quaternion turn;
             if (progress < body.Way.Rise) turn = Quaternion.Slerp(body.KoTurn, face, RagdollReturn.Smooth(progress / body.Way.Rise));
@@ -745,22 +751,25 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (view.Previous is not { } prev) return;
             foreach (var a in s.Actors)
             {
-                if (a.Kind != 0 || a.Hidden != 0 || a.Alpha <= 0) continue;
+                if (a.Kind != 0 || !RagdollModel.PartyForwardKnown) continue;
                 if (FindActor(prev, a.Slot, a.Id) is not { } before || !view.Interpolates(before, a)) continue;
                 var d = GameStateView.FieldPoint(a.Position) - GameStateView.FieldPoint(before.Position); d.y = 0;
                 float speed = d.magnitude * 30f;
                 if (speed < RunningSpeed) continue;
                 var body = Find(a.Id - 1);
-                if (body is { Returning: true }) continue;
+                // the game's pose is decoded only for a model drawn (a KO'd fighter's body is drawn while it lies)
+                if (body is { Returning: true } || body == null && !GameStateView.Drawn(a)) continue;
+                // a run faces the way it goes (a hop back to the spot after an attack does not)
+                var facing = GameStateView.FieldTransform(a.World).Rotation * RagdollModel.PartyForward; facing.y = 0;
+                if (Vector3.Dot(facing.normalized, d / d.magnitude) < .6f) continue;
                 var model = body?.Model ?? RagdollModels.Of(world, a.Slot, a.Model, _bones, _parents, _elements, _rests);
                 if (model == null) continue;
                 int n = model.Bones;
                 if (_position.Length < n) { _position = new Vector3[n]; _rotation = new Quaternion[n]; _scale = new Vector3[n]; }
                 if (!world.GamePose(a.Slot, _position, _rotation, _scale)) continue;
+                bool had = model.HasRun;
                 model.Record(s.Update, speed, _position, _rotation);
-                var local = Quaternion.Inverse(GameStateView.FieldTransform(a.World).Rotation) * d.normalized;
-                local.y = 0;
-                if (local.sqrMagnitude > 1e-6f) { model.Forward = local.normalized; model.ForwardKnown = true; }
+                if (!had && model.HasRun) Debug.Log($"ffx ragdolls: {a.Model}'s run seen at update {s.Update} ({speed:F0} units/s)");
             }
         }
     }

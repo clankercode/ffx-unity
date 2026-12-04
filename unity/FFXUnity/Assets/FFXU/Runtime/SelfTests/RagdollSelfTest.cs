@@ -214,6 +214,7 @@ namespace FFXU.Runtime
                     break;
                 }
                 case Step.Summon:
+                    if (_deadline <= 0) _deadline = now + 90;
                     Progress("choosing Summon for Yuna");
                     if (Aeon(s) != null)
                     {
@@ -251,6 +252,7 @@ namespace FFXU.Runtime
                 }
                 case Step.Dismiss:
                 {
+                    if (_deadline <= 0) _deadline = now + 60;
                     var aeon = Aeon(s);
                     Progress("dismissing the aeon");
                     if (aeon == null || !GameStateView.Drawn(aeon)) { Next(Step.Back, now); break; }
@@ -479,7 +481,6 @@ namespace FFXU.Runtime
             if (press == Right) _rights++;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
-            _lastProgress = now;
         }
 
         private static UiText? Text => BattleData.Shared.Text;
@@ -559,18 +560,15 @@ namespace FFXU.Runtime
                 _frame++;
                 _pending++;
                 int w = rt.width, h = rt.height;
-                var format = rt.graphicsFormat;
                 AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
                 {
                     RenderTexture.ReleaseTemporary(rt);
                     if (request.hasError) { _pending--; return; }
                     var data = new NativeArray<byte>(request.GetData<byte>(), Allocator.Persistent);
-                    bool flip = SystemInfo.graphicsUVStartsAtTop;
                     System.Threading.Tasks.Task.Run(() =>
                     {
                         try
                         {
-                            if (flip) Flip(data, w, h);
                             var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 88);
                             File.WriteAllBytes(file, jpg.ToArray());
                             jpg.Dispose();
@@ -578,19 +576,6 @@ namespace FFXU.Runtime
                         finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _pending); }
                     });
                 });
-            }
-            private static void Flip(NativeArray<byte> data, int w, int h)
-            {
-                int row = w * 4;
-                var temp = new byte[row];
-                var a = new byte[row];
-                for (int y = 0; y < h / 2; y++)
-                {
-                    NativeArray<byte>.Copy(data, y * row, temp, 0, row);
-                    NativeArray<byte>.Copy(data, (h - 1 - y) * row, a, 0, row);
-                    NativeArray<byte>.Copy(a, 0, data, y * row, row);
-                    NativeArray<byte>.Copy(temp, 0, data, (h - 1 - y) * row, row);
-                }
             }
         }
 
