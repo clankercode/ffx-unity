@@ -5,25 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Battle UI
 
-- **Commands the game has locked aren't greyed out** (owner, 2026-12-04, build 017: "some tutorial sequences lock
-  what the player does, but the greyed-out status for menu stuff isn't applied, so you can't tell what you're meant
-  to do"). `Runtime/UI/BattleMenuView.cs` builds its rows from `Menus.BattleIds` alone (the ids, `u16` each) and
-  passes no enabled list to `Menu.Present`, so every row looks usable. Find where the game keeps each row's usable
-  state: the battle command window's record, the per-command flags, the tutorial's lock, and what the game uses to
-  draw a row grey. Add it to the snapshot (`Api/GameStateApi.g.cs`, native), then grey those rows as
-  `BattleEndView` already does with its `_heldEnabled` list. Check the same in the field menus and the shops.
-  Prove it in the battle tutorial at the start (Zanarkand, Sinspawn) and in Besaid's first battle.
-- **Overdrive and Trigger commands have no sign** (owner, 2026-12-04: "overdrive isn't indicated as available when
-  it is, and I assume trigger commands will similarly lack UI"). The snapshot has each member's `LimitCharge` and
-  `LimitChargeMax` (shown only in the field menu's text), but the battle HUD shows no overdrive gauge and nothing
-  marks it full. FFXU's battle menu shows the game's ids, so whether "Overdrive" (and the boss fights' Trigger
-  commands) appear in the list at all, and how the game switches the menu to them, needs checking. Wanted:
-  - an overdrive gauge per party member on the battle HUD that glows when full;
-  - the Overdrive command visible and marked in the command list when ready, and reachable the way the game reaches
-    it;
-  - Trigger commands shown and marked when the game offers them.
-  Read the game's battle menu code (ffx-rust `ffx-battle`, `ffx-pcui`) for how it draws these. Goes with the item
-  above to one battle-UI lane.
+- **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): given to ffx-unity-agy1 as lane
+  `battle-ui-3` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 5).
+- **Battle dialogue windows may show over the Esc menu** (B14's visual review, 2026-12-04; suspected, not seen in
+  any picture). The Esc menu moves the battle HUD (`battle-safe`) off screen, but battle dialogue windows sit in
+  `MessageView` on the root, not in `battle-safe`, so the cover misses them. Check with a battle that speaks while
+  the Esc menu is open; if it shows, hide or cover `MessageView` the same way. Small; goes with the next battle-UI
+  or menu lane.
 
 ## UI polish
 
@@ -55,26 +43,8 @@ entry, move it into that lane's brief and delete it here.
 
 ## World and movies
 
-- **No sky in any Zanarkand room** (owner, 2026-12-04, build 010 on the bridge: "sky black, some bg buildings and
-  water arches visible"; build 017, New Game: "no sky in Zanarkand", and asked which rooms, "all of them"). The
-  owner's build-010 log shows `znkd13` and `znkd12` drawn as "2D layers only", then `znkd08`. The build-017 log
-  shows the game loading `znkd10`'s `znkd10_sky.dds` and `znkd10_sky01.dds`, so the textures are read and the sky
-  is lost in FFXU's drawing: a missing layer or mesh, or the draw order. Check every `znkd` room against the
-  reference pictures and fix it in Classic and Remastered. Goes to the suborchestrator's queue (2026-12-04).
-  - **Owner's hint:** it may be clipping. Sometimes a dark green colour shows where the sky should be, and stars do
-    show in the flashback on the bridge with Bahamut's fayth after Sin attacks. So check first whether the sky
-    mesh or dome lies beyond the camera's far plane, or is culled by its bounds, before looking for a missing
-    layer. Compare the far-clip distance FFXU's camera uses in those rooms with the game's own.
-- **The game's text entry draws nothing** (owner, 2026-12-04, build 017, New Game: naming Tidus is a black screen).
-  FFXU spots the game's name entry (menu slot 0xe, `PauseView.NameEntryMask`) and sends keys to it as letters, but
-  never draws it. The owner wants FFXU's own text box instead: a modal over the scene with the default name filled
-  in ("Tidus"), the same for every naming moment (the aeons too). Find whether ffx-rust can set the name directly,
-  or whether FFXU must type it into the game's screen. Goes to the suborchestrator's queue (2026-12-04).
-- **Ctrl+Shift+Right skips a cutscene** (owner, 2026-12-04). A new FFXU shortcut beside Ctrl+Shift+Up/Down (the game
-  speed chord, `GameInput.SpeedChord`). It skips a movie through `MovieView.Skip()`. In-engine scenes have no
-  generic instant skip in the game (ff33's skip spec, `docs/research/ff33-knowledge-index.md`), so it fast-forwards
-  them at the top speed until the scene gives control back or asks for a choice, and never skips a choice or a
-  name entry. Goes to the suborchestrator's queue (2026-12-04).
+- **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
+  lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
@@ -100,26 +70,8 @@ entry, move it into that lane's brief and delete it here.
 
 ## The game's memory
 
-- **Carry the host heap fix** (the owner, 2026-12-04: "yes"). The game stops after about 19 room loads because
-  ffx-host's heap only grows (`docs/upstream/ffx-host-resource-leak.md`). The patch there fixed it in a scratch
-  build on x-alpha: the heap stayed at 118 MB over 35 loads, and every room loaded its characters, cloth and sound.
-  FFXU now carries it:
-  - `upstream/` stays read-only and untouched. The native build (`tools/native.sh`) builds against a patched copy
-    of the pinned ffx-rust revision: a generated checkout under `.build/` with every patch in a carried list
-    applied. The build fails loudly if a patch doesn't apply. Choose the mechanism that keeps one shared Cargo
-    target for every lane, and check that ffx-rust's licence allows it.
-  - Record which patches are carried and why, in `docs/upstream/README.md`.
-  - Checks before landing: native tests, and the four-rooms-in-turn pose run (`--selftest-pose --pose-then=...`,
-    `docs/dev-tools.md`) on x-left, passing 19 loads with no memory warning. Also the Besaid smoke, the reference
-    sweep and the movie checks: the patch changes heap addresses and leaves old bytes in reused blocks (the
-    write-up's "What the patch changes besides memory").
-  - Goes to the suborchestrator's queue, high priority: it's the owner's crash.
-
-## Saves
-
-- **An empty save after a quit** (lead, 2026-12-04: the owner's Classic autosave was 0 bytes). The game truncates a
-  save before writing it. Given to B14's follow-up round, before its new features (keep a last good copy, restore
-  an empty slot, FFXU's own writes atomic, an upstream write-up).
+- **Carry the host heap fix** (the owner, 2026-12-04: "yes"): given to ffx-unity-agy1 as lane `heap-fix`, top
+  priority (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 1).
 
 ## Assigned elsewhere (kept here until landed)
 
