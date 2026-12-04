@@ -254,8 +254,8 @@ entry, move it into that lane's brief and delete it here.
   far×0.99, and znkd-sky raised the far clip to 65,536–200,000. On GLCore's D24 depth buffer at a far of 131,072,
   that 1% gap (1,311 units) is smaller than one depth step there (about 2,048 units), so layers can merge into the
   far plane in wide scenes. Vulkan is unaffected. Check a wide scene on GLCore. If the layers merge, put them at a
-  fixed depth or raise the near plane. Also from the review: a property test of `EffectiveRenderOrder` against a
-  port of ffx-prender's `sort.rs` `compare`.
+  fixed depth or raise the near plane. (The review's other item, a property test of `EffectiveRenderOrder` against a
+  port of ffx-prender's `sort.rs` `compare`, is done: `MapRenderOrderTests.cs`, landed f519b01 with bsil-holes.)
 - **Battle effects' animated textures lose frames at higher game speed** (owner, 2026-12-04: "the faster the
   speed, the fewer frames of the texture are drawn, so it gets more framier"). At x2 and 60 fps every game frame
   should still be drawn, at x4 and 120 fps the same, and so on. Likely cause: FFXU draws the effects only from the
