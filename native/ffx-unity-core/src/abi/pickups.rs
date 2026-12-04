@@ -201,6 +201,9 @@ impl State {
             self.end(window, update + 1);
         }
         let a = armed.filter(|a| a.update == update && a.text)?;
+        // Only a field (bank 0) window with its text is hidden and closed: any other stays the game's, and so
+        // gives no toast either.
+        let toast = toast && bank == 0 && text != 0;
         let claim = Claim {
             update,
             window,
@@ -210,8 +213,9 @@ impl State {
             given: given(a.treasure, a.full)?,
             toast,
         };
-        if toast && bank == 0 && text != 0 {
-            self.hidden.retain(|h| h.until.is_some_and(|u| u + KEEP > update));
+        if toast {
+            // finished windows go after KEEP updates; another window still hidden stays so
+            self.hidden.retain(|h| h.until.is_none_or(|u| u + KEEP > update));
             self.hidden.push(Hidden {
                 window,
                 text,
@@ -238,12 +242,43 @@ impl State {
     /// is bank 0's window record's text pointer while the window is in use
     /// (`None` when free, or the bank is another). A pickup window no longer
     /// showing its message is hidden up to the snapshot before this one.
+    /// A claim the frontend has not taken for [`UNTAKEN`] updates (so no
+    /// close was asked for) gives its window back: shown, waiting for the
+    /// press as in Classic.
     pub(crate) fn observe(&mut self, update: u32, text_of: impl Fn(u8) -> Option<u32>) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| update > p.update + UNTAKEN)
+        {
+            self.unclaim();
+        }
         for h in &mut self.hidden {
             if h.until.is_none() && update >= h.from && text_of(h.window) != Some(h.text) {
                 h.until = Some(update);
             }
         }
+    }
+
+    /// The pending claim's window back to the game (drawn, closed by the
+    /// player's press) and its toast off: nothing has asked for its close.
+    pub(crate) fn unclaim(&mut self) {
+        let Some(p) = self.pending.take() else { return };
+        self.hidden
+            .retain(|h| !(h.window == p.window && h.from == p.update + 1));
+        for e in &mut self.events {
+            if e.update == p.update && e.window == p.window {
+                e.toast = false;
+            }
+        }
+    }
+
+    /// Whether `claim`'s window is still the hidden one (not ended by its
+    /// own close, another message in its record or a later claim).
+    fn still_hidden(&self, claim: &Claim) -> bool {
+        self.hidden.iter().any(|h| {
+            h.window == claim.window && h.from == claim.update + 1 && h.until.is_none()
+        })
     }
 
     /// The windows hidden in the snapshot of update `update`, as bits.
@@ -266,6 +301,9 @@ struct Hidden {
 
 /// Updates a finished hidden window is kept for late snapshots.
 const KEEP: u32 = 300;
+/// Updates a claim waits for the frontend to take it (normally the next
+/// frame) before its window is given back to the game.
+const UNTAKEN: u32 = 60;
 
 fn lock() -> std::sync::MutexGuard<'static, State> {
     STATE
@@ -453,13 +491,18 @@ pub(crate) fn register(table: &mut Table) {
 }
 
 /// The close, on the game thread at a boundary: only the window the claim
-/// names, still open with the same text in the same bank.
+/// names, still open (opening or shown: `Msg_CloseWindow` takes either, as a
+/// script's own close does) with the same text in the same bank, and still
+/// that claim's (a later reward window in the same record is its own claim).
 fn close(exec: &mut Exec, claim: &Claim) -> Result<String, String> {
     let mem = exec.mem();
     let bank = mem.read::<i8>(BANK).clamp(0, 1).cast_unsigned();
     let record = WINDOWS + (u32::from(bank) * 8 + u32::from(claim.window)) * WINDOW;
     let state = mem.read::<u16>(record + 0x14);
-    if bank != claim.bank || mem.read::<u32>(record + 8) != claim.text || !matches!(state, 1 | 2)
+    if bank != claim.bank
+        || mem.read::<u32>(record + 8) != claim.text
+        || !matches!(state, 1 | 2)
+        || !lock().still_hidden(claim)
     {
         return Ok(format!(
             "pickup window {} already closed (state {state})",
@@ -470,7 +513,7 @@ fn close(exec: &mut Exec, claim: &Claim) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     let at = update(exec);
     eprintln!(
-        "ffxu pickup: update {at} closed window {} (opened in {})",
+        "ffxu pickup: update {at} closed window {} in state {state} (opened in {})",
         claim.window, claim.update
     );
     Ok(format!("pickup window {} closed", claim.window))
@@ -496,14 +539,14 @@ pub(crate) fn encode(claims: &[Claim]) -> Vec<u8> {
     out
 }
 
-/// Turns the toasts on (1) or off (0): off, the game's window stays.
+/// Turns the toasts on (1) or off (0): off, the game's window stays. A
+/// window whose close was already asked for stays hidden while it closes;
+/// one not asked for yet is given back to the game.
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_set_pickup_toasts(_: *mut Game, on: i32) {
     TOASTS.store(on != 0, Ordering::Release);
     if on == 0 {
-        let mut s = lock();
-        s.hidden.clear();
-        s.pending = None;
+        lock().unclaim();
     }
 }
 

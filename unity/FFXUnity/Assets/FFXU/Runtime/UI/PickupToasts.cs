@@ -8,8 +8,11 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal static class PickupToasts
     {
-        /// <summary>This run's override, or null: <c>--pickups=toast|classic</c>, else Classic under <c>--look=classic</c>.</summary>
-        internal static bool? Forced => Override(GameSettings.Arg("pickups"), GameSettings.ForceClassic);
+        /// <summary>
+        /// This run's override, or null: <c>--pickups=toast|classic</c>, else Classic under <c>--look=classic</c>. Read
+        /// once (the command line doesn't change), so <see cref="Active"/> allocates nothing per frame.
+        /// </summary>
+        internal static readonly bool? Forced = Override(GameSettings.Arg("pickups"), GameSettings.ForceClassic);
 
         internal static bool? Override(string arg, bool forceClassic) => arg switch
         {

@@ -63,7 +63,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void Tick(FfxGame game, Func<PickupClaim, string> nameOf, double now, bool covered = false)
         {
-            _covered = covered;
+            Cover(covered, now);
             _claims.Clear();
             game.Pickups(_claims);
             for (int i = 0; i < _claims.Count; i++)
@@ -76,6 +76,26 @@ namespace FFXU.Runtime.UI
             }
             Render(now);
         }
+
+        /// <summary>
+        /// Hides the feed while a menu or the pause screen covers the field, and stops its clock: a pickup just before
+        /// the menu opened is still there, for the time it had left, when the menu closes.
+        /// </summary>
+        internal void Cover(bool covered, double now)
+        {
+            if (covered == _covered) return;
+            _covered = covered;
+            if (covered) { _coveredAt = now; return; }
+            double away = now - _coveredAt;
+            for (int i = 0; i < _count; i++)
+            {
+                _entries[i].Shown += away;
+                _entries[i].Merged += away;
+                _entries[i].Until += away;
+            }
+        }
+
+        private double _coveredAt;
 
         /// <summary>Adds one pickup (merging with an identical one of the last second), dropping the oldest at five.</summary>
         internal void Add(byte kind, uint id, uint count, string name, double now)
@@ -108,7 +128,7 @@ namespace FFXU.Runtime.UI
             int kept = 0;
             for (int i = 0; i < _count; i++)
             {
-                if (now >= _entries[i].Until) continue;
+                if (now >= _entries[i].Until && !_covered) continue;
                 if (kept != i) { _entries[kept] = _entries[i]; _rows[kept].Set(_entries[kept]); }
                 kept++;
             }

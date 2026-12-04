@@ -12,7 +12,8 @@
  * window is matched by its text. */
 
 /* Toasts on (1) or off (0, the game's window and wait unchanged; the default).
- * Off, claims are still reported (toast flag clear) and nothing is closed. */
+ * Off, claims are still reported (toast flag clear) and nothing is closed; a
+ * window whose close was already queued stays hidden while it closes. */
 void ffxu_set_pickup_toasts(ffxu_game *g, int32_t on);
 
 /* Claims since the last call, held (copy before the next call on g); 1 when
@@ -20,11 +21,14 @@ void ffxu_set_pickup_toasts(ffxu_game *g, int32_t on);
  * still in *out, and the close is asked again at the next call). With toasts on,
  * a call also queues the pending claim's close for the next frame boundary
  * (Msg_CloseWindow, what the confirm press makes the script's wait call).
+ * Call it every frame: a claim not taken within 60 updates gives its window
+ * back to the game (drawn, waiting for the press) and loses its toast flag.
  * Each claim, little-endian, padded to 4 bytes:
  *    0 u32 update the window opened in (its snapshot is update + 1)
  *    4 u8  kind: 0 gil, 2 item, 5 equipment, 10 key item
  *    5 u8  message window (0..7)
- *    6 u8  flags: 1 toast (the window is closed and not drawn), 2 equipment
+ *    6 u8  flags: 1 toast (a field window the core hides and closes; clear
+ *          for one left to the game, which then gets no toast), 2 equipment
  *          inventory full (the game's discard menu follows)
  *    7 u8  name bytes N (the game's encoding; decode with ffxu_decode_text)
  *    8 u32 id: item 0x2000+i, key item 0xa000+i, equipment
