@@ -200,8 +200,14 @@ fn expand(
 pub(crate) struct TextCache {
     // Both Atel banks and a separate slot for battle help.
     windows: [Option<Cached>; 17],
-    // Set once the port panicked: expansion stays off for the session (the
-    // windows show their raw text) rather than panic again every frame.
+    // Per slot, the text whose expansion panicked (its address, language and
+    // raw bytes: battle help always reads one address): it is not expanded
+    // again (its window shows the raw text, battle help shows nothing) until
+    // the slot shows other text, so one bad line neither panics every frame
+    // nor stops the other lines from expanding.
+    failed: [Option<Failed>; 17],
+    // Set once a panic escaped the expansion itself (reading the game's
+    // memory): expansion stays off for the session.
     disabled: bool,
 }
 
@@ -218,7 +224,57 @@ struct Dependency {
     bytes: Option<Vec<u8>>,
 }
 
+struct Failed {
+    at: u32,
+    language: u8,
+    raw: Option<Vec<u8>>,
+}
+
 impl TextCache {
+    /// [`Self::resolve`], with a panic in the expansion kept to its own text
+    /// (see `failed`): `None` while that text is skipped.
+    fn resolve_guarded(
+        &mut self,
+        mem: &mut Overlay<'_>,
+        slot: usize,
+        window: u32,
+        at: u32,
+        limit: u32,
+    ) -> Option<Arc<[u8]>> {
+        let expanded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // Only while a slot holds a failed line: the raw bytes tell whether it is still showing.
+            if let Some(failed) = &self.failed[slot] {
+                if failed.at == at
+                    && failed.language == mem.language
+                    && failed.raw == read_game_text(mem, at, limit)
+                {
+                    return None;
+                }
+                self.failed[slot] = None;
+            }
+            Some(self.resolve(mem, slot, window, at, limit))
+        }));
+        expanded
+            .inspect_err(|_| {
+                eprintln!(
+                    "FFXU text: expanding the text at {at:#x} (slot {slot}) panicked; it shows raw until it changes"
+                );
+                mem.writes.clear();
+                mem.tracking = false;
+                mem.reads.take();
+                self.windows[slot] = None;
+                // A reader that panics here too escapes to `capture`, which turns expansion off.
+                let raw = read_game_text(mem, at, limit);
+                self.failed[slot] = Some(Failed {
+                    at,
+                    language: mem.language,
+                    raw,
+                });
+            })
+            .ok()
+            .flatten()
+    }
+
     fn resolve(
         &mut self,
         mem: &mut Overlay<'_>,
@@ -299,7 +355,7 @@ pub(crate) fn capture(
     }))
     .unwrap_or_else(|_| {
         eprintln!(
-            "FFXU text: the macro expansion panicked; windows show their raw text from now on"
+            "FFXU text: reading the game's text panicked; windows show their raw text from now on"
         );
         *cache = TextCache {
             disabled: true,
@@ -326,13 +382,13 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
             if let Some(slot) = slot {
                 let at = mem.read::<u32>(MSG_WINDOWS + (bank * 8 + window) * 0x2c + 8);
                 if at != 0 && at != MSG_NONE {
-                    *slot = Some(cache.resolve(
+                    *slot = cache.resolve_guarded(
                         &mut mem,
                         (bank * 8 + window) as usize,
                         window,
                         at,
                         MAX_SOURCE,
-                    ));
+                    );
                 }
             }
         }
@@ -343,7 +399,7 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
         && to::LIBRA_AUTO.get(&mem) != 1
         && save::bridge::MENU.get(&mem) & 0x400 != 0
     {
-        text.battle_help = Some(cache.resolve(&mut mem, 16, 0, 0x0133_f538, 0x80));
+        text.battle_help = cache.resolve_guarded(&mut mem, 16, 0, 0x0133_f538, 0x80);
     }
     text
 }
@@ -442,10 +498,9 @@ pub(crate) fn display(mut bytes: &[u8], language: ffx_text::Language, table: &[c
                             out.push(ch);
                         }
                         opens = opens_after(ch);
-                    } else {
-                        if c != 0xfe {
-                            let _ = write!(out, "{{c:{index:x}}}");
-                        }
+                    } else if c != 0xfe {
+                        // An escaped glyph is text; 0xfe draws nothing and keeps the context.
+                        let _ = write!(out, "{{c:{index:x}}}");
                         opens = false;
                     }
                 }

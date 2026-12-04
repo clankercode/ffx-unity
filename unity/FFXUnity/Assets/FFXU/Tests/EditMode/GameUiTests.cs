@@ -7,6 +7,9 @@ namespace FFXU.Tests
 {
     public sealed class GameUiTests
     {
+        [SetUp]
+        public void ForgetLoggedCodes() => MessageView.ResetUnknownLogForTest();
+
         [Test]
         public void DialogueStripsControlCodesWithoutLosingExpandedNames()
         {
