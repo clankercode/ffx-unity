@@ -25,21 +25,9 @@ entry, move it into that lane's brief and delete it here.
   still shows only a progress bar. Have `ffx_import::setup::import_all` report each job's name into the classic
   library's recent-files ring, and show the same file list there as the loading screen does (no showcase model:
   nothing is loaded yet). About 1-2 h with the native change, tests and pictures. B8 part 3, after part 2 lands.
-- **Log unsupported game-text pen arguments once each** (B13's review, 2026-12-04). `MessageView.Clean` drops
-  `{07:xx}` codes it doesn't support without saying so. Log each unsupported argument once, as it already does for
-  other unhandled codes. The reviewer left draft tests for this, plus a warm-capture allocation check for
-  `message_text`, in `.scratch/followups/text-vars-pen-args-and-alloc-tests.patch` (not applied: the logging isn't
-  written yet). Small; it goes to the next lane that touches `MessageView`.
 - **One list of self-ending flags** (B6's review, 2026-12-04). The flags that make a run end itself are listed three
   times: `Boot.SelfEndingFlags`, `FpsHud.AutomationPrefixes` and `GameHost.IsToolRun`. Have `FpsHud` and `GameHost`
   call `Boot.IsSelfEnding`. Small; it goes to the next lane that touches `Boot` or `FpsHud`.
-
-- **Opening quotes point the wrong way** (owner, 2026-12-04, Zanarkand, Auron's "We called it "Sin.""). Both
-  double quotes come out as the closing curly quote (U+201D), so the opening one faces the wrong way. Find where
-  the game's quote code becomes a character (the native message text or `MessageView`), then either open and
-  close by context (after a space, a line start or an opening bracket: U+201C, otherwise U+201D; the same for
-  single quotes) or draw a straight `"`. Add a test on that line. Small; it goes to the next lane that touches
-  `MessageView` or `message_text`.
 
 ## World and movies
 
@@ -84,12 +72,6 @@ entry, move it into that lane's brief and delete it here.
 
 ## Found while landing B7 (2026-12-04)
 
-- **The UX self-check stops at the choice** (B7's review). `--selftest-ux` times out in phase 4 on map 46 (the
-  game's choice, before any menu step) on ffxu-dev's own build 012 too, so it's older than B7. Phases 1-3 move the
-  choice cursor with mouse and touch through `MessageView`'s choice rows; phase 4 waits for the touch pick to close
-  the choice. Find which landed change broke it (the choice rows, the pointer path, or focus: the run had
-  `focus False`), fix it, and keep the self-check in the landing checks. Next lane that touches `MessageView` or
-  `UiSelfTest`, or a small fix lane.
 - **A 3-4 ms spike on the first frame after the game parks** (B7's review, x-left GPU). In `StateView3D` and
   `Effects`, with or without the menu; it shows as a slow menu open. Goes to the world and effects owners (R1's
   follow-up, or a world-fixes lane). R3's traces (2026-12-04) put it in the late-update scripts phase of the open

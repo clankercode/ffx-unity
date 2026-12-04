@@ -1,5 +1,43 @@
 use std::collections::BTreeMap;
 
+// Count allocations on this test's thread only; unrelated tests run concurrently.
+struct CountingAllocator;
+thread_local! {
+    static ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|count| {
+        if let Some(n) = count.get() {
+            count.set(Some(n + 1));
+        }
+    });
+}
+
+unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        count_allocation();
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        count_allocation();
+        unsafe { std::alloc::System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+        count_allocation();
+        unsafe { std::alloc::System.realloc(ptr, layout, size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
 #[test]
 fn panicking_reader_does_not_unwind_or_replace_original_snapshot() {
     use std::sync::Arc;
@@ -11,7 +49,17 @@ fn panicking_reader_does_not_unwind_or_replace_original_snapshot() {
         ..Default::default()
     });
     let reader = |_, _: &mut [u8]| panic!("test read failure");
-    let result = super::capture(&reader, &original, &mut super::TextCache::default());
+    let mut cache = super::TextCache::default();
+    let result = super::capture(&reader, &original, &mut cache);
+    let no_read =
+        |_, _: &mut [u8]| unreachable!("the cache must disable expansion after the first panic");
+    let reads = std::cell::Cell::new(0);
+    let reader_after_panic = |at, out: &mut [u8]| {
+        reads.set(reads.get() + 1);
+        no_read(at, out)
+    };
+    super::capture(&reader_after_panic, &original, &mut cache);
+    assert_eq!(reads.get(), 0);
     assert!(result.battle_help.is_none());
     assert!(result.windows.iter().all(Option::is_none));
     assert_eq!(original.messages[0].text, b"base");
@@ -133,7 +181,10 @@ fn live_window_expands_nested_dictionary_and_uses_the_renamed_save_member() {
     let original = std::sync::Arc::new(ffx_state::read(&reader, 0, 0.0));
     let mut cache = super::TextCache::default();
     let captured = super::capture(&reader, &original, &mut cache);
+    ALLOCATIONS.with(|count| count.set(Some(0)));
     let next = super::capture(&reader, &original, &mut cache);
+    let allocations = ALLOCATIONS.with(|count| count.replace(None));
+    assert_eq!(allocations, Some(0), "warm dictionary capture allocated");
     let text = captured.windows[0].as_ref().unwrap();
     assert_eq!(&**text, b"abcdef\x3a42");
     assert!(std::sync::Arc::ptr_eq(
@@ -244,4 +295,101 @@ fn cached_line_is_reused_but_reexpanded_after_live_variable_changes() {
     digit.set(9);
     let next = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
     assert_eq!(&*next, b"9");
+}
+
+/// The Western charset table's first 0x66 characters as the game ships them: the straight double quote's slot
+/// (0x0c) holds U+201D and the apostrophe's (0x11) U+2019; 0x64 and 0x65 are the explicit curly double quotes.
+fn western_table() -> Vec<char> {
+    let mut table: Vec<char> =
+        "0123456789 !\u{201d}#$%&\u{2019}()*+,-./:;<=>?ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_\u{2018}\
+                                abcdefghijklmnopqrstuvwxyz{|}~"
+            .chars()
+            .collect();
+    table.resize(0x64, ' ');
+    table.extend(['\u{201c}', '\u{201d}']);
+    table
+}
+
+/// Game code bytes for `text` in [`western_table`]: one byte per character (index + 0x30), `"` for slot 0x0c,
+/// `'` for slot 0x11 and `\n` for code 3.
+fn western_bytes(text: &str) -> Vec<u8> {
+    let table = western_table();
+    text.chars()
+        .map(|c| match c {
+            '\n' => 3,
+            '"' => 0x30 + 0x0c,
+            '\'' => 0x30 + 0x11,
+            c => 0x30 + table.iter().position(|&t| t == c).unwrap() as u8,
+        })
+        .collect()
+}
+
+fn western(bytes: &[u8]) -> String {
+    super::display(bytes, ffx_text::Language::English, &western_table())
+}
+
+#[test]
+fn straight_double_quotes_open_and_close_by_context() {
+    // Auron, Zanarkand (`znkd0801` message 1), and Tidus's answer (message 2).
+    assert_eq!(
+        western(&western_bytes("We called it \"Sin.\"")),
+        "We called it \u{201c}Sin.\u{201d}"
+    );
+    assert_eq!(western(&western_bytes("\"Sin\"?")), "\u{201c}Sin\u{201d}?");
+    // After a line break, an opening bracket and a pen code that draws nothing; a name variable is text.
+    let mut bytes = western_bytes("A:\n\"x\" (\"y\") ");
+    bytes.extend([0x0a, 0x41, 0x30 + 0x0c, 0x13, 0x30, 0x30 + 0x0c]);
+    assert_eq!(
+        western(&bytes),
+        "A:\n\u{201c}x\u{201d} (\u{201c}y\u{201d}) {0a:41}\u{201c}{13:30}\u{201d}"
+    );
+    // The table's own curly slots are left as they are.
+    assert_eq!(
+        western(&[0x30 + 0x65, 0x30 + 0x0a, 0x30 + 0x64]),
+        "\u{201d} \u{201c}"
+    );
+}
+
+#[test]
+fn apostrophes_stay_closing_single_quotes() {
+    // Word-initial single quotes in the game's English text are elisions ('em, 'cause, 'Tis), not openers.
+    assert_eq!(
+        western(&western_bytes("don't run 'em\n'Tis")),
+        "don\u{2019}t run \u{2019}em\n\u{2019}Tis"
+    );
+}
+
+#[test]
+fn zanarkand_quote_opens_from_the_installed_archive() {
+    use ffx_text::{Language::English, messages::MessageTable};
+    use std::path::Path;
+    let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+        eprintln!("skipping archive test: FFX_GAME_DIR is unset");
+        return;
+    };
+    let archive = ffx_import::Importer::open(Path::new(&game)).unwrap();
+    let messages = MessageTable::parse(
+        &archive
+            .read(&English.event_messages_path("znkd0801"))
+            .unwrap(),
+    )
+    .unwrap();
+    let table: Vec<char> = std::str::from_utf8(&archive.read(&English.charset_path()).unwrap())
+        .unwrap()
+        .chars()
+        .collect();
+    let line = |i: usize| {
+        super::display(
+            messages.messages[i].text.as_deref().unwrap(),
+            English,
+            &table,
+        )
+    };
+    let auron = line(1);
+    assert!(
+        auron.ends_with("We called it \u{201c}{19:70}.\u{201d}"),
+        "{auron}"
+    );
+    let tidus = line(2);
+    assert!(tidus.ends_with("\u{201c}{19:70}\u{201d}?"), "{tidus}");
 }
