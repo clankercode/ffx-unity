@@ -45,6 +45,7 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_name_entry_submit(
             IntPtr g,
+            uint seq,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string nameUtf8,
             [Out] byte[] err,
             uint errCap);
@@ -68,10 +69,11 @@ namespace FFXU.Interop
         }
 
         /// <summary>
-        /// Validates and queues the chosen name for commit through the game's <c>MenuNameEntry_Commit</c>.
+        /// Validates and queues the chosen name for session <paramref name="seq"/> (refused when that session is
+        /// no longer the open one) for commit through the game's <c>MenuNameEntry_Commit</c>.
         /// Returns false with <paramref name="error"/> populated when rejected.
         /// </summary>
-        public bool SubmitNameEntry(string name, out string error)
+        public bool SubmitNameEntry(uint seq, string name, out string error)
         {
             error = "";
             if (_game == IntPtr.Zero)
@@ -83,7 +85,7 @@ namespace FFXU.Interop
             try
             {
                 buf[0] = 0;
-                int result = ffxu_name_entry_submit(_game, name ?? "", buf, (uint)buf.Length);
+                int result = ffxu_name_entry_submit(_game, seq, name ?? "", buf, (uint)buf.Length);
                 if (result == 1) return true;
                 int n = Array.IndexOf(buf, (byte)0);
                 error = n > 0 ? Encoding.UTF8.GetString(buf, 0, n) : "Could not submit name.";

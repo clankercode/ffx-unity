@@ -124,6 +124,37 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void CjkPasswordIsTypedGlyphByGlyph()
+        {
+            // The game's password rows (PasswordText_GetEntry) are typed one glyph per key, like any other grid.
+            var session = new NameEntrySession
+            {
+                seq = 3,
+                target = -1,
+                max_chars = 10,
+                max_bytes = 31,
+                language = "kr",
+                pages = new[] { new NameEntryPage { label = "List", chars = new[] { "\uAC00", "\uB098", "\uB2E4" } } },
+            };
+            var allowed = new NameEntryRules.AllowedSet(session);
+            Assert.IsTrue(NameEntryRules.ResolveForSubmit("\uAC00\uB2E4\uAC00", session, allowed, out string finalText, out string error), error);
+            Assert.AreEqual("\uAC00\uB2E4\uAC00", finalText);
+            Assert.IsFalse(NameEntryRules.ResolveForSubmit("\uAC00\uB77C", session, allowed, out _, out error));
+            Assert.AreEqual(1, NameEntryRules.BuildOskPages(session).Count);
+        }
+
+        [Test]
+        public void ResolveForSubmitRefusesOverLongNames()
+        {
+            var session = MakeEnglishSession(0, "Tidus", 8);
+            var allowed = new NameEntryRules.AllowedSet(session);
+            Assert.IsFalse(NameEntryRules.ResolveForSubmit("ABCDEFGHI", session, allowed, out _, out string error));
+            Assert.That(error, Does.Contain("8"));
+            Assert.IsTrue(NameEntryRules.ResolveForSubmit("ABCDEFGH", session, allowed, out string finalText, out _));
+            Assert.AreEqual("ABCDEFGH", finalText);
+        }
+
+        [Test]
         public void MoveOskWrapsRowsColumnsAndActionBar()
         {
             bool inActions = false;

@@ -28,12 +28,10 @@ namespace FFXU.Runtime.UI
         {
             private readonly HashSet<string> _direct = new(StringComparer.Ordinal);
             private readonly Dictionary<char, string> _aliases = new();
-            internal bool WholeWordPassword { get; }
             internal bool HasSpace => TryResolve(' ', out _);
 
             internal AllowedSet(NameEntrySession session)
             {
-                WholeWordPassword = session.target < 0 && session.language is "kr" or "ch";
                 if (session.pages != null)
                     foreach (var p in session.pages)
                         if (p?.chars != null)
@@ -75,8 +73,6 @@ namespace FFXU.Runtime.UI
                     if (_direct.Contains(alt)) { _aliases[ascii] = alt; return; }
             }
 
-            internal bool ContainsExact(string s) => _direct.Contains(s);
-
             internal bool TryResolve(char ch, out string resolved)
             {
                 if (char.IsControl(ch)) { resolved = ""; return false; }
@@ -115,9 +111,6 @@ namespace FFXU.Runtime.UI
             warning = "";
             if (string.IsNullOrEmpty(raw)) return "";
             int max = Math.Max(1, session.max_chars);
-            if (allowed.WholeWordPassword && allowed.ContainsExact(raw))
-                return raw;
-
             var sb = new StringBuilder(Math.Min(raw.Length, max));
             char? rejected = null;
             bool truncated = false;
@@ -170,12 +163,6 @@ namespace FFXU.Runtime.UI
             }
 
             int max = Math.Max(1, session.max_chars);
-            if (allowed.WholeWordPassword && allowed.ContainsExact(raw))
-            {
-                finalText = raw;
-                return true;
-            }
-
             var sb = new StringBuilder(raw.Length);
             foreach (char ch in raw)
             {
@@ -224,7 +211,7 @@ namespace FFXU.Runtime.UI
             }
 
             var all = session.pages[0]?.chars ?? Array.Empty<string>();
-            if (all.Length <= 50 || (session.target < 0 && session.language is "kr" or "ch"))
+            if (all.Length <= 50)
             {
                 result.Add(new OskPage(string.IsNullOrEmpty(session.pages[0]?.label) ? "Keys" : session.pages[0]!.label, all));
                 return result;

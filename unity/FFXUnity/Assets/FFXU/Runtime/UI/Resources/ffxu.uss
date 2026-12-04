@@ -100,7 +100,6 @@
 .name-entry-grid { flex-direction: row; flex-wrap: wrap; margin-bottom: 10px; max-width: 660px; }
 .name-entry-key { width: 60px; height: 42px; margin: 2px; padding: 0; font-size: 19px; color: #f4f5ec; background-color: #142e38; border-width: 1px; border-color: #345960; border-radius: 4px; -unity-text-align: middle-center; }
 .name-entry-key:hover { background-color: #27535b; border-color: #84c8ba; }
-.name-entry-key-wide { width: 208px; font-size: 16px; }
 .name-entry-selected, .name-entry-selected:hover { background-color: #326069; border-width: 2px; border-color: #f3c787; color: #ffe1aa; }
 .name-entry-actions { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
 .name-entry-action { min-width: 96px; height: 38px; padding: 4px 14px; }
