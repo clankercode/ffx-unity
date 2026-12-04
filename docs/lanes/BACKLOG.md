@@ -7,11 +7,9 @@ entry, move it into that lane's brief and delete it here.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): given to ffx-unity-agy1 as lane
   `battle-ui-3` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`, section 5).
-- **Battle dialogue windows may show over the Esc menu** (B14's visual review, 2026-12-04; suspected, not seen in
-  any picture). The Esc menu moves the battle HUD (`battle-safe`) off screen, but battle dialogue windows sit in
-  `MessageView` on the root, not in `battle-safe`, so the cover misses them. Check with a battle that speaks while
-  the Esc menu is open; if it shows, hide or cover `MessageView` the same way. Small; goes with the next battle-UI
-  or menu lane.
+- **Game messages draw over the Esc menu** (owner, 2026-12-04, build 020, with a picture: a tutorial line over the
+  Saves page; B14's review had suspected it for battle lines): given to grok-4.7 lane `display-saves`
+  (`docs/lanes/briefs/BATCH-grok-2026-12-04.md`, section 1).
 
 ## UI polish
 
