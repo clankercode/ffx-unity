@@ -207,28 +207,30 @@ namespace FFXU.Tests
             var applied = new WindowSizeWatch { SavedWidth = 1920, SavedHeight = 1080 };
             applied.Expect(1920, 1080);
             Assert.That(applied.Observe(1861, 1024, true, 0), Is.False);
-            Assert.That(applied.Observe(1861, 1024, true, 0.6), Is.False, "a window-manager size is not saved over the choice");
+            Assert.That(applied.Observe(1861, 1024, true, 2), Is.False, "a window-manager size is not saved over the choice");
             Assert.That(applied.SavedWidth, Is.EqualTo(1920));
-            Assert.That(applied.Observe(1600, 900, true, 2), Is.False);
-            Assert.That(applied.Observe(1600, 900, true, 2.6), Is.True, "a later hand resize is saved once the applied size was given up");
+            Assert.That(applied.Observe(1600, 900, true, 3), Is.False);
+            Assert.That(applied.Observe(1600, 900, true, 3.6), Is.True, "a later hand resize is saved once the applied size was given up");
         }
 
         [Test]
-        public void AWaylandConfigureDoesNotWinAndARefusedSizeIsNotFought()
+        public void AConfigureThatUndoesTheSizeIsAppliedAgainUntilItExpires()
         {
             var apply = new WindowApply();
-            Assert.That(apply.Request(1600, 900, 3, 1600, 900, 3), Is.False, "already there: a second SetResolution flashes");
-            Assert.That(apply.Request(1600, 900, 3, 1280, 720, 3), Is.True);
-            Assert.That(apply.Again(1280, 720, 3), Is.True, "the opening configure put the old size back");
-            Assert.That(apply.Again(1600, 900, 3), Is.False, "it stuck: stop asking");
+            Assert.That(apply.Request(1600, 900, 3, 1600, 900, 3, 0), Is.False, "already there: a second SetResolution flashes");
+            Assert.That(apply.Request(1600, 900, 3, 1280, 720, 3, 1), Is.True);
+            Assert.That(apply.OnConfigure(1280, 720, 3, 1.1), Is.True, "the opening configure undid the request");
+            Assert.That(apply.OnConfigure(1280, 720, 3, 1.2), Is.False, "that configure was already answered");
+            Assert.That(apply.Pending, Is.True);
+            Assert.That(apply.OnConfigure(1600, 900, 3, 1.3), Is.False, "the window reports the request");
             Assert.That(apply.Pending, Is.False);
             var refused = new WindowApply();
-            Assert.That(refused.Request(1600, 900, 3, 1861, 1024, 3), Is.True);
-            int extra = 0;
-            while (refused.Again(1861, 1024, 3)) extra++;
-            Assert.That(extra, Is.EqualTo(WindowApply.Tries - 1));
-            Assert.That(refused.Pending, Is.False, "a window the compositor will not resize is not fought every frame");
-            Assert.That(refused.Again(1861, 1024, 3), Is.False);
+            Assert.That(refused.Request(1600, 900, 3, 1280, 720, 3, 0), Is.True);
+            Assert.That(refused.OnConfigure(1280, 720, 3, 0.1), Is.True);
+            Assert.That(refused.OnConfigure(1861, 1024, 3, 0.4), Is.True, "a later configure is a new one");
+            Assert.That(refused.OnConfigure(1861, 1024, 3, 0.5), Is.False, "and it is answered once");
+            Assert.That(refused.OnConfigure(1861, 1024, 3, 2), Is.False, "about 2 s, then give up");
+            Assert.That(refused.Pending, Is.False, "a window the compositor will not resize is not fought, and not saved");
         }
 
         [Test]
