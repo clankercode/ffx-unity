@@ -492,7 +492,8 @@ ffx-wasm's guest seat now plays a shared battle (it shipped to their players as 
 - **Next, within about two hours** (with the desktop mod): re-apply the Start's random seed at the `0x16` pass in
   every game, which answers the AI random stream question above, and count a turn only when `MsRegistInputCue`
   returns nonzero. A spec will follow when it merges.
-- **Spec:** `COOP-SEAT-DESIGN.md` in ffx-wasm's lanes, and the co-op section of ffx-multiplayer's `docs/design.md`.
+- **Spec:** `COOP-SEAT-DESIGN.md` in ffx-wasm's `mpweb` lane (an untracked lane document; Phase 2 is §2.4-2.6),
+  and the co-op section of ffx-multiplayer's `docs/design.md`.
 - **For a future FFXU client:** this is the model for a battle guest. Nothing changes now.
 
 ## 2026-12-04: chat and the boot id are live on the public relay (relay main `8fceca7`)
