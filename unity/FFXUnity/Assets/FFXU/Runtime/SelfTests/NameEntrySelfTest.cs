@@ -42,13 +42,26 @@ namespace FFXU.Runtime.SelfTests
         private int _phase;
         private int _target = -1;
         private int _lastLoggedMap = -1;
+        private int _znkdTargetIndex;
         private string _defaultName = "";
         private double _started, _phaseAt, _nextTap, _progressAt = -1;
         private ulong _lastProgressKey;
-        private bool _done, _shotDefaultDone, _shotCustomDone, _walking, _walkedDock;
+        private bool _done, _shotDefaultDone, _shotCustomDone, _walking;
         private double _titleReadyAt = -1;
         private string? _walkError;
         private readonly bool[] _arrows = new bool[4];
+
+        // Fan clusters on znkd10 (girls on +Z side, kids/autograph boy on -Z side).
+        private static readonly Vector3[] Znkd10FanStops =
+        {
+            new(5f, -15f, 11f),
+            new(-10f, -15f, 17f),
+            new(2f, -15f, -27f),
+            new(8f, -15f, -30f),
+            new(-11f, -15f, -22f),
+            new(9f, -15f, -16f),
+            new(-4f, -15f, 18f),
+        };
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -215,10 +228,10 @@ namespace FFXU.Runtime.SelfTests
 
             bool onTitle = s.World.Map == PcMenuRouting.TitleMap
                 || (s.World.Map == 0 && s.World.Level.Contains("titl", StringComparison.OrdinalIgnoreCase));
-            if (MovieView.Instance is { IsActive: true } movie)
+            if (MovieView.Instance is { } movie && movie.Playback.playing && !movie.Playback.ended)
             {
                 _progressAt = now;
-                if (movie.Playback.playing && !movie.Playback.ended && now >= _nextTap)
+                if (now >= _nextTap)
                 {
                     _nextTap = now + 0.5;
                     movie.Skip();
@@ -271,12 +284,18 @@ namespace FFXU.Runtime.SelfTests
 
             if (s.World.PlayerControl && _newGame && !s.World.MapChange && !s.World.SceneLoading)
             {
-                if (s.World.Level.Contains("znkd10", StringComparison.OrdinalIgnoreCase) && !_walkedDock
+                if (s.World.Level.Contains("znkd10", StringComparison.OrdinalIgnoreCase)
                     && StateView3D.Instance?.MapLevel == s.World.Level)
                 {
+                    if (_znkdTargetIndex >= Znkd10FanStops.Length)
+                    {
+                        Finish(false, $"visited all {Znkd10FanStops.Length} znkd10 fan stops without opening name entry (story={s.World.Story})");
+                        return;
+                    }
                     game.SetSpeed(2.0);
                     _walking = true;
-                    StartCoroutine(WalkToExit(host, 376)); // znkd10 -> znkd14 (fans/autograph)
+                    var dest = Znkd10FanStops[_znkdTargetIndex++];
+                    StartCoroutine(WalkToPoint(host, dest, _znkdTargetIndex));
                     return;
                 }
                 if (s.World.Level.Contains("znkd14", StringComparison.OrdinalIgnoreCase))
@@ -305,31 +324,42 @@ namespace FFXU.Runtime.SelfTests
             return true;
         }
 
-        private IEnumerator WalkToExit(GameHost host, int targetMap)
+        private IEnumerator WalkToPoint(GameHost host, Vector3 goal, int stopNumber)
         {
             var s0 = host.View.Current!;
             string from = s0.World.Level;
             var data = MapData.Parse(host.Game!.ClassicMapGameData(from), s0.World.Map);
-            MapExit? found = null;
-            if (data != null)
-                foreach (var e in data.Exits)
-                    if (Array.IndexOf(e.Maps, targetMap) >= 0) { found = e; break; }
-            if (data?.Walk == null || found is not { } door || !PlayerAt(s0, out var start))
-            { _walkError = $"{from} (map {s0.World.Map}) has no exit to map {targetMap}"; _walking = false; yield break; }
+            if (data?.Walk == null || !PlayerAt(s0, out var start))
+            { _walkError = $"{from} (map {s0.World.Map}) has no walkmesh or player"; _walking = false; yield break; }
 
-            var way = Route(data.Walk, start, door.Middle);
-            if (way.Count == 0) { _walkError = $"no walk route to exit {targetMap}"; _walking = false; yield break; }
-            var through = Flat(door.Middle - (way.Count > 1 ? way[way.Count - 2] : start));
-            way.Add(door.Middle + (through.sqrMagnitude > 1e-4f ? through.normalized : Vector3.forward) * 40);
+            var way = Route(data.Walk, start, goal);
+            if (way.Count == 0) { _walkError = $"no walk route to {goal:F0}"; _walking = false; yield break; }
+            Debug.Log($"ffx selftest name-entry: znkd10 stop {stopNumber}/{Znkd10FanStops.Length} from={start:F0} to={goal:F0} way={way.Count} story={s0.World.Story}");
 
             host.Capture(this, true);
             float side = 1, best = float.MaxValue;
-            double progressed = Time.realtimeSinceStartupAsDouble;
+            double progressed = Time.realtimeSinceStartupAsDouble, nextTalk = progressed + 0.25, arrivedAt = -1;
             bool flipped = false;
-            while (!_done && host.View.Current is { } s && s.World.Level == from && !s.World.MapChange)
+            while (!_done && host.View.Current is { } s)
             {
+                if (s.World.Level != from || s.World.MapChange) break;
+                if (Ui.Instance?.NameEntry.Open == true) break;
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (!s.World.PlayerControl || !PlayerAt(s, out var p)) { Steer(host, Vector3.zero, side); break; }
+                if (now >= nextTalk)
+                {
+                    nextTalk = now + 0.35;
+                    host.TapUpdates(FieldTalkScan, 2);
+                }
+                float distToGoal = Flat(goal - p).magnitude;
+                if (distToGoal < 10f)
+                {
+                    if (arrivedAt < 0) arrivedAt = now;
+                    if (now - arrivedAt > 1.2) break;
+                    Steer(host, Flat(goal - p), side);
+                    yield return null;
+                    continue;
+                }
                 int near = 0;
                 float nearest = float.MaxValue;
                 for (int i = 0; i < way.Count; i++)
@@ -337,17 +367,20 @@ namespace FFXU.Runtime.SelfTests
                     float d = Flat(way[i] - p).sqrMagnitude;
                     if (d < nearest) { nearest = d; near = i; }
                 }
-                float left = Flat(way[way.Count - 1] - p).magnitude + (way.Count - 1 - near) * 1000f;
+                float left = distToGoal + (way.Count - 1 - near) * 1000f;
                 if (left < best - 1) { best = left; progressed = now; }
                 else if (!flipped && now - progressed > 2.0) { flipped = true; side = -side; best = float.MaxValue; progressed = now; }
-                else if (now - progressed > StallSeconds) { _walkError = $"walk stuck for {StallSeconds:F0}s at {p:F0} heading to map {targetMap}"; break; }
+                else if (now - progressed > StallSeconds)
+                {
+                    Debug.Log($"ffx selftest name-entry: stop {stopNumber} blocked at {p:F0} (dist={distToGoal:F1}), advancing");
+                    break;
+                }
                 Steer(host, Flat(way[Mathf.Min(near + 2, way.Count - 1)] - p), side);
                 yield return null;
             }
             Steer(host, Vector3.zero, side);
             host.Capture(this, false);
             _walking = false;
-            _walkedDock = true;
             _progressAt = -1;
         }
 
