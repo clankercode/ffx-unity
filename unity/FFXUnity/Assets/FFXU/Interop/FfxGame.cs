@@ -163,6 +163,10 @@ namespace FFXU.Interop
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
+        /// <summary>Seconds of the game's mix between the mixer and what is heard (the native queue and the time-stretch,
+        /// not Unity's DSP buffer), and the rate the mix is stretched at now (1: as it is): a stock movie's picture is
+        /// that far behind the game's movie frame, at that rate. Cheap (no JSON).</summary>
+        public static double AudioHeardBehind(out double rate) => ffxu_audio_heard_behind(out rate);
         /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
         public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
         public double Speed => ffxu_speed(_game);

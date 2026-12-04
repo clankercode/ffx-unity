@@ -30,6 +30,9 @@ namespace FFXU.Runtime
         /// <summary>The sound's lead on the picture while the movie plays (B18): wall seconds and the mix seconds heard
         /// minus the native movie's seconds, sampled each Unity frame.</summary>
         private readonly List<(double at, double lead)> _soundLead = new();
+        /// <summary>The heard sound less the picture shown (movie seconds, from the first sample): lip-sync as seen.</summary>
+        private readonly List<(double at, double lead)> _lipSync = new();
+        private double _lip0 = double.NaN, _lipShown0;
         /// <summary>The drawn game time less the heard mix time (game seconds), from the audio sample's start.</summary>
         private readonly List<(double at, double gap)> _drawnGap = new();
         private double _drawn0 = double.NaN, _heard0;
@@ -259,7 +262,7 @@ namespace FFXU.Runtime
                 _lastPictureAt = now;
                 _videoFrame = video.frame;
                 _lastNativeFrame = playback.frame;
-                if (!game.IsPaused && !playback.paused) SampleSoundLead(game, playback.frame, now);
+                if (!game.IsPaused && !playback.paused) SampleSoundLead(game, playback.frame, now, video);
             }
             if (_pauseCheck && _moviePhase == 2 && movie.PictureVisible && !CheckMoviePause(game, movie, now)) return;
             if (_catchUp && _moviePhase >= 1 && _moviePhase != 3 && !CheckCatchUp(game, movie, playback, now)) return;
@@ -380,13 +383,21 @@ namespace FFXU.Runtime
         /// <summary>One sample of the sound's lead on the picture: the mixed seconds heard so far
         /// (<see cref="Interop.FfxGame.GameState.AudioHeardFrames"/>) minus the native movie's time. Only its change over
         /// the movie means anything (the mix started before the movie).</summary>
-        private void SampleSoundLead(Interop.FfxGame game, long frame, double now)
+        private void SampleSoundLead(Interop.FfxGame game, long frame, double now, UnityEngine.Video.VideoPlayer video)
         {
             var s = game.State;
             // the played frames mapped back onto the mix push by push (the queue was filled at several rates: one rate
             // for all of it misreads the catch-up's changes as drift)
             double heard = s.AudioHeardFrames / 48000.0;
             _soundLead.Add((now, heard - frame * 1001.0 / 30000));
+            // what is seen and heard: the heard sound (mix seconds are movie seconds) less the picture Unity shows, from
+            // the first sample (Unity's own DSP buffer is the same throughout); a seek's jump or a restart are left in
+            if (video.frame >= 0 && video.frameRate > 0)
+            {
+                double shown = video.frame / video.frameRate;
+                if (double.IsNaN(_lip0)) (_lip0, _lipShown0) = (heard, shown);
+                else _lipSync.Add((now, (heard - _lip0) - (shown - _lipShown0)));
+            }
             if (_syncUpdates0 < 0) { _syncUpdates0 = s.Updates; _syncFrame0 = frame; _syncHeard0 = heard; }
             if (now >= _syncTraceAt + .5)
             {
@@ -431,6 +442,17 @@ namespace FFXU.Runtime
             var st = game.State;
             foreach (var t in _syncTrace)
                 Debug.Log(FormattableString.Invariant($"ffx: movie sync trace: {t.at:F2} s, sound less movie {t.lead * 1000:F1} ms, game less movie {t.gameLead * 1000:F1} ms, stretch rate {t.rate:F3}, game less sound clock {t.gap:F1} ms; host {t.timing}"));
+            {
+                var lip = _lipSync.FindAll(x => x.at >= start).ConvertAll(x => x.lead);
+                if (lip.Count > 1)
+                {
+                    lip.Sort();
+                    double med = lip[lip.Count / 2];
+                    // in wall ms: movie seconds over the movie's pace (the game's speed, ×1 at most)
+                    double pace = Math.Max(1, game.Speed);
+                    Debug.Log(FormattableString.Invariant($"ffx: movie lip sync: speed ×{game.Speed:G}, {lip.Count} frames, heard sound less picture shown from its median: 1st percentile {(lip[(int)(lip.Count * .01)] - med) * 1000 / pace:F1} ms, 99th {(lip[(int)(lip.Count * .99)] - med) * 1000 / pace:F1} ms, extremes {(lip[0] - med) * 1000 / pace:F1} to {(lip[^1] - med) * 1000 / pace:F1} ms (wall); picture behind the game's frame {MovieView.Instance?.HeardBehind * 1000:F0} ms (movie, at the end)"));
+                }
+            }
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
         }
 

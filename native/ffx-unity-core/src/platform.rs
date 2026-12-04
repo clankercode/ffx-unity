@@ -510,6 +510,27 @@ impl AudioQueue {
         0.0
     }
 
+    /// The rate the last block was stretched at (1: bypassed): the heard sound's pace, in mixed seconds a second.
+    #[must_use]
+    pub fn stretch_rate(&self) -> f64 {
+        lock(&self.stretch).last
+    }
+
+    /// How far the heard sound is behind the mixer, in mixed frames (48,000 a second of the game's mix): the mixed
+    /// frames pushed less those heard ([`AudioQueue::heard_frames`]), the queue and what the stretch holds, at whatever
+    /// rates they were stretched. A movie's picture follows it (B18: the heard sound is the movie's master clock): the
+    /// frame heard now is the game's movie frame less this, less Unity's own buffer. 0 before any push.
+    #[must_use]
+    pub fn heard_behind(&self) -> f64 {
+        let mixed = {
+            let st = lock(&self.stretch);
+            #[allow(clippy::cast_precision_loss)] // frames
+            let m = st.frames_in as f64;
+            m
+        };
+        (mixed - self.heard_frames()).max(0.0)
+    }
+
     /// The first underruns, as (milliseconds since the first start, game update) pairs, oldest first.
     #[must_use]
     pub fn underrun_times(&self) -> Vec<(u64, u64)> {
@@ -2009,6 +2030,20 @@ mod tests {
         assert!((q.heard_frames() - 2400.0).abs() < 1e-9, "{}", q.heard_frames());
         let _ = ask(&q, 2000);
         assert!((q.heard_frames() - 4400.0).abs() < 1e-9, "{}", q.heard_frames());
+    }
+
+    /// The heard sound's distance behind the mixer: at 1× the queue's frames; stretched at ×2 the queue holds half as
+    /// many frames of output for the same mix, so the mix behind is twice the queue (and what the stretch holds).
+    #[test]
+    fn the_heard_sound_is_the_queue_and_the_stretch_behind_the_mix() {
+        let q = running_queue();
+        for v in [0.1, 0.2, 0.3, 0.4] {
+            q.push(&block(v));
+        }
+        assert!((q.heard_behind() - 6400.0).abs() < 1e-9, "{}", q.heard_behind());
+        let _ = ask(&q, 2400);
+        assert!((q.heard_behind() - 4000.0).abs() < 1e-9, "{}", q.heard_behind());
+        assert!(AudioQueue::default().heard_behind().abs() < 1e-9, "nothing pushed");
     }
 
     #[test]

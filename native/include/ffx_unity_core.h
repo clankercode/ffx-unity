@@ -95,6 +95,10 @@ int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
 double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
+/* Seconds of the game's mix between the mixer and what is heard (the native
+ * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
+ * the mix's stretch rate now: a stock movie's picture clock. */
+double ffxu_audio_heard_behind(double *rate);
 /* Allows the game mix's time-stretch at speeds other than 1x (the default),
  * or turns it off (the mix as it is at every speed). Process-wide. */
 int32_t ffxu_audio_set_stretch(int32_t on);
