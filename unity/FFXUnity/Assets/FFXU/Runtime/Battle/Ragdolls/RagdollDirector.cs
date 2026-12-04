@@ -125,8 +125,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return most >= 0;
         }
         public uint LastHandBackUpdate, LastReviveUpdate;
-        public double HookMs, HookMsMost, HookStepMs, HookFollowMs;
-        public long HookFrames, HookBytes, HookBytesMost, HookSteps;
+        public double HookMs, HookMsMost, HookStepMs, HookFollowMs, HookMostStepMs;
+        public long HookFrames, HookBytes, HookBytesMost, HookSteps, HookMostFrame;
+        public int HookMostSteps;
         public bool Measure = GameSettings.Flag("selftest-ragdolls");
         public IReadOnlyList<RagdollBody> Bodies => _bodies;
         public float FloorHeight => _floorSet && _floor != null ? _floor.transform.position.y : float.NaN;
@@ -191,7 +192,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // a frame that made a rig (once per fall, a pusher once per character) is not the steady cost
             if (!_frameWorked || _frameBuilt) return;
             double ms = _frameTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            HookMs += ms; HookMsMost = Math.Max(HookMsMost, ms);
+            HookMs += ms;
+            if (ms > HookMsMost)
+            {
+                // the slowest frame: which one it was, how many steps it ran and what Simulate took of it
+                HookMsMost = ms; HookMostFrame = HookFrames; HookMostSteps = _frameSteps;
+                HookMostStepMs = _frameStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            }
             HookStepMs += _frameStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookFollowMs += _frameFollowTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookSteps += _frameSteps;
@@ -337,12 +344,19 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// As <see cref="TakeCost()"/>, with where the time went: <c>Simulate</c>'s own time, the pushers' following and
         /// the bounds, all in ms a frame, and the physics steps taken (one per 1/60 s of game time).
         /// </summary>
-        public (double Ms, double Most, long Frames, long Bytes, long BytesMost) TakeCost(out (double StepMs, double FollowMs, long Steps) split)
+        public (double Ms, double Most, long Frames, long Bytes, long BytesMost) TakeCost(out (double StepMs, double FollowMs, long Steps) split) =>
+            TakeCost(out split, out _);
+
+        /// <summary>As above, with the slowest frame: its number since the last call, its physics steps and Simulate's time in it.</summary>
+        public (double Ms, double Most, long Frames, long Bytes, long BytesMost) TakeCost(out (double StepMs, double FollowMs, long Steps) split,
+            out (long Frame, int Steps, double StepMs) slowest)
         {
             double frames = Math.Max(1, HookFrames);
             split = (HookStepMs / frames, HookFollowMs / frames, HookSteps);
+            slowest = (HookMostFrame, HookMostSteps, HookMostStepMs);
             var r = (HookFrames == 0 ? 0 : HookMs / HookFrames, HookMsMost, HookFrames, HookBytes, HookBytesMost);
-            HookMs = HookMsMost = HookStepMs = HookFollowMs = 0; HookFrames = HookBytes = HookBytesMost = HookSteps = 0;
+            HookMs = HookMsMost = HookStepMs = HookFollowMs = HookMostStepMs = 0;
+            HookFrames = HookBytes = HookBytesMost = HookSteps = HookMostFrame = 0; HookMostSteps = 0;
             return r;
         }
 

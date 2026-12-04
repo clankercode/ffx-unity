@@ -109,9 +109,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 rb.maxAngularVelocity = 14;
                 rb.maxLinearVelocity = 9 * Size;
                 rb.maxDepenetrationVelocity = 2.5f * Size;
-                // enough with projection on (run 7: joints apart at most 0.07 at rest); the solver is most of the cost
-                // (three bodies falling took 0.34 ms a frame at 12 and 4)
-                rb.solverIterations = 8; rb.solverVelocityIterations = 2;
+                rb.solverIterations = 12; rb.solverVelocityIterations = 4;
                 // the stock sleep threshold is for bodies a metre across; these are in the game's units
                 rb.sleepThreshold = .004f * Size * Size;
                 // a character's own bodies pass through each other: the capsules are a rough fit, and the joints

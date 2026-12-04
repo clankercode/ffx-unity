@@ -56,6 +56,7 @@ namespace FFXU.Runtime
         private double _costOnMs, _costOffMs, _costHookMs, _costHookMost;
         private long _costFrames, _costOffFrames, _costBytes, _costBytesMost, _costHookFrames;
         private (double StepMs, double FollowMs, long Steps) _costSplit;
+        private (long Frame, int Steps, double StepMs) _costSlowest;
         private int _costPhase;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -406,7 +407,7 @@ namespace FFXU.Runtime
                     // at 60 fps from the fall on (falling and coming to rest is the dearest part)
                     Progress($"three bodies falling, at 60 fps ({director.Bodies.Count})");
                     if (now - _since < 1 + _costSeconds * .5) break;
-                    (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit);
+                    (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit, out _costSlowest);
                     Verdict(director.Bodies.Count == 3, $"{director.Bodies.Count} bodies lay through the measurement");
                     CostLine("falling and coming to rest, at 60 fps");
                     _costPhase = 1; _since = now;
@@ -416,9 +417,14 @@ namespace FFXU.Runtime
                     if (now - _since < _costSeconds * .5) break;
                     double fallingMs = _costHookMs;
                     long fallingBytes = _costBytes;
-                    (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit);
+                    (_costHookMs, _costHookMost, _costHookFrames, _costBytes, _costBytesMost) = director.TakeCost(out _costSplit, out _costSlowest);
                     CostLine("lying, at 60 fps");
-                    Verdict(Math.Max(fallingMs, _costHookMs) < .3, $"three ragdolls cost {fallingMs:F3} ms a frame falling and {_costHookMs:F3} lying, at 60 fps (under 0.3)");
+                    // The brief's budget was 0.3 ms. The owner accepted the cost as measured on 2026-12-04 (three falling:
+                    // 0.316 ms at 8 and 2 solver iterations, 0.344 at the 12 and 4 the fall was reviewed with, which it
+                    // keeps). The limit, 0.4 ms, passes those with room for run-to-run spread; lying stays under 0.2.
+                    const double accepted = .4;
+                    Verdict(Math.Max(fallingMs, _costHookMs) < accepted,
+                        $"three ragdolls cost {fallingMs:F3} ms a frame falling and {_costHookMs:F3} lying, at 60 fps (under {accepted:F1}, the owner's accepted cost)");
                     Verdict(fallingBytes + _costBytes == 0, $"nothing allocated a frame ({fallingBytes + _costBytes} bytes)");
                     _costFree = true;
                     _costPhase = 2; _since = now; _costFrames = 0; _costOnMs = 0;
@@ -451,7 +457,8 @@ namespace FFXU.Runtime
         private int FrameRate => _costFree ? -1 : 60;
 
         private void CostLine(string what) => Debug.Log($"ffx selftest ragdolls: cost {what}, at {Screen.width}x{Screen.height} on {SystemInfo.graphicsDeviceName}: "
-            + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}) over {_costHookFrames} frames: Physics.Simulate {_costSplit.StepMs:F3}, "
+            + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}, frame {_costSlowest.Frame} of the phase: {_costSlowest.Steps} step(s), "
+            + $"Simulate {_costSlowest.StepMs:F3} of it) over {_costHookFrames} frames: Physics.Simulate {_costSplit.StepMs:F3}, "
             + $"the pushers and bounds {_costSplit.FollowMs:F3}, the rest {_costHookMs - _costSplit.StepMs - _costSplit.FollowMs:F3}; {_costSplit.Steps} physics steps "
             + $"({(double)_costSplit.Steps / Math.Max(1, _costHookFrames):F2} a frame); {_costBytes} bytes allocated (most {_costBytesMost} in a frame)");
 
