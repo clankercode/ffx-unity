@@ -488,6 +488,27 @@ namespace FFXU.Runtime
         internal static Matrix4x4 GameBone(Actor a, int element) =>
             GameRoot(a) * Matrix4x4.Rotate(Quaternion.Euler(0, 0, 180)) * RowMajor(a.Bones[element].Matrix);
 
+        /// <summary>
+        /// Lane R5: where the game has element <paramref name="element"/> of a character in the world, as a place and a
+        /// turn taken apart as the drawing takes a bone's matrix apart, between <paramref name="previous"/> (null: none)
+        /// and <paramref name="a"/> by <paramref name="alpha"/>, as the characters are drawn. False when the element is
+        /// not posed (outside the skeleton, or a matrix without size).
+        /// </summary>
+        internal static bool GameBonePose(Actor a, Actor? previous, float alpha, int element, out Vector3 position, out Quaternion rotation)
+        {
+            position = default; rotation = Quaternion.identity;
+            if (element < 0 || element >= a.Bones.Count) return false;
+            var now = new Pose(GameBone(a, element));
+            if (!now.Solid) return false;
+            if (previous != null && element < previous.Bones.Count)
+            {
+                var before = new Pose(GameBone(previous, element));
+                if (before.Solid) now = Pose.Interpolate(before, now, alpha);
+            }
+            position = now.Position; rotation = now.Rotation;
+            return true;
+        }
+
         /// <summary>Where a character is drawn: its body's place while someone else poses it, else the game's position.</summary>
         internal static Vector3 BodyPoint(Actor a) =>
             Instance is { } world && world._actors.TryGetValue(a.Slot, out var n) && n.Override is { OwnsRoot: true } over

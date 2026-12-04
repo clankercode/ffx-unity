@@ -297,6 +297,37 @@ namespace FFXU.Tests
             clock.Reset();
             Assert.That(clock.Advance(5), Is.EqualTo(0));
             Assert.That(clock.Advance(5 + 1 / 60.0), Is.EqualTo(1), "a new battle forgets what was put off");
+            // a clock that goes back (a reload) forgets them too
+            clock.PutOff(20);
+            Assert.That(clock.Advance(1), Is.EqualTo(0), "the clock went back");
+            Assert.That(clock.Advance(1 + step), Is.EqualTo(1), "nothing put off is made up after it");
+        }
+
+        [Test]
+        public void AWeaponHiddenAtTheFallIsTakenUpOnlyOnceTheGameShowsItAndNeverOnTheWayBack()
+        {
+            // at the fall: one the game shows is held by its grip as drawn; a hidden one's drawn place is stale, it waits
+            Assert.That(RagdollWeapon.Decide(pending: false, shown: true, returning: false), Is.EqualTo(RagdollWeapon.Hold.Drawn));
+            Assert.That(RagdollWeapon.Decide(pending: false, shown: false, returning: false), Is.EqualTo(RagdollWeapon.Hold.Wait));
+            // while the body lies: it waits while hidden, and is taken by the grip from the game's own matrices once shown
+            Assert.That(RagdollWeapon.Decide(pending: true, shown: false, returning: false), Is.EqualTo(RagdollWeapon.Hold.Wait));
+            Assert.That(RagdollWeapon.Decide(pending: true, shown: true, returning: false), Is.EqualTo(RagdollWeapon.Hold.GameGrip));
+            // on the way back the game poses the fighter: a weapon still waiting stays the game's, shown or not
+            Assert.That(RagdollWeapon.Decide(pending: true, shown: true, returning: true), Is.EqualTo(RagdollWeapon.Hold.Game));
+            Assert.That(RagdollWeapon.Decide(pending: true, shown: false, returning: true), Is.EqualTo(RagdollWeapon.Hold.Game));
+        }
+
+        [Test]
+        public void AClearedWeaponHoldsNothingOfItsLastFall()
+        {
+            var w = new RagdollWeapon { Slot = 3, Bone = 7, Element = 50, Parent = 0, Model = "w004", Pending = true, Laid = true, Switching = true,
+                TipKnown = true, GameGripKnown = true, TipFromGame = .2f, SwitchMove = .1f };
+            w.Over.KeepShown = true;
+            w.Clear();
+            Assert.That((w.Slot, w.Bone, w.Element, w.Parent, w.Model), Is.EqualTo((-1, -1, -1, -1, "")));
+            Assert.That(w.Pending || w.Laid || w.Switching || w.TipKnown || w.GameGripKnown, Is.False);
+            Assert.That((w.TipFromGame, w.SwitchMove), Is.EqualTo((-1f, -1f)));
+            Assert.That(w.TipPart == null && w.Reference == null);
         }
 
         // ---- the way back ---------------------------------------------------------------------------------------------
