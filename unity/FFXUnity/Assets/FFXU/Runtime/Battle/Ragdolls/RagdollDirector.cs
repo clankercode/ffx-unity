@@ -54,7 +54,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private Vector3 _arenaCentre;
         private float _arenaRadius;
         private long _decoded = -1;
-        private struct Aeon { public int State, Seen; public float Y; }
+        private struct Aeon { public int State, Seen, Still; public float Low, Highest; }
         private readonly Dictionary<ushort, Aeon> _aeons = new();
         private uint _numbersUpdate;
         // a hand-back just made: the bones as drawn on the frame before, measured against the next frame
@@ -198,26 +198,23 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _frameWorked = true;
             bool fresh = view.Decoded != _decoded;
             _decoded = view.Decoded;
-            int updates = _clock.Advance(s.Update) / RagdollClock.StepsPerUpdate;
+            int steps = fresh ? _clock.Advance(s.GameTime) : 0;
             bool built = false;
             if (fresh)
             {
                 built = Pushers(world, s);
-                Forces(view, s);
+                Forces(world, view, s);
                 WatchRuns(world, view, s);
             }
-            for (int u = 0; u < updates; u++)
+            // the steps for the game time this update carried; the pushers move from where they were to the game's pose over them
+            for (int k = 1; k <= steps; k++)
             {
-                float share = 1f / RagdollClock.StepsPerUpdate;
-                for (int k = 1; k <= RagdollClock.StepsPerUpdate; k++)
-                {
-                    foreach (var pusher in _pushers.Values) if (pusher.Awake) pusher.Follow(k == 1 && u == 0, u == 0 ? k * share : 1);
-                    Bounds();
-                    Physics.Simulate(RagdollClock.Step);
-                    Stepped++;
-                }
-                foreach (var body in _bodies) body.Rig?.Stepped();
+                foreach (var pusher in _pushers.Values) if (pusher.Awake) pusher.Follow(k == 1, (float)k / steps);
+                Bounds();
+                Physics.Simulate(RagdollClock.Step);
+                Stepped++;
             }
+            if (steps > 0) foreach (var body in _bodies) body.Rig?.Stepped();
             float alpha = view.Cut ? 1 : view.Alpha;
             foreach (var body in _bodies)
             {
@@ -227,11 +224,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     var hips = rig.Hips(alpha);
                     body.Over.RootPosition = new Vector3(hips.x, body.Floor, hips.z);
                     body.Over.Anchor = body.Over.RootPosition;
-                    if (updates > 0) { body.LastMotion = rig.Fastest(); body.MostSpeed = Mathf.Max(body.MostSpeed, body.LastMotion); }
+                    if (steps > 0) { body.LastMotion = rig.Fastest(); body.MostSpeed = Mathf.Max(body.MostSpeed, body.LastMotion); }
                     Shoves += rig.Shoves; rig.Shoves = 0;
                 }
                 if (body.Returning)
                 {
+                    Ground(world, body);
                     // the bones as drawn: the hand-back's jump is measured against the last of these
                     float step = 0;
                     for (int i = 0; i < body.Bones.Length; i++)
@@ -245,6 +243,21 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             Weapons(world);
             _frameBuilt |= built;
+        }
+
+        /// <summary>
+        /// Getting up: the blend from the lying pose to the game's would swing the body up about its hips, feet in the air.
+        /// While it rises (and for a moment into the run) the drawn body is shifted so its lowest bone stays as high above
+        /// the floor as it lay: it gets up from the ground. Nothing is left of the shift long before the hand-back.
+        /// </summary>
+        private static void Ground(StateView3D world, RagdollBody body)
+        {
+            float k = body.Progress < body.Way.Rise ? 1 : 1 - RagdollReturn.Smooth((body.Progress - body.Way.Rise) / .25f);
+            if (k <= 0 || world.ActorRoot(body.Slot) is not { } root) return;
+            float lowest = float.MaxValue;
+            foreach (var bone in body.Bones) lowest = Mathf.Min(lowest, bone.position.y);
+            float shift = (body.Floor + body.LieLowest - lowest) * k;
+            if (Mathf.Abs(shift) > 1e-4f) root.position += new Vector3(0, shift, 0);
         }
 
         /// <summary>The checks' per-frame cost since the last call (a fall's rig is made once and left out), then counted afresh.</summary>
@@ -278,7 +291,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (model?.Plan is not { } plan || world.ActorRoot(a.Slot) is not { } root) return false;
             // a fighter that is not drawn (off the field for an aeon) has no pose to fall from: it falls once shown
             if (!root.gameObject.activeInHierarchy) return false;
-            if (_bodies.Count == 0) { _clock.Reset(); _clock.Advance(s.Update); }
+            if (_bodies.Count == 0) { _clock.Reset(); _clock.Advance(s.GameTime); }
             EnsureWorld(s, a);
             var body = new RagdollBody
             {
@@ -423,25 +436,34 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// An aeon's arrival (when it first comes to rest, on the ground or hovering) and big hits (new damage numbers of
         /// 1000 and more, or any of an aeon's) push the bodies near them outward.
         /// </summary>
-        private void Forces(GameStateView view, Snapshot s)
+        private void Forces(StateView3D world, GameStateView view, Snapshot s)
         {
             foreach (var a in s.Actors)
             {
                 if (a.Kind != 3) continue;
                 _aeons.TryGetValue(a.Slot, out var aeon);
-                var p = GameStateView.FieldPoint(a.Position);
                 // once landed, an aeon lands once: shown and hidden again as it acts is no new arrival
-                if (!GameStateView.Drawn(a) || aeon.State == 2) continue;
-                if (aeon.State == 0) { aeon.State = 1; aeon.Seen = 0; aeon.Y = p.y; }
+                if (!GameStateView.Drawn(a) || aeon.State == 2 || world.ActorRoot(a.Slot) is not { } root || !root.gameObject.activeInHierarchy) continue;
+                // the game puts the aeon's place on the ground at once and flies its body in by its entry motion: the
+                // landing is when the drawn body comes down near the floor and stops coming down
+                var drawn = world.ActorModel(a.Slot);
+                float low = float.MaxValue;
+                if (drawn != null) foreach (var part in drawn.Parts) if (part.Renderer.enabled) low = Mathf.Min(low, part.Renderer.bounds.min.y);
+                if (low == float.MaxValue) continue;
+                low -= FloorHeight;
+                if (aeon.State == 0) { aeon.State = 1; aeon.Seen = 0; aeon.Low = low; aeon.Highest = low; }
                 aeon.Seen++;
-                float fall = aeon.Y - p.y;
-                aeon.Y = p.y;
-                bool landed = aeon.State == 1 && aeon.Seen > 3 && (p.y <= FloorHeight + 4f || fall < .2f && aeon.Seen > 20);
-                if (landed)
+                aeon.Highest = Mathf.Max(aeon.Highest, low);
+                aeon.Still = low >= aeon.Low - .3f ? aeon.Still + 1 : 0;
+                aeon.Low = low;
+                // down near the floor, after coming from higher, and no longer coming down
+                // (a hovering aeon: it came down a long way and has stopped)
+                if (aeon.Seen > 3 && aeon.Highest > low + 10f && (low < 18f && aeon.Still >= 2 || aeon.Still >= 10))
                 {
                     aeon.State = 2;
+                    var p = GameStateView.FieldPoint(a.Position);
                     float size = StateView3D.RootScale(a.World).y * 30f;
-                    Blast(p, size * 2.2f, 1.2f * UnitsPerMetre + size * .15f, $"the aeon {a.Model} lands");
+                    Blast(new Vector3(p.x, FloorHeight, p.z), size * 2.2f, 1.2f * UnitsPerMetre + size * .15f, $"the aeon {a.Model} lands (its body {low:F1} above the floor)");
                 }
                 _aeons[a.Slot] = aeon;
             }
@@ -595,6 +617,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 body.LieScale[i] = t.localScale;
                 body.Drawn[i] = t.position;
             }
+            float lowest = float.MaxValue;
+            foreach (var p in body.Drawn) lowest = Mathf.Min(lowest, p.y);
+            body.LieLowest = Mathf.Max(0, lowest - body.Floor);
             // where the model's root is now: the bones' local poses were taken about it
             if (world.ActorRoot(a.Slot) is { } now_) { body.LiePoint = now_.position; body.KoTurn = now_.rotation; }
             else body.LiePoint = body.Over.RootPosition;
@@ -656,6 +681,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             int n = body.Bones.Length;
             if (_position.Length < n) { _position = new Vector3[n]; _rotation = new Quaternion[n]; _scale = new Vector3[n]; }
             float progress = body.Way.Planned(t);
+            body.Progress = progress;
             if (run > 0)
             {
                 // the run cycle, at the pace the body moves now

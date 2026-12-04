@@ -5,34 +5,35 @@ using UnityEngine;
 namespace FFXU.Runtime.Battle.Ragdolls
 {
     /// <summary>
-    /// Physics on the game's clock (lane R5): the simulation steps only when the game has run an update, a fixed
-    /// number of fixed steps for each. A paused game runs no update, so nothing moves; at ×1.5 it runs 1.5 times the
-    /// updates a second, and physics goes 1.5 times as far.
+    /// Physics on the game's clock (lane R5): fixed steps of 1/60 s for the game time that passed (the snapshot's own
+    /// clock, which stops while the game is paused and runs 1.5 times as fast at ×1.5), the remainder kept for the next.
+    /// Not the update number: on the real clock an update carries one tick or several.
     /// </summary>
     internal sealed class RagdollClock
     {
-        /// <summary>The game runs 30 updates a second; two steps of 1/60 s for each.</summary>
-        public const int StepsPerUpdate = 2;
         public const float Step = 1f / 60;
-        /// <summary>The most updates one frame makes up for (a slow frame at a high game speed does not stall the next).</summary>
-        public const int MostUpdates = 6;
+        /// <summary>The most steps one call makes up for (a long hitch, a high game speed): the rest of the time is dropped.</summary>
+        public const int MostSteps = 12;
 
-        private long _last = -1;
+        private double _last = double.NaN, _owed;
         /// <summary>Steps asked for so far.</summary>
         public long Steps { get; private set; }
 
-        /// <summary>The steps to run now that the game is at <paramref name="update"/> (0 while it has not moved on).</summary>
-        public int Advance(long update)
+        /// <summary>The steps to run now that the game's clock reads <paramref name="gameTime"/> seconds (0 while it stands still).</summary>
+        public int Advance(double gameTime)
         {
-            long passed = _last < 0 || update < _last ? 0 : update - _last;
-            _last = update;
-            int steps = (int)Math.Min(passed, MostUpdates) * StepsPerUpdate;
+            if (double.IsNaN(_last) || gameTime < _last) { _last = gameTime; _owed = 0; return 0; }
+            _owed += gameTime - _last;
+            _last = gameTime;
+            int steps = (int)Math.Floor(_owed / Step + 1e-6);
+            _owed -= steps * (double)Step;
+            if (steps > MostSteps) { steps = MostSteps; _owed = 0; }
             Steps += steps;
             return steps;
         }
 
-        /// <summary>Forgets where the game was (a new battle: the first update after it runs no step).</summary>
-        public void Reset() => _last = -1;
+        /// <summary>Forgets where the game was (a new battle: its first reading runs no step).</summary>
+        public void Reset() { _last = double.NaN; _owed = 0; }
     }
 
     /// <summary>
