@@ -15,7 +15,9 @@ namespace FFXU.Runtime.SelfTests
     /// the update the pickup window opened in, the update its window closed and the update the player has control
     /// again; on Classic it presses confirm the moment the window is fully shown, as a player who presses at once.
     /// Checks the inventory gained what the treasure gives, then asks again: an opened chest gives nothing. With
-    /// <c>--pickup-shots</c> it then adds two more toasts and takes the one-row and three-row pictures.
+    /// <c>--pickup-shots</c> it then adds two more toasts and takes the one-row and three-row pictures. With
+    /// <c>--pickup-bench --pc-menu-metrics</c> (a GPU run) it ends with four 2.4 s windows, the feed empty and with three
+    /// rows alternately, and logs each window's frame, UI panel and GPU time ("ffx pickup bench:").
     /// </summary>
     internal sealed class PickupSelfTest : MonoBehaviour
     {
@@ -171,10 +173,45 @@ namespace FFXU.Runtime.SelfTests
                     if (now - _stage < 4) return;
                     if (Count(s, 0x200a) != _beforeCount2) { Finish(false, "the opened chest gave again: " + _log); return; }
                     _log.Append("repeat request: nothing given, no window");
+                    if (_toast && GameSettings.Flag("pickup-bench") && ui.Pause.Measurements is { } metrics)
+                    {
+                        // the feed's cost: frame, UI panel and GPU time with it empty and with three rows, alternated
+                        QualitySettings.vSyncCount = 0;
+                        Application.targetFrameRate = -1;
+                        _metrics = metrics;
+                        _phase = 6; _stage = now; _bench = 0;
+                        return;
+                    }
                     Finish(true, _log + (string.IsNullOrEmpty(_shots) || !_toast ? "" : "; pictures in " + _shots));
+                    return;
+                case 6: // four 2.4 s windows: empty, three rows, empty, three rows
+                    if (!_benchOpen)
+                    {
+                        if (now - _stage < 0.6 || ui.Pickups.Count != 0 && _bench % 2 == 0) return;
+                        if (_bench % 2 == 1)
+                        {
+                            ui.Pickups.Add(2, 0x200a, 2, _firstName, now);
+                            ui.Pickups.Add(10, 0xa025, 1, "Key item", now);
+                            ui.Pickups.Add(0, 0, 1000, "", now);
+                        }
+                        _metrics.BeginWindow();
+                        _benchOpen = true; _stage = now;
+                        return;
+                    }
+                    if (now - _stage < 2.4) return;
+                    string name = _bench % 2 == 0 ? "feed_empty" : "feed_three_rows";
+                    var w = _metrics.EndWindow();
+                    Debug.Log(w.Format(name).Replace("ffx pc-menu window:", "ffx pickup bench:") + $" rows={ui.Pickups.Count}");
+                    _benchOpen = false; _stage = now;
+                    if (++_bench < 4) return;
+                    Finish(true, _log + "; bench logged" + (string.IsNullOrEmpty(_shots) ? "" : "; pictures in " + _shots));
                     return;
             }
         }
+
+        private int _bench;
+        private bool _benchOpen;
+        private PcMenuMeasurements _metrics;
 
         private void Finish(bool ok, string why)
         {
