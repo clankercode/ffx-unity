@@ -1,5 +1,5 @@
 diff --git a/crates/ffx-host/src/exec.rs b/crates/ffx-host/src/exec.rs
-index bea61ec3..6d33bbb6 100644
+index bea61ec..6d33bbb 100644
 --- a/crates/ffx-host/src/exec.rs
 +++ b/crates/ffx-host/src/exec.rs
 @@ -1715,8 +1715,8 @@ impl Exec {
@@ -14,7 +14,7 @@ index bea61ec3..6d33bbb6 100644
  
      /// A heap block's usable size.
 diff --git a/crates/ffx-host/src/gfx.rs b/crates/ffx-host/src/gfx.rs
-index f67d9fbc..f4d93676 100644
+index f67d9fb..f4d9367 100644
 --- a/crates/ffx-host/src/gfx.rs
 +++ b/crates/ffx-host/src/gfx.rs
 @@ -714,6 +714,17 @@ fn buffer_now(
@@ -155,7 +155,7 @@ index f67d9fbc..f4d93676 100644
      fn the_back_buffer_is_the_swap_chains_description() {
          let d = SwapChainDesc([
 diff --git a/crates/ffx-host/src/imports.rs b/crates/ffx-host/src/imports.rs
-index 9077440c..336814de 100644
+index 9077440..d0b90d4 100644
 --- a/crates/ffx-host/src/imports.rs
 +++ b/crates/ffx-host/src/imports.rs
 @@ -13,7 +13,7 @@
@@ -276,7 +276,7 @@ index 9077440c..336814de 100644
      }
  
      /// A block's usable size.
-@@ -1306,6 +1366,90 @@ pub const TABLE: &[(&str, &str, Conv, usize, ImportFn)] = &[
+@@ -1306,6 +1366,91 @@ pub const TABLE: &[(&str, &str, Conv, usize, ImportFn)] = &[
  mod tests {
      use super::*;
  
@@ -294,6 +294,7 @@ index 9077440c..336814de 100644
 +    }
 +
 +    #[test]
++    #[allow(clippy::many_single_char_names)] // a..e: the blocks in the order the test makes them
 +    fn freed_blocks_serve_requests_of_other_sizes() {
 +        let arena = Arena::new().unwrap();
 +        let mut heap = Heap::new(&arena).unwrap();
