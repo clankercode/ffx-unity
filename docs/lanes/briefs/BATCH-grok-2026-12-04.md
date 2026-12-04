@@ -127,3 +127,36 @@ animations and parked its cloister check.
 
 **Proof:** pictures of the doors, closed and opened, beside the reference pictures if the sweep has that room, and a
 60 fps clip of Tidus going through, on x-left with GPU lines.
+
+## 4. `fx-reflections`: effects that sample the screen show the wrong place, or upside down
+
+**What the owner saw** (2026-12-04, build 020): "some of the reflection-type effects (sinspawn in zanarkand during game
+tutorial, some of the effects around cloister spheres and glyphs) don't match the base game in that it's like they are
+rendering the camera for reflections in the wrong place, or taking textures from the wrong place (maybe flipped upside
+down)."
+
+**The lead's first look, a hypothesis to test, not a finding:**
+- The game draws some effects from a copy of the screen (texture name `FrameBuffer`). `Runtime/Effects/EffectDrawView.Rendering.cs` sets `NeedsCopy` for them. `Runtime/Effects/EffectRenderPasses.cs` blits the camera target into `_ffx_effect_copy`.
+- `Runtime/Shaders/Resources/ClassicEffect.shader` (`FFX_FRAME_BUFFER`, about line 56) samples that copy at the effect's own UVs, and flips V only `#if !UNITY_UV_STARTS_AT_TOP`.
+- `ClassicScreenEffects.shader`'s distortion `Grid` does the same.
+
+**Questions to settle:**
+1. Are the game's UVs for a framebuffer draw in texture space, or in screen space? The game's renderer may compute them from screen position.
+2. Does Vulkan on x-left (where UV starts at the top) need the flip that only OpenGL gets now?
+3. Is the blit's copy itself flipped on Vulkan or D3D when the camera target is an intermediate texture?
+4. Does the copy cover the same region the game samples? Check the viewport against the full target, the 4:3 box, render scale and any letterbox.
+
+**Where the truth is:**
+- ffx-rust's renderer (`upstream/ffx-rust`, read-only) and gd-ffx (`upstream/gd-ffx`, read-only): how they build and sample the framebuffer copy, and their effects-draw docs.
+- The reference pictures (`tools/xleft.sh sweep`).
+
+**What to do:**
+- Fix FFXU's framebuffer sampling so these effects read the same screen region the game does, the right way up, in both looks, on Vulkan (x-left) and in the other APIs FFXU builds for. Don't break the distortion grid or the effects that already match.
+- Find the reaching saves:
+  - the Sinspawn tutorial is in Zanarkand (the opening; no developer save is that early, so check `docs/dev-tools.md` for a map jump, or the earliest save);
+  - the cloister spheres and glyphs are in Besaid's cloister of trials. The owner's save 8, just inside the cloister, is a read-only copy at `/data/projects/ffx-unity/.scratch/owner-2026-12-04/cloister/ffx_008-in-cloister`. Load it with `--loadpack`, never write to it, and delete any copies on x-left afterwards.
+
+**Proof:**
+- Pictures of each case before and after, beside the reference pictures where the sweep has them.
+- One EditMode or self-check test that would catch a flipped copy: draw a known gradient, sample it through the same path, and compare.
+- The sweep's scores for any saves that show framebuffer effects, on x-left with GPU lines.
