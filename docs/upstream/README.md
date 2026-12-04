@@ -91,3 +91,6 @@ After applying in a separate ffx-rust checkout, run
 - [The movie decode wait](ffx-host-movie-decode-wait.md) — a movie above 1× waits on its game-side
   VP8 decode, which FFXU never draws; the trace and a suggested option to skip it. FFXU now skips it
   locally (no host patch): see the note at the end of that page.
+- [The render pass on the null back end](ffx-host-null-render-cost.md) — on `gfx::Null` the game's render pass is still
+  the largest part of a frame (53-67% of a field frame). FFXU skips the world's draw locally
+  (`world_skip.rs`, no host patch); a "no frame shown" host option is suggested for that and the effects' mesh draws.

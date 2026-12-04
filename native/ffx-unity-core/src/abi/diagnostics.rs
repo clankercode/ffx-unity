@@ -189,6 +189,52 @@ pub unsafe extern "C" fn ffxu_host_memory(g: *mut Game, buf: *mut c_char, cap: u
     unsafe { write_text(buf, cap, &text) }
 }
 
+/// Lane N3 (`host-cost`): where the game's main thread spent its frames
+/// since the last call, as one line (`crate::host_cost::report`), then a
+/// new window. With the host's sampler running (`FFX_HOST_SAMPLE`, started
+/// at boot under `FFXU_HOST_COST=1`) and a non-empty `name`, the window's
+/// samples are also written to `<FFX_HOST_SAMPLE>.<name>.{entries,pc,cpu}.tsv`
+/// and the sampler starts over; without a name it only starts over. Empty unless the process started with
+/// `FFXU_HOST_COST=1`. A diagnostic, for a reading per measured scene.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_host_cost(
+    g: *mut Game,
+    name: *const c_char,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    let name = if name.is_null() {
+        String::new()
+    } else {
+        // SAFETY: the caller supplies a NUL-terminated string.
+        unsafe { std::ffi::CStr::from_ptr(name) }
+            .to_string_lossy()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect()
+    };
+    let text = unsafe {
+        with_game(g, |g| {
+            let mut line = crate::host_cost::report();
+            if !line.is_empty() {
+                line.push_str(&format!(" world_draws_skipped {}", crate::world_skip::skipped()));
+            }
+            if !line.is_empty()
+                && let Some(s) = g.shared()
+            {
+                // a name writes the window's samples (and starts a new one); none starts a new one only
+                if name.is_empty() {
+                    ffx_host::sample::reset(&s);
+                } else if ffx_host::sample::stop_window(&s, &name) {
+                    line.push_str(" samples written");
+                }
+            }
+            line
+        })
+    };
+    unsafe { write_text(buf, cap, &text) }
+}
+
 #[cfg(test)]
 mod tests {
     use ffx_host::arena::ArenaRef;

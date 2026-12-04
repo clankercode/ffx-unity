@@ -158,6 +158,20 @@ namespace FFXU.Runtime
                     // thread's stacks (default 100; B18 looks at movies' ~20 ms waits with it)
                     if (GameSettings.Arg("host-hitch-ms") is { } hitchMs && int.TryParse(hitchMs, out int hitch) && hitch >= 0)
                         Environment.SetEnvironmentVariable("FFX_HOST_HITCH_MS", hitch.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    // --host-cost (diagnostics, lane N3): the native side times each part of the game's frame and starts the
+                    // host's sampler (its files under the run's data folder, host-cost/samples.*); --selftest-host-cost reads it
+                    if (GameSettings.Flag("host-cost") || GameSettings.Arg("selftest-host-cost") is { Length: > 0 })
+                    {
+                        Environment.SetEnvironmentVariable("FFXU_HOST_COST", "1");
+                        var samples = Path.Combine(Paths.Data, "host-cost");
+                        Directory.CreateDirectory(samples);
+                        Environment.SetEnvironmentVariable("FFX_HOST_SAMPLE", Path.Combine(samples, "samples"));
+                        if (GameSettings.Flag("host-cost-all-threads")) Environment.SetEnvironmentVariable("FFX_HOST_SAMPLE_MAIN", null);
+                        else Environment.SetEnvironmentVariable("FFX_HOST_SAMPLE_MAIN", "1");
+                    }
+                    // --game-world-render (diagnostics, lane N3's A/B): the game draws its own 3D world again, as before N3
+                    // (FFXU never shows that draw; skipping it makes a field frame much cheaper)
+                    if (GameSettings.Flag("game-world-render")) Environment.SetEnvironmentVariable("FFXU_GAME_WORLD_RENDER", "1");
                     // --battle-ui-profile (diagnostics, lane B21): the native battle view logs its game-thread cost
                     if (GameSettings.Flag("battle-ui-profile")) Environment.SetEnvironmentVariable("FFXU_BATTLE_PROFILE", "1");
                     // --game-movie-decode (diagnostics, B18's A/B): the game decodes the full-screen movie's picture as it
