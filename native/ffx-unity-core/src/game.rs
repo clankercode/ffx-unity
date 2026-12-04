@@ -419,6 +419,9 @@ impl Game {
         let (gap_frames, short_reads) = crate::media::movie_gaps();
         d["movie_gap_frames"] = json!(gap_frames);
         d["movie_short_reads"] = json!(short_reads);
+        let (packets, frames) = crate::media::movie_undecoded();
+        d["movie_undecoded_packets"] = json!(packets);
+        d["movie_undecoded_frames"] = json!(frames);
         let marks = crate::snapshots::global().ticks();
         d["snapshot_updates"] = json!(marks.iter().map(|m| m.0).collect::<Vec<_>>());
         d["snapshot_ticks"] = json!(marks.iter().map(|m| m.1).collect::<Vec<_>>());
