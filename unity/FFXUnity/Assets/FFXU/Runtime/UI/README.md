@@ -260,6 +260,19 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   - **The help line** for what the cursor is on (`UiText.BattleHelp`) is a box of
     its own above the window, always two lines high, so the window never changes
     size as the cursor moves.
+  - **Greyed rows** are the cells the game greys (`TOCheckBtlCommandUse` below
+    0: a tutorial's locked command, too little MP, nothing left). They can be
+    hovered but not confirmed.
+  - **The status line** at the top centre is the game's `g_BtlSimpleHelpMes`:
+    line 0, its message cue ("Stole Grenade!", first strike, gil), else line 1,
+    the sign window naming the item or ability in use. It lives in the battle's
+    safe area, so it hides under the Esc menu with the rest of the battle UI.
+  - **Overdrive and Trigger.** Each party row has an Overdrive gauge (the battle
+    actor's `+0x5bc` of `+0x5bd`) that glows when full. When the game would open
+    its left page for the one choosing (`MsCheckLeftWindow`), a tab over the
+    window says "Overdrive", "Trigger" or both; Left, or a click on the tab,
+    opens it. On that page each row says whether it is an Overdrive (it costs
+    the gauge) or a Trigger Command.
   - **Check:** `--selftest-battle-ui --battle-ui-walk --devsave=7` opens every
     top command and, in each list in columns, picks the 1st, 2nd, 3rd and last
     entries by key and by pointer, holds the pointer still while the keys move
