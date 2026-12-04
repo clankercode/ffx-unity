@@ -532,14 +532,19 @@ namespace FFXU.Runtime.UI.Battle
         internal const float HeadRadius = .42f;
         /// <summary>How far below its head point a fiend's picture is centred, in radii (the face a little above the middle).</summary>
         internal const float HeadDrop = .22f;
+        /// <summary>
+        /// The tightest a fiend is framed, as a share of all of its picture: a wide, flat body whose head is low (a
+        /// shell like Sinspawn Geneaux's) would otherwise fill the circle with its skin.
+        /// </summary>
+        internal const float HeadMinShare = .40f;
 
         /// <summary>
         /// Lane B28: a fiend's or an aeon's framing on its head. <paramref name="head"/> is the game's head point
         /// (the model's point 1, in Unity space), <paramref name="feet"/> the same point at the feet's height, and
         /// <paramref name="box"/> the drawn meshes' bounds. The picture shows the head and the upper body: a radius of
         /// <see cref="HeadRadius"/> of the height from the feet to the head, centred <see cref="HeadDrop"/> radii below
-        /// the head. Never wider than all of the body's picture (a small one is not zoomed out), never so tight that the
-        /// head alone fills it. False (frame it as before) when the point is far from the body or the height is nothing.
+        /// the head. Never wider than all of the body's picture (a small one is not zoomed out), never tighter than
+        /// <see cref="HeadMinShare"/> of it. False (frame it as before) when the point is far from the body or the height is nothing.
         /// </summary>
         internal static bool HeadFrame(Vector3 head, Vector3 feet, Bounds box, out Vector3 centre, out float radius)
         {
@@ -548,7 +553,7 @@ namespace FFXU.Runtime.UI.Battle
             if (!(whole > 1e-3f) || !(height > 1e-3f) || float.IsNaN(head.x + head.y + head.z)) return false;
             // a point the meshes do not reach (a model the game posed elsewhere, a bad read): not to be trusted
             if (box.SqrDistance(head) > .04f * box.size.sqrMagnitude) return false;
-            radius = Mathf.Clamp(HeadRadius * height, .25f * whole, whole);
+            radius = Mathf.Clamp(HeadRadius * height, HeadMinShare * whole, whole);
             centre = head - HeadDrop * radius * Vector3.up;
             return true;
         }

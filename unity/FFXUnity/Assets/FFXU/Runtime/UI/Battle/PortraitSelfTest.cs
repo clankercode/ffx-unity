@@ -14,6 +14,8 @@ namespace FFXU.Runtime.UI.Battle
     /// a picture of the screen. It logs each avatar's framing (<see cref="BattlePortraits.Describe"/>) and how much of
     /// its disc the model fills. No command is given: the battle is left as it starts. Fails within 5 s once the battle
     /// stops progressing towards its first command window, and when any shown battler has no picture.
+    /// <c>--portrait-summon</c> (with <c>--party=HEX</c> putting Yuna in the battle) first has her summon her first
+    /// aeon, as the pose check does, and saves the pictures once the aeon's command window is open.
     /// </summary>
     internal sealed class PortraitSelfTest : MonoBehaviour
     {
@@ -21,7 +23,11 @@ namespace FFXU.Runtime.UI.Battle
         private double _started, _entered, _readySince = -1, _progressAt;
         private uint _lastUpdate;
         private string _dir = "", _label = "";
-        private bool _finish;
+        private bool _finish, _summon;
+        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0;
+        private string _menuSeen = "";
+        private double _nextTap;
+        private uint _tapAt;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -37,6 +43,7 @@ namespace FFXU.Runtime.UI.Battle
             _dir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
             Directory.CreateDirectory(_dir);
             _label = (GameSettings.Arg("battle") ?? "3,0,0").Replace(',', '-');
+            _summon = GameSettings.Flag("portrait-summon");
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -58,15 +65,62 @@ namespace FFXU.Runtime.UI.Battle
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
+                    if (GameSettings.Arg("party") is { Length: 16 } party)
+                    {
+                        var bytes = new byte[8];
+                        for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                        if (!host.Game.SetBattleParty(bytes)) { Finish(false, "--party not written"); break; }
+                    }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle: " + host.Game.LastError); break; }
                     _phase = 1; _entered = now; break;
                 // the first command window, the bar settled, every avatar drawn (or 20 s for the slow ones)
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
-                    && now - _entered > 2.5 && (hud.Portraits.Pending == 0 || now - _entered > 20):
+                    && now - _entered > 2.5 && (hud.Portraits.Pending == 0 || now - _entered > 20)
+                    && (!_summon || Aeon(s, data) >= 0):
                     _phase = 2; _entered = now;
                     StartCoroutine(Save(s, hud, data));
                     break;
+                // --portrait-summon: the Summon row, then the first aeon; one press at a time, a row confirmed once
+                // the cursor has been seen on it twice (as the pose check)
+                case 1 when _summon && s.World.Battle && Aeon(s, data) < 0 && now >= _nextTap && unchecked(s.Update - _tapAt) >= 10:
+                    var m = s.Menus;
+                    int press = 0;
+                    if (m.BattleTarget.Open) press = Confirm;
+                    else if (m.BattleWindow != 0 && m.BattleIds.Length >= 2 && data.View.ActingActor == BattleView.NoActor)
+                    {
+                        int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, data, "Summon")) : 0;
+                        press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
+                    }
+                    if (press == 0) break;
+                    string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
+                    bool settled = seen == _menuSeen;
+                    _menuSeen = seen;
+                    _nextTap = now + 0.7;
+                    if (press == Confirm && !settled) break;
+                    host.TapUpdates(press, 1);
+                    _tapAt = s.Update;
+                    break;
             }
+        }
+
+        /// <summary>The aeon's battler index once it stands in the battle (shown), else -1.</summary>
+        private static int Aeon(Snapshot s, BattleData data)
+        {
+            foreach (var a in s.Actors)
+            {
+                if (a.Kind != 3) continue;
+                for (int i = 0; i < data.View.BattlerCount; i++)
+                    if (data.View.Battlers[i].Slot == a.Slot && data.View.Battlers[i].Shown) return data.View.Battlers[i].Index;
+            }
+            return -1;
+        }
+
+        private static int Row(Menus m, BattleData data, string name)
+        {
+            if (data.Text is not { } text) return -1;
+            for (int i = 0; 2 * i + 1 < m.BattleIds.Length; i++)
+                if (string.Equals(text.Kernel(m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8), name, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
         }
 
         private IEnumerator Save(Snapshot s, BattleHudView hud, BattleData data)
