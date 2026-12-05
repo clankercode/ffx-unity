@@ -98,6 +98,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     starts above the water (bjyt02), and the lane couldn't reach the scene from there. A save just before it lets us
     check its texture animations at speed.
     Result:
+14. **Smoother, faster fields** (landed 5b8fe74; in the first build after 033). FFXU no longer runs the game's own
+    hidden 3D draw, whose picture it never showed, so the game reaches full speed where it used to slow down.
+    - Kilika's woods (developer save 15), walking at ×1: full speed now (it ran about 30% slow before). Tidus, his
+      hair and clothes, and people's faces should move as before, with nothing frozen or stiff.
+    - Besaid (save 7) and a battle there at ×1: attacks, damage numbers and the Overkill burst as before; the frame-time
+      graph (`-`) well under 33 ms.
+    - Baaj (save 1): faster than before, not yet full speed (heavy effects).
+    - If anything looks wrong, compare with `--game-world-render` (the game's hidden draw back on) and say what
+      differs. `--skip-vfx-draw` is an off-by-default experiment that brings Baaj to full speed; it isn't proven exact
+      in battles with spells yet.
+    Result:
 
 ## Done
 
