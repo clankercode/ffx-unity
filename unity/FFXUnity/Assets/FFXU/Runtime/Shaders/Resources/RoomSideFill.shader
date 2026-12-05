@@ -28,8 +28,7 @@ Shader "Hidden/FFXU/RoomSideFill"
             {
                 float4 clip : SV_POSITION;
                 float2 ndc : TEXCOORD0;
-                float sampleV : TEXCOORD1;
-                float signX : TEXCOORD2;
+                float signX : TEXCOORD1;
             };
 
             Varyings Vert(uint id : SV_VertexID)
@@ -41,9 +40,6 @@ Shader "Hidden/FFXU/RoomSideFill"
                 Varyings o;
                 o.clip = float4(ndc.x * sx, ndc.y * sy, UNITY_RAW_FAR_CLIP_VALUE, 1.0);
                 o.ndc = ndc;
-                // Capture RT and main RT share UNITY_MATRIX_P[1][1]'s sign, so v = 0.5 + 0.5 * ndc.y * sy
-                // reads the matching row on both Vulkan and OpenGL.
-                o.sampleV = 0.5 + 0.5 * ndc.y * sy;
                 o.signX = sx;
                 return o;
             }
@@ -66,7 +62,8 @@ Shader "Hidden/FFXU/RoomSideFill"
                 bool sampleLowU = onLeft ? (i.signX > 0) : (i.signX < 0);
                 float baseU = sampleLowU ? 0.0 : 1.0;
                 float dirU = sampleLowU ? 1.0 : -1.0;
-                float v = saturate(i.sampleV);
+                // GetNormalizedScreenSpaceUV matches the rasterizer's RT row origin on Vulkan, OpenGL and D3D.
+                float v = saturate(GetNormalizedScreenSpaceUV(i.clip).y);
                 float stepV = _RoomSideFillTex_TexelSize.y * lerp(1.6, 3.8, t);
 
                 static const float uOffsets[3] = { 0.014, 0.034, 0.062 };
