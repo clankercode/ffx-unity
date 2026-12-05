@@ -56,6 +56,40 @@ namespace FFXU.Runtime
             if (_dir != null) { Directory.CreateDirectory(_dir); _clip = new Clip(_dir); StartCoroutine(ClipFrames()); }
             StartCoroutine(Run());
             StartCoroutine(Watch());
+            StartCoroutine(Consistency());
+        }
+
+        // frames where a character the game hid only for its camera was drawn against the mode drawn (a frame late)
+        private int _inconsistentFrames, _checkedFrames;
+        private string _firstInconsistent = "";
+
+        /// <summary>
+        /// Every rendered frame: a character the game hid only for its camera is drawn exactly when an own camera draws
+        /// (<see cref="GameStateView.OwnCamera"/>, as decided for this frame). The mode was once decided after the
+        /// characters were shown, so every switch drew a frame with the other mode's characters.
+        /// </summary>
+        private IEnumerator Consistency()
+        {
+            var end = new WaitForEndOfFrame();
+            while (!_finish)
+            {
+                yield return end;
+                if (GameHost.Instance is not { View: { Current: { } s } view } || StateView3D.Instance is not { } world
+                    || world.MapLevel != s.World.Level || CameraModes.Instance == null) continue;
+                bool own = GameStateView.OwnCamera;
+                int magic = s.Effects.Magic;
+                bool any = false;
+                foreach (var a in s.Actors)
+                {
+                    if (!GameStateView.CulledByGameCamera(a, magic) || world.ActorModel(a.Slot) == null || world.ActorRoot(a.Slot) is not { } root) continue;
+                    any = true;
+                    if (root.gameObject.activeInHierarchy == own) continue;
+                    if (_inconsistentFrames++ == 0)
+                        _firstInconsistent = $"{a.Model}#{a.Slot} {(own ? "missing" : "drawn")} with {CameraModes.Instance.Drawn} drawn (frame {Time.frameCount})";
+                    break;
+                }
+                if (any) _checkedFrames++;
+            }
         }
 
         private void Update() => _frames.Add(Time.unscaledDeltaTime);
@@ -228,18 +262,33 @@ namespace FFXU.Runtime
                 yield return Cost("third, old rule", true);
             }
 
-            // ---- Free: the game held, the view turned round ----
+            // ---- Free: the game held, the view turned from where the game's camera stands ----
             modes.Ask(CameraMode.Free);
             yield return Seconds(.5, "free: entering");
-            modes.OrbitYaw = gameYaw + 180;
-            yield return Seconds(.8, "free: turned round");
             Verdict(modes.Drawn == CameraMode.Free, $"Free is drawn ({modes.Drawn})");
+            if (_finish) yield break;
+            // the turn with the most game-culled characters in view (a fixed half turn looked at the tent's wall)
+            float freeYaw = modes.OrbitYaw, freeBest = freeYaw;
+            int freeIn = -1;
+            for (int i = 0; i < 12 && !_finish; i++)
+            {
+                modes.OrbitYaw = freeYaw + i * 30;
+                yield return Seconds(.3, $"free: turning ({i * 30}°)");
+                var c = Count(cam);
+                if (c.InView > freeIn) { freeIn = c.InView; freeBest = freeYaw + i * 30; }
+            }
+            modes.OrbitYaw = freeBest;
+            yield return Seconds(.5, "free: the kept turn");
+            Log($"free: kept {Mathf.DeltaAngle(freeYaw, freeBest):F0}° from the game's view");
             yield return BeforeAfter(cam, "free");
             if (_finish) yield break;
             modes.Ask(CameraMode.Game);
             yield return Seconds(1, "back to the game's camera");
             var back = Count(cam);
             Verdict(back.Shown == back.GameDrawn, $"back in Game the characters shown are those the game drew ({back.Shown} shown, {back.GameDrawn} drawn by the game)");
+            // every mode switch above (Game to Third, Third to Free, Free to Game, the rule switched for the pictures)
+            Log($"switches: {_checkedFrames} frame(s) with game-culled characters checked, {_inconsistentFrames} drawn against the mode drawn{(_inconsistentFrames > 0 ? ": first " + _firstInconsistent : "")}");
+            Verdict(_checkedFrames > 0 && _inconsistentFrames == 0, $"no frame draws a game-culled character against the mode drawn ({_inconsistentFrames} of {_checkedFrames})");
             Finish(true, "own cameras draw what the game's camera culled; the game's camera keeps the game's choice");
         }
 
@@ -251,18 +300,40 @@ namespace FFXU.Runtime
             yield return Seconds(.4, $"{tag}: the old rule");
             var before = Count(cam);
             Log($"{tag} before (the game's culling): {before}");
-            Shot(tag + "-before");
+            var shots = new Texture2D?[2];
+            yield return Shot(tag + "-before", shots, 0);
             yield return Seconds(.3, $"{tag}: picture");
             GameStateView.GameCameraCull = false;
             yield return Seconds(.4, $"{tag}: the new rule");
             var after = Count(cam);
             Log($"{tag} after (what our camera sees): {after}; {after.Names}");
-            Shot(tag + "-after");
+            yield return Shot(tag + "-after", shots, 1);
             yield return Seconds(.3, $"{tag}: picture");
             Host.HoldPause(this, false);
+            int changed = Changed(shots[0], shots[1]);
+            foreach (var t in shots) if (t != null) Destroy(t);
+            Log($"{tag}: {changed} pixel(s) differ between the old rule's picture and the new's");
             Verdict(before.InView > 0, $"{tag}: our view holds characters the game's camera culled ({before.InView})");
             Verdict(before.Drawing == 0, $"{tag}: with the old rule they are missing ({before.Drawing} drawing)");
             Verdict(after.Drawing == after.InView && after.InView > 0, $"{tag}: with the new rule they are drawn ({after.Drawing} of {after.InView})");
+            // drawing is not seeing: a character behind a wall or just outside the box test counts above and changes
+            // nothing on screen (the first run's Free pictures were the same file). The pictures must differ.
+            Verdict(changed >= MinChangedPixels, $"{tag}: the new rule's picture shows more than the old's ({changed} pixel(s) differ, at least {MinChangedPixels})");
+        }
+
+        /// <summary>Pixels that must differ between the before and after pictures: a far character is a few hundred.</summary>
+        private const int MinChangedPixels = 200;
+
+        /// <summary>The pixels whose colour differs by more than a little between two pictures (-1 without both).</summary>
+        private static int Changed(Texture2D? a, Texture2D? b)
+        {
+            if (a == null || b == null || a.width != b.width || a.height != b.height) return -1;
+            var pa = a.GetPixels32();
+            var pb = b.GetPixels32();
+            int n = 0;
+            for (int i = 0; i < pa.Length; i++)
+                if (Math.Abs(pa[i].r - pb[i].r) + Math.Abs(pa[i].g - pb[i].g) + Math.Abs(pa[i].b - pb[i].b) > 24) n++;
+            return n;
         }
 
         private IEnumerator Cost(string tag, bool oldRule)
@@ -281,6 +352,15 @@ namespace FFXU.Runtime
         {
             foreach (var f in Host.View.Actors()) if (f.Actor.Player && f.Shown) return f.Root.Origin;
             return Vector3.zero;
+        }
+
+        /// <summary>The picture on screen this frame (also kept as a PNG under <c>--cull-clip</c>), compared afterwards.</summary>
+        private IEnumerator Shot(string name, Texture2D?[] into, int at)
+        {
+            yield return new WaitForEndOfFrame();
+            var shot = ScreenCapture.CaptureScreenshotAsTexture();
+            into[at] = shot;
+            if (_dir != null) File.WriteAllBytes(Path.Combine(_dir, name + ".png"), shot.EncodeToPNG());
         }
 
         private void Shot(string name)
