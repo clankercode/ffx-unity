@@ -55,6 +55,12 @@ entry, move it into that lane's brief and delete it here.
 
 ## UI polish
 
+- **The pause menu's blur behind the game's field menu too** (owner, 2026-12-05). Opening the Triangle menu (the
+  game's own field menu: items, abilities, equipment, the sphere grid) should blur the field behind it, as the Esc
+  menu's backdrop (`PcMenuBackdrop`, R3's caustic glass) does. The game draws that menu itself, so the blur goes
+  between the 3D world and the game's menu windows, not over them. Reuse the Esc backdrop's capture and blur, with a
+  setting if the cost shows. Check: the field blurred behind every page of the menu, the menu's text sharp, no blur
+  in battle menus unless asked, and the cost against the Esc backdrop's 0.43 ms.
 - **A game window above the Esc menu box stays bright** (display-saves, 2026-12-04, picture
   `.scratch/landed/display-saves/menu-over-choice.png` once landed). The pause backdrop (`PcMenuBackdrop`) dims only
   the 3D world, behind every UI element. `Ui.KeepMenuAbove` puts the menu after the game's windows, so the menu box
@@ -291,6 +297,11 @@ entry, move it into that lane's brief and delete it here.
 
 ## Effects
 
+- **Baaj's underwater scene at speed** (owner check 13's question, answered 2026-12-05). The owner's save 30 reaches
+  the fish-men scene underwater in Baaj Temple after a short walk forward. A read-only copy is in
+  `.scratch/owner-2026-12-05/baaj-underwater/ffx_030-baaj-underwater` (hand it to a run with `--loadpack`, never edit
+  it, delete the x-left copy after use). Check its texture animations and effects at ×2 and ×4 with the smooth-picture
+  work (53bca66) and lane N3's missing effect frames.
 - **The Destruction Sphere's pedestal shows a ghost arm** (owner, build 016; fx-reflections didn't reach it). The
   framebuffer-copy flip (fx-reflections, landed 0f7cc0e) fixed the effects it reached (Valefor's encounter, Ammes,
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).

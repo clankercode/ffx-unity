@@ -274,6 +274,7 @@ namespace FFXU.Runtime
                         _requestOpen = false;
                     }
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
+                if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
                 _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L);
                 if (!StartupPackPending) _selfTest?.Tick(this);
             }
@@ -372,7 +373,21 @@ namespace FFXU.Runtime
         {
             // Each focus event Unity reports, for the owner's logs (build 017's "has focus 1/0" pairs on KDE came from a
             // window-manager script handing the focus back to another window: this line tells such a flap apart).
-            Debug.Log($"ffx: focus {(focused ? "gained" : "lost")} at frame {Time.frameCount} (Application.isFocused {Application.isFocused})");
+            SetFocused(focused, $"Application.isFocused {Application.isFocused}");
+        }
+
+        /// <summary>
+        /// A key pressed in the window this frame. A keyboard press reaches only the window that has the keyboard, so it
+        /// is focused whatever Unity's last focus event said. On the owner's KDE desktop (build 033, 2026-12-05) Unity
+        /// reported "focus lost" at frame 1, just after the display mode was applied again, and no "gained" for three
+        /// minutes while the keys kept coming: FFXU's own keys (Esc, the speed keys, the skip) worked, and the game's
+        /// (walking, confirm) were held back as for an unfocused window.
+        /// </summary>
+        private static bool KeyPressedHere() => UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true;
+
+        private void SetFocused(bool focused, string why)
+        {
+            Debug.Log($"ffx: focus {(focused ? "gained" : "lost")} at frame {Time.frameCount} ({why})");
             // --assume-focus (the self-checks under a private Xvfb, which has no window manager focus to give): the
             // window is treated as focused throughout, as gd-ffx's headless runs never lose it.
             if (_assumeFocus) focused = true;

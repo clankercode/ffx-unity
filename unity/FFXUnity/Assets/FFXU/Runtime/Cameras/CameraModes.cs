@@ -91,6 +91,9 @@ namespace FFXU.Runtime.Cameras
         private const float DefaultHeight = 18, FreeSpeed = 60, FastFactor = 4, LookDegreesPerPixel = .14f, PadLookDegrees = 150;
         private const float MinZoom = .45f, MaxZoom = 2.6f, ThirdFov = 50, FirstFov = 70, SettleSeconds = .5f;
         private const float MinPitch = -35, MaxPitch = 75;
+        /// <summary>The third-person boom at zoom 1, in leader heights (3.2 at first; the owner asked for 3× that,
+        /// 2026-12-05). The room's walls and scenery still pull it in.</summary>
+        internal const float ThirdBoomHeights = 9.6f;
         private readonly object _pauseOwner = new object();
         private bool _holding, _locked;
         private Vector3 _freePosition, _pivot, _eye;
@@ -118,7 +121,7 @@ namespace FFXU.Runtime.Cameras
         private MapExit[] _exits = Array.Empty<MapExit>();
         private readonly Func<float, float, Vector2> _floor;
         private readonly List<Renderer> _hidden = new List<Renderer>(), _scan = new List<Renderer>();
-        private int _hiddenSlot = -1, _hideScanFrame;
+        private int _hiddenSlot = -1, _hideScanFrame, _heightCheck;
         private readonly Dictionary<string, float> _heights = new Dictionary<string, float>();
 
         public CameraModes() => _floor = (x, z) => _walk != null ? _walk.SampleField(x, z) : new Vector2(0, float.NegativeInfinity);
@@ -259,10 +262,17 @@ namespace FFXU.Runtime.Cameras
                 LeaderSlot = a.Slot;
                 LeaderPosition = f.Root.Origin;
                 _leader = a; _leaderPrevious = f.Previous; _leaderAlpha = f.Alpha;
-                if (!_heights.TryGetValue(a.Model, out float height))
+                // the body's size: its farthest bone from its place, the largest seen of this model, measured again a few
+                // times a second. The highest bone above its place (as before) is small while it swims, lies or crouches,
+                // and a first look then kept the boom short for the rest of the session (owner, 2026-12-05).
+                bool known = _heights.TryGetValue(a.Model, out float height);
+                if (!known || Time.frameCount >= _heightCheck)
                 {
-                    height = TopBone(a, null, 0, out _) - GameStateView.FieldTransform(a.World).Origin.y;
-                    if (!(height > 2 && height < 400)) height = DefaultHeight;
+                    _heightCheck = Time.frameCount + 15;
+                    float now = Reach(a);
+                    bool valid = now > 2 && now < 400;
+                    if (!known) height = valid ? now : DefaultHeight;
+                    else if (valid && now > height) height = now;
                     _heights[a.Model] = height;
                 }
                 LeaderHeight = height;
@@ -275,6 +285,16 @@ namespace FFXU.Runtime.Cameras
 
         /// <summary>The highest bone's height (and place) of a character, between its last two updates.</summary>
         private static float TopBone(Api.Actor a, Api.Actor? previous, float alpha, out Vector3 top) => TopBone(a, previous, alpha, out top, out _);
+
+        /// <summary>How far the character's farthest bone is from its place: its height standing, its length lying.</summary>
+        private static float Reach(Api.Actor a)
+        {
+            var origin = GameStateView.FieldTransform(a.World).Origin;
+            float best = 0;
+            for (int i = 0; i < a.Bones.Count; i++)
+                best = Mathf.Max(best, (GameStateView.BonePoint(a.World, a.Bones[i].Matrix) - origin).sqrMagnitude);
+            return Mathf.Sqrt(best);
+        }
 
         /// <summary>One bone's place, between the character's last two updates.</summary>
         private static Vector3 BoneAt(Api.Actor a, Api.Actor? previous, float alpha, int bone)
@@ -410,11 +430,18 @@ namespace FFXU.Runtime.Cameras
             }
             EnsureWalk(s);
             float h = LeaderHeight;
+            // the pivot is the leader's upper chest, from its pose: 85% of the way from its place up to its highest bone
+            // (its head standing; its body while it swims or lies), so the view centres on the body, never the feet
             var target = LeaderPosition + Vector3.up * (h * .85f);
+            if (_leader != null && _leader.Bones.Count > 0)
+            {
+                TopBone(_leader, _leaderPrevious, _leaderAlpha, out var top);
+                target = new Vector3(LeaderPosition.x, Mathf.Lerp(LeaderPosition.y, top.y, .85f), LeaderPosition.z);
+            }
             _pivot = _hasPivot ? Vector3.Lerp(_pivot, target, CameraMath.Follow(dt, .1f)) : target;
             _hasPivot = true;
             float pitch = Mathf.Clamp(_pitch, -10, 70);
-            var wanted = CameraMath.Orbit(_pivot, _yaw, pitch, h * 3.2f * _zoom);
+            var wanted = CameraMath.Orbit(_pivot, _yaw, pitch, h * ThirdBoomHeights * _zoom);
             // the boom stops at the floor's edge (the walk mesh), and in front of the room's own plants, rocks and
             // overhangs (its triangles): pulled in at once, let out again slowly so it doesn't pump
             var at = CameraMath.ClampBoom(_pivot, wanted, _floor, 0, h * .2f, h * .6f);

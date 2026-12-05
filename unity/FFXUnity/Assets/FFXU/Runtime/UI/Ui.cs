@@ -496,7 +496,7 @@ namespace FFXU.Runtime.UI
             if (!_closingSave && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
                 Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true))
                 _saves.GoBack();
-            else if (!_closingSave && (Application.isFocused || GameSettings.Flag("assume-focus"))) NavigateSaves();
+            else if (!_closingSave && host.Focused) NavigateSaves();
             if (_closingSave && now >= _closeDeadline)
             {
                 _closingSave = false;

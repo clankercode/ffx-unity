@@ -97,6 +97,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     **Question:** which of your saves shows the underwater scene with the fish-men in Baaj Temple? Developer save 1
     starts above the water (bjyt02), and the lane couldn't reach the scene from there. A save just before it lets us
     check its texture animations at speed.
+    Answer (owner, 2026-12-05): save 30; walk forward a bit from where it loads. A lane can check it with a read-only
+    copy (see BACKLOG).
     Result:
 14. **Smoother, faster fields** (landed 5b8fe74; in the first build after 033). FFXU no longer runs the game's own
     hidden 3D draw, whose picture it never showed, so the game reaches full speed where it used to slow down.
