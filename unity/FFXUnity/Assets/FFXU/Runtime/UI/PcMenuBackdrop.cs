@@ -226,12 +226,15 @@ namespace FFXU.Runtime.UI
             Current = this;
             _warming = false;
             _camera = Ui.Camera;
-            _cameraEnabled = _camera != null && _camera.enabled;
+            // Only a backdrop rests the world camera, so a camera that is off here is one the backdrop under this
+            // menu (the field menu's, when the Esc menu opens over it) is handing back: this menu captures the world.
+            _cameraEnabled = _camera != null;
             _capturedAt = -1;
             _wantedAt = Time.frameCount;
             _mode = Resolve(Settings.Mode, CausticGlass.Supported);
             // Glass opens on the still too: the open frame and the next are Blur's, whatever the background.
             WantsCapture = _mode != MenuBackground.Dim;
+            if (WantsCapture && _camera != null && !_camera.enabled) _camera.enabled = true;
             _live = false;
             _stillAt = -1;
             EndCrossfade();
@@ -312,6 +315,17 @@ namespace FFXU.Runtime.UI
             _fadeTarget = 0; _live = false;
             EndCrossfade();
             SetDim(-1);
+        }
+
+        /// <summary>
+        /// Stops at once: the glass comes off this frame instead of easing out. For a backdrop that hands the screen
+        /// to another menu's backdrop (the Esc menu over the field menu), where two glasses must never be on at once.
+        /// </summary>
+        internal void StopImmediate()
+        {
+            _fade = _fadeTarget = 0;
+            Stop();
+            GlassOff();
         }
 
         internal void Dispose()

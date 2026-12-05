@@ -1,0 +1,92 @@
+using FFXU.Api;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI
+{
+    /// <summary>
+    /// The game's own field (Triangle) menu: the Esc menu's backdrop behind it (lane B30). While the menu is up in the
+    /// Remastered look, the same <see cref="PcMenuBackdrop"> captures the world once and shows it as the still, the
+    /// caustic glass or the plain dim, by the same "Menu background" setting, on a layer under the field menu's
+    /// windows. The game's windows and text stay sharp on top. The Classic look keeps the game's plain menu.
+    /// <para>
+    /// The Esc menu opened over the field menu takes the backdrop over: this one stops and hides, so there is one
+    /// backdrop, not two stacked. Shops, name entry, the battle results and the sphere grid's board are not the
+    /// field menu and keep their own look.
+    /// </para>
+    /// </summary>
+    internal sealed class FieldMenuBackdrop : System.IDisposable
+    {
+        /// <summary>
+        /// The menu slots that are not the field menu's: the weapon and item shops (0x1000, 0x2000), name entry
+        /// (0x4000), the battle results (0x20000), the sphere grid's board (0x80000) and the 0x800000 menu (0x400000).
+        /// </summary>
+        internal const uint OtherSlots = (1u << 12) | (1u << 13) | (1u << 14) | (1u << 17) | (1u << 19) | (1u << 22);
+        private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
+        private readonly VisualElement _layer;
+        private readonly PcMenuBackdrop _backdrop;
+        private bool _open;
+
+        internal FieldMenuBackdrop(VisualElement root)
+        {
+            // Added before FieldMenuView's panels: later siblings paint on top, so the backdrop sits between the
+            // world and the field menu's windows. Full-screen like the Esc menu's layer, and parked off screen
+            // rather than display:none so its render data is built once.
+            _layer = new VisualElement
+            {
+                name = "field-menu-backdrop",
+                pickingMode = PickingMode.Ignore,
+                usageHints = UsageHints.DynamicTransform,
+            };
+            _layer.AddToClassList("ui-dimmer");
+            root.Add(_layer);
+            _backdrop = new PcMenuBackdrop(_layer);
+            Show(false);
+        }
+
+        internal bool Open => _open;
+        internal PcMenuBackdrop Backdrop => _backdrop;
+        /// <summary>The checks' switch: draw no field backdrop (a cost baseline, or the before picture).</summary>
+        internal static bool Suppressed;
+
+        /// <summary>The game's field menu (its main window or one of its own screens) is up.</summary>
+        internal static bool MenuOpen(Snapshot s)
+        {
+            if (s == null || !s.Save.Valid || s.World.Battle || s.Menus.EscMenu || s.SphereGrid.Open) return false;
+            // 0xa is the save machine's idle value after a save or load (PcMenuRouting), not a save screen.
+            if (s.Menus.SaveState != 0 && s.Menus.SaveState != 0xa) return false;
+            return (s.Menus.MainMask & ~OtherSlots) != 0;
+        }
+
+        /// <summary>
+        /// The field menu's backdrop shows in the Remastered look, and not while the Esc menu is over it (one
+        /// backdrop, not two).
+        /// </summary>
+        internal static bool Shows(Snapshot s, bool classic, bool escOpen) => !Suppressed && !classic && !escOpen && MenuOpen(s);
+
+        private void Show(bool show)
+        {
+            var at = show ? OnScreen : OffScreen;
+            if (_layer.style.translate.value.x.value != at.x.value) _layer.style.translate = at;
+        }
+
+        /// <summary>Opens or closes the backdrop; <paramref name="show"/> is <see cref="Shows"/> for this frame.
+        /// <paramref name="instant"/> hands over to another menu's backdrop (the Esc menu): no glass of its own
+        /// eases out over it.</summary>
+        internal void Tick(bool show, bool instant = false)
+        {
+            if (show == _open) { if (show) _backdrop.Tick(true, false); return; }
+            _open = show;
+            if (!show) { if (instant) _backdrop.StopImmediate(); else _backdrop.Stop(); Show(false); return; }
+            Show(true);
+            _backdrop.Start();
+            _backdrop.Tick(true, false);
+        }
+
+        public void Dispose()
+        {
+            _backdrop.Dispose();
+            _layer.RemoveFromHierarchy();
+        }
+    }
+}
