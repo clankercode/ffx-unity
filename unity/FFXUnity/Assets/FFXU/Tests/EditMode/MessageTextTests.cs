@@ -228,5 +228,68 @@ namespace FFXU.Tests
             Assert.That(tint.g * through, Is.EqualTo(old.g).Within(2e-3));
             Assert.That(tint.b * through, Is.EqualTo(old.b).Within(2e-3));
         }
+
+        [Test]
+        public void AButtonIsNamedByItsKeyOrItsPadButton()
+        {
+            var prefs = new FFXU.Runtime.UserSettings();
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Circle, PromptDevice.Keyboard), Is.EqualTo("C"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Cross, PromptDevice.Keyboard), Is.EqualTo("X"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Down, PromptDevice.Keyboard), Is.EqualTo("↓"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.L2, PromptDevice.Keyboard), Is.EqualTo("PgUp"));
+            // the game reads the pad's A as Cross and B as Circle (platform.md, "Pad buttons")
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Cross, PromptDevice.Xbox), Is.EqualTo("A"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Circle, PromptDevice.Xbox), Is.EqualTo("B"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Triangle, PromptDevice.PlayStation), Is.EqualTo("Δ"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Square, PromptDevice.PlayStation), Is.EqualTo("□"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.L1, PromptDevice.Xbox), Is.EqualTo("LB"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.R2, PromptDevice.PlayStation), Is.EqualTo("R2"));
+        }
+
+        [Test]
+        public void AButtonFollowsThePlayersBindings()
+        {
+            var prefs = new FFXU.Runtime.UserSettings();
+            // Circle (C, 0x2e) moved onto Q (0x10); the pad's Cross onto B
+            FFXU.Runtime.GameInput.Bind(prefs, 0x2e, 0x10, false);
+            FFXU.Runtime.GameInput.Bind(prefs, 0x1000, 0x2000, true);
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Circle, PromptDevice.Keyboard), Is.EqualTo("Q"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Cross, PromptDevice.Xbox), Is.EqualTo("B"));
+            Assert.That(ButtonGlyphs.Label(prefs, GameButton.Circle, PromptDevice.Xbox), Is.EqualTo("A"), "the swap");
+        }
+
+        [Test]
+        public void TheTextsButtonCodesAreTheGamesButtons()
+        {
+            Assert.That(ButtonCodes.Button((byte)'1'), Is.EqualTo(GameButton.Circle));
+            Assert.That(ButtonCodes.Button((byte)'2'), Is.EqualTo(GameButton.Cross));
+            Assert.That(ButtonCodes.Button((byte)'A'), Is.Null);
+            Assert.That(ButtonCodes.Button((byte)'8'), Is.EqualTo(GameButton.Start));
+            Assert.That(ButtonCodes.Button((byte)'9'), Is.EqualTo(GameButton.Select));
+            Assert.That(ButtonCodes.Button(0x20), Is.EqualTo(GameButton.L1), "the PC help's switch-character key");
+            Assert.That(ButtonCodes.Label((byte)'C', PromptDevice.Keyboard), Is.EqualTo("↑→"), "Wakka's diagonal");
+            // '@' plus direction bits: the arrows they name
+            Assert.That(ButtonCodes.Label((byte)'D', PromptDevice.Keyboard), Is.EqualTo("↓"));
+            Assert.That(ButtonCodes.Label((byte)'@', PromptDevice.Xbox), Is.EqualTo("D-pad"));
+            Assert.That(ButtonCodes.Label(0x23, PromptDevice.Keyboard), Is.Null);
+        }
+
+        [Test]
+        public void AButtonInTheTextIsDrawnAsItsLabel()
+        {
+            var before = ButtonGlyphs.Current;
+            try
+            {
+                ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+                // the owner's tutorial line (".scratch/owner-2026-12-04/key-prompt-missing.png"): ": Go down." with no key
+                string plain = FFXU.Runtime.UI.MessageView.Clean("{0b:44}: Go down.");
+                Assert.That(plain, Is.EqualTo("[↓]: Go down."));
+                ButtonGlyphs.UseForTest(PromptDevice.PlayStation);
+                Assert.That(FFXU.Runtime.UI.MessageView.Clean("Press {0b:31}."), Is.EqualTo("Press [○]."));
+                var rich = FFXU.Runtime.UI.MessageView.Layout("{0b:32} Cancel", 0, -1).Body;
+                Assert.That(rich, Does.Contain("<b>×</b>"));
+            }
+            finally { ButtonGlyphs.UseForTest(before); }
+        }
     }
 }

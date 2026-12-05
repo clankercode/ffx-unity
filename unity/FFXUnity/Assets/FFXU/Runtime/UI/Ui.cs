@@ -381,6 +381,8 @@ namespace FFXU.Runtime.UI
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                 }
                 Messages.Tick(Time.unscaledDeltaTime);
+                // lane B29: the device a button prompt names (the one last used), and the bindings
+                FFXU.Runtime.UI.Text.ButtonGlyphs.Observe(Keyboard.current, Gamepad.current, Time.frameCount);
                 if (!Pause.Blocking)
                 {
                     _hud.Place();
@@ -833,6 +835,7 @@ namespace FFXU.Runtime.UI
         private readonly Dictionary<(int, bool), string> _loc = new();
         private readonly Dictionary<int, string> _kernel = new(), _grid = new();
         private readonly Dictionary<long, string> _gear = new();
+        private int _glyphs;
 
         internal void Bind(FfxGame game, byte language)
         {
@@ -849,6 +852,8 @@ namespace FFXU.Runtime.UI
         private string Cached(byte[] bytes, Dictionary<string, string> cache, bool plain)
         {
             if (bytes.Length == 0) return "";
+            // lane B29: a button's label follows the device and the bindings, so a change of either reads again
+            if (_glyphs != FFXU.Runtime.UI.Text.ButtonGlyphs.Version) { _glyphs = FFXU.Runtime.UI.Text.ButtonGlyphs.Version; _raw.Clear(); }
             string key = Convert.ToBase64String(bytes);
             if (cache.TryGetValue(key, out var value)) return value;
             if (cache.Count >= 512) cache.Clear();
@@ -895,12 +900,13 @@ namespace FFXU.Runtime.UI
         {
             private bool _read;
             private uint _update;
+            private int _glyphs;
             private string _language, _text;
 
             internal string Read(UiText owner, uint update, uint window)
             {
-                if (_read && update == _update && ReferenceEquals(_language, owner.Language)) return _text;
-                _read = true; _update = update; _language = owner.Language;
+                if (_read && update == _update && ReferenceEquals(_language, owner.Language) && _glyphs == FFXU.Runtime.UI.Text.ButtonGlyphs.Version) return _text;
+                _read = true; _update = update; _language = owner.Language; _glyphs = FFXU.Runtime.UI.Text.ButtonGlyphs.Version;
                 return _text = MessageView.Clean(owner.Game.MessageText(update, window, owner.Language) ?? "");
             }
         }
