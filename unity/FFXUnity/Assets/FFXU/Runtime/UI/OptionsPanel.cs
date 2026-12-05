@@ -140,6 +140,10 @@ namespace FFXU.Runtime.UI
             Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(Run()); }, "vsync");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
             { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
+            // lane B61 (background-power): minimized or behind another window, Save power paces Unity's frame down (read live)
+            Choice(0, "In the background", () => BackgroundPolicy.Label(BackgroundPower.FullSpeed),
+                _ => { if (BackgroundPower.CommandLineFullSpeed != null) return; _prefs.BackgroundFullSpeed = !_prefs.BackgroundFullSpeed; },
+                commandLine: BackgroundPower.CommandLineFullSpeed != null);
             // Below 100%: uses the active upscaler when Apply to == Movies and the game, otherwise plain bilinear stretch.
             Choice(1, "Render scale", RenderScaleText, d =>
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
@@ -793,7 +797,8 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < displays.Count; i++) if (displays[i].Equals(current)) return i;
             return -1;
         }
-        private static void ApplyFrameLimit(UserSettings s) { QualitySettings.vSyncCount = s.VSync ? 1 : 0; Application.targetFrameRate = s.FrameLimit; }
+        // lane B61: through BackgroundPower, which keeps the player's pace for the window's return while it's in the background
+        private static void ApplyFrameLimit(UserSettings s) => BackgroundPower.SetPlayerPace(s.FrameLimit, s.VSync);
         private static void ApplyWindow(UserSettings s)
         {
             var saved = DisplayChoice.FromSaved(s.Width, s.Height, s.WindowMode, s.Monitor);
