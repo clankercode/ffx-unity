@@ -880,6 +880,7 @@ namespace FFXU.Runtime.DebugTools
             var header = new VisualElement { pickingMode = PickingMode.Ignore };
             header.style.flexDirection = FlexDirection.Row;
             header.style.alignItems = Align.FlexStart;
+            header.style.flexShrink = 0;
             _detailsCard.Add(header);
 
             _detailsTitle = new Label("") { pickingMode = PickingMode.Ignore };
@@ -905,6 +906,7 @@ namespace FFXU.Runtime.DebugTools
             _detailsMeta.style.marginTop = 3;
             _detailsMeta.style.marginBottom = 6;
             _detailsMeta.style.whiteSpace = WhiteSpace.Normal;
+            _detailsMeta.style.flexShrink = 0;
             _detailsCard.Add(_detailsMeta);
 
             // Warp controls: optional entrance picker (only when >1 known entrance), Warp here button, refusal reason.
@@ -913,6 +915,7 @@ namespace FFXU.Runtime.DebugTools
             _detailsWarpBox.style.marginBottom = 6;
             _detailsWarpBox.style.paddingTop = 6;
             _detailsWarpBox.style.paddingBottom = 6;
+            _detailsWarpBox.style.flexShrink = 0;
             _detailsWarpBox.style.borderTopWidth = 1;
             _detailsWarpBox.style.borderBottomWidth = 1;
             _detailsWarpBox.style.borderTopColor = _detailsWarpBox.style.borderBottomColor = new Color(0.24f, 0.44f, 0.48f, 0.55f);
@@ -921,7 +924,8 @@ namespace FFXU.Runtime.DebugTools
             _detailsEntranceRow = new VisualElement { name = "room-graph-entrance-row", pickingMode = PickingMode.Position };
             _detailsEntranceRow.style.flexDirection = FlexDirection.Row;
             _detailsEntranceRow.style.alignItems = Align.Center;
-            _detailsEntranceRow.style.marginBottom = 5;
+            _detailsEntranceRow.style.marginBottom = 6;
+            _detailsEntranceRow.style.flexShrink = 0;
             var entCaption = new Label("Entrance") { pickingMode = PickingMode.Ignore };
             entCaption.style.fontSize = 12;
             entCaption.style.color = TextSub;
@@ -943,6 +947,7 @@ namespace FFXU.Runtime.DebugTools
 
             _detailsWarpButton = new Button(OnWarpClicked) { name = "room-graph-warp", text = "Warp here", focusable = false };
             _detailsWarpButton.style.height = 28;
+            _detailsWarpButton.style.flexShrink = 0;
             _detailsWarpButton.style.fontSize = 13;
             _detailsWarpButton.style.unityFontStyleAndWeight = FontStyle.Bold;
             _detailsWarpButton.style.color = TextGold;
@@ -958,6 +963,7 @@ namespace FFXU.Runtime.DebugTools
             _detailsWarpReason.style.color = WarpErrorRed;
             _detailsWarpReason.style.marginTop = 4;
             _detailsWarpReason.style.whiteSpace = WhiteSpace.Normal;
+            _detailsWarpReason.style.flexShrink = 0;
             Ui.Show(_detailsWarpReason, false);
             _detailsWarpBox.Add(_detailsWarpReason);
 
@@ -982,6 +988,7 @@ namespace FFXU.Runtime.DebugTools
             _detailsWarpWarning.style.borderTopWidth = 1;
             _detailsWarpWarning.style.borderTopColor = new Color(0.24f, 0.44f, 0.48f, 0.45f);
             _detailsWarpWarning.style.whiteSpace = WhiteSpace.Normal;
+            _detailsWarpWarning.style.flexShrink = 0;
             _detailsCard.Add(_detailsWarpWarning);
 
             Ui.Show(_detailsCard, false);

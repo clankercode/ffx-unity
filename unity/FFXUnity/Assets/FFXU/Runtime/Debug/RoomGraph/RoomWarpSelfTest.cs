@@ -28,7 +28,7 @@ namespace FFXU.Runtime.DebugTools
         private const double LoadLimit = 25.0;
         private const double VisualSettleLimit = 10.0;
         private const int BesaidVillageMap = 17; // bsvr0000
-        private const int KilikaPortMap = 139;   // ptkl0000
+        private const int SecondRegionMapDefault = 104; // luca0100 (Luca - Square; safe with control from devsave 7)
         private const int RefusedCrashMap = 3;   // empty name in eventid.bin
 
         private Keyboard? _keys;
@@ -102,12 +102,12 @@ namespace FFXU.Runtime.DebugTools
             Texture2D rgba = null!;
             Color32[] px = Array.Empty<Color32>();
             double meanLuma = 0.0;
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 6; attempt++)
             {
                 if (attempt > 0)
                 {
                     Destroy(rgba);
-                    for (int i = 0; i < 10; i++) yield return null;
+                    for (int i = 0; i < 15; i++) yield return null;
                 }
                 yield return new WaitForEndOfFrame();
                 rgba = ScreenCapture.CaptureScreenshotAsTexture();
@@ -187,6 +187,31 @@ namespace FFXU.Runtime.DebugTools
             }
         }
 
+        private static Vector3? LeaderOrigin(GameHost host)
+        {
+            foreach (var f in host.View.Actors())
+                if (f.Actor.Player && f.Shown) return f.Root.Origin;
+            return null;
+        }
+
+        private IEnumerator VerifyLeaderWalk(GameHost host, string label, float[] walkedOut)
+        {
+            var start = LeaderOrigin(host);
+            float farthest = start == null ? -1f : 0f;
+            Press(Key.UpArrow);
+            double end = Time.realtimeSinceStartupAsDouble + 0.65;
+            while (Time.realtimeSinceStartupAsDouble < end)
+            {
+                if (start is { } a && LeaderOrigin(host) is { } b)
+                    farthest = Mathf.Max(farthest, Vector3.Distance(a, b));
+                yield return null;
+            }
+            Press();
+            for (int i = 0; i < 8; i++) yield return null;
+            walkedOut[0] = farthest;
+            Say($"ok   {label} leader walk: {farthest:F2} units");
+        }
+
         private IEnumerator Run()
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
@@ -216,10 +241,11 @@ namespace FFXU.Runtime.DebugTools
             yield return OpenGraphViaLauncher(launcher, graph);
             if (_finished) yield break;
 
+            int secondMap = GameSettings.Int("room-warp-second", SecondRegionMapDefault);
             if (!graph.Model!.RoomsByMap.ContainsKey(BesaidVillageMap))
             { Finish(false, $"Besaid village (map {BesaidVillageMap}) missing from graph"); yield break; }
-            if (!graph.Model.RoomsByMap.ContainsKey(KilikaPortMap))
-            { Finish(false, $"Kilika port (map {KilikaPortMap}) missing from graph"); yield break; }
+            if (!graph.Model.RoomsByMap.ContainsKey(secondMap))
+            { Finish(false, $"second target (map {secondMap}) missing from graph"); yield break; }
 
             graph.CenterOnRoom(BesaidVillageMap, 1.45f);
             graph.SelectRoom(BesaidVillageMap);
@@ -252,18 +278,22 @@ namespace FFXU.Runtime.DebugTools
             Say($"ok   warp 1 -> map {after1.World.Map} ({after1.World.Level}), control={after1.World.PlayerControl}, actors={after1.Actors.Count}: {graph.LastWarpMessage}");
             yield return Shot(shots, "warp-1-bsvr00.png");
             if (_finished) yield break;
+            float[] walked1 = new float[1];
+            yield return VerifyLeaderWalk(host, "warp 1 (bsvr00)", walked1);
+            if (walked1[0] < 0.5f)
+            { Finish(false, $"leader did not walk after warp 1 ({walked1[0]:F2} units)"); yield break; }
 
-            // 2. Re-open Room graph and warp across regions to Kilika Port (ptkl00, map 139).
+            // 2. Re-open Room graph and warp across regions to second target (default: Luca - Square, luca01, map 104).
             yield return OpenGraphViaLauncher(launcher, graph);
             if (_finished) yield break;
-            graph.CenterOnRoom(KilikaPortMap, 1.45f);
-            graph.SelectRoom(KilikaPortMap);
+            graph.CenterOnRoom(secondMap, 1.45f);
+            graph.SelectRoom(secondMap);
             yield return null;
             if (graph.WarpButton == null || !graph.WarpButton.enabledSelf)
-            { Finish(false, $"Warp button unexpectedly disabled for map {KilikaPortMap}: {graph.WarpReasonLabel?.text}"); yield break; }
+            { Finish(false, $"Warp button unexpectedly disabled for map {secondMap}: {graph.WarpReasonLabel?.text}"); yield break; }
 
             beforeCount = graph.WarpFinishedCount;
-            if (!graph.TriggerWarpForTest()) { Finish(false, $"TriggerWarpForTest failed for map {KilikaPortMap}"); yield break; }
+            if (!graph.TriggerWarpForTest()) { Finish(false, $"TriggerWarpForTest failed for map {secondMap}"); yield break; }
             if (graph.IsOpen || RoomGraphView.Open || host.Captured)
             { Finish(false, "Room graph did not close/release input on second Warp"); yield break; }
 
@@ -271,17 +301,22 @@ namespace FFXU.Runtime.DebugTools
             while (graph.WarpFinishedCount == beforeCount)
             {
                 if (Time.realtimeSinceStartupAsDouble - waitStart > 16.0)
-                { Finish(false, $"warp to map {KilikaPortMap} did not finish within 16 s"); yield break; }
+                { Finish(false, $"warp to map {secondMap} did not finish within 16 s"); yield break; }
                 yield return null;
             }
-            if (!graph.LastWarpOk) { Finish(false, $"warp to map {KilikaPortMap} failed: {graph.LastWarpMessage}"); yield break; }
+            if (!graph.LastWarpOk) { Finish(false, $"warp to map {secondMap} failed: {graph.LastWarpMessage}"); yield break; }
             var after2 = host.View.Current!;
-            if (after2.World.Map != KilikaPortMap || !after2.World.PlayerControl)
-            { Finish(false, $"after warp 2 expected map {KilikaPortMap} with control, got map {after2.World.Map} control={after2.World.PlayerControl}"); yield break; }
-            yield return WaitForVisualSettle(host, KilikaPortMap);
+            if (after2.World.Map != secondMap || !after2.World.PlayerControl)
+            { Finish(false, $"after warp 2 expected map {secondMap} with control, got map {after2.World.Map} control={after2.World.PlayerControl}"); yield break; }
+            yield return WaitForVisualSettle(host, secondMap);
             Say($"ok   warp 2 -> map {after2.World.Map} ({after2.World.Level}), control={after2.World.PlayerControl}, actors={after2.Actors.Count}: {graph.LastWarpMessage}");
-            yield return Shot(shots, "warp-2-ptkl00.png");
+            string secondShot = $"warp-2-map{secondMap}.png";
+            yield return Shot(shots, secondShot);
             if (_finished) yield break;
+            float[] walked2 = new float[1];
+            yield return VerifyLeaderWalk(host, $"warp 2 (map {secondMap})", walked2);
+            if (walked2[0] < 0.5f)
+            { Finish(false, $"leader did not walk after warp 2 ({walked2[0]:F2} units)"); yield break; }
 
             // 3. Try a refused room (3) and verify refusal text from both pre-check and RequestMapJump.
             string? checkRefusal = game.MapJumpRefusal(RefusedCrashMap, 0);
@@ -294,7 +329,7 @@ namespace FFXU.Runtime.DebugTools
             { Finish(false, $"RequestMapJump({RefusedCrashMap}, 0) missing refusal text: '{reqErr}'"); yield break; }
             Say($"ok   refused room {RefusedCrashMap}: check='{checkRefusal}', request='{reqErr}'");
 
-            Finish(true, $"warped {startMap}->{BesaidVillageMap} (bsvr00) -> {KilikaPortMap} (ptkl00) with control and pictures; room {RefusedCrashMap} refused ('{checkRefusal}')");
+            Finish(true, $"warped {startMap}->{BesaidVillageMap} (bsvr00, walked {walked1[0]:F1}u) -> {secondMap} ({after2.World.Level}, walked {walked2[0]:F1}u) with control and pictures; room {RefusedCrashMap} refused ('{checkRefusal}')");
         }
 
         private IEnumerator RunMatrix(
@@ -364,11 +399,13 @@ namespace FFXU.Runtime.DebugTools
                     continue;
                 }
 
+                uint u0 = host.View.Current?.Update ?? 0;
                 double w0 = Time.realtimeSinceStartupAsDouble;
                 while (graph.WarpFinishedCount == before && Time.realtimeSinceStartupAsDouble - w0 < 18.0)
                     yield return null;
 
                 var s = host.View.Current;
+                uint uDelta = s != null && s.Update >= u0 ? s.Update - u0 : 0;
                 int reachedMap = s?.World.Map ?? -1;
                 bool ctrl = s?.World.PlayerControl ?? false;
                 bool btl = s?.World.Battle ?? false;
@@ -386,12 +423,12 @@ namespace FFXU.Runtime.DebugTools
                     passed++;
                     yield return WaitForVisualSettle(host, target);
                     if (shots != null) yield return Shot(shots, $"matrix-s{devSave}-{i + 1:D2}-m{target}.png");
-                    Say($"MATRIX [{i + 1}/{targets.Count}] devsave={devSave} -> map {target} {roomLabel}: OK reached={reachedMap} level={lvl} control={ctrl} actors={actors} msgs={msgs} battle={btl} story={story} audioMix={mixLevel:F3} ({graph.LastWarpMessage})");
+                    Say($"MATRIX [{i + 1}/{targets.Count}] devsave={devSave} -> map {target} {roomLabel}: OK reached={reachedMap} level={lvl} control={ctrl} actors={actors} msgs={msgs} battle={btl} story={story} updates=+{uDelta} audioMix={mixLevel:F3} ({graph.LastWarpMessage})");
                 }
                 else
                 {
                     failed++;
-                    Say($"MATRIX [{i + 1}/{targets.Count}] devsave={devSave} -> map {target} {roomLabel}: STALLED/FAIL reached={reachedMap} level={lvl} control={ctrl} actors={actors} msgs={msgs} battle={btl} mapChange={mc} sceneLoading={sl} story={story} audioMix={mixLevel:F3} ({graph.LastWarpMessage})");
+                    Say($"MATRIX [{i + 1}/{targets.Count}] devsave={devSave} -> map {target} {roomLabel}: STALLED/FAIL reached={reachedMap} level={lvl} control={ctrl} actors={actors} msgs={msgs} battle={btl} mapChange={mc} sceneLoading={sl} story={story} updates=+{uDelta} audioMix={mixLevel:F3} ({graph.LastWarpMessage})");
                 }
             }
 
