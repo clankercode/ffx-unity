@@ -829,6 +829,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Blitzball PvP, one team per player** (ffx-multiplayer, 2026-12-06, a design proposal only:
+  `/data/ff33-wt/notes/mp-blitz/design-proposal.md`). A new channel 10 (Decide, Aim and a 30-tick hash) keeps both
+  games in step tick by tick on the `bltz` event script. Not built yet: they first check live that two games stay
+  deterministic. Relevant to REQUIREMENTS' "blitzball vs friends" and to the C-track (a C# Atel VM must keep the
+  same lockstep). Nothing to do until they send a merge notice.
 - **PvP opponent record v2** (ffx-multiplayer, 2026-12-06, branch `pvp-duel` 9f87979): challenge flag bit 0 marks v2;
   decline reason 8 = UpdateNeeded; each record carries the owner's synced grid sums and owned gear (at most 16 weapons
   and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
