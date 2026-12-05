@@ -118,12 +118,13 @@ fi
 
 # ------------------------------------------------------------------------------------------------------------ build
 commit=$(git rev-parse --short HEAD)
-# the smoke checks: name, host, the player's arguments
+# the smoke checks, run at once: name, host, the player's arguments
 checks=(
-    "smoke|x-left|--selftest-devsave --devsave=7 --assume-focus"
+    # x-left takes three hidden runs, x-boss two: three there, one here, all at once
     "cameras|x-left|--selftest-ops-cameras --devsave=7 --assume-focus"
-    "walk|x-left|--selftest-resume-control --devsave=7 --assume-focus"
+    "smoke|x-left|--selftest-devsave --devsave=7 --assume-focus"
     "overdrive|x-left|--selftest-overdrive --battle=6,0,0 --devsave=7 --language=en --assume-focus"
+    "walk|x-boss|--selftest-resume-control --devsave=7 --assume-focus"
 )
 
 # what can be reused: native_plan is run, install or skip; editmode_plan is run or skip
@@ -240,35 +241,58 @@ if ! tools/unity.sh build linux64 >> "$log" 2>&1; then
 fi; end
 
 export FFXU_XLEFT_DIR=$box
-begin sync
-tools/xleft.sh sync "$player/linux64" >> "$log" 2>&1 || fail sync; end
-# one check: its output and its player log in $keep, its result lines in the release log
+# the boxes the checks use, synced at once
+hosts=()
+for c in "${checks[@]}"; do
+    IFS='|' read -r _ host _ <<<"$c"
+    [[ " ${hosts[*]} " == *" $host "* ]] || hosts+=("$host")
+done
+begin "sync ${hosts[*]}"
+sync_pids=()
+for host in "${hosts[@]}"; do
+    tools/xleft.sh --host "$host" sync "$player/linux64" > "$keep/sync-$host.out" 2>&1 & sync_pids+=($!)
+done
+sync_failed=()
+for i in "${!hosts[@]}"; do wait "${sync_pids[i]}" || sync_failed+=("${hosts[i]}"); done
+cat -- "$keep"/sync-*.out >> "$log"
+[[ ${#sync_failed[@]} == 0 ]] || fail "sync ${sync_failed[*]}"; end
+# One check: its output and player log in $keep, its result lines in the release log, its time in $keep/NAME.secs.
+# Each check writes the release log once, when it ends, so the lines of checks running at once don't interleave.
 run_check() {
-    local name=$1 host=$2 pargs=$3 out rc=0 plog
+    local name=$1 host=$2 pargs=$3 out rc=0 plog t=$SECONDS
     out=$keep/$name.out
     # shellcheck disable=SC2086 # the arguments are words
     tools/xleft.sh --host "$host" run --headless --fresh --timeout 300 -- $pargs > "$out" 2>&1 || rc=$?
     plog=$(sed -n 's/^Log: //p' "$out" | tail -1)
     if [[ -n $plog && -f $plog ]]; then mv -- "$plog" "$keep/$name.log"; plog=$keep/$name.log; fi
+    printf '%s\n' $((SECONDS - t)) > "$keep/$name.secs"
     {
-        printf -- '-- %s on %s: exit %s (%s)\n' "$name" "$host" "$rc" "${plog:-no log}"
+        printf -- '-- %s on %s: exit %s after %ss (%s)\n' "$name" "$host" "$rc" $((SECONDS - t)) "${plog:-no log}"
         grep -a -E '^ffx selftest(: | ops-cameras: FAIL)|GPU during|Waiting' "$plog" "$out" 2>/dev/null | cut -c1-400 | head -20
-    } >> "$log"
+    } > "$keep/$name.summary"
+    cat -- "$keep/$name.summary" >> "$log"
     return "$rc"
 }
-failed=()
+# the checks all at once, each its own process, waited on by exact PID
+begin "checks (${#checks[@]} at once)"
+names=() pids=()
 for c in "${checks[@]}"; do
     IFS='|' read -r name host pargs <<<"$c"
-    begin "check $name"
-    run_check "$name" "$host" "$pargs" || failed+=("$name")
-    end
+    rm -f -- "$keep/$name".{out,log,secs,summary}
+    run_check "$name" "$host" "$pargs" & pids+=($!) names+=("$name")
+    step "started $name on $host (PID $!)"
 done
+failed=()
+for i in "${!pids[@]}"; do wait "${pids[i]}" || failed+=("${names[i]}"); done
+end
 for c in "${checks[@]}"; do
     IFS='|' read -r name host _ <<<"$c"
+    secs=$(cat "$keep/$name.secs" 2>/dev/null || echo 0)
+    times+=("$(printf '  %-20s %2d:%02d  %s' "$name" $((secs / 60)) $((secs % 60)) "$host")")
     printf '   %-9s %s\n' "$name" "$(grep -a -m1 -h '^ffx selftest: ' "$keep/$name.log" 2>/dev/null | cut -c1-160 || echo 'no result line')" | tee -a "$log"
 done
 [[ ${#failed[@]} == 0 ]] || fail "checks: ${failed[*]} (logs in $keep)"
-tools/xleft.sh clean --all >> "$log" 2>&1 || true
+for host in "${hosts[@]}"; do tools/xleft.sh --host "$host" clean --all >> "$log" 2>&1 || true; done
 printf '%s\n' "$commit" > "$scratch/release-$n.ok"
 step "PASS $n-$slug from $commit"
 summary
