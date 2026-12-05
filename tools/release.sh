@@ -210,6 +210,11 @@ fail() { step "FAIL $*"; summary; exit 1; }
 waitmem() { while [[ $(free -g | awk '/^Mem:/{print $7}') -lt 8 ]]; do sleep 30; done; }
 export CARGO_BUILD_JOBS=4
 
+# The build lock once for every build step (the nested tools inherit it), first in line (tools/shared.sh); given back
+# before the smoke checks, which don't build. A release that ends early drops its place in line too.
+trap '[[ $(cat "$shared/.scratch/build.lock.next" 2>/dev/null) == "$$" ]] && rm -f -- "$shared/.scratch/build.lock.next"' EXIT
+begin build lock
+take_build_lock --priority 2>> "$log"; end   # not in a pipe: the lock (fd 8) and its export stay in this shell
 step "native: $native_plan: $why_native"
 if [[ $native_plan != skip ]]; then
     begin native build; waitmem
@@ -241,6 +246,7 @@ if ! tools/unity.sh build linux64 >> "$log" 2>&1; then
 fi; end
 
 export FFXU_XLEFT_DIR=$box
+drop_build_lock
 # the boxes the checks use, synced at once
 hosts=()
 for c in "${checks[@]}"; do
