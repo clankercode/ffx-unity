@@ -339,6 +339,145 @@ public sealed class IntroFireTests
     }
 
     [Test]
+    public void FireDetectorKeepsTwelveBraziersAndItsOwnHiddenCards()
+    {
+        // lane B65: Kilika temple (klyt05) has 12 brazier cards; each detected one is registered so the game's card is
+        // skipped. A registered card is still in the capture: the detector must keep finding the fire's own cards
+        // (or the flame would go and the card come back every other capture), and never take someone else's key.
+        var frame = new EffectDrawView.Frame();
+        var ids = new List<string>();
+        for (int i = 0; i < 12; i++)
+        {
+            int first = frame.VertexCount, idxFirst = frame.IndexCount;
+            var c = new Vector3(i * 20f, 0f, 30f);
+            frame.Positions[first + 0] = c + new Vector3(-2.5f, 0f, 0f);
+            frame.Positions[first + 1] = c + new Vector3(2.5f, 0f, 0f);
+            frame.Positions[first + 2] = c + new Vector3(2.5f, 7f, 0f);
+            frame.Positions[first + 3] = c + new Vector3(-2.5f, 7f, 0f);
+            for (int k = 0; k < 4; k++) frame.Colours[first + k] = new Color(0.95f, 0.45f, 0.08f, 0.8f);
+            frame.Indices[idxFirst + 0] = 0; frame.Indices[idxFirst + 1] = 1; frame.Indices[idxFirst + 2] = 2;
+            frame.Indices[idxFirst + 3] = 0; frame.Indices[idxFirst + 4] = 2; frame.Indices[idxFirst + 5] = 3;
+            frame.VertexCount += 4; frame.IndexCount += 6;
+            frame.Draws.Add(new EffectDrawView.Draw
+            {
+                Pass = EffectDrawView.PassMain, Flags = 0xA, First = first, Vertices = 4,
+                IndexFirst = idxFirst, IndexCount = 6, BlendAt = -1
+            });
+            ids.Add($"klyt05-fp{i + 1}");
+        }
+
+        var found = new List<FireSource>(FireDetector.MaxDetected);
+        var foundIds = new List<string>(FireDetector.MaxDetected);
+        FireDetector.DetectExtraFires(frame, i => ids[i], found, foundIds);
+        Assert.That(found, Has.Count.EqualTo(12), "every brazier of Kilika temple is a fire");
+        Assert.That(foundIds, Is.EqualTo(ids), "each fire names its effect id, in order");
+
+        var own = new HashSet<string>(ids);
+        var stranger = new NothingReplacement();
+        try
+        {
+            foreach (var id in ids) EffectReplacements.Register(id, stranger);
+            FireDetector.DetectExtraFires(frame, i => ids[i], found, foundIds);
+            Assert.That(found, Is.Empty, "ids another replacement registered are left alone");
+            FireDetector.DetectExtraFires(frame, i => ids[i], found, foundIds, own.Contains);
+            Assert.That(found, Has.Count.EqualTo(12), "the fire's own hidden cards are still found");
+        }
+        finally
+        {
+            foreach (var id in ids) EffectReplacements.Unregister(id);
+        }
+    }
+
+    private sealed class NothingReplacement : EffectReplacement { }
+
+    [Test]
+    public void FireRuntimeReleasesHiddenCardsOnRoomChangeWithoutRescanningStaleCapture()
+    {
+        EffectReplacements.Reset();
+        var savedOverride = FireLook.Override;
+        var go = new GameObject("fire runtime test");
+        FireRuntime rt = null;
+        try
+        {
+            FireLook.Override = true;
+            rt = go.AddComponent<FireRuntime>();
+            rt.InitForTest();
+            var frame = new EffectDrawView.Frame();
+            var ids = new List<string>();
+            for (int i = 0; i < 3; i++)
+            {
+                int first = frame.VertexCount, idxFirst = frame.IndexCount;
+                var c = new Vector3(i * 20f, 0f, 30f);
+                frame.Positions[first + 0] = c + new Vector3(-2.5f, 0f, 0f);
+                frame.Positions[first + 1] = c + new Vector3(2.5f, 0f, 0f);
+                frame.Positions[first + 2] = c + new Vector3(2.5f, 7f, 0f);
+                frame.Positions[first + 3] = c + new Vector3(-2.5f, 7f, 0f);
+                for (int k = 0; k < 4; k++) frame.Colours[first + k] = new Color(0.95f, 0.45f, 0.08f, 0.8f);
+                frame.Indices[idxFirst + 0] = 0; frame.Indices[idxFirst + 1] = 1; frame.Indices[idxFirst + 2] = 2;
+                frame.Indices[idxFirst + 3] = 0; frame.Indices[idxFirst + 4] = 2; frame.Indices[idxFirst + 5] = 3;
+                frame.VertexCount += 4; frame.IndexCount += 6;
+                frame.Draws.Add(new EffectDrawView.Draw
+                {
+                    Pass = EffectDrawView.PassMain, Flags = 0xA, First = first, Vertices = 4,
+                    IndexFirst = idxFirst, IndexCount = 6, BlendAt = -1
+                });
+                ids.Add($"klyt05-fp{i + 1}");
+            }
+
+            // Room klyt05 ready: detects and hides all 3 cards.
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, frame, i => ids[i], 10);
+            Assert.That(rt.HiddenCards, Is.EqualTo(3));
+            foreach (var id in ids) Assert.That(EffectReplacements.IsRegistered(id), Is.True, id);
+
+            // Transition to slik04 while MapLevel still holds klyt05 (EffectsRuntime skips Draw.Tick so capture + rev 10 stay stale).
+            rt.StepDetection("/map/slik/slik04/", "/map/klyt/klyt05/", true, frame, i => ids[i], 10);
+            Assert.That(rt.HiddenCards, Is.EqualTo(0), "leaving klyt05 releases its cards at once");
+            foreach (var id in ids) Assert.That(EffectReplacements.IsRegistered(id), Is.False, id);
+
+            // Second loading frame with stale capture: must NOT re-detect or leak klyt05 ids into slik04.
+            rt.StepDetection("/map/slik/slik04/", "/map/klyt/klyt05/", true, frame, i => ids[i], 10);
+            Assert.That(rt.HiddenCards, Is.EqualTo(0), "stale previous-room capture must not re-hide during map load");
+            foreach (var id in ids) Assert.That(EffectReplacements.IsRegistered(id), Is.False, id);
+
+            // MapLevel catches up before EffectsRuntime bumps Revision: still must not scan rev 10.
+            rt.StepDetection("/map/slik/slik04/", "/map/slik/slik04/", true, frame, i => ids[i], 10);
+            Assert.That(rt.HiddenCards, Is.EqualTo(0));
+
+            // Back in klyt05 with fresh rev: hides again, then switching fire off / Master off releases and switching back on re-hides.
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, frame, i => ids[i], 11);
+            Assert.That(rt.HiddenCards, Is.EqualTo(3));
+            FireLook.Override = false;
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, frame, i => ids[i], 11);
+            Assert.That(rt.HiddenCards, Is.EqualTo(0), "fire off releases hidden cards");
+            foreach (var id in ids) Assert.That(EffectReplacements.IsRegistered(id), Is.False, id);
+            FireLook.Override = true;
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, frame, i => ids[i], 11);
+            Assert.That(rt.HiddenCards, Is.EqualTo(3), "fire back on re-hides cards on the same revision");
+
+            EffectReplacements.Master = false;
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, frame, i => ids[i], 11);
+            Assert.That(rt.HiddenCards, Is.EqualTo(0), "effects Master off releases hidden cards");
+        }
+        finally
+        {
+            FireLook.Override = savedOverride;
+            rt?.DisposeForTest();
+            Object.DestroyImmediate(go);
+            EffectReplacements.Reset();
+        }
+    }
+
+    [Test]
+    public void FirelightPassStopsShortOfItsFalloff()
+    {
+        // lane B65: the light pass's cube used to be as wide as the falloff (56): the camera, about 22 units from the
+        // campfire, sat inside it and every pixel paid. The pass now reaches less far; the falloff is unchanged.
+        Assert.That(FireReplacement.CampfireLightReach, Is.LessThan(FireReplacement.CampfireLightRadius));
+        Assert.That(FireReplacement.CampfireLightReach, Is.LessThanOrEqualTo(32f));
+        Assert.That(FireReplacement.DetectedLightReachMax, Is.LessThanOrEqualTo(32f));
+    }
+
+    [Test]
     public void FireReplacementBuildsVolumetricMeshWithZeroPerFrameAllocations()
     {
         var camGo = new GameObject("fire test cam");
