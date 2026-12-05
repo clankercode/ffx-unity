@@ -78,7 +78,7 @@ namespace FFXU.Runtime
             }
             var ui = Ui.Instance!;
             // an automated run never installs the FPS HUD (and so never reads its key): the check installs its key reader
-            if (UnityEngine.Object.FindFirstType<FpsOverlay>() is { } overlay) FpsHud.InstallForTest(overlay);
+            if (FindAnyObjectByType<FpsOverlay>() is { } overlay) FpsHud.InstallForTest(overlay);
             else { Finish(false, "the FPS overlay was not installed"); yield break; }
             for (int i = 0; i < 3; i++) yield return null;
             var defaults = new UserSettings();
