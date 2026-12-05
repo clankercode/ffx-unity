@@ -59,6 +59,21 @@ namespace FFXU.Runtime.DebugTools
         private static readonly Color TextCream = new Color32(0xf1, 0xe9, 0xcd, 255);
         private static readonly Color TextSub = new Color32(0x9c, 0xcb, 0xc0, 255);
         private static readonly Color TextGold = new Color32(0xff, 0xd8, 0x6b, 255);
+        private static readonly Color WarpAccentBg = new Color32(0x28, 0x5d, 0x66, 255);
+        private static readonly Color WarpAccentBorder = new Color32(0xf3, 0xc7, 0x87, 255);
+        private static readonly Color WarpDisabledBg = new Color32(0x16, 0x2b, 0x33, 255);
+        private static readonly Color WarpDisabledBorder = new Color32(0x31, 0x4b, 0x52, 255);
+        private static readonly Color WarpDisabledText = new Color32(0x7c, 0x97, 0x99, 255);
+        private static readonly Color WarpErrorRed = new Color32(0xff, 0x7b, 0x72, 255);
+        private static readonly Color WarpOkGreen = new Color32(0x74, 0xe8, 0xb0, 255);
+        private static readonly Color WarpErrorBg = new Color32(0x33, 0x13, 0x16, 245);
+        private static readonly Color WarpBannerBg = new Color32(0x0f, 0x28, 0x34, 242);
+        /// <summary>The line under the Warp button: the jump itself sets no story flag, but the room's own event runs
+        /// (save 7 to Kilika port moved story progress from 118 to 292), and there is no undo but a reload. The game
+        /// rewrites its autosave on arrival, so only a save from before the warp undoes it.</summary>
+        internal const string WarpWarningText =
+            "The room's own event runs as if you walked in; it can change story progress. To undo, load a save from "
+            + "before the warp (the autosave is rewritten on arrival).";
 
         private bool _open, _captured, _built;
         private Func<bool>? _previousClaim, _claim;
@@ -99,8 +114,23 @@ namespace FFXU.Runtime.DebugTools
         private Label? _hoverTitle, _hoverSub, _hoverExitsHeader;
         private VisualElement? _detailsCard;
         private Label? _detailsTitle, _detailsMeta;
+        private VisualElement? _detailsWarpBox, _detailsEntranceRow;
+        private Label? _detailsEntranceLabel, _detailsWarpReason, _detailsWarpWarning;
+        private Button? _detailsWarpButton;
+        private int[] _availableEntrances = Array.Empty<int>();
+        private int _selectedEntrance;
+        private string? _lastWarpRefusal;
+        private bool _warpRefusalValid;
         private ScrollView? _detailsScroll;
         private VisualElement? _detailsLinksBox;
+        private VisualElement? _warpBanner;
+        private Label? _warpBannerLabel;
+        private bool _warpBannerVisible;
+        private double _warpBannerHideAt;
+        private readonly RoomWarpTracker _warpTracker = new RoomWarpTracker();
+        private bool _lastWarpOk;
+        private string _lastWarpMessage = "";
+        private int _warpFinishedCount;
         private VisualElement? _loadingBanner;
         private Label? _loadingLabel;
         private Label? _statsLabel;
@@ -141,6 +171,19 @@ namespace FFXU.Runtime.DebugTools
         internal double LastLabelSyncMs => _lastLabelSyncMs;
         internal bool HoverCardVisible => _hoverCard != null && _hoverCard.style.display.value != DisplayStyle.None;
         internal bool DetailsCardVisible => _detailsCard != null && _detailsCard.style.display.value != DisplayStyle.None;
+        internal Button? WarpButton => _detailsWarpButton;
+        internal Label? WarpReasonLabel => _detailsWarpReason;
+        internal Label? WarpWarningLabel => _detailsWarpWarning;
+        internal VisualElement? EntrancePickerRow => _detailsEntranceRow;
+        internal int SelectedEntrance => _selectedEntrance;
+        internal RoomWarpTracker WarpTracker => _warpTracker;
+        internal bool LastWarpOk => _lastWarpOk;
+        internal string LastWarpMessage => _lastWarpMessage;
+        internal int WarpFinishedCount => _warpFinishedCount;
+        internal bool WarpBannerVisible => _warpBannerVisible;
+        /// <summary>EditMode test overrides for native map-jump check and request.</summary>
+        internal Func<int, int, string?>? WarpCheckOverride;
+        internal Func<int, int, bool>? WarpRequestOverride;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -170,6 +213,7 @@ namespace FFXU.Runtime.DebugTools
             _loadCts = null;
             if (GameHost.Instance is { } host) host.Capture(this, false);
             _layer?.RemoveFromHierarchy();
+            _warpBanner?.RemoveFromHierarchy();
             if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
         }
 
@@ -263,6 +307,14 @@ namespace FFXU.Runtime.DebugTools
 
         private void Update()
         {
+            // Follow an active warp and auto-hide its banner even while the graph is closed.
+            if (_warpTracker.Status == RoomWarpStatus.Pending) TickWarp();
+            if (_warpBannerVisible && _warpTracker.Status != RoomWarpStatus.Pending
+                && Time.realtimeSinceStartupAsDouble >= _warpBannerHideAt)
+            {
+                HideWarpBanner();
+            }
+
             // Fast path when closed and input released: nothing per frame.
             if (!_open && !_captured) return;
 
@@ -315,6 +367,8 @@ namespace FFXU.Runtime.DebugTools
                 _currentMap = snap.World.Map;
                 MarkDirty(labels: true);
             }
+            // Refresh the details card's Warp button refusal while open.
+            if (_selectedMap >= 0 && DetailsCardVisible) RefreshWarpButtonState();
 
             // Read hotkeys while open.
             var kb = Keyboard.current;
@@ -534,10 +588,38 @@ namespace FFXU.Runtime.DebugTools
             BuildTopBar(_layer);
             BuildCanvasArea(_layer);
             BuildSearchDropdown(_layer);
+            BuildWarpBanner(root);
 
             Ui.Show(_layer, false);
             _built = true;
             return true;
+        }
+
+        private void BuildWarpBanner(VisualElement root)
+        {
+            _warpBanner = new VisualElement { name = "room-graph-warp-banner", pickingMode = PickingMode.Ignore };
+            _warpBanner.style.position = Position.Absolute;
+            _warpBanner.style.left = Length.Percent(50);
+            _warpBanner.style.top = 18;
+            _warpBanner.style.translate = new Translate(Length.Percent(-50), 0);
+            _warpBanner.style.maxWidth = 640;
+            _warpBanner.style.paddingLeft = 14; _warpBanner.style.paddingRight = 14;
+            _warpBanner.style.paddingTop = 7; _warpBanner.style.paddingBottom = 7;
+            _warpBanner.style.backgroundColor = WarpBannerBg;
+            _warpBanner.style.borderTopWidth = _warpBanner.style.borderBottomWidth = _warpBanner.style.borderLeftWidth = _warpBanner.style.borderRightWidth = 1;
+            _warpBanner.style.borderTopColor = _warpBanner.style.borderBottomColor = _warpBanner.style.borderLeftColor = _warpBanner.style.borderRightColor = BarBorderColor;
+            _warpBanner.style.borderTopLeftRadius = _warpBanner.style.borderTopRightRadius = _warpBanner.style.borderBottomLeftRadius = _warpBanner.style.borderBottomRightRadius = 5;
+
+            _warpBannerLabel = new Label("") { pickingMode = PickingMode.Ignore };
+            _warpBannerLabel.style.fontSize = 13;
+            _warpBannerLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _warpBannerLabel.style.color = TextCream;
+            _warpBannerLabel.style.whiteSpace = WhiteSpace.Normal;
+            _warpBanner.Add(_warpBannerLabel);
+
+            Ui.Show(_warpBanner, false);
+            _warpBannerVisible = false;
+            root.Add(_warpBanner);
         }
 
         private void BuildTopBar(VisualElement parent)
@@ -789,7 +871,7 @@ namespace FFXU.Runtime.DebugTools
             _detailsCard.style.right = 12;
             _detailsCard.style.bottom = 12;
             _detailsCard.style.width = 320;
-            _detailsCard.style.maxHeight = 400;
+            _detailsCard.style.maxHeight = 460;
             _detailsCard.style.paddingLeft = 12; _detailsCard.style.paddingRight = 12;
             _detailsCard.style.paddingTop = 10; _detailsCard.style.paddingBottom = 10;
             _detailsCard.style.backgroundColor = CardBgColor;
@@ -804,6 +886,7 @@ namespace FFXU.Runtime.DebugTools
             var header = new VisualElement { pickingMode = PickingMode.Ignore };
             header.style.flexDirection = FlexDirection.Row;
             header.style.alignItems = Align.FlexStart;
+            header.style.flexShrink = 0;
             _detailsCard.Add(header);
 
             _detailsTitle = new Label("") { pickingMode = PickingMode.Ignore };
@@ -829,7 +912,66 @@ namespace FFXU.Runtime.DebugTools
             _detailsMeta.style.marginTop = 3;
             _detailsMeta.style.marginBottom = 6;
             _detailsMeta.style.whiteSpace = WhiteSpace.Normal;
+            _detailsMeta.style.flexShrink = 0;
             _detailsCard.Add(_detailsMeta);
+
+            // Warp controls: optional entrance picker (only when >1 known entrance), Warp here button, refusal reason.
+            _detailsWarpBox = new VisualElement { name = "room-graph-warp-box", pickingMode = PickingMode.Position };
+            _detailsWarpBox.style.marginTop = 2;
+            _detailsWarpBox.style.marginBottom = 6;
+            _detailsWarpBox.style.paddingTop = 6;
+            _detailsWarpBox.style.paddingBottom = 6;
+            _detailsWarpBox.style.flexShrink = 0;
+            _detailsWarpBox.style.borderTopWidth = 1;
+            _detailsWarpBox.style.borderBottomWidth = 1;
+            _detailsWarpBox.style.borderTopColor = _detailsWarpBox.style.borderBottomColor = new Color(0.24f, 0.44f, 0.48f, 0.55f);
+            _detailsCard.Add(_detailsWarpBox);
+
+            _detailsEntranceRow = new VisualElement { name = "room-graph-entrance-row", pickingMode = PickingMode.Position };
+            _detailsEntranceRow.style.flexDirection = FlexDirection.Row;
+            _detailsEntranceRow.style.alignItems = Align.Center;
+            _detailsEntranceRow.style.marginBottom = 6;
+            _detailsEntranceRow.style.flexShrink = 0;
+            var entCaption = new Label("Entrance") { pickingMode = PickingMode.Ignore };
+            entCaption.style.fontSize = 12;
+            entCaption.style.color = TextSub;
+            entCaption.style.flexGrow = 1;
+            _detailsEntranceRow.Add(entCaption);
+            var prevEnt = MakeSmallStepButton("◀", () => StepEntrance(-1));
+            _detailsEntranceRow.Add(prevEnt);
+            _detailsEntranceLabel = new Label("0") { name = "room-graph-entrance-value", pickingMode = PickingMode.Ignore };
+            _detailsEntranceLabel.style.fontSize = 12;
+            _detailsEntranceLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _detailsEntranceLabel.style.color = TextCream;
+            _detailsEntranceLabel.style.minWidth = 54;
+            _detailsEntranceLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
+            _detailsEntranceRow.Add(_detailsEntranceLabel);
+            var nextEnt = MakeSmallStepButton("▶", () => StepEntrance(1));
+            _detailsEntranceRow.Add(nextEnt);
+            Ui.Show(_detailsEntranceRow, false);
+            _detailsWarpBox.Add(_detailsEntranceRow);
+
+            _detailsWarpButton = new Button(OnWarpClicked) { name = "room-graph-warp", text = "Warp here", focusable = false };
+            _detailsWarpButton.style.height = 28;
+            _detailsWarpButton.style.flexShrink = 0;
+            _detailsWarpButton.style.fontSize = 13;
+            _detailsWarpButton.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _detailsWarpButton.style.color = TextGold;
+            _detailsWarpButton.style.backgroundColor = WarpAccentBg;
+            _detailsWarpButton.style.borderTopWidth = _detailsWarpButton.style.borderBottomWidth = _detailsWarpButton.style.borderLeftWidth = _detailsWarpButton.style.borderRightWidth = 1;
+            _detailsWarpButton.style.borderTopColor = _detailsWarpButton.style.borderBottomColor = _detailsWarpButton.style.borderLeftColor = _detailsWarpButton.style.borderRightColor = WarpAccentBorder;
+            _detailsWarpButton.style.borderTopLeftRadius = _detailsWarpButton.style.borderTopRightRadius = _detailsWarpButton.style.borderBottomLeftRadius = _detailsWarpButton.style.borderBottomRightRadius = 4;
+            _detailsWarpButton.style.marginLeft = _detailsWarpButton.style.marginRight = _detailsWarpButton.style.marginTop = _detailsWarpButton.style.marginBottom = 0;
+            _detailsWarpBox.Add(_detailsWarpButton);
+
+            _detailsWarpReason = new Label("") { name = "room-graph-warp-reason", pickingMode = PickingMode.Ignore };
+            _detailsWarpReason.style.fontSize = 11;
+            _detailsWarpReason.style.color = WarpErrorRed;
+            _detailsWarpReason.style.marginTop = 4;
+            _detailsWarpReason.style.whiteSpace = WhiteSpace.Normal;
+            _detailsWarpReason.style.flexShrink = 0;
+            Ui.Show(_detailsWarpReason, false);
+            _detailsWarpBox.Add(_detailsWarpReason);
 
             _detailsScroll = new ScrollView(ScrollViewMode.Vertical);
             _detailsScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
@@ -840,8 +982,38 @@ namespace FFXU.Runtime.DebugTools
             _detailsLinksBox = new VisualElement { pickingMode = PickingMode.Ignore };
             _detailsScroll.Add(_detailsLinksBox);
 
+            _detailsWarpWarning = new Label(WarpWarningText)
+            {
+                name = "room-graph-warp-warning",
+                pickingMode = PickingMode.Ignore
+            };
+            _detailsWarpWarning.style.fontSize = 10;
+            _detailsWarpWarning.style.color = TextSub;
+            _detailsWarpWarning.style.marginTop = 6;
+            _detailsWarpWarning.style.paddingTop = 5;
+            _detailsWarpWarning.style.borderTopWidth = 1;
+            _detailsWarpWarning.style.borderTopColor = new Color(0.24f, 0.44f, 0.48f, 0.45f);
+            _detailsWarpWarning.style.whiteSpace = WhiteSpace.Normal;
+            _detailsWarpWarning.style.flexShrink = 0;
+            _detailsCard.Add(_detailsWarpWarning);
+
             Ui.Show(_detailsCard, false);
             parent.Add(_detailsCard);
+        }
+
+        private static Button MakeSmallStepButton(string text, Action onClick)
+        {
+            var b = new Button(onClick) { text = text, focusable = false };
+            b.style.width = 24; b.style.height = 22;
+            b.style.paddingLeft = b.style.paddingRight = b.style.paddingTop = b.style.paddingBottom = 0;
+            b.style.marginLeft = b.style.marginRight = b.style.marginTop = b.style.marginBottom = 0;
+            b.style.fontSize = 11;
+            b.style.color = TextCream;
+            b.style.backgroundColor = (Color)new Color32(0x1c, 0x41, 0x4b, 255);
+            b.style.borderTopWidth = b.style.borderBottomWidth = b.style.borderLeftWidth = b.style.borderRightWidth = 1;
+            b.style.borderTopColor = b.style.borderBottomColor = b.style.borderLeftColor = b.style.borderRightColor = BarBorderColor;
+            b.style.borderTopLeftRadius = b.style.borderTopRightRadius = b.style.borderBottomLeftRadius = b.style.borderBottomRightRadius = 3;
+            return b;
         }
 
         private void BuildSearchDropdown(VisualElement parent)
@@ -1114,6 +1286,12 @@ namespace FFXU.Runtime.DebugTools
             _detailsTitle.style.color = room.Map == _currentMap ? TextGold : TextCream;
             Ui.Text(_detailsMeta, $"Map {room.Map} ({room.EventName})\nLevel: {room.Level}\nRegion: {regionName}");
 
+            _availableEntrances = RoomWarpRules.PickerEntrances(room);
+            _selectedEntrance = RoomWarpRules.DefaultEntrance(room);
+            UpdateEntrancePickerUi();
+            _warpRefusalValid = false;
+            RefreshWarpButtonState();
+
             _detailsLinksBox.Clear();
             AddDetailsSection("Exits", room.Exits, room, outgoing: true);
             if (room.ExternalExits.Length > 0)
@@ -1136,6 +1314,234 @@ namespace FFXU.Runtime.DebugTools
             if (oneWayIn.Count > 0) AddDetailsSection("One-way incoming", oneWayIn, room, outgoing: false);
 
             Ui.Show(_detailsCard, true);
+        }
+
+        // ---- Room Warp controls & follow-up (lane B66) ------------------------------------------------------------------
+
+        private void UpdateEntrancePickerUi()
+        {
+            if (_detailsEntranceRow == null || _detailsEntranceLabel == null) return;
+            bool showPicker = _availableEntrances.Length > 1;
+            Ui.Show(_detailsEntranceRow, showPicker);
+            if (!showPicker) return;
+            int idx = Array.IndexOf(_availableEntrances, _selectedEntrance);
+            if (idx < 0) { idx = 0; _selectedEntrance = _availableEntrances[0]; }
+            Ui.Text(_detailsEntranceLabel, $"{_selectedEntrance} ({idx + 1}/{_availableEntrances.Length})");
+        }
+
+        private void StepEntrance(int delta)
+        {
+            if (_availableEntrances.Length <= 1) return;
+            int idx = Array.IndexOf(_availableEntrances, _selectedEntrance);
+            if (idx < 0) idx = 0;
+            idx = (idx + delta % _availableEntrances.Length + _availableEntrances.Length) % _availableEntrances.Length;
+            _selectedEntrance = _availableEntrances[idx];
+            UpdateEntrancePickerUi();
+            _warpRefusalValid = false;
+            RefreshWarpButtonState();
+        }
+
+        internal void SelectEntranceForTest(int entrance)
+        {
+            _selectedEntrance = entrance;
+            UpdateEntrancePickerUi();
+            _warpRefusalValid = false;
+            RefreshWarpButtonState();
+        }
+
+        private string? QueryWarpRefusal(int map, int entrance)
+        {
+            if (WarpCheckOverride != null) return WarpCheckOverride(map, entrance);
+            var game = GameHost.Instance?.Game;
+            if (game == null) return "game is not running";
+            return game.MapJumpRefusal(map, entrance);
+        }
+
+        internal void RefreshWarpButtonState()
+        {
+            if (_detailsWarpButton == null || _detailsWarpReason == null) return;
+            if (_selectedMap < 0) return;
+            string? refusal = QueryWarpRefusal(_selectedMap, _selectedEntrance);
+            if (_warpRefusalValid && string.Equals(refusal, _lastWarpRefusal, StringComparison.Ordinal)) return;
+            _warpRefusalValid = true;
+            _lastWarpRefusal = refusal;
+
+            bool allowed = RoomWarpRules.CanWarp(refusal);
+            _detailsWarpButton.SetEnabled(allowed);
+            _detailsWarpButton.tooltip = allowed ? $"Warp to map {_selectedMap} (entrance {_selectedEntrance})" : (refusal ?? "");
+            _detailsWarpButton.style.color = allowed ? TextGold : WarpDisabledText;
+            _detailsWarpButton.style.backgroundColor = allowed ? WarpAccentBg : WarpDisabledBg;
+            _detailsWarpButton.style.borderTopColor = _detailsWarpButton.style.borderBottomColor =
+                _detailsWarpButton.style.borderLeftColor = _detailsWarpButton.style.borderRightColor =
+                allowed ? WarpAccentBorder : WarpDisabledBorder;
+
+            if (allowed)
+            {
+                Ui.Text(_detailsWarpReason, "");
+                Ui.Show(_detailsWarpReason, false);
+            }
+            else
+            {
+                // The first ask after a while answers "checking" (the native gate is read only while asked): grey, not red.
+                bool checking = refusal == FFXU.Interop.FfxGame.MapJumpChecking;
+                _detailsWarpReason.style.color = checking ? TextSub : WarpErrorRed;
+                Ui.Text(_detailsWarpReason, checking ? "Checking the game's state…" : refusal ?? "Warp unavailable");
+                Ui.Show(_detailsWarpReason, true);
+            }
+        }
+
+        internal bool TriggerWarpForTest()
+        {
+            if (_selectedMap < 0) return false;
+            RefreshWarpButtonState();
+            if (_detailsWarpButton != null && !_detailsWarpButton.enabledSelf) return false;
+            OnWarpClicked();
+            return true;
+        }
+
+        private void OnWarpClicked()
+        {
+            if (_selectedMap < 0 || _model == null || !_model.RoomsByMap.TryGetValue(_selectedMap, out var room))
+                return;
+            int targetMap = room.Map;
+            int entrance = _availableEntrances.Length > 1 ? _selectedEntrance : 0;
+            string targetName = room.DisplayName;
+
+            // Re-check refusal before closing.
+            string? refusal = QueryWarpRefusal(targetMap, entrance);
+            if (!RoomWarpRules.CanWarp(refusal))
+            {
+                RefreshWarpButtonState();
+                ShowWarpBanner($"Warp refused: {refusal}", isError: true, durationSeconds: 6.0);
+                Debug.LogWarning($"ffx room-warp: refused map {targetMap} entrance {entrance}: {refusal}");
+                return;
+            }
+
+            // Close the graph and immediately release its input hold so the target room takes control cleanly.
+            Close();
+            var host = GameHost.Instance;
+            if (_captured)
+            {
+                _captured = false;
+                host?.Capture(this, false);
+                GameInput.BlockHeldInput();
+            }
+
+            if (WarpRequestOverride != null)
+            {
+                bool ok = WarpRequestOverride(targetMap, entrance);
+                if (!ok)
+                {
+                    FinishWarp(false, $"Warp to #{targetMap} {targetName} refused.");
+                    return;
+                }
+                _warpTracker.Start(targetMap, entrance, targetName, _currentMap, 0, 0, Time.realtimeSinceStartupAsDouble);
+                ShowWarpBanner(_warpTracker.Message, isError: false, durationSeconds: 12.0);
+                return;
+            }
+
+            var game = host?.Game;
+            if (host == null || game == null)
+            {
+                FinishWarp(false, "Warp failed: no game running.");
+                return;
+            }
+
+            // Drain any stale request results before queueing this jump.
+            try { _ = game.RequestResults(); } catch (Exception) { }
+
+            var snap = host.View.Current;
+            int fromMap = snap != null ? snap.World.Map : _currentMap;
+            uint startUpdate = snap != null ? snap.Update : 0u;
+            uint startEventFrame = snap != null ? snap.World.EventFrame : 0u;
+
+            if (!game.RequestMapJump(targetMap, entrance))
+            {
+                string why = game.LastError;
+                FinishWarp(false, $"Warp to #{targetMap} {targetName} refused: {why}");
+                return;
+            }
+
+            _warpTracker.Start(targetMap, entrance, targetName, fromMap, startUpdate, startEventFrame, Time.realtimeSinceStartupAsDouble);
+            ShowWarpBanner(_warpTracker.Message, isError: false, durationSeconds: 12.0);
+            Debug.Log($"ffx room-warp: requested map {targetMap} ({targetName}, entrance {entrance}) from map {fromMap}");
+        }
+
+        private void TickWarp()
+        {
+            var host = GameHost.Instance;
+            if (host == null || host.Game == null)
+            {
+                FinishWarp(false, $"Warp to #{_warpTracker.TargetMap} {_warpTracker.TargetName} failed: game host gone.");
+                return;
+            }
+
+            string? nativeErr = null;
+            try
+            {
+                string[] results = host.Game.RequestResults();
+                for (int i = 0; i < results.Length; i++)
+                {
+                    string r = results[i];
+                    if (r.StartsWith("err ", StringComparison.Ordinal))
+                    {
+                        nativeErr = r.Substring(4);
+                        break;
+                    }
+                    if (r.StartsWith("map jump queued:", StringComparison.Ordinal))
+                        Debug.Log($"ffx room-warp: {r}");
+                }
+            }
+            catch (Exception) { }
+
+            var snap = host.View.Current;
+            var sample = new RoomWarpSample(
+                update: snap != null ? snap.Update : 0u,
+                map: snap != null ? snap.World.Map : _currentMap,
+                eventFrame: snap != null ? snap.World.EventFrame : 0u,
+                playerControl: snap != null && snap.World.PlayerControl,
+                mapChange: snap != null && snap.World.MapChange,
+                sceneLoading: snap != null && snap.World.SceneLoading,
+                battle: snap != null && snap.World.Battle,
+                hostError: host.Error.Length > 0 ? host.Error : null,
+                nativeError: nativeErr);
+
+            var status = _warpTracker.Tick(in sample, Time.realtimeSinceStartupAsDouble);
+            if (status == RoomWarpStatus.Arrived)
+                FinishWarp(true, _warpTracker.Message);
+            else if (status == RoomWarpStatus.Failed)
+                FinishWarp(false, _warpTracker.Message);
+        }
+
+        private void FinishWarp(bool ok, string message)
+        {
+            _lastWarpOk = ok;
+            _lastWarpMessage = message;
+            _warpFinishedCount++;
+            ShowWarpBanner(message, isError: !ok, durationSeconds: ok ? 4.0 : 8.0);
+            if (ok) Debug.Log($"ffx room-warp: {message}");
+            else Debug.LogError($"ffx room-warp: {message}");
+        }
+
+        private void ShowWarpBanner(string message, bool isError, double durationSeconds)
+        {
+            if (_warpBanner == null || _warpBannerLabel == null) return;
+            Ui.Text(_warpBannerLabel, message);
+            _warpBannerLabel.style.color = isError ? WarpErrorRed : (_warpTracker.Status == RoomWarpStatus.Arrived ? WarpOkGreen : TextCream);
+            _warpBanner.style.backgroundColor = isError ? WarpErrorBg : WarpBannerBg;
+            _warpBanner.style.borderTopColor = _warpBanner.style.borderBottomColor =
+                _warpBanner.style.borderLeftColor = _warpBanner.style.borderRightColor =
+                isError ? WarpErrorRed : (_warpTracker.Status == RoomWarpStatus.Arrived ? WarpOkGreen : BarBorderColor);
+            _warpBanner.BringToFront();
+            Ui.Show(_warpBanner, true);
+            _warpBannerVisible = true;
+            _warpBannerHideAt = Time.realtimeSinceStartupAsDouble + durationSeconds;
+        }
+
+        private void HideWarpBanner()
+        {
+            _warpBannerVisible = false;
+            if (_warpBanner != null) Ui.Show(_warpBanner, false);
         }
 
         private void AddDetailsHeader(string text)

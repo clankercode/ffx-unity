@@ -881,6 +881,47 @@ fn headless_real_clock_and_besaid_devsave() {
         assert_eq!(word(6) & 0xff, word(4));
         sleep(Duration::from_secs(4));
     }
+    // Lane B66: map-jump pre-check and live jump from Besaid beach (70) to Besaid village (17, bsvr00).
+    {
+        wait_for(g, || unsafe { ffxu_save_availability(g) } == 1);
+        let check_jump = |map: i32, entrance: i32| -> String {
+            let mut buf = [0 as c_char; 512];
+            let n = unsafe { ffxu_map_jump_check(g, map, entrance, buf.as_mut_ptr(), 512) };
+            assert!((0..512).contains(&n), "map_jump_check({map}, {entrance}) -> {n}");
+            unsafe { CStr::from_ptr(buf.as_ptr()) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let why3 = check_jump(3, 0);
+        assert!(why3.contains("crashes"), "room 3 refusal: {why3}");
+        assert_eq!(unsafe { ffxu_request_map_jump(g, 3, 0) }, 0);
+        assert!(text(g, ffxu_last_error).contains("crashes"));
+        let why186 = check_jump(186, 0);
+        assert!(why186.contains("hangs"), "room 186 refusal: {why186}");
+        let why399 = check_jump(399, 0);
+        assert!(why399.contains("soft reset"), "room 399 refusal: {why399}");
+        // The gate is read only while asked (lane B66 review): the first ask may answer "checking".
+        let mut ok17 = check_jump(17, 0);
+        wait_for(g, || {
+            ok17 = check_jump(17, 0);
+            ok17.is_empty()
+        });
+        assert!(ok17.is_empty(), "expected room 17 allowed from Besaid beach, got: {ok17}");
+        let _ = text(g, ffxu_request_results);
+        assert_eq!(unsafe { ffxu_request_map_jump(g, 17, 0) }, 1);
+        let mut jump_reply = String::new();
+        wait_for(g, || {
+            jump_reply = text(g, ffxu_request_results);
+            jump_reply.contains("map jump queued") || jump_reply.contains("err ")
+        });
+        eprintln!("B66 map jump 70 -> 17: {jump_reply}");
+        assert!(jump_reply.contains("map jump queued: room 17"), "{jump_reply}");
+        wait_for(g, || {
+            let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
+            s["map"] == 17 && s["event_frame"].as_u64().is_some_and(|n| n > 15)
+        });
+        eprintln!("B66 arrived at room 17 (bsvr00)");
+    }
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, parked);
     let stopping = Instant::now();
