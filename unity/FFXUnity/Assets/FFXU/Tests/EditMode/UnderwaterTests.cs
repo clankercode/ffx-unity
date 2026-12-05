@@ -67,6 +67,7 @@ namespace FFXU.Tests.EditMode
             var p = UnderwaterParams.Default;
             Assert.Greater(p.Absorb.x, p.Absorb.y);
             Assert.Greater(p.Absorb.y, p.Absorb.z);
+            Assert.GreaterOrEqual(p.FogStart, 60f, "the first 6 m stay clear so near fighters keep their warmth");
             Assert.That(p.LightDirection.y, Is.LessThan(-.5f), "the light comes down from the surface");
         }
 
