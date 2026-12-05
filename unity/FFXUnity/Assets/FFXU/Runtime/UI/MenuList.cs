@@ -61,6 +61,17 @@ namespace FFXU.Runtime.UI
         /// game's own entries. Set before <see cref="Present"/>.
         /// </summary>
         internal int Base { get; set; }
+        /// <summary>
+        /// Whether the game's own menu this list drives is open (lane B29): set by a list that sends the game taps. While
+        /// it says no, the list plans no walk and sends nothing, whether or not its view is still drawn: a tap meant for a
+        /// menu the game has closed walks the player instead (the owner, 2026-12-04: hovering a save list left up after
+        /// the Al Bhed compilation sphere moved Tidus). Null: the view being shown is enough (local lists).
+        /// </summary>
+        internal Func<bool> GameMenuOpen { get; set; }
+
+        /// <summary>Whether this list may drive the game now: its game menu open, or none named.</summary>
+        internal bool Drives => GameMenuOpen == null || GameMenuOpen();
+
         /// <summary>The game's entries in the list (its last line may be short).</summary>
         internal int Total { get; set; } = int.MaxValue;
         /// <summary>The columns the game lays the list out in (0: a plain list walked one row a tap).</summary>
@@ -161,7 +172,7 @@ namespace FFXU.Runtime.UI
             if ((uint)row >= _rows.Count || !_rows[row].Active) return;
             if (confirm && _rows[row].Greyed) confirm = false;
             if (_local != null) { _local(row, confirm); return; }
-            if (_cursor < 0 || !confirm && _intent.ConfirmPending) return;
+            if (_cursor < 0 || !confirm && _intent.ConfirmPending || !Drives) return;
             _attempts = 0; _stalls = 0; _distance = -1;
             _lastRequest = UnityEngine.Time.realtimeSinceStartupAsDouble;
             _intent.Set(Base + row, confirm);
@@ -207,7 +218,8 @@ namespace FFXU.Runtime.UI
 
         internal void Pump(GameHost host, double now, bool blocked)
         {
-            if (blocked || !Root.visible || Root.panel == null || now - _lastRequest > 2 || _attempts > Math.Max(16, 2 * _shownRows))
+            if (blocked || !Root.visible || Root.panel == null || now - _lastRequest > 2 || _attempts > Math.Max(16, 2 * _shownRows)
+                || !Drives)
             { _intent.Clear(); return; }
             for (var ancestor = Root; ancestor != null; ancestor = ancestor.parent)
                 if (ancestor.style.display.value == DisplayStyle.None) { _intent.Clear(); return; }

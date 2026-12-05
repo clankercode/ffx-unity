@@ -30,8 +30,6 @@ namespace FFXU.Runtime.UI
         internal const ushort TitleMap = 0x17;
         /// <summary>The game's cancel key: X (DIK 0x2d), Cross on the pad word (0x40), the default binding.</summary>
         internal const int CancelScan = 0x2d;
-        /// <summary><c>g_SaveMachineState</c>'s idle value after a save or load finished.</summary>
-        private const uint SaveIdle = 0xa;
 
         /// <summary>
         /// Set by an FFXU screen that closes on Escape itself while it shows (B12's room map, from MapView.Active).
@@ -48,7 +46,7 @@ namespace FFXU.Runtime.UI
             if (s == null) return EscapeRoute.None;
             var m = s.Menus;
             // The save and load screens (1..6 saving, 0xb..0x11 loading): the title's Load page is one of these.
-            if (m.SaveState != 0 && m.SaveState != SaveIdle) return EscapeRoute.GameBack;
+            if (SaveLoadView.MachineShowsScreen(m.SaveState)) return EscapeRoute.GameBack;
             // The field menu and its sub-screens, the shops (0x1000, 0x2000), name entry, the battle results.
             if (m.MainMask != 0) return EscapeRoute.GameBack;
             if (s.SphereGrid.Open) return EscapeRoute.GameBack;
@@ -58,5 +56,12 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Pad View/Back: the PC menu during play only; elsewhere it stays the game's Select button.</summary>
         internal static bool PadOpens(EscapeRoute route) => route is EscapeRoute.OpenMenu or EscapeRoute.OpenSettings;
+
+        /// <summary>
+        /// The mouse's back button (button 4) this frame: "back" in every menu (owner, 2026-12-05). FFXU's menus take
+        /// it as their Back (Esc, X), and on the game's own menus it taps the game's cancel (<see cref="CancelScan"/>).
+        /// It never opens the PC menu, and the game never sees it as a raw mouse button.
+        /// </summary>
+        internal static bool MouseBack => UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
     }
 }

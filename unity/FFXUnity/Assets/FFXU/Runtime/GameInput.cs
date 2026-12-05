@@ -56,6 +56,8 @@ namespace FFXU.Runtime
         internal static readonly Vector4 TurnIdentity = new Vector4(1, 0, 0, 1);
         /// <summary>The arrow actions and the XInput d-pad bits share one layout here: up 1, down 2, left 4, right 8.</summary>
         private const int ArrowUp = 0xc8, ArrowDown = 0xd0, ArrowLeft = 0xcb, ArrowRight = 0xcd;
+        private static readonly (Key, int)[] WasdArrows =
+            { (Key.W, ArrowUp), (Key.A, ArrowLeft), (Key.S, ArrowDown), (Key.D, ArrowRight) };
 
         public void Tap(int scan, double until)
         {
@@ -231,6 +233,18 @@ namespace FFXU.Runtime
             // lane B26: the player's own arrows (not the views' taps, merged below) turned into the game camera's frame
             if (Turn != TurnIdentity)
             {
+                // Third and First person: WASD walks too (owner, 2026-12-05), not with the game's camera, where the
+                // game's own layout holds (A is its booster, S and D are L1 and R1). Here W/A/S/D are walking only.
+                if (canSend && keyboard != null)
+                {
+                    foreach (var (key, arrow) in WasdArrows)
+                        if (keyboard[key].isPressed && ScanCode.Of(key) is int wasd && !_blockedKeys[wasd])
+                        {
+                            down[arrow] = true;
+                            int bound = ActionOf(UserSettings.Current, wasd, false);
+                            if (bound is > 1 and < 256 && bound != arrow) down[bound] = false;
+                        }
+                }
                 int bits = (down[ArrowUp] ? 1 : 0) | (down[ArrowDown] ? 2 : 0) | (down[ArrowLeft] ? 4 : 0) | (down[ArrowRight] ? 8 : 0);
                 if (bits != 0)
                 {
@@ -335,11 +349,12 @@ namespace FFXU.Runtime
             Button(game, 0, physical?.leftButton, inside);
             Button(game, 1, physical?.rightButton, inside);
             Button(game, 2, physical?.middleButton, inside);
-            Button(game, 3, physical?.backButton, inside);
+            // the back button is FFXU's "back" in every menu (PcMenuRouting.MouseBack), never the game's button 4
+            Button(game, 3, null, inside);
             Button(game, 4, physical?.forwardButton, inside);
         }
 
-        private void Button(FfxGame game, int index, ButtonControl button, bool active)
+        private void Button(FfxGame game, int index, ButtonControl? button, bool active)
         {
             bool pressed = button != null && button.isPressed;
             _blockedMouse[index] &= pressed;
