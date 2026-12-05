@@ -291,7 +291,7 @@ namespace FFXU.Runtime
                 if (one.Speed != 1 || r.Speed == 1 || !AlwaysAtOne.On) continue;
                 if (Math.Abs(r.Listed - one.Listed) > .1 * one.Listed)
                     error ??= FormattableString.Invariant($"the always-1x effects advanced {r.Listed:F1} ticks a second at x{r.Speed:0.##} and {one.Listed:F1} at x1 (cap {r.Fps})");
-                if (r.Game < 1.5 * one.Game)
+                if (r.Game < (1 + .8 * (r.Speed - 1)) * one.Game)
                     error ??= FormattableString.Invariant($"the game's clock ran {r.Game:F1} ticks a second at x{r.Speed:0.##} (x1: {one.Game:F1}): the speed did not take");
             }
             summary.Append(text);
