@@ -82,6 +82,7 @@ namespace FFXU.Runtime.Looks.Flora
             // first pass: total seabed area so density stays bounded in huge ocean rooms
             var seabed = new List<(Vector3[] V, Vector3[] N, Color[] C, int[] Tris, Matrix4x4 M, Vector4 MatCol)>();
             float totalArea = 0f;
+            HashSet<long>? above = null; // lane B65: the map's vertices above the water, built when a seabed is found
             const float invUnit2 = 1f / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
             foreach (var p in parts)
             {
@@ -107,6 +108,11 @@ namespace FFXU.Runtime.Looks.Flora
                     var matCol = m.HasProperty("_MaterialColour") ? m.GetVector("_MaterialColour") : Vector4.one;
                     float area = SeabedArea(verts, tris, norms, toWorld, waterLevel, waterArea);
                     if (area <= 0f) continue;
+                    above ??= VerticesAbove(parts, waterLevel);
+                    float mirrored = MirroredShare(verts, norms, tris, toWorld, waterLevel, waterArea, above);
+                    bool reflection = mirrored >= ReflectionShare;
+                    if (SeabedLog) LogSeabedPart(p, r, s, verts, norms, tris, toWorld, waterLevel, area, mirrored, reflection);
+                    if (reflection) continue;
                     totalArea += area;
                     seabed.Add((verts, norms, cols, tris, toWorld, matCol));
                 }
@@ -137,6 +143,116 @@ namespace FFXU.Runtime.Looks.Flora
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, all.Count, Stride) { name = "FloraUnderwater" };
                 _buffer.SetData(all);
             }
+        }
+
+        /// <summary>Lane B65, dev builds: <c>--flora-seabed-log</c> names each map part that gives seabed area.</summary>
+        private static readonly bool SeabedLog = BuildFlavor.IsDev && GameSettings.Flag("flora-seabed-log");
+
+        /// <summary>
+        /// Lane B65: the share of a submesh's seabed triangles (corners mirrored about the water plane) at which the
+        /// submesh is the game's upside-down reflection of the land, not a seabed.
+        /// </summary>
+        internal const float ReflectionShare = .6f;
+        /// <summary>How near (world units) a mirrored corner must come to a map vertex above the water.</summary>
+        internal const float MirrorTolerance = 1.5f;
+
+        private static long Cell(Vector3 p)
+        {
+            long x = (long)Mathf.Floor(p.x / MirrorTolerance) & 0x1FFFFF, y = (long)Mathf.Floor(p.y / MirrorTolerance) & 0x1FFFFF;
+            long z = (long)Mathf.Floor(p.z / MirrorTolerance) & 0x1FFFFF;
+            return (x << 42) | (y << 21) | z;
+        }
+
+        /// <summary>Every map vertex above <paramref name="waterLevel"/>, by cell of <see cref="MirrorTolerance"/>.</summary>
+        internal static HashSet<long> VerticesAbove(IReadOnlyList<ClassicLibrary.Part> parts, float waterLevel)
+        {
+            var cells = new HashSet<long>();
+            foreach (var p in parts)
+            {
+                if (p.Renderer == null || p.Mesh == null || !p.Mesh.isReadable) continue;
+                if (p.Renderer.bounds.max.y <= waterLevel) continue;
+                AddAbove(cells, p.Mesh.vertices, p.Renderer.localToWorldMatrix, waterLevel);
+            }
+            return cells;
+        }
+
+        internal static void AddAbove(HashSet<long> cells, Vector3[] vertices, Matrix4x4 localToWorld, float waterLevel)
+        {
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                var w = localToWorld.MultiplyPoint3x4(vertices[i]);
+                if (w.y > waterLevel) cells.Add(Cell(w));
+            }
+        }
+
+        private static bool NearAbove(HashSet<long> cells, Vector3 p)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (cells.Contains(Cell(p + new Vector3(dx, dy, dz) * MirrorTolerance))) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B65: the share of a submesh's seabed triangles whose three corners, mirrored about the water plane,
+        /// each land on a map vertex above the water. FFX draws a river's reflection as a copy of the land turned upside
+        /// down below the water (Kilika woods, klyt00: one part reaching from the river at 11.5 down to -200, where 249
+        /// plants grew); its triangles mirror the banks vertex for vertex. A real seabed mirrors onto nothing.
+        /// </summary>
+        internal static float MirroredShare(Vector3[] vertices, Vector3[]? normals, int[] triangles, Matrix4x4 localToWorld,
+            float waterLevel, Rect waterArea, HashSet<long> above)
+        {
+            if (above.Count == 0) return 0f;
+            bool hasNorm = normals != null && normals.Length == vertices.Length;
+            var nm = localToWorld.inverse.transpose;
+            int seabed = 0, mirrored = 0;
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                if (!SeabedTriangle(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
+                        out var a, out var b, out var c, out _)) continue;
+                seabed++;
+                if (NearAbove(above, Mirror(a, waterLevel)) && NearAbove(above, Mirror(b, waterLevel))
+                    && NearAbove(above, Mirror(c, waterLevel))) mirrored++;
+            }
+            return seabed == 0 ? 0f : mirrored / (float)seabed;
+        }
+
+        private static Vector3 Mirror(Vector3 p, float waterLevel) => new Vector3(p.x, 2f * waterLevel - p.y, p.z);
+
+        private static void LogSeabedPart(ClassicLibrary.Part p, Renderer r, int submesh, Vector3[] verts, Vector3[] norms,
+            int[] tris, Matrix4x4 toWorld, float waterLevel, float area, float mirrored, bool reflection)
+        {
+            int up = 0, down = 0;
+            var nm = toWorld.inverse.transpose;
+            bool hasNorm = norms != null && norms.Length == verts.Length;
+            for (int t = 0; t + 2 < tris.Length; t += 3)
+            {
+                var a = toWorld.MultiplyPoint3x4(verts[tris[t]]);
+                var b = toWorld.MultiplyPoint3x4(verts[tris[t + 1]]);
+                var c = toWorld.MultiplyPoint3x4(verts[tris[t + 2]]);
+                var geo = Vector3.Cross(b - a, c - a);
+                if (geo.sqrMagnitude < 1e-12f) continue;
+                if (hasNorm)
+                {
+                    var vn = nm.MultiplyVector(norms![tris[t]] + norms[tris[t + 1]] + norms[tris[t + 2]]);
+                    if (vn.y > 0) up++; else down++;
+                }
+            }
+            int windAgainst = 0;
+            if (hasNorm)
+                for (int t = 0; t + 2 < tris.Length; t += 3)
+                {
+                    var a = toWorld.MultiplyPoint3x4(verts[tris[t]]);
+                    var b = toWorld.MultiplyPoint3x4(verts[tris[t + 1]]);
+                    var c = toWorld.MultiplyPoint3x4(verts[tris[t + 2]]);
+                    var vn = nm.MultiplyVector(norms![tris[t]] + norms[tris[t + 1]] + norms[tris[t + 2]]);
+                    if (Vector3.Dot(vn, Vector3.Cross(b - a, c - a)) < 0) windAgainst++;
+                }
+            var bounds = r.bounds;
+            string obj = p.Meta.ObjId?.ToString() ?? "-";
+            Debug.Log(System.FormattableString.Invariant(
+                $"ffx flora seabed: {r.gameObject.name}#{submesh} obj={obj} det={toWorld.determinant:F2} scale={r.transform.lossyScale} bounds y=[{bounds.min.y:F1},{bounds.max.y:F1}] water={waterLevel:F1} area={area:F1} m2 normals up/down={up}/{down} winding-against-normals={windAgainst}/{tris.Length / 3} mirrored-share={mirrored:F2} reflection={reflection}"));
         }
 
         private static float SeabedArea(Vector3[] vertices, int[] triangles, Vector3[] normals, Matrix4x4 localToWorld,
