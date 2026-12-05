@@ -340,7 +340,7 @@ namespace FFXU.Runtime.UI
             var p = Gamepad.current;
             bool escape = k?.escapeKey.wasPressedThisFrame == true;
             bool view = p?.selectButton.wasPressedThisFrame == true;
-            bool settings = k?.f10Key.wasPressedThisFrame == true;
+            bool settings = FfxuKeys.Pressed(k, FfxuAction.Settings);
             if (!_open)
             {
                 if (Ui.Instance?.Cloister is { } cloister && cloister.ReadInput(host, game)) return;
@@ -398,8 +398,8 @@ namespace FFXU.Runtime.UI
         {
             bool chord = GameInput.SpeedChord(k);
             if (chord && k.rightArrowKey.wasPressedThisFrame) { TriggerCutsceneSkip(host, game); return; }
-            int step = k.leftBracketKey.wasPressedThisFrame || chord && k.downArrowKey.wasPressedThisFrame ? -1
-                : k.rightBracketKey.wasPressedThisFrame || chord && k.upArrowKey.wasPressedThisFrame ? 1 : 0;
+            int step = FfxuKeys.Pressed(k, FfxuAction.SpeedDown) || chord && k.downArrowKey.wasPressedThisFrame ? -1
+                : FfxuKeys.Pressed(k, FfxuAction.SpeedUp) || chord && k.upArrowKey.wasPressedThisFrame ? 1 : 0;
             if (step == 0 || host.Captured || game == null || PcMenuRouting.Claimed) return;
             if (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0) return;
             if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.UserCancel);

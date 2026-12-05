@@ -43,7 +43,7 @@ namespace FFXU.Runtime.Media
 
         private void Update()
         {
-            if (Keyboard.current?.f8Key.wasPressedThisFrame == true) AudioReplacements.Enabled = !AudioReplacements.Enabled;
+            if (FfxuKeys.Pressed(FfxuAction.SoundReplacements)) AudioReplacements.Enabled = !AudioReplacements.Enabled;
             var game = GameHost.Instance?.Game;
             if (game == null || !game.IsRunning) return;
             if (game != _game)
