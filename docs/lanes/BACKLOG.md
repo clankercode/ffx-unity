@@ -92,6 +92,13 @@ entry, move it into that lane's brief and delete it here.
     machine load during B74's EditMode run (2026-12-06), then passed. Count steps or instructions instead of time, or
     widen the budget.
 
+- **IL2CPP for the Linux and Windows players** (lane B71 `frame-audit`, 2026-12-06). The players run on Mono (only
+  the Mono Linux module is installed), and the update-frame spike is plain C# loops over bones, vertices and cloth
+  points (`docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Install the Linux IL2CPP module, build both
+  players with it, bench every scene on x-left (`--exclusive`) against the Mono build, and check that the native
+  plug-in calls, Lua mods and reflection-based settings survive code stripping (`link.xml`). Expected the biggest
+  single cut to each update frame's work. Owner files: the build settings and `tools/unity.sh`'s build step.
+
 ## Battle UI
 
 - **Sensor in battle** (owner, 2026-12-05 20:53: "implement sensor for battle"; "valefor has sensor so can test that
@@ -850,6 +857,23 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   lies and runs back to its spot before the game needs it. Remastered only, with a setting to turn it off; the game's
   outcomes and timing are unchanged. Brief: `briefs/R5-ragdolls.md`. Next lane when fewer than 8 agents are running,
   after battle-ui's slice 2 (it shares the target marker).
+
+- **Frame-audit follow-ups: the update-frame spike** (lane B71 `frame-audit`, 2026-12-06; numbers and method in
+  `docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Every scene is bound by the main thread. The frames
+  that take a game update carry 7.5-9 ms of work after B71's two fixes; the frames between carry about 3 ms. Ranked by
+  gain:
+  1. Effects capture rebuild, about 2 ms of each update frame in effect-heavy rooms
+     (`Effects/EffectDrawView.Rendering.cs`): read and build on a worker or job, upload only on the main thread; merge
+     `Sanitise` into the build loop.
+  2. Character posing, 1-2 ms of each update frame (`StateView3D.cs`, BoneDriver): work out the next update's locals
+     on the frames between, or a Burst job over all characters.
+  3. Blob shadows, 0.45-0.5 ms of every Classic frame at kami01 (`Look/GroundShadows/GroundShadowView.cs`): keep each
+     caster's bone transforms once per model, read only the bones the shape uses, rebuild only on an update or a move.
+  4. Remastered room change: `FoliageRuntime` room set-up takes 61 ms in one frame (`Look/Foliage/FoliageRuntime.cs`,
+     `SetRoom`), next to 60-103 ms of async continuations. Spread it over frames or do it behind the load.
+  5. Map objects placed every frame (`StateView3D.cs`, `UpdateObjects`, 0.17 ms a frame at Besaid; 43 of 73 parts
+     never move): skip a part whose matrix hasn't changed.
+  6. `GameStateView.Actors()` rebuilt for each caller (`GameStateView.cs`, 0.06 ms a frame): cache it per frame.
 
 ## Design
 
