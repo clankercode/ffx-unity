@@ -504,7 +504,7 @@ namespace FFXU.Runtime.Cameras
                     fast = k.shiftKey.isPressed;
                 }
                 // lane B41: the wheel narrows or widens the view (owner, 2026-12-05: "in freecam, scrolling should change FoV")
-                if (Mouse.current is { } mouse && mouse.scroll.ReadValue().y is var wheel && wheel != 0) _freeFovWanted = ThirdPersonView.WheelFov(_freeFovWanted, wheel);
+                if (Wheel() is var wheel && wheel != 0) _freeFovWanted = ThirdPersonView.WheelFov(_freeFovWanted, wheel);
                 if (Gamepad.current is { } pad)
                 {
                     var l = pad.leftStick.ReadValue();
@@ -526,7 +526,7 @@ namespace FFXU.Runtime.Cameras
             if (input)
             {
                 Look(dt);
-                if (Mouse.current is { } mouse && mouse.scroll.ReadValue().y is var wheel && wheel != 0) _zoom = ThirdPersonView.WheelZoom(_zoom, wheel);
+                if (Wheel() is var wheel && wheel != 0) _zoom = ThirdPersonView.WheelZoom(_zoom, wheel);
             }
             EnsureWalk(s);
             float h = LeaderHeight;
@@ -650,6 +650,15 @@ namespace FFXU.Runtime.Cameras
                     "ffx cameras: first person eye for {0}: skinned bone {1} at {2:F2} units up (the highest element of all: {3} at {4:F2})",
                     a.Model, at, best - origin, all, topAll - origin));
             return at;
+        }
+
+        /// <summary>The wheel this frame, from every mouse (not only the last one used: a second mouse, or the self-check's
+        /// virtual one on a box whose own mouse moved, turns it too).</summary>
+        private static float Wheel()
+        {
+            float sum = 0;
+            foreach (var d in InputSystem.devices) if (d is Mouse m) sum += m.scroll.ReadValue().y;
+            return sum;
         }
 
         private static void Place(Camera camera, Vector3 position, Quaternion rotation, float fov)
