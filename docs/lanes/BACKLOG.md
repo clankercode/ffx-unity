@@ -57,9 +57,14 @@ entry, move it into that lane's brief and delete it here.
   check 66; Opus-high review fixed 4: the card no longer says story flags are untouched (a room's own event runs and
   can move story progress; loading an earlier save is the only undo), the gate read runs only for about 90 updates
   after a request (was 1.7 µs every update), a redirect (258 → 271) is reported as one, and a live refusal
-  self-test; the `0x80` bit is the game's own and the game clears it). Left: Warp is mouse-only (no keyboard or pad
-  room pick in the graph); a live refusal with a talk box waiting for a press; the self-test's blank room-graph
-  picture flake; the live 70→17 native test runs only with `FFX_GAME_DIR` set.
+  self-test; the `0x80` bit is the game's own and the game clears it). Left: a live refusal with a talk box waiting
+  for a press; the self-test's blank room-graph picture flake; the live 70→17 native test runs only with
+  `FFX_GAME_DIR` set.
+  - **Keyboard and pad:** lane B72 `graph-keys` (agy), **landed bdbfee3** (owner check 68; Opus-high review fixed 3:
+    pad R3 also opened the room map → RB/R1, `-` zoom also flipped the FPS display → PageUp/PageDown + numpad, the
+    hover card rebuilt every frame while panning, 5.87 → 1.73 KB/frame). Arrows reach all 329 rooms both ways. Left:
+    the hotkey readers ignore input capture (lane B74 `hotkey-capture`); pad-only search can't type a query; a typed
+    search is checked by hand only; the hint line unseen at 16:9 wide and in Remastered.
 - **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
   (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
   rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8

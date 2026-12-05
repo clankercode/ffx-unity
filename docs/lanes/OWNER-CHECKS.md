@@ -474,6 +474,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     or `0x46`), keyboard, mouse and pad; Esc closes and the game plays on. Is it readable and useful?
     Result:
 
+68. **Room graph by keyboard and pad** (lane B72 `graph-keys`; landed bdbfee3; in the first build after 055). `~` ›
+    Room graph: arrows (or the D-pad) move a selection ring between rooms, Enter opens the card, Tab/↓ walk its rows,
+    Enter on Warp warps. Right stick pans, triggers or PageUp/PageDown zoom, RB (R1) centres on the current room, `/`
+    (pad Y) searches: press `/`, type part of a name (say `bsvr`), ↓, Enter, then Enter on Warp. The hint line at the
+    bottom should match the device you last used. Does it feel quick, and can you reach the room you want?
+    Result:
+
 ## Done
 
 (None yet.)
