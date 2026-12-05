@@ -142,6 +142,8 @@ namespace FFXU.Runtime.UI
             Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
             // lane R1b: read every frame by the effects, so a change shows at the next death
             Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies, "pyreflies");
+            // lane R6: read every frame by the foliage runtime, so a change shows at once
+            Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3), "foliage");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
@@ -189,6 +191,9 @@ namespace FFXU.Runtime.UI
                 _game?.SetSpeed(Run().Speed);
             }, "speed");
             // lane R5: read every game update, so it takes effect at once (bodies lying about are handed back)
+            // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
+            Choice(3, "Flickering lights at normal speed", () => OnOff(AlwaysAtOne.On) + (GameSettings.Arg("always-1x") != null ? " (this run)" : ""),
+                _ => _prefs.AlwaysAtOne = !_prefs.AlwaysAtOne, "always-1x");
             Choice(3, "KO'd fighters", () => _prefs.Ragdolls ? "Ragdoll" : "Classic", _ => _prefs.Ragdolls = !_prefs.Ragdolls, "ragdolls");
             Choice(3, "Item pickups", () => PickupToasts.Forced is { } forced ? (forced ? "Toast" : "Classic message") + " (this run)"
                 : _prefs.ClassicPickups ? "Classic message" : "Toast", _ => _prefs.ClassicPickups = !_prefs.ClassicPickups, "pickups");
@@ -208,6 +213,9 @@ namespace FFXU.Runtime.UI
             }, "language");
             Choice(3, "Game folder", () => FolderChangeAvailable ? "Change…" : "After the game starts", _ => ChangeFolder());
             Ui.Label(_pages[3], "ui-copy", "Voice follows the game language. Story dialogue keeps its in-game settings.");
+            // lane B39 (first-person-turn): the leader faces where the First person view looks
+            Choice(4, "First person turns the leader", () => OnOff(_prefs.FirstPersonTurnsLeader),
+                _ => _prefs.FirstPersonTurnsLeader = !_prefs.FirstPersonTurnsLeader);
             // The game's default bindings (harness.md, "Input facts"); the pad bits are the PS2 pad word's.
             var keys = new[] { (0xc8, "Up"), (0xd0, "Down"), (0xcb, "Left"), (0xcd, "Right"), (0x2e, "Confirm"), (0x2d, "Cancel"),
                 (0x2c, "Square"), (0x2f, "Field menu"), (0x30, "Start"), (0x31, "Select"), (0x1f, "L1"), (0x20, "R1"), (0xc9, "L2"), (0xd1, "R2") };

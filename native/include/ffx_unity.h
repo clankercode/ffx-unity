@@ -34,6 +34,7 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_pickups.h"
 #include "ffx_unity_name_entry.h"
 #include "ffx_unity_cloister.h"
+#include "ffx_unity_heading.h"
 
 /* Pre-game setup: safe on a worker. Optional callback runs synchronously on the
  * calling thread (1 archive, 2 SHA-256 bytes, 3 disk space, 4 files imported; total=0 unknown).

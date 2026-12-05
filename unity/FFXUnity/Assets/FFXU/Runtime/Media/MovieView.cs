@@ -180,12 +180,21 @@ namespace FFXU.Runtime.Media
             if (_active == null) return;
             Playback = game.MovieState();
             var state = Playback;
-            if (GameSettings.Flag("selftest-movie") && Time.realtimeSinceStartupAsDouble > _traceAt)
+            if ((GameSettings.Flag("selftest-movie") || GameSettings.Flag("movie-trace")) && Time.realtimeSinceStartupAsDouble > _traceAt)
             {
                 _traceAt = Time.realtimeSinceStartupAsDouble + 2;
                 Debug.Log($"ffx: movie trace: native player={state.player:x}/{_active.player:x} open={state.seq}/{_active.seq} id={state.id} frame={state.frame} playing={state.playing} paused={state.paused} ended={state.ended} skip pending={state.skip_pending} applied={state.skip_applied} unity prepared={_video.isPrepared} frame={_video.frame} playing={_video.isPlaying} visible={_visible} behind={HeardBehind * 1000:F0}ms");
             }
-            if (state.player != _active.player || state.seq != _active.seq) return;
+            double clock = Time.realtimeSinceStartupAsDouble;
+            if (GoneFromGame(_active.player, _active.seq, state.player, state.seq, ref _goneSince, clock))
+            {
+                // lane B42: the game's movie is another one or none, and no close came for ours (a lost or filtered
+                // event): the view would stand over the game for good, its last frame (or black) on top
+                Debug.Log($"ffx: movies: {MovieName} (player {_active.player:x}, open {_active.seq}) is no longer the game's movie (player {state.player:x}, open {state.seq}, playing {state.playing}); closing the view");
+                Close();
+                return;
+            }
+            if (_goneSince >= 0) return;
             if (_skipping && (state.ended || !state.playing))
             {
                 // Skipped: black until the script terminates the player (its event closes the view above), at most 2 s.
@@ -193,6 +202,16 @@ namespace FFXU.Runtime.Media
                 else if (Time.realtimeSinceStartupAsDouble - _endedAt > 2) Close();
                 return;
             }
+            // lane B42: a movie the game stopped before its picture came up (the decoder not prepared, a long unfocused
+            // pause) closes too, after the same grace: the black backdrop must not outlive the game's movie
+            if (!state.playing && !_visible && !_skipping
+                && GoneFromGame(_active.player, _active.seq, 0, 0, ref _stoppedSince, Time.realtimeSinceStartupAsDouble))
+            {
+                Debug.Log($"ffx: movies: the game stopped {MovieName} before its picture showed; closing the view");
+                Close();
+                return;
+            }
+            if (state.playing) _stoppedSince = -1;
             if (state.ended || (!state.playing && _visible))
             {
                 // The picture follows the heard sound, which is still in the queue when the game ends the movie: its last
@@ -638,8 +657,25 @@ namespace FFXU.Runtime.Media
             Mute(false);
         }
 
+        private double _goneSince = -1, _stoppedSince = -1;
+        /// <summary>How long the game may name another movie (or none) before the view lets ours go, in seconds.</summary>
+        internal const double GoneGrace = 1;
+
+        /// <summary>
+        /// Whether the open movie (<paramref name="player"/>, <paramref name="seq"/>) has left the game: the game's movie
+        /// state names another player or open (or none) for <see cref="GoneGrace"/> seconds. <paramref name="since"/>
+        /// keeps when that began (-1 while the game's movie is ours).
+        /// </summary>
+        internal static bool GoneFromGame(uint player, uint seq, uint gamePlayer, uint gameSeq, ref double since, double now)
+        {
+            if (gamePlayer == player && gameSeq == seq) { since = -1; return false; }
+            if (since < 0) since = now;
+            return now - since >= GoneGrace;
+        }
+
         private void Close()
         {
+            if (_active != null) Debug.Log($"ffx: movies: closed {MovieName} (open {_active.seq}; picture shown {_visible})");
             ClearPicture();
             _rate.Reset();
             _active = null;
@@ -647,6 +683,7 @@ namespace FFXU.Runtime.Media
             _replacement = null;
             _failed = _requested = _skipping = false;
             _endedAt = _tailUntil = 0;
+            _goneSince = _stoppedSince = -1;
             _fades.Clear();
             Playback = new MoviePlayback();
         }
