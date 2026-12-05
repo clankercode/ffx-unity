@@ -1,4 +1,5 @@
 mod abi;
+mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_stall;
 mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
 mod audio;

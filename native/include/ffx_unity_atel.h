@@ -48,4 +48,53 @@ int32_t ffxu_atel_disasm(ffxu_game *g, const char *which, char *buf, uint32_t ca
  * sampler costs two relaxed loads a boundary. Call from the main thread. */
 int32_t ffxu_atel_workers(ffxu_game *g, ffxu_buf *out);
 
+/* ---- Lane B73 (atel-breaks): watches & instruction breakpoints ---------- */
+
+/* Storage-0 offset of story progress (g_SaveData + 0x0bec = STORAGE0 + 0x0a00, u16). */
+#define FFXU_ATEL_STORY_PROGRESS_OFFSET 0x0a00u
+
+/* Arm a memory-write watch on storage-0 offset (0x0000..0x0fff; 0x0a00 is
+ * story progress, width 2). width is 1, 2, or 4 bytes. target_value < 0
+ * breaks on any change; >= 0 breaks when the value becomes target_value.
+ * Returns 1 on success, 0 on error (see ffxu_last_error). */
+int32_t ffxu_atel_watch_set(ffxu_game *g, uint32_t storage0_offset, uint8_t width, int32_t target_value);
+
+/* Disarm the active watch. Returns 1 on success. */
+int32_t ffxu_atel_watch_clear(ffxu_game *g);
+
+/* Set an opcode-0x40 instruction breakpoint (at most 4 per controller) at
+ * code_offset relative to controller's active script code start. Applied
+ * synchronously while paused, or on the game thread at the next boundary
+ * while running. Returns 1 on success, 0 on error (see ffxu_last_error). */
+int32_t ffxu_atel_bp_set(ffxu_game *g, uint32_t controller, uint32_t code_offset);
+
+/* Clear one instruction breakpoint and restore its original opcode byte.
+ * Returns 1 if found and cleared, 0 otherwise. */
+int32_t ffxu_atel_bp_clear(ffxu_game *g, uint32_t controller, uint32_t code_offset);
+
+/* Clear all instruction breakpoints across all controllers and restore every
+ * written byte. Returns the number cleared (or negative on error). */
+int32_t ffxu_atel_bp_clear_all(ffxu_game *g);
+
+/* Packed (hit_seq << 32) | generation token (two relaxed atomic loads; zero
+ * allocation). Poll this per frame when open or watch-armed and call
+ * ffxu_atel_breaks_state only when the token changes. */
+uint64_t ffxu_atel_breaks_seq(ffxu_game *g);
+
+/* Current watch config, active breakpoints, and pending hit as UTF-8 JSON:
+ * {generation, storyProgress,
+ *  watch:{armed,storage0Offset,addr,width,hasTarget,target,current},
+ *  breakpoints:[{controller,slot,codeOffset,pc,origByte,applied}],
+ *  hit:{seq,kind,source,update,controller,worker,entry,level,pc,pcOffset,
+ *       oldValue,newValue,storage0Offset,width,nativeId,nativeName} | null}.
+ * Standard FFXU text buffer convention. */
+int32_t ffxu_atel_breaks_state(ffxu_game *g, char *buf, uint32_t cap);
+
+/* Acknowledge/dismiss the pending hit matching hit_seq. Returns 1 if cleared. */
+int32_t ffxu_atel_break_ack(ffxu_game *g, uint64_t hit_seq);
+
+/* FNV-1a 64-bit checksum and byte length of controller's active script block
+ * in live game memory (for byte-exact restore checks). Returns 1 on success. */
+int32_t ffxu_atel_block_checksum(ffxu_game *g, uint32_t controller, uint64_t *out_hash, uint32_t *out_len);
+
 #endif
