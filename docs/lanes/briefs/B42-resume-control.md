@@ -70,7 +70,8 @@ plays."
   _active.player`), the early return when the state's player or open count no longer matches the active movie (about
   line 185, which leaves the view up for good), the end tail (`_tailUntil`), and what a long unfocused pause or ×4 does
   to them. The native movie events (`game.MovieEvents()`, `MovieState()`) may drop or reorder a close.
-- **Reproduce** with the save (talk to Wakka, Yuna's scene, Wakka again, choose sleep) at ×4, once straight through
+- **Reproduce** with the save (owner, later: "it loads into the cutscene and there's a short 3d sequence before the
+  FMV plays"; so load it and wait) at ×4, once straight through
   and once with the window unfocused for a minute during the movie (`--assume-focus` off, or the focus hold the
   self-tests use). Then fix the cause: the view closes whenever the game's movie is gone, whatever happened to the
   events.
