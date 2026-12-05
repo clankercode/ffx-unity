@@ -197,6 +197,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     (Master 0.406, Background 0.135): the game's mix 0.406 focused, 0.055 unfocused. Not yet listened to by ear, and
     no real movie was measured (a test tone stood in).
     Result:
+30. **People and props stay put in Third person, First person and Free** (your report; landed 40a0d01; in the
+    first build after 038). Besaid village (developer save 8, or walk there): in Third person, turn the camera away
+    from where the game's own camera looks, and walk past the tents and the villagers. Nobody should pop in or out
+    while they're in view; the shopkeeper and the NPCs at the back of the tent now show. The same in Free, flying
+    round. With the game's camera nothing changes. Known: a villager the game's camera can't see has its hair and
+    cloth hanging still (not swaying) until the game's camera sees them again (BACKLOG).
+    Result:
 
 ## Done
 
