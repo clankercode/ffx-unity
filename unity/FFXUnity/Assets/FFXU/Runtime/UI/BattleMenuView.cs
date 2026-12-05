@@ -15,10 +15,22 @@ namespace FFXU.Runtime.UI
     internal sealed class BattleMenuView
     {
         private readonly VisualElement _root, _panel, _helpBox;
-        private readonly Label _who, _title, _target, _help, _specials;
+        private readonly Label _who, _title, _target, _help;
         private int _specialsKey = -1;
-        /// <summary>The tab over the top page for the game's left page: "Overdrive", "Trigger" or both ("" none).</summary>
+        /// <summary>The left page's tab text: "Overdrive", "Trigger" or both ("" none).</summary>
         internal string Specials { get; private set; } = "";
+        /// <summary>
+        /// Lane B28: the command window's pages as a row of tabs on its top edge, in the game's d-pad order: the left
+        /// page (Overdrive, Trigger Commands) when it opens, the main page, the right page (Weapon, Armor, Escape…)
+        /// when it lists a command. The one lit is the page the game's own window record is on.
+        /// </summary>
+        private readonly VisualElement _tabs;
+        private readonly Label[] _tab = new Label[3];
+        private int _tabsKey = -1;
+        /// <summary>For the checks: the tab lit, and the tabs shown (bits by <see cref="PageTab"/>).</summary>
+        internal PageTab TabLit { get; private set; } = PageTab.None;
+        internal int TabsShown { get; private set; }
+        internal Label TabOf(PageTab t) => _tab[(int)t];
         private readonly MenuList _commands, _targets;
         private readonly List<string> _rows = new(), _targetNames = new();
         private readonly List<bool> _enabled = new(), _greyed = new();
@@ -83,12 +95,30 @@ namespace FFXU.Runtime.UI
             var safe = BattleLayout.Container(root);
             _panel = Ui.Panel(safe, "battle-command", Width);
             _panel.style.left = BattleLayout.Margin; _panel.style.bottom = BattleLayout.Margin;
-            // battle-ui-3: the game's left page (Overdrive, Trigger Commands) when it would open it, as a tab on the
-            // window's top edge; a click is the game's own Left
-            _specials = Ui.Label(_panel, "battle-specials");
-            _specials.pickingMode = PickingMode.Position;
-            _specials.RegisterCallback<ClickEvent>(e => { GameHost.Instance?.TapUpdates(CommandList.Left, 2); e.StopPropagation(); });
-            Ui.Show(_specials, false);
+            // lane B28: the pages as tabs (battle-ui-3 had the left page's alone). A click sends the game's own Left or
+            // Right, and only where that one tap is the game's page switch (TOBtlGetMainPad, TOBtlGetLeftPad/RightPad)
+            _tabs = new VisualElement { name = "battle-tabs", pickingMode = PickingMode.Ignore };
+            _tabs.AddToClassList("battle-tabs");
+            _tabs.EnableInClassList("battle-tabs-classic", GameSettings.ForceClassic);
+            _panel.Add(_tabs);
+            for (int i = 0; i < 3; i++)
+            {
+                var tab = Ui.Label(_tabs, "battle-tab");
+                tab.pickingMode = PickingMode.Position;
+                var which = (PageTab)i;
+                tab.RegisterCallback<ClickEvent>(e =>
+                {
+                    if (e.button != 0) return;
+                    ClickTab(which);
+                    e.StopPropagation();
+                });
+                _tab[i] = tab;
+            }
+            _tab[(int)PageTab.Left].AddToClassList("battle-tab-left");
+            _tab[(int)PageTab.Right].AddToClassList("battle-tab-right");
+            Ui.Text(_tab[(int)PageTab.Main], "Commands");
+            Ui.Text(_tab[(int)PageTab.Right], "Equip  ▸");
+            Ui.Show(_tabs, false);
             _who = Ui.Label(_panel, "battle-who");
             _title = Ui.Label(_panel, "ui-title");
             _above = Ui.Label(_panel, "battle-more"); _commands = ui.Menu(_panel, "commands"); _below = Ui.Label(_panel, "battle-more");
@@ -137,17 +167,10 @@ namespace FFXU.Runtime.UI
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
-            // MsCheckLeftWindow for the one choosing: Left on the top page opens the specials page only when it is set
-            int left = !targeting && m.BattleDepth == 0 && BattleData.Shared.View.Find(m.BattleCharacter) is { } chooser ? chooser.Left & 3 : 0;
-            if (left != _specialsKey)
-            {
-                _specialsKey = left;
-                Specials = left == 3 ? "Overdrive · Trigger" : left == 2 ? "Overdrive" : left == 1 ? "Trigger" : "";
-                Ui.Text(_specials, "◂  " + Specials);
-                _specials.EnableInClassList("battle-specials-overdrive", (left & 2) != 0);
-                Ui.Show(_specials, left != 0);
-            }
-            Ui.Text(_title, targeting ? "Target" : m.BattleDepth == 0 ? "Commands" : m.BattleDepth == 1 ? "Choose" : "Choose (level " + m.BattleDepth + ")");
+            RenderTabs(m, targeting);
+            // lane B28: the tabs say which page this is; the heading only says when a target is being picked
+            Ui.Show(_title, targeting);
+            Ui.Text(_title, targeting ? "Target" : "");
             // The list as the game lays it out (lane B21): its columns from the battle view's record of the open level,
             // with each cell's id, whether the game greys it and its number. Down moves the game's cursor a whole line
             // of entries and Right one, so the rows are drawn as that grid and the keys move over them as in the game.
@@ -268,6 +291,81 @@ namespace FFXU.Runtime.UI
                 // lane R5: over the body where it is drawn (a KO'd fighter's ragdoll lies where it fell)
                 _hands[_handsOpen++] = (hand, StateView3D.BodyPoint(a) + 16 * Vector3.up);
             }
+        }
+
+        /// <summary>The command window's pages, as the tabs show them in the game's d-pad order.</summary>
+        internal enum PageTab { Left = 0, Main = 1, Right = 2, None = -1 }
+
+        /// <summary>
+        /// The tab for the page the game's window is on: <paramref name="page"/> is level 1's window kind (the view's
+        /// list page byte; 0 at the main page), <paramref name="depth"/> the window's level. The left page is kind 0xc
+        /// and the right one 0xd (<c>TOBtlSetCommand</c> with 0xffff and 0xfffe); a main page command's own list (Item,
+        /// Magic...) is under the main page, and so is everything at level 0.
+        /// </summary>
+        internal static PageTab TabFor(int depth, int page) =>
+            depth < 0 ? PageTab.None : depth >= 1 && page == SpecialsWindow ? PageTab.Left : depth >= 1 && page == RightWindow ? PageTab.Right : PageTab.Main;
+
+        /// <summary>
+        /// The key that takes the game to <paramref name="to"/>'s page from <paramref name="at"/> in one tap, 0 when no
+        /// single tap does. The game switches pages only between a page and the main one, at the page's own level: Left
+        /// on the main page's level 0 opens the left page (when it would: <paramref name="leftOpens"/>), Right the right
+        /// one (when it lists a command); on the left page Right goes back, on the right page Left. Deeper in (a list
+        /// under a page) or to the far page it takes more than one key, so a click does nothing.
+        /// </summary>
+        internal static int TabKey(PageTab at, int depth, PageTab to, bool leftOpens, bool rightOpens)
+        {
+            if (to == at || to == PageTab.None) return 0;
+            if (at == PageTab.Main && depth == 0)
+                return to == PageTab.Left && leftOpens ? CommandList.Left : to == PageTab.Right && rightOpens ? CommandList.Right : 0;
+            if (depth != 1 || to != PageTab.Main) return 0;
+            return at == PageTab.Left ? CommandList.Right : at == PageTab.Right ? CommandList.Left : 0;
+        }
+
+        /// <summary>For the checks: page switches sent by a tab click.</summary>
+        internal static int TabClicks;
+        // what a tab click reads: the page lit, the level and which pages the game would open (set each frame)
+        private int _tabDepth = -1;
+        private bool _tabLeftOpens, _tabRightOpens, _tabTargeting;
+        /// <summary>A click on tab <paramref name="to"/>: the game's own page key when one tap switches to it.</summary>
+        internal void ClickTab(PageTab to)
+        {
+            int key = ClickKey(to);
+            if (key == 0) return;
+            TabClicks++;
+            GameHost.Instance?.TapUpdates(key, 2);
+        }
+        private int ClickKey(PageTab to) => _tabTargeting ? 0 : TabKey(TabLit, _tabDepth, to, _tabLeftOpens, _tabRightOpens);
+
+        private void RenderTabs(Menus m, bool targeting)
+        {
+            var view = BattleData.Shared.View;
+            var list = view.List;
+            int depth = m.BattleDepth;
+            // the page from the game's window records: level 1's kind (the list's page byte) at the open level; while
+            // the record isn't the open level's (a target pick, a frame between levels) the tab stays as it was
+            var lit = !targeting && list.Open && list.Depth == depth ? TabFor(depth, list.Page) : TabLit == PageTab.None ? PageTab.Main : TabLit;
+            // MsCheckLeftWindow and the right page's count for the one choosing (what Left and Right on the main page ask)
+            int bits = view.Find(m.BattleCharacter) is { } chooser ? chooser.Left : 0;
+            bool leftOpens = (bits & 3) != 0, rightOpens = (bits & 4) != 0;
+            TabLit = lit; _tabDepth = depth; _tabLeftOpens = leftOpens; _tabRightOpens = rightOpens; _tabTargeting = targeting;
+            // a page that is open shows its tab even when the game would not open it again now
+            int shown = 1 << (int)PageTab.Main | (leftOpens || lit == PageTab.Left ? 1 << (int)PageTab.Left : 0) | (rightOpens || lit == PageTab.Right ? 1 << (int)PageTab.Right : 0);
+            int key = (int)lit + 1 | shown << 2 | (bits & 3) << 5 | Math.Clamp(depth, 0, 3) << 7 | (targeting ? 1 << 9 : 0);
+            if (key == _tabsKey) return;
+            _tabsKey = key;
+            TabsShown = shown;
+            int left = bits & 3;
+            Specials = left == 3 ? "Overdrive · Trigger" : left == 2 ? "Overdrive" : left == 1 ? "Trigger" : "";
+            Ui.Text(_tab[(int)PageTab.Left], "◂  " + (Specials.Length > 0 ? Specials : "Overdrive · Trigger"));
+            _tab[(int)PageTab.Left].EnableInClassList("battle-tab-overdrive", (bits & 2) != 0);
+            for (int i = 0; i < 3; i++)
+            {
+                Ui.Show(_tab[i], (shown & 1 << i) != 0);
+                _tab[i].EnableInClassList("battle-tab-on", i == (int)lit);
+                // a tab a click would switch to (one tap of the game's own) looks like a button; the others don't
+                _tab[i].EnableInClassList("battle-tab-live", ClickKey((PageTab)i) != 0);
+            }
+            Ui.Show(_tabs, true);
         }
 
         /// <summary>
