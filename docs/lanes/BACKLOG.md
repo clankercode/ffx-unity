@@ -15,15 +15,18 @@ entry, move it into that lane's brief and delete it here.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
-  (with destruction sphere)"). Brief B44 (`docs/lanes/briefs/B44-debug-launcher.md`), the next Kiro job after
-  sphere-grid (dev tooling first). Waits on B38 cloister-all landing (its walker and save packs).
+  (with destruction sphere)"). Lane B44 (`docs/lanes/briefs/B44-debug-launcher.md`). **Landed b25e548** (owner
+  check 59). Left from its review: the skip assumes the game ran at ×1 before it (`CloisterWarp.cs:487`; started at
+  ×2 it fails); Bevelle and Zanarkand not yet run live; Besaid has no developer-save walk (it needs Keep from the
+  owner's own save); Unity's bright default scrollbar clashes with the teal window.
 - **Debug launcher › Room graph** (owner, 2026-12-05 evening: "shows all the rooms on a graph, roughly corresponding
   to a world map; each region should be grouped together. The rooms are visually linked by edges indicating
   doors/loading zones between the rooms (like what the minimap shows)"). Every room a node, grouped by region (Besaid,
   Kilika, Luca, ...), laid out roughly as the world map; edges are the rooms' exits, the same exits the room map
   reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
   number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
-  or on first use, cached in the data folder; nothing of the game shipped). After B44.
+  or on first use, cached in the data folder; nothing of the game shipped). Lane B64 `room-graph` (agy, brief
+  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25).
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
@@ -523,6 +526,21 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## Effects
 
+- **The opening's fire (lane B59 `intro-fire`): landed 1f23496** (owner check 58; Opus-high review fixed 1: the
+  fire detector turned the S.S. Liki's nine square lamp cards (`slik04`, developer save 12) into flames; it now
+  keeps only cards at least 1.15 times taller than wide). GPU +0.557 ms at the campfire, main thread +0.148 ms. Left:
+  - Detected braziers draw the new flame on top of the game's card, which still shows; only `znkd06-fp0` is a real
+    replacement. Kilika's temple has 12 cards and hits the 10-fire cap.
+  - The opening map `znkd06` has no texture animations, so the campfire itself (an effect flipbook) still steps
+    above ×1 in Classic or with `--fire=off`; the texture cross-fade is sound (no allocation at ×1, one pooled
+    RenderTexture per animation, freed on room change).
+  - Cost: most of the GPU is the firelight pass, a 112-unit cube that covers the screen at the campfire with a depth
+    load per pixel. Cheaper if needed: a light radius around 20, or a half-resolution light.
+  - Opening pyreflies density (the owner's call): 3 emitters (`znkd06-fp5` every 3.4 s, `fp6`/`fp17` every 4.6 s,
+    set in the `OpeningPyreflies` constructor), 12 lights a burst, about 58 alive at once. To tone down: intervals
+    about 7 and 9 s, or `fp5` only.
+  - A Settings › Graphics row for the fire (only `--fire=off` today).
+
 - **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
   2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
   draws our water (fog starts at 6 m). Classic and Off keep the game's. Owner check 52. Left: cost self-test recorded
@@ -655,8 +673,23 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   what the falling water is made of (meshes, UV scroll, texture frames, effects), and the brief starts from that.
   Same family as the underwater look and the foliage lanes; a choice gallery (water styles) before building.
   Lane R10 `falling-water` (Opus high, brief `docs/lanes/briefs/R10-falling-water.md`, 2026-12-06 03:50): survey
-  every fall, three styles in a gallery for the owner's pick, then build it with a Settings row.
+  every fall, three styles in a gallery for the owner's pick, then build it with a Settings row. Step 1 (2dc30b2):
+  of the falls the developer saves reach, only Besaid's are clear falling water, all effect strips (no map mesh);
+  Macalania Lake Road has a thin one (mcfr04-fp15). Follow-up for `AlwaysAtOne.cs` (not R10's file): its field list
+  misses Besaid's strips bsil05-fp2 and fp7, which can still step above ×1 in Classic.
 
+- **More plant life (lane R9 `flora`): landed 559f8bf** (owner check 57; agy review fixed 5: a NullReferenceException
+  without a GPU, foliage running before ShadowView (prop casters 21 → 6), moss on Luca's docks and stadium, a
+  145 ms atlas hitch on the first room, a stray duplicate block). GPU +0.34 ms at the crossroads with all on. Left:
+  - `ShadowSettings.HasMapShadowMaterial` (`Runtime/Look/Shadows/ShadowSettings.cs:162-168`) matches only
+    `FFXU/Classic/Map`, so switching Shadows Off → Low/High inside a room drops the swapped `FFXU/Foliage/Map` and
+    `FFXU/Flora/MossMap` prop casters (21 → 6 in `bsvr00`). Accept those two shaders there.
+  - Kilika woods (`klyt00`): the game's upside-down river reflection sits below the water plane, and
+    `FloraUnderwater` grew 249 plants on it. Skip mirrored meshes or require real seabed depth.
+  - Big rooms set up slowly: `SetRoom`'s synchronous `ReadPixels` probes (93-234 reads, 53-158 ms) and `bsil00`'s
+    `BuildGrass` (164 ms on x-left, mostly cliff blades it then discards).
+  - `bsil07`'s sapling bushes on sloped ground.
+  - The owner's gallery picks (keep / change / drop per layer) are still to come.
 - **Recreated trees and bushes on Besaid (foliage approach C)** (owner's pick in the foliage gallery, 2026-12-05
   evening: approach A+B for now, and "Yes, as a later lane" for C). New tree and bush models placed where the game's
   plants stand, in Remastered only. Lane R6 `foliage` writes the scope and risks in its report; brief after R6 lands.
@@ -724,6 +757,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   scale 1.0 with AA off is unchanged (one sweep save under 0.5/255), then show the rows again.
   Upscaling done by B45 (`GameUpscalePass`, landed 996217b). Anti-aliasing: lane B63 `anti-aliasing` (agy, brief
   `docs/lanes/briefs/B63-anti-aliasing.md`, 2026-12-06 02:44): MSAA, our own SMAA/FXAA pass, Remastered only.
+  **Landed** (owner check 60; Opus-high review fixed 2: settings saved before B63 get SMAA once, FXAA's BSD-3 text
+  in THIRD-PARTY-NOTICES). Left from its review: `ClassicPost.GlowPass`'s blur targets inherit `msaaSamples` under
+  MSAA (memory and bandwidth only; set `msaaSamples = None` on their descriptors); R8's `--selftest-underwater
+  --shot-dir` fails on 3 frame jumps from its own picture writes (with AA Off too); `--aa-single` could log its size.
 
 - **Caustic glass: what R3 left** (R3 landed 2026-12-04 as ea06d35; `Runtime/Look/README.md`). The masked blur costs
   0.43 ms GPU per application on x-left against the brief's 0.35 ms goal. The brief's "blur over a captured still"
@@ -762,6 +799,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
   before a duel). Vectors: `docs/pvp-vectors.json` on `pvp-duel` (sha256 5ed4ee64c4fa3224). Nothing to do until FFXU
   builds a multiplayer client; read their step-3 notes then.
+  Step 3 (not merged): channel 9 message Ready, kind 7: `0x07` + duel id u32 LE, 5 bytes (vector `0701000700` = id
+  458753; vectors sha 9dedac64369d0113). A duel starts only after both players press Fight on the preview card,
+  then a 3 s countdown; either can Back out at any point (Decline 5).
 - **Shared display rules, UX fix batch B** (ffx-multiplayer, 2026-12-06, mod main d49184e; no wire change; their
   `docs/design.md` §5). Player colours: in join order, a later member whose pick is already shown takes the next free
   colour after it (Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral; all taken keeps the pick); earlier members
@@ -773,3 +813,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Pose capability bit 7** (ffx-multiplayer, 2026-12-06, PvP step 3, not merged yet): 0x80 = "not taking duels right
   now", meaningful only with 0x40 (PvP). It fills the capability byte, so a later capability needs a new Pose byte:
   keep FFXU's Pose length check lenient when we build one.
+- **Battle sync: the turn timeout** (ffx-multiplayer, 2026-12-06, mod main b7cb616, turn-timeout race fix; no wire
+  change; their `docs/design.md` §3.8, "The turn timeout, for every implementation"). Any battle client:
+  - stops the owner's turn clock at the confirm, not at the next counted turn;
+  - fires a timeout only while the menu is open and no own command was sent for (turn, actor), so at most one command
+    goes out per (battle, turn, actor);
+  - counts a seat move after the owner's confirm but before the turn is counted as a lost menu.
+  Otherwise a late confirm sends a second command and the battle desyncs.

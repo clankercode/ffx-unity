@@ -43,8 +43,12 @@ namespace FFXU.Runtime
         internal static int StepSpeed(double speed, int direction) =>
             Math.Max(0, Math.Min(Speeds.Length - 1, SpeedIndex(speed) + Math.Sign(direction)));
 
-        // Render scale 1, no upscaler and no AA by default: the classic picture as the reference sweep draws it.
-        public int FrameLimit = 160, Width, Height, WindowMode = -1, Monitor = -1, Upscaler = 2, AntiAliasing;
+        // Render scale 1 and no upscaler by default; AA defaults to Remastered's chosen mode (forced Off in Classic).
+        public int FrameLimit = 160, Width, Height, WindowMode = -1, Monitor = -1, Upscaler = 2,
+            AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.DefaultMode;
+        // lane B63: 1 once AntiAliasing is a working choice. A settings.json saved before has no such field (JsonUtility
+        // writes every field, so those files all hold the dead row's AntiAliasing 0) and gets the default once on load.
+        public int AntiAliasingVersion = 1;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
         public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
         // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
@@ -136,7 +140,17 @@ namespace FFXU.Runtime
             string legacyPath = Path.Combine(directory, "ui-settings.json");
             try
             {
-                if (File.Exists(path)) JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
+                if (File.Exists(path))
+                {
+                    settings.AntiAliasingVersion = 0;
+                    JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
+                    if (settings.AntiAliasingVersion < 1)
+                    {
+                        // lane B63: the row did nothing before, so a saved value was never a choice.
+                        settings.AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.DefaultMode;
+                        settings.AntiAliasingVersion = 1;
+                    }
+                }
                 else if (File.Exists(legacyPath))
                 {
                     var legacy = new Legacy();
@@ -180,6 +194,8 @@ namespace FFXU.Runtime
             run.VSync = Switch(arg("vsync"), VSync);
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
             run.Shadows = (int)Looks.ShadowRule.Parse(arg("shadows"), (Looks.ShadowLevel)Shadows);
+            run.AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.Parse(
+                arg("aa"), (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp(AntiAliasing));
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
@@ -215,7 +231,7 @@ namespace FFXU.Runtime
             WindowMode = Mathf.Clamp(WindowMode, -1, 2);
             Monitor = Mathf.Clamp(Monitor, -1, 63);
             Upscaler = Mathf.Clamp(Upscaler, 0, 2);
-            AntiAliasing = Mathf.Clamp(AntiAliasing, 0, 3);
+            AntiAliasing = Looks.AntiAliasing.AntiAliasingSettings.Clamp(AntiAliasing);
             Speed = double.IsNaN(Speed) || double.IsInfinity(Speed) ? 1 : Math.Max(0.25, Math.Min(8, Speed));
             RenderScale = Bounded(RenderScale, 0.5f, 1);
             Brightness = Bounded(Brightness, 0.5f, 1.5f);

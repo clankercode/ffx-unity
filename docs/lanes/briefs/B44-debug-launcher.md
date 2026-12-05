@@ -3,6 +3,18 @@
 Read `docs/lanes/RULES.md` first; its rules apply here (the hard rules, the worktree, the build lock, player runs
 only through `tools/xleft.sh`, commit messages without attribution lines). A Kiro job (`kiro-cli-jobs`).
 
+## Update, 2026-12-06 02:15 (read this first)
+
+- **An Opus lane now, not Kiro.** Same brief.
+- **FFXU's keys live in one table since `0b7dd00`** (lane B54 controls-extra): `Runtime/FfxuKeys.cs`. Add the launcher
+  as a **fixed** `FfxuAction` row there (`~`, `Key.Backquote`, shown greyed on Settings › Controls like F12), withheld
+  from the game, instead of a raw `GameInput.OwnKey` entry. Add `Key.Backquote` to `FfxuKeys.Reserved` so no rebind
+  can take it. Check the game's default key table first (DIK 0x29). `GameInput.cs` itself should need no edit.
+- **Sphere grid's tutorial skip** (Kiro B32, under review) edits `CutsceneSkip.cs`; you only read cloister code, so
+  there is no overlap. Don't edit `CutsceneSkip.cs`.
+- Other lanes now: battle-cameras (B52, Opus; `OptionsPanel` Battle row, native battle camera reads), flora (R9),
+  intro-fire (B59), blob-shadows and map-chests (under review), sphere-grid (under review).
+
 ## Why
 
 The owner, 2026-12-05 evening:
