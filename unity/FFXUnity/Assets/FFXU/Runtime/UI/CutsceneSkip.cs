@@ -42,8 +42,6 @@ namespace FFXU.Runtime.UI
         internal const int ConfirmScan = 0x1c;
         /// <summary>Menu slot 0xe (<c>g_TkMenuMainActiveMask</c>): the game's name entry screen.</summary>
         internal const uint NameEntryMask = 0x4000;
-        /// <summary><c>g_SaveMachineState</c>'s idle value after a save or load finished.</summary>
-        private const uint SaveIdle = 0xa;
         /// <summary>Message mode bit indicating the window is waiting for Confirm (<c>GameStateApi.g.cs</c>).</summary>
         internal const byte WaitingModeBit = 0x10;
         /// <summary>Blitzball match pool room (HUD windows read as open messages; never auto-confirm).</summary>
@@ -90,7 +88,7 @@ namespace FFXU.Runtime.UI
             var m = s.Menus;
             return m.MainMask != 0
                 || m.EscMenu
-                || (m.SaveState != 0 && m.SaveState != SaveIdle)
+                || SaveLoadView.MachineShowsScreen(m.SaveState)
                 || s.SphereGrid.Open
                 || m.BattleWindow != 0;
         }

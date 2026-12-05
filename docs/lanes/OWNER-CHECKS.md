@@ -126,6 +126,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     nothing. On a narrow path (Besaid's beach path) the camera should now reach its full distance. If it swings out
     somewhere it looks wrong, turn on Camera › "Boom stops at the floor's edge" and say where.
     Result:
+18. **The game's message windows fade, and the new-game choices** (landed f5616b7; in the first build after 035).
+    Start a New Game: the "sphere grid" and "music" choice windows should fade in and out smoothly instead of
+    stepping. Press Esc while a choice is up: its window dims with the world and stays where it is.
+    Result:
+19. **The Al Bhed compilation sphere's save menu** (landed f5616b7; your build-020 report). At any Al Bhed
+    compilation sphere, merge it into a save. The save menu should close when it's done, and moving the mouse where
+    it was shouldn't walk Tidus.
+    Result:
+20. **Al Bhed after Klikk** (landed f5616b7; your build-020 report). After the Klikk fight (your save 32 is just
+    before it), Rikku's lines should be in Al Bhed, with the letters you've found shown in English. Checked by native
+    tests against the game's own conversion; never run live on your path.
+    Result:
+21. **Key prompts name your key** (landed f5616b7; your build-020 report). New Game: the opening's tutorial window
+    "Go down." should show the key before the colon (for example "[↓]"). With a pad, after pressing a button on it,
+    it shows the pad's button instead. The live window couldn't be reached by a check in time; the check drew the
+    same line in its own window.
+    Result:
 
 ## Done
 
