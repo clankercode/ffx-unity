@@ -68,11 +68,13 @@ namespace FFXU.Runtime.UI
             internal VisualElement Element;
             internal Func<string> Read;
             internal Action<int> Change;
+            internal Func<bool> Visible;
             internal PcMenuAudioRow Audio;
             internal string Name, Value, Text, Override;
             internal int Source;
-            internal bool Pad, Enabled = true;
+            internal bool Pad, Enabled = true, IsVisible = true;
         }
+        private static bool RowAvailable(Row r) => r.Enabled && r.IsVisible;
 
         internal OptionsPanel(VisualElement parent, Ui ui)
         {
@@ -134,8 +136,8 @@ namespace FFXU.Runtime.UI
             Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(Run()); }, "vsync");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
             { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
-            // Below 100 % this is a plain bilinear stretch (no upscaler yet): faster, softer. The label says so.
-            Choice(1, "Render scale", () => _prefs.RenderScale >= 1 ? "100%" : Mathf.RoundToInt(_prefs.RenderScale * 100) + "% · stretched", d =>
+            // Below 100%: uses the active upscaler when Apply to == Movies and the game, otherwise plain bilinear stretch.
+            Choice(1, "Render scale", RenderScaleText, d =>
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
             Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
             // lane R1b: read every frame by the effects, so a change shows at the next death
@@ -144,6 +146,31 @@ namespace FFXU.Runtime.UI
             Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3), "foliage");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
+            // lane B45 (upscalers): Settings > Graphics > Upscalers section
+            SectionHeader(GraphicsPage, "Upscalers");
+            Choice(GraphicsPage, "Upscaler", () => Run().Upscale.ShortName, d =>
+            {
+                int n = Looks.Upscale.UpscaleSettings.UpscalerNames.Length;
+                _prefs.Upscale.Kind = (Looks.Upscale.UpscalerKind)Cycle((int)_prefs.Upscale.Kind, d, n);
+                ApplyGraphics(Run());
+            }, "upscaler");
+            Choice(GraphicsPage, "Sharpness", () => Mathf.RoundToInt(Run().Upscale.Sharpness * 100) + "%", d =>
+            {
+                _prefs.Upscale.Sharpness = Mathf.Clamp01(Mathf.Round((_prefs.Upscale.Sharpness + d * 0.05f) * 20f) / 20f);
+                ApplyGraphics(Run());
+            }, "upscaler-sharpness", visible: () => Looks.Upscale.UpscaleSettings.UsesSharpness(Run().Upscale.Kind));
+            Choice(GraphicsPage, "Anime4K quality", () => Looks.Upscale.UpscaleSettings.Anime4kVariantNames[(int)Run().Upscale.Anime4kQuality], d =>
+            {
+                int n = Looks.Upscale.UpscaleSettings.Anime4kVariantNames.Length;
+                _prefs.Upscale.Anime4kQuality = (Looks.Upscale.Anime4kVariant)Cycle((int)_prefs.Upscale.Anime4kQuality, d, n);
+                ApplyGraphics(Run());
+            }, "upscaler-variant", visible: () => Looks.Upscale.UpscaleSettings.UsesAnime4kVariant(Run().Upscale.Kind));
+            Choice(GraphicsPage, "Apply to", () => Looks.Upscale.UpscaleSettings.ScopeNames[(int)Run().Upscale.Scope], d =>
+            {
+                int n = Looks.Upscale.UpscaleSettings.ScopeNames.Length;
+                _prefs.Upscale.Scope = (Looks.Upscale.UpscaleScope)Cycle((int)_prefs.Upscale.Scope, d, n);
+                ApplyGraphics(Run());
+            }, commandLine: GameSettings.Flag("upscale-game") || GameSettings.Arg("upscale-game") != null);
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
             Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
@@ -243,9 +270,25 @@ namespace FFXU.Runtime.UI
         private UserSettings _run;
         private UserSettings Run() => _run = UserSettings.Effective();
 
-        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false)
+        private string RenderScaleText()
         {
-            var row = new Row { Name = name, Read = read, Change = change };
+            var run = Run();
+            if (run.RenderScale >= 1f) return "100%";
+            int pct = Mathf.RoundToInt(run.RenderScale * 100);
+            return run.Upscale.AppliesToGame ? $"{pct}% · {run.Upscale.ShortName}" : $"{pct}% · stretched";
+        }
+
+        private void SectionHeader(int page, string title)
+        {
+            var header = new Label(title) { pickingMode = PickingMode.Ignore };
+            header.style.fontSize = 17; header.style.color = new Color(0.675f, 0.878f, 0.831f);
+            header.style.marginTop = 8; header.style.marginBottom = 4; header.style.flexShrink = 0;
+            _pages[page].Add(header);
+        }
+
+        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null)
+        {
+            var row = new Row { Name = name, Read = read, Change = change, Visible = visible };
             if (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null) row.Override = FromCommandLine;
             var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Element = row.Button = button;
@@ -253,7 +296,7 @@ namespace FFXU.Runtime.UI
             // A click on the left third steps back; anywhere else steps forward (‹ and › at the row's ends).
             button.RegisterCallback<ClickEvent>(e =>
             {
-                if (!row.Enabled) return;
+                if (!RowAvailable(row)) return;
                 FocusRow(page, row);
                 Change(row, e.localPosition.x < button.layout.width / 3 ? -1 : 1);
                 e.StopPropagation();
@@ -329,7 +372,7 @@ namespace FFXU.Runtime.UI
         }
         private void Change(Row row, int step)
         {
-            if (!row.Enabled) return;
+            if (!RowAvailable(row)) return;
             row.Change(step);
             if (_binding == null) Persist(row.Audio == null);
             // Only the changed page is re-read; bindings swap, so a binding change re-reads its whole page.
@@ -376,7 +419,7 @@ namespace FFXU.Runtime.UI
                 for (int i = 0; i < n; i++)
                 {
                     _row = Cycle(_row, up ? -1 : 1, n);
-                    if (rows[_row].Enabled) break;
+                    if (RowAvailable(rows[_row])) break;
                 }
                 // ScrollTo needs a panel (it is always attached in the player; not in a standalone test tree).
                 if (_pages[_page].panel != null) _pages[_page].ScrollTo(rows[_row].Element);
@@ -396,7 +439,7 @@ namespace FFXU.Runtime.UI
         private int FirstEnabled(int page)
         {
             var rows = _rows[page];
-            for (int i = 0; i < rows.Count; i++) if (rows[i].Enabled) return i;
+            for (int i = 0; i < rows.Count; i++) if (RowAvailable(rows[i])) return i;
             return 0;
         }
 
@@ -407,7 +450,16 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < rows.Count; i++)
             {
                 var row = rows[i];
-                if (row.Button == null) continue;
+                if (row.Visible != null)
+                {
+                    bool vis = row.Visible();
+                    if (vis != row.IsVisible)
+                    {
+                        row.IsVisible = vis;
+                        row.Element.style.display = vis ? DisplayStyle.Flex : DisplayStyle.None;
+                    }
+                }
+                if (row.Button == null || !row.IsVisible) continue;
                 string value = row.Read();
                 if (!all && row.Text != null && value == row.Value) continue;
                 if (row.Text == null || value != row.Value || all)
@@ -695,10 +747,18 @@ namespace FFXU.Runtime.UI
             var displays = new List<DisplayInfo>(); Screen.GetDisplayLayout(displays);
             if (index < displays.Count) Screen.MoveMainWindowTo(displays[index], new Vector2Int(0, 0));
         }
+        internal static void SetRenderScaleForTest(float renderScale)
+        {
+            var s = UserSettings.Effective();
+            s.RenderScale = Mathf.Clamp(renderScale, 0.5f, 1f);
+            ApplyGraphics(s);
+        }
+
         private static void ApplyGraphics(UserSettings s)
         {
             _brightness = s.Brightness;
-            // No upscaler and no AA (they need the classic camera's post path; see the UI README). Render scale only.
+            Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
+            // Render scale applies to a runtime copy of the pipeline asset; game upscaling runs in GameUpscalePass.
             if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied) return;
             // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
             if (!_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
