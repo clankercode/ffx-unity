@@ -68,6 +68,40 @@ fn main() {
     if std::fs::read_to_string(&imports).is_ok_and(|s| s.contains("pub fn used(&self) -> u32")) {
         println!("cargo::rustc-cfg=ffx_host_heap_used");
     }
+    // Lane B68 (atel-view): compact address -> name table of .text functions from symbols/ffx.sym
+    // (strips comments; used lazily by ffxu_atel_disasm to name native function handlers).
+    let sym_path = {
+        let p = active.join("symbols/ffx.sym");
+        if p.is_file() {
+            p
+        } else {
+            upstream.join("symbols/ffx.sym")
+        }
+    };
+    println!("cargo::rerun-if-changed={}", sym_path.display());
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let mut compact = String::new();
+    if let Ok(sym_text) = std::fs::read_to_string(&sym_path) {
+        use std::fmt::Write as _;
+        for line in sym_text.lines() {
+            let head = line.split('#').next().unwrap_or("");
+            let mut words = head.split_whitespace();
+            let (Some(addr_s), Some(kind), Some(name)) = (words.next(), words.next(), words.next())
+            else {
+                continue;
+            };
+            if kind != "function" {
+                continue;
+            }
+            let Ok(addr) = u32::from_str_radix(addr_s.trim_start_matches("0x"), 16) else {
+                continue;
+            };
+            if (0x0040_1000..0x00b0_bc00).contains(&addr) {
+                let _ = writeln!(compact, "{addr:08x}\t{name}");
+            }
+        }
+    }
+    std::fs::write(out_dir.join("ffx_symbols.tsv"), compact).expect("write ffx_symbols.tsv");
     println!("cargo::rerun-if-changed=tests/smoke.c");
     println!("cargo::rerun-if-changed=../include");
     if std::env::var_os("HOST") == std::env::var_os("TARGET") {

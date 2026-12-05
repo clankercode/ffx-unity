@@ -1,31 +1,28 @@
-//! Optional Atel progress diagnostics, sampled on the script thread.
+//! Optional Atel progress diagnostics and live worker sampling for `crate::atel_view`,
+//! driven from the host's frame-boundary observer (`Shared::observers`).
+//!
+//! Note (lane B68): the pinned ffx-rust's Rust-ported `atel_exec` / `atel_menu_exec` call
+//! `atel_exec_ctrl_works` directly in Rust rather than through `Table`, so chaining `0x008688f0`
+//! never ran in the normal game loop. Observing the frame boundary runs on every update (before
+//! `boundary.wait_at_frame` parks) and keeps both the stall check and the live Atel viewer working
+//! with a single shared reader and zero work when neither is active.
 
-use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ffx_bridge::Mem;
-use ffx_host::exec::{Exec, Next};
-use ffx_host::table::{Args, Link, Ret, Table};
-use ffx_script::vm::{Classes, bridge, ctrl, exec, level, worker, worker_offset};
+use ffx_host::exec::Shared;
+
+use crate::atel_view::{LiveWorker, live_wanted, publish_live, read_workers_arena};
 
 const QUIET: Duration = Duration::from_secs(10);
 
-#[derive(Debug, PartialEq, Eq)]
-struct Worker {
-    controller: u32,
-    index: u16,
-    address: u32,
-    entry: u16,
-    level: u8,
-    pc: u32,
-    instruction: Option<(u8, u16)>,
-    wait: u8,
-}
+static STALL_ENABLED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
-struct Watch {
-    previous: Vec<Worker>,
-    current: Vec<Worker>,
+pub(crate) struct Watch {
+    pub(crate) previous: Vec<LiveWorker>,
+    pub(crate) current: Vec<LiveWorker>,
     progress: Progress,
 }
 
@@ -52,95 +49,70 @@ impl Progress {
     }
 }
 
-thread_local! { static WATCH: RefCell<Watch> = RefCell::default(); }
-
-pub fn register(table: &mut Table) {
-    assert!(table.chain(0x0086_88f0, Link::Rust(update))); // Atel_ExecCtrlWorks
+impl Watch {
+    /// Steps one sampled update (pure over the sampled slice, for unit testing and live observer).
+    /// Returns true if the stall check fired for this sample.
+    pub(crate) fn step(
+        &mut self,
+        now: Instant,
+        frame: u32,
+        stall: bool,
+        live: bool,
+        fill: impl FnOnce(&mut Vec<LiveWorker>),
+    ) -> bool {
+        self.current.clear();
+        fill(&mut self.current);
+        if live {
+            publish_live(frame, &self.current);
+        }
+        let stalled = stall
+            && self.progress.sample(
+                now,
+                self.previous != self.current,
+                self.current.iter().any(|w| w.pc != 0),
+            );
+        std::mem::swap(&mut self.previous, &mut self.current);
+        stalled
+    }
 }
 
-fn update(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    let ret = next.call(e, args);
-    WATCH.with_borrow_mut(|watch| {
-        watch.current.clear();
-        workers(e, &mut watch.current);
-        if watch.progress.sample(
-            Instant::now(),
-            watch.previous != watch.current,
-            watch.current.iter().any(|w| w.pc != 0),
-        ) {
-            for w in &watch.current {
-                let instruction = w.instruction.map_or_else(
+/// Installs the shared frame-boundary observer for both the optional Atel stall check and the live
+/// Atel script viewer. When neither `stall_enabled` nor an open Atel viewer is active, the observer
+/// returns immediately after two relaxed atomic loads with zero reads and zero allocations.
+pub fn observe(shared: &Arc<Shared>, stall_enabled: bool) {
+    STALL_ENABLED.store(stall_enabled, Ordering::Relaxed);
+    if stall_enabled {
+        eprintln!("ffxu atel stall: armed on frame boundary");
+    }
+    let weak = Arc::downgrade(shared);
+    let watch = Arc::new(Mutex::new(Watch::default()));
+    shared.observers.add(Arc::new(move |snap| {
+        let stall = STALL_ENABLED.load(Ordering::Relaxed);
+        let live = live_wanted();
+        if !stall && !live {
+            return;
+        }
+        let Some(s) = weak.upgrade() else {
+            return;
+        };
+        let mut w = watch.lock().unwrap_or_else(PoisonError::into_inner);
+        let stalled = w.step(Instant::now(), snap.update, stall, live, |out| {
+            read_workers_arena(s.arena(), out);
+        });
+        if stalled {
+            // After swap, `w.previous` holds the snapshot that just triggered the stall report.
+            for row in &w.previous {
+                let instruction = row.instruction.map_or_else(
                     || "none".into(),
                     |(op, operand)| format!("{op:#04x} operand={operand:#06x}"),
                 );
-                eprintln!("ffxu atel stall: ctrl={} worker={} entry={} level={} wait={} pc={:#x} opcode={instruction}", w.controller, w.index, w.entry, w.level, w.wait, w.pc);
+                eprintln!(
+                    "ffxu atel stall: ctrl={} worker={} entry={} level={} wait={} pc={:#x} opcode={instruction}",
+                    row.controller, row.index, row.entry, row.level, row.wait, row.pc
+                );
             }
         }
-        std::mem::swap(&mut watch.previous, &mut watch.current);
-    });
-    ret
-}
-
-fn workers(e: &Exec, out: &mut Vec<Worker>) {
-    let mem = e.mem();
-    for controller in 0..ctrl::COUNT {
-        let c = bridge::atel_get_ctrl_work(&mem, controller);
-        if mem.read::<u8>(c + ctrl::FLAGS) & 1 == 0 {
-            continue;
-        }
-        let count = mem.read::<u16>(c + ctrl::WORKERS);
-        let classes = Classes {
-            actors: mem.read(c + ctrl::ACTORS),
-            c5b8: mem.read(c + ctrl::CLASS_5B8),
-            c558: mem.read(c + ctrl::CLASS_558),
-            c2e8: mem.read(c + ctrl::CLASS_2E8),
-        };
-        let base: u32 = mem.read(c + ctrl::WORK);
-        if base == 0
-            || classes.actors > count
-            || u32::from(classes.actors)
-                < u32::from(classes.c5b8) + u32::from(classes.c558) + u32::from(classes.c2e8)
-        {
-            continue;
-        }
-        for index in 0..count {
-            let address = base.wrapping_add(worker_offset(i32::from(index), classes));
-            let mut row = Worker {
-                controller,
-                index,
-                address,
-                entry: 0,
-                level: 0,
-                pc: 0,
-                instruction: None,
-                wait: 0,
-            };
-            if index < classes.actors && e.arena().is_mapped(address, 0x2e8) {
-                let header: u32 = mem.read(address + worker::HEADER);
-                if e.arena().is_mapped(header, 1) && header != 0 {
-                    row.entry = mem.read(address + bridge::signal::sigwork::ENTRY);
-                    row.level = mem.read(address + worker::LEVEL);
-                    let l = bridge::script_worker_level(&mem, address, i32::from(row.level));
-                    if e.arena().is_mapped(l, level::SIZE as usize) {
-                        row.wait = mem.read(l + level::STATE);
-                        row.pc = mem.read(l + level::PC);
-                        if row.pc != 0 && e.arena().is_mapped(row.pc, 1) {
-                            let op: u8 = mem.read(row.pc);
-                            let more = if op & 0x80 != 0 && e.arena().is_mapped(row.pc, 3) {
-                                mem.read::<[u8; 2]>(row.pc + 1)
-                            } else {
-                                [0, 0]
-                            };
-                            let insn = exec::fetch(op, more[0], more[1]);
-                            row.instruction =
-                                Some((insn.to_be_bytes()[0], u16::from_le_bytes(more)));
-                        }
-                    }
-                }
-            }
-            out.push(row);
-        }
-    }
+    }));
 }
 
 #[cfg(test)]
