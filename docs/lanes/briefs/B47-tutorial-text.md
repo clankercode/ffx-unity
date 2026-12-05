@@ -58,6 +58,21 @@ One commit each; stop after any step if the next turns out large, and say so in 
      same copy rules as save 47); Rikku's Al Bhed lines after it. A picture with some letters known, if a developer
      save has primers found (say which), or a run with `0x018763e0` forced by a test flag.
    This step is separate from steps 1-4: commit it on its own.
+6. **A cursor in the game's number entry** (added 2026-12-05 21:23; the owner, save 58: "when lending o'aka money,
+   there is no indication of where the cursor is so it's hard to input. works okay otherwise though"). The window reads
+   "Lend 0001500 gil to O'aka." with "↑↓←→: Select amount"; Left/Right pick a digit and Up/Down change it, but FFXU's
+   message window draws the digits as plain text, with nothing marking the selected digit.
+   - The owner's save: `.scratch/owner-2026-12-05/oaka-58/ffx_058-oaka-lend` (Kilika, `slik`; the same copy rules as
+     save 47), their `Player-owner.log` and their picture `owner-shot.png` beside it.
+   - Find where the game keeps the selected digit and how it marks it (ffx-rust, read-only: the number-entry window
+     the event script opens, its cursor and draw; `docs/formats/`). Read it live (the snapshot's message window or a
+     native read, with a native test).
+   - Draw the selected digit the game's way in FFXU's style, in both looks: for example a highlight box behind it or
+     the digit in the accent colour, with small ▲▼ marks above and below. It moves when Left/Right move it.
+   - The other number entries (O'aka's later loans and any other shop or event that asks for an amount) use the same
+     path; say which you found.
+   - Quick check only (the owner: "for small tasks like this, quick verification is enough"): an EditMode test for
+     the digit mark, and one live picture on save 58 with the cursor on two different digits. Commit it on its own.
 
 ## Checks
 
