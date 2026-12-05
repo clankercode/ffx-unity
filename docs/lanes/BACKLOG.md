@@ -25,6 +25,11 @@ entry, move it into that lane's brief and delete it here.
   number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
   or on first use, cached in the data folder; nothing of the game shipped). After B44.
 
+- **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
+  like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
+  `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:45): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
+  (state, events, overlay panel, toasts, speed/pause/quick save), reload on save, a Mods page, two sample mods.
+
 ## Battle UI
 
 - **Sensor in battle** (owner, 2026-12-05 20:53: "implement sensor for battle"; "valefor has sensor so can test that
