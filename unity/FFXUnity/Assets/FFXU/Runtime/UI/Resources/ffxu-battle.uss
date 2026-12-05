@@ -341,7 +341,10 @@ Button.cam-button {
 }
 Button.cam-button:hover { color: #ffffff; background-color: rgba(64, 140, 118, 0.9); border-color: #84c8ba; }
 Button.cam-button:active { background-color: #2f6b58; }
-.cam-key { margin: 0 0 0 8px; padding: 0; font-size: 11px; color: #8fb3ad; white-space: nowrap; }
+.cam-cap {
+    margin: 0 0 0 7px; padding: 0 5px; font-size: 11px; color: #cfe6e0; white-space: nowrap;
+    background-color: rgba(13, 36, 45, 0.9); border-width: 1px; border-color: #5a8a86; border-radius: 3px;
+}
 .cam-name { margin: 0 10px; padding: 0; min-width: 132px; font-size: 15px; color: #ffe1aa; white-space: nowrap; -unity-text-align: middle-center; }
 .cam-auto { font-size: 14px; }
 Button.cam-on { color: #14272a; background-color: #84c8ba; border-color: #b1dccc; -unity-font-style: bold; }
@@ -352,7 +355,7 @@ Button.cam-on:hover { color: #14272a; background-color: #a3ddd1; border-color: #
 .cam-classic .cam-bar { background-color: rgba(10, 14, 40, 0.94); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 0; }
 .cam-classic Button.cam-button { color: #ffffff; background-color: rgba(34, 44, 104, 0.6); border-color: #5a5f88; border-radius: 0; }
 .cam-classic Button.cam-button:hover { background-color: rgba(48, 58, 128, 0.95); border-color: #c9cde8; }
-.cam-classic .cam-key { color: #9aa0c8; }
+.cam-classic .cam-cap { color: #e0e3f5; background-color: rgba(10, 14, 40, 0.9); border-color: #8a8fb8; border-radius: 0; }
 .cam-classic .cam-name { color: #ffffff; }
 .cam-classic Button.cam-on { color: #0a0e28; background-color: #c9cde8; border-color: #ffffff; }
 .cam-classic Button.cam-on:hover { background-color: #e0e3f5; }

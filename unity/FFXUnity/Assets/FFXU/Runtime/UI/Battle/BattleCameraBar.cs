@@ -14,7 +14,8 @@ namespace FFXU.Runtime.UI.Battle
     /// (<see cref="Enabled"/>), a small indicator hangs from the top middle of a battle: the camera's number of the
     /// list, or "auto". Hovering it, or clicking it, opens a slim bar with previous, next, the camera's name and Auto;
     /// the pointer's leaving closes it again unless a click pinned it. The key ("." by default, on Settings ›
-    /// Controls) and the pad's L3 step forward, round the list and back to auto; the bar's first button steps back.
+    /// Controls, shown on the next button as a key cap) and the pad's L3 step forward, round the list and back to
+    /// auto; the bar's first button steps back.
     /// It hides while a message window or the status line is on, one of the game's menus, the battle's end, or an
     /// action's own camera. It never sends a key to the game: the step key is FFXU's own (the game binds nothing to
     /// it), and the buttons only ask the native side for a camera. With the setting off nothing is drawn, and nothing
@@ -24,6 +25,12 @@ namespace FFXU.Runtime.UI.Battle
     {
         /// <summary>Auto: the game's own camera (no pick).</summary>
         internal const int Auto = -1;
+        /// <summary>
+        /// The game's menus outside a battle's own windows, as bits of <c>Menus.MainMask</c> (a bit a menu slot): the
+        /// field menu, the config menu, the shops, name entry, the save and load menus, the results, the sphere grid's
+        /// board and slot 0x16 (<c>tk_menu_main_open_mode</c>).
+        /// </summary>
+        internal const uint GameMenus = 0x2 | 0x400 | 0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x10000 | 0x20000 | 0x80000 | 0x400000;
         /// <summary>How long after the pointer leaves the bar closes (a click on the indicator keeps it open).</summary>
         internal const double LeaveSeconds = 0.6;
         /// <summary>How long an ask that the native side has not confirmed is shown before the state's pick counts again.</summary>
@@ -47,7 +54,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private readonly BattleCameras _cameras;
         private readonly VisualElement _tool, _bar;
-        private readonly Label _indicator, _name, _nextKey;
+        private readonly Label _indicator, _name, _keyCap, _padCap;
         private readonly Button _prev, _next, _auto;
         private bool _drawn, _open, _pinned;
         private double _leftAt = -1;
@@ -83,13 +90,12 @@ namespace FFXU.Runtime.UI.Battle
             _bar = new VisualElement { name = "battle-cameras-bar", pickingMode = PickingMode.Ignore };
             _bar.AddToClassList("cam-bar");
             _tool.Add(_bar);
-            _prev = ArrowButton("cam-prev", "◂", -1);
+            _prev = ArrowButton("cam-prev", "◀", -1);
             _name = Ui.Label(_bar, "cam-name");
-            _next = ArrowButton("cam-next", "▸", 1);
-            // the key and the pad's L3 step forward too (as Settings › Controls lists them)
-            _nextKey = new Label { pickingMode = PickingMode.Ignore, name = "battle-cameras-key" };
-            _nextKey.AddToClassList("cam-key");
-            _next.Add(_nextKey);
+            _next = ArrowButton("cam-next", "▶", 1);
+            // the key and the pad's L3 step forward too (as Settings › Controls lists them), each as a key cap
+            _keyCap = Cap(_next, "battle-cameras-key");
+            _padCap = Cap(_next, "battle-cameras-pad");
             _auto = new Button { focusable = false, usageHints = UsageHints.DynamicColor, name = "battle-cameras-auto" };
             _auto.AddToClassList("cam-button");
             _auto.AddToClassList("cam-auto");
@@ -119,6 +125,15 @@ namespace FFXU.Runtime.UI.Battle
             return button;
         }
 
+        /// <summary>A key cap in the next button: the key's name, or the pad button's.</summary>
+        private static Label Cap(Button button, string name)
+        {
+            var cap = new Label { pickingMode = PickingMode.Ignore, name = name };
+            cap.AddToClassList("cam-cap");
+            button.Add(cap);
+            return cap;
+        }
+
         /// <summary>
         /// The pick after a step of <paramref name="d"/> (-1 previous, +1 next) from <paramref name="pick"/>
         /// (<see cref="Auto"/> -1) in a list of <paramref name="count"/> cameras: round the list, and past its end
@@ -133,6 +148,9 @@ namespace FFXU.Runtime.UI.Battle
             return next < 0 || next >= count ? Auto : next;
         }
 
+        /// <summary>One of the game's menus outside the battle's own windows is open.</summary>
+        internal static bool GameMenuOpen(Snapshot s) => (s.Menus.MainMask & GameMenus) != 0;
+
         /// <summary>
         /// Whether anything is drawn: the setting is on, a battle runs with its list read, nothing of the game's own is
         /// over it (a message window, the status line, one of its menus, the PC menu, the battle's end), and a camera of
@@ -140,7 +158,7 @@ namespace FFXU.Runtime.UI.Battle
         /// cutscene does.
         /// </summary>
         internal static bool Shown(bool enabled, Snapshot s, bool hasList, int showing, int pick, bool pending, bool statusLine) =>
-            enabled && hasList && s.World.Battle && !s.Menus.BattleEnd.Open && !s.Menus.EscMenu && s.Menus.MainMask == 0
+            enabled && hasList && s.World.Battle && !s.Menus.BattleEnd.Open && !s.Menus.EscMenu && !GameMenuOpen(s)
                 && s.Messages.Count == 0 && !statusLine && (showing >= 0 || pick >= 0 || pending);
 
         /// <summary>Once per decoded update: whether anything is drawn, and what it says.</summary>
@@ -180,7 +198,10 @@ namespace FFXU.Runtime.UI.Battle
             if (key != _shownKey)
             {
                 _shownKey = key;
-                Ui.Text(_nextKey, FfxuKeys.KeyName(key) + "  ·  " + FfxuKeys.Info(FfxuAction.CameraNext).Pad);
+                string? pad = FfxuKeys.Info(FfxuAction.CameraNext).Pad;
+                Ui.Text(_keyCap, FfxuKeys.KeyName(key));
+                Ui.Text(_padCap, pad ?? "");
+                Ui.Show(_padCap, pad != null);
             }
             Ui.Show(_tool, true);
         }
@@ -208,6 +229,13 @@ namespace FFXU.Runtime.UI.Battle
             if (!_drawn || host == null || !host.Focused || host.Captured || !_cameras.HasList) return;
             bool pad = Gamepad.current is { } stick && stick.leftStickButton.wasPressedThisFrame;
             if (pad || FfxuKeys.Pressed(FfxuAction.CameraNext)) Step(host.Game, 1);
+        }
+
+        /// <summary>For the checks and the pictures: the bar open, as a click on the indicator leaves it, or closed.</summary>
+        internal void OpenBar(bool open)
+        {
+            _pinned = open;
+            SetOpen(open);
         }
 
         private void SetOpen(bool open)
