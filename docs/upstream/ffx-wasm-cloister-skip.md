@@ -44,8 +44,9 @@ Two concrete pitfalls affect any port (including `ffx-wasm`) that adds these thr
    verifies `w19`'s entry-table slot 2 (`block + header.entry_table + 8`) equals the exact
    disassembled offset `0xd13b`, temporarily rewrites it to `0xd159` (the `popa_jz` target right
    after the guard, start of the chest body), sends the signal, and restores `0xd13b` on the
-   game thread as soon as the chest opens (dropping the patch without writing if the room or
-   event script changes first).
+   game thread as soon as the chest opens or the skip stops in the same room (re-verifying the
+   slot address under `CTRL0`, and dropping the patch without writing if the room, event script,
+   or script block changes first).
 
 ### How it was checked
 - **Script disassembly**: Full bytecode inspection of `bsyt0100`, `klyt1000`, `djyt0600`,

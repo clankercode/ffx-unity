@@ -141,12 +141,15 @@ namespace FFXU.Runtime.UI.Cloister
             }
         }
 
+        private int TimeoutSeconds() =>
+            GameSettings.Int("selftest-timeout", _mode == "reach" || _walkTargets.Count > 0 ? 150 : 90);
+
         private void LateUpdate()
         {
             if (_finished || GameHost.Instance is not { } host || Ui.Instance is not { } ui) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _started > GameSettings.Int("selftest-timeout", 90))
+            if (now - _started > TimeoutSeconds())
             {
                 Finish(false, $"timed out in phase {_phase}");
                 return;
@@ -369,6 +372,12 @@ namespace FFXU.Runtime.UI.Cloister
                 Finish(false, $"speed not restored: {game.Speed:F2}");
                 return;
             }
+            int wantStory = GameSettings.Int("cloister-expect-story", 0);
+            if (wantStory > 0 && st.Story < wantStory)
+            {
+                Finish(false, $"expected story >= {wantStory}, got {st.Story}");
+                return;
+            }
             if (_mode == "prize")
             {
                 bool bitChanged = st.ChestBits != _startChestBits && (st.ChestBits & ~_startChestBits) != 0;
@@ -450,7 +459,7 @@ namespace FFXU.Runtime.UI.Cloister
 
         private IEnumerator ReachAndSave(GameHost host, Ui ui)
         {
-            double deadline = _started + GameSettings.Int("selftest-timeout", 150);
+            double deadline = _started + TimeoutSeconds();
             bool Late() => _finished || Time.realtimeSinceStartupAsDouble > deadline;
 
             // Wait for initial field room and player control (confirming opening dialogue lines if any).
@@ -469,13 +478,17 @@ namespace FFXU.Runtime.UI.Cloister
             }
             if (Late()) yield break;
 
-            int finalTarget = _walkTargets.Count > 0 && !_walkTargets[_walkTargets.Count - 1].HasPoint
+            bool pickChoice = GameSettings.Flag("cloister-pick-choice");
+            int finalTarget = _walkTargets.Count > 0
+                && !_walkTargets[_walkTargets.Count - 1].HasPoint
+                && !_walkTargets[_walkTargets.Count - 1].IsTalk
                 ? _walkTargets[_walkTargets.Count - 1].TargetMap : -1;
             for (int step = 0; step < _walkTargets.Count && !Late(); step++)
             {
                 var wstep = _walkTargets[step];
                 int target = wstep.TargetMap;
-                if (!wstep.HasPoint && host.View.Current is { } cur && cur.World.Map == target) continue;
+                bool isMapTarget = !wstep.HasPoint && !wstep.IsTalk;
+                if (isMapTarget && host.View.Current is { } cur && cur.World.Map == target) continue;
                 if (host.View.Current is { } curFinal && finalTarget > 0 && curFinal.World.Map == finalTarget) break;
 
                 // Wait until PlayerControl in the current room (clearing any scene dialogue first).
@@ -484,7 +497,7 @@ namespace FFXU.Runtime.UI.Cloister
                 {
                     if (host.View.Current is { } s && host.Game is { } g && !s.World.MapChange)
                     {
-                        if ((!wstep.HasPoint && s.World.Map == target) || (finalTarget > 0 && s.World.Map == finalTarget)) break;
+                        if ((isMapTarget && s.World.Map == target) || (finalTarget > 0 && s.World.Map == finalTarget)) break;
                         if (s.World.PlayerControl) break;
                         if (CutsceneSkip.HasChoice(s))
                         {
@@ -503,7 +516,7 @@ namespace FFXU.Runtime.UI.Cloister
                     yield return null;
                 }
                 if (Late()) yield break;
-                if (host.View.Current is { } afterWait && ((!wstep.HasPoint && afterWait.World.Map == target) || (finalTarget > 0 && afterWait.World.Map == finalTarget))) continue;
+                if (host.View.Current is { } afterWait && ((isMapTarget && afterWait.World.Map == target) || (finalTarget > 0 && afterWait.World.Map == finalTarget))) continue;
 
                 var s0 = host.View.Current!;
                 var game = host.Game!;
@@ -577,7 +590,6 @@ namespace FFXU.Runtime.UI.Cloister
                 int flips = 0, dodges = 0;
                 string? walkErr = null;
 
-                bool pickChoice = GameSettings.Flag("cloister-pick-choice");
                 double lastSceneLog = now0, lastChoiceTap = 0;
                 bool talkTriggered = false;
 
@@ -655,12 +667,14 @@ namespace FFXU.Runtime.UI.Cloister
                 if (walkErr != null) { game.SetSpeed(1.0); Finish(false, walkErr); yield break; }
 
                 if (wstep.IsTalk && host.View.Current is { } afterTalk && afterTalk.World.Map == fromMap)
+                {
+                    game.SetSpeed(1.0);
                     continue;
+                }
 
                 // Wait for the transition to settle into the new room.
                 double settle0 = Time.realtimeSinceStartupAsDouble;
                 double settleLog = settle0;
-                bool pickChoice2 = GameSettings.Flag("cloister-pick-choice");
                 double settleChoiceTap = 0;
                 while (!Late())
                 {
@@ -675,7 +689,7 @@ namespace FFXU.Runtime.UI.Cloister
                             uint hidden = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
                             _introConfirmer.Tick(s, hidden, _tapConfirm);
                         }
-                        else if (pickChoice2 && now - settleChoiceTap > 0.5)
+                        else if (pickChoice && now - settleChoiceTap > 0.5)
                         {
                             _tapConfirm?.Invoke(0x1c, 2);
                             settleChoiceTap = now;
@@ -783,6 +797,8 @@ namespace FFXU.Runtime.UI.Cloister
         {
             if (_finished) return;
             _finished = true;
+            if ((_mode == "reach" || _walkTargets.Count > 0) && GameHost.Instance?.Game is { } game)
+                game.SetSpeed(1.0);
             _clip?.Close();
             if (_clip != null)
                 Debug.Log($"ffx selftest-cloister clip: frames={_clip.Frames} skipped={_clip.Skipped}");

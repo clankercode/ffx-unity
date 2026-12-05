@@ -150,12 +150,20 @@ namespace FFXU.Tests
                 Is.EqualTo("Trial skipped"));
             Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateDone, prizeTaken: true), "Rod of Wisdom"),
                 Is.EqualTo("Prize taken: Rod of Wisdom · Trial skipped"));
+            Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateDone, prizeTaken: true), null),
+                Is.EqualTo("Trial skipped · Destruction Sphere prize taken"));
             Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopChoice), null),
                 Is.EqualTo("Skip stopped: a choice opened"));
             Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopBattle), null),
                 Is.EqualTo("Skip stopped: a battle began"));
             Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopChestTimeout), null),
                 Is.EqualTo("Skip stopped: chest did not open in time"));
+            Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopTimeout), null),
+                Is.EqualTo("Skip stopped: timed out"));
+            Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopCancelled), null),
+                Is.EqualTo("Skip cancelled"));
+            Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopUnsafe), null),
+                Is.EqualTo("Skip unavailable right now"));
             Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopLeft), null),
                 Is.EqualTo("Skip stopped: you left the cloister"));
         }
@@ -187,7 +195,7 @@ namespace FFXU.Tests
             buf[18] = CloisterState.StopNone;
             buf[19] = CloisterState.FlagPlayerControl | CloisterState.FlagPrizeTaken | CloisterState.FlagRoomFlagOpen;
             buf[20] = 122; buf[22] = 122; buf[24] = 160;
-            buf[28] = 0; buf[29] = 1;
+            buf[28] = 0; buf[29] = 1; buf[30] = 0x1f;
             buf[32] = 3;
 
             Assert.That(CloisterState.TryDecode(buf, out var decoded), Is.True);
@@ -204,6 +212,7 @@ namespace FFXU.Tests
             Assert.That(decoded.RoomFlagOpen, Is.True);
             Assert.That(decoded.Room, Is.EqualTo(122));
             Assert.That(decoded.Story, Is.EqualTo(160));
+            Assert.That(decoded.ChestBits, Is.EqualTo((byte)0x1f));
             Assert.That(decoded.Visit, Is.EqualTo(3u));
 
             buf[0] = (byte)'X';
@@ -222,6 +231,7 @@ namespace FFXU.Tests
             Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, "", ""), Is.False, "empty level");
             Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, lvl, "/map/title/"), Is.False, "3D view still on previous map");
             Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, lvl, null), Is.False, "3D view not loaded yet");
+            Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, "/btlmap/bvyt00/", "/btlmap/bvyt00/"), Is.False, "non-field level");
         }
     }
 }

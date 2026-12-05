@@ -212,7 +212,7 @@ namespace FFXU.Runtime.UI.Cloister
                 pause.CancelSkip(_game, CutsceneSkip.StopReason.Ui);
 
             _prizeName = null;
-            _confirmer.Reset();
+            _confirmer.ResetAll();
             if (!_game.CloisterStart(takePrize))
             {
                 ShowNotice("Skip unavailable right now", Time.realtimeSinceStartupAsDouble + CloisterRules.ResultNoticeSeconds);
@@ -233,6 +233,8 @@ namespace FFXU.Runtime.UI.Cloister
         internal void CancelSkip(FfxGame? game, GameHost? host)
         {
             game?.CloisterCancel();
+            game?.CloisterClear();
+            _prizeName = null;
             ReleaseSpeed(game, host);
             ShowNotice("Skip cancelled", Time.realtimeSinceStartupAsDouble + CloisterRules.ResultNoticeSeconds);
             LastResult = "Skip cancelled";
@@ -240,7 +242,7 @@ namespace FFXU.Runtime.UI.Cloister
 
         private void ReleaseSpeed(FfxGame? game, GameHost? host)
         {
-            _confirmer.Reset();
+            _confirmer.ResetAll();
             host?.ClearTap(CutsceneSkip.ConfirmScan);
             if (!_speedHeld) return;
             _speedHeld = false;
@@ -334,6 +336,8 @@ namespace FFXU.Runtime.UI.Cloister
                 if (CutsceneSkip.HasChoice(s))
                 {
                     game.CloisterCancel();
+                    game.CloisterClear();
+                    _prizeName = null;
                     ReleaseSpeed(game, host);
                     LastResult = "Skip stopped: a choice opened";
                     ShowNotice(LastResult, now + CloisterRules.ResultNoticeSeconds);

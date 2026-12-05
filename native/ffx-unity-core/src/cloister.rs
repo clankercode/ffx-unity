@@ -800,7 +800,6 @@ impl Machine {
         self.record
     }
 
-    #[cfg(test)]
     #[must_use]
     pub fn is_active(&self) -> bool {
         self.run.is_some()
@@ -906,6 +905,20 @@ impl Machine {
             self.prize = None;
         }
         self.finish_stopped(run.room, reason, run.prize_taken, run.tail_sent);
+        self.record.skip_state = STATE_STOPPED;
+        self.record.stop_reason = reason;
+        self.record.started_room = run.room;
+        self.record.step_index = 0;
+        self.record.flags &= !(FLAG_PRIZE_TAKEN | FLAG_USED_FALLBACK);
+        if run.prize_taken {
+            self.record.flags |= FLAG_PRIZE_TAKEN;
+        }
+        if run.tail_sent {
+            self.record.flags |= FLAG_USED_FALLBACK;
+        }
+        if !self.prize_in_flight(self.record.room) {
+            self.record.flags &= !FLAG_CHEST_IN_FLIGHT;
+        }
         true
     }
 
@@ -1299,6 +1312,8 @@ impl Machine {
 struct EntryPcPatch {
     room: u16,
     event_name: [u8; 24],
+    worker: u16,
+    entry: u16,
     slot: u32,
     original_pc: u32,
     patched_pc: u32,
@@ -1322,18 +1337,19 @@ fn worker_entry_slot(mem: &impl Mem, index: u16, entry: u16) -> Option<u32> {
     {
         return None;
     }
-    let w = base.wrapping_add(worker_offset(i32::from(index), classes));
-    let hdr: u32 = mem.read(w.wrapping_add(worker::HEADER));
-    let blk: u32 = mem.read(w.wrapping_add(worker::BLOCK));
+    let w = base.checked_add(worker_offset(i32::from(index), classes))?;
+    let hdr: u32 = mem.read(w.checked_add(worker::HEADER)?);
+    let blk: u32 = mem.read(w.checked_add(worker::BLOCK)?);
     if hdr == 0 || blk == 0 {
         return None;
     }
-    let entry_count: u16 = mem.read(hdr.wrapping_add(0x08));
+    let entry_count: u16 = mem.read(hdr.checked_add(0x08)?);
     if entry >= entry_count {
         return None;
     }
-    let table_off: u32 = mem.read(hdr.wrapping_add(0x20));
-    Some(blk.wrapping_add(table_off).wrapping_add(u32::from(entry) * 4))
+    let table_off: u32 = mem.read(hdr.checked_add(0x20)?);
+    blk.checked_add(table_off)?
+        .checked_add(u32::from(entry).checked_mul(4)?)
 }
 
 fn apply_entry_pc_override(
@@ -1362,6 +1378,8 @@ fn apply_entry_pc_override(
     Ok(Some(EntryPcPatch {
         room,
         event_name,
+        worker: chest.worker,
+        entry: chest.entry,
         slot,
         original_pc: expect_pc,
         patched_pc: body_pc,
@@ -1372,15 +1390,20 @@ fn maybe_restore_entry_patch(
     mem: &mut impl Mem,
     patch: &mut Option<EntryPcPatch>,
     live: &LiveState,
-    chest_in_flight: bool,
+    keep_patch: bool,
 ) {
     let Some(p) = *patch else { return };
     if live.room != p.room || live.map != p.room || live.event_name != p.event_name {
         *patch = None;
         return;
     }
-    if live.chest_open || !chest_in_flight {
-        if mem.read::<u32>(p.slot) == p.patched_pc {
+    if live.ctx != CTRL0 {
+        return;
+    }
+    if live.chest_open || !keep_patch {
+        if worker_entry_slot(mem, p.worker, p.entry) == Some(p.slot)
+            && mem.read::<u32>(p.slot) == p.patched_pc
+        {
             mem.write(p.slot, p.original_pc);
         }
         *patch = None;
@@ -1452,8 +1475,6 @@ pub fn cancel() -> bool {
     let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
     let cancelled = g.machine.cancel(STOP_CANCELLED);
     if cancelled {
-        g.machine.record.skip_state = STATE_STOPPED;
-        g.machine.record.stop_reason = STOP_CANCELLED;
         eprintln!("ffxu cloister: cancelled");
     }
     cancelled
@@ -1498,9 +1519,9 @@ fn observe_inner(exec: &mut Exec) {
         let now_ms = g.now_ms();
         let action = g.machine.tick(&live, now_ms);
         if let Some(p) = g.entry_patch {
-            let in_flight = g.machine.prize_in_flight(p.room);
+            let keep_patch = g.machine.is_active() && g.machine.prize_in_flight(p.room);
             let mut mem = exec.mem();
-            maybe_restore_entry_patch(&mut mem, &mut g.entry_patch, &live, in_flight);
+            maybe_restore_entry_patch(&mut mem, &mut g.entry_patch, &live, keep_patch);
         }
         (action, now_ms)
     };
@@ -1536,7 +1557,9 @@ fn observe_inner(exec: &mut Exec) {
         }
         Err(e) => {
             eprintln!("ffxu cloister: action failed: {e}");
-            g.machine.on_action_dropped(&action);
+            g.machine.cancel(STOP_UNSAFE);
+            let after = read_live(exec.arena(), update, false);
+            g.machine.refresh_record(&after);
         }
     }
 }
@@ -1559,7 +1582,9 @@ fn execute_action(exec: &mut Exec, action: &Action) -> Result<Option<EntryPcPatc
             ) {
                 if let Some(p) = patch {
                     let mut mem = exec.mem();
-                    if mem.read::<u32>(p.slot) == p.patched_pc {
+                    if worker_entry_slot(&mem, p.worker, p.entry) == Some(p.slot)
+                        && mem.read::<u32>(p.slot) == p.patched_pc
+                    {
                         mem.write(p.slot, p.original_pc);
                     }
                 }
@@ -1868,6 +1893,154 @@ mod tests {
     }
 
     #[test]
+    fn macalania_entry_pc_override_restores_when_skip_stops_in_same_room() {
+        let mut f = safe_room(239, 1545, b"mc/mcyt0500\0");
+        f.u16(CTRL0 + ctrl::ACTORS, 20);
+        f.u16(CTRL0 + ctrl::WORKERS, 20);
+        f.u32(CTRL0 + ctrl::WORK, 0x0200_0000);
+        let w19 = 0x0200_0000 + worker_offset(19, Classes { actors: 20, c5b8: 0, c558: 0, c2e8: 0 });
+        let hdr = 0x0210_0000;
+        let blk = 0x0220_0000;
+        let table_off = 0x400;
+        let slot = blk + table_off + 2 * 4;
+        f.u32(w19 + worker::HEADER, hdr);
+        f.u32(w19 + worker::BLOCK, blk);
+        f.u16(hdr + 0x08, 4);
+        f.u32(hdr + 0x20, table_off);
+        f.u32(slot, 0xd13b);
+
+        let chest = trial_for_room(239).unwrap().chest.unwrap();
+        let mut m = Machine::new();
+        let live0 = read_live(&f, 1, false);
+        assert_eq!(m.start(&live0, true, 1000), Ok(()));
+        let act = m.tick(&live0, 1016).expect("chest action");
+        let mut patch = apply_entry_pc_override(&mut f, 239, live0.event_name, chest)
+            .expect("override ok");
+        m.on_action_ran(&act, 1016, 0);
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xd159);
+
+        // While active and chest in flight, keep_patch is true and patch stays active.
+        let keep = m.is_active() && m.prize_in_flight(239);
+        assert!(keep);
+        maybe_restore_entry_patch(&mut f, &mut patch, &live0, keep);
+        assert!(patch.is_some());
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xd159);
+
+        // Cancel in room 239 while chest is still closed: prize stays in flight per-visit,
+        // but is_active() is now false so keep_patch becomes false and 0xd13b is restored.
+        assert!(m.cancel(STOP_CANCELLED));
+        assert!(m.prize_in_flight(239));
+        assert!(!m.is_active());
+        let keep_after_cancel = m.is_active() && m.prize_in_flight(239);
+        assert!(!keep_after_cancel);
+        let still_closed = read_live(&f, 2, false);
+        assert!(!still_closed.chest_open);
+        maybe_restore_entry_patch(&mut f, &mut patch, &still_closed, keep_after_cancel);
+        assert!(patch.is_none());
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xd13b);
+
+        // Same behaviour on chest timeout in room 239 while chest_open is still false.
+        let mut m2 = Machine::new();
+        assert_eq!(m2.start(&live0, true, 1000), Ok(()));
+        let act2 = m2.tick(&live0, 1016).expect("chest action 2");
+        let mut patch2 = apply_entry_pc_override(&mut f, 239, live0.event_name, chest)
+            .expect("override ok 2");
+        m2.on_action_ran(&act2, 1016, 0);
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xd159);
+        assert!(m2.tick(&live0, 1016 + CHEST_TIMEOUT_MS).is_none());
+        assert!(!m2.is_active());
+        assert!(m2.prize_in_flight(239));
+        let keep_after_timeout = m2.is_active() && m2.prize_in_flight(239);
+        assert!(!keep_after_timeout);
+        maybe_restore_entry_patch(&mut f, &mut patch2, &live0, keep_after_timeout);
+        assert!(patch2.is_none());
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xd13b);
+    }
+
+    #[test]
+    fn maybe_restore_entry_patch_guards_relocation_and_non_ctrl0_context() {
+        let mut f = safe_room(239, 1545, b"mc/mcyt0500\0");
+        f.u16(CTRL0 + ctrl::ACTORS, 20);
+        f.u16(CTRL0 + ctrl::WORKERS, 20);
+        f.u32(CTRL0 + ctrl::WORK, 0x0200_0000);
+        let w19 = 0x0200_0000 + worker_offset(19, Classes { actors: 20, c5b8: 0, c558: 0, c2e8: 0 });
+        let hdr = 0x0210_0000;
+        let blk1 = 0x0220_0000;
+        let blk2 = 0x0230_0000;
+        let table_off = 0x400;
+        let slot1 = blk1 + table_off + 2 * 4;
+        f.u32(w19 + worker::HEADER, hdr);
+        f.u32(w19 + worker::BLOCK, blk1);
+        f.u16(hdr + 0x08, 4);
+        f.u32(hdr + 0x20, table_off);
+        f.u32(slot1, 0xd13b);
+
+        let chest = trial_for_room(239).unwrap().chest.unwrap();
+        let live0 = read_live(&f, 1, false);
+        let mut patch = apply_entry_pc_override(&mut f, 239, live0.event_name, chest)
+            .expect("override ok");
+        assert_eq!(Mem::read::<u32>(&f, slot1), 0xd159);
+
+        // When live.ctx != CTRL0 in the same room, wait without touching memory or dropping the patch.
+        f.u32(SCRIPT_CONTEXT, CTRL0 + ctrl::SIZE);
+        let other_ctx = read_live(&f, 2, false);
+        assert_ne!(other_ctx.ctx, CTRL0);
+        maybe_restore_entry_patch(&mut f, &mut patch, &other_ctx, false);
+        assert!(patch.is_some(), "must wait for CTRL0 instead of dropping");
+        assert_eq!(Mem::read::<u32>(&f, slot1), 0xd159, "must not touch memory while ctx != CTRL0");
+
+        // Once CTRL0 returns, if the script block relocated in the same room, drop the patch
+        // without writing to the old slot even if it happens to still hold 0xd159.
+        f.u32(SCRIPT_CONTEXT, CTRL0);
+        f.u32(w19 + worker::BLOCK, blk2);
+        let back_ctrl0 = read_live(&f, 3, false);
+        maybe_restore_entry_patch(&mut f, &mut patch, &back_ctrl0, false);
+        assert!(patch.is_none(), "relocated block must drop patch");
+        assert_eq!(Mem::read::<u32>(&f, slot1), 0xd159, "must not write to stale relocated slot");
+    }
+
+    #[test]
+    fn worker_entry_slot_checks_bounds_nulls_and_overflow() {
+        let f = safe_room(239, 1545, b"mc/mcyt0500\0");
+        f.u16(CTRL0 + ctrl::ACTORS, 20);
+        f.u16(CTRL0 + ctrl::WORKERS, 20);
+        f.u32(CTRL0 + ctrl::WORK, 0x0200_0000);
+        let w19 = 0x0200_0000 + worker_offset(19, Classes { actors: 20, c5b8: 0, c558: 0, c2e8: 0 });
+        let hdr = 0x0210_0000;
+        let blk = 0x0220_0000;
+
+        // Null hdr or blk -> None.
+        f.u32(w19 + worker::HEADER, 0);
+        f.u32(w19 + worker::BLOCK, blk);
+        assert_eq!(worker_entry_slot(&f, 19, 2), None);
+        f.u32(w19 + worker::HEADER, hdr);
+        f.u32(w19 + worker::BLOCK, 0);
+        assert_eq!(worker_entry_slot(&f, 19, 2), None);
+
+        // entry >= entry_count -> None.
+        f.u32(w19 + worker::BLOCK, blk);
+        f.u16(hdr + 0x08, 2);
+        f.u32(hdr + 0x20, 0x400);
+        assert_eq!(worker_entry_slot(&f, 19, 2), None);
+        assert_eq!(worker_entry_slot(&f, 19, 1), Some(blk + 0x400 + 4));
+
+        // blk + table_off overflow -> None.
+        f.u16(hdr + 0x08, 4);
+        f.u32(w19 + worker::BLOCK, 0xffff_f000);
+        f.u32(hdr + 0x20, 0x2000);
+        assert_eq!(worker_entry_slot(&f, 19, 2), None);
+
+        // (blk + table_off) + entry * 4 overflow -> None.
+        f.u32(w19 + worker::BLOCK, 0xffff_fff8);
+        f.u32(hdr + 0x20, 4);
+        assert_eq!(worker_entry_slot(&f, 19, 2), None);
+
+        // base + worker_offset overflow -> None.
+        f.u32(CTRL0 + ctrl::WORK, 0xffff_fff0);
+        assert_eq!(worker_entry_slot(&f, 19, 2), None);
+    }
+
+    #[test]
     fn unfinished_requires_trial_room_matching_map_and_story_below_done() {
         let f = safe_room(122, 160, b"bs/bsyt0100\0");
         assert!(read_live(&f, 1, false).unfinished_trial().is_some());
@@ -2162,6 +2335,8 @@ mod tests {
         assert!(m.action_pending(&chest));
         assert!(m.cancel(STOP_CANCELLED));
         assert!(!m.action_pending(&chest), "cancelled chest request must not run");
+        assert_eq!((m.record().skip_state, m.record().stop_reason), (STATE_STOPPED, STOP_CANCELLED));
+        assert_eq!(m.record().flags & FLAG_CHEST_IN_FLIGHT, 0);
 
         let mut m = Machine::new();
         assert_eq!(m.start(&read_live(&f, 1, false), false, 1000), Ok(()));
