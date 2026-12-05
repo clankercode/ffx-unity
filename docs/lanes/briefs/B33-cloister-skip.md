@@ -16,7 +16,7 @@ it manually. You can pick better names for the options."
 When the player enters an unfinished Cloister of Trials and has had control for about half a second, FFXU shows a
 small panel, titled "Cloister of Trials", with three choices:
 
-1. **Skip it, and take the Destruction Sphere's prize**: the trial is completed for you and the hidden chest is
+1. **Skip it + Destruction Sphere** (the owner's wording, 2026-12-05): the trial is completed for you and the hidden chest is
    opened, so you get its reward.
 2. **Skip it**: the trial is completed for you; the hidden chest stays closed, and you can come back for it.
 3. **Play it myself**: the panel closes for this visit and nothing changes.
