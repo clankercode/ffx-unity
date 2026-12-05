@@ -84,6 +84,11 @@ namespace FFXU.Runtime
         // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
         public bool ClassicPickups;
 
+        // lane B33 (cloister-skip): "Cloister of Trials: Ask / Off" on the Game page. True (the default, "Ask"):
+        // entering an unfinished Cloister of Trials offers to skip it; false ("Off"): no panel.
+        // Command line: --cloister-skip=ask|off.
+        public bool CloisterSkipAsk = true;
+
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 
@@ -141,6 +146,7 @@ namespace FFXU.Runtime
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
+            run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
