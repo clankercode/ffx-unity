@@ -65,7 +65,9 @@ namespace FFXU.Tests
             Assert.That(LiveLook.Revision, Is.Zero);
             Assert.That(raised, Is.Zero);
             Assert.That(LiveLook.ClassicOnly, Is.True, "--look=classic builds nothing Remastered");
+#pragma warning disable CS0618 // the old name, kept for lanes in flight
             Assert.That(GameSettings.ForceClassic, Is.True, "the old name forwards to the live state");
+#pragma warning restore CS0618
 
             LiveLook.ResetForTest(classic: false, pinned: true);
             Assert.That(LiveLook.Toggle("F7"), Is.False);
