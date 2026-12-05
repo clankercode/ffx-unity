@@ -246,7 +246,7 @@ namespace FFXU.Runtime.DebugTools
             }
             if (!host.Captured) { Finish(false, "Atel view is open but did not capture game input"); yield break; }
 
-            // Wait briefly for live worker samples from Atel_ExecCtrlWorks.
+            // Wait briefly for live worker samples from the frame-boundary sampler.
             began = Time.realtimeSinceStartupAsDouble;
             while (view.LastLiveWorkers.Count == 0 && Time.realtimeSinceStartupAsDouble - began < 2.0)
                 yield return null;
@@ -264,6 +264,13 @@ namespace FFXU.Runtime.DebugTools
                 {
                     if (!string.IsNullOrEmpty(w.Instructions[j].NativeName)) namedNatives++;
                 }
+            }
+            if (host.Game is { } g)
+            {
+                long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                int jsonChars = g.AtelDisasm(null).Length;
+                double cachedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - c0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                Say($"disassembly JSON {jsonChars} chars; a cached fetch took {cachedMs:F1} ms");
             }
             Say($"opened: ready={script.Ready} battle={script.Battle} ctrl={script.Controller} ctrls={script.Controllers.Length} " +
                 $"workers={script.Workers.Length} insns={totalInsns} natives={namedNatives} live={view.LastLiveWorkers.Count} source={script.Source}" +
@@ -302,9 +309,20 @@ namespace FFXU.Runtime.DebugTools
             yield return Shot(shots, "02-open.png");
             if (_finished) yield break;
 
-            // Exercise search when disassembly is available.
+            // Exercise search when disassembly is available, timing the worst search over the whole script.
             if (script.Ready && totalInsns > 0)
             {
+                double worstSearchMs = 0.0;
+                string worstQuery = "";
+                foreach (string q in new[] { "f", "func", "jmp", "0x1", "zzzz-no-match" })
+                {
+                    long s0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    view.SetSearchText(q);
+                    double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - s0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    Say($"search '{q}': {view.State.Matches.Count} matches in {ms:F2} ms");
+                    if (ms > worstSearchMs) { worstSearchMs = ms; worstQuery = q; }
+                }
+                Say($"search worst: '{worstQuery}' {worstSearchMs:F2} ms over {totalInsns} instructions");
                 view.SetSearchText("func");
                 int matches = view.State.Matches.Count;
                 Say($"search 'func': {matches} matches");
