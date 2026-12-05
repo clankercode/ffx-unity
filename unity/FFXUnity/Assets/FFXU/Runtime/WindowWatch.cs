@@ -16,7 +16,7 @@ namespace FFXU.Runtime
     /// <item>X11 (and XWayland, which is what Unity's player picks on the owner's KDE and test-box's GNOME): a second,
     /// private connection through libxcb finds the window whose <c>_NET_WM_PID</c> is this process in the root's
     /// <c>_NET_CLIENT_LIST</c>, then reads its <c>WM_STATE</c> (ICCCM Iconic is minimized) and <c>_NET_WM_STATE</c>
-    /// (<c>_NET_WM_STATE_HIDDEN</c>: minimized, shaded or on another desktop) and the root's <c>_NET_ACTIVE_WINDOW</c>.
+    /// (<c>_NET_WM_STATE_HIDDEN</c>: minimized or shaded, by EWMH; not another virtual desktop) and the root's <c>_NET_ACTIVE_WINDOW</c>.
     /// Three small round trips every 250 ms (100 ms while hidden, for a quick return).</item>
     /// <item>Windows: <c>IsIconic</c> and the foreground window, for the process's <c>UnityWndClass</c> window.</item>
     /// </list>
@@ -86,7 +86,8 @@ namespace FFXU.Runtime
         public void Dispose()
         {
             _stop = true;
-            if (_thread.IsAlive) _thread.Join(500);
+            // a thread still in an X call (a stalled server) keeps the connection: leaked at quit, never freed under it
+            if (_thread.IsAlive && !_thread.Join(500)) return;
             _backend.Dispose();
         }
 
@@ -110,7 +111,7 @@ namespace FFXU.Runtime
             private readonly uint _root;
             private readonly uint _wmState, _netWmState, _hidden, _active, _clientList, _pid, _changeState;
             private uint _window;
-            private double _nextFind;
+            private double _nextFind, _findEvery = 1;
             internal override string Kind => _window != 0 ? $"X11 (xcb, window 0x{_window:x})" : "X11 (xcb, window not found yet)";
 
             private X11(IntPtr c, uint root)
@@ -152,7 +153,8 @@ namespace FFXU.Runtime
                 IntPtr ev;
                 while ((ev = xcb_poll_for_event(_c)) != IntPtr.Zero) free(ev);
                 double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-                if (_window == 0 && now >= _nextFind) { Find(); _nextFind = now + 1; }
+                // one round trip per client: every second at first, then less often (a Wayland window is never found)
+                if (_window == 0 && now >= _nextFind) { Find(); _nextFind = now + _findEvery; _findEvery = Math.Min(_findEvery * 2, 16); }
                 if (_window == 0) return WindowProbe.Unknown;
                 var wmState = Cards(_window, _wmState, AnyType, 2);
                 if (wmState == null)
@@ -275,8 +277,8 @@ namespace FFXU.Runtime
                 return GetForegroundWindow() == _window ? WindowProbe.Active : WindowProbe.Inactive;
             }
 
-            internal override void Minimize() { if (_window != IntPtr.Zero) ShowWindow(_window, 6); }  // SW_MINIMIZE
-            internal override void Restore() { if (_window != IntPtr.Zero) { ShowWindow(_window, 9); SetForegroundWindow(_window); } } // SW_RESTORE
+            internal override void Minimize() { if (_window != IntPtr.Zero) ShowWindowAsync(_window, 6); }  // SW_MINIMIZE
+            internal override void Restore() { if (_window != IntPtr.Zero) { ShowWindowAsync(_window, 9); SetForegroundWindow(_window); } } // SW_RESTORE
 
             private static IntPtr Find()
             {
@@ -296,7 +298,7 @@ namespace FFXU.Runtime
             [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindow(IntPtr w);
             [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(IntPtr w);
             [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-            [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ShowWindow(IntPtr w, int cmd);
+            [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ShowWindowAsync(IntPtr w, int cmd);
             [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetForegroundWindow(IntPtr w);
         }
     }

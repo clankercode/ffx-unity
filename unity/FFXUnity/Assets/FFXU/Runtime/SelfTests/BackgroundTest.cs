@@ -39,6 +39,7 @@ namespace FFXU.Runtime.SelfTests
         private double _seconds;
         private bool _sim;
         private readonly List<string> _failures = new();
+        private string _restoreNote = "restore not measured";
         private ProfilerRecorder _mainRec, _renderRec, _gpuRec, _waitFpsRec, _waitPresentRec;
         private readonly List<double> _mainWork = new(4096);
         private double _renderSum, _gpuSum;
@@ -196,8 +197,12 @@ namespace FFXU.Runtime.SelfTests
                 + "{4:F1} ms after the change (a frame at the limit is {5:F1} ms); pace {6} (player's {7}): {8}",
                 restoreFrame, changedFrame, (changedAt - restoreAt) * 1000, firstFrame, gap * 1000, frameTime * 1000, applied, player, paceBack ? "ok" : "WRONG"));
             if (!paceBack) _failures.Add($"restore: pace {applied}, not the player's {player}");
-            // within one frame time of the limit: the first picture no later than two frame times after the change (+5 ms)
-            if (gap > 2 * frameTime + 0.005) _failures.Add(F("restore: first picture {0:F1} ms after the change", gap * 1000));
+            // the first picture within one frame time of the change (+5 ms); a real restore seen within 400 ms of asking
+            // (the watch's 100 ms poll plus one 10 Hz frame, twice over)
+            if (gap > frameTime + 0.005) _failures.Add(F("restore: first picture {0:F1} ms after the change", gap * 1000));
+            if (how.StartsWith("real", StringComparison.Ordinal) && reached && changedAt - restoreAt > 0.4)
+                _failures.Add(F("restore: seen {0:F0} ms after asking", (changedAt - restoreAt) * 1000));
+            _restoreNote = F("restore seen {0:F0} ms after asking, first picture {1:F1} ms later", (changedAt - restoreAt) * 1000, gap * 1000);
 
             // 5. focused again, briefly: the pace holds (pinned, as above)
             BackgroundPower.TestUnityFocus = true;
@@ -207,7 +212,8 @@ namespace FFXU.Runtime.SelfTests
             yield return Measure(after, gameHost, Math.Min(_seconds, 10));
 
             Compare(save, focused, unfocused, hidden, after);
-            Finish(_failures.Count == 0, (save ? "Save power" : "Full speed (measured only)") + $"; minimized {how}"
+            Finish(_failures.Count == 0, (save ? "Save power" : "Full speed (measured only)") + $"; minimized {how}; {_restoreNote}"
+                + (focused.Mix > 0 ? "; mix pace checked" : "; mix NOT checked (not pulled: --mute)")
                 + (_failures.Count == 0 ? "" : "; " + string.Join("; ", _failures)));
         }
 
