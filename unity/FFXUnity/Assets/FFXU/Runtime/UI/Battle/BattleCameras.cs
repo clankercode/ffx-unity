@@ -50,6 +50,9 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>The aeons by the id the idle switch tests (8-14), as the battle's actor records number them.</summary>
         private static readonly string[] Aeons = { "Valefor", "Ifrit", "Ixion", "Shiva", "Bahamut", "Anima", "Yojimbo" };
 
+        /// <summary>The names of the ids that are no aeon's ("Actor 3"), made once each.</summary>
+        private static readonly Dictionary<short, string> Others = new();
+
         /// <summary>A shot's name, by who it was made for: the party's default, an aeon's, or the id.</summary>
         internal static string NameOf(short? id)
         {
@@ -58,7 +61,7 @@ namespace FFXU.Runtime.UI.Battle
             if (v >= 8 && v <= 14) return Aeons[v - 8];
             // the three sisters share their id range; which is which the switch does not say
             if (v >= 15 && v <= 17) return "Magus Sisters";
-            return "Actor " + v.ToString(CultureInfo.InvariantCulture);
+            return Others.TryGetValue((short)v, out string? name) ? name : Others[(short)v] = "Actor " + v.ToString(CultureInfo.InvariantCulture);
         }
 
         /// <summary>An "FXBC" record was read.</summary>
@@ -92,7 +95,11 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Auto: the game's own camera.</summary>
         internal bool Auto => Pick < 0;
 
-        /// <summary>Reads an "FXBC" record (version 1); false (and invalid) for anything else or a short buffer.</summary>
+        /// <summary>
+        /// Reads an "FXBC" record (version 1); false (and invalid) for anything else or a short buffer. It runs
+        /// once an update while the toolbar's setting is on, so it makes nothing on the way: the shots keep their
+        /// objects from one read to the next, and the battle's name is decoded again only when it changes.
+        /// </summary>
         internal bool Parse(byte[] b, int length)
         {
             Valid = false;
@@ -114,33 +121,44 @@ namespace FFXU.Runtime.UI.Battle
             Slot = BitConverter.ToUInt32(b, 28);
             Eye = new Vector3(BitConverter.ToSingle(b, 32), BitConverter.ToSingle(b, 36), BitConverter.ToSingle(b, 40));
             LookAt = new Vector3(BitConverter.ToSingle(b, 44), BitConverter.ToSingle(b, 48), BitConverter.ToSingle(b, 52));
-            Name = Encoding.ASCII.GetString(b, 56, 12);
-            int end = Name.IndexOf('\0');
-            if (end >= 0) Name = Name.Substring(0, end);
+            // the battle's name: decoded when its bytes are not the last read's (a new battle)
+            int same = 0;
+            while (same < _name.Length && b[56 + same] == _name[same]) same++;
+            if (!_named || same < _name.Length)
+            {
+                Array.Copy(b, 56, _name, 0, _name.Length);
+                _named = true;
+                Name = Encoding.ASCII.GetString(b, 56, _name.Length);
+                int end = Name.IndexOf('\0');
+                if (end >= 0) Name = Name.Substring(0, end);
+            }
             Serial = BitConverter.ToUInt32(b, 68);
             Age = BitConverter.ToUInt32(b, 72);
             Showing = b[76] == 0xff ? -1 : b[76];
             Refused = b[77];
             Moving = b[78] != 0;
-            Shots.Clear();
+            // the shots are updated in place (a shot's place is learned while the game waits); a list that grew adds
+            while (Shots.Count > count) Shots.RemoveAt(Shots.Count - 1);
             for (int k = 0; k < count; k++)
             {
                 int o = Header + ShotBytes * k;
+                if (k == Shots.Count) Shots.Add(new Shot());
+                Shot shot = Shots[k];
                 short id = BitConverter.ToInt16(b, o);
-                Shots.Add(new Shot
-                {
-                    Id = id == short.MinValue ? (short?)null : id,
-                    Ids = b[o + 2],
-                    Label = BitConverter.ToUInt32(b, o + 4),
-                    Place = b[o + 3] == 0 ? (Vector3?)null
-                        : new Vector3(BitConverter.ToSingle(b, o + 8), BitConverter.ToSingle(b, o + 12), BitConverter.ToSingle(b, o + 16)),
-                });
+                shot.Id = id == short.MinValue ? (short?)null : id;
+                shot.Ids = b[o + 2];
+                shot.Label = BitConverter.ToUInt32(b, o + 4);
+                shot.Place = b[o + 3] == 0 ? (Vector3?)null
+                    : new Vector3(BitConverter.ToSingle(b, o + 8), BitConverter.ToSingle(b, o + 12), BitConverter.ToSingle(b, o + 16));
             }
             Valid = true;
             return true;
         }
 
         private readonly byte[] _bytes = new byte[Bytes];
+        /// <summary>The battle's name as last read (12 bytes), to decode it again only when it changes.</summary>
+        private readonly byte[] _name = new byte[12];
+        private bool _named;
         private uint _tracedSerial;
         private int _tracedShowing = -2, _tracedPick = -2, _tracedGame = -2;
 
