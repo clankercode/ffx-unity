@@ -515,11 +515,18 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
   no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
   keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
-- **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034: "rikku's goggles are still broken I think, at
-  least visually"). B22 (e03b7dd) hides the goggles part where the game hides it, proven on developer save 3 only.
-  Check her model in the owner's save 32 (just before Klikk, when the Al Bhed arrive:
-  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`), and on the Al Bhed boat later: the goggles on her head
-  or in her hand, their texture, and any part drawn when it shouldn't be.
+- **Rikku's goggles still look wrong** — fixed on lane `rikku-goggles` (B40). The parts the game hides were already
+  right (its renderer's segment hide bytes match the model flags B22 reads, in save 32 and developer saves 3, 4, 5
+  and 7). The lenses were drawn solid: FFXU drew every character material opaque, and the game draws the lens's
+  glass variant (`ALPHA_ENABLED` + `SPECULAR_SUGIMOTO`) blended in its `Transparent` pass, alpha 0.51 to 1. Those
+  12 materials now blend; her eyes show through the lenses in both looks.
+- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05). 98 of 276 character
+  materials across the 60 cached models are the game's `ALPHA_ENABLED` variant, drawn in its `Transparent` pass
+  (SRC_ALPHA, INV_SRC_ALPHA, depth write, cut at `AlphaThreshold`): hair cards (c001:11, c041:3-7, the whole
+  party), some fiends and weapons. FFXU (and gd-ffx) draws them opaque with the alpha test; B40 blends only the 12
+  glass ones. Blending the rest needs before/after pictures of the whole party and the draw order within a model
+  (hair cards over hair cards, depth write on). Many are near-binary cut-outs (Wakka's c101:9 lattice: 1.9% of its
+  texels partly transparent), where blending changes only the edges.
 - **Switch between the original and new graphics while playing** (owner, 2026-12-04: "some remakes have a toggle
   where you can switch between old and new graphics. That would be cool for us to do, too, and it would allow you
   to preserve a vanilla look for comparison to the baselines").
