@@ -21,7 +21,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     // counts from the draw's first instance)
 
     // FoliageGrass.Blade (48 bytes)
-    struct GrassBlade { float3 position; float seed; float2 uv; uint material; uint pad; float4 colour; };
+    struct GrassBlade { float3 position; float seed; float2 uv; uint material; float edge; float4 colour; };
     StructuredBuffer<GrassBlade> _Blades;
     int _InstanceBase;
     float _MaxDistance, _GrassCut;
@@ -64,8 +64,9 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         float fade = saturate((_MaxDistance - far) / (.25 * _MaxDistance));
         fade *= fade * (3 - 2 * fade);
 
-        // the blade: 1.5-4.5 units tall (15-45 cm), 3-6 cm wide, turned around the clump, leaning out and bending
-        float height = lerp(1.5, 4.5, h1 * h1) * fade * alive;
+        // the blade: 1.5-4.5 units tall (15-45 cm), taller along path edges and rocks (edge boost), 3-6 cm wide
+        float edgeScale = 1 + saturate(b.edge) * .62;
+        float height = lerp(1.5, 4.5, h1 * h1) * edgeScale * fade * alive;
         float halfWidth = lerp(.15, .3, h2) * (1 - .8 * pow(y, 1.5));
         float angle = b.seed * 6.2831853 + k * 2.0944 + (h3 - .5) * .9;
         float2 across = float2(cos(angle), sin(angle));
@@ -77,11 +78,12 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         world.y += height * y * (1 - .15 * (lean / max(height, 1e-3)) * y);
         world += FoliageMotion(world, pow(y, 1.5), seed, height * .35);
 
-        // colour: the ground's texel and painted light, darker at the root, lighter at the tip
+        // colour: the ground's texel and painted light, darker at the root, lighter at the tip, with travelling gust sheen
         float3 normal = normalize(float3(facing.x, .35, facing.y));
         float3 rgb = g.rgb * b.colour.rgb * _MaterialColour.rgb * (1 + _Emissiveness.rgb);
         rgb = FoliageShade(rgb, world, normal, y, seed, 2, .45, .6);
-        rgb *= lerp(1, 1.18, y);
+        float gustSheen = FoliageGustValue(b.position) * _FoliageWind.z * y * .16;
+        rgb *= lerp(1, 1.18, y) * (1 + gustSheen);
         if (_FoliageGrassDebug > .5) rgb = float3(1, 0, 1);
 
         o.world = world;
@@ -95,7 +97,8 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     float4 GrassFrag(GrassVaryings i) : SV_Target
     {
         float depth = -TransformWorldToView(i.world).z;
-        float3 c = Fog(i.colour, depth);
+        float3 c = i.colour * FfxuMapShadow(i.colour, i.world, float3(0, 1, 0));
+        c = Fog(c, depth);
         c = Curve(c * _ffx_colour_scale);
         return saturate(float4(OutputColour(c), 1));
     }
@@ -115,6 +118,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
             #pragma vertex GrassVert
             #pragma fragment GrassFrag
             #pragma target 4.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
             ENDHLSL
         }
         Pass

@@ -180,6 +180,11 @@ namespace FFXU.Runtime.UI
                 _prefs.Upscale.Scope = (Looks.Upscale.UpscaleScope)Cycle((int)_prefs.Upscale.Scope, d, n);
                 ApplyGraphics(Run());
             }, commandLine: GameSettings.Flag("upscale-game") || GameSettings.Arg("upscale-game") != null);
+            // lane B60 (skip-fmv): "Skip FMV" button in the lower left while a movie plays (after the mouse moves)
+            SectionHeader(GraphicsPage, "Movies");
+            Choice(GraphicsPage, "Skip FMV button", () => OnOff(SkipFmvEffective()),
+                _ => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = !_prefs.SkipFmvButton; },
+                commandLine: SkipFmvOverridden);
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
             Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
@@ -274,6 +279,12 @@ namespace FFXU.Runtime.UI
         /// <summary>The run's settings: the saved ones with this run's command-line overrides, cached until a change.</summary>
         private UserSettings _run;
         private UserSettings Run() => _run = UserSettings.Effective();
+
+        internal static string SkipFmvArgForTest;
+        private static bool SkipFmvOverridden => (SkipFmvArgForTest ?? GameSettings.Arg("skip-fmv")) != null;
+        private bool SkipFmvEffective() => SkipFmvArgForTest != null
+            ? SkipFmvButton.SettingEnabled(_prefs.SkipFmvButton, SkipFmvArgForTest)
+            : Run().SkipFmvButton;
 
         private string RenderScaleText()
         {
@@ -553,6 +564,24 @@ namespace FFXU.Runtime.UI
             _inRows = false; Highlight(); return true;
         }
         internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
+        internal bool TryRowTextForTest(int page, string name, out string text)
+        {
+            foreach (var r in _rows[page])
+                if (r.Name == name) { text = r.Button?.text ?? r.Text ?? ""; return true; }
+            text = null; return false;
+        }
+        internal bool FocusAndStepRowForTest(int page, string name, int step)
+        {
+            foreach (var r in _rows[page])
+            {
+                if (r.Name != name) continue;
+                FocusRow(page, r);
+                if (_pages[page].panel != null) _pages[page].ScrollTo(r.Element);
+                if (step != 0) Change(r, step);
+                return true;
+            }
+            return false;
+        }
 
         private int FirstEnabled(int page)
         {

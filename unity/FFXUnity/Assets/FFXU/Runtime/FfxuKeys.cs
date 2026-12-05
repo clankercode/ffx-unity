@@ -12,7 +12,7 @@ namespace FFXU.Runtime
     {
         QuickSave, Settings, SpeedDown, SpeedUp, FpsHud, RoomMap, CameraNext, SoundReplacements, SkipMovie,
         CameraLock, OwnConfirm, OwnCancel, OwnMenu, MoveForward, MoveLeft, MoveBack, MoveRight, FreeDown, FreeUp,
-        Menu, OperationsMenu, SpeedChord, SkipScene, FrameTimes, DeveloperPanel,
+        Menu, OperationsMenu, SpeedChord, SkipScene, FrameTimes, DeveloperPanel, DebugLauncher,
     }
 
     /// <summary>
@@ -55,8 +55,8 @@ namespace FFXU.Runtime
     /// game's bindings (<see cref="Conflict"/>, <see cref="GameConflict"/>).
     /// <para>Fixed: Esc (the way back from every screen, this one included), the operations menu's <c>\</c> double tap (a
     /// single tap is the game's key: a chord of timing, not a key), the Ctrl+Shift chords (speed and the scene skip:
-    /// chords of the game's arrows), and the developer keys F9 and F12 (developer tools, kept where the developer
-    /// docs and habits have them).</para>
+    /// chords of the game's arrows), and the developer keys F9, F12 and <c>~</c> (developer tools, kept where
+    /// the developer docs and habits have them; <c>~</c> is the debug launcher, lane B44).</para>
     /// </summary>
     internal static class FfxuKeys
     {
@@ -89,6 +89,8 @@ namespace FFXU.Runtime
             Fixed(FfxuAction.SkipScene, "skip-scene", "Skip a scene", Key.None, "Ctrl+Shift+→"),
             Fixed(FfxuAction.FrameTimes, "frame-times", "Frame times (developer)", Key.F9, "F9"),
             Fixed(FfxuAction.DeveloperPanel, "developer", "Developer panel", Key.F12, "F12 · Shift+F12"),
+            // lane B44: the debug launcher (dev builds). DIK 0x29: the game's default table binds nothing to it.
+            Fixed(FfxuAction.DebugLauncher, "debug-launcher", "Debug launcher (developer)", Key.Backquote, "~"),
         };
 
         private static FfxuKeyInfo Always(FfxuAction a, string id, string label, Key key, string? pad = null) =>
@@ -97,17 +99,17 @@ namespace FFXU.Runtime
             new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Scope = scope };
         private static FfxuKeyInfo Fixed(FfxuAction a, string id, string label, Key key, string shown, string? pad = null) =>
             new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Pad = pad, Rebindable = false,
-                Withheld = key is Key.Escape or Key.F9 or Key.F12, Fixed = shown };
+                Withheld = key is Key.Escape or Key.F9 or Key.F12 or Key.Backquote, Fixed = shown };
 
         internal static FfxuKeyInfo Info(FfxuAction a) => Table[(int)a];
 
-        /// <summary>Keys no rebind may take: the fixed ones and F7 and F11 (gd-ffx's Remaster and Fullscreen keys,
+        /// <summary>Keys no rebind may take: the fixed ones (~ included) and F7 and F11 (gd-ffx's Remaster and Fullscreen keys,
         /// still kept from the game).</summary>
-        internal static bool Reserved(Key key) => key is Key.Escape or Key.Backslash or Key.F7 or Key.F9 or Key.F11 or Key.F12;
+        internal static bool Reserved(Key key) => key is Key.Escape or Key.Backslash or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote;
         private static bool Modifier(Key key) => key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl
             or Key.LeftAlt or Key.RightAlt or Key.LeftMeta or Key.RightMeta or Key.ContextMenu;
-        /// <summary>Kept from the game whatever the table says (Escape, gd-ffx's F7 and F11, F9, F12).</summary>
-        private static bool FixedWithheld(Key key) => key is Key.Escape or Key.F7 or Key.F9 or Key.F11 or Key.F12;
+        /// <summary>Kept from the game whatever the table says (Escape, gd-ffx's F7 and F11, F9, F12, ~).</summary>
+        private static bool FixedWithheld(Key key) => key is Key.Escape or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote;
 
         /// <summary>The game's keys outside the Controls page's actions, from its default table (F1-F4 the boosters, F5
         /// the HUD, A, Q, Home and End its PC buttons): a key FFXU withholds can't be one of them.</summary>
@@ -181,7 +183,7 @@ namespace FFXU.Runtime
                 if (ScanCode.Of(key) == scan) return "FFXU: reserved (" + key + ")";
             return null;
         }
-        private static readonly Key[] FixedKeys = { Key.Escape, Key.F7, Key.F9, Key.F11, Key.F12 };
+        private static readonly Key[] FixedKeys = { Key.Escape, Key.F7, Key.F9, Key.F11, Key.F12, Key.Backquote };
 
         /// <summary>Binds <paramref name="a"/> to <paramref name="key"/> unless something holds it (then
         /// <paramref name="conflict"/> says what, and nothing changes).</summary>

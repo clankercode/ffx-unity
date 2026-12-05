@@ -340,8 +340,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     A battle tutorial window now sits bottom-centre, as the game places it, not in the top left. A known Al Bhed
     Primer letter shows in pink: on a Primer pickup line, say if that pink matches the game's. On a number entry
     the digit you're on is marked. Fight a tutorial (the one on Besaid) and check the window sits at the bottom
-    and stays readable. At 1280×720 its right edge overlaps the party panel by about 25 px; say if that gets in
-    the way.
+    and stays readable. At 16:9 a bottom subtitle now moves left to clear the party panel by 12 px (lane
+    ui-small, landed 72d16f9; it was 27 px over); at wider shapes it stays where the game puts it.
     Result:
 
 52. **Underwater look in Remastered** (lane R8; landed 2e032c8; in the first build after 047). In Remastered the
@@ -353,8 +353,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 53. **Skip FMV button** (lane B60; landed 06c3704; in the first build after 047). While a movie plays, move the
     mouse: a "Skip FMV" button shows in the lower left, in both looks, and hides again after 2.5 s without a
-    move. Click it and the movie ends where the game lets it be skipped. `--skip-fmv=off` turns it off; the
-    Settings row comes later. Try the opening movie or the Luca one (dev save 22).
+    move. Click it and the movie ends where the game lets it be skipped. `--skip-fmv=off` turns it off, and so
+    does Settings › Graphics › Movies › "Skip FMV button" (lane ui-small, landed 72d16f9; it shows "(command line)"
+    when `--skip-fmv` overrides it). Try the opening movie or the Luca one (dev save 22).
     Result:
 
 54. **Soft ground shadows under characters** (lane B57; landed 9f9c9ce; in the first build after 048). In
@@ -369,6 +370,42 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     minimap's edge; a closed one stays solid gold. It's read from the chest itself, so it stays right after a
     reload. Open a chest on Besaid (dev save 6 has two), then save and load. A chest with rewards left (the Kilika
     temple one) stays closed until it's empty.
+    Result:
+
+56. **The sphere grid screen, and a skippable sphere grid tutorial** (lane B32; landed 6fec6c8; in the first build
+    after 049). Open the sphere grid from the field menu: FFXU draws the grid around the cursor and follows it,
+    zooms in three steps, and shows the game's own panels and node help. On the Al Bhed ship, Rikku's sphere grid
+    tutorial now skips with Ctrl+Shift+Right like any other cutscene, ending with you in control. Try your saves 33
+    and 34 (the ship), and the grid on any save. Say if a panel shows a raw `#id` instead of a name.
+    Result:
+
+57. **More plant life in Remastered: ground cover, moss, bushes, sea grass, detail** (lane R9 `flora`; landed
+    559f8bf; in the first build after 050). The checks after your foliage feedback (item 42): the wind now scales
+    with a plant's size (tall trees sway less than grass), light comes through leaves from any side, and five new
+    layers grow by rules: ferns and clover on grassy ground and path edges; moss and lichen on damp stone and cliffs
+    (never on paths, sand, towns or indoors); fuller bushes and fern crowns; sea grass, kelp and coral under water;
+    wildflowers and fallen leaves near the camera. Walk Besaid's beach, the crossroads, the valley (under water) and
+    the village, then Kilika's woods (developer save 15). Settings › Graphics, "Foliage": Low halves the density and
+    drops the near detail. Your gallery picks (keep / change / drop per layer) are still open at
+    `http://x-boss:10435/ffxu/flora/index.html`. GPU +0.34 ms at the crossroads with everything on.
+    Result:
+
+58. **The opening's black and credits, a Remastered campfire, smooth fires at speed** (lane B59 `intro-fire`;
+    landed 1f23496; in the first build after 050). Start a new game with "Skip intro" off. The opening now starts on
+    black with the game's title-card credits, then fades in. In Remastered the campfire is a soft layered flame with
+    embers and firelight on the ground, and Kilika's braziers (developer save 18, the temple) get the same flame; the
+    S.S. Liki's lamps stay the game's. The pyreflies there are FFXU's own (the ones from build 033). At ×2 and up,
+    animated textures blend between frames instead of flashing. `--fire=off` on the command line brings back the
+    game's fire (no Settings row yet). Say if the pyreflies are too many: ours are far denser than the game's (compare
+    `http://x-boss:10435/ffxu/intro-pyreflies/index.html`); toning them down is a one-line change.
+    Result:
+
+59. **A debug launcher on `~`, and a test helper with a Cloisters tab** (lane B44 `debug-launcher`; landed b25e548;
+    in the first build after 050). Press `~` anywhere (developer builds only): a launcher opens with the debug tools,
+    and "Test helper" opens a window whose first tab is Cloisters. Pick a cloister: "Warp to it" puts you at its
+    door; "Warp + skip" solves it with or without the Destruction Sphere. Try Kilika and Djose (both pass on the
+    test box); Bevelle and Zanarkand weren't run live yet. Besaid needs "Keep" from a run of your own save (no
+    developer save walks there). Esc closes it; the game sees no keys while it is open.
     Result:
 
 ## Done
