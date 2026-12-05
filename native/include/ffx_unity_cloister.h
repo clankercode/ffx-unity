@@ -23,7 +23,8 @@
  *   26..28 u16 started_room
  *   28     u8  step_index
  *   29     u8  step_count
- *   30..32 reserved
+ *   30     u8  chest_bits (raw g_SaveData + 0xc5c)
+ *   31     reserved
  *   32..36 u32 visit
  *   36..40 u32 vcount
  *   40..64 reserved

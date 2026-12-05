@@ -343,6 +343,7 @@ pub struct LiveState {
     pub any_msg_open: bool,
     pub choice_open: bool,
     pub chest_open: bool,
+    pub chest_bits: u8,
     pub vcount: u32,
     pub stalled: bool,
     pub progress_hash: u64,
@@ -387,6 +388,7 @@ pub fn read_live<S: Source>(source: &S, update: u32, scan_workers: bool) -> Live
     let room: u16 = mem.read(SAVE_DATA);
     let map: u16 = mem.read(CURRENT_MAP);
     let story: u16 = mem.read(SAVE_DATA + STORY_OFF);
+    let chest_bits: u8 = mem.read(SAVE_DATA + CHEST_OFF);
     let trial = trial_for_room(room);
     if trial.is_none() && !scan_workers {
         return LiveState {
@@ -394,6 +396,7 @@ pub fn read_live<S: Source>(source: &S, update: u32, scan_workers: bool) -> Live
             room,
             map,
             story,
+            chest_bits,
             ..LiveState::default()
         };
     }
@@ -459,6 +462,7 @@ pub fn read_live<S: Source>(source: &S, update: u32, scan_workers: bool) -> Live
         any_msg_open,
         choice_open,
         chest_open,
+        chest_bits,
         vcount,
         stalled,
         progress_hash,
@@ -599,6 +603,7 @@ pub struct Record {
     pub started_room: u16,
     pub step_index: u8,
     pub step_count: u8,
+    pub chest_bits: u8,
     pub visit: u32,
     pub vcount: u32,
 }
@@ -625,6 +630,7 @@ pub fn encode(r: &Record) -> [u8; BYTES] {
     b[26..28].copy_from_slice(&r.started_room.to_le_bytes());
     b[28] = r.step_index;
     b[29] = r.step_count;
+    b[30] = r.chest_bits;
     b[32..36].copy_from_slice(&r.visit.to_le_bytes());
     b[36..40].copy_from_slice(&r.vcount.to_le_bytes());
     b
@@ -1194,6 +1200,7 @@ impl Machine {
             started_room: self.run.map_or(self.last_started_room, |r| r.room),
             step_index: self.run.map_or(0, |r| r.step as u8),
             step_count: active_trial.map_or(0, |t| t.steps.len() as u8),
+            chest_bits: live.chest_bits,
             visit: self.visit,
             vcount: live.vcount,
         };
@@ -1746,6 +1753,7 @@ mod tests {
             started_room: 122,
             step_index: 1,
             step_count: 1,
+            chest_bits: 1,
             visit: 7,
             vcount: 420,
         };
@@ -1757,7 +1765,7 @@ mod tests {
         assert_eq!((b[12], b[13], b[14], b[15], b[16], b[17], b[18], b[19]), (1, 1, 1, 0, 1, 2, 0, FLAG_PLAYER_CONTROL | FLAG_PRIZE_TAKEN));
         assert_eq!(u16::from_le_bytes([b[20], b[21]]), 122);
         assert_eq!(u16::from_le_bytes([b[24], b[25]]), 160);
-        assert_eq!((b[28], b[29]), (1, 1));
+        assert_eq!((b[28], b[29], b[30]), (1, 1, 1));
         assert_eq!(u32::from_le_bytes([b[32], b[33], b[34], b[35]]), 7);
         assert_eq!(u32::from_le_bytes([b[36], b[37], b[38], b[39]]), 420);
         assert!(b[40..].iter().all(|&x| x == 0));
