@@ -292,6 +292,9 @@ namespace FFXU.Runtime.Effects
                 if (Remaster.EffectReplacements.Skips(id, fxOwner))
                 {
                     Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
+                    // lane B67: F7 can bring the game's own draw back at any frame; its texture and material are made
+                    // now (not drawn) so the Classic frames after a press create nothing
+                    if (Looks.LiveLook.Switchable) WarmSkipped(d, update, fetch);
                     continue;
                 }
                 if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
@@ -407,6 +410,19 @@ namespace FFXU.Runtime.Effects
         internal static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
 
         internal static bool Unset(Color c) => !(c.r >= -.001f && c.r <= 8 && c.g >= -.001f && c.g <= 8 && c.b >= -.001f && c.b <= 8 && c.a >= -.001f && c.a <= 8);
+
+        /// <summary>Lane B67: the material (and texture) a skipped draw would take, made ahead and kept, not drawn.</summary>
+        private void WarmSkipped(Draw d, uint update, TextureFetcher fetch)
+        {
+            var state = LookOf(d, Capture.Blends);
+            if (state.Mask == 0) return;
+            string textureKey = state.Textured ? d.Texture : "";
+            if (state.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) return;
+            bool pending = _pending;
+            MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch);
+            // a load in flight must not rebuild the drawn capture every frame for a draw it doesn't show
+            _pending = pending;
+        }
 
         private Material MaterialFor(string name, Look l, bool linear, uint update, TextureFetcher fetch)
         {
