@@ -151,20 +151,21 @@ Measure frame rates with a GPU run on test-box (the plain `run` above): hidden r
 
 ## Game frames at speed
 
-`--selftest-game-frames=DIR` (with `--devsave=N`) records what every drawn frame showed at each game speed and frame rate cap, to see what steps above ×1. A battle from developer save 7 at each speed:
+`--selftest-game-frames=DIR` (with `--devsave=N`) records what every drawn frame showed at each game speed and frame rate cap, to see what steps above ×1. A battle from developer save 7, old drawing against new at each speed:
 
 ```sh
 tools/test-box.sh (not published) run --timeout 330 -- --devsave=7 --language=en --assume-focus --selftest-timeout=310 \
   --selftest-game-frames=ab1 --frames-seconds=4 --frames-clip=180 \
-  --frames-plan=7b@1@60,7b@2@60,7b@4@120
+  --frames-plan=7b@1@60@old,7b@1@60,7b@2@60@old,7b@2@60,7b@4@120@old,7b@4@120
 tools/test-box.sh (not published) fetch <stamp>/data/ab1
 ```
 
-- `--frames-plan` lists runs as `save[b]@speed@fps`: it loads each developer save, `b` starts a fresh battle there (Besaid's 3,0,0, which `--frames-battle=F,G,N` changes). Without a plan, `--frames-speeds`, `--frames-fps`, `--frames-walk` (rooms as in the room animation check) and `--frames-battle` set one save's runs.
+- `--frames-plan` lists runs as `save[b]@speed@fps[@old]`: it loads each developer save, `b` starts a fresh battle there (Besaid's 3,0,0, which `--frames-battle=F,G,N` changes), and `@old` draws that run as before this work: the newest update each frame, effects not blended, the fixed cut limits (the flags `--no-frame-cursor`, `--no-fx-blend` and `--fixed-cut-limits` do the same for a whole run). Without a plan, `--frames-speeds`, `--frames-fps`, `--frames-walk` (rooms as in the room animation check) and `--frames-battle` set one save's runs.
 - `DIR/LABEL.csv` has one row per drawn frame: the update drawn and the newest, the blend alpha, logic ticks, the effect capture shown (update, draws, vertices, centre, UV sum, texture hash), the game clock, texture animation frames, camera, a character and a bone, map objects moved, cuts and characters blended.
 - The summary line per run gives updates per drawn frame, effect captures drawn of those made, effect texture frames skipped, how often each track stood still while moving (the step measure: a track that moves every other frame is still in half its moving frames), logic ticks per update, the host's update time (mean and p95), and the speed asked, running and the game clock's rate.
 - `--frames-clip=N` keeps the last N frames as pictures, at half size (`--frames-clip-scale=1` for full size); with `dt` 16.7 ms apart they encode at real speed with `ffmpeg -framerate 60`.
 - Measure on test-box with the GPU shared, or `--exclusive` (at most 300 s) for a cost figure.
+- What the run measures, above ×1 only (at ×1 and below, and paused, the newest update is drawn each frame as before, nothing is blended and the cut and warp limits are the one-tick ones): effects and texture animations step through the updates one a drawn frame, at most one behind the newest; matched effect draws blend their positions and colours (never UVs) from the capture shown before; the camera's turn and field-of-view limits and the warp limits scale with the game ticks an update folds (at most 9). The camera's distance limit (100 units) does not: a cut moves it further than it moves in 9 ticks.
 
 ## Sound buses at game speed
 

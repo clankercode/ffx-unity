@@ -92,17 +92,55 @@ namespace FFXU.Runtime.Effects
 
         internal EffectDrawView() => _mesh.MarkDynamic();
 
-        internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch)
+        /// <summary>
+        /// Lane B27: the update whose capture is drawn. Updates come in bursts above 1× (two between drawn frames, then
+        /// none), so the capture steps one update a drawn frame, at most one behind the newest, instead of jumping to
+        /// the newest: every effect texture frame is shown where the display keeps up with the game. At 1× it is the
+        /// newest, as before.
+        /// </summary>
+        private UpdateCursor _cursor = UpdateCursor.Start;
+        private long _wanted = -1;
+        /// <summary>Lane B27, for the checks: the update drawn and the newest when it was chosen.</summary>
+        internal (long Drawn, long Newest) Cursor => (_cursor.Shown, _newest);
+        private long _newest = -1;
+        /// <summary>Lane B27: <c>--no-frame-cursor</c> draws the newest capture each frame (the old way, for the before clip).</summary>
+        internal static bool NoCursor = GameSettings.Flag("no-frame-cursor");
+
+        /// <summary>Lane B27: the effects' geometry moved between captures above 1× (positions and colours, not UVs).</summary>
+        private readonly EffectBlend _blend = new();
+        private int _usedIndices;
+        // the blend last uploaded: a frame at the same moment (alpha held at 1 until the next update) uploads nothing
+        private float _uploadedAlpha = -1;
+        /// <summary>Lane B27: <c>--no-fx-blend</c> draws each capture's geometry as it is (the old way).</summary>
+        internal static bool NoBlend = GameSettings.Flag("no-fx-blend");
+        /// <summary>Lane B27, for the checks: draws of the shown capture blended from the one before.</summary>
+        internal int Blended => _blend.Blending ? _blend.Matched : 0;
+
+        /// <summary>
+        /// One drawn frame. <paramref name="alpha"/> is where between the last two game updates this frame is (the
+        /// characters' blend) and <paramref name="speed"/> the speed the game runs at: above 1× the capture's geometry
+        /// is blended from the capture shown before it by <paramref name="alpha"/>; at 1× it is drawn as it is.
+        /// </summary>
+        internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha = 1, double speed = 1)
         {
             if (Disabled || !_shader) return;
-            bool fresh = decoded != _seen || _level != state.World.Level;
+            if (_level != state.World.Level) { _cursor.Reset(); _blend.Reset(); }
+            bool blend = !NoBlend && UpdateCursor.Steps(speed);
+            // back at 1× (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
+            // is drawn again as the game has it, whether or not a new capture comes this frame
+            if (!blend && _blend.Stop()) _pending = true;
+            _newest = state.Update;
+            long wanted = NoCursor ? state.Update : _cursor.Next(state.Update, speed);
+            bool fresh = decoded != _seen || _level != state.World.Level || wanted != _wanted;
             if (fresh)
             {
-                _seen = decoded; _level = state.World.Level;
-                bool valid = ReadCapture(game, state.Update);
+                _seen = decoded; _level = state.World.Level; _wanted = wanted;
+                bool valid = ReadCapture(game, (uint)wanted);
                 // The ABI can fall back to the latest capture if this update is not ready.
                 // Owners must always be fetched for the update actually decoded.
-                if (!valid || Capture.Update < state.Update) _seen = -1;
+                if (!valid || Capture.Update < wanted) _seen = -1;
+                // the update asked for was no longer kept: the cursor goes on from what was drawn
+                if (valid && Capture.Update != wanted && !NoCursor) _cursor.Showed(Capture.Update);
                 _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
                 _fxOwnersLength = valid && Remaster.EffectReplacements.AnyOn ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
                 // Lane R1: when the update asked for is no longer kept, the game hands out its newest capture,
@@ -114,7 +152,7 @@ namespace FFXU.Runtime.Effects
                     if (owned >= 0 && owned != Capture.Update)
                     {
                         valid = ReadCapture(game, (uint)owned);
-                        if (!valid || Capture.Update < state.Update) _seen = -1;
+                        if (!valid || Capture.Update < wanted) _seen = -1;
                         _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
                         _fxOwnersLength = valid ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
                         FxOwnerRetakes++;
@@ -124,9 +162,30 @@ namespace FFXU.Runtime.Effects
                 CaptureChosen?.Invoke(game, state);
                 Remaster.EffectReplacements.BeginCapture();
                 Revision++;
+                if (valid) _blend.Begin(Capture, blend); else _blend.Reset();
             }
-            else if (!_pending) return;
-            Build(state.Update, fetch);
+            else if (!_pending)
+            {
+                // the same capture, a frame later: only its blended geometry moves
+                if (_blend.Blending && _usedIndices > 0 && Mathf.Clamp01(alpha) != _uploadedAlpha) Reupload(alpha);
+                return;
+            }
+            Build((uint)wanted, fetch, alpha);
+        }
+
+        /// <summary>The shown capture's parts again, with its geometry blended <paramref name="alpha"/> of the way.</summary>
+        private void Reupload(float alpha)
+        {
+            _uploadedAlpha = Mathf.Clamp01(alpha);
+            _blend.Blend(Capture, alpha);
+            Sanitise(_blend.Positions, Capture.VertexCount);
+            Upload(_mesh, _blend.Positions, _blend.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
+        }
+
+        private static void Sanitise(Vector3[] positions, int count)
+        {
+            for (int i = 0; i < count; i++)
+                if (!ValidPoint(positions[i])) positions[i] = Vector3.zero;
         }
 
         private bool ReadCapture(FfxGame game, uint update)
@@ -138,7 +197,7 @@ namespace FFXU.Runtime.Effects
             return false;
         }
 
-        private void Build(uint update, TextureFetcher fetch)
+        private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
             _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
             int used = 0, drawn = 0, textured = 0;
@@ -180,9 +239,10 @@ namespace FFXU.Runtime.Effects
                 else _parts.Add((material, d.Pass, first, used - first, topology));
             }
             Shown = (drawn, textured, update);
+            _usedIndices = used;
             if (used == 0) return;
-            for (int i = 0; i < Capture.VertexCount; i++)
-                if (!ValidPoint(Capture.Positions[i])) Capture.Positions[i] = Vector3.zero;
+            Sanitise(Capture.Positions, Capture.VertexCount);
+            if (_blend.Blending) { Reupload(alpha); return; }
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
         }
 
@@ -242,9 +302,12 @@ namespace FFXU.Runtime.Effects
         private static bool ValidVertex(Frame capture, int i) =>
             ValidPoint(capture.Positions[i]) && (KeepUnset || !Unset(capture.Colours[i]));
 
-        private static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
+        /// <summary>Lane B27: a kept vertex the effects' blend may start from (what <see cref="ValidVertex"/> draws).</summary>
+        internal static bool Blendable(Vector3 p, Color c) => ValidPoint(p) && (KeepUnset || !Unset(c));
 
-        private static bool Unset(Color c) => !(c.r >= -.001f && c.r <= 8 && c.g >= -.001f && c.g <= 8 && c.b >= -.001f && c.b <= 8 && c.a >= -.001f && c.a <= 8);
+        internal static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
+
+        internal static bool Unset(Color c) => !(c.r >= -.001f && c.r <= 8 && c.g >= -.001f && c.g <= 8 && c.b >= -.001f && c.b <= 8 && c.a >= -.001f && c.a <= 8);
 
         private Material MaterialFor(string name, Look l, bool linear, uint update, TextureFetcher fetch)
         {

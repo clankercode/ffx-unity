@@ -131,9 +131,10 @@ namespace FFXU.Runtime.Effects
             int loaded = GameSettings.Int("devsave", 0);
             foreach (var entry in plan.Split(','))
             {
-                // a trailing "@old" only labels the run here; lane B27 turns its drawing fixes off for it
+                // a trailing "@old" measures with B27's fixes off (the before)
                 string spec = entry.EndsWith("@old", StringComparison.Ordinal) ? entry.Substring(0, entry.Length - 4) : entry;
                 bool old = spec.Length != entry.Length;
+                EffectDrawView.NoCursor = EffectDrawView.NoBlend = GameStateView.FixedLimits = old;
                 var p = spec.Split('@');
                 bool battle = p[0].EndsWith("b", StringComparison.Ordinal);
                 if (p.Length != 3 || !int.TryParse(p[0].TrimEnd('b'), out int save)
@@ -172,8 +173,6 @@ namespace FFXU.Runtime.Effects
             Finish(true, summary.ToString());
         }
         private string _label = "";
-        /// <summary>A jump of more updates than this between two drawn captures (a load, a stall) is not counted as skipped.</summary>
-        private const long LongGap = 8;
 
         /// <summary>The walk to the room asked for, then the battle asked for, then the wait asked for.</summary>
         private IEnumerator Prepare(GameHost host, Func<bool> late)
@@ -260,7 +259,7 @@ namespace FFXU.Runtime.Effects
             double gameTimeFrom = host.View.Current?.GameTime ?? 0;
             double ticksFrom = LastTicks(host);
             int frames = 0, kept = 0, cuts = 0, actorFrames = 0, blendedFrames = 0;
-            long lastCapture = -1, skippedCaptures = 0, madeCaptures = 0;
+            long lastCapture = -1, skippedCaptures = 0, madeCaptures = 0, blendedDraws = 0;
             long cutUpdate = -1;
             double start = Time.realtimeSinceStartupAsDouble;
             RenderTexture? rt = null, small = null;
@@ -287,9 +286,10 @@ namespace FFXU.Runtime.Effects
                 if (capture != null && capture.Draws.Count > 0)
                 {
                     long drawnUpdate = capture.Update;
-                    if (lastCapture >= 0 && drawnUpdate > lastCapture + 1 && drawnUpdate - lastCapture <= LongGap)
+                    if (lastCapture >= 0 && drawnUpdate > lastCapture + 1 && drawnUpdate - lastCapture <= UpdateCursor.LongGap)
                         skippedCaptures += drawnUpdate - lastCapture - 1;
-                    if (lastCapture >= 0 && drawnUpdate > lastCapture && drawnUpdate - lastCapture <= LongGap) madeCaptures += drawnUpdate - lastCapture;
+                    if (lastCapture >= 0 && drawnUpdate > lastCapture && drawnUpdate - lastCapture <= UpdateCursor.LongGap) madeCaptures += drawnUpdate - lastCapture;
+                    if (drawnUpdate != lastCapture) blendedDraws += draw!.Blended;
                     lastCapture = drawnUpdate;
                 }
                 Vector3 centroid = Vector3.zero;
@@ -383,7 +383,7 @@ namespace FFXU.Runtime.Effects
             uint captures = (draw?.Capture.Update ?? 0) - firstCapture;
             var line = new StringBuilder(FormattableString.Invariant(
                 $" {name}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates ({updates / elapsed:F1}/s), updates per drawn frame {{{hist}}}, {shownCaptures.Count} effect capture(s) drawn of {captures} made, {cuts} cut(s), characters blended in {blendedFrames} of {actorFrames};"));
-            line.Append(FormattableString.Invariant($" effect texture frames skipped {skippedCaptures} of {madeCaptures} ({(madeCaptures > 0 ? 100.0 * skippedCaptures / madeCaptures : 0):F0}%)"));
+            line.Append(FormattableString.Invariant($" effect texture frames skipped {skippedCaptures} of {madeCaptures} ({(madeCaptures > 0 ? 100.0 * skippedCaptures / madeCaptures : 0):F0}%), {blendedDraws} draw(s) blended;"));
             foreach (var t in tracks) line.Append(' ').Append(Still(t.Name, t.Values));
             line.Append(' ').Append(StillCount("map objects", objectsMoved)).Append(' ').Append(Changes("texture animation frames", shownTex));
             // the host's own view of the same seconds: logic ticks (Sg_MainLoop calls) per update, the update's cost

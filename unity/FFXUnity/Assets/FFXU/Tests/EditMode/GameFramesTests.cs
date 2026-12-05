@@ -1,4 +1,4 @@
-// FFXU (lane B27, game-frames): the recorder's step measure (and, with the drawing work, the time and blend logic).
+// FFXU (lane B27, game-frames): the time and blend logic that keeps the picture smooth above 1×.
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime;
@@ -8,6 +8,272 @@ using UnityEngine;
 
 public sealed class GameFramesTests
 {
+    // ---- UpdateCursor ---------------------------------------------------------------------------------------------
+
+    /// <summary>The updates shown, one drawn frame each, for the newest update the game had at each frame.</summary>
+    private static List<long> Shown(params long[] newest)
+    {
+        var cursor = UpdateCursor.Start;
+        var shown = new List<long>();
+        foreach (long n in newest) shown.Add(cursor.Next(n));
+        return shown;
+    }
+
+    [Test]
+    public void AtOneUpdateAFrameOrLessTheNewestIsShown()
+    {
+        // ×1 at 60 fps: a new update every other frame
+        CollectionAssert.AreEqual(new long[] { 10, 10, 11, 11, 12, 12, 13 }, Shown(10, 10, 11, 11, 12, 12, 13));
+        // ×2 at 60 fps with the game keeping exact time: one a frame
+        CollectionAssert.AreEqual(new long[] { 10, 11, 12, 13, 14 }, Shown(10, 11, 12, 13, 14));
+    }
+
+    [Test]
+    public void ABurstOfTwoUpdatesIsShownOneAFrame()
+    {
+        // ×2 at 60 fps as measured: {0, 1, 2} updates between frames, about one a frame on average. Drawing the newest
+        // skipped 12 and 15; the cursor shows every update once
+        CollectionAssert.AreEqual(new long[] { 10, 11, 12, 13, 13, 14, 15, 16 }, Shown(10, 11, 13, 13, 13, 14, 16, 16));
+    }
+
+    [Test]
+    public void TheCursorStaysAtMostOneUpdateBehind()
+    {
+        // the game runs ahead of the display (×4 at 60 fps: two updates every frame): never more than one behind
+        var shown = Shown(10, 12, 14, 16, 18);
+        CollectionAssert.AreEqual(new long[] { 10, 11, 13, 15, 17 }, shown);
+        long[] newest = { 10, 12, 14, 16, 18 };
+        for (int i = 0; i < shown.Count; i++) Assert.LessOrEqual(newest[i] - shown[i], UpdateCursor.MaxBehind);
+    }
+
+    [Test]
+    public void ALongGapOrAGoingBackJumpsToTheNewest()
+    {
+        // a load or a stall: the cursor doesn't replay the updates in between
+        CollectionAssert.AreEqual(new long[] { 10, 11, 40, 41 }, Shown(10, 11, 40, 41));
+        // a new room counts from lower numbers: shown at once
+        CollectionAssert.AreEqual(new long[] { 100, 101, 5, 6 }, Shown(100, 101, 5, 6));
+    }
+
+    [Test]
+    public void ResetAndShowedSetWhereTheCursorGoesOn()
+    {
+        var cursor = UpdateCursor.Start;
+        Assert.AreEqual(10, cursor.Next(10));
+        Assert.AreEqual(11, cursor.Next(12));
+        cursor.Showed(12); // the update asked for was gone: the newest kept was drawn
+        Assert.AreEqual(13, cursor.Next(13));
+        cursor.Reset();
+        Assert.AreEqual(20, cursor.Next(20));
+        Assert.AreEqual(-1, UpdateCursor.Start.Shown);
+    }
+
+    [Test]
+    public void AtOneTimesAndBelowTheCursorAlwaysShowsTheNewest()
+    {
+        // review: at 1× the host can still hand over two updates between frames (a late update, a hitch); the cursor
+        // must not hold the picture one update back there (1× unchanged by B27), nor paused or below 1×
+        foreach (double speed in new[] { 1.0, 0.5, 0.0 })
+        {
+            var cursor = UpdateCursor.Start;
+            var shown = new List<long>();
+            foreach (long n in new long[] { 10, 12, 12, 14, 15, 15 }) shown.Add(cursor.Next(n, speed));
+            CollectionAssert.AreEqual(new long[] { 10, 12, 12, 14, 15, 15 }, shown, $"at x{speed}");
+        }
+        Assert.IsFalse(UpdateCursor.Steps(1));
+        Assert.IsTrue(UpdateCursor.Steps(2));
+        // above 1× the same bursts are stepped through
+        var fast = UpdateCursor.Start;
+        Assert.AreEqual(10, fast.Next(10, 2));
+        Assert.AreEqual(11, fast.Next(12, 2));
+        // and back at 1× it catches up at once
+        Assert.AreEqual(12, fast.Next(12, 1));
+    }
+
+    // ---- GameStateView.IsCut ------------------------------------------------------------------------------------------
+
+    /// <summary>A snapshot whose camera stands at <paramref name="x"/> on the x axis, turned <paramref name="degrees"/> about y.</summary>
+    private static Snapshot CameraAt(float x, float degrees = 0)
+    {
+        var s = new Snapshot();
+        s.Camera.Valid = true;
+        s.Camera.FovY = 1;
+        float c = Mathf.Cos(degrees * Mathf.Deg2Rad), n = Mathf.Sin(degrees * Mathf.Deg2Rad);
+        // CameraTransform's layout: basis X = (w3, w7, w11), Y = (w0, w1, w2), Z = (w4, w5, w6), origin (w8, w9, w10)
+        var w = s.Camera.World;
+        w[3] = c; w[7] = 0; w[11] = -n;
+        w[0] = 0; w[1] = 1; w[2] = 0;
+        w[4] = n; w[5] = 0; w[6] = c;
+        w[8] = x; w[9] = 0; w[10] = 0;
+        return s;
+    }
+
+    [Test]
+    public void ACameraJumpIsACutAtEverySpan()
+    {
+        // review: save 7's battle cuts move the camera 146-160 units; scaling the 100-unit limit by the ticks folded
+        // into an update (9 at ×4) made it 900, and ×4 runs saw no cuts at all (characters blended through them)
+        Assert.IsTrue(GameStateView.IsCut(CameraAt(0), CameraAt(150), 1));
+        Assert.IsTrue(GameStateView.IsCut(CameraAt(0), CameraAt(150), GameStateView.MostTicks));
+        Assert.IsFalse(GameStateView.IsCut(CameraAt(0), CameraAt(30), GameStateView.MostTicks), "a camera moving fast is no cut");
+        // the turn limit still widens with the span: 60° in 9 ticks is a pan, in one tick a cut
+        Assert.IsTrue(GameStateView.IsCut(CameraAt(0), CameraAt(0, 60), 1));
+        Assert.IsFalse(GameStateView.IsCut(CameraAt(0), CameraAt(0, 60), GameStateView.MostTicks));
+    }
+
+    // ---- GameStateView.TicksBetween ---------------------------------------------------------------------------------
+
+    private static Snapshot At(double gameTime) => new Snapshot { GameTime = gameTime };
+
+    [Test]
+    public void AnUpdateOfOneTickKeepsTheLimitsAsTheyWere()
+    {
+        Assert.AreEqual(1f, GameStateView.TicksBetween(At(10), At(10 + 1 / 30.0)));
+        // the clock between two updates wanders a little around one tick
+        Assert.AreEqual(1f, GameStateView.TicksBetween(At(10), At(10 + 1.4 / 30.0)));
+        Assert.AreEqual(1f, GameStateView.TicksBetween(At(10), At(10)));
+        Assert.AreEqual(1f, GameStateView.TicksBetween(null, At(10)));
+    }
+
+    [Test]
+    public void AnUpdateThatFoldsTicksWidensTheLimitsUpToTheGamesCap()
+    {
+        Assert.AreEqual(3f, GameStateView.TicksBetween(At(10), At(10 + 3 / 30.0)));
+        Assert.AreEqual(9f, GameStateView.TicksBetween(At(10), At(10 + 0.3)));
+        // Sg_FrameSync never runs more than 0.3 s in one update: a longer gap is still at most 9
+        Assert.AreEqual(GameStateView.MostTicks, GameStateView.TicksBetween(At(10), At(12)));
+    }
+
+    // ---- EffectBlend -------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A capture of quads: (key, x) per draw, each draw one quad of 4 vertices at x, with texture "t", its colour's red
+    /// x / 100 (the game's colours above 8 are unset, never drawn nor blended from).
+    /// </summary>
+    private static EffectDrawView.Frame Capture(uint update, params (ulong Key, float X, string Texture)[] draws)
+    {
+        var f = new EffectDrawView.Frame();
+        SetUpdate(f, update);
+        foreach (var (key, x, texture) in draws)
+        {
+            int first = f.VertexCount;
+            EffectDrawView.Grow(ref f.Positions, first + 4); EffectDrawView.Grow(ref f.Colours, first + 4); EffectDrawView.Grow(ref f.Uvs, first + 4);
+            for (int k = 0; k < 4; k++)
+            {
+                f.Positions[first + k] = new Vector3(x + (k & 1), k >> 1, 0);
+                f.Colours[first + k] = new Color(x / 100f, 0, 0, 1);
+                f.Uvs[first + k] = new Vector2(x, k);
+            }
+            f.Draws.Add(new EffectDrawView.Draw { Key = key, First = first, Vertices = 4, Texture = texture });
+            f.VertexCount += 4;
+        }
+        return f;
+    }
+
+    // Frame.Update has a private setter (set by its decode); the tests set it the same way
+    private static void SetUpdate(EffectDrawView.Frame f, uint update) =>
+        typeof(EffectDrawView.Frame).GetProperty("Update")!.SetValue(f, update);
+
+    [Test]
+    public void AMatchedDrawMovesBetweenTwoCaptures()
+    {
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t")), true);
+        Assert.IsFalse(blend.Blending, "nothing to blend from yet");
+        var now = Capture(11, (7, 10f, "t"));
+        blend.Begin(now, true);
+        Assert.IsTrue(blend.Blending);
+        Assert.AreEqual(1, blend.Matched);
+        blend.Blend(now, .25f);
+        Assert.AreEqual(2.5f, blend.Positions[0].x, 1e-4f);
+        Assert.AreEqual(.025f, blend.Colours[0].r, 1e-6f);
+        blend.Blend(now, 1f);
+        Assert.AreEqual(10f, blend.Positions[0].x, 1e-4f, "at 1 the capture as it is");
+        // the capture itself is never changed: its UVs are its own texture frame
+        Assert.AreEqual(10f, now.Positions[0].x);
+        Assert.AreEqual(10f, now.Uvs[0].x);
+    }
+
+    [Test]
+    public void DrawsMatchByKeyAndOrderAndOnlyWhenTheyAreTheSameShape()
+    {
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t"), (7, 100f, "t"), (8, 200f, "t"), (9, 300f, "a")), true);
+        // key 7's draws in the same order, key 8 gone, a new key 5, key 9 with another texture
+        var now = Capture(11, (5, 50f, "t"), (7, 10f, "t"), (7, 110f, "t"), (9, 310f, "b"));
+        blend.Begin(now, true);
+        Assert.AreEqual(2, blend.Matched);
+        blend.Blend(now, .5f);
+        Assert.AreEqual(50f, blend.Positions[0].x, 1e-4f, "a new draw is drawn as it is");
+        Assert.AreEqual(5f, blend.Positions[4].x, 1e-4f, "key 7's first draw blends from key 7's first");
+        Assert.AreEqual(105f, blend.Positions[8].x, 1e-4f, "key 7's second from key 7's second");
+        Assert.AreEqual(310f, blend.Positions[12].x, 1e-4f, "another texture is another draw");
+    }
+
+    [Test]
+    public void NoBlendAtOneTimesOrAcrossAGap()
+    {
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t")), false);
+        blend.Begin(Capture(11, (7, 10f, "t")), false);
+        Assert.IsFalse(blend.Blending, "at 1× the capture is drawn as it is");
+        blend.Begin(Capture(20, (7, 20f, "t")), true);
+        Assert.IsFalse(blend.Blending, "captures more than a few updates apart are not blended");
+        blend.Begin(Capture(21, (7, 30f, "t")), true);
+        Assert.IsTrue(blend.Blending);
+        blend.Reset();
+        blend.Begin(Capture(22, (7, 40f, "t")), true);
+        Assert.IsFalse(blend.Blending, "after a reset (a new room) the next capture starts afresh");
+    }
+
+    [Test]
+    public void BlendingFromAKeptCaptureSurvivesTheNextOne()
+    {
+        // three captures in a row: the second blend must start from the second capture, not the first
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t")), true);
+        blend.Begin(Capture(11, (7, 10f, "t")), true);
+        var third = Capture(12, (7, 30f, "t"));
+        blend.Begin(third, true);
+        blend.Blend(third, .5f);
+        Assert.AreEqual(20f, blend.Positions[0].x, 1e-4f);
+    }
+
+    [Test]
+    public void AtOneTimesNothingIsKeptAndStoppingSaysWhetherToRedraw()
+    {
+        // review: at 1× every capture was copied (positions, colours, draws) for a blend that never came
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t")), false);
+        Assert.IsFalse(blend.Kept, "at 1× nothing is kept");
+        Assert.IsFalse(blend.Stop(), "nothing blended: the drawn mesh is the capture as it is");
+        // above 1×: blending, then back at 1× the blended mesh must be drawn again as the capture has it
+        blend.Begin(Capture(11, (7, 0f, "t")), true);
+        blend.Begin(Capture(12, (7, 10f, "t")), true);
+        Assert.IsTrue(blend.Blending);
+        Assert.IsTrue(blend.Stop());
+        Assert.IsFalse(blend.Kept);
+        Assert.IsFalse(blend.Blending);
+    }
+
+    [Test]
+    public void AVertexUnsetInTheCaptureBeforeIsNotBlendedFrom()
+    {
+        // review: the kept copy is taken before Build zeroes out-of-range points, so a vertex the game left unset
+        // (1e30, or an unset colour) was mixed in: the blend landed far off, was zeroed, and stretched to the origin
+        var blend = new EffectBlend();
+        var before = Capture(10, (7, 0f, "t"));
+        before.Positions[0] = new Vector3(1e30f, 0, 0);
+        before.Colours[1] = new Color(float.NaN, 0, 0, 1);
+        blend.Begin(before, true);
+        var now = Capture(11, (7, 10f, "t"));
+        blend.Begin(now, true);
+        blend.Blend(now, .5f);
+        Assert.AreEqual(now.Positions[0], blend.Positions[0], "unset position: drawn as the capture has it");
+        Assert.AreEqual(now.Colours[1], blend.Colours[1], "unset colour: drawn as the capture has it");
+        Assert.AreEqual(5f, blend.Positions[2].x, 1e-4f, "the other vertices still blend");
+    }
+
     // ---- the recorder's step measure ----------------------------------------------------------------------------------
 
     [Test]

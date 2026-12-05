@@ -48,7 +48,7 @@ namespace FFXU.Runtime.Effects
             long alloc = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
             _remaster.Poll(host.Game, s); // first: a taken event's classic draws are skipped
-            Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests);
+            Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests, view.Cut ? 1 : view.Alpha, RunningSpeedNow.Of(host.Game));
             _remaster.Tick(host, world, s);
             if (_capture != Draw.Revision)
             {
