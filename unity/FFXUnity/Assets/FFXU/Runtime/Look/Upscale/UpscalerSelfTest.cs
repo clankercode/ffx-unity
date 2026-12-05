@@ -913,16 +913,30 @@ namespace FFXU.Runtime.Looks.Upscale
         {
             _stage = "movie-presentation-check";
             Directory.CreateDirectory(outDir);
+            var prevOverride = UpscalerRuntime.MovieTargetOverride;
+            // Clear MovieTargetOverride so MovieUpscaler picks the real display target (Screen.width x Screen.height).
+            UpscalerRuntime.MovieTargetOverride = Vector2Int.zero;
+            UpscalerRuntime.SetOverride(new UpscaleSettings { Kind = UpscalerKind.Fsr1, Sharpness = 0.8f, Scope = UpscaleScope.MoviesOnly });
+            movie.Upscaler.InvalidateCache();
+
+            // Wait for any initial room/movie fade-in or loading screen to clear on the actual screen.
+            double brightWait = Time.realtimeSinceStartupAsDouble;
+            float screenMean = 0f;
+            while (!_done && Time.realtimeSinceStartupAsDouble - brightWait < 10.0)
+            {
+                yield return new WaitForEndOfFrame();
+                screenMean = MeasureScreenMeanLuma();
+                if (screenMean >= 0.05f) break;
+                double next = Time.realtimeSinceStartupAsDouble + 0.25;
+                while (Time.realtimeSinceStartupAsDouble < next) yield return null;
+            }
+
             var host = GameHost.Instance;
             host?.HoldPause(this, true);
             bool wasPlaying = video.isPlaying;
             video.Pause();
-            var prevOverride = UpscalerRuntime.MovieTargetOverride;
             try
             {
-                // Clear MovieTargetOverride so MovieUpscaler picks the real display target (Screen.width x Screen.height).
-                UpscalerRuntime.MovieTargetOverride = Vector2Int.zero;
-                UpscalerRuntime.SetOverride(new UpscaleSettings { Kind = UpscalerKind.Fsr1, Sharpness = 0.8f, Scope = UpscaleScope.MoviesOnly });
                 movie.Upscaler.InvalidateCache();
                 for (int k = 0; k < 5; k++) yield return new WaitForEndOfFrame();
 
@@ -935,23 +949,22 @@ namespace FFXU.Runtime.Looks.Upscale
                     yield break;
                 }
 
-                var panel = img.panel;
                 var ps = doc!.panelSettings;
                 Rect wb = img.worldBound;
                 Rect layout = img.layout;
-                // Measure panel-to-screen ratio from rootVisualElement layout vs Screen dimensions.
                 Rect rootLayout = doc.rootVisualElement.layout;
                 float scaleX = rootLayout.width > 0 ? Screen.width / rootLayout.width : 1f;
                 float scaleY = rootLayout.height > 0 ? Screen.height / rootLayout.height : 1f;
                 float drawnW = wb.width * scaleX;
                 float drawnH = wb.height * scaleY;
                 bool exact = Math.Abs(drawnW - rt.width) < 0.01f && Math.Abs(drawnH - rt.height) < 0.01f;
+                bool loadingShown = LoadingScreen.Instance != null && LoadingScreen.Instance.Shown;
+
+                float capturedMean = SaveScreenPng(Path.Combine(outDir, $"present-screen-{Screen.width}x{Screen.height}.png"));
+                SaveTexturePng(rt, rt.width, rt.height, Path.Combine(outDir, $"present-rt-{rt.width}x{rt.height}.png"));
 
                 Debug.Log(FormattableString.Invariant(
-                    $"ffx upscalers: movie-present screen={Screen.width}x{Screen.height} rt={rt.width}x{rt.height} scaleMode={ps.scaleMode} psScale={ps.scale:F3} rootLayout={rootLayout.width:F2}x{rootLayout.height:F2} imgBound=({wb.x:F3},{wb.y:F3},{wb.width:F3},{wb.height:F3}) imgLayout={layout.width:F3}x{layout.height:F3} screenScale=({scaleX:F4},{scaleY:F4}) drawnPx={drawnW:F3}x{drawnH:F3} exact1to1={exact}"));
-
-                SaveTexturePng(rt, rt.width, rt.height, Path.Combine(outDir, $"present-rt-{rt.width}x{rt.height}.png"));
-                SaveScreenPng(Path.Combine(outDir, $"present-screen-{Screen.width}x{Screen.height}.png"));
+                    $"ffx upscalers: movie-present screen={Screen.width}x{Screen.height} rt={rt.width}x{rt.height} scaleMode={ps.scaleMode} psScale={ps.scale:F3} rootLayout={rootLayout.width:F2}x{rootLayout.height:F2} imgBound=({wb.x:F3},{wb.y:F3},{wb.width:F3},{wb.height:F3}) imgLayout={layout.width:F3}x{layout.height:F3} screenScale=({scaleX:F4},{scaleY:F4}) drawnPx={drawnW:F3}x{drawnH:F3} exact1to1={exact} screenMean={capturedMean:F4} loadingShown={loadingShown}"));
             }
             finally
             {
