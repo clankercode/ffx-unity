@@ -785,3 +785,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Pose capability bit 7** (ffx-multiplayer, 2026-12-06, PvP step 3, not merged yet): 0x80 = "not taking duels right
   now", meaningful only with 0x40 (PvP). It fills the capability byte, so a later capability needs a new Pose byte:
   keep FFXU's Pose length check lenient when we build one.
+- **Battle sync: the turn timeout** (ffx-multiplayer, 2026-12-06, mod main b7cb616, turn-timeout race fix; no wire
+  change; their `docs/design.md` §3.8, "The turn timeout, for every implementation"). Any battle client:
+  - stops the owner's turn clock at the confirm, not at the next counted turn;
+  - fires a timeout only while the menu is open and no own command was sent for (turn, actor), so at most one command
+    goes out per (battle, turn, actor);
+  - counts a seat move after the owner's confirm but before the turn is counted as a lost menu.
+  Otherwise a late confirm sends a second command and the battle desyncs.
