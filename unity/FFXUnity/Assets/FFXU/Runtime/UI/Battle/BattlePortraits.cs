@@ -77,6 +77,13 @@ namespace FFXU.Runtime.UI.Battle
             public Transform? FaceBone;
             public Vector3 FaceMin, FaceMax;
             public bool FaceLogged;
+            // lane B37: points on the body, each a position in a transform's space (a bone's as bound, or a rigid
+            // part's own), posed every frame; the framing mode, decided once (Auto: not yet)
+            public Vector3[]? Local;
+            public Transform?[]? Space;
+            public int Samples = -1;
+            public PortraitMode Mode;
+            public string? ModeWhy;
             public readonly List<Draw> Draws = new();
         }
 
@@ -922,6 +929,9 @@ namespace FFXU.Runtime.UI.Battle
             centre = box.center;
             // the party's own are people whatever their pose; anything else is framed by its shape
             bool person = b.Index < 8;
+            // lane B37: everyone else in a mode read off its shape (PortraitFraming)
+            if (!person && ForcedMode != PortraitMode.Legacy)
+                return Modes(b, model, list, root, box, out centre, out direction, out radius, out close);
             int bones = a.Bones.Count;
             if (person)
             {
@@ -985,14 +995,184 @@ namespace FFXU.Runtime.UI.Battle
                 _headIn = new Vector3((hp.x - min.x) / Mathf.Max(size.x, 1e-3f), (hp.y - min.y) / Mathf.Max(size.y, 1e-3f), (hp.z - min.z) / Mathf.Max(size.z, 1e-3f));
             }
 
-            // its opponents' side
+            direction = Facing(b, root);
+            return true;
+        }
+
+        /// <summary>Its opponents' side (so it is seen from the front), turned a little to one side, from a little above.</summary>
+        private Vector3 Facing(BattlerInfo b, Vector3 root)
+        {
             int others = b.Monster ? _partyCount : _foeCount;
             Vector3 flat = others > 0 ? (b.Monster ? _partyAt : _foesAt) / others - root : Ui.Camera != null ? Ui.Camera.transform.position - root : Vector3.forward;
             flat.y = 0;
             flat = flat.sqrMagnitude < 1e-6f ? Vector3.forward : flat.normalized;
             flat = Quaternion.AngleAxis(24, Vector3.up) * flat;
-            direction = flat * Mathf.Cos(8 * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(8 * Mathf.Deg2Rad);
+            return flat * Mathf.Cos(8 * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(8 * Mathf.Deg2Rad);
+        }
+
+        /// <summary>For the checks: every fiend and aeon framed in one mode (<c>--portrait-mode=humanoid|quadruped|midpoint|frame-all|legacy</c>).</summary>
+        internal static PortraitMode ForcedMode = PortraitFraming.Forced(GameSettings.Arg("portrait-mode"));
+        /// <summary>The most points a body is framed by (spread evenly over its vertices).</summary>
+        private const int MostSamples = 192;
+        /// <summary>The posed points (a body without readable meshes gives its parts' box corners: room for 40 parts).</summary>
+        private static readonly Vector3[] Posed = new Vector3[Mathf.Max(MostSamples, 320)];
+        private static readonly List<Vector3> SampleVertices = new();
+        private static readonly List<BoneWeight> SampleWeights = new();
+        /// <summary>How far a quadruped's picture turns from its head-on view towards its side (degrees).</summary>
+        internal const float QuarterTurn = 55f;
+
+        /// <summary>
+        /// Lane B37: a fiend's or an aeon's picture in its mode. The mode is decided once per model
+        /// (<c>--portrait-mode</c>, else <see cref="PortraitFraming.ByModel"/>, else the body's shape as first posed);
+        /// the picture is then fit, each frame, to the part of the posed body the mode frames, as the camera sees it.
+        /// </summary>
+        private bool Modes(BattlerInfo b, ClassicLibrary.Instance model, DrawList list, Vector3 root, Bounds box,
+            out Vector3 centre, out Vector3 direction, out float radius, out float close)
+        {
+            close = 0;
+            if (list.Samples < 0) Sample(model, list);
+            int count = Pose(model, list);
+            var head = b.HasHead ? GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)) : new Vector3(box.center.x, box.max.y, box.center.z);
+            if (list.Mode == PortraitMode.Auto)
+            {
+                // the drawn parts' boxes against the whole (small parts floating apart: an elemental)
+                float parts = 0, whole = Mathf.Max(box.size.x * box.size.y * box.size.z, 1e-6f);
+                foreach (var part in model.Parts)
+                    if (part.Renderer != null && part.Renderer.enabled)
+                    {
+                        var size = part.Renderer.bounds.size;
+                        parts += size.x * size.y * size.z;
+                    }
+                var shape = PortraitFraming.Measure(Posed, count, head, parts / whole);
+                if (ForcedMode != PortraitMode.Auto) { list.Mode = ForcedMode; list.ModeWhy = "forced"; }
+                else if (PortraitFraming.ByModel.TryGetValue(ModelName(model), out var listed)) { list.Mode = listed; list.ModeWhy = "by model"; }
+                else { list.Mode = PortraitFraming.Classify(shape); list.ModeWhy = "by shape"; }
+                Debug.Log($"ffx portraits: {model.Root.name} framed {PortraitFraming.Name(list.Mode)} ({list.ModeWhy}; {shape}{(b.HasHead ? "" : ", no head point")})");
+            }
+            var mode = list.Mode;
+            direction = Facing(b, root);
+            if (mode == PortraitMode.Quadruped)
+            {
+                // from the side and a little in front: the way its head points along the body, turned to the camera's side
+                Vector3 mid = Vector3.zero;
+                for (int i = 0; i < count; i++) mid += Posed[i];
+                if (count > 0) mid /= count;
+                var forward = head - mid;
+                forward.y = 0;
+                if (forward.sqrMagnitude > 1e-6f)
+                {
+                    forward.Normalize();
+                    var side = Vector3.Cross(Vector3.up, forward);
+                    if (Vector3.Dot(side, direction) < 0) side = -side;
+                    var flat = forward * Mathf.Cos(QuarterTurn * Mathf.Deg2Rad) + side * Mathf.Sin(QuarterTurn * Mathf.Deg2Rad);
+                    direction = flat * Mathf.Cos(8 * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(8 * Mathf.Deg2Rad);
+                }
+            }
+            if (!PortraitFraming.Fit(mode, Posed, count, head, direction, out centre, out radius)) return false;
+            // a head and shoulders keep the cut-off in front of the face (a raised arm is not drawn)
+            if (mode == PortraitMode.Humanoid) close = radius;
+            _path = list.ModeWhy == "forced" ? ForcedPaths[(int)mode] : list.ModeWhy == "by model" ? ModelPaths[(int)mode] : ShapePaths[(int)mode];
+            _box = box.size;
+            _headIn = new Vector3(float.NaN, 0, 0);
+            if (b.HasHead)
+            {
+                Vector3 min = box.min, size = box.size;
+                _headIn = new Vector3((head.x - min.x) / Mathf.Max(size.x, 1e-3f), (head.y - min.y) / Mathf.Max(size.y, 1e-3f), (head.z - min.z) / Mathf.Max(size.z, 1e-3f));
+            }
             return true;
+        }
+        private static readonly string[] ForcedPaths = Paths("forced"), ModelPaths = Paths("by model"), ShapePaths = Paths("by shape");
+        private static string[] Paths(string why)
+        {
+            var all = new string[(int)PortraitMode.Legacy + 1];
+            for (int i = 0; i < all.Length; i++) all[i] = PortraitFraming.Name((PortraitMode)i) + " (" + why + ")";
+            return all;
+        }
+
+        private static string ModelName(ClassicLibrary.Instance model)
+        {
+            string name = model.Root.name;
+            return name.Substring(name.LastIndexOf(' ') + 1);
+        }
+
+        /// <summary>
+        /// A body's points, once: up to <see cref="MostSamples"/> of its drawn parts' vertices, spread evenly; a skinned
+        /// vertex goes with the bone that weighs most on it (in that bone's space as bound), a rigid part's with the part.
+        /// None when no part's mesh can be read (its parts' boxes stand in, <see cref="Pose"/>).
+        /// </summary>
+        private static void Sample(ClassicLibrary.Instance model, DrawList list)
+        {
+            int total = 0;
+            foreach (var part in model.Parts)
+                if (part.Renderer != null && part.Renderer.enabled && part.Mesh != null && part.Mesh.isReadable) total += part.Mesh.vertexCount;
+            list.Samples = 0;
+            if (total == 0) return;
+            list.Local = new Vector3[MostSamples];
+            list.Space = new Transform?[MostSamples];
+            float step = Mathf.Max(1f, total / (float)MostSamples), next = 0;
+            int seen = 0, n = 0;
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer == null || !part.Renderer.enabled || part.Mesh == null || !part.Mesh.isReadable) continue;
+                var mesh = part.Mesh;
+                mesh.GetVertices(SampleVertices);
+                var skin = part.Renderer as SkinnedMeshRenderer;
+                Transform[]? bones = null;
+                if (skin != null)
+                {
+                    mesh.GetBoneWeights(SampleWeights); mesh.GetBindposes(Binds);
+                    bones = skin.bones;
+                    if (SampleWeights.Count != SampleVertices.Count) bones = null;
+                }
+                for (int v = 0; v < SampleVertices.Count && n < MostSamples; v++, seen++)
+                {
+                    if (seen < next) continue;
+                    next += step;
+                    var p = SampleVertices[v];
+                    Transform space = part.Renderer.transform;
+                    if (skin != null)
+                    {
+                        if (bones == null) continue;
+                        var w = SampleWeights[v];
+                        int most = w.boneIndex0; float weight = w.weight0;
+                        if (w.weight1 > weight) { most = w.boneIndex1; weight = w.weight1; }
+                        if (w.weight2 > weight) { most = w.boneIndex2; weight = w.weight2; }
+                        if (w.weight3 > weight) most = w.boneIndex3;
+                        if (most < 0 || most >= bones.Length || most >= Binds.Count || bones[most] == null) continue;
+                        space = bones[most];
+                        p = Binds[most].MultiplyPoint3x4(p);
+                    }
+                    if (float.IsNaN(p.x + p.y + p.z) || float.IsInfinity(p.x + p.y + p.z)) continue;
+                    list.Local[n] = p; list.Space[n] = space; n++;
+                }
+            }
+            SampleVertices.Clear(); SampleWeights.Clear(); Binds.Clear();
+            list.Samples = n;
+        }
+
+        /// <summary>The body's points as posed now, into <see cref="Posed"/>; its drawn parts' box corners when it has none.</summary>
+        private static int Pose(ClassicLibrary.Instance model, DrawList list)
+        {
+            int n = 0;
+            if (list.Samples > 0 && list.Local != null && list.Space != null)
+            {
+                for (int i = 0; i < list.Samples; i++)
+                {
+                    var t = list.Space[i];
+                    if (t == null || !t.gameObject.activeInHierarchy) continue;
+                    Posed[n++] = t.localToWorldMatrix.MultiplyPoint3x4(list.Local[i]);
+                }
+                if (n >= 8) return n;
+                n = 0;
+            }
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer == null || !part.Renderer.enabled) continue;
+                var b = part.Renderer.bounds;
+                for (int k = 0; k < 8 && n < Posed.Length; k++)
+                    Posed[n++] = new Vector3((k & 1) == 0 ? b.min.x : b.max.x, (k & 2) == 0 ? b.min.y : b.max.y, (k & 4) == 0 ? b.min.z : b.max.z);
+            }
+            return n;
         }
     }
 }

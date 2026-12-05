@@ -1,0 +1,271 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.UI.Battle
+{
+    /// <summary>
+    /// Lane B37: how a fiend's or an aeon's avatar is framed. The party keep their head-bone framing
+    /// (<see cref="BattlePortraits"/>); everyone else gets one of these, decided once per model from its shape.
+    /// </summary>
+    internal enum PortraitMode
+    {
+        /// <summary>Decide from the shape (the default).</summary>
+        Auto,
+        /// <summary>Head and shoulders, as the party: a body that stands taller than it is long, its head on top.</summary>
+        Humanoid,
+        /// <summary>The head and the front of the body: a long body with its head at one end (wolves, serpents, birds).</summary>
+        Quadruped,
+        /// <summary>The middle 80% of the body each way, centred on it: round or odd bodies (the Larva).</summary>
+        Midpoint,
+        /// <summary>All of the body: sparse or blocky fiends (the elementals, whose parts float apart).</summary>
+        FrameAll,
+        /// <summary>For the checks (<c>--portrait-mode=legacy</c>): lane B28's framing, as before B37.</summary>
+        Legacy,
+    }
+
+    /// <summary>What <see cref="PortraitFraming.Classify"/> reads off a body: all in the units of the points.</summary>
+    internal struct PortraitShape
+    {
+        /// <summary>Feet to top; the longest horizontal extent; across it.</summary>
+        public float Height, Length, Width;
+        /// <summary>Where the head point is: along the long axis (0..1, either end), and up the body (0 feet, 1 top).</summary>
+        public float HeadAlong, HeadUp;
+        /// <summary>
+        /// The drawn parts' own boxes' volume over the whole body's box (low: small parts floating apart, an elemental's
+        /// orbs; one skinned mesh, or parts that overlap, give 1 or more).
+        /// </summary>
+        public float Solid;
+        public int Points;
+        /// <summary>How near an end of the long axis the head is (0 the middle, 1 an end).</summary>
+        public float HeadAtEnd => Mathf.Abs(HeadAlong - .5f) * 2;
+        public override string ToString() => FormattableString.Invariant(
+            $"height {Height:F1}, length {Length:F1}, width {Width:F1}, head {HeadAlong:F2} along and {HeadUp:F2} up, solid {Solid:F2}, {Points} points");
+    }
+
+    internal static class PortraitFraming
+    {
+        /// <summary>The picture's field of view (degrees), as <see cref="BattlePortraits"/> draws it.</summary>
+        internal const float Fov = 22f;
+
+        /// <summary>
+        /// Models whose shape alone frames them badly, by their file (<c>m209</c>). Shape decides for the rest.
+        /// </summary>
+        internal static readonly Dictionary<string, PortraitMode> ByModel = new()
+        {
+            // the Larva: a round body whose head point floats above it (the owner's picture, 2026-12-05)
+            ["m209"] = PortraitMode.Midpoint,
+            // the elementals: a column of orbs with two arms circling it
+            ["m080"] = PortraitMode.FrameAll,
+        };
+
+        /// <summary>The mode forced for the checks (<c>--portrait-mode=humanoid|quadruped|midpoint|frame-all|legacy</c>), else Auto.</summary>
+        internal static PortraitMode Forced(string? arg) => Parse(arg) ?? PortraitMode.Auto;
+
+        internal static PortraitMode? Parse(string? s) => s?.ToLowerInvariant() switch
+        {
+            "humanoid" => PortraitMode.Humanoid,
+            "quadruped" => PortraitMode.Quadruped,
+            "midpoint" => PortraitMode.Midpoint,
+            "frame-all" or "frameall" or "all" => PortraitMode.FrameAll,
+            "legacy" => PortraitMode.Legacy,
+            "auto" => PortraitMode.Auto,
+            _ => null,
+        };
+
+        internal static string Name(PortraitMode m) => m switch
+        {
+            PortraitMode.Humanoid => "humanoid",
+            PortraitMode.Quadruped => "quadruped",
+            PortraitMode.Midpoint => "midpoint",
+            PortraitMode.FrameAll => "frame-all",
+            PortraitMode.Legacy => "legacy",
+            _ => "auto",
+        };
+
+        /// <summary>
+        /// A body's shape from its points (<paramref name="count"/> of <paramref name="points"/>, world space, y up),
+        /// the game's head point and <see cref="PortraitShape.Solid"/> (<paramref name="solid"/>). The long axis is the
+        /// points' main horizontal direction (bodies stand at any angle).
+        /// </summary>
+        internal static PortraitShape Measure(Vector3[] points, int count, Vector3 head, float solid = 1)
+        {
+            var s = new PortraitShape { Points = count, Solid = solid };
+            if (count == 0) return s;
+            float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
+            double mx = 0, mz = 0;
+            for (int i = 0; i < count; i++)
+            {
+                var p = points[i];
+                minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
+                mx += p.x; mz += p.z;
+            }
+            mx /= count; mz /= count;
+            double xx = 0, xz = 0, zz = 0;
+            for (int i = 0; i < count; i++)
+            {
+                double dx = points[i].x - mx, dz = points[i].z - mz;
+                xx += dx * dx; xz += dx * dz; zz += dz * dz;
+            }
+            // the main axis of the horizontal spread (a 2×2 covariance's first eigenvector)
+            double angle = .5 * Math.Atan2(2 * xz, xx - zz);
+            var along = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle));
+            var across = new Vector2(-along.y, along.x);
+            float lo = float.PositiveInfinity, hi = float.NegativeInfinity, wlo = float.PositiveInfinity, whi = float.NegativeInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                float a = (float)((points[i].x - mx) * along.x + (points[i].z - mz) * along.y);
+                float c = (float)((points[i].x - mx) * across.x + (points[i].z - mz) * across.y);
+                lo = Mathf.Min(lo, a); hi = Mathf.Max(hi, a); wlo = Mathf.Min(wlo, c); whi = Mathf.Max(whi, c);
+            }
+            s.Height = maxY - minY; s.Length = hi - lo; s.Width = whi - wlo;
+            float h = (float)((head.x - mx) * along.x + (head.z - mz) * along.y);
+            s.HeadAlong = s.Length > 1e-4f ? Mathf.Clamp01((h - lo) / s.Length) : .5f;
+            s.HeadUp = s.Height > 1e-4f ? (head.y - minY) / s.Height : 1;
+            return s;
+        }
+
+        /// <summary>Below this <see cref="PortraitShape.Solid"/> a body's parts float apart (an elemental): all of it is framed.</summary>
+        internal const float Sparse = .15f;
+
+        /// <summary>The mode for a body's shape (<see cref="ByModel"/> comes first, in <see cref="BattlePortraits"/>).</summary>
+        internal static PortraitMode Classify(in PortraitShape s)
+        {
+            if (s.Points < 8 || !(s.Height > 1e-3f)) return PortraitMode.FrameAll;
+            if (s.Solid < Sparse) return PortraitMode.FrameAll;
+            float flat = Mathf.Max(s.Length, s.Width);
+            // stands tall with its head on top
+            if (s.Height >= 1.25f * flat && s.HeadUp >= .70f) return PortraitMode.Humanoid;
+            // long, with its head at one end
+            if (s.Length >= 1.3f * s.Height && s.HeadAtEnd >= .40f) return PortraitMode.Quadruped;
+            return PortraitMode.Midpoint;
+        }
+
+        // scratch for the fit, sized to the most points a body gives (no allocation per frame)
+        private static float[] _u = new float[256], _v = new float[256], _su = new float[256], _sv = new float[256];
+        private static float[] _d = new float[256];
+
+        /// <summary>
+        /// The picture of <paramref name="mode"/>'s part of a body seen along <paramref name="direction"/> (from the
+        /// body towards the camera): its centre and radius (the half-width the picture shows at the centre's depth),
+        /// so that what the mode frames fills the disc and is centred in it. The points are first fit as seen from far
+        /// (each way between two percentiles of the mode's part), then once more through the camera's perspective at that
+        /// distance. False with no points.
+        /// </summary>
+        internal static bool Fit(PortraitMode mode, Vector3[] points, int count, Vector3 head, Vector3 direction,
+            out Vector3 centre, out float radius)
+        {
+            centre = head; radius = 0;
+            if (count == 0 || !(direction.sqrMagnitude > 1e-8f)) return false;
+            Grow(count);
+            var d = direction.normalized;
+            var right = Vector3.Cross(Vector3.up, d);
+            if (right.sqrMagnitude < 1e-6f) right = Vector3.Cross(Vector3.forward, d);
+            right.Normalize();
+            var up = Vector3.Cross(d, right);
+
+            // the part the mode frames
+            float minY = float.PositiveInfinity, maxY = float.NegativeInfinity, extent = 0;
+            Vector3 lo = points[0], hi = points[0];
+            for (int i = 0; i < count; i++)
+            {
+                minY = Mathf.Min(minY, points[i].y); maxY = Mathf.Max(maxY, points[i].y);
+                lo = Vector3.Min(lo, points[i]); hi = Vector3.Max(hi, points[i]);
+            }
+            extent = Mathf.Max(hi.x - lo.x, Mathf.Max(hi.y - lo.y, hi.z - lo.z));
+            float below = Mathf.Max(head.y - minY, 1e-3f);
+            int n = 0;
+            float depth = 0;
+            for (int i = 0; i < count; i++)
+            {
+                var p = points[i];
+                bool take = mode switch
+                {
+                    // head and shoulders: the top of the body near the head, down to about two fifths of its height
+                    PortraitMode.Humanoid => p.y >= head.y - .42f * below && Flat(p - head) <= .45f * below,
+                    // the head and the front: within about half the body's length of the head
+                    PortraitMode.Quadruped => (p - head).magnitude <= .55f * extent,
+                    _ => true,
+                };
+                if (!take) continue;
+                var q = p - head;
+                _u[n] = Vector3.Dot(q, right); _v[n] = Vector3.Dot(q, up); _d[n] = Vector3.Dot(q, d);
+                depth += _d[n]; n++;
+            }
+            // a head part with too few of the body's points: all of it rather than a dot
+            if (n < 6)
+            {
+                if (mode == PortraitMode.FrameAll) return false;
+                return Fit(PortraitMode.FrameAll, points, count, head, direction, out centre, out radius);
+            }
+            depth /= n;
+            // the middle 80% for midpoint; for the rest all but stray tips (a claw, a tail's end)
+            float cut = mode == PortraitMode.Midpoint ? .10f : mode == PortraitMode.FrameAll ? .01f : .03f;
+            bool withHead = mode == PortraitMode.Humanoid || mode == PortraitMode.Quadruped;
+            Range(_u, n, cut, withHead ? 0 : float.NaN, out float u0, out float u1);
+            Range(_v, n, cut, withHead ? 0 : float.NaN, out float v0, out float v1);
+            float pad = mode == PortraitMode.Midpoint ? 1.02f : 1.06f;
+            radius = .5f * Mathf.Max(u1 - u0, v1 - v0) * pad;
+            // never a speck: at least a tenth of the body
+            radius = Mathf.Max(radius, .10f * extent, 1e-3f);
+            centre = head + right * (.5f * (u0 + u1)) + up * (.5f * (v0 + v1)) + d * depth;
+
+            // once more through the perspective from where the camera then stands: a near part looks larger
+            float tan = Mathf.Tan(Fov * .5f * Mathf.Deg2Rad), distance = radius / tan;
+            var eye = centre + d * distance;
+            int m = 0;
+            for (int i = 0; i < n; i++)
+            {
+                // the point back in space: head + u right + v up + d depth
+                var p = head + right * _u[i] + up * _v[i] + d * _d[i];
+                float z = Vector3.Dot(eye - p, d);
+                if (z <= 1e-3f) continue;
+                var q = p - eye;
+                // where it lands in the picture, -1..1 across
+                _su[m] = Vector3.Dot(q, right) / (z * tan); _sv[m] = Vector3.Dot(q, up) / (z * tan); m++;
+            }
+            if (m < 6) return true;
+            float hx = float.NaN, hy = float.NaN;
+            if (withHead)
+            {
+                var q = head - eye;
+                float z = Vector3.Dot(eye - head, d);
+                if (z > 1e-3f) { hx = Vector3.Dot(q, right) / (z * tan); hy = Vector3.Dot(q, up) / (z * tan); }
+            }
+            Range(_su, m, cut, hx, out float x0, out float x1);
+            Range(_sv, m, cut, hy, out float y0, out float y1);
+            float scale = .5f * Mathf.Max(x1 - x0, y1 - y0) * pad;
+            if (!(scale > 1e-4f)) return true;
+            // shift by the picture's own offset (at the centre's depth one unit across is the radius), then scale
+            centre += right * (.5f * (x0 + x1) * radius) + up * (.5f * (y0 + y1) * radius);
+            radius = Mathf.Max(radius * scale, .10f * extent, 1e-3f);
+            return !float.IsNaN(centre.x + centre.y + centre.z + radius);
+        }
+
+        private static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
+
+        private static void Grow(int count)
+        {
+            if (_u.Length >= count) return;
+            int size = Mathf.NextPowerOfTwo(count);
+            _u = new float[size]; _v = new float[size]; _su = new float[size]; _sv = new float[size]; _d = new float[size];
+        }
+
+        private static float[] _sorted = new float[256];
+
+        /// <summary>
+        /// The range of the first <paramref name="n"/> values between the <paramref name="cut"/> and 1 − cut
+        /// percentiles, widened to hold <paramref name="keep"/> (NaN: nothing to keep).
+        /// </summary>
+        internal static void Range(float[] values, int n, float cut, float keep, out float lo, out float hi)
+        {
+            if (_sorted.Length < n) _sorted = new float[Mathf.NextPowerOfTwo(n)];
+            Array.Copy(values, _sorted, n);
+            Array.Sort(_sorted, 0, n);
+            int a = Mathf.Clamp(Mathf.FloorToInt(cut * (n - 1)), 0, n - 1), b = Mathf.Clamp(Mathf.CeilToInt((1 - cut) * (n - 1)), 0, n - 1);
+            lo = _sorted[a]; hi = _sorted[b];
+            if (!float.IsNaN(keep)) { lo = Mathf.Min(lo, keep); hi = Mathf.Max(hi, keep); }
+        }
+    }
+}
