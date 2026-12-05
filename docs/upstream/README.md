@@ -97,3 +97,7 @@ After applying in a separate ffx-rust checkout, run
 - [A window's shown line](ffx-state-message-shown-line.md) — `ffx-state` reads a message window's text from the
   script's record (`+8`), which keeps the field's last line when the game puts up a battle line itself; the TO
   message record's `+0x5c` is the line shown. FFXU reads that locally (`message_text.rs`, no upstream change).
+- [Cloister of Trials skip vs `ffx-wasm`](ffx-wasm-cloister-skip.md) — differences and fixes found while
+  bringing all six Cloisters of Trials and their Destruction Sphere chests live in FFXU relative to
+  `runtime/web/games/ffx.js` at `6488439` (Kilika/Djose/Macalania chests, dual-flag write ordering,
+  Macalania's `y < 75` height guard, and Baaj Temple Anima bit verification).
