@@ -154,9 +154,9 @@ namespace FFXU.Runtime.UI
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
             Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
             // lane R1b: read every frame by the effects, so a change shows at the next death
-            Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies, "pyreflies");
+            Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => { if (Looks.LiveLook.Classic) return; _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies; }, "pyreflies");
             // lane R6: read every frame by the foliage runtime, so a change shows at once
-            Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3), "foliage");
+            Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3); }, "foliage");
             // lane R7: real-time shadows (Remastered); applied at once
             Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
             { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
