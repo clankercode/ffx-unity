@@ -199,6 +199,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
   Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
   own duration, in both looks. **Group with:** the battle-menu item above.
+  **Done** (B21 battle-menus, landed 58c309e: `UI/Battle/BattleStatusLine.cs` draws `g_BtlSimpleHelpMes` line 0, else
+  the sign window's line 1, at the top centre while the game shows it; e667a70 logs every line in the self-check).
 
 ## UI polish
 
