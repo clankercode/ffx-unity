@@ -26,7 +26,10 @@ namespace FFXU.Runtime.SelfTests
         private uint _lastUpdate;
         private int _lines, _want;
         private string _dir = "";
-        private bool _done, _watch;
+        private bool _done, _watch, _trace;
+        private readonly Dictionary<int, string> _traced = new();
+        private double _nextTraceShot;
+        private int _traceShots;
         private double _seconds;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -41,6 +44,8 @@ namespace FFXU.Runtime.SelfTests
             // --albhed-watch: only look (another check drives the scene, e.g. --selftest-pose --pose-tap --pose-fight)
             _watch = GameSettings.Flag("albhed-watch");
             _seconds = GameSettings.Int("albhed-seconds", 150);
+            // --albhed-trace: every change of a window's game state, its TO window and what FFXU draws (a stale line)
+            _trace = GameSettings.Flag("albhed-trace");
             string arg = GameSettings.Arg("albhed-shots") ?? "albhed";
             _dir = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(Paths.Data, arg));
             Directory.CreateDirectory(_dir);
@@ -58,6 +63,7 @@ namespace FFXU.Runtime.SelfTests
             if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progress = now; }
             if (_deadline == 0) _deadline = now + _seconds;
             if (now > _deadline) { Finish(false, $"only {_lines} Al Bhed line(s) in {_seconds:F0} s"); return; }
+            if (_trace) Trace(ui, s, game, now);
             if (s.World.MapLoading || s.Messages.Count == 0) return;
             if (!game.ReadMessageWindows(s.Update, _windows)) return;
             foreach (var m in s.Messages)
@@ -83,6 +89,38 @@ namespace FFXU.Runtime.SelfTests
             {
                 host.TapUpdates(0x1c);
                 _nextTap = now + 0.8;
+            }
+        }
+
+        /// <summary>
+        /// <c>--albhed-trace</c>: a line for each window whose game state, TO window or drawn text changed (the drawn
+        /// one is FFXU's: <see cref="MessageView.DrawnForTest"/>), and in battle a picture every 5 s.
+        /// </summary>
+        private void Trace(Ui ui, FFXU.Api.Snapshot s, FfxGame game, double now)
+        {
+            game.ReadMessageWindows(s.Update, _windows);
+            var present = new HashSet<int>();
+            foreach (var m in s.Messages)
+            {
+                present.Add(m.Window);
+                var f = m.Window < MessageWindows.Count ? _windows.Frames[m.Window] : default;
+                string text = MessageView.Clean(ui.GameText.Message(s, m)).Replace('\n', ' ');
+                if (text.Length > 60) text = text.Substring(0, 60);
+                string key = $"state {m.State} mode {m.Mode:x} to {(f.Known ? $"{f.State}/{f.Openness:F2}" : "-")} text \"{text}\" drawn {ui.Messages.DrawnForTest(m.Window)}";
+                if (_traced.TryGetValue(m.Window, out var was) && was == key) continue;
+                _traced[m.Window] = key;
+                Debug.Log($"ffx: albhed-trace: update {s.Update} battle {s.World.Battle} window {m.Window}: {key}");
+            }
+            foreach (int w in new List<int>(_traced.Keys))
+                if (!present.Contains(w))
+                {
+                    _traced.Remove(w);
+                    Debug.Log($"ffx: albhed-trace: update {s.Update} window {w} gone from the game, drawn {ui.Messages.DrawnForTest(w)}");
+                }
+            if (s.World.Battle && now >= _nextTraceShot && _traceShots < 40)
+            {
+                _nextTraceShot = now + 5;
+                ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"trace-{++_traceShots:D2}-u{s.Update}.png"));
             }
         }
 
