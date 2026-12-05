@@ -210,6 +210,18 @@ namespace FFXU.Tests
             Assert.That(cap.Observe(Battle(field, filterMode: 3), field, false, false, 3.5), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
         }
 
+        [Test]
+        public void TheBacklayerHasNoStylesheetDimAndClassicKeepsItsPanel()
+        {
+            var layer = BattleEndView.NewBackdropLayer();
+            Assert.That(layer.ClassListContains("ui-dimmer"), Is.False,
+                "its dim is PcMenuBackdrop's inline one; a class dim flashed for a frame when the close fade cleared it");
+            Assert.That(BattleEndView.FadesPanelOnClose(closing: true, hadBackdrop: true), Is.True);
+            Assert.That(BattleEndView.FadesPanelOnClose(closing: true, hadBackdrop: false), Is.False,
+                "over the gradient (Classic) the panel stays until the screen closes, as before");
+            Assert.That(BattleEndView.FadesPanelOnClose(closing: false, hadBackdrop: true), Is.False);
+        }
+
         [TestCase(0x1bu, true, TestName = "normal fade-out")]
         [TestCase(0x2bu, true, TestName = "exchange fade-out")]
         [TestCase(6u, true, TestName = "end step 6")]

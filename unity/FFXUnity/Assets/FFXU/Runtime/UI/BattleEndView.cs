@@ -37,7 +37,7 @@ namespace FFXU.Runtime.UI
         private const int MaxItems = 8, MaxPips = 4, HeldRows = 6, ScrollStep = 5;
         /// <summary>The easing's time constant: settled in about 120 ms, about 40 ms behind a steady count.</summary>
         private const float EaseTime = 0.04f, MaxLag = 0.15f, SkipStep = 0.35f;
-        private const float PanelIn = 0.2f, RowIn = 0.26f, RowStagger = 0.06f, PipPop = 0.2f, PipStagger = 0.07f;
+        private const float PanelIn = 0.22f, RowIn = 0.26f, RowStagger = 0.06f, PipPop = 0.2f, PipStagger = 0.07f;
         private const float FlashTime = 0.45f, LandPop = 0.22f;
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private const string Active = "br-section-active", TitleActive = "br-col-title-active";
@@ -103,14 +103,10 @@ namespace FFXU.Runtime.UI
         {
             var safe = BattleLayout.Container(root);
             // Lane B50: full-screen dimmer layer placed under battle-safe so the panel, rows, gear exchange and text
-            // always paint sharp on top; PcMenuBackdrop inserts its still at root[0], behind this layer.
-            _backdropLayer = new VisualElement
-            {
-                name = "battle-results-backdrop",
-                pickingMode = PickingMode.Ignore,
-                usageHints = UsageHints.DynamicTransform,
-            };
-            _backdropLayer.AddToClassList("ui-dimmer");
+            // always paint sharp on top; PcMenuBackdrop inserts its still at root[0], behind this layer. Its dim is
+            // only ever PcMenuBackdrop's inline one: not .ui-dimmer, whose stylesheet dim came back for a frame when
+            // the closing fade cleared the inline colour (a flat dim flash between the results and the game's black).
+            _backdropLayer = NewBackdropLayer();
             int safeIndex = root.IndexOf(safe);
             root.Insert(safeIndex >= 0 ? safeIndex : 0, _backdropLayer);
             _backdrop = new PcMenuBackdrop(_backdropLayer);
@@ -376,6 +372,26 @@ namespace FFXU.Runtime.UI
             _scrollTries++;
         }
 
+        /// <summary>The full-screen layer the results' <see cref="PcMenuBackdrop"/> dims (no stylesheet dim of its own).</summary>
+        internal static VisualElement NewBackdropLayer()
+        {
+            var layer = new VisualElement
+            {
+                name = "battle-results-backdrop",
+                pickingMode = PickingMode.Ignore,
+                usageHints = UsageHints.DynamicTransform,
+            };
+            layer.style.position = Position.Absolute;
+            layer.style.left = layer.style.top = layer.style.right = layer.style.bottom = 0;
+            return layer;
+        }
+
+        /// <summary>
+        /// Whether the panel fades out as the results close: only with the glass, blur or dim behind it (that fades out
+        /// with it). Over the gradient (Classic, or no capture) the panel stays until the screen closes, as before B50.
+        /// </summary>
+        internal static bool FadesPanelOnClose(bool closing, bool hadBackdrop) => closing && hadBackdrop;
+
         /// <summary>
         /// Whether the results screen should run <see cref="PcMenuBackdrop"/> instead of its sea-glass gradient
         /// fallback: Remastered look, warmed up, not closing, not covered by the Esc/Settings menu, not suppressed,
@@ -391,7 +407,8 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void TickBackdrop(Snapshot s, bool warm, bool classic, bool overlayBlocking)
         {
-            if (s != null) _capture.Tick(s, overlayBlocking, Time.realtimeSinceStartupAsDouble);
+            // (Classic never shows a capture: no pass, no blit, no render texture)
+            if (s != null && !classic) _capture.Tick(s, overlayBlocking, Time.realtimeSinceStartupAsDouble);
             bool want = UsesBackdrop(_open, _closing, warm, classic, overlayBlocking, SuppressBackdrop,
                 _capture.HasCapture, Staged != null);
             if (want != _backdropOpen)
@@ -436,7 +453,8 @@ namespace FFXU.Runtime.UI
             if (!_open) return;
             dt = Mathf.Clamp(dt, 0f, 0.1f);
             float k = 1f - Mathf.Exp(-dt / EaseTime);
-            if (_closing)
+            // (the panel fades out with the glass behind it; over the gradient, as in Classic, it stays as it was)
+            if (FadesPanelOnClose(_closing, _hadBackdropThisOpen))
             {
                 if (_fadeOut > 0f)
                 {
