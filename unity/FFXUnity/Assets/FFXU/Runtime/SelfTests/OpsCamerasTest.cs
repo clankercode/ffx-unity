@@ -26,6 +26,10 @@ namespace FFXU.Runtime
     /// <item>Third and First person: the leader walks (the forward key held), stays within a set distance of the
     /// camera, and walks away from the camera: the angle between its path and the view's forward is measured, with
     /// the orbit turned 90° from the game's view so the input turn is what makes it right.</item>
+    /// <item>First person turns the leader (lane B39): standing, a view turned 90° and 180° turns him to face it,
+    /// without a step; a talk in front of the view starts and one behind doesn't; after a walk he keeps the view's
+    /// heading in Game and Third person; with the setting off he doesn't turn; a clip shows the turn from Third person.
+    /// <c>--ops-no-turn</c> leaves this part out.</item>
     /// <item>A battle (<c>--battle=F,G,N</c>, default 3,0,0) suspends Third person to Game; running from it (or its end)
     /// brings Third person back in the field.</item>
     /// </list>
@@ -226,6 +230,13 @@ namespace FFXU.Runtime
             yield return Walk(modes, CameraMode.First, "first");
             if (_finish) yield break;
 
+            // ---- 4b. First person turns the leader (lane B39) ----
+            if (!GameSettings.Flag("ops-no-turn"))
+            {
+                yield return Turn(modes);
+                if (_finish) yield break;
+            }
+
             // ---- 5. a battle suspends Third person to Game, and its end brings it back ----
             modes.Ask(CameraMode.Third);
             yield return Seconds(1, "third person before the battle");
@@ -388,10 +399,296 @@ namespace FFXU.Runtime
             float limit = mode == CameraMode.Third ? ThirdFollowLimit : FirstFollowLimit;
             Verdict(worst < limit, $"{tag}: the camera followed within {limit} leader heights (at most {worst:F2})");
             if (mode == CameraMode.First) Verdict(modes.HiddenRenderers > 0, $"first: the leader's model is hidden ({modes.HiddenRenderers} renderers)");
+            // the eye at a skinned bone of the head, not above the body (owner, 2026-12-05: a foot too high); the numbers
+            // are logged with the eye bone's choice ("ffx cameras: first person eye for ...")
+            if (mode == CameraMode.First) Shot("first-eye"); // the First person view from the eye (Besaid beach)
+            if (mode == CameraMode.First)
+                // (the reach counts elements no skin follows: Tidus's is 28 units with his skull at 16, so only a sanity range)
+                Verdict(modes.EyeAbove > modes.LeaderHeight * .4f && modes.EyeAbove < modes.LeaderHeight * .75f,
+                    string.Format(CultureInfo.InvariantCulture, "first: the eye is at head height ({0:F2} units up; the leader's reach {1:F2})", modes.EyeAbove, modes.LeaderHeight));
             yield return Cost(modes, tag);
             modes.Ask(CameraMode.Game);
             yield return Seconds(.8, $"{tag}: back to Game");
             if (mode == CameraMode.First) Verdict(modes.HiddenRenderers == 0, "first: the leader's model shows again in Game");
+        }
+
+        // ---- lane B39: the leader turned by the first-person view ----------------------------------------------------
+
+        private const float TurnLimit = 6;
+        private const int TalkKind = 2;
+        private int _suspendedChecks, _staleAsks, _staleWrites;
+
+        private static Api.Actor? LeaderActor()
+        {
+            foreach (var f in GameHost.Instance!.View.Actors())
+                if (f.Actor.Player && f.Shown) return f.Actor;
+            return null;
+        }
+
+        /// <summary>Waits until the leader's facing is within <see cref="TurnLimit"/>° of <paramref name="heading"/>
+        /// (failing when it hasn't come nearer for 5 s), and says how far the leader moved meanwhile.</summary>
+        private IEnumerator FaceTo(float heading, string tag, Action<float, float> done)
+        {
+            var start = Leader(State!)!.Value;
+            float best = float.MaxValue, gap = 180;
+            double began = Time.realtimeSinceStartupAsDouble, nearer = began;
+            while (!_finish)
+            {
+                if (LeaderActor() is { } a)
+                {
+                    gap = CameraMath.HeadingGap(a.Yaw, heading);
+                    if (gap < best - .5f) { best = gap; nearer = Time.realtimeSinceStartupAsDouble; }
+                    Progress($"{tag}: turning, {gap:F1}° to go");
+                    if (gap < TurnLimit) break;
+                }
+                if (Time.realtimeSinceStartupAsDouble - nearer > StallSeconds)
+                {
+                    var hs = Host.Game!.PlayerHeadingState(out uint w, out uint skip, out float facing, out float dir);
+                    Verdict(false, $"{tag}: the leader didn't turn to the view ({gap:F1}° off for {StallSeconds:F0} s; seam {(hs ? $"writes {w}, last skip {skip}, facing {facing:F3}, direction {dir:F3}" : "missing")}; asked {heading:F3})");
+                    yield break;
+                }
+                yield return null;
+            }
+            yield return Frames(10);
+            var end = Leader(State!)!.Value;
+            done(gap, new Vector2(end.x - start.x, end.z - start.z).magnitude);
+            Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: {0}: faced the view in {1:F2} s", tag, Time.realtimeSinceStartupAsDouble - began));
+        }
+
+        private IEnumerator Turn(CameraModes modes)
+        {
+            const string tag = "turn";
+            if (!Host.Game!.HasPlayerHeading) { Verdict(false, "turn: the plug-in has no ffxu_set_player_heading"); yield break; }
+            Cameras.CameraModes.ForcedTurn = true;
+            modes.Ask(CameraMode.First);
+            double drawnBy = Time.realtimeSinceStartupAsDouble + 30;
+            while (modes.Drawn != CameraMode.First && Time.realtimeSinceStartupAsDouble < drawnBy && !_finish)
+            {
+                if (State is { } w && !w.World.PlayerControl && Time.realtimeSinceStartupAsDouble % 1 < .02) Host.TapUpdates(0x1c, 2);
+                Progress($"{tag}: waiting for First person ({modes.Suspended})");
+                yield return null;
+            }
+            Verdict(modes.Drawn == CameraMode.First, $"turn: First person is drawn ({modes.Drawn}, waiting on: {modes.Suspended})");
+            if (_finish) yield break;
+            yield return Seconds(.8, $"{tag}: settled");
+            var a0 = LeaderActor()!;
+            float entered = CameraMath.HeadingGap(a0.Yaw, modes.AskedHeading);
+            Verdict(entered < TurnLimit, $"turn: entering First person, the view looks where the leader faces ({entered:F1}°)");
+
+            // standing: a quarter turn, then a half turn, each faced without a step
+            float baseYaw = modes.OrbitYaw;
+            foreach (float by in new[] { 90f, 180f })
+            {
+                modes.OrbitYaw = baseYaw + by;
+                yield return Frames(2);
+                float asked = modes.AskedHeading;
+                float gap = 0, moved = 0;
+                yield return FaceTo(asked, $"{tag} {by:F0}°", (g, m) => { gap = g; moved = m; });
+                if (_finish) yield break;
+                Verdict(moved < 1.5f, $"turn: standing, the view turned {by:F0}° turned the leader to face it ({gap:F1}° off) without a step ({moved:F2} units)");
+                baseYaw = modes.OrbitYaw;
+            }
+
+            // a talk in front of the view starts, one behind doesn't
+            yield return Talk(modes);
+            if (_finish) yield break;
+
+            // walk, then back to Game and Third: he keeps the view's heading
+            yield return Steady(modes, $"{tag}: First person again");
+            if (_finish) yield break;
+            var here = Leader(State!)!.Value;
+            float walkYaw = modes.OrbitYaw, run = -1;
+            foreach (float offset in new[] { 0f, 90f, -90f, 180f, 45f, -45f })
+            {
+                float yaw = modes.OrbitYaw + offset;
+                float r = modes.OpenRun(here, new Vector2(Mathf.Sin(yaw * Mathf.Deg2Rad), Mathf.Cos(yaw * Mathf.Deg2Rad)), 120);
+                if (r > run + 5) { run = r; walkYaw = yaw; }
+            }
+            modes.OrbitYaw = walkYaw;
+            yield return Frames(2);
+            float viewHeading = modes.AskedHeading;
+            yield return FaceTo(viewHeading, $"{tag}: before the walk", (g, m) => { });
+            if (_finish) yield break;
+            var from = Leader(State!)!.Value;
+            Press(Key.UpArrow);
+            yield return Seconds(1, $"{tag}: walking in First person");
+            Press();
+            yield return Seconds(.6, $"{tag}: stopped");
+            var to = Leader(State!)!.Value;
+            var walked = new Vector2(to.x - from.x, to.z - from.z);
+            float facingWalk = Vector2.Angle(CameraMath.HeadingDirection(LeaderActor()!.Yaw), walked);
+            Verdict(walked.magnitude > 5 && facingWalk < 20, $"turn: walking forward, the leader faces the walk ({facingWalk:F1}° over {walked.magnitude:F1} units: the heading maths match the game's)");
+            foreach (var mode in new[] { CameraMode.Game, CameraMode.Third })
+            {
+                modes.Ask(mode);
+                yield return Seconds(1.2, $"{tag}: {CameraMath.Names[(int)mode]} after the walk");
+                float kept = CameraMath.HeadingGap(LeaderActor()!.Yaw, viewHeading);
+                Verdict(kept < TurnLimit + 4, $"turn: back in {CameraMath.Names[(int)mode]}, the leader faces where the view looked ({kept:F1}°)");
+                Shot($"turn-{(mode == CameraMode.Game ? "game" : "third")}-after-walk");
+            }
+
+            // the setting off: the view turns, the leader doesn't
+            Cameras.CameraModes.ForcedTurn = false;
+            modes.Ask(CameraMode.First);
+            yield return Seconds(1.2, $"{tag}: First person with the setting off");
+            float before = LeaderActor()!.Yaw;
+            modes.OrbitYaw += 90;
+            yield return Seconds(1.5, $"{tag}: setting off, view turned");
+            float stayed = CameraMath.HeadingGap(LeaderActor()!.Yaw, before);
+            Verdict(stayed < 2, $"turn: with \"First person turns the leader\" off, the leader kept his heading ({stayed:F1}°)");
+            Cameras.CameraModes.ForcedTurn = true;
+
+            // the clip: the same turn seen from Third person (the self-check's own hook asks it there)
+            modes.Ask(CameraMode.Third);
+            yield return Seconds(1.5, $"{tag}: Third person for the clip");
+            float face = LeaderActor()!.Yaw;
+            modes.OrbitYaw = CameraMath.ViewYawForHeading(face) + 150; // from behind and to one side
+            float zoom = modes.Zoom;
+            modes.Zoom = 0; // the boom at its shortest, so the turn shows
+            yield return Seconds(.8, $"{tag}: clip framing");
+            Shot("turn-third-before");
+            _clip?.Start("turn-third", 240);
+            modes.TestHeading = CameraMath.WrapRadians(face + Mathf.PI / 2);
+            yield return FaceTo(modes.TestHeading, $"{tag}: clip quarter", (g, m) => { });
+            modes.TestHeading = CameraMath.WrapRadians(face - Mathf.PI / 2);
+            yield return FaceTo(modes.TestHeading, $"{tag}: clip half", (g, m) => { });
+            modes.TestHeading = float.NaN;
+            yield return Seconds(.6, $"{tag}: clip end");
+            Shot("turn-third-after");
+            modes.Zoom = zoom;
+            Cameras.CameraModes.ForcedTurn = null;
+            modes.Ask(CameraMode.Game);
+            yield return Seconds(.8, $"{tag}: back to Game");
+            Verdict(_suspendedChecks > 0 && _staleAsks == 0 && _staleWrites == 0, $"turn: while First person gave way to the game's scenes, nothing was asked and nothing written ({_suspendedChecks} frames checked, {_staleAsks} asks, {_staleWrites} writes)");
+            Host.Game!.PlayerHeadingState(out uint writes, out uint last, out _, out _);
+            Debug.Log($"ffx selftest ops-cameras: turn: the seam wrote {writes} times (last skip {last})");
+        }
+
+        /// <summary>Waits until the player has had the control, First person drawn and no message up, for 1 s
+        /// (confirming through a scene that took it), so a Confirm that follows is judged on its own.</summary>
+        private IEnumerator Steady(CameraModes modes, string tag)
+        {
+            double since = -1, end = Time.realtimeSinceStartupAsDouble + 40, next = 0;
+            uint suspendedWrites = uint.MaxValue;
+            while (!_finish && Time.realtimeSinceStartupAsDouble < end)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                // while First person gives way (a talk, a scene), nothing is asked and nothing is written
+                if (modes.Drawn != CameraMode.First && Host.Game!.PlayerHeadingState(out uint seamWrites, out _, out _, out _))
+                {
+                    _suspendedChecks++;
+                    if (!float.IsNaN(modes.AskedHeading)) _staleAsks++;
+                    if (suspendedWrites == uint.MaxValue) suspendedWrites = seamWrites;
+                    else if (seamWrites != suspendedWrites) { _staleWrites += (int)(seamWrites - suspendedWrites); suspendedWrites = seamWrites; }
+                }
+                else suspendedWrites = uint.MaxValue;
+                bool ok = State is { } s && s.World.PlayerControl && s.Messages.Count == 0 && modes.Drawn == CameraMode.First;
+                if (!ok) { since = -1; if (now >= next && State is { } w && (w.Messages.Count > 0 || !w.World.PlayerControl)) { next = now + .6; Host.TapUpdates(0x2e, 2); } }
+                else if (since < 0) since = now;
+                Progress($"{tag}: waiting for the control ({modes.Suspended})");
+                if (since >= 0 && now - since >= 1) yield break;
+                yield return null;
+            }
+            Verdict(false, $"{tag}: the control didn't come back within 40 s");
+        }
+
+        /// <summary>
+        /// The nearest person: walked to in First person, then Confirm with the view (and so the leader) turned away
+        /// (nothing may start) and turned to them (a talk or a check must start). Not run when no one is near enough to
+        /// reach (logged).
+        /// </summary>
+        private IEnumerator Talk(CameraModes modes)
+        {
+            const string tag = "turn: talk";
+            Vector3? target = null;
+            int slot = -1;
+            float nearest = float.MaxValue;
+            var here = Leader(State!)!.Value;
+            foreach (var f in Host.View.Actors())
+            {
+                if (f.Actor.Player || !f.Shown || f.Actor.Kind != TalkKind || f.Actor.Parent >= 0) continue;
+                float d = (f.Root.Origin - here).magnitude;
+                if (d < nearest) { nearest = d; target = f.Root.Origin; slot = f.Actor.Slot; }
+            }
+            // the game talks only within touching distance: walk up until the person blocks the walk
+            float reach = Mathf.Max(6, modes.LeaderHeight * .6f);
+            if (target == null || nearest > modes.LeaderHeight * 25)
+            {
+                Debug.Log($"ffx selftest ops-cameras: {tag}: no one near enough ({(target == null ? "none shown" : nearest.ToString("F0", CultureInfo.InvariantCulture) + " units")}): the talk check is not run");
+                _report.AppendLine("skip turn: talk check not run (no one near)");
+                yield break;
+            }
+            Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: {0}: slot {1} at {2:F0} units", tag, slot, nearest));
+            Vector3 Target() { foreach (var f in Host.View.Actors()) if (f.Actor.Slot == slot) return f.Root.Origin; return target!.Value; }
+            float YawTo(Vector3 p, Vector3 t) => Mathf.Atan2(t.x - p.x, t.z - p.z) * Mathf.Rad2Deg;
+            // walk up to them (in First person, the view kept on them)
+            double lastNearer = Time.realtimeSinceStartupAsDouble;
+            float best = nearest;
+            Press(Key.UpArrow);
+            while (!_finish)
+            {
+                yield return null;
+                if (State is not { } s || Leader(s) is not { } p) continue;
+                if (modes.Drawn != CameraMode.First) { Press(); Debug.Log($"ffx selftest ops-cameras: {tag}: walk suspended ({modes.Suspended}): the talk check is not run"); _report.AppendLine("skip turn: talk check not run (walk suspended)"); yield break; }
+                var t = Target();
+                modes.OrbitYaw = YawTo(p, t);
+                float d = new Vector2(t.x - p.x, t.z - p.z).magnitude;
+                if (d < best - .3f) { best = d; lastNearer = Time.realtimeSinceStartupAsDouble; }
+                Progress($"{tag}: walking up, {d:F0} units");
+                if (d < reach) break;
+                if (Time.realtimeSinceStartupAsDouble - lastNearer > 1.2) break; // stopped against them or something between
+            }
+            Press();
+            yield return Seconds(.6, $"{tag}: arrived");
+            float at = new Vector2(Target().x - Leader(State!)!.Value.x, Target().z - Leader(State!)!.Value.z).magnitude;
+            Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: {0}: stood {1:F1} units from them (reach {2:F1})", tag, at, reach));
+            if (at > modes.LeaderHeight * 1.5f)
+            {
+                Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: {0}: got no nearer than {1:F0} units: the talk check is not run", tag, at));
+                _report.AppendLine("skip turn: talk check not run (couldn't reach)");
+                yield break;
+            }
+            // behind: turn the view away; Confirm must start nothing
+            modes.OrbitYaw = YawTo(Leader(State!)!.Value, Target()) + 180;
+            yield return Frames(2);
+            yield return FaceTo(modes.AskedHeading, $"{tag}: turned away", (g, m) => { });
+            if (_finish) yield break;
+            yield return Steady(modes, $"{tag}: turned away");
+            if (_finish) yield break;
+            Shot("turn-talk-away");
+            Host.TapUpdates(0x2e, 2);
+            bool started = false;
+            double until = Time.realtimeSinceStartupAsDouble + 1.5;
+            while (Time.realtimeSinceStartupAsDouble < until) { Progress($"{tag}: confirm, turned away"); if (State is { } s && s.Messages.Count > 0) started = true; yield return null; }
+            // logged only: each person has its own talk angle (Native_SetTalkAngle, worker +0x3c), and Besaid's
+            // blitzers can be talked to from any side; the decisive check is the one in front below
+            Debug.Log($"ffx selftest ops-cameras: turn: talk: Confirm with the view turned away {at:F0} units off {(started ? "started a talk (this person's talk angle takes any side)" : "started nothing")}");
+            if (started)
+            {
+                yield return Steady(modes, $"{tag}: after the talk from behind");
+                if (_finish) yield break;
+                started = false;
+            }
+            // in front: turn the view to them; Confirm must start a talk
+            modes.OrbitYaw = YawTo(Leader(State!)!.Value, Target());
+            yield return Frames(2);
+            yield return FaceTo(modes.AskedHeading, $"{tag}: turned to them", (g, m) => { });
+            if (_finish) yield break;
+            yield return Steady(modes, $"{tag}: turned to them");
+            if (_finish) yield break;
+            // still facing them after any scene (the game may have turned him)
+            yield return FaceTo(modes.AskedHeading, $"{tag}: facing them", (g, m) => { });
+            if (_finish) yield break;
+            Host.TapUpdates(0x2e, 2);
+            until = Time.realtimeSinceStartupAsDouble + 3;
+            while (Time.realtimeSinceStartupAsDouble < until && !started) { Progress($"{tag}: confirm, facing them"); if (State is { } s && s.Messages.Count > 0) started = true; yield return null; }
+            Shot("turn-talk-front");
+            Verdict(started, "turn: Confirm with the view turned to the person started a talk");
+            if (_finish) yield break;
+            // through the talk
+            yield return Steady(modes, $"{tag}: through the talk");
+            if (_finish) yield break;
+            yield return Seconds(.6, $"{tag}: after the talk");
         }
 
         private IEnumerator Cost(CameraModes modes, string tag)
