@@ -21,10 +21,11 @@ namespace FFXU.Runtime
         public static bool Flag(string name) => Array.IndexOf(Args, "--" + name) >= 0;
 
         /// <summary>
-        /// The Classic look is drawn now. Lane B67: no longer a start-up constant; it forwards to
-        /// <see cref="Looks.LiveLook.Classic"/>, which F7 and the Settings row change while playing (<c>--look=classic</c>
-        /// pins it). Kept for lanes written before; new code reads <see cref="Looks.LiveLook"/>.
+        /// Old name, kept only for lanes in flight (lane B67): reads the LIVE look, <see cref="Looks.LiveLook.Classic"/>,
+        /// which F7 and the Settings row change while playing, not the pinned command-line state (that is
+        /// <see cref="Looks.LiveLook.ClassicOnly"/>). No FFXU code reads it; new code reads <see cref="Looks.LiveLook"/>.
         /// </summary>
+        [Obsolete("Read Looks.LiveLook.Classic (the live look) or Looks.LiveLook.ClassicOnly (pinned Classic) - lane B67")]
         public static bool ForceClassic => Looks.LiveLook.Classic;
         public static int Int(string name, int fallback) => int.TryParse(Arg(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
