@@ -408,6 +408,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     developer save walks there). Esc closes it; the game sees no keys while it is open.
     Result:
 
+60. **Anti-aliasing in Remastered** (lane B63 `anti-aliasing`; landed 1908cc3; in the first build after 051).
+    Settings › Graphics › "Anti-aliasing": Off, FXAA, SMAA (the default), MSAA 2× or MSAA 4×; it changes at once.
+    Your saved settings get SMAA once, since the old row did nothing; pick Off again and it stays Off. Look at Tidus's
+    hair and the palm fronds on Besaid's beach, and the village roofs. Classic keeps the game's picture (the row
+    reads "Off (Classic look)"); movies and the menus are never smoothed. On OpenGL, MSAA falls back to SMAA and says
+    so. Cost at 1080p: SMAA +0.08 to +0.11 ms GPU, FXAA +0.03, MSAA 4× +0.12.
+    Result:
+
 ## Done
 
 (None yet.)
