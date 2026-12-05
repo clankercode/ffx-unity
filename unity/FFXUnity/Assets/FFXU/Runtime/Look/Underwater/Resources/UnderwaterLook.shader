@@ -113,8 +113,11 @@ Shader "FFXU/Look/Underwater"
             float3 light = _UwLightColour.rgb;
             colour += colour * light * caustic * _UwCaustic.y + light * caustic * _UwCaustic.y * _UwCaustic.z * .15;
 
-            // depth fog, each channel absorbed at its own rate; the far colour is the water's
-            float d = max(dist - _UwAbsorb.a, 0);
+            // depth fog, each channel absorbed at its own rate; the far colour is the water's. Clear up to the fog's
+            // start (a few metres: the fighters keep their warmth and contrast), then eased in over as much again
+            float start = _UwAbsorb.a;
+            float d = max(dist - start, 0);
+            d *= smoothstep(0, 1, saturate(d / max(start, 1)));
             float3 through = exp(-d * _UwAbsorb.rgb);
             float3 fog = _UwFogColour.rgb * (sky ? _UwSurface.w : 1);
             colour = colour * through + fog * (1 - through) * _UwFogColour.a;
