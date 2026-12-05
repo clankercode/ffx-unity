@@ -55,7 +55,7 @@ back to hover immediately.
 - **Open details card**: **Enter** / **Space** / **A** (`×`) · or **click** a room
 - **Focus search**: `/` / **Y** (`Δ`) · or click the search box
 - **Fit all**: **F** / **X** (`□`) · or top-bar button
-- **Centre on current**: **C** / **RS** (`R3`) · or top-bar button
+- **Centre on current**: **C** / **RB** (`R1`; not R3, the room map's key) · or top-bar button
 - **Close**: **Esc** / **B** (`○`) / **View** (`Share`) / mouse back / **×**
 
 ### Details card
