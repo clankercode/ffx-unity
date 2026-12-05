@@ -16,6 +16,8 @@
 float4 _FoliageWind;
 // x: the room's water surface height (world), y: 1 when the room has water, z: the current's strength, w: unused
 float4 _FoliageWater;
+// the water surface's extent over the ground: x, z min, then x, z max (world)
+float4 _FoliageWaterArea;
 // xyz: towards the main light (world, unit), w: the room's light level for translucency (0..1)
 float4 _FoliageLight;
 
@@ -57,10 +59,12 @@ float3 FoliageCurrentOffset(float3 world, float weight, float seed, float amplit
     return offset * (weight * amplitude * 1.8 * _FoliageWater.z);
 }
 
-// How far under the room's water a point is, 0 above .. 1 from a little under it.
+// How far under the room's water a point is, 0 above (or beside it) .. 1 from a little under it.
 float FoliageUnderwater(float3 world)
 {
-    return _FoliageWater.y > .5 ? saturate((_FoliageWater.x - world.y) * .5) : 0;
+    // under the surface and within its extent: a pond above a village floor leaves the village's plants in the wind
+    float2 inside = step(_FoliageWaterArea.xy, world.xz) * step(world.xz, _FoliageWaterArea.zw);
+    return _FoliageWater.y > .5 ? saturate((_FoliageWater.x - world.y) * .5) * inside.x * inside.y : 0;
 }
 
 float3 FoliageMotion(float3 world, float weight, float seed, float amplitude)

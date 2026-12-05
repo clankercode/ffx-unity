@@ -59,7 +59,12 @@ Proposed and built: A and B together, behind one setting. C is a later lane if t
   (a slow swell, no gusts, chosen per vertex by depth under the room's water) and the shading. The clock is the
   game's update count drawn between updates (`GameStateView.Alpha`): it stops with the game, runs faster at x2,
   and is smooth at any frame rate.
-- `FoliageGrass`: the generated grass (lane R6 helper; see its own comments).
+- `FoliageGrass`: the generated grass (lane R6 helper; see its own comments). It grows only on the ground: each
+  blade must stand within 8 m of the room's walk mesh and near its height (`FoliageRuntime.OnGround`), and a grassy
+  part that is mostly off the ground grows nothing. The beach's only "grassy" material is the flat tops of its tree
+  canopies, so the beach grows no blades; the crossroads and the village grow on their real grass.
+- Under water means below the room's water surface and within its extent over the ground, so a pond above the
+  village floor leaves the village's plants in the wind.
 
 ## Settings and flags
 
@@ -76,7 +81,11 @@ Proposed and built: A and B together, behind one setting. C is a later lane if t
   foliage look without and with the generated grass (`NN-room-classic.png`, `NN-room-plants.png`,
   `NN-room-foliage.png`), with `--foliage-walk=20,41` to walk on to more rooms (`--devsave=8 --foliage-walk=17/83`
   for the village: the story picks the map), `--foliage-clip=S` for S seconds of every frame at 60 fps while the leader walks, `--foliage-cost=S` for
-  the cost (on against off, by turns, uncapped). Writes `report.txt`; fails when a Besaid room has no plant.
+  the cost (on against off, by turns, uncapped). In each room with plants it also frames, by rule, the densest
+  plants above the water, the densest under it (the eye under the surface) and the densest generated grass
+  (`FoliageViews`; `NN-room-plants|underwater|grass-{classic,plants,foliage}.png`), because the game's camera often
+  looks past them; `--foliage-view-clip=S` adds S seconds of each view at 60 fps with the game running.
+  `--foliage-no-views` skips them. Writes `report.txt`; fails when a Besaid room has no plant.
 
 ## Applying it everywhere
 

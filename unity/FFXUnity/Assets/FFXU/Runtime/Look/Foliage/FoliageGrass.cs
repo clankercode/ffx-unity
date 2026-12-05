@@ -87,6 +87,8 @@ namespace FFXU.Runtime.Looks.Foliage
         public float BuildMilliseconds { get; private set; }
         /// <summary>Blades left out because they stood off the ground (on a canopy or a roof).</summary>
         public int Lifted { get; private set; }
+        /// <summary>Per grassy part: blades on the ground of those scattered (the log).</summary>
+        public readonly List<string> Parts = new List<string>();
         /// <summary>A sample of the blades' places (up to about 2048), for checks that aim at the grass.</summary>
         internal readonly List<Vector3> Samples = new List<Vector3>();
 
@@ -116,6 +118,7 @@ namespace FFXU.Runtime.Looks.Foliage
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Clear();
             Lifted = 0;
+            Parts.Clear();
             if (ground == null || ground.Count == 0 || density <= 0) { BuildMilliseconds = 0; return; }
 
             // the meshes' data, read once even when several submeshes share a mesh
@@ -167,6 +170,10 @@ namespace FFXU.Runtime.Looks.Foliage
                     int kept = before;
                     for (int i = before; i < list.Count; i++)
                         if (onGround(list[i].Position)) list[kept++] = list[i];
+                    // a part that is mostly off the ground (a canopy, a roof) grows nothing, not a fringe at its edge
+                    int scattered = list.Count - before;
+                    if (scattered > 0) Parts.Add($"{s.Ground.Renderer.name}#{s.Ground.Submesh} {kept - before}/{scattered}");
+                    if (kept - before < scattered * .4f) kept = before;
                     Lifted += list.Count - kept;
                     list.RemoveRange(kept, list.Count - kept);
                 }
