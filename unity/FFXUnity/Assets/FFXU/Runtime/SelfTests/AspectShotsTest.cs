@@ -18,8 +18,9 @@ namespace FFXU.Runtime.SelfTests
     /// default 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080) and saves a picture at each
     /// (<c>SCENE-WxH.png</c>). For each size it logs the viewport frame (<see cref="Viewport.Current"/>), the UI safe
     /// area and the cutscene cap's strength (<c>ffx aspects:</c> lines). The game is held for field, battle and Esc
-    /// pictures, so every shape shows the same moment; a movie and a cutscene play on. FAIL: the scene never came
-    /// (each wait gives up after 90 s), a size wasn't reached in 3 s, or a picture is black.
+    /// pictures, so every shape shows the same moment; a movie and a cutscene play on. The first size waits for a picture
+    /// that isn't black (a movie's dark opening, a room's fade-in). FAIL: the scene never came or never showed a picture
+    /// (the waits give up after 90 s), a size wasn't reached in 3 s, or a picture is black.
     /// <c>--aspect-cost=S</c> also measures S seconds at each size, held and uncapped (VSync off): main-thread work minus
     /// the present and frame-cap waits, the render thread and the GPU, mean/p95/p99 (<c>ffx aspects: cost</c> lines; run
     /// it on an <c>--exclusive</c> x-left GPU run). The time between frames is logged beside it.
@@ -119,6 +120,18 @@ namespace FFXU.Runtime.SelfTests
                 default:
                     Finish(false, $"unknown --aspect-scene={_scene}"); yield break;
             }
+            // a scene starts dark (a movie's first seconds, a room's fade-in): wait for a picture before the first size
+            deadline = Time.realtimeSinceStartupAsDouble + 90;
+            while (true)
+            {
+                yield return new WaitForEndOfFrame();
+                var probe = ScreenCapture.CaptureScreenshotAsTexture();
+                float lit = Mean(probe);
+                Destroy(probe);
+                if (lit >= 6 && StillThere()) break;
+                if (TimedOut()) { Finish(false, $"the {_scene} never showed a picture"); yield break; }
+                yield return new WaitForSeconds(0.5f);
+            }
             if (hold) host.HoldPause(this, true);
             int black = 0, missed = 0;
             try
@@ -213,6 +226,16 @@ namespace FFXU.Runtime.SelfTests
             double P(double q) => v[Math.Min(v.Count - 1, (int)(q * v.Count))];
             return string.Format(CultureInfo.InvariantCulture, "{0:F3}/{1:F3}/{2:F3}", sum / v.Count, P(0.95), P(0.99));
         }
+
+        /// <summary>The scene the pictures are of is still showing (a cutscene can end or give way to a movie).</summary>
+        private bool StillThere() => _scene switch
+        {
+            "movie" => MovieView.Instance is { IsActive: true },
+            "cutscene" => GameHost.Instance is { } h && h.View.Current is { } s && !string.IsNullOrEmpty(s.World.Level)
+                && Viewport.IsCutscene(s.World.PlayerControl, s.World.Battle, s.World.MapChange, s.World.SceneLoading)
+                && MovieView.Instance is not { IsActive: true },
+            _ => true,
+        };
 
         private static bool Field() =>
             GameHost.Instance is { Started: true } host && host.View.Current is { } s && s.World.PlayerControl && !s.World.Battle;

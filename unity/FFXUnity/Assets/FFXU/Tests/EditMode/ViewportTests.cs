@@ -200,5 +200,18 @@ namespace FFXU.Tests
             }
             finally { Object.DestroyImmediate(go); }
         }
+
+        [Test]
+        public void PortraitScreensUseATallerPanelReference()
+        {
+            Assert.That(FFXU.Runtime.UI.SafeArea.Reference(1920, 1080), Is.EqualTo(new Vector2Int(1280, 720)));
+            Assert.That(FFXU.Runtime.UI.SafeArea.Reference(5120, 1440), Is.EqualTo(new Vector2Int(1280, 720)));
+            Assert.That(FFXU.Runtime.UI.SafeArea.Reference(1080, 1080), Is.EqualTo(new Vector2Int(1280, 720)));
+            var portrait = FFXU.Runtime.UI.SafeArea.Reference(608, 1080);
+            Assert.That(portrait, Is.EqualTo(new Vector2Int(960, 1280)));
+            // Expand: the smaller of the two ratios sets the scale; 9:16 text is larger than with 1280x720
+            float tall = Mathf.Min(608f / portrait.x, 1080f / portrait.y), wide = Mathf.Min(608f / 1280, 1080f / 720);
+            Assert.That(tall, Is.GreaterThan(wide * 1.3f));
+        }
     }
 }

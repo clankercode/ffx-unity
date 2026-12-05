@@ -14,7 +14,8 @@ namespace FFXU.Runtime.UI
     /// width and gets the 4:3 box's height, centred;</item>
     /// <item>portrait (taller than wide): between 9:16 and 3:4 (<see cref="PortraitMin"/>), the same rule turned.</item>
     /// </list>
-    /// The panel itself scales with the screen (reference 1280×720, Expand: the shorter side sets the scale), so text is
+    /// The panel itself scales with the screen (reference 1280×720, Expand: the shorter side sets the scale; 960×1280
+    /// on a portrait screen, <see cref="Reference"/>), so text is
     /// the same size on a 720p and an 8K screen of one shape, sharp at each (UI Toolkit draws text from SDF at the
     /// panel's scale). Full-window layers (dimmers, the menus' blurred backdrop, curtains, the movie's bars) stay on the
     /// panel's root; everything placed (windows, bars, toasts) goes in <see cref="Ui.SafeArea"/>.
@@ -24,6 +25,14 @@ namespace FFXU.Runtime.UI
         internal const string Name = "ui-safe";
         internal const float MinAspect = 4f / 3f, MaxAspect = 21f / 9f;
         internal const float PortraitMin = 9f / 16f, PortraitMax = 3f / 4f;
+
+        /// <summary>
+        /// The panel's reference size for a screen: 1280×720 on a landscape screen; 960×1280 on a portrait one, so text
+        /// on a 9:16 window is about 1.3× the size it would be at 1280×720 (whose Expand scale is set by the width
+        /// there), while the panel stays at least 960 wide for the battle HUD and the menus.
+        /// </summary>
+        internal static Vector2Int Reference(int screenWidth, int screenHeight) =>
+            screenHeight > screenWidth ? new Vector2Int(960, 1280) : new Vector2Int(1280, 720);
 
         /// <summary>The safe box in a panel of <paramref name="width"/>×<paramref name="height"/>: (x, y, w, h), centred.</summary>
         internal static Rect Fit(float width, float height)
