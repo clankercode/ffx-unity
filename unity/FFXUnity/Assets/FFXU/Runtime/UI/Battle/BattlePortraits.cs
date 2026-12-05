@@ -546,7 +546,8 @@ namespace FFXU.Runtime.UI.Battle
             }
             c.Drawn = now; c.Shown = c.Size;
             Drawn++;
-            if (b.Monster) _outlined |= 1 << cell;
+            // lane B37: the party and the aeons too (the owner: "add outlines for the characters in CTB too")
+            if (b.Monster || !NoPartyOutline) _outlined |= 1 << cell;
             if (!c.Ready) { c.Ready = true; Version++; c.ToneAt = now; }
             // once its picture has settled, a fiend's slot is read back once for its colours (after the frame's draws)
             else if (b.Monster && c.Tone == 0 && now - c.ToneAt > ToneDelay && _probeCell < 0) _probeCell = cell;
@@ -578,23 +579,26 @@ namespace FFXU.Runtime.UI.Battle
         }
         private const int ProbeSize = 32;
 
-        /// <summary>The fiends' slots drawn this frame (a bit each), to be outlined.</summary>
+        /// <summary>The slots drawn this frame (a bit each), to be outlined.</summary>
         private int _outlined;
         private RenderTexture? _copy;
         private Material? _outline;
         private MaterialPropertyBlock? _outlineProps;
         private static readonly int PoSource = Shader.PropertyToID("_PoSource"), PoRect = Shader.PropertyToID("_PoRect"),
             PoTexel = Shader.PropertyToID("_PoTexel"), PoBack = Shader.PropertyToID("_PoBack"), PoColour = Shader.PropertyToID("_PoColour");
-        /// <summary>The fiends' outline (display values) and its width, in pixels of a slot 52 px across.</summary>
+        /// <summary>The avatars' outline (display values) and its width, in pixels of a slot 52 px across.</summary>
         internal static readonly Color OutlineColour = new(.96f, .90f, .78f, .9f);
         internal const float OutlineWidth = 1.6f;
         /// <summary>For the checks: no outline (<c>--no-portrait-outline</c>).</summary>
         internal static bool NoOutline = GameSettings.Flag("no-portrait-outline");
+        /// <summary>For the checks: the fiends' outline only, as before lane B37 (<c>--no-party-outline</c>).</summary>
+        internal static bool NoPartyOutline = GameSettings.Flag("no-party-outline");
 
         /// <summary>
-        /// Lane B28 (the owner): a fiend reads against any ground with a light outline round it. Once a frame with a fiend
-        /// drawn, the avatars' texture is copied (resolved) and each fiend's slot gets the outline: the ground's pixels
-        /// within <see cref="OutlineWidth"/> of the fiend's, told apart by the slot's flat backdrop colour.
+        /// Lane B28 (the owner): a fiend reads against any ground with a light outline round it; lane B37 gives the party
+        /// and the aeons the same. Once a frame, the avatars' texture is copied (resolved) and each slot drawn gets the
+        /// outline: the ground's pixels within <see cref="OutlineWidth"/> of the model's, told apart by the slot's flat
+        /// backdrop colour (a fiend's own contrast, <see cref="PartyBack"/> for the party).
         /// </summary>
         private void Outline(CommandBuffer cmd)
         {
@@ -628,7 +632,7 @@ namespace FFXU.Runtime.UI.Battle
                 props.SetTexture(PoSource, _copy);
                 props.SetVector(PoRect, new Vector4(c.At.x / (float)Width, c.At.y / (float)Height, c.Size / (float)Width, c.Size / (float)Height));
                 props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, Mathf.Max(1, OutlineWidth * c.Size / 52f), 0));
-                props.SetVector(PoBack, c.Back);
+                props.SetVector(PoBack, Backdrop(i));
                 props.SetVector(PoColour, colour);
                 cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
                 cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, props);
