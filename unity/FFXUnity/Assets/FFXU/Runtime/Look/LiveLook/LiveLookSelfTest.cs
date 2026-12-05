@@ -23,7 +23,10 @@ namespace FFXU.Runtime.Looks
     /// pinned runs F7 must change nothing, so their pictures are the yardsticks for the unpinned run's.</item>
     /// <item><b>Cost</b> (<c>--live-look-cost=N</c>, no hold): in the field (or the opening campfire with
     /// <c>--live-look-campfire</c>), uncapped, N presses a second apart; per frame the main thread's work minus its waits,
-    /// the render thread and the GPU, for each look and for the frames of each press (<c>cost.txt</c>).</item>
+    /// the render thread and the GPU, for each look and for the frames of each press (<c>cost.txt</c>).
+    /// <c>--live-look-steady=S</c> instead holds the start look S seconds with no press (pinned or not; an unpinned run
+    /// starts in <c>--live-look-start=classic|remastered</c>), with the memory in use at the end: what keeping the
+    /// Remastered parts resident costs in Classic.</item>
     /// </list>
     /// </summary>
     internal sealed class LiveLookSelfTest : MonoBehaviour
@@ -31,6 +34,8 @@ namespace FFXU.Runtime.Looks
         internal static string? Dir => GameSettings.Arg("selftest-live-look");
         internal static bool Wanted => BuildFlavor.IsDev && Dir != null;
         private static int CostPresses => GameSettings.Int("live-look-cost", 0);
+        /// <summary><c>--live-look-steady=S</c>: no presses, S seconds of the start look (the resident parts' cost).</summary>
+        private static int SteadySeconds => GameSettings.Int("live-look-steady", 0);
 
         private string _dir = "";
         private Keyboard? _keys;
@@ -45,7 +50,7 @@ namespace FFXU.Runtime.Looks
             Directory.CreateDirectory(_dir);
             _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
             Say($"look {LiveLook.Label}, {(LiveLook.Pinned ? "pinned by --look" : "switchable")}; pictures in {_dir}");
-            if (CostPresses > 0) StartCoroutine(Cost(CostPresses));
+            if (CostPresses > 0 || SteadySeconds > 0) StartCoroutine(Cost(CostPresses));
             else BesaidTest.BeforeCapture = Proof;
         }
 
@@ -179,7 +184,9 @@ namespace FFXU.Runtime.Looks
                 while (!Late() && !IntroFireSelfTest.CampfireInFrame(fire, out _)) yield return null;
                 if (Late()) { Finish(false, "the campfire never came into view"); yield break; }
             }
-            if (LiveLook.Pinned) { Finish(false, "the cost run needs a switchable look (no --look=)"); yield break; }
+            if (presses > 0 && LiveLook.Pinned) { Finish(false, "the press run needs a switchable look (no --look=)"); yield break; }
+            var startLook = LiveLook.Parse(GameSettings.Arg("live-look-start"));
+            if (startLook.HasValue && !LiveLook.Pinned) LiveLook.Set(startLook.Value, "cost start");
             string room = StateView3D.Instance?.MapLevel ?? "";
             // settle: the room's Remastered parts are built (grass, flora) before the first press
             double settle = Time.realtimeSinceStartupAsDouble + 4;
@@ -199,7 +206,7 @@ namespace FFXU.Runtime.Looks
             {
                 for (int i = 0; i <= presses && !Late(); i++)
                 {
-                    double next = Time.realtimeSinceStartupAsDouble + 1.0;
+                    double next = Time.realtimeSinceStartupAsDouble + (presses == 0 ? SteadySeconds : 1.0);
                     while (Time.realtimeSinceStartupAsDouble < next)
                     {
                         yield return null;
@@ -232,7 +239,8 @@ namespace FFXU.Runtime.Looks
             var lines = new List<string>
             {
                 $"room {room}, {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}, " +
-                $"{pressFrames.Count} presses, uncapped",
+                $"{pressFrames.Count} presses, uncapped, look {LiveLook.Label} {(LiveLook.Pinned ? "pinned" : "switchable")}",
+                Memory(),
             };
             bool over = false;
             foreach (bool classic in new[] { false, true })
@@ -259,6 +267,25 @@ namespace FFXU.Runtime.Looks
             File.WriteAllLines(Path.Combine(_dir, "cost.txt"), lines);
             foreach (var l in lines) Debug.Log("ffxu look cost: " + l);
             Finish(true, over ? "measured; a press window went over 16 ms (see cost.txt)" : "measured; every press window under 16 ms");
+        }
+
+        /// <summary>The memory in use now: the process's resident set, Unity's own and the graphics driver's.</summary>
+        private static string Memory()
+        {
+            long rss = 0;
+            try
+            {
+                foreach (var line in File.ReadAllLines("/proc/self/status"))
+                    if (line.StartsWith("VmRSS:", StringComparison.Ordinal))
+                        rss = long.Parse(line.Substring(6).Trim().Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture) * 1024;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException) { }
+            double Mb(long b) => b / (1024.0 * 1024.0);
+            double unity = Mb(UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong());
+            double driver = Mb(UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver());
+            double managed = Mb(GC.GetTotalMemory(false));
+            return FormattableString.Invariant(
+                $"memory: process {Mb(rss):F1} MB resident, Unity allocated {unity:F1} MB, graphics driver {driver:F1} MB, managed {managed:F1} MB");
         }
 
         private bool Late() => Time.realtimeSinceStartupAsDouble > _deadline - 5;
