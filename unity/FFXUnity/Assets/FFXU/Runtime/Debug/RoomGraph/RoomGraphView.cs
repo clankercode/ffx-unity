@@ -718,8 +718,12 @@ namespace FFXU.Runtime.DebugTools
             int zoomDir = 0;
             if (kb != null)
             {
-                bool zoomIn = kb.equalsKey.isPressed || kb.numpadPlusKey.isPressed || kb.pageUpKey.isPressed;
-                bool zoomOut = kb.minusKey.isPressed || kb.numpadMinusKey.isPressed || kb.pageDownKey.isPressed;
+                // - and = only while FFXU doesn't keep them for an always-on action: - is the FPS display's key by
+                // default, and the HUD reads it whoever holds the input, so - zoomed and flipped the HUD (review B72).
+                bool zoomIn = kb.pageUpKey.isPressed || kb.numpadPlusKey.isPressed
+                    || kb.equalsKey.isPressed && !FfxuKeys.Withheld(Key.Equals);
+                bool zoomOut = kb.pageDownKey.isPressed || kb.numpadMinusKey.isPressed
+                    || kb.minusKey.isPressed && !FfxuKeys.Withheld(Key.Minus);
                 if (zoomIn && !zoomOut) zoomDir = 1;
                 else if (zoomOut && !zoomIn) zoomDir = -1;
             }

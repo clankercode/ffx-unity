@@ -232,7 +232,7 @@ namespace FFXU.Runtime.DebugTools
                     RoomGraphInputState.Search =>
                         "Type to filter    ↑↓: matches    Enter: jump    Esc: cancel",
                     _ =>
-                        "↑↓←→/WASD: select    Enter: card    /: search    -/=: zoom    F: fit    C: current    Esc: close",
+                        "↑↓←→/WASD: select    Enter: card    /: search    PgUp/PgDn: zoom    F: fit    C: current    Esc: close",
                 };
             }
 
