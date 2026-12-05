@@ -171,6 +171,23 @@ namespace FFXU.Interop
         public bool SelfCheckFullGauge(int actor) => ffxu_selfcheck_full_gauge(_game, (uint)actor) != 0;
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
+        /// <summary>
+        /// Lane B66: cheap pre-check for <see cref="RequestMapJump"/>. Returns <c>null</c> when a jump to
+        /// (<paramref name="map"/>, <paramref name="entrance"/>) is allowed right now, or the native refusal reason.
+        /// </summary>
+        /// <summary>The pre-check's answer until the game thread has read the field state for it (it reads only while
+        /// asked, lane B66's review): not a refusal, just "ask again next frame".</summary>
+        public const string MapJumpChecking = "checking the game's state";
+        public string? MapJumpRefusal(int map, int entrance)
+        {
+            if (_game == IntPtr.Zero) return "game is not running";
+            try
+            {
+                string reason = ReadText((b, n) => ffxu_map_jump_check(_game, map, entrance, b, n));
+                return reason.Length > 0 ? reason : null;
+            }
+            catch (EntryPointNotFoundException) { return null; }
+        }
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
         /// <summary>Seconds of the game's mix between the mixer and what is heard (the native queue and the time-stretch,
@@ -244,6 +261,10 @@ namespace FFXU.Interop
         public void SetWindow(Vector2Int size, Vector2Int screen, Vector2Int origin) =>
             ffxu_set_window(_game, new Vec2i(size.x, size.y), new Vec2i(screen.x, screen.y), new Vec2i(origin.x, origin.y));
         public void SetFocus(bool focused) => ffxu_set_focus(_game, Bit(focused));
+        /// <summary>Lane B69: the window is minimized (the game's own draw work stops from the next update; the game runs on).</summary>
+        public bool SetHidden(bool on) => _game != IntPtr.Zero && ffxu_set_hidden(_game, Bit(on)) != 0;
+        /// <summary>Lane B69: the hidden flag's state as JSON (asked, frame, frames, fills, meshes, shadows).</summary>
+        public string HiddenState => _game == IntPtr.Zero ? "" : ReadText((b, n) => ffxu_hidden_state(_game, b, n));
         public void SetPollPads(bool on) => ffxu_set_poll_pads(_game, Bit(on));
         public void PadState(int index, in PadState state) => ffxu_pad_state(_game, index, state);
         public void PadRemoved(int index) => ffxu_pad_removed(_game, index);

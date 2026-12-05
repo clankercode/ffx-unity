@@ -175,6 +175,8 @@ namespace FFXU.Runtime
                     // --skip-vfx-draw (experiment, lane N3): the game's own draws of the effects' meshes are skipped too
                     // (their capture and draw events still run); off unless asked for (docs/performance.md)
                     if (GameSettings.Flag("skip-vfx-draw")) Environment.SetEnvironmentVariable("FFXU_SKIP_VFX_DRAW", "1");
+                    // --hidden-keep-draw (diagnostics, lane B69's A/B): the game keeps its own draw while minimized
+                    if (GameSettings.Flag("hidden-keep-draw")) Environment.SetEnvironmentVariable("FFXU_HIDDEN_KEEP_DRAW", "1");
                     // --battle-ui-profile (diagnostics, lane B21): the native battle view logs its game-thread cost
                     if (GameSettings.Flag("battle-ui-profile")) Environment.SetEnvironmentVariable("FFXU_BATTLE_PROFILE", "1");
                     // --game-movie-decode (diagnostics, B18's A/B): the game decodes the full-screen movie's picture as it

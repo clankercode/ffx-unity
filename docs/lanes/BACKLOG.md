@@ -15,11 +15,19 @@ entry, move it into that lane's brief and delete it here.
   **Landed 68af256** (owner check 63; Opus-high review fixed 2: benches and picture checks never throttle, the
   restore check allows a frame's own work). Minimized: whole process 232-245% → 139-153% of a core, Unity's threads
   ~75% → ~14%, player GPU ~25% → 0.5%; game clock and mix keep pace. Left:
-  - **The owner's goal (well under 10% of a core) needs native work:** 125-137% stays in the game's own threads
-    (`game thread 0x1` 70-87%, `ffx-game` ~51%). A "hidden" flag through the C ABI that skips the PhyreEngine scene
-    draw while minimized (`PhyreScene_Draw*`, `DrawMostVFX` as `--skip-vfx-draw` does, the skinning and job-worker
-    draw passes), then pace the game thread's frame wait instead of spinning; refresh what Unity reads (thumbnail,
-    poses, menu captures) on restore. Expected 10-30% of a core; a run must confirm.
+  - **The owner's goal (well under 10% of a core) needs native work.** Lane B69 `hidden-power` (brief
+    `docs/lanes/briefs/B69-hidden-power.md`). **Landed b521402** (agy review: land with follow-ups, 3 fixes: effect
+    capture paused while hidden and the first restored picture waits for fresh effects, the hidden flag cleared on
+    stop and quit, a minimized save's thumbnail can't come from another room or before a load). A native "hidden"
+    flag skips particle fills, `renderMeshInstance` and `RenderShadow` while minimized. Minimized (x-left, real
+    iconify, 60 s): 141.8% → 87.9% of a core (`ffx-game` 46.1%, the game's update; `game thread 0x1*` 32.8%;
+    Unity 6.6%). The 9.9% deflate was the first texture import, not steady state (0 samples minimized). Left:
+    - The restore wait sleeps up to 50 ms on Unity's main thread once (39.2 ms measured): hold the last picture or
+      skip effect draws until the fresh capture instead.
+    - The ~33% floor is ffx-host's one shared `Condvar` (`notify_all` wakes four idle job workers on every signal,
+      `crates/ffx-host/src/sync.rs`): per-object waits upstream, or a carried patch. Not FFXU's code.
+    - `PMeshInstance_updateBoundsFromSkeleton` (`0x004f96a0`, ~21% of the minimized update): audit as a hidden skip.
+    - Slowing the game's update while minimized would change the game clock's behaviour: the owner's call.
   - `BackgroundTest`'s render-thread and GPU recorders read 0 (use FrameTimingManager or drop them).
   - Wayland can't see a minimize (x-left's Vulkan runs stay at 30 fps); a reader only if `-force-wayland` ships.
   - Save thumbnails while minimized: 1 frame in 10 is drawn, so `Freeze()` often returns null.
@@ -44,6 +52,25 @@ entry, move it into that lane's brief and delete it here.
   (cache the string in `Classic` or pass a size hint); place names sit in the data-folder cache (keep or drop?); the
   region test lists codes by hand (read the live catalogue); a Warp button on the details card; dynamic map jumps
   (airship destinations) aren't edges.
+- **Room graph › Warp, locked and unlocked** (REQUIREMENTS: "warping to any of the rooms, seeing what is locked and
+  unlocked"). Lane B66 `room-warp` (agy, brief `docs/lanes/briefs/B66-room-warp.md`). **Landed be47e9f** (owner
+  check 66; Opus-high review fixed 4: the card no longer says story flags are untouched (a room's own event runs and
+  can move story progress; loading an earlier save is the only undo), the gate read runs only for about 90 updates
+  after a request (was 1.7 µs every update), a redirect (258 → 271) is reported as one, and a live refusal
+  self-test; the `0x80` bit is the game's own and the game clears it). Left: Warp is mouse-only (no keyboard or pad
+  room pick in the graph); a live refusal with a talk box waiting for a press; the self-test's blank room-graph
+  picture flake; the live 70→17 native test runs only with `FFX_GAME_DIR` set.
+- **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
+  (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
+  rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8
+  → 7.45 ms over 48,593 lines), the header named the dead hook; self-test can step until a PC moves). The N2 stall
+  check now runs (it was dead: ffx-rust bypasses `Atel_ExecCtrlWorks`). Left:
+  - Blank pictures on x-left Vulkan (field); the read-back is black too, so it needs a camera RenderTexture capture.
+    x-boss gives a blank first picture now and then (same as the room graph's flake).
+  - The controller chip counts live workers (80) where the script has 72; say which.
+  - Light-grey default scrollbars; the visible rows' strings rebuilt every game update while open (small).
+  - Step-until-moved as the self-test's default in battle.
+  - Next slice: breakpoints on story progress (`g_SaveData + 0x0bec` writes through storage 0) and on an instruction.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
@@ -821,6 +848,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Blitzball PvP, one team per player** (ffx-multiplayer, 2026-12-06, a design proposal only:
+  `/data/ff33-wt/notes/mp-blitz/design-proposal.md`). A new channel 10 (Decide, Aim and a 30-tick hash) keeps both
+  games in step tick by tick on the `bltz` event script. Not built yet: they first check live that two games stay
+  deterministic. Relevant to REQUIREMENTS' "blitzball vs friends" and to the C-track (a C# Atel VM must keep the
+  same lockstep). Nothing to do until they send a merge notice.
 - **PvP opponent record v2** (ffx-multiplayer, 2026-12-06, branch `pvp-duel` 9f87979): challenge flag bit 0 marks v2;
   decline reason 8 = UpdateNeeded; each record carries the owner's synced grid sums and owned gear (at most 16 weapons
   and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm

@@ -17,5 +17,7 @@ int ffxu_c_smoke(void) {
     if (ffxu_battler_name(NULL, 0, buf, sizeof buf) >= 0 || !*buf) return 7;
     ffxu_buf view = { (const uint8_t *)buf, 1 };
     if (ffxu_battle_view(NULL, &view) != 0 || view.ptr != NULL || view.len != 0) return 8;
+    /* lane B66: map-jump check refuses NULL handle */
+    if (ffxu_map_jump_check(NULL, 70, 0, buf, sizeof buf) >= 0 || !*buf) return 9;
     return 0;
 }
