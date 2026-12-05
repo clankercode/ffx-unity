@@ -422,11 +422,10 @@ namespace FFXU.Runtime
                 if (_captors.Add(who) && _captors.Count == 1 && Started && Game != null)
                     _input.ReleaseForCapture(Game, _focused, View.Current?.Update ?? -1L);
             }
-            else if (_captors.Remove(who) && _captors.Count == 0)
-            {
-                FfxuKeys.BlockHeld();
-                GameInput.BlockHeldInput();
-            }
+            // FFXU's hotkeys held at release stay quiet until let go; the game's own keys are not blocked here (a
+            // direction or stick held through the loading screen walks on after it), views that want that call
+            // GameInput.BlockHeldInput themselves (the launcher, the room graph, the Atel view, the operations menu)
+            else if (_captors.Remove(who) && _captors.Count == 0) FfxuKeys.BlockHeld();
         }
         internal void CapturePcMenu(bool on)
         {
