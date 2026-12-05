@@ -9,7 +9,9 @@ using UnityEngine;
 namespace FFXU.Runtime.UI.Battle.Overdrive
 {
     /// <summary>
-    /// Lane B28's Overdrive check: <c>--selftest-overdrive[=tidus|auron|lulu] --devsave=7 [--battle=F,G,N] [--party=HEX]</c>
+    /// Lane B28's Overdrive check: <c>--selftest-overdrive[=tidus|auron|lulu|kimahri|yuna|rikku] --devsave=7 [--battle=F,G,N] [--party=HEX]</c>
+    /// (Kimahri's, Yuna's and Rikku's are lists FFXU already draws: the check opens the list and compares each row
+    /// FFXU draws with the game's cell, then stops without choosing)
     /// starts that battle, has the native library fill the character's gauge (self-checks only; no developer save has a
     /// full one), passes the other characters' turns with Attack, and gives the character their first Overdrive from the
     /// game's own left page. Auron's Bushido: each button the game asks for, pressed in turn, once the game has counted
@@ -36,7 +38,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private double _started, _readySince = -1, _progressAt, _nextTap, _stepAt;
         private uint _lastUpdate, _tapAt;
         private string _menuSeen = "";
-        private bool _finish, _cost;
+        private bool _finish, _cost, _listOnly;
+        private int _listSettled;
         private FrameClip? _clip;
         private int _clipTail = -1;
         private readonly StringBuilder _log = new(), _trace = new();
@@ -70,8 +73,13 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             {
                 "auron" => (2, OverdriveWindow.Bushido, "Bushido"),
                 "lulu" => (5, OverdriveWindow.Fury, "Fury"),
+                // lists FFXU already draws (no mini-game window): the check opens the list and compares it
+                "kimahri" => (3, OverdriveWindow.None, "Ronso Rage"),
+                "yuna" => (1, OverdriveWindow.None, "Grand Summon"),
+                "rikku" => (6, OverdriveWindow.None, "Mix"),
                 _ => (0, OverdriveWindow.Swordplay, "Swordplay"),
             };
+            _listOnly = _kind == OverdriveWindow.None;
             if (GameSettings.Arg("overdrive-clip") is { } dir)
             {
                 _clip = new FrameClip(Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir), 1500);
@@ -125,6 +133,11 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                     if (!host.Game.SelfCheckFullGauge(_actor)) { Finish(false, "the full gauge was refused: " + host.Error); break; }
                     Go(Step.Turn, now);
                     break;
+                case Step.Turn when _listOnly:
+                    if (now - _stepAt > 60) { Finish(false, $"the {_name} list never opened ({Where(s, data)})"); break; }
+                    if (ListOpen(s, data, ui, now)) break;
+                    Turn(s, data, host, now);
+                    break;
                 case Step.Turn:
                     if (w.Kind == _kind) { Log($"{_name} opened at update {s.Update} (state {w.State})"); Go(Step.Run, now); break; }
                     if (w.Open) { Finish(false, $"another Overdrive window opened (kind {w.Kind})"); break; }
@@ -145,6 +158,62 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                     break;
             }
             if (_cost && screens.Showing) { _costFrames++; }
+        }
+
+        /// <summary>
+        /// Kimahri's, Yuna's and Rikku's Overdrives are lists FFXU already draws (Ronso Rage, Grand Summon, Mix):
+        /// once the list the game opens under the left page's Overdrive is open on the character's turn and has held
+        /// still, every row FFXU draws is compared with the game's cell (blank, greyed, the number at its right) and
+        /// the list is logged and pictured. Nothing is chosen from it. True once it has finished.
+        /// </summary>
+        private bool ListOpen(Snapshot s, BattleData data, Ui ui, double now)
+        {
+            var m = s.Menus;
+            var list = data.View.List;
+            if (m.BattleCharacter != _actor || !list.Open || list.Window == BattleMenuView.SpecialsWindow || m.BattleDepth < 1 || m.BattleTarget.Open)
+            { _listSettled = 0; return false; }
+            // the window draws what it was given last frame: a few frames still before it is read
+            if (++_listSettled < 20) return true;
+            var view = ui.Battle;
+            var rows = view.Commands;
+            var text = data.Text;
+            var names = new StringBuilder();
+            int shown = 0, greyed = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var cell = list.Cells[i];
+                if (cell.Blank) continue;
+                string name = text != null ? BattleMenuView.RowName(s, text, cell.Id) : $"0x{cell.Id:x4}";
+                names.Append(names.Length > 0 ? ", " : "").Append(name).Append(cell.Locked ? " (greyed)" : "").Append(cell.HasValue ? " " + cell.Value : "");
+            }
+            if (rows.Columns != list.Columns) { Finish(false, $"the window lays the {_name} list out in {rows.Columns} column(s), the game in {list.Columns}"); return true; }
+            for (int i = 0; i < rows.ShownRows; i++)
+            {
+                int at = view.Top + i;
+                if (at >= list.Count) continue;
+                var cell = list.Cells[at];
+                string drawn = rows.RowText(i);
+                if (cell.Blank)
+                {
+                    if (drawn.Length > 0) { Finish(false, $"the game's blank cell {at} is drawn as \"{drawn}\""); return true; }
+                    continue;
+                }
+                string want = text != null ? BattleMenuView.RowName(s, text, cell.Id) : drawn;
+                // a raw id is never a name (FFXU once drew the summon lists' battler indices as 0x0008)
+                if (drawn.StartsWith("0x", StringComparison.Ordinal) || drawn == "?") { Finish(false, $"cell {at} is drawn as the raw \"{drawn}\", not a name"); return true; }
+                if (drawn != want) { Finish(false, $"cell {at} is drawn as \"{drawn}\", the game's is \"{want}\""); return true; }
+                if (rows.RowGreyed(i) != cell.Locked) { Finish(false, $"cell {at} ({want}) is drawn {(rows.RowGreyed(i) ? "greyed" : "usable")}, the game's is {(cell.Locked ? "greyed" : "usable")}"); return true; }
+                string count = rows.RowCount(i), number = cell.HasValue ? cell.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+                if (number.Length > 0 && count != number) { Finish(false, $"cell {at} ({want}) shows \"{count}\" at its right, the game draws {number}"); return true; }
+                shown++;
+                if (cell.Locked) greyed++;
+            }
+            if (shown == 0) { Finish(false, $"the {_name} list is open but no row is drawn ({Where(s, data)})"); return true; }
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"overdrive-{_name.Replace(' ', '-').ToLowerInvariant()}-{(GameSettings.ForceClassic ? "classic" : "remastered")}.png"));
+            Log($"{_name} list open at update {s.Update}: window 0x{list.Window:x}, level {list.Depth}, {list.Count} cell(s) in {list.Columns} column(s), cursor {list.Cursor}: {names}");
+            Log($"{shown} row(s) drawn as the game has them ({greyed} greyed), top {view.Top}, {view.AboveCount} more above, {view.BelowCount} more below");
+            Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
+            return true;
         }
 
         /// <summary>Until the character's Overdrive runs: others pass with Attack; the character opens their left page and picks the first Overdrive.</summary>

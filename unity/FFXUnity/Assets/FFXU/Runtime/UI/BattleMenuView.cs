@@ -169,7 +169,7 @@ namespace FFXU.Runtime.UI
                 int id = StagedIds != null ? StagedIds[2 * i] | StagedIds[2 * i + 1] << 8
                     : known ? list.Cells[i].Id : m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8;
                 bool blank = id == ListCell.Empty || known && list.Cells[i].Blank;
-                _rows.Add(blank ? "" : text.Kernel(id));
+                _rows.Add(blank ? "" : RowName(s, text, id));
                 _enabled.Add(!blank);
                 // battle-ui-3: what the game greys (TOCheckBtlCommandUse below 0: a tutorial's locked command, too
                 // little MP, nothing left to throw)
@@ -263,6 +263,17 @@ namespace FFXU.Runtime.UI
             _helpBox.style.width = width;
             _helpBox.style.bottom = BattleLayout.Margin + height + HelpGap;
         }
+
+        /// <summary>
+        /// A list cell's name. Most are kernel ids (an item, a command, a monster's ability: <c>id &gt;&gt; 12</c> 2 to
+        /// 6), but the summon lists (Summon, and Yuna's Grand Summon) hold battler indices: 8 Valefor, 9 Ifrit...
+        /// (lane B28; FFXU drew them as 0x0008). Those are named as the CTB bar names them.
+        /// </summary>
+        internal static string RowName(Snapshot s, UiText text, int id) =>
+            IsBattler(id) ? BattleData.Shared.Name(s, text, id) : text.Kernel(id);
+
+        /// <summary>A list cell that holds a party battler's index (a summon list's aeon), not a kernel id.</summary>
+        internal static bool IsBattler(int id) => id >= 0 && id < BattlerInfo.FirstMonster;
 
         private const float HelpGap = 8;
         /// <summary>The window kind of the game's left page (<c>TOBtlSetCommand</c> with 0xffff).</summary>
