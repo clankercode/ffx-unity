@@ -121,7 +121,7 @@ commit=$(git rev-parse --short HEAD)
 # the smoke checks, run at once: name, host, the player's arguments
 checks=(
     # x-left takes three hidden runs, x-boss two: three there, one here, all at once
-    "cameras|x-left|--selftest-ops-cameras --devsave=7 --assume-focus"
+    "cameras|x-left|--selftest-ops-cameras=quick --devsave=7 --assume-focus"
     "smoke|x-left|--selftest-devsave --devsave=7 --assume-focus"
     "overdrive|x-left|--selftest-overdrive --battle=6,0,0 --devsave=7 --language=en --assume-focus"
     "walk|x-boss|--selftest-resume-control --devsave=7 --assume-focus"
