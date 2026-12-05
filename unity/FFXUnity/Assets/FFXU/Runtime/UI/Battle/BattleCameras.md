@@ -39,65 +39,81 @@ handler table). That entry:
 No entry calls a random native or a camera move, and nothing re-requests the camera while the game waits for a
 command. The view the player sees "between turns" is that one shot, until an action camera takes over, and the
 next `0x1c` brings it back. Within one battle, the shot changes only when the first present actor changes: an aeon
-is called or dismissed. In Besaid (`bsil07_00`, battles 4 and 6) the switch tests ten ids (8-17) and has nine
-shots: the party's default, seven single aeon ids and one shot shared by 15, 16 and 17. Across the files, an idle entry sets 0 (170 files: a polar shot only), 1-6, or
-7-9 (465 files) shots.
+is called or dismissed. One shot of a battle may also stand alone as its own entry: Besaid's (`bsil07_00`) has an
+opening entry that cuts to a far point and eases into the default shot while the battle loads.
 
 So **the cameras a battle has** are the shots of its formation's idle switch: the default and each case's target,
 cases with one target counted once, in the order the switch tests them (the default first). That is the list FFXU
 offers. They were made for the field the formation stands on, so every one frames the same battle: the aeon shots
-just stand where an aeon's battle is seen from.
+just stand where an aeon's battle is seen from. In Besaid (`bsil07_00`, battles 4 and 6) the switch tests ten ids
+(8-17) and has nine shots: Valefor, Yojimbo, Ifrit, Ixion, Shiva, Bahamut, Anima, the Magus Sisters (15, 16 and 17
+share one) and the party's default. Across the files, an idle entry sets 0 (170 files: a polar shot only), 1-6, or
+7-9 (465 files) shots.
 
-## How FFXU reads the list and the current one (step 2)
+## How FFXU reads the list and the current camera
 
-A native module (`native/ffx-unity-core/src/battle_cameras.rs`, C-ABI `ffxu_battle_cameras`) reads, at the
-frame boundary, without writing anything:
+A native module (`native/ffx-unity-core/src/battle_cameras.rs`, C-ABI `ffxu_battle_cameras`, header
+`native/include/ffx_unity_battle_cameras.h`) reads at the game thread's frame boundary, and only while something asks
+for the list: the native side goes back to sleep after four seconds (120 frame boundaries) without a read, so with
+the toolbar's setting off and no trace nothing of the game is read, called or written. It reads:
 
-- the formation file: script record 1's file (`0x0112a984` + 0x20, `+0x10`), its handler table (section 1) for
-  signal 0: the worker and the entries of `0x18`, `0x19`, `0x1c`;
-- that worker's idle entry, decoded with `ffx_script` from section 0 (the same decoder the CLI's `script disasm`
-  uses): the switch's cases (id, target), the default target, and per target the shot's eye, look-at, roll and
-  depth constants;
-- the current shot: the case the live `ActorGetId(-5)` falls into, and the camera in use (`g_Camera`'s current
-  request, the eye and look-at, `MsCameraGetPosNow`).
+- the formation file: the battle event script (`SCENE_SCRIPT`, `0x0112a9ac`, the formation file's section 0) and
+  its handler table (`SECTION1`, `0x0112a9b4`): signal 0's worker and the entry of camera `0x1c`. Both are read in
+  their own pieces, and the read is tried again while a battle is still loading;
+- that entry, decoded with `ffx_script` (the decoder the CLI's `script disasm` uses): the switch's cases (id,
+  target), the default target, and the place where the entry asks for the actor's id;
+- the game's own shot: the case the live `ActorGetId(-5)` falls into (the lowest present actor's id);
+- the live camera (`g_Camera`): its eye and look-at, and whether it has a move under way (`Cam_IsMoving`).
 
-The list is read once per battle (the formation file doesn't change in a battle) and keyed by the battle id
-(`Native_BtlGetBattleId`). C# gets the count, the current index and each shot's name (`default`, `aeon 8`,
-...). `--battle-camera-trace` logs the list once per battle and every change of the current shot.
+**Which shot is showing** needs no camera maths. Where a shot puts the camera is *learned* from the live camera
+while the game waits: a camera that stands still for two seconds with the command window open, nothing running and
+no move under way stands at the game's own shot's place. The shot showing is the one whose place is within a unit
+of the live eye; anything else (an action's camera, a shot not seen yet) is "none". This works for the polar shots
+too. The module reports the list (id, label, place), the game's own shot, the shot showing and the eye in one
+record ("FXBC", 80 bytes and 24 a shot; the pick's fields are reserved for step 3); C# reads it in
+`Runtime/UI/Battle/BattleCameras.cs`, and `--battle-camera-trace` logs each battle's list once and every change of
+the shot showing.
 
-## How a pick is applied and held (step 3)
+It is checked against the game itself (`native/ffx-unity-core/tests/battle_cameras.rs`, Besaid battle 6): the list
+of nine shots, the game's own shot learned from the live camera, and after a command's own cameras the game's shot
+is named again.
 
-The pick is made through the read the game already does, so the game's own code sets the shot:
+## How a pick will be applied and held (step 3)
 
-- Two chained hooks (`Table::chain`). One on `MsAtelRequestCamera` (`0x00797bc0`) marks the main thread "inside
-  an idle request" while a request for `0x18`, `0x19` or `0x1c` runs. Every caller passes `flags` 1, so the
-  entry runs inside that call, and the idle entries have no wait. The other, on `Native_ActorGetId`
-  (`0x007a6a80`), returns the picked case's id only inside such a request, when the selector is -5 and the
-  worker is the formation's camera worker. `ActorGetId(-5)` is called in 715 places across the files, in monster
-  AI and other entries too, and all of those pass through untouched. For the default shot it returns an id that
-  no case tests. Without a pick, both hooks are pass-throughs, so the game runs as before.
-- To show a pick at once while the game waits, FFXU asks for the idle camera again at the frame boundary
-  (`MsAtelRequestCamera(0, 0xff, 0x1c, 0xffff, 0, 1, 0, 0)`). It asks only when the game would accept it and
-  nothing else is on screen: in battle, no camera lock or script camera (`0x0112a8fe`, `0x0112a8e4`), no effect
-  camera, no command started or queued (`0x0112ca0f`, the command cue count), and no message window.
-- **Held:** while an action plays, the game requests the action's own cameras (other numbers, other entries), and
-  the hook leaves them alone. When the action ends, the game's own `0x1c` runs the idle entry again, and the hook
-  makes it pick the held shot. So the pick returns after every action with no work from FFXU.
-- **Auto:** clears the pick. The hook passes through, and FFXU asks for `0x1c` once at the next idle boundary, so
-  the game's own shot is back at once. From then on, the game runs exactly as it does without FFXU.
-- **Reset to auto:** a new battle (another battle id or record-1 file), the battle's end (status leaving the
-  battle), and a party swap (the battle party changes).
-- **Ease or cut:** the game's idle changes cut (`CamFocusCut` and `CamMoveFinish`, then fixed positions), and a
-  pick goes through the same code, so it cuts the same way. FFXU's drawn camera follows the game's (the cut limits
-  of lane B27/B36 draw it as a cut, never a 30 Hz step).
+The plan is to make the pick through the read the game already does, so the game's own code sets the shot: a pick
+**rewrites the six bytes** at the place the idle entry asks for the actor's id, `pushimm -5; func 0x7021`
+(`ae fb ff b5 21 70`), to `pushimm <id>` and three `nop`s (the `func`'s bytes). `popb` then takes the id as
+`ActorGetId` would have left it, and the switch takes the picked case; for the default the id is one no case tests.
+The six original bytes go back for auto, and nothing is written unless the bytes there are the original ones or
+FFXU's own (a script someone else changed is left alone).
+
+Hooks were tried first and do not work here: the host's `Table::chain` hooks only see calls routed through the
+function table, and in the port the interpreter and the battle code call `ms_atel_request_camera` and the natives
+directly (`native::find`), so a hook on `MsAtelRequestCamera` or `Native_ActorGetId` never fires.
+
+- **At once:** the game only shows a pick when it next runs the idle entry, so the frame boundary will also ask
+  the game for its idle camera once, with the game's own request
+  (`MsAtelRequestCamera(0, 0xff, 0x1c, 0xffff, 0, 1, 0, 0)`), and only when the game waits for a command: in
+  battle, the command window open, and no camera lock, script camera, effect camera, command, queued command or
+  message window.
+- **Held:** while an action plays, the game requests the action's own cameras (other numbers, other entries), which
+  the rewritten bytes do not touch. When the action ends, the game's own `0x1c` runs the idle entry again, and the
+  switch takes the held shot: the pick returns after every action with no work from FFXU.
+- **Auto:** clears the pick and puts the game's bytes back; one idle request then brings the game's own shot back.
+  From then on, the game runs exactly as it does without FFXU.
+- **Reset to auto:** a new battle (another script block), the battle's end (the file is unloaded with it) and a party
+  swap (the battle party changes).
+- **Ease or cut:** the game's idle changes are cuts (`CamMoveFinish`, `CamFocusCut`, then fixed positions), and a
+  pick goes through the same code, so it cuts the same way. FFXU's drawn camera follows the game's (lane B27/B36
+  draw a cut as a cut, never a 30 Hz step), and the game's own eased moves (a battle's opening) are untouched.
 
 ## The toolbar (step 4)
 
 Settings › Battle › "Battle camera controls" (Off by default). With it on, a small indicator sits at the top
 middle of the battle view. Hovering or clicking it opens a slim bar with previous, next, "Camera N / M" and Auto.
 There are pad and keyboard keys to step (`GameInput`, with defaults). It hides during message windows, cutscenes
-and while nothing can be picked (the list is empty or has one shot), and it never takes the command window's keys.
-With the setting Off, nothing is read for the bar, nothing is written to the game and no bar is drawn.
+and while an action plays (nothing of the list is showing), and it never takes the command window's keys. With the
+setting Off nothing is read, nothing is written to the game and no bar is drawn.
 
 ## Limits
 

@@ -1,0 +1,121 @@
+using System;
+using System.Text;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    /// <summary>
+    /// Lane B52: the battle's idle cameras as the native library encodes them ("FXBC",
+    /// native/include/ffx_unity_battle_cameras.h): Besaid's shape, read as the header says.
+    /// </summary>
+    public sealed class BattleCamerasTests
+    {
+        /// <summary>An "FXBC" record of `shots` cameras (the default last), the game's own shot showing.</summary>
+        private static byte[] Record(int shots = 3, byte version = 1, byte showing = 2)
+        {
+            var b = new byte[BattleCameras.Header + BattleCameras.ShotBytes * shots];
+            b[0] = (byte)'F'; b[1] = (byte)'X'; b[2] = (byte)'B'; b[3] = (byte)'C';
+            BitConverter.GetBytes((ushort)version).CopyTo(b, 4);
+            b[6] = 1; b[7] = 0; b[8] = (byte)shots; b[9] = (byte)(shots - 1);
+            // reserved until a pick is made
+            b[10] = 0xff; b[11] = 0;
+            b[12] = 2; b[13] = 0;
+            BitConverter.GetBytes((ushort)4).CopyTo(b, 14);
+            BitConverter.GetBytes(0x05050200u).CopyTo(b, 28);
+            BitConverter.GetBytes(-38.17f).CopyTo(b, 32);
+            BitConverter.GetBytes(-22.49f).CopyTo(b, 36);
+            BitConverter.GetBytes(-73.07f).CopyTo(b, 40);
+            BitConverter.GetBytes(2.72f).CopyTo(b, 44);
+            BitConverter.GetBytes(-7.84f).CopyTo(b, 48);
+            BitConverter.GetBytes(2.75f).CopyTo(b, 52);
+            Encoding.ASCII.GetBytes("bsil07_00").CopyTo(b, 56);
+            BitConverter.GetBytes(3u).CopyTo(b, 68);
+            BitConverter.GetBytes(133u).CopyTo(b, 72);
+            b[76] = showing; b[77] = 0; b[78] = 0;
+            for (int k = 0; k < shots; k++)
+            {
+                int o = BattleCameras.Header + BattleCameras.ShotBytes * k;
+                short id = k == shots - 1 ? short.MinValue : (short)(8 + k);
+                BitConverter.GetBytes(id).CopyTo(b, o);
+                b[o + 2] = (byte)(k == 0 ? 1 : 0);
+                // only the game's own shot's place is known so far
+                b[o + 3] = (byte)(k == shots - 1 ? 1 : 0);
+                BitConverter.GetBytes(0x671u + 0x2d * (uint)k).CopyTo(b, o + 4);
+                BitConverter.GetBytes(-38.17f).CopyTo(b, o + 8);
+                BitConverter.GetBytes(-22.49f).CopyTo(b, o + 12);
+                BitConverter.GetBytes(-73.07f).CopyTo(b, o + 16);
+            }
+            return b;
+        }
+
+        [Test]
+        public void TheRecordIsReadAsTheHeaderSays()
+        {
+            var c = new BattleCameras();
+            byte[] record = Record();
+            Assert.IsTrue(c.Parse(record, record.Length));
+            Assert.IsTrue(c.Valid && c.InBattle && c.HasList);
+            Assert.AreEqual((BattleCameras.None.List, 2, 2), (c.NoShots, c.GameShot, c.Showing));
+            Assert.IsFalse(c.Moving);
+            Assert.AreEqual((2, 4), (c.Worker, c.Entry));
+            Assert.AreEqual((0x05050200u, 3u, 133u), (c.Slot, c.Serial, c.Age));
+            Assert.AreEqual(new Vector3(-38.17f, -22.49f, -73.07f), c.Eye);
+            Assert.AreEqual(new Vector3(2.72f, -7.84f, 2.75f), c.LookAt);
+            Assert.AreEqual("bsil07_00", c.Name);
+            Assert.AreEqual(3, c.Shots.Count);
+            Assert.AreEqual("Valefor", c.Shots[0].Name);
+            Assert.AreEqual(((short?)8, 1, 0x671u, (Vector3?)null), (c.Shots[0].Id, c.Shots[0].Ids, c.Shots[0].Label, c.Shots[0].Place));
+            Assert.AreEqual("Ifrit", c.Shots[1].Name);
+            Assert.AreEqual((0x6cbu, (short?)null, 0), (c.Shots[2].Label, c.Shots[2].Id, c.Shots[2].Ids));
+            Assert.AreEqual("Default", c.Shots[2].Name);
+            Assert.AreEqual(new Vector3(-38.17f, -22.49f, -73.07f), c.Shots[2].Place);
+        }
+
+        [Test]
+        public void OtherRecordsAreRefused()
+        {
+            var c = new BattleCameras();
+            byte[] good = Record();
+            byte[] other = (byte[])good.Clone();
+            other[3] = (byte)'D';
+            Assert.IsFalse(c.Parse(other, other.Length), "another record's magic");
+            Assert.IsFalse(c.Valid);
+            Assert.IsFalse(c.Parse(Record(version: 2), BattleCameras.Bytes), "another version");
+            Assert.IsFalse(c.Parse(good, BattleCameras.Header), "no shots where the count says three");
+            byte[] lying = (byte[])good.Clone();
+            lying[8] = 17;
+            Assert.IsFalse(c.Parse(lying, lying.Length), "more shots than the form allows");
+            Assert.IsFalse(c.Parse(new byte[16], 16), "no camera outside a battle");
+        }
+
+        [Test]
+        public void ARecordWithoutABattleOrWithOneShotHasNoList()
+        {
+            var c = new BattleCameras();
+            byte[] outside = Record();
+            outside[6] = 0; outside[7] = (byte)BattleCameras.None.NoBattle; outside[8] = 0; outside[76] = 0xff;
+            Assert.IsTrue(c.Parse(outside, BattleCameras.Header));
+            Assert.IsFalse(c.HasList && c.InBattle, "outside a battle");
+            Assert.AreEqual(-1, c.Showing);
+            byte[] one = Record(shots: 1);
+            one[7] = (byte)BattleCameras.None.OneShot;
+            Assert.IsTrue(c.Parse(one, one.Length));
+            Assert.IsFalse(c.HasList, "a switch with one shot");
+        }
+
+        [Test]
+        public void ShotsAreNamedByTheirCase()
+        {
+            Assert.AreEqual("Default", BattleCameras.NameOf(null));
+            Assert.AreEqual("Valefor", BattleCameras.NameOf(8));
+            Assert.AreEqual("Ifrit", BattleCameras.NameOf(9));
+            Assert.AreEqual("Anima", BattleCameras.NameOf(13));
+            Assert.AreEqual("Yojimbo", BattleCameras.NameOf(14));
+            Assert.AreEqual("Magus Sisters", BattleCameras.NameOf(15));
+            Assert.AreEqual("Magus Sisters", BattleCameras.NameOf(17));
+            Assert.AreEqual("Actor 3", BattleCameras.NameOf(3));
+        }
+    }
+}

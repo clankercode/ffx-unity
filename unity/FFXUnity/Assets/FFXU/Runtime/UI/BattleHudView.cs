@@ -23,6 +23,9 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B28: the Overdrive mini-games' screens.</summary>
         private readonly OverdriveScreens _overdrive;
         internal OverdriveScreens Overdrive => _overdrive;
+        /// <summary>Lane B52: the battle's idle cameras (read only while <c>--battle-camera-trace</c> asks).</summary>
+        private readonly BattleCameras _cameras = new();
+        internal BattleCameras Cameras => _cameras;
         private readonly List<Gauge> _gauges = new();
         private readonly List<int> _gaugeActors = new();
 
@@ -101,6 +104,7 @@ namespace FFXU.Runtime.UI
                 MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
             _overdrive.Render(text.Game, s);
+            _cameras.Render(text.Game, s);
             if (_battle && !s.World.Battle) _portraits.Clear();
             _battle = s.World.Battle;
 
