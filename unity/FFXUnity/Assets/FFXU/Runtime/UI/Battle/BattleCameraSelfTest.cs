@@ -91,7 +91,7 @@ namespace FFXU.Runtime.UI.Battle
         private void Awake()
         {
             _started = _updateAt = _stepAt = Time.realtimeSinceStartupAsDouble;
-            _look = GameSettings.ForceClassic ? "classic" : "remastered";
+            _look = Looks.LiveLook.Classic ? "classic" : "remastered";
             _tag = GameSettings.Arg("camera-tag") ?? "";
             // The window can lose the desktop's focus while the check runs (2026-12-06: two other players opened beside
             // it on test-box, and the first run failed at its first step). The Input System then disables its devices, and

@@ -9,7 +9,8 @@
         "FFXU.Runtime",
         "MoonSharp.Interpreter",
         "Unity.InputSystem",
-        "Unity.RenderPipelines.Core.Runtime"
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime"
     ],
     "autoReferenced": false,
     "includePlatforms": [
