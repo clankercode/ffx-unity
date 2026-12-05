@@ -196,6 +196,9 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
 - `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
   `--selftest-saves-menu=quit --devsave=7`: the Saves page (see `docs/dev-tools.md`)
+- `--selftest-battle-cameras --devsave=7 --battle=6,0,0`: the battle camera toolbar (lane B52,
+  `Battle/BattleCameras.md`): every camera of the battle stepped through twice, one attack with a pick held,
+  auto, then a step again. `--camera-shots=DIR`, `--camera-clip=DIR` for pictures and a 60 fps clip.
 - Add `--ux-shots=DIR` to save PNGs of the screens visited in that run; the
   same flag also captures opening, autosave, save/load, results and grid
   screens when visited manually. Use a fresh data directory per check.
