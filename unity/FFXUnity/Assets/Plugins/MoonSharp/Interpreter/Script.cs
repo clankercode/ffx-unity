@@ -36,6 +36,8 @@ namespace MoonSharp.Interpreter
 		Table m_GlobalTable;
 		IDebugger m_Debugger;
 		Table[] m_TypeMetatables = new Table[(int)LuaTypeExtensions.MaxMetaTypes];
+		// FFXU patch (lane B62): tracks active CLR-to-Lua Processor entries across main + coroutine processors.
+		internal int NativeCallDepth;
 
 		/// <summary>
 		/// Initializes the <see cref="Script"/> class.

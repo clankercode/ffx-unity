@@ -305,6 +305,95 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
             Assert.That(ms, Is.LessThan(100), "all native/budget probes cut off quickly without hanging");
         }
 
+        [Test]
+        public void ReentrantNativeCallbacksAreCappedWithoutStackOverflow()
+        {
+            Write("sort-cmp", @"
+ffxu.on('update', function()
+  local function boom() table.sort({1, 2}, function() boom(); return false end) end
+  boom()
+end)");
+            Write("sort-lt", @"
+ffxu.on('update', function()
+  local mt = {}
+  local a, b = setmetatable({}, mt), setmetatable({}, mt)
+  mt.__lt = function() table.sort({a, b}); return false end
+  table.sort({a, b})
+end)");
+            Write("gsub-fn", @"
+ffxu.on('update', function()
+  local function boom() return string.gsub('a', 'a', boom) end
+  boom()
+end)");
+            Write("len-meta", @"
+ffxu.on('update', function()
+  local t = {}
+  setmetatable(t, { __len = function() return #table.concat(t) end })
+  table.concat(t)
+end)");
+            Write("xpcall-err", @"
+ffxu.on('update', function()
+  local function handler() return xpcall(function() error('x') end, handler) end
+  xpcall(function() error('x') end, handler)
+end)");
+            Write("for-call", @"
+ffxu.on('update', function()
+  local iter = {}
+  setmetatable(iter, { __call = function() for _ in iter do end end })
+  for _ in iter do end
+end)");
+            Write("coro-nest", @"
+ffxu.on('update', function()
+  local cos = {}
+  for i = 1, 50 do
+    cos[i] = coroutine.create(function()
+      if cos[i + 1] then
+        local ok, err = coroutine.resume(cos[i + 1])
+        if not ok then error(err) end
+      end
+    end)
+  end
+  local ok, err = coroutine.resume(cos[1])
+  if not ok then error(err) end
+end)");
+            Write("mixed", @"
+ffxu.on('update', function()
+  local function step()
+    table.sort({1, 2}, function() string.gsub('a', 'a', step); return false end)
+  end
+  step()
+end)");
+            Write("zz-ok", @"
+ffxu.on('update', function()
+  local t = {3, 1, 2}
+  table.sort(t, function(a, b) return a < b end)
+  local s = string.gsub('ab', '%a', function(c) return string.upper(c) end)
+  ffxu.log(table.concat(t, ',') .. ':' .. s)
+end)");
+
+            var host = Load();
+            host.Fire(ModEvent.Update);
+
+            Assert.That(host.Find("sort-cmp").Running, Is.False);
+            Assert.That(host.Find("sort-cmp").Error, Does.Contain("too deeply nested"));
+            Assert.That(host.Find("sort-lt").Running, Is.False);
+            Assert.That(host.Find("sort-lt").Error, Does.Contain("too deeply nested"));
+            Assert.That(host.Find("gsub-fn").Running, Is.False);
+            Assert.That(host.Find("gsub-fn").Error, Does.Contain("depth limit"));
+            Assert.That(host.Find("len-meta").Running, Is.False);
+            Assert.That(host.Find("len-meta").Error, Does.Contain("depth limit"));
+            Assert.That(host.Find("xpcall-err").Running, Is.False);
+            Assert.That(host.Find("xpcall-err").Error, Does.Contain("depth limit"));
+            Assert.That(host.Find("for-call").Running, Is.False);
+            Assert.That(host.Find("for-call").Error, Does.Contain("depth limit"));
+            Assert.That(host.Find("coro-nest").Running, Is.False);
+            Assert.That(host.Find("coro-nest").Error, Does.Contain("depth limit"));
+            Assert.That(host.Find("mixed").Running, Is.False);
+            Assert.That(host.Find("mixed").Error, Does.Contain("too deeply nested").Or.Contain("depth limit"));
+            Assert.That(host.Find("zz-ok").Running, Is.True, host.Find("zz-ok").Error);
+            Assert.That(_services.Logs("zz-ok"), Does.Contain("1,2,3:AB"));
+        }
+
         // ---- running ------------------------------------------------------------------------------------------------
 
         [Test]

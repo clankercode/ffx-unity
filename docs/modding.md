@@ -65,7 +65,8 @@ Changed from plain Lua:
   is `lib/util.lua`). Nothing outside the folder, and no C modules.
 - `print(...)` writes to the player log like `ffxu.log`.
 - `string.rep`, `..`, `string.gsub`, `string.format` and `table.concat` refuse results over 1 MiB; `table.unpack` refuses
-  over 8,192 items; pattern matching checks the time budget; `rawset` and `table.insert`/`remove`/`sort` refuse the
+  over 8,192 items; pattern matching checks the time budget; re-entrant native callbacks (`table.sort`, `string.gsub`,
+  metamethods, `xpcall`, `coroutine.resume`) are depth-capped; `rawset` and `table.insert`/`remove`/`sort` refuse the
   read-only `ffxu` tables.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`

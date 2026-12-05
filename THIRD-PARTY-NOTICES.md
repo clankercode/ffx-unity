@@ -173,11 +173,13 @@ changes, each marked `FFXU patch (lane B62)` in the source:
    scripts only through FFXU's sandboxed `require`).
 2. `Script.cs`: a debugger without the byte-code capability is not sent the byte
    code as text on each load (FFXU's per-call time budget is a debugger hook).
-3. `ScriptOptions.cs`, `Execution/VM/Processor/Processor_InstructionLoop.cs`,
+3. `ScriptOptions.cs`, `Script.cs`, `Execution/VM/Processor/Processor.cs`,
+   `Execution/VM/Processor/Processor_InstructionLoop.cs`,
    `Interop/LuaStateInterop/LuaBase.cs`, `CoreLib/StringLib/KopiLua_StrLib.cs`:
-   optional `MaxStringLength` cap (for `..`, `string.gsub` and `string.format`)
-   and `NativeStepCheck` hook inside pattern-matching loops so a mod cannot
-   bypass its memory or time budget in native string operations.
+   optional `MaxStringLength` cap (for `..`, `string.gsub` and `string.format`),
+   `NativeStepCheck` hook inside pattern-matching loops, and `MaxCallDepth` cap
+   on CLR-to-Lua re-entry so a mod cannot bypass its memory or time budget or
+   overflow the CLR stack in native callbacks.
 
 MoonSharp's licence (compiled into the shipped player):
 
