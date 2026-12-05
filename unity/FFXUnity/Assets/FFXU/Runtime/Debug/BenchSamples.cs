@@ -129,6 +129,7 @@ namespace FFXU.Runtime
     {
         internal static bool On;
         private static readonly System.Collections.Generic.Dictionary<string, Span> Spans = new(System.StringComparer.Ordinal);
+        internal static void Reset() => Spans.Clear();
 
         internal sealed class Span
         {
