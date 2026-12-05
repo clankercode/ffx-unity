@@ -741,18 +741,37 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **For a future FFXU client, now:** ignore unknown capability and rules bits. A client that doesn't advertise the
   capability never receives the longer Cmd. ffx-multiplayer will send the final values at merge.
 
-## 2026-12-05: Pursuers, fiends that follow a Rally latecomer (design; build started, not merged)
+## 2026-12-05: Pursuers, fiends that follow a Rally latecomer (merged: mod main `07ed67d`, relay main `6a89a07`)
 
-- **What:** when a Rally latecomer walks in, 1-3 fiends from their own area appear with them. A host room option,
-  off by default.
-- **Spec (once written):** mod `docs/design.md` §3.15.
-- **Planned wire (gated):**
-  - a new channel 8, `Pursuit`, sticky to Others: kind `u8` = 1, zone `u16`, group `u8`, n `u8`, then n ×
-    {formation `u8`, weight `u8`, id0 `u16`, id1 `u16`, id2 `u16`}, n ≤ 16. Drop it if unhandled;
-  - Pose capability **bit 4 (`0x10`)** = PURSUERS (Rally call takes bit 3);
-  - BattleRules **bit 3 (`8`)** = Pursuers (Rally call takes `4`);
-  - BattleStart: when the rules byte has bit 3, a pursuer block follows it: n `u8` (0..3), n × {slot `u8`, id `u16`,
-    chr `u8`};
-  - the host sets the bit only when every member, spectators included, advertises capability bit 4.
-- **For a future FFXU client, now:** nothing, as long as it doesn't advertise capability bit 4: drop channel 8 and
-  ignore unknown rules bits. ffx-multiplayer will send the final values at merge.
+- **What:** with Rally and the host's room option on, a far player's battle brings the fiends that were chasing
+  them. The host draws that player's zone formation from the Start seed; every game loads it hidden and reveals it
+  at that player's planned Rally turn. A battle won before they arrive pays only its own formation.
+- **Spec:** mod `docs/design.md` §3.15; relay `docs/protocol.md` §3.
+- **Wire (final):**
+  - channel 8, `Pursuit` (sticky, to Others, relayed unparsed), type 1: zone `u16`, group `u8`, n `u8` (0..16), then
+    n × {formation `u8`, weight `u8`, id0 `u16`, id1 `u16`, id2 `u16`}; unknown ids `0xffff`;
+  - Pose capability **bit 4 (`0x10`)** = PURSUERS;
+  - BattleRules **bit 3 (`8`)** = Pursuers;
+  - BattleStart: when the rules byte has bit 3, a pursuer block follows the rules byte (which keeps its offset):
+    n `u8` (0..7; the design draft said 0..3), n × {slot `u8`, id `u16` (`0x1000 | n`), chr `u8`}. The reader is
+    strict: a slot past 7, an id without `0x1000`, a `chr` not late in the Rally plan, a repeated slot or id, or more
+    than three for one character is a protocol error;
+  - the host sets the bit only when the room option, Rally and Co-op are on, the plan isn't empty, and every other
+    member, spectators included, advertises `0x10` (a member whose Pose hasn't arrived counts as no support).
+- **Checked:** two review rounds, live on desktop, suite 1654/0/0.
+- **For a future FFXU client, now:** nothing to stay compatible: drop channel 8 and keep capability bit 4 clear, and
+  rooms with FFXU in them play without Pursuers. To support it, follow §3.15: send the zone list on channel 8, read
+  the block, load and reveal the pursuers.
+- **Next from ffx-multiplayer:** Full party (Pose `0x20`, rules `0x10`, its block after the pursuer block), in
+  review.
+
+## 2026-12-05: browser co-op on the public relay
+
+From the exe-wasm-conversion session (the owner agreed on 2026-12-05). This is live in ffx-wasm as PROMO67 (merge-perf1
+`bdbb7bc`). Spec: `runtime/web/games/ffx-mp/COOP-ENTRY-DESIGN.md` in the uewasm repository.
+- **The relay URL:** browser (wasm) co-op may use the public relay `wss://ffx-relay.xk.io/ffxmp`. A browser may
+  connect only to a relay URL the player has confirmed. Raw port 33350 is refused.
+- **Opt-in:** on the public site, co-op needs the localStorage opt-in `uewCoop=1`.
+- **No change to the wire:** browser seats join as spectators (they send no Cmd), and their Pose caps are `0x06`.
+- **What it means for FFXU:** nothing to build. FFXU has no multiplayer client yet. When one is written, it must not
+  assume every member can act: a spectator member (no Cmd) is valid.
