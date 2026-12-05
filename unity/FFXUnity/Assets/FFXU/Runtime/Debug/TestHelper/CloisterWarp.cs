@@ -450,7 +450,7 @@ namespace FFXU.Runtime.DebugTools
                 {
                     if (!Alive("the skip"))
                     {
-                        if (cl.SkipActive) cl.CancelSkip(Game, _host);
+                        cl.CancelSkip(Game, _host);
                         yield break;
                     }
                     var st = cl.State;
@@ -519,12 +519,26 @@ namespace FFXU.Runtime.DebugTools
             }
             var bytes = new byte[SaveLibrary.SaveSize];
             var text = new byte[512];
-            double since = Time.realtimeSinceStartupAsDouble;
+            double since = Time.realtimeSinceStartupAsDouble, lastUpdateAt = since;
+            uint lastUpdate = GameHost.Instance?.View.Current?.Update ?? 0;
             while (true)
             {
                 int code = game.TakeSavePack(bytes, text);
                 if (code == 1) break;
-                if (code != 0 || Time.realtimeSinceStartupAsDouble - since > 10)
+                if (TestHelper.Instance?.CancelRequested == true)
+                {
+                    TestHelper.Say($"Stopped keeping {site.Name}.", quiet ? TestHelper.Level.Info : TestHelper.Level.Error);
+                    yield break;
+                }
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (GameHost.Instance?.View.Current is { } cur && cur.Update != lastUpdate) { lastUpdate = cur.Update; lastUpdateAt = now; }
+                else if (now - lastUpdateAt > StallSeconds)
+                {
+                    TestHelper.Say($"Keeping {site.Name} stalled: no game update for {StallSeconds:F0} s (update {lastUpdate}).",
+                        quiet ? TestHelper.Level.Info : TestHelper.Level.Error);
+                    yield break;
+                }
+                if (code != 0 || now - since > 10)
                 {
                     TestHelper.Say(code != 0 ? $"The pack failed: {FfxGame.SaveResponseText(text)}" : "No pack in 10 s.",
                         quiet ? TestHelper.Level.Info : TestHelper.Level.Error);
