@@ -151,12 +151,23 @@ namespace FFXU.Runtime.DebugTools
                 tab.Choose(site);
                 int before = CloisterWarp.Finished;
                 if (!helper.ChooseRow("Warp + skip (with Destruction Sphere)")) { Finish(false, "no 'Warp + skip (with Destruction Sphere)' row"); yield break; }
-                if (!helper.Busy) { Finish(false, $"{site.Name}: the warp did not start"); yield break; }
+                if (!helper.Busy && CloisterWarp.Finished == before) { Finish(false, $"{site.Name}: the warp did not start"); yield break; }
                 Say($"{site.Name}: Warp + skip (with Destruction Sphere) via {site.Source()}");
                 while (CloisterWarp.Finished == before)
                 {
                     if (Time.realtimeSinceStartupAsDouble > deadline) { helper.Cancel(); Finish(false, $"{site.Name}: the run's time ran out"); yield break; }
                     yield return null;
+                }
+                if (site.Source() == "no way yet")
+                {
+                    // no pack given or kept and no developer save on the way (Besaid without --cloister-warp-pack): the
+                    // warp must refuse at once, with a red line in the helper and the reason in the log
+                    bool red = helper.Lines.Count > 0 && helper.Lines[helper.Lines.Count - 1].Level == TestHelper.Level.Error;
+                    if (CloisterWarp.LastOk || !red || !CloisterWarp.LastResult.Contains("no pack is kept"))
+                    { Finish(false, $"{site.Name}: with no way there the warp should refuse with a red line ({CloisterWarp.LastResult})"); yield break; }
+                    Say($"ok   {site.Name}: no pack, refused with a red line: {CloisterWarp.LastResult}");
+                    passed++;
+                    continue;
                 }
                 if (!CloisterWarp.LastOk) { Finish(false, CloisterWarp.LastResult); yield break; }
                 Say($"ok   {CloisterWarp.LastResult}");
@@ -167,7 +178,7 @@ namespace FFXU.Runtime.DebugTools
                 double held = Time.realtimeSinceStartupAsDouble;
                 while (Time.realtimeSinceStartupAsDouble - held < 2) yield return null;
             }
-            Finish(true, $"launcher on ~ and the helper's Cloisters tab; {passed} warp + skip (with sphere) run(s) checked: {list}");
+            Finish(true, $"launcher on ~ and the helper's Cloisters tab; {passed} cloister(s) checked: {list}");
         }
 
         private static TestHelperTab FindTab()
