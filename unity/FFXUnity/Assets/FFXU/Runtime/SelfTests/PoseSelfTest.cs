@@ -369,6 +369,7 @@ namespace FFXU.Runtime
             for (int k = 0; k < frames && !_finish; k++)
             {
                 yield return new WaitForEndOfFrame();
+                if (_finish) break;
                 var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
                 ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
                 string file = Path.Combine(dir, $"{k:0000}.jpg");
@@ -381,13 +382,18 @@ namespace FFXU.Runtime
                     var data = new Unity.Collections.NativeArray<byte>(request.GetData<byte>(), Unity.Collections.Allocator.Persistent);
                     System.Threading.Tasks.Task.Run(() =>
                     {
+                        Unity.Collections.NativeArray<byte> jpg = default;
                         try
                         {
-                            var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 90);
+                            jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 90);
                             File.WriteAllBytes(file, jpg.ToArray());
-                            jpg.Dispose();
                         }
-                        finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _clipPending); }
+                        finally
+                        {
+                            if (jpg.IsCreated) jpg.Dispose();
+                            data.Dispose();
+                            System.Threading.Interlocked.Decrement(ref _clipPending);
+                        }
                     });
                 });
                 var v = host.View;
