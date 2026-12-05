@@ -15,15 +15,41 @@ shared=$(cd -- "$(git -C "$root" rev-parse --path-format=absolute --git-common-d
 # projects' live tests stop when the machine's load passes 30; a Unity build plus cargo took it to 44).
 # Take it before unity.lock, never after. A script run by one that holds it inherits the lock
 # (FFXU_BUILD_LOCKED), so nested tools never wait on themselves.
+# A progress build goes first (take_build_lock --priority, tools/release.sh): while it waits, its PID is in
+# build.lock.next, and other takers hold back until it has the lock, so it takes the lock next when the running job
+# ends. A running job is never interrupted. (Checkouts that haven't merged this queue in the kernel as before.)
 take_build_lock() {
     [[ -n ${FFXU_BUILD_LOCKED:-} ]] && return 0
+    local next=$shared/.scratch/build.lock.next said=0 holder
     mkdir -p "$shared/.scratch"
     exec 8>"$shared/.scratch/build.lock"
-    if ! flock --exclusive --nonblock 8; then
-        printf 'Waiting for another FFXU build (%s/.scratch/build.lock)...\n' "$shared" >&2
-        flock --exclusive 8
+    if [[ ${1:-} == --priority ]]; then
+        printf '%s\n' "$$" > "$next"
+        if ! flock --exclusive --nonblock 8; then
+            printf 'Waiting for the running FFXU build to end; this release goes next (%s/.scratch/build.lock)...\n' "$shared" >&2
+            flock --exclusive 8
+        fi
+        [[ $(cat "$next" 2>/dev/null) == "$$" ]] && rm -f -- "$next"
+    else
+        while :; do
+            holder=$(cat "$next" 2>/dev/null || true)
+            if [[ $holder =~ ^[0-9]+$ && $holder != "$$" ]] && kill -0 "$holder" 2>/dev/null; then
+                (( said++ == 0 )) && printf 'Waiting: a progress build (PID %s) goes first (%s)...\n' "$holder" "$next" >&2
+                sleep 2; continue
+            fi
+            flock --exclusive --nonblock 8 && break
+            (( said++ == 0 )) && printf 'Waiting for another FFXU build (%s/.scratch/build.lock)...\n' "$shared" >&2
+            sleep 2
+        done
     fi
     export FFXU_BUILD_LOCKED=1
+}
+# Give the build lock back before the calling script ends (a release before its smoke checks).
+drop_build_lock() {
+    [[ ${FFXU_BUILD_LOCKED:-} == 1 ]] || return 0
+    flock --unlock 8 2>/dev/null || true
+    exec 8>&-
+    unset FFXU_BUILD_LOCKED
 }
 
 # Proven results that a progress build may reuse (tools/release.sh), keyed by content, not by commit: a later commit
