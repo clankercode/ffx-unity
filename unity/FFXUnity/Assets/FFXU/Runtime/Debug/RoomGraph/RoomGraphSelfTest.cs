@@ -67,19 +67,34 @@ namespace FFXU.Runtime.DebugTools
             Directory.CreateDirectory(dir);
             // Allow UI Toolkit layout, Painter2D redraw, and render pipeline to settle cleanly.
             for (int i = 0; i < 8; i++) yield return null;
-            yield return new WaitForEndOfFrame();
-            var rgba = ScreenCapture.CaptureScreenshotAsTexture();
-            var px = rgba.GetPixels32();
-            int w = rgba.width, h = rgba.height;
-            long sum = 0;
-            int step = Math.Max(1, px.Length / 4096);
-            int sampled = 0;
-            for (int i = 0; i < px.Length; i += step)
+            // The hidden display's read-back sometimes returns an all-black frame (review B64: 2 of 5 local-box runs,
+            // game picture included): take it again a few frames later before calling the picture blank.
+            Texture2D rgba = null!;
+            Color32[] px = Array.Empty<Color32>();
+            double meanLuma = 0.0;
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                sum += px[i].r + px[i].g + px[i].b;
-                sampled++;
+                if (attempt > 0)
+                {
+                    Destroy(rgba);
+                    for (int i = 0; i < 10; i++) yield return null;
+                }
+                yield return new WaitForEndOfFrame();
+                rgba = ScreenCapture.CaptureScreenshotAsTexture();
+                px = rgba.GetPixels32();
+                long sum = 0;
+                int step = Math.Max(1, px.Length / 4096);
+                int sampled = 0;
+                for (int i = 0; i < px.Length; i += step)
+                {
+                    sum += px[i].r + px[i].g + px[i].b;
+                    sampled++;
+                }
+                meanLuma = sampled > 0 ? (double)sum / (sampled * 3.0) : 0.0;
+                if (meanLuma >= 5.0) break;
+                Say($"picture {name} read back blank (attempt {attempt + 1}); taking it again");
             }
-            double meanLuma = sampled > 0 ? (double)sum / (sampled * 3.0) : 0.0;
+            int w = rgba.width, h = rgba.height;
             var rgb = new Texture2D(w, h, TextureFormat.RGB24, false);
             rgb.SetPixels32(px);
             rgb.Apply();
