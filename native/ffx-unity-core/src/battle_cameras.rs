@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// FFXU (lane B52, battle-cameras): the battle's idle camera shots, read.
+// FFXU (lane B52, battle-cameras): the battle's idle camera shots, read and picked.
 
 //! The battle's idle camera shots (`unity/FFXUnity/Assets/FFXU/Runtime/UI/Battle/BattleCameras.md`).
 //!
@@ -11,12 +11,14 @@
 //! battle's cameras.
 //!
 //! [`decode`] finds them in the formation's script block as the game keeps it in memory
-//! ([`SCENE_SCRIPT`], with the handler table at [`SECTION1`]): the site where the entry asks for the actor's id
-//! (`pushimm -5; func 0x7021; popb`) and the switch's cases in the order it tests them, grouped by the label each
-//! jumps to (one shot per label, the default last). Nothing of the game is written, and nothing is read while
-//! nobody looks ([`encoded`]). Which shot the game shows now is *learned* from the live camera: where it stands
-//! while the game waits for a command, with nothing running and no move under way, is the place of the game's own
-//! shot, so no camera maths is needed and the polar shots work too.
+//! ([`SCENE_SCRIPT`], with the handler table at [`SECTION1`]): the idle entry's `pushimm -5; func 0x7021`
+//! (the "site", 6 bytes), and the switch's cases in the order it tests them, grouped by the label each jumps to
+//! (one shot per label, the default last). A pick is applied where the game already reads it: the site becomes
+//! `pushimm <the shot's case id>; nop; nop; nop`, so the game's own entry sets the picked shot every time it
+//! runs (the interpreter runs the block in place). Auto writes the original six bytes back. The site is written
+//! only while FFXU holds a pick; with none (the default) nothing of the game is written. Nothing is read at a
+//! boundary while nobody looks ([`encoded`]), and a pick held for a reader that stopped looking is given back
+//! before the module sleeps.
 use std::sync::{Mutex, PoisonError};
 
 use ffx_bridge::{Global, Mem};
@@ -30,7 +32,9 @@ pub const SCENE_SCRIPT: Global<u32> = Global::new(0x0112_a9ac);
 pub const SECTION1: Global<u32> = Global::new(0x0112_a9b4);
 /// The battle file's name, `<map>_<nn>` (`ffx_battle::exe::bridge::SCENE_NAME`).
 pub const SCENE_NAME: Global<[u8; 9]> = Global::new(0x0112_c25a);
-/// What [`quiet`] reads (`ffx_battle`'s names): the camera lock and the script camera's state (`atel`), the
+/// The battle party (`ffx_battle::save::bridge::BATTLE_PARTY`: three `u8` slots, 0xff empty).
+pub const BATTLE_PARTY: Global<[u8; 3]> = Global::new(0x0112_c895);
+/// What [`idle_now`] reads (`ffx_battle`'s names): the camera lock and the script camera's state (`atel`), the
 /// effect camera (`minor`), a command's camera started (`parse::COMMAND_STARTED`), a command running
 /// (`parse::COMMAND_RUNNING`), the command cue (`state::COMMAND_CUE_COUNT`), the battle's message window
 /// (`battle_end::MESSAGE_WINDOW`) and the command window's level (`g_BtlActionDepth`, -1 none; `crate::battle`).
@@ -42,6 +46,8 @@ pub const COMMAND_RUNNING: Global<u8> = Global::new(0x0112_ca0f);
 pub const COMMAND_CUE_COUNT: Global<i8> = Global::new(0x0112_bde1);
 pub const MESSAGE_WINDOW: Global<i32> = Global::new(0x0112_c910);
 pub const ACTION_DEPTH: Global<i8> = Global::new(0x023c_c092);
+/// `MsAtelRequestCamera(i, monster, a, b, show, flags, actor, &same)`.
+pub const MS_ATEL_REQUEST_CAMERA: u32 = 0x0079_7bc0;
 /// `Cam_IsMoving(camera, side)`: non-zero while the camera's side has a move under way (what `Native_CamWait`
 /// polls).
 pub const CAM_IS_MOVING: u32 = 0x007b_dd20;
@@ -61,12 +67,16 @@ pub const MAX_BLOCK: u32 = 0x1_0000;
 pub const SHOT_BYTES: usize = 24;
 /// The wire form's header, in bytes ([`encode`]).
 pub const HEADER: usize = 80;
+/// Boundaries the camera must stand still after FFXU's idle request before its shot's place is taken.
+const SETTLE: u32 = 6;
 /// Boundaries a still camera with nothing running takes to be a shot's place.
 const STILL: u32 = 60;
 /// How close (game units) the live camera must be to a shot's place to be showing it.
 const NEAR: f32 = 1.0;
 /// Boundaries the camera may move in and still count as still.
 const JITTER: f32 = 0.02;
+/// No idle request of FFXU's has run yet in this battle.
+const STALE: u32 = u32::MAX;
 /// Boundaries without anybody asking for the wire form before the module goes back to sleep: four seconds at
 /// the game's 30 Hz.
 const READER_IDLE: u32 = 120;
@@ -217,6 +227,38 @@ pub fn idle_handler(table: &[u8]) -> Option<(u8, u16)> {
     Some((worker, idle))
 }
 
+/// The six bytes a pick writes at the site: `pushimm <id>`, then three `nop`s (`func`'s three bytes), so `popb`
+/// takes the id as the game's `ActorGetId` would have left it.
+#[must_use]
+pub fn site_bytes(id: i16) -> [u8; 6] {
+    let push = by_name("pushimm").unwrap_or(0) | 0x80;
+    let nop = by_name("nop").unwrap_or(0);
+    let v = id.to_le_bytes();
+    [push, v[0], v[1], nop, nop, nop]
+}
+
+/// The site's six original bytes: `pushimm -5`, `func 0x7021`.
+#[must_use]
+pub fn original_site() -> [u8; 6] {
+    let push = by_name("pushimm").unwrap_or(0) | 0x80;
+    let func = by_name("func").unwrap_or(0) | 0x80;
+    let n = NATIVE_ACTOR_GET_ID.to_le_bytes();
+    [push, 0xfb, 0xff, func, n[0], n[1]]
+}
+
+/// The id a pick of shot `shot` writes: its case id, or for the default an id no case tests.
+#[must_use]
+pub fn pick_id(shots: &[Shot], shot: usize) -> Option<i16> {
+    let s = shots.get(shot)?;
+    Some(s.id.unwrap_or_else(|| {
+        let mut v: i16 = -1;
+        while shots.iter().any(|s| s.id == Some(v)) {
+            v -= 1;
+        }
+        v
+    }))
+}
+
 /// Which shot the switch takes for the actor id `id` (as `ActorGetId(-5)` gives it; -1 none).
 #[must_use]
 pub fn shot_for(shots: &[Shot], id: i16, ids: &[(i16, u32)]) -> usize {
@@ -270,6 +312,18 @@ pub struct State {
     pub cases: Vec<(i16, u32)>,
     /// The shot the game's own switch picks now (the lowest present actor's id).
     pub game_shot: usize,
+    /// The shot FFXU holds, if any, and whether the site carries it.
+    pub pick: Option<usize>,
+    pub written: bool,
+    /// The battle party when the pick was made (a swap resets to auto).
+    pub party: [u8; 3],
+    /// How many times the site was written and put back.
+    pub writes: u32,
+    pub restores: u32,
+    /// The shown shot is to follow a change: ask the game for its idle camera at the next idle boundary.
+    pub pending: bool,
+    /// How many idle requests FFXU made.
+    pub requests: u32,
     /// Frame boundaries seen in this battle.
     pub age: u32,
     /// Which battle this is (1 for the first the native side saw): a new one resets to auto.
@@ -287,8 +341,19 @@ pub struct State {
     pub last_eye: [f32; 3],
     /// Boundaries the camera has stood still with nothing running.
     pub still: u32,
+    /// Boundaries since FFXU's last idle request ran ([`STALE`]: none has).
+    pub since_request: u32,
+    /// How many idle requests the game did not take.
+    pub refused: u32,
     /// The camera has a move under way.
     pub moving: bool,
+}
+
+impl State {
+    /// The shot the idle entry gives now: FFXU's pick while the site carries it, else the game's own.
+    fn held_shot(&self) -> Option<usize> {
+        if self.written { self.pick } else { Some(self.game_shot) }
+    }
 }
 
 /// Whether two points are within [`JITTER`].
@@ -324,11 +389,33 @@ pub fn quiet(mem: &impl Mem) -> bool {
         && MESSAGE_WINDOW.get(mem) == 0
 }
 
+/// Whether the game waits for a command with its idle camera: a battle runs (status 1), its command window is
+/// open, and all is [`quiet`]. Then asking for camera `0x1c` runs the idle entry as the game's own end of a
+/// command does.
+#[must_use]
+pub fn idle_now(mem: &impl Mem) -> bool {
+    STATUS.get(mem) == 1
+        && ACTION_DEPTH.get(mem) >= 0
+        && quiet(mem)
+}
+
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// The battles seen so far.
 static SERIAL: Mutex<u32> = Mutex::new(0);
+/// What FFXU asks for: `None` auto, `Some(shot)` a pick. Read at the boundary.
+static ASKED: Mutex<Option<usize>> = Mutex::new(None);
 /// Boundaries since the wire form was last asked for.
 static READER: Mutex<u32> = Mutex::new(READER_IDLE);
+
+/// FFXU asks for shot `shot`, or (`None`) auto.
+pub fn ask(shot: Option<usize>) {
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = shot;
+}
+
+fn asked() -> Option<usize> {
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The lowest present battle actor's id (`Battle_FirstSelectedActor(-5)`'s actor `+0xe`), -1 for none.
 fn first_present_id(mem: &impl Mem) -> i16 {
     let i = ffx_battle::body::bridge::battle_first_selected_actor(mem, 0, 0xffff_fffb, 0, 1);
@@ -379,6 +466,11 @@ fn read_table(mem: &impl Mem, at: u32) -> Option<Vec<u8>> {
     Some(b)
 }
 
+/// The site's address in game memory.
+fn site_addr(mem: &impl Mem, block: u32, idle: &Idle) -> u32 {
+    block.wrapping_add(mem.read::<u32>(block + 0x30)).wrapping_add(idle.site)
+}
+
 /// One boundary: whether the wire form was asked for since [`READER_IDLE`] boundaries (somebody is looking),
 /// which is the only time anything is read.
 fn looking() -> bool {
@@ -388,17 +480,35 @@ fn looking() -> bool {
     awake
 }
 
-/// One frame boundary on the game thread: reads the battle's shots (once a battle), and where the game's own
-/// shot stands while the game waits. Nothing of the game is written (its memory is only borrowed).
-pub fn apply(mem: &impl Mem, prev: Option<State>, moving: bool) -> Option<State> {
+/// A boundary with nobody looking: false when the module sleeps. A pick held for the reader is given back first
+/// (auto), so the game never keeps FFXU's shot without somebody looking.
+fn nobody_looking(prev: Option<&State>) -> bool {
+    match prev {
+        Some(p) if p.written || p.pending => {
+            ask(None);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// One frame boundary on the game thread: reads the battle's shots (once a battle), names the game's own shot,
+/// and writes or restores the site for FFXU's pick. Outside a battle, and with no pick asked, nothing is written.
+pub fn apply(mem: &mut impl Mem, prev: Option<State>, moving: bool) -> Option<State> {
     let in_battle = STATUS.get(mem) != 0;
     let block = SCENE_SCRIPT.get(mem);
     if !in_battle || block == 0 {
+        // a battle's end resets to auto; its block is gone, so nothing is put back
+        if prev.as_ref().is_some_and(|p| p.pick.is_some()) {
+            ask(None);
+        }
         return None;
     }
     let mut s = match prev {
         Some(p) if p.block == block => p,
         _ => {
+            // a new battle: auto
+            ask(None);
             *SERIAL.lock().unwrap_or_else(PoisonError::into_inner) += 1;
             let name = SCENE_NAME.get(mem);
             let name: String = name.iter().take_while(|&&c| c != 0).map(|&c| char::from(c)).collect();
@@ -406,6 +516,7 @@ pub fn apply(mem: &impl Mem, prev: Option<State>, moving: bool) -> Option<State>
                 name,
                 block,
                 serial: *SERIAL.lock().unwrap_or_else(PoisonError::into_inner),
+                since_request: STALE,
                 ..State::default()
             }
         }
@@ -429,11 +540,51 @@ pub fn apply(mem: &impl Mem, prev: Option<State>, moving: bool) -> Option<State>
         return Some(s);
     };
     s.game_shot = shot_for(&idle.shots, first_present_id(mem), &s.cases);
+    let party = BATTLE_PARTY.get(mem);
+    let mut want = asked().filter(|&k| k < idle.shots.len());
+    // a party swap resets to auto
+    if s.pick.is_some() && party != s.party {
+        ask(None);
+        want = None;
+    }
     s.request = live_request(mem);
     s.eye = live_point(mem, 1);
     s.look_at = live_point(mem, 0);
-    // where the game's own shot stands, learned from the live camera: a camera that stands still for two
-    // seconds with the command window open, nothing running and no move under way
+    let at = site_addr(mem, block, &idle);
+    match want {
+        Some(k) => {
+            let Some(id) = pick_id(&idle.shots, k) else { return Some(s) };
+            let bytes = site_bytes(id);
+            let mut now = [0u8; 6];
+            mem.read_bytes(at, &mut now);
+            if now != bytes && (now == original_site() || s.written) {
+                mem.write_bytes(at, &bytes);
+                s.writes += 1;
+                s.pending = true;
+            }
+            if s.pick.is_none() {
+                s.party = party;
+            }
+            s.pick = Some(k);
+            s.written = true;
+        }
+        None => {
+            if s.written {
+                let mut now = [0u8; 6];
+                mem.read_bytes(at, &mut now);
+                if now != original_site() {
+                    mem.write_bytes(at, &original_site());
+                    s.restores += 1;
+                    s.pending = true;
+                }
+            }
+            s.pick = None;
+            s.written = false;
+        }
+    }
+    // where each shot stands, learned from the live camera while the command window is open and no move is under
+    // way: right after FFXU's own request the idle entry has just run, so the shot showing is the one held; a
+    // camera that stands still for two seconds with nothing running is a shot's place too
     if s.places.len() != idle.shots.len() {
         s.places = vec![None; idle.shots.len()];
     }
@@ -441,8 +592,13 @@ pub fn apply(mem: &impl Mem, prev: Option<State>, moving: bool) -> Option<State>
     s.still = if calm && still(s.eye, s.last_eye) { s.still.saturating_add(1) } else { 0 };
     s.last_eye = s.eye;
     s.moving = moving;
-    if calm && s.still >= STILL && s.places[s.game_shot].is_none() {
-        s.places[s.game_shot] = Some(s.eye);
+    s.since_request = s.since_request.saturating_add(1);
+    // (not while a request of FFXU's still waits: the shot held is not showing yet)
+    if let Some(k) = s.held_shot().filter(|_| calm && !s.pending) {
+        let fresh = s.since_request <= SETTLE + 1 && s.still >= SETTLE;
+        if (fresh || s.still >= STILL) && (fresh || s.places[k].is_none()) {
+            s.places[k] = Some(s.eye);
+        }
     }
     s.showing = s
         .places
@@ -454,19 +610,43 @@ pub fn apply(mem: &impl Mem, prev: Option<State>, moving: bool) -> Option<State>
 /// The game thread's boundary (`crate::game::run_frame_jobs`). Nothing is read and no game code runs while
 /// nobody looks ([`looking`]): with the toolbar's setting off and no trace, the game runs as without FFXU.
 pub fn observe(exec: &mut ffx_host::exec::Exec) {
-    if !looking() {
+    let prev = STATE.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if !looking() && !nobody_looking(prev.as_ref()) {
         return;
     }
-    let prev = STATE.lock().unwrap_or_else(PoisonError::into_inner).clone();
     if prev.is_none() && STATUS.get(&exec.mem()) == 0 {
         return;
     }
-    // a battle's opening eases its camera in: nothing is learned from a move under way
-    let handle = live_request(&exec.mem());
-    let moving = exec.call_cdecl(CAM_IS_MOVING, &[handle, 1]).is_ok_and(|r| r != 0);
-    let mem = exec.mem();
-    let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(&mem, prev, moving)))
-        .unwrap_or(None);
+    let (mut next, idle) = {
+        // a battle's opening eases its camera in: nothing is learned from a move under way
+        let handle = live_request(&exec.mem());
+        let moving = exec.call_cdecl(CAM_IS_MOVING, &[handle, 1]).is_ok_and(|r| r != 0);
+        let mut mem = exec.mem();
+        let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(&mut mem, prev, moving)))
+            .unwrap_or(None);
+        let idle = idle_now(&mem);
+        (next, idle)
+    };
+    if let Some(s) = next.as_mut()
+        && s.pending
+        && idle
+    {
+        // the game's own request, as `MsBtlReadManage` makes it (`ffx_battle::read`): camera 0x1c, no actor
+        // -1: the game refused it (a camera lock, an effect camera)
+        let ran = exec
+            .call_cdecl(MS_ATEL_REQUEST_CAMERA, &[0, 0xff, 0x1c, 0xffff, 0, 1, 0, 0])
+            .is_ok_and(|r| r != u32::MAX);
+        if ran || s.refused >= 2 {
+            s.pending = false;
+        }
+        if ran {
+            s.requests += 1;
+            s.since_request = 0;
+            s.still = 0;
+        } else {
+            s.refused += 1;
+        }
+    }
     *STATE.lock().unwrap_or_else(PoisonError::into_inner) = next;
 }
 
@@ -480,12 +660,14 @@ pub fn observe(exec: &mut ffx_host::exec::Exec) {
 /// | 7 | `u8` | why no shots: 0 shots, 1 no idle entry, 2 malformed, 3 no site, 4 one shot, 5 no battle |
 /// | 8 | `u8` | shots |
 /// | 9 | `u8` | the game's own shot (the lowest present actor's case) |
-/// | 10 | `u8` | reserved (0xff) |
-/// | 11 | `u8` | reserved (0) |
+/// | 10 | `i8` | FFXU's pick, -1 auto |
+/// | 11 | `u8` | 1 while the site carries the pick |
 /// | 12 | `u8` | the camera worker |
-/// | 13 | `u8` | reserved (0) |
+/// | 13 | `u8` | 1 while an idle request waits for the game to be idle |
 /// | 14 | `u16` | the idle entry |
-/// | 16 | `u32[3]` | reserved (0) |
+/// | 16 | `u32` | writes so far |
+/// | 20 | `u32` | restores so far |
+/// | 24 | `u32` | idle requests FFXU made |
 /// | 28 | `u32` | the live camera slot's request id, as the game keeps it (byte 2 its level; 0 none) |
 /// | 32 | `f32[3]` | the live camera's eye |
 /// | 44 | `f32[3]` | the live camera's look-at |
@@ -493,7 +675,7 @@ pub fn observe(exec: &mut ffx_host::exec::Exec) {
 /// | 68 | `u32` | the battle's serial (1 for the first the native side saw) |
 /// | 72 | `u32` | frame boundaries seen in this battle |
 /// | 76 | `u8` | the shot the live camera stands at (0xff: another camera, or none seen yet) |
-/// | 77 | `u8` | reserved (0) |
+/// | 77 | `u8` | idle requests the game did not take |
 /// | 78 | `u8` | 1 while the camera has a move under way (`Cam_IsMoving`) |
 /// | 79 | `u8` | 0 |
 /// | 80 | per shot | `i16` case id (`i16::MIN` the default), `u8` ids reaching it, `u8` 1 where its place is known, `u32` its label, `f32[3]` where it puts the camera, `u32` 0 |
@@ -514,12 +696,14 @@ pub fn encode(s: &State, in_battle: bool) -> Vec<u8> {
     });
     b.push(u8::try_from(shots.len()).unwrap_or(0));
     b.push(u8::try_from(s.game_shot).unwrap_or(0));
-    b.push(0xff);
-    b.push(0);
+    b.push(s.pick.and_then(|p| i8::try_from(p).ok()).unwrap_or(-1).to_le_bytes()[0]);
+    b.push(u8::from(s.written));
     b.push(s.idle.as_ref().map_or(0, |i| i.worker));
-    b.push(0);
+    b.push(u8::from(s.pending));
     b.extend_from_slice(&s.idle.as_ref().map_or(0, |i| i.entry).to_le_bytes());
-    b.extend_from_slice(&[0u8; 12]);
+    b.extend_from_slice(&s.writes.to_le_bytes());
+    b.extend_from_slice(&s.restores.to_le_bytes());
+    b.extend_from_slice(&s.requests.to_le_bytes());
     b.extend_from_slice(&s.request.to_le_bytes());
     for v in s.eye.into_iter().chain(s.look_at) {
         b.extend_from_slice(&v.to_le_bytes());
@@ -532,7 +716,7 @@ pub fn encode(s: &State, in_battle: bool) -> Vec<u8> {
     b.extend_from_slice(&s.serial.to_le_bytes());
     b.extend_from_slice(&s.age.to_le_bytes());
     b.push(s.showing.map_or(0xff, |k| u8::try_from(k).unwrap_or(0xff)));
-    b.push(0);
+    b.push(u8::try_from(s.refused).unwrap_or(0xff));
     b.push(u8::from(s.moving));
     b.push(0);
     for (k, shot) in shots.iter().enumerate() {
@@ -685,6 +869,13 @@ mod tests {
     }
 
     #[test]
+    fn the_site_bytes_are_the_scripts() {
+        // pushimm -5 (opcode 0x2e with an operand), func 0x7021 (0x35 with one): the bytes found in Besaid's file
+        assert_eq!(original_site(), [0xae, 0xfb, 0xff, 0xb5, 0x21, 0x70]);
+        assert_eq!(site_bytes(9), [0xae, 9, 0, 0, 0, 0]);
+    }
+
+    #[test]
     fn decodes_the_idle_switch() {
         let (b, site, shots) = besaid();
         let idle = decode(&b, &table()).unwrap();
@@ -702,6 +893,8 @@ mod tests {
         assert_eq!(shot_for(&idle.shots, 10, &cases), 0);
         assert_eq!(shot_for(&idle.shots, 9, &cases), 1);
         assert_eq!(shot_for(&idle.shots, 0, &cases), 2, "the party: the default");
+        assert_eq!(pick_id(&idle.shots, 2), Some(-1), "the default's id is one no case tests");
+        assert_eq!(pick_id(&idle.shots, 0), Some(8));
     }
 
     #[test]
@@ -730,8 +923,8 @@ mod tests {
         m.write_bytes(CAM + 0x61c + 0x50, &at.map(f32::to_le_bytes).concat());
     }
 
-    /// A battle waiting for a command: the formation's block and table, and one present actor (0, a party
-    /// member, or 2 for an aeon) with the id `id`.
+    /// A battle waiting for a command: the formation's block and table, the party's battle slots, and one
+    /// present actor (0, a party member, or 2 for an aeon) with the id `id`.
     fn game(block_bytes: &[u8], table_bytes: &[u8], actor: u32, id: u16) -> Fake {
         let mut m = Fake::default();
         m.write_bytes(BLOCK, block_bytes);
@@ -741,6 +934,7 @@ mod tests {
         SCENE_SCRIPT.set(&mut m, BLOCK);
         SECTION1.set(&mut m, t);
         SCENE_NAME.set(&mut m, *b"bsil07_00");
+        BATTLE_PARTY.set(&mut m, [0, 4, 5]);
         ffx_battle::actor::bridge::CHR_TOP.set(&mut m, TOP);
         ffx_battle::camera::bridge::CAMERA.set(&mut m, CAM);
         let a = TOP + actor * ffx_battle::actor::ACTOR_SIZE;
@@ -749,39 +943,41 @@ mod tests {
         m
     }
 
+    fn site_now(m: &Fake, b: &[u8], site: u32) -> [u8; 6] {
+        let code = u32::from_le_bytes(b[0x30..0x34].try_into().unwrap());
+        let mut out = [0u8; 6];
+        m.read_bytes(BLOCK + code + site, &mut out);
+        out
+    }
+
     #[test]
-    fn a_battle_is_read_again_until_its_file_is_there_then_once() {
+    fn auto_writes_nothing_a_pick_holds_and_auto_restores() {
         let _l = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let (b, ..) = besaid();
-        // the formation's table is not in memory yet: the read is tried again every 15 boundaries
-        let mut m = game(&b, &[], 0, 0);
-        let mut s = apply(&m, None, false).unwrap();
-        assert_eq!((s.age, s.name.as_str(), s.why), (1, "bsil07_00", Some(NoShots::Malformed)));
-        s = apply(&m, Some(s), false).unwrap();
-        assert_eq!((s.age, s.why), (2, Some(NoShots::Malformed)), "not at every boundary");
-        m.write_bytes(BLOCK + 0x8000, &table());
-        while s.idle.is_none() {
-            s = apply(&m, Some(s), false).unwrap();
-        }
-        assert_eq!((s.age, s.why.is_none()), (16, true), "the 15th boundary after the first try");
+        let (b, site, _) = besaid();
+        let mut m = game(&b, &table(), 0, 0);
+        let before = m.0.clone();
+        ask(None);
+        let s = apply(&mut m, None, false).unwrap();
+        assert_eq!(s.name, "bsil07_00");
         assert_eq!(s.idle.as_ref().unwrap().shots.len(), 3);
-        assert_eq!((s.showing, s.places.len()), (None, 3), "nothing is known about the camera yet");
-        // the list is not read again within the battle
-        let age = s.age;
-        m.write_bytes(BLOCK + 0x10, &[0; 4]);
-        s = apply(&m, Some(s), false).unwrap();
-        assert_eq!((s.age, s.idle.is_some(), s.why), (age + 1, true, None));
-        // another block is another battle: its list is read at once, and nothing of the old one is kept
-        let second = BLOCK + 0x1_0000;
-        m.write_bytes(second, &b);
-        SCENE_SCRIPT.set(&mut m, second);
-        let old_serial = s.serial;
-        let s = apply(&m, Some(s), false).unwrap();
-        assert_eq!((s.block, s.age, s.serial), (second, 1, old_serial + 1));
-        assert!(s.idle.is_some() && s.places == vec![None; 3]);
-        // the battle's end: nothing is kept
-        STATUS.set(&mut m, 0);
-        assert_eq!(apply(&m, Some(s), false), None);
+        assert_eq!((s.game_shot, s.pick, s.written), (2, None, false), "the party: the default");
+        assert_eq!(m.0, before, "auto writes nothing");
+        ask(Some(1));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.pick, s.written, s.writes), (Some(1), true, 1));
+        assert_eq!(site_now(&m, &b, site), site_bytes(9));
+        // held: the next boundaries write nothing more
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!(s.writes, 1);
+        // another pick
+        ask(Some(2));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!(site_now(&m, &b, site), site_bytes(-1));
+        // auto puts the game's bytes back: memory as before
+        ask(None);
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.pick, s.written, s.restores), (None, false, 1));
+        assert_eq!(m.0, before);
     }
 
     #[test]
@@ -805,103 +1001,174 @@ mod tests {
     }
 
     #[test]
-    fn a_still_camera_names_the_shot_showing() {
+    fn places_are_learned_and_name_the_shot_showing() {
         let _l = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let (b, ..) = besaid();
+        let (b, site, shots) = besaid();
         let mut m = game(&b, &table(), 0, 0);
         let a = [10.0, 20.0, 30.0];
         let c = [-5.0, 2.0, 7.0];
         eye(&mut m, a);
-        // the game's own shot: a camera that stands still for two seconds is its place, but not while a
-        // move is under way (an opening easing in), the command window is shut or a command runs
-        let mut s = apply(&m, None, false).unwrap();
-        assert_eq!((s.showing, s.game_shot), (None, 2), "nothing is known yet");
-        for _ in 0..STILL - 1 {
-            s = apply(&m, Some(s), false).unwrap();
+        // the battle's own shot: a camera that stands still for two seconds is its place, but not while a
+        // move is under way (an opening easing in) or the command window is shut
+        let mut s = apply(&mut m, None, false).unwrap();
+        assert_eq!((s.showing, s.game_shot, s.since_request), (None, 2, STALE), "no request has run");
+        for _ in 0..SETTLE {
+            s = apply(&mut m, Some(s), false).unwrap();
         }
-        assert_eq!((s.still, s.showing), (STILL - 1, None), "not yet two seconds");
-        s = apply(&m, Some(s), false).unwrap();
-        assert_eq!((s.showing, &s.places), (Some(2), &vec![None, None, Some(a)]), "the party's default");
-        eye(&mut m, c);
+        assert_eq!(s.places, vec![None; 3], "a new battle's still camera is not a request's doing");
         for _ in 0..STILL {
-            s = apply(&m, Some(s), true).unwrap();
+            s = apply(&mut m, Some(s), true).unwrap();
         }
-        assert_eq!(s.places, vec![None, None, Some(a)], "nothing is learned from a move under way");
+        assert_eq!(s.places, vec![None; 3], "nothing is learned from a move under way");
         ACTION_DEPTH.set(&mut m, -1);
         for _ in 0..STILL {
-            s = apply(&m, Some(s), false).unwrap();
+            s = apply(&mut m, Some(s), false).unwrap();
         }
-        assert_eq!(s.places, vec![None, None, Some(a)], "nor while no command window is open");
+        assert_eq!(s.places, vec![None; 3], "nor while no command window is open");
         ACTION_DEPTH.set(&mut m, 0);
-        COMMAND_RUNNING.set(&mut m, 1);
         for _ in 0..STILL {
-            s = apply(&m, Some(s), false).unwrap();
+            s = apply(&mut m, Some(s), false).unwrap();
         }
-        assert_eq!(s.places, vec![None, None, Some(a)], "nor while a command runs");
-        COMMAND_RUNNING.set(&mut m, 0);
-        // a camera that stands still elsewhere is no shot of the list
-        for _ in 0..=STILL {
-            s = apply(&m, Some(s), false).unwrap();
+        assert_eq!((s.showing, &s.places), (Some(2), &vec![None, None, Some(a)]));
+        // a pick: right after FFXU's request the entry has run, and the camera stands at the shot
+        ask(Some(0));
+        let mut s = apply(&mut m, Some(s), false).unwrap();
+        assert!(s.pending && s.showing == Some(2), "the old shot shows until the request runs");
+        eye(&mut m, c);
+        s.pending = false;
+        s.since_request = 0;
+        s.still = 0;
+        // the cut, then SETTLE boundaries of standing there
+        for _ in 0..=SETTLE {
+            s = apply(&mut m, Some(s), false).unwrap();
         }
-        assert_eq!((s.showing, &s.places), (None, &vec![None, None, Some(a)]));
-        // an aeon called in (actor 2, id 8, now the lowest present actor): its shot is learned the same way
-        m.write_bytes(TOP + 0xdc8, &[0]);
-        let aeon = TOP + 2 * ffx_battle::actor::ACTOR_SIZE;
-        m.write_bytes(aeon + 0xdc8, &[1]);
-        m.write_bytes(aeon + 0xe, &8u16.to_le_bytes());
-        let d = [1.0, -2.0, 3.5];
+        assert_eq!((s.showing, &s.places), (Some(0), &vec![Some(c), None, Some(a)]));
+        // an action's camera stands nowhere known; with a command running nothing is learned
+        let d = [400.0, 400.0, 400.0];
         eye(&mut m, d);
-        s = apply(&m, Some(s), false).unwrap();
-        assert_eq!((s.game_shot, s.showing), (0, None));
-        for _ in 0..STILL - 1 {
-            s = apply(&m, Some(s), false).unwrap();
+        s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!(s.showing, None, "an action's camera");
+        COMMAND_RUNNING.set(&mut m, 1);
+        for _ in 0..2 * STILL {
+            s = apply(&mut m, Some(s), false).unwrap();
         }
-        assert_eq!(s.places[0], None, "not yet two seconds");
-        s = apply(&m, Some(s), false).unwrap();
-        assert_eq!((s.showing, &s.places), (Some(0), &vec![Some(d), None, Some(a)]));
-        // the aeon dismissed: the party's shot is known at once
-        m.write_bytes(TOP + 0xdc8, &[1]);
-        eye(&mut m, a);
-        s = apply(&m, Some(s), false).unwrap();
-        assert_eq!((s.game_shot, s.showing), (2, Some(2)));
+        assert_eq!(s.places[0], Some(c), "nothing is learned while a command runs");
+        COMMAND_RUNNING.set(&mut m, 0);
+        // the pick comes back after the action: the game's own request ran the idle entry
+        eye(&mut m, c);
+        for _ in 0..STILL {
+            s = apply(&mut m, Some(s), false).unwrap();
+        }
+        assert_eq!((s.showing, s.pick, s.written), (Some(0), Some(0), true));
+        assert_eq!(site_now(&m, &b, site), site_bytes(8));
+        let _: [u32; 3] = shots;
+    }
+
+    #[test]
+    fn the_idle_request_waits_for_the_game_to_wait() {
+        let (b, ..) = besaid();
+        let mut m = game(&b, &table(), 0, 0);
+        assert!(idle_now(&m), "a battle waiting for a command");
+        for (at, v) in [
+            (CAMERA_LOCK, 1u8),
+            (CAMERA_STATE, 1),
+            (EFFECT_CAMERA_MODE, 1),
+            (COMMAND_STARTED, 1),
+            (COMMAND_RUNNING, 1),
+        ] {
+            at.set(&mut m, v);
+            assert!(!idle_now(&m), "while {at:?} is set");
+            at.set(&mut m, 0);
+        }
+        COMMAND_CUE_COUNT.set(&mut m, 1);
+        assert!(!idle_now(&m), "a command is queued");
+        COMMAND_CUE_COUNT.set(&mut m, 0);
+        MESSAGE_WINDOW.set(&mut m, 1);
+        assert!(!idle_now(&m), "a message window is up");
+        MESSAGE_WINDOW.set(&mut m, 0);
+        ACTION_DEPTH.set(&mut m, -1);
+        assert!(!idle_now(&m), "no command window");
+        ACTION_DEPTH.set(&mut m, 0);
+        STATUS.set(&mut m, 0);
+        assert!(!idle_now(&m), "outside a battle");
+    }
+
+    #[test]
+    fn a_party_swap_a_new_battle_and_the_end_reset_to_auto() {
+        let _l = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let (b, site, _) = besaid();
+        let mut m = game(&b, &table(), 0, 0);
+        ask(Some(0));
+        let s = apply(&mut m, None, false).unwrap();
+        // the first boundary of a battle is auto: the ask before it is dropped
+        assert_eq!(s.pick, None);
+        ask(Some(0));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!(s.pick, Some(0));
+        BATTLE_PARTY.set(&mut m, [0, 4, 6]);
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!(s.pick, None, "a party swap");
+        assert_eq!(site_now(&m, &b, site), original_site());
+        assert_eq!(asked(), None);
+        ask(Some(0));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!(s.pick, Some(0));
+        STATUS.set(&mut m, 0);
+        assert_eq!(apply(&mut m, Some(s), false), None, "the battle's end");
+        assert_eq!(asked(), None);
+    }
+
+    #[test]
+    fn a_site_someone_else_changed_is_left_alone() {
+        let _l = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let (b, site, _) = besaid();
+        let mut m = game(&b, &table(), 0, 0);
+        let s = apply(&mut m, None, false).unwrap();
+        let code = u32::from_le_bytes(b[0x30..0x34].try_into().unwrap());
+        m.write_bytes(BLOCK + code + site, &[0x11; 6]);
+        ask(Some(1));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!(s.writes, 0);
+        assert_eq!(site_now(&m, &b, site), [0x11; 6]);
+        ask(None);
     }
 
     #[test]
     fn the_wire_form() {
         let (b, ..) = besaid();
+        let idle = decode(&b, &table()).unwrap();
         let s = State {
             name: "bsil07_00".into(),
-            idle: Some(decode(&b, &table()).unwrap()),
-            serial: 3,
-            age: 133,
-            request: 0x0505_0200,
+            idle: Some(idle),
+            pick: Some(1),
+            written: true,
+            writes: 2,
+            requests: 1,
+            request: 0x1c,
             eye: [1.0, 2.0, 3.0],
             look_at: [-1.0, 0.0, 4.5],
             places: vec![None, Some([5.0, 6.0, 7.0]), None],
             showing: Some(1),
-            moving: true,
+            refused: 2,
             ..State::default()
         };
         let w = encode(&s, true);
         assert_eq!(&w[..4], b"FXBC");
         assert_eq!(w.len(), HEADER + SHOT_BYTES * 3);
-        assert_eq!((w[6], w[7], w[8], w[9], w[12]), (1, 0, 3, 0, 0));
-        // reserved until a pick is made: auto, and all zero
-        assert_eq!((w[10], w[11], w[13], w[77]), (0xff, 0, 0, 0));
-        assert!(w[16..28].iter().all(|&v| v == 0));
-        assert_eq!(u32::from_le_bytes(w[28..32].try_into().unwrap()), 0x0505_0200);
+        assert_eq!((w[6], w[7], w[8], w[10], w[11]), (1, 0, 3, 1, 1));
+        assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), s.requests);
+        assert_eq!(u32::from_le_bytes(w[28..32].try_into().unwrap()), 0x1c);
         let f = |o: usize| f32::from_le_bytes(w[o..o + 4].try_into().unwrap());
         assert_eq!((f(32), f(36), f(40), f(44), f(48), f(52)), (1.0, 2.0, 3.0, -1.0, 0.0, 4.5));
         assert_eq!(&w[56..65], b"bsil07_00");
-        let at = |o: usize| u32::from_le_bytes(w[o..o + 4].try_into().unwrap());
-        assert_eq!((at(68), at(72)), (3, 133));
-        assert_eq!((w[76], w[78], w[79]), (1, 1, 0));
+        assert_eq!(u32::from_le_bytes(w[68..72].try_into().unwrap()), s.serial);
+        assert_eq!((w[76], w[77]), (1, 2));
         // per shot: the case id, the ids reaching it, whether its place is known, its label, its place
         assert_eq!((i16::from_le_bytes([w[80], w[81]]), w[82], w[83]), (8, 2, 0));
         assert_eq!((i16::from_le_bytes([w[104], w[105]]), w[106], w[107]), (9, 1, 1));
         assert_eq!((f(112), f(116), f(120)), (5.0, 6.0, 7.0));
         assert_eq!(i16::from_le_bytes([w[128], w[129]]), i16::MIN);
-        assert_eq!(at(144), 0, "the spare");
+        assert_eq!(u32::from_le_bytes(w[144..148].try_into().unwrap()), 0, "the spare");
         let none = encode(&State::default(), false);
         assert_eq!((none.len(), none[6], none[7], none[10], none[76]), (HEADER, 0, 5, 0xff, 0xff));
         assert!(none[28..56].iter().all(|&b| b == 0), "no camera outside a battle");
@@ -919,6 +1186,31 @@ mod tests {
             assert!(looking(), "read while somebody looks");
         }
         assert!(!looking(), "nobody has asked for four seconds");
+    }
+
+    #[test]
+    fn a_reader_that_stops_looking_loses_its_pick() {
+        let _l = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let (b, site, _) = besaid();
+        let mut m = game(&b, &table(), 0, 0);
+        ask(Some(1));
+        let mut s = apply(&mut m, None, false).unwrap();
+        ask(Some(1));
+        s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.pick, s.written), (Some(1), true));
+        // nobody looks: the pick is given back at the boundary, and the request it makes is still waited for
+        assert!(nobody_looking(Some(&s)));
+        assert_eq!(asked(), None);
+        s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.pick, s.written, s.restores), (None, false, 1));
+        assert_eq!(site_now(&m, &b, site), original_site());
+        assert!(s.pending);
+        assert!(nobody_looking(Some(&s)), "until the request has run");
+        // observe makes it once the game is idle; then the module sleeps, and never wakes for nothing
+        s.pending = false;
+        assert!(!nobody_looking(Some(&s)));
+        assert!(!nobody_looking(None));
+        assert_eq!(asked(), None);
     }
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());

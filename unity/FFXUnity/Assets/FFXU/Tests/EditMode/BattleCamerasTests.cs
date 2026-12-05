@@ -18,11 +18,12 @@ namespace FFXU.Tests
             var b = new byte[BattleCameras.Header + BattleCameras.ShotBytes * shots];
             b[0] = (byte)'F'; b[1] = (byte)'X'; b[2] = (byte)'B'; b[3] = (byte)'C';
             BitConverter.GetBytes((ushort)version).CopyTo(b, 4);
-            b[6] = 1; b[7] = 0; b[8] = (byte)shots; b[9] = (byte)(shots - 1);
-            // reserved until a pick is made
-            b[10] = 0xff; b[11] = 0;
+            b[6] = 1; b[7] = 0; b[8] = (byte)shots; b[9] = (byte)(shots - 1); b[10] = 0xff; b[11] = 0;
             b[12] = 2; b[13] = 0;
             BitConverter.GetBytes((ushort)4).CopyTo(b, 14);
+            BitConverter.GetBytes(2u).CopyTo(b, 16);
+            BitConverter.GetBytes(1u).CopyTo(b, 20);
+            BitConverter.GetBytes(5u).CopyTo(b, 24);
             BitConverter.GetBytes(0x05050200u).CopyTo(b, 28);
             BitConverter.GetBytes(-38.17f).CopyTo(b, 32);
             BitConverter.GetBytes(-22.49f).CopyTo(b, 36);
@@ -56,11 +57,11 @@ namespace FFXU.Tests
             var c = new BattleCameras();
             byte[] record = Record();
             Assert.IsTrue(c.Parse(record, record.Length));
-            Assert.IsTrue(c.Valid && c.InBattle && c.HasList);
-            Assert.AreEqual((BattleCameras.None.List, 2, 2), (c.NoShots, c.GameShot, c.Showing));
-            Assert.IsFalse(c.Moving);
+            Assert.IsTrue(c.Valid && c.InBattle && c.HasList && c.Auto);
+            Assert.AreEqual((BattleCameras.None.List, 2, -1, 2), (c.NoShots, c.GameShot, c.Pick, c.Showing));
+            Assert.AreEqual((false, false, false), (c.Written, c.Pending, c.Moving));
             Assert.AreEqual((2, 4), (c.Worker, c.Entry));
-            Assert.AreEqual((0x05050200u, 3u, 133u), (c.Slot, c.Serial, c.Age));
+            Assert.AreEqual((2u, 1u, 5u, 0u, 0x05050200u, 3u, 133u), (c.Writes, c.Restores, c.Requests, c.Refused, c.Slot, c.Serial, c.Age));
             Assert.AreEqual(new Vector3(-38.17f, -22.49f, -73.07f), c.Eye);
             Assert.AreEqual(new Vector3(2.72f, -7.84f, 2.75f), c.LookAt);
             Assert.AreEqual("bsil07_00", c.Name);
@@ -91,18 +92,24 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void ARecordWithoutABattleOrWithOneShotHasNoList()
+        public void ARecordWithoutABattleOrWithOneShotHasNothingToPick()
         {
             var c = new BattleCameras();
             byte[] outside = Record();
             outside[6] = 0; outside[7] = (byte)BattleCameras.None.NoBattle; outside[8] = 0; outside[76] = 0xff;
             Assert.IsTrue(c.Parse(outside, BattleCameras.Header));
             Assert.IsFalse(c.HasList && c.InBattle, "outside a battle");
-            Assert.AreEqual(-1, c.Showing);
             byte[] one = Record(shots: 1);
             one[7] = (byte)BattleCameras.None.OneShot;
             Assert.IsTrue(c.Parse(one, one.Length));
             Assert.IsFalse(c.HasList, "a switch with one shot");
+            // a pick is written and showing
+            byte[] pick = Record(showing: 0);
+            pick[10] = 0; pick[11] = 1;
+            Assert.IsTrue(c.Parse(pick, pick.Length));
+            Assert.IsFalse(c.Auto);
+            Assert.IsTrue(c.HasList && c.Written);
+            Assert.AreEqual(0, c.Pick);
         }
 
         [Test]
@@ -116,6 +123,14 @@ namespace FFXU.Tests
             Assert.AreEqual("Magus Sisters", BattleCameras.NameOf(15));
             Assert.AreEqual("Magus Sisters", BattleCameras.NameOf(17));
             Assert.AreEqual("Actor 3", BattleCameras.NameOf(3));
+        }
+
+        [Test]
+        public void NothingIsAskedWithoutAGame()
+        {
+            var c = new BattleCameras();
+            Assert.IsFalse(c.PickShot(null, 0));
+            Assert.IsFalse(c.PickShot(null, -1), "nor auto");
         }
     }
 }
