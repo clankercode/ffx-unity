@@ -31,8 +31,9 @@ namespace FFXU.Runtime.UI
     /// <c>StateView3D.MapLevel</c> is still that field and the overworld camera is still live. This gives the owner's
     /// requested overworld camera behind the glass and returns seamlessly to that same field view.</item>
     /// <item><b>Battle end before fade (fallback):</b> when a battle did not begin from a clean field (a story
-    /// cutscene, boss chain, or save straight into battle), on the first battle frame whose screen fade-out starts
-    /// (filter mode 3 or 5, or a screen fade event), before <c>ScreenPass</c> darkens it.</item>
+    /// cutscene, boss chain, or save straight into battle), on the first frame of each screen fade-out (filter mode 3
+    /// or 5, or a screen fade event) that follows a clean battle frame, before <c>ScreenPass</c> darkens it: the last
+    /// one before the results, the battle end's, is kept.</item>
     /// <item><b>Sea-glass gradient (final fallback):</b> if neither frame could be captured (or in Classic).</item>
     /// </list>
     /// Zero per-frame render work while idle: the pass is added to <see cref="LookPasses"/> only for the single frame
@@ -136,13 +137,16 @@ namespace FFXU.Runtime.UI
                 _sawCleanBattle = false;
                 _battleEndRequested = false;
             }
-            else if (!string.IsNullOrEmpty(mapLevel) && mapLevel == s.World.Level)
+            else if (IsBattleMap(mapLevel) && mapLevel == s.World.Level && !s.Menus.BattleEnd.Open)
             {
+                // Every fade-out that follows a clean battle frame is captured on its first frame, so the last one
+                // (the battle end's) wins over an earlier one in the battle (a summon's or a script's flash or fade).
                 bool fadeOut = HasFadeOut(s, screenFadeVisible);
-                if (!fadeOut) _sawCleanBattle = true;
-                else if (_sawCleanBattle && _capturedKind == CaptureKind.None && !_battleEndRequested && !overlayBlocking)
+                if (!fadeOut) { _sawCleanBattle = true; _battleEndRequested = false; }
+                else if (_sawCleanBattle && _capturedKind != CaptureKind.Overworld && !_battleEndRequested && !overlayBlocking)
                 {
                     _battleEndRequested = true;
+                    _sawCleanBattle = false;
                     _capturedKind = CaptureKind.Battle;
                     _capturedLevel = mapLevel;
                     return CaptureKind.Battle;
