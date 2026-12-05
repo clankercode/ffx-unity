@@ -37,6 +37,8 @@ namespace FFXU.Runtime.DebugTools
         private bool _open, _captured, _built;
         private VisualElement? _layer;
         private VisualElement? _rows;
+        private ScrollView? _scroll;
+        private int _shownCursor = -1;
         private Label? _status;
         private Button? _close;
         private readonly List<RowView> _views = new List<RowView>();
@@ -176,9 +178,15 @@ namespace FFXU.Runtime.DebugTools
             _close.AddToClassList("ops-close");
             _close.tooltip = "Close (~ or Esc)";
             box.Add(_close);
+            // the rows scroll when the window is short (they never squash: each keeps its height), the cursor kept in view
+            _scroll = new ScrollView(ScrollViewMode.Vertical) { name = "launcher-scroll" };
+            _scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _scroll.style.flexShrink = 1; _scroll.style.minHeight = 0;
+            content.Add(_scroll);
             _rows = new VisualElement { name = "launcher-rows", pickingMode = PickingMode.Ignore };
-            content.Add(_rows);
+            _scroll.Add(_rows);
             _status = Ui.Label(content, "ui-copy");
+            _status.style.flexShrink = 0;
             _status.style.color = (Color)new Color32(0xac, 0xe0, 0xd4, 255);
             var help = Ui.Label(box, "pc-help", "[↑↓] Select    [Enter] Open\n[~] or [Esc] Close");
             help.style.whiteSpace = WhiteSpace.Normal;
@@ -271,6 +279,11 @@ namespace FFXU.Runtime.DebugTools
                 Ui.Text(v.Line, entries[i].Description);
                 Ui.Text(v.Mark, i == _cursor ? "▸" : "");
                 v.Element.EnableInClassList("ui-row-selected", i == _cursor);
+            }
+            if (_scroll != null && _cursor != _shownCursor && _cursor < entries.Count)
+            {
+                _shownCursor = _cursor;
+                _scroll.ScrollTo(_views[_cursor].Element);
             }
             if (_status != null)
             {
