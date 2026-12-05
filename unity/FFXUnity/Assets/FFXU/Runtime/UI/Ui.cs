@@ -959,9 +959,11 @@ namespace FFXU.Runtime.UI
             return value;
         }
 
-        internal string Gear(GearSpoil item)
+        internal string Gear(GearSpoil item) => GearName(FfxGame.GearRecord(item));
+
+        /// <summary>A piece of gear by its record key (<see cref="FfxGame.GearRecord"/>; a battle list cell's <c>Gear</c>).</summary>
+        internal string GearName(long key)
         {
-            long key = FfxGame.GearRecord(item);
             if (!_gear.TryGetValue(key, out var value)) _gear[key] = value = MessageView.Clean(Game.WeaponName(key, Language));
             return value;
         }

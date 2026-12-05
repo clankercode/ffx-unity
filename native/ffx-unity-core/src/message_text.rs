@@ -396,6 +396,30 @@ impl TextCache {
     }
 }
 
+/// The text a message window shows (B29, the owner's stale line in the Klikk
+/// fight): the game draws from its TO message record, whose `+0x5c` is the
+/// start of the line it lays out. In the field that is the script record's
+/// text (`+8`); a battle line the game puts up itself (Rikku's "Gimme a
+/// break!!!") is only there, while the script record still holds the
+/// field's last line. So the TO record's line when it is in use, else the
+/// script's.
+fn shown_text(mem: &Overlay<'_>, window: u32, script: u32) -> u32 {
+    let to: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
+    let mut head = [0u8; 0x60];
+    if to == 0
+        || !mem.reader.read_bytes(to, &mut head)
+        || u16::from_le_bytes([head[0], head[1]]) == 0
+    {
+        return script;
+    }
+    let line = u32::from_le_bytes([head[0x5c], head[0x5d], head[0x5e], head[0x5f]]);
+    let mut first = [0u8];
+    if line == 0 || line == script || !mem.reader.read_bytes(line, &mut first) {
+        return script;
+    }
+    line
+}
+
 /// `TOGetWindowStructAdrs`' table (`0x01876da8`, ffx-rust's
 /// `ffx-system/src/window.rs`): one pointer per TO window; message window `i`
 /// is TO window `i` (`AtelUpdateWindowStatus` copies `TOGetWindowStatus(i)`
@@ -557,7 +581,8 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
             let window = u32::from(m.window);
             let slot = text.windows.get_mut(window as usize);
             if let Some(slot) = slot {
-                let at = mem.read::<u32>(MSG_WINDOWS + (bank * 8 + window) * 0x2c + 8);
+                let script = mem.read::<u32>(MSG_WINDOWS + (bank * 8 + window) * 0x2c + 8);
+                let at = shown_text(&mem, window, script);
                 if at != 0 && at != MSG_NONE {
                     mem.albhed = text.frames[window as usize].albhed;
                     *slot = cache.resolve_guarded(
