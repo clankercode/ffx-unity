@@ -397,7 +397,8 @@ namespace FFXU.Tests
             Assert.That(view.WarpReasonLabel.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
             Assert.That(view.EntrancePickerRow.style.display.value, Is.Not.EqualTo(DisplayStyle.None), "multiple entrances show picker");
             Assert.That(view.SelectedEntrance, Is.EqualTo(0));
-            Assert.That(view.WarpWarningLabel.text, Does.Contain("Story flags"));
+            Assert.That(view.WarpWarningLabel.text, Does.Contain("it can change story progress"));
+            Assert.That(view.WarpWarningLabel.text, Does.Contain("Reload a save to undo"));
             Assert.That(view.TriggerWarpForTest(), Is.False, "refused warp does not fire");
 
             // Single-entrance room hides picker and uses entrance 0.
