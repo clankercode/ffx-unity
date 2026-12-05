@@ -44,6 +44,9 @@ namespace FFXU.Runtime.Looks
         /// </summary>
         public static readonly Dictionary<string, Entry> Table = new Dictionary<string, Entry>(StringComparer.Ordinal)
         {
+            // Besaid: the huts and the lodge are lit by the same bright key as the beach; indoors the shade is softer
+            { "bsvr01", new Entry(strength: .3f) }, { "bsvr02", new Entry(strength: .3f) }, { "bsvr03", new Entry(strength: .3f) },
+            { "bsvr04", new Entry(strength: .3f) }, { "bsvr05", new Entry(strength: .3f) }, { "bsvr06", new Entry(strength: .3f) },
         };
 
         /// <summary>The level's short name: <c>/map/bsil/bsil00/</c> is <c>bsil00</c>.</summary>
