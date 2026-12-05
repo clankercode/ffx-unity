@@ -52,8 +52,10 @@ namespace FFXU.Runtime
         /// game camera's frame as (x', y') = (Turn.x x + Turn.y y, Turn.z x + Turn.w y), for the arrow actions, the d-pad
         /// and the left stick. <see cref="TurnIdentity"/> leaves them as they are.
         /// </summary>
-        internal static Vector4 Turn = TurnIdentity;
+        // TurnIdentity first: static initialisers run in textual order, and Turn set from it while it was still the zero
+        // vector turned every arrow into nothing until a camera mode's change (lane B42, the owner's save 41)
         internal static readonly Vector4 TurnIdentity = new Vector4(1, 0, 0, 1);
+        internal static Vector4 Turn = TurnIdentity;
         /// <summary>The arrow actions and the XInput d-pad bits share one layout here: up 1, down 2, left 4, right 8.</summary>
         private const int ArrowUp = 0xc8, ArrowDown = 0xd0, ArrowLeft = 0xcb, ArrowRight = 0xcd;
         private static readonly (Key, int)[] WasdArrows =
@@ -77,6 +79,17 @@ namespace FFXU.Runtime
             0x0f => 0,
             _ => -1,
         };
+
+        /// <summary>What holds the player's input back now (lane B42's self-check and its log lines).</summary>
+        internal string Describe()
+        {
+            int blocked = 0;
+            foreach (bool b in _blockedKeys) if (b) blocked++;
+            int sent = 0;
+            foreach (bool b in _sentKeys) if (b) sent++;
+            return $"pcCaptured {_pcCaptured}, holdAll {HoldAll}, turn {Turn}, blocked keys {blocked}, keys sent down {sent}, " +
+                $"up sent {_sentKeys[ArrowUp]}, blockHeldPending {_blockHeldPending}";
+        }
 
         public void Tap(int scan, double until)
         {
