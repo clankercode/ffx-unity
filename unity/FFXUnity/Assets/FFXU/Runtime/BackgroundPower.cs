@@ -141,7 +141,10 @@ namespace FFXU.Runtime
         private static void Install()
         {
             if (Instance != null) return;
-            bool asked = GameSettings.Flag("selftest-background") || GameSettings.Arg("background") != null;
+            // an unknown --background= value is not a request (it falls back to Settings, and a self-check stays unthrottled)
+            if (GameSettings.Arg("background") is { } bg && BackgroundPolicy.ParseFullSpeed(bg) == null)
+                Debug.LogWarning($"ffx: background: unknown --background={bg} (full or save); Settings' choice is used");
+            bool asked = GameSettings.Flag("selftest-background") || CommandLineFullSpeed != null;
             if (!BackgroundPolicy.Allowed(Application.isEditor, Application.isBatchMode, GameSettings.Flag("assume-focus"),
                     Boot.IsSelfEnding(Environment.GetCommandLineArgs()), asked))
             {
@@ -180,7 +183,8 @@ namespace FFXU.Runtime
         {
             _player = new FramePace(frameLimit, vsync ? 1 : 0, 1);
             _playerSet = true;
-            Apply(Instance == null ? _player : BackgroundPolicy.Plan(State, !FullSpeed, _player, MovieOpen));
+            // written even when unchanged, as before lane B61: a check may have set its own pace meanwhile
+            Apply(Instance == null ? _player : BackgroundPolicy.Plan(State, !FullSpeed, _player, MovieOpen), force: true);
         }
 
         private void OnFocusChanged(bool focused) { if (focused) _lastGained = Time.realtimeSinceStartupAsDouble; }
@@ -191,6 +195,12 @@ namespace FFXU.Runtime
             if (OnDemandRendering.willCurrentFrameRender) RenderedFrames++;
             double now = Time.realtimeSinceStartupAsDouble;
             if (InputHere()) _lastInput = now;
+            // while the player's pace is in force, a pace someone else set (a bench, a check) becomes the one to come back to
+            if (_applied.Equals(BackgroundPolicy.Plan(State, !FullSpeed, _player, MovieOpen)) && _applied.Equals(_player))
+            {
+                var real = new FramePace(Application.targetFrameRate, QualitySettings.vSyncCount, OnDemandRendering.renderFrameInterval);
+                if (!real.Equals(_applied)) { _player = real; _applied = real; }
+            }
             bool unityFocused = TestUnityFocus ?? (GameHost.Instance is { } host ? host.Focused : Application.isFocused);
             var probe = TestProbe ?? _watch?.Probe ?? WindowProbe.Unknown;
             if (!unityFocused && probe != WindowProbe.Active) { if (_unfocusedSince < 0) _unfocusedSince = now; }
@@ -212,18 +222,25 @@ namespace FFXU.Runtime
 
         private static bool MovieOpen => Media.MovieView.Instance is { IsActive: true };
 
-        /// <summary>A key or mouse button pressed in the window this frame: it has the keyboard or the pointer's click.</summary>
+        /// <summary>A key, mouse button or pad button pressed this frame, or a pad's stick held over halfway: someone is
+        /// playing (a pad-only player keeps the window at full pace through a focus flap).</summary>
         private static bool InputHere()
         {
             var keys = UnityEngine.InputSystem.Keyboard.current;
             if (keys != null && keys.anyKey.wasPressedThisFrame) return true;
             var mouse = UnityEngine.InputSystem.Mouse.current;
-            return mouse != null && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame);
+            if (mouse != null && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)) return true;
+            foreach (var pad in UnityEngine.InputSystem.Gamepad.all)
+            {
+                if (GameInput.PressedPad(pad) != 0 || pad.leftTrigger.wasPressedThisFrame || pad.rightTrigger.wasPressedThisFrame) return true;
+                if (pad.leftStick.ReadValue().sqrMagnitude > 0.25f || pad.rightStick.ReadValue().sqrMagnitude > 0.25f) return true;
+            }
+            return false;
         }
 
-        private static void Apply(FramePace pace)
+        private static void Apply(FramePace pace, bool force = false)
         {
-            if (pace.Equals(_applied)) return;
+            if (!force && pace.Equals(_applied)) return;
             _applied = pace;
             QualitySettings.vSyncCount = pace.VSyncCount;
             Application.targetFrameRate = pace.TargetFrameRate;

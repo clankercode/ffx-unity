@@ -292,11 +292,14 @@ time, music, ambience, a movie's sound and the autosave keep their pace.
 
 `BackgroundPower` decides; `WindowWatch` reads the window's state on its own thread every 250 ms (100 ms while hidden):
 on X11 and XWayland a private xcb connection reads the window's `WM_STATE` (Iconic) and `_NET_WM_STATE_HIDDEN`, and the
-root's `_NET_ACTIVE_WINDOW`; on Windows `IsIconic` and the foreground window. Unity's focus counts too, but a "focus
-lost" throttles only after 0.5 s, never while the window system says the window is active, and never within 2 s of a
-key or click in the window (the KDE focus flaps of lane B20). A "focus gained" or a key restores at once. Self-checks,
+root's `_NET_ACTIVE_WINDOW`; on Windows `IsIconic` and the foreground window. A native Wayland window
+(`-force-wayland`, x-left's Vulkan runs) can't be read: there only Unity's focus counts, so minimized runs as
+"behind another window" (30 fps). Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
+the window system says the window is active, and never within 2 s of a key, click, pad button or stick in the window
+(the KDE focus flaps of lane B20). A frame limit or VSync another part of FFXU sets (a bench, a check) while focused
+becomes the pace to come back to. A "focus gained" or a key restores at once. Self-checks,
 `--assume-focus` runs, the editor and batch mode never throttle unless the run passes `--background=` or
-`--selftest-background`. The log's `ffx: background:` lines give each change.
+`--selftest-background` (an unknown `--background=` value is ignored with a warning). The log's `ffx: background:` lines give each change.
 
 `--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--background-seconds=S]
 [--background-sim]` (a windowed run on x-left, no `--assume-focus`) measures S seconds (30) each of focused, unfocused
@@ -307,8 +310,10 @@ logs the process's CPU from `/proc/self/stat` (% of a core) and its busiest thre
 main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time, the game's
 update rate and clock, and the mix pulled a second, with wall-clock stamps to match the GPU log. With Save power it
 fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate,
-clock or mix moves more than 2% from focused, underruns appear, or the first picture after the restore isn't at the
-player's pace within a frame time. With `--background=full` it only measures (the "before").
+clock or mix moves more than 2% from focused, underruns appear, the first picture after the restore isn't at the
+player's pace within a frame time (+5 ms) of the change, or a real restore is seen later than 400 ms after asking. The
+PASS line names the minimize (real or simulated), the restore's delays, and whether the mix was checked (not under
+`--mute`, where the mix isn't pulled). With `--background=full` it only measures (the "before").
 
 ```
 tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
