@@ -211,6 +211,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the cursor while you use the keyboard or a pad, and that a key press stops a walk that's under way. The ring goes
     when the pick closes and under the Esc menu. `--no-target-outline` turns the ring off for comparison.
     Result:
+32. **Falling rocks and effects move smoothly at ×1** (your report; landed f37d6e6; in the first build after 039).
+    Your save `ffx_030-baaj-underwater` (`.scratch/owner-2026-12-05/baaj-underwater/`): walk forward at ×1 and watch
+    the rocks fall before the Sahagin. They should glide, not step at 30 fps; a short hold can remain where the game
+    itself is slow to update there (it makes only 3-4 updates a second at the worst moment). Also any battle's spell
+    and hit effects at ×1. `--no-smooth-3d` shows the old drawing for comparison.
+    Result:
 
 ## Done
 
