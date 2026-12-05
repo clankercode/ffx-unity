@@ -23,6 +23,9 @@ namespace FFXU.Runtime
             var overlay = host.gameObject.AddComponent<FpsOverlay>();
             overlay._live = true;
             FpsHud.Install(overlay);
+            // lane B44: F9's frame times in the debug launcher (~)
+            DebugTools.LauncherEntries.Toggle("frame-times", "Frame times (F9)", "The last 240 frames: FPS, mean, p50, p99 and worst.",
+                () => overlay._visible, _ => overlay.ToggleFrameTimes());
         }
 
         private void Update()
@@ -30,13 +33,7 @@ namespace FFXU.Runtime
             // Boot adds its own copy for no-game; the host's copy takes over when the game starts.
             if (_live != (GameHost.Instance?.Started == true)) return;
             _history.Add(Time.unscaledDeltaTime);
-            if (FfxuKeys.Pressed(FfxuAction.FrameTimes))
-            {
-                _visible = !_visible;
-                if (_visible && _card == null) CreatePanel();
-                if (_card != null) _card.style.display = _visible ? DisplayStyle.Flex : DisplayStyle.None;
-                _nextText = 0;
-            }
+            if (FfxuKeys.Pressed(FfxuAction.FrameTimes)) ToggleFrameTimes();
             if (!_visible || _plot == null || _readout == null) return;
             _plot.MarkDirtyRepaint();
             double now = Time.realtimeSinceStartupAsDouble;
@@ -46,6 +43,15 @@ namespace FFXU.Runtime
             _readout.text = $"{s.Fps:F1} fps   ·   {s.Count} frames\nMean {s.Mean:F2}   P50 {s.P50:F2}   P99 {s.P99:F2}   Worst {s.Max:F2} ms";
             if (Effects.EffectsRuntime.Instance is { } effects)
                 _readout.text += $"\nEffects {effects.EffectCpu.Mean:F3} ms · Cloth {effects.ClothCpu.Mean:F3} ms · {effects.AllocatedBytes} B in last tick";
+        }
+
+        /// <summary>F9 (and the debug launcher's entry, lane B44): shows or hides the frame times.</summary>
+        internal void ToggleFrameTimes()
+        {
+            _visible = !_visible;
+            if (_visible && _card == null) CreatePanel();
+            if (_card != null) _card.style.display = _visible ? DisplayStyle.Flex : DisplayStyle.None;
+            _nextText = 0;
         }
 
         private void CreatePanel()

@@ -49,7 +49,7 @@ namespace FFXU.Runtime.RoomMap
         private static readonly PauseHolds.Owner PauseOwner = new PauseHolds.Owner("the room map");
         private MapRenderer? _renderer;
         private MapSettings? _run;
-        private bool _automated, _holding, _captured, _pauseRefused, _wasActive;
+        private bool _automated, _holding, _captured, _pauseRefused, _wasActive, _available;
 
         // the room
         private string _level = "", _loadingLevel = "", _placesLanguage = "";
@@ -160,6 +160,9 @@ namespace FFXU.Runtime.RoomMap
             foreach (var arg in args)
                 if (arg.StartsWith("--minimap", StringComparison.Ordinal)) { _run = UserSettings.Current.Minimap.WithOverrides(GameSettings.Arg); break; }
             if (own) gameObject.AddComponent<MapSelfTest>();
+            // lane B44: the room map in the debug launcher (~); it opens where its own key would
+            DebugTools.LauncherEntries.Add("room-map", "Room map (" + OpenKeyName + ")", "The room from above: you, people, exits and treasure.",
+                () => _state.Open(), () => _automated ? "not in an automated run" : !_available ? "only in the field with control" : null);
         }
 
         private MapSettings Settings => _run ?? UserSettings.Current.Minimap;
@@ -199,6 +202,7 @@ namespace FFXU.Runtime.RoomMap
             // the actors' places once a frame: the view works them out anew at every call
             var actors = field ? host.View.Actors() : null;
             bool available = field && (s.World.PlayerControl || _state.Active) && FindPlayer(actors!);
+            _available = available;
 
             ReadInput(host, available, menu, dt);
             if (ForcedProgress is float forced && available) _state.Seek(forced);
