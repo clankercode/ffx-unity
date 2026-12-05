@@ -194,6 +194,42 @@ public sealed class SyntheticTests
         Assert.Throws<InvalidDataException>(() => SaveFile.Parse(bytes.AsSpan(1)));
     }
 
+    [Fact]
+    public void ViewerSaveReadsTheStateBlockWithoutTheTail()
+    {
+        byte[] bytes = new byte[ViewerSave.FileSize];
+        Assert.Equal(0x64f8, bytes.Length);
+        const int s = SaveFile.StateOffset;
+        U16(bytes, s + 0xba, 70); U16(bytes, s + 0xb8, 2); U16(bytes, s + 0xbec, 0x7c);
+        U32(bytes, s + 0x3d48, 1234);
+        bytes[s + 0x3d58] = 0; bytes[s + 0x3d59] = 4; bytes[s + 0x3d5a] = 0xff;
+        U16(bytes, s + 0x3ecc + 2 * 3, 0x2001); bytes[s + 0x40cc + 3] = 9;
+        int ply = s + 0x55cc + 0x94 * 4;
+        U32(bytes, ply + 0x1c, 500); bytes[ply + 0x2c] = 1; bytes[ply + 0x2d] = 7;
+        Encoding.ASCII.GetBytes("ab\0").CopyTo(bytes, s + 0x634c + 20 * 4);
+        var state = ViewerSave.Parse(bytes).State;
+        Assert.Equal((ushort)70, state.ReturnMap);
+        Assert.Equal((ushort)2, state.ReturnEntrance);
+        Assert.Equal((ushort)0x7c, state.Scenario);
+        Assert.Equal(1234u, state.Gil);
+        Assert.Equal(new byte[] { 0, 4, 0xff }, state.Frontline.ToArray());
+        Assert.Equal((ushort)0x2001, state.ItemId(3));
+        Assert.Equal((byte)9, state.ItemCount(3));
+        Assert.True(state.Character(4).Joined);
+        Assert.Equal(500u, state.Character(4).Hp);
+        Assert.Equal((byte)7, state.Character(4).Weapon);
+        Assert.False(state.Character(5).Joined);
+        Assert.Equal("ab", Encoding.ASCII.GetString(state.Name(4)));
+        // a PC save's block reads the same fields
+        byte[] pc = new byte[SaveFile.FileSize];
+        bytes.CopyTo(pc, 0);
+        Assert.Equal(1234u, SaveFile.Parse(pc).Fields.Gil);
+        Assert.Equal(1234u, ViewerSave.Parse(pc).State.Gil);
+        Assert.Throws<InvalidDataException>(() => ViewerSave.Parse(bytes.AsSpan(1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ViewerSave.ArchivePath(0));
+        Assert.Equal("ffx_data/gamedata/ps3data/savesforviewer/7", ViewerSave.ArchivePath(7));
+    }
+
     private static void U16(byte[] data, int at, ushort n) => BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(at), n);
     private static void U32(byte[] data, int at, uint n) => BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at), n);
 }
