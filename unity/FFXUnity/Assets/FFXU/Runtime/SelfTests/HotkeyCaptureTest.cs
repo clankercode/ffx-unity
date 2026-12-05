@@ -146,6 +146,37 @@ namespace FFXU.Runtime
             }
 
             var host = GameHost.Instance!;
+            if (GameSettings.Flag("hotkey-walk-through"))
+            {
+                // Review check: a direction held through a capture and its release (what the loading screen does on a
+                // slow room change) keeps walking after the release; the captor here stands in for the loading screen.
+                static Vector3? Leader()
+                {
+                    foreach (var f in GameHost.Instance!.View.Actors())
+                        if (f.Actor.Player && f.Shown) return f.Root.Origin;
+                    return null;
+                }
+                var captor = new object();
+                Press(Key.UpArrow);
+                for (int i = 0; i < 20; i++) yield return null;
+                host.Capture(captor, true);
+                for (int i = 0; i < 30; i++) yield return null;
+                var from = Leader();
+                host.Capture(captor, false);
+                double end = Time.realtimeSinceStartupAsDouble + 1;
+                float farthest = 0;
+                while (Time.realtimeSinceStartupAsDouble < end)
+                {
+                    if (from is { } a && Leader() is { } b) farthest = Mathf.Max(farthest, Vector3.Distance(a, b));
+                    yield return null;
+                }
+                Press();
+                Say($"walk-through: the leader walked {farthest:F1} units in the second after the captor let go, Up held throughout");
+                if (from == null) Finish(false, "walk-through: no leader shown");
+                else if (farthest < 2f) Finish(false, $"walk-through: Up held through a capture release walked only {farthest:F1} units");
+                else Finish(true, $"walk-through: Up held through a capture release kept walking ({farthest:F1} units in 1 s)");
+                yield break;
+            }
             if (FindAnyObjectByType<FpsOverlay>() is not { } overlay) { Finish(false, "FpsOverlay not installed"); yield break; }
             FpsHud.InstallForTest(overlay);
             if (MapView.Instance is not { } roomMap) { Finish(false, "MapView not installed"); yield break; }
