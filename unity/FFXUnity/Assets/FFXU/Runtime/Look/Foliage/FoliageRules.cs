@@ -134,8 +134,9 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>
         /// Per vertex: x the bend weight (0 at the plant's anchor .. 1 at its free end), y a seed per plant (0..1), z the
-        /// sway at weight 1 in world units, w the kind. A plant is a welded island of triangles. An upright island is
-        /// anchored at its lowest point; a flat or hanging one (a palm frond, a creeper on a wall) at its middle.
+        /// sway at weight 1 in world units, w the kind. A plant is a welded island of triangles. An island taller than
+        /// 0.3 of its width is anchored at its lowest point (a tuft, a bush); a flat one (a palm frond, a lily pad) at
+        /// its middle. Known: a creeper hanging from a ledge is anchored at its bottom too, so its free end stays still.
         /// <paramref name="scale"/> is world units per mesh unit.
         /// </summary>
         public static void Weights(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, FoliageKind kind, float scale, Vector4[] into)

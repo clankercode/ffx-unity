@@ -153,7 +153,12 @@ namespace FFXU.Runtime.Looks.Foliage
         internal static bool OnGround(RoomMap.WalkGeometry floor, Vector3 at)
         {
             var f = floor.SampleField(at.x, at.z);
-            float away = f.x, height = f.y;
+            // the field clamps to its edge cells: add the distance from the field's rectangle, so a point far outside
+            // it is not read as beside the floor
+            var r = floor.FieldRect;
+            float dx = Mathf.Max(0, Mathf.Max(r.x - at.x, at.x - (r.x + r.z)));
+            float dz = Mathf.Max(0, Mathf.Max(r.y - at.z, at.z - (r.y + r.w)));
+            float away = f.x + Mathf.Sqrt(dx * dx + dz * dz), height = f.y;
             // within 8 m of where the party can walk; a gentle slope up from the floor's edge, a steeper one down
             if (away > 80) return false;
             return at.y <= height + 12 + away * .8f && at.y >= height - 30 - away * 1.2f;
@@ -162,9 +167,26 @@ namespace FFXU.Runtime.Looks.Foliage
         private void BuildGrass()
         {
             if (!_grassPending) return;
-            if (_floor != null && !_floor.IsCompleted) return;
+            if (_floor == null)
+            {
+                // the grass grows on the floor and the slopes up from it: the walk mesh, read off the main thread, once
+                // the game's own state names this room (its map number follows the drawn level by a frame or so)
+                if (GameHost.Instance?.Game is not { } game || GameHost.Instance.View.Current is not { } snap) return;
+                if (snap.World.Level != _room) return;
+                string level = _room;
+                int map = snap.World.Map;
+                _floor = System.Threading.Tasks.Task.Run(() =>
+                {
+                    var data = RoomMap.MapData.Parse(game.ClassicMapGameData(level), map);
+                    return data?.Walk != null ? RoomMap.WalkGeometry.Build(data.Walk, null, 192) : null;
+                });
+                return;
+            }
+            if (!_floor.IsCompleted) return;
             _grassPending = false;
             var floor = _floor is { IsCompletedSuccessfully: true } done ? done.Result : null;
+            if (_floor is { IsFaulted: true } failed)
+                Debug.LogWarning($"ffx foliage: {_room}: the walk mesh could not be read ({failed.Exception?.GetBaseException().Message}); the grass grows unfiltered");
             _floor = null;
             Floor = floor;
             _grass ??= new FoliageGrass();
@@ -177,8 +199,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 + (floor != null ? $"{_grass.Lifted} off the ground left out [{string.Join(", ", _grass.Parts)}]" : "no walk mesh, every grassy part grows"));
         }
 
+        private readonly List<Vector4> _lightDirs = new List<Vector4>(), _lightColours = new List<Vector4>();
+
         private void Tick(GameHost? host)
         {
+            // Off and Classic: nothing of the foliage is drawn, so nothing to set (and nothing set for others to see)
+            if (_applied == FoliageQuality.Off) return;
             BuildGrass();
             // the game's clock, drawn between updates: still while the game is held, faster at x2
             if (host?.View.Current is { } s)
@@ -198,10 +224,11 @@ namespace FFXU.Runtime.Looks.Foliage
             Shader.SetGlobalVector(WindId, new Vector4(Mathf.Cos(rad), Mathf.Sin(rad), WindStrength, (float)_clock));
             Shader.SetGlobalVector(WaterId, WaterLevel is { } w ? new Vector4(w, 1, 1, 0) : Vector4.zero);
             Shader.SetGlobalVector(WaterAreaId, new Vector4(WaterArea.xMin, WaterArea.yMin, WaterArea.xMax, WaterArea.yMax));
-            var dirs = Shader.GetGlobalVectorArray("_ffx_light_dirs");
-            var cols = Shader.GetGlobalVectorArray("_ffx_light_colours");
-            Vector3 toLight = dirs != null && dirs.Length > 0 && dirs[0].sqrMagnitude > 1e-6f ? ((Vector3)dirs[0]).normalized : new Vector3(.4f, .8f, -.45f).normalized;
-            float level = cols != null && cols.Length > 0 ? Mathf.Clamp01(Mathf.Max(cols[0].x, Mathf.Max(cols[0].y, cols[0].z))) : .6f;
+            Shader.GetGlobalVectorArray("_ffx_light_dirs", _lightDirs);
+            Shader.GetGlobalVectorArray("_ffx_light_colours", _lightColours);
+            var dirs = _lightDirs; var cols = _lightColours;
+            Vector3 toLight = dirs.Count > 0 && dirs[0].sqrMagnitude > 1e-6f ? ((Vector3)dirs[0]).normalized : new Vector3(.4f, .8f, -.45f).normalized;
+            float level = cols.Count > 0 ? Mathf.Clamp01(Mathf.Max(cols[0].x, Mathf.Max(cols[0].y, cols[0].z))) : .6f;
             Shader.SetGlobalVector(LightId, new Vector4(toLight.x, toLight.y, toLight.z, Mathf.Lerp(.5f, 1, level)));
             bool high = _applied == FoliageQuality.High;
             Shader.SetGlobalVector(LookId, new Vector4(MotionScale, high ? .6f : .4f, 1, 0));
@@ -267,7 +294,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
                 var shared = r.sharedMaterials;
                 Material[]? look = null;
-                FoliageKind partKind = FoliageKind.None;
+                var kinds = new FoliageKind[p.Mesh.subMeshCount];
                 for (int i = 0; i < shared.Length; i++)
                 {
                     var m = shared[i];
@@ -278,11 +305,11 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (made == null) continue;
                     look ??= (Material[])shared.Clone();
                     look[i] = made;
-                    if (partKind == FoliageKind.None || kind == FoliageKind.Grass) partKind = kind;
+                    if (i < kinds.Length) kinds[i] = kind;
                     counts[kind] = counts.TryGetValue(kind, out int n) ? n + 1 : 1;
                 }
                 if (look == null) continue;
-                var mesh = WithWeights(p.Mesh, partKind, r.transform.lossyScale.y);
+                var mesh = WithWeights(p.Mesh, kinds, r.transform.lossyScale.y);
                 var swap = new Swap { Renderer = r, Classic = shared, Foliage = look, ClassicMesh = p.Mesh, FoliageMesh = mesh };
                 if (r is SkinnedMeshRenderer skin) swap.Skin = skin;
                 else swap.Filter = r.GetComponent<MeshFilter>();
@@ -296,17 +323,6 @@ namespace FFXU.Runtime.Looks.Foliage
             _density = density;
             _grassPending = true;
             _floor = null;
-            if (GameHost.Instance?.Game is { } game && GameHost.Instance.View.Current is { } snap)
-            {
-                // the grass grows on the floor and the slopes up from it: the walk mesh, read off the main thread
-                string level = _room;
-                int map = snap.World.Map;
-                _floor = System.Threading.Tasks.Task.Run(() =>
-                {
-                    var data = RoomMap.MapData.Parse(game.ClassicMapGameData(level), map);
-                    return data?.Walk != null ? RoomMap.WalkGeometry.Build(data.Walk, null, 192) : null;
-                });
-            }
             SetupMs = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             var text = new System.Text.StringBuilder();
             foreach (var kv in counts) text.Append(text.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
@@ -433,23 +449,30 @@ namespace FFXU.Runtime.Looks.Foliage
             return _probeRead.GetPixels32();
         }
 
-        /// <summary>A copy of the mesh with each vertex's bend weight, seed, sway and kind in TEXCOORD7.</summary>
-        private static Mesh WithWeights(Mesh source, FoliageKind kind, float scale)
+        /// <summary>
+        /// A copy of the mesh with each vertex's bend weight, seed, sway and kind in TEXCOORD7, worked out per plant
+        /// submesh with its own kind: a tuft that touches the ground in the same mesh is still anchored at its own
+        /// base, and the ground's vertices keep weight 0.
+        /// </summary>
+        private static Mesh WithWeights(Mesh source, FoliageKind[] kinds, float scale)
         {
             var mesh = Instantiate(source);
             mesh.name = source.name + " (foliage)";
             mesh.hideFlags = HideFlags.DontSave;
             var positions = new List<Vector3>();
             source.GetVertices(positions);
-            var indices = new List<int>();
-            for (int s = 0; s < source.subMeshCount; s++)
-            {
-                var sub = new List<int>();
-                source.GetTriangles(sub, s);
-                indices.AddRange(sub);
-            }
             var weights = new Vector4[positions.Count];
-            FoliageRules.Weights(positions, indices, kind, scale, weights);
+            var part = new Vector4[positions.Count];
+            var indices = new List<int>();
+            for (int s = 0; s < source.subMeshCount && s < kinds.Length; s++)
+            {
+                if (kinds[s] is not (FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond)) continue;
+                indices.Clear();
+                source.GetTriangles(indices, s);
+                Array.Clear(part, 0, part.Length);
+                FoliageRules.Weights(positions, indices, kinds[s], scale, part);
+                foreach (int v in indices) weights[v] = part[v];
+            }
             mesh.SetUVs(7, weights);
             mesh.UploadMeshData(false);
             return mesh;
