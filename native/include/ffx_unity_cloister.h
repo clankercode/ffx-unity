@@ -14,7 +14,7 @@
  *   15     u8  chest_open (0/1)
  *   16     u8  safe_now (0/1)
  *   17     u8  skip_state (0 idle, 1 opening chest, 2 stepping, 3 fallback, 4 done, 5 stopped)
- *   18     u8  stop_reason (0 none, 1 choice, 2 battle, 3 chest timeout, 4 timeout, 5 cancelled, 6 unsafe)
+ *   18     u8  stop_reason (0 none, 1 choice, 2 battle, 3 chest timeout, 4 timeout, 5 cancelled, 6 unsafe, 7 left the room first)
  *   19     u8  flags (bit 0 prize_taken, 1 used_fallback, 2 chest_in_flight, 3 chest_timed_out,
  *                     4 player_control, 5 any_msg_open, 6 choice_open)
  *   20..22 u16 room (g_SaveData +0)
