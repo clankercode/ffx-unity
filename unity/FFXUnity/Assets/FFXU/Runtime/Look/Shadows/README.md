@@ -83,7 +83,8 @@ so Classic draws exactly what it drew before.
   night (`zkrn00`), the ship (`cdsp00`) and the Calm Lands' gorge (`kami03`) fewer than 1,300 pixels change. Rooms
   that read too dark go in the table.
 - **Clamped light** (the lead's check): Zanarkand's key light sits at −5° (from below) and is clamped to 40°; Luca's
-  `luca06` key light is 9° from the camera's view (behind the camera); Kilika's woods (`klyt00`) is the steepest
+  `luca06` key light is 9° from the camera's view (behind the camera; logged during save 30's opening scene, no
+  picture: that save gives no control within 4 minutes); Kilika's woods (`klyt00`) is the steepest
   seen, at 64°. None of the pictures taken shows a shadow that reads wrong.
 
 ### Blob shadows
