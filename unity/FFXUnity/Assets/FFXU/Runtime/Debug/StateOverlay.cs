@@ -24,6 +24,9 @@ namespace FFXU.Runtime
         private readonly Dictionary<Type, FieldInfo[]> _fields = new();
         private string _page = "Actors", _section = "World", _response = "";
         private bool _compact, _full, _held, _request, _battleAsked, _automation;
+        /// <summary>F12's own hold on the game (lane B31): through <see cref="GameHost.HoldPause(object, bool)"/>, so
+        /// releasing it never unpauses a hold of the Free camera, the operations menu's Pause row or the room map.</summary>
+        private static readonly PauseHolds.Owner PauseOwner = new PauseHolds.Owner("F12's Pause updates");
         /// <summary>The F12 developer tools are open (they take clicks: the cursor shows, <see cref="UI.CursorPolicy"/>).</summary>
         internal static bool FullOpen { get; private set; }
         private double _next, _requestDeadline;
@@ -124,8 +127,7 @@ namespace FFXU.Runtime
         private void SetMode(GameHost host, bool compact, bool full)
         {
             _compact = compact; _full = full; FullOpen = full && enabled;
-            // Release the pause if this panel took it. The native pause is one shared flag:
-            // a second owner (the PC menu) needs its own count before both can hold it.
+            // Release the pause if this panel took it (its own hold: other owners keep theirs).
             if (!full) ResumeNative();
             host.Capture(this, full);
             if (_layer == null && (compact || full)) CreatePanel();
@@ -192,9 +194,14 @@ namespace FFXU.Runtime
             var hold = new Button { text = _held ? "Resume updates" : "Pause updates" };
             hold.clicked += () =>
             {
-                if (GameHost.Instance?.Game is not { } game) return;
-                if (!game.SetPaused(!_held)) { SetStatus(game.LastError); return; }
-                _held = !_held;
+                if (GameHost.Instance is not { Game: { } game } host) return;
+                if (_held) ResumeNative();
+                else
+                {
+                    host.HoldPause(PauseOwner, true, out bool refused);
+                    if (refused) { host.HoldPause(PauseOwner, false); SetStatus(game.LastError); return; }
+                    _held = true;
+                }
                 hold.text = _held ? "Resume updates" : "Pause updates";
             };
             var time = new VisualElement(); time.style.flexDirection = FlexDirection.Row;
@@ -261,11 +268,16 @@ namespace FFXU.Runtime
                 .ForEach(input => input.style.color = Color.black);
         }
 
+        /// <summary>Lets go of F12's hold; the game runs again unless another owner still holds it (then the status says who).</summary>
         private void ResumeNative()
         {
             if (!_held) return;
-            GameHost.Instance?.Game?.SetPaused(false);
             _held = false;
+            if (GameHost.Instance is not { } host) return;
+            host.HoldPause(PauseOwner, false, out bool refused);
+            string others = host.PauseHolds.Others(PauseOwner);
+            if (others.Length > 0) SetStatus($"F12 let go, but the game is still held by {others}.");
+            else if (refused) SetStatus(host.Game?.LastError ?? "The game did not resume.");
         }
 
         private static void AttachAction(VisualElement parent, VisualElement field, string text, Action action)
