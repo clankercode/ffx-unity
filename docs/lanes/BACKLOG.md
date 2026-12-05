@@ -3,7 +3,29 @@
 The lead keeps this list. Each entry gives the owner's request, its date, and where it goes. When a lane takes an
 entry, move it into that lane's brief and delete it here.
 
+## Dev tools
+
+- **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
+  launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
+  different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
+  (with destruction sphere)"). Brief B44 (`docs/lanes/briefs/B44-debug-launcher.md`), the next Kiro job after
+  sphere-grid (dev tooling first). Waits on B38 cloister-all landing (its walker and save packs).
+- **Debug launcher › Room graph** (owner, 2026-12-05 evening: "shows all the rooms on a graph, roughly corresponding
+  to a world map; each region should be grouped together. The rooms are visually linked by edges indicating
+  doors/loading zones between the rooms (like what the minimap shows)"). Every room a node, grouped by region (Besaid,
+  Kilika, Luca, ...), laid out roughly as the world map; edges are the rooms' exits, the same exits the room map
+  reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
+  number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
+  or on first use, cached in the data folder; nothing of the game shipped). After B44.
+
 ## Battle UI
+
+- **Sensor in battle** (owner, 2026-12-05 20:53: "implement sensor for battle"; "valefor has sensor so can test that
+  at the same time", save 51). A character with Sensor (weapon auto-ability, flag `0x8000` in ffx-rust
+  `crates/ffx-battle/src/gear.rs`; Valefor has it) sees a targeted fiend's HP and its help text when aiming, as in the
+  game. FFXU's own battle HUD shows no fiend HP today (B10 keeps hidden values hidden "unless the game shows them
+  (Scan or Sensor)"). Show what the game shows, where the game decides it, in FFXU's style; Scan the same way. Lane
+  B48 `sensor` (brief).
 
 Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
 Kimahri/Yuna/Rikku checks; the rest need a lane.
@@ -28,6 +50,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   support (cool, green or teal). Hovering over a fiend's or ally's body (not only the diamond marker) moves the
   selection to it, and a click confirms it. Both looks. Needs the models' screen bounds or a picking pass; check the
   cost against 0.3 ms.
+  **Done** (B28 battle-polish item 4, landed 5c23cd7 after an Opus review; owner check 31): a soft ring on the battlers
+  the game aims at (warm on fiends, cool on the party), only during a pick (+0.37 ms GPU then); hovering a body walks
+  the game's own cursor to it (`AimWalk`: each tap settles, a key press cancels, a still mouse never aims) and a
+  click confirms. Left: the 60 fps clip predates the review's fixes; the Mega-Potion whole-side click wasn't re-run
+  (unchanged path).
 - **The mouse's back button (button 4) goes back a menu** (owner). In FFXU's menus and in the game's menus, as Esc or X
   do. Lead fix (small), 2026-12-05.
 - **Equipment names show as `0x5000` when changing weapons or armour in battle** (owner, 2026-12-05 late: "i see
@@ -45,7 +72,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   "auto" to hand back to the game). While a fiend or character acts, the game's own action cameras still play; the
   pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
   camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
-  Both looks. Needs a lane.
+  Both looks. Lane B52 `battle-cameras` (`docs/lanes/briefs/B52-battle-cameras.md`), 2026-12-05 23:47.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
@@ -97,6 +124,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **An item's name came out in Japanese on an English run** (review-cloister, 2026-12-05). The cloister skip's
+  "Prize taken" line showed "ワイズロッド" (Rod of Wisdom) on an x-left run whose system language was en_US. The name
+  comes from `Ui.PickupName` (`_text.Raw(c.Name)`), the same lookup the pickup toasts use, so the toasts may do it
+  too. Find which text table `_text` reads on that run (the game's language setting, `--language`, or the system
+  language) and why it isn't English. Check a pickup toast and the cloister line on an English run.
+- **The cloister skip in the other five cloisters** (B33, landed e130387). Checked live only at Besaid (the owner's
+  saves 7 and 8). Kilika, Djose, Macalania, Bevelle and Zanarkand use the same rules and steps from ffx-wasm, unseen
+  live: a save inside each unfinished cloister would check them. Their chests (Kilika, Djose, Macalania) aren't
+  found yet, so choice 1 is greyed there; finding them is B33's stretch step 4.
 - **Third/First person and Free camera: things pop in and out by the game's camera, not ours** (owner, 2026-12-05
   late: "some items and npcs are culled based on where the game *thinks* the camera should be, rather than based on
   what the camera is actually seeing directly"). Cause: FFXU shows a character only when the game drew it
@@ -109,6 +145,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `Ch_DrawMain`'s decision; ffx-rust documents the inputs), and the same for scene meshes. With the game's camera
   nothing changes (the sweep stays exact). Check: Besaid village in Third person, walking past NPCs and props from
   behind; none should vanish while in view. A Kiro job (dev-camera tooling, owner priority).
+  **Done** (B35, landed 40a0d01; owner check 30): own modes show characters the game hid only for its camera (hide
+  bits 0x08/0x20), no native change; scene meshes needed none. Left:
+  - **Cloth on those characters isn't simulated.** `Ch_DrawMain`'s cloth walk skips any character whose hide byte
+    isn't 0, and `Ch_UpdateClothHideFlag` copies the 0x08 bit into the cloth record, so an NPC the game's camera
+    culls shows its hair and cloth skinned, not swaying, until the game's camera sees it. A fix needs a native or
+    upstream change: run the cloth job for culled characters (docs/upstream/ write-up first; the owner decides).
+  - **A script's short clip distance** (`ChrSetClipZ`, native 0x503a, sets +0x174) hides a character on purpose via
+    0x20; own modes now show it. Rare; watch for a script-hidden NPC appearing in Third person.
+  - Characters past the game's clip distance always draw in own modes (no pop-in, by design).
 - **Key labels ignore the game's confirm-button swap** (message-text's review, 2026-12-05). `ButtonGlyphs` names the
   key bound in `GameInput`, but if the player swapped Confirm and Cancel in the game's own config, a prompt for
   Circle/Cross may name the other key. Read the game's swap setting and label to match. Small; with the next
@@ -128,6 +173,37 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   as the walk turn does) or draw him turned and hand the game a matching heading. Hidden in First person anyway, so
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
+- **The field menu's backdrop may flash for one frame when it closes** (review of B50 results-glass, 2026-12-05).
+  `FieldMenuBackdrop.cs:47` gives its layer the `.ui-dimmer` class; when the fade ends, `PcMenuBackdrop.SetDim(-1)`
+  clears the inline colour and the stylesheet's 0.68 dim shows for a frame before the layer goes. B50 fixed the same
+  flash on the results (3d27499: the layer positioned inline, no class dim). Check with a 60 fps clip of the game's
+  menu (V) closing; fix the same way if it flashes. Small.
+- **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
+  Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
+  - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
+    time"), and the "Third-person distance" option goes up to about 10×.
+  - Scenery between the camera and the leader goes mostly see-through instead of pulling the camera in ("quite
+    distracting"), as the minimap does with what's above the floor.
+  - Tab locks you into your camera (owner, later the same evening, replacing "Tab frees the mouse"): lock off (the
+    default) lets cutscenes take the camera and frees the cursor at a choice or input dialog; lock on keeps Third or
+    First through scenes with the cursor locked.
+  - E confirms (as C), Q cancels (as X) and R is triangle (as V), in Third and First person only. Free keeps Q/E for
+    down and up.
+  - In Free, the wheel changes the field of view (owner, 2026-12-05 evening: "otherwise it's just stuck on whatever it
+    already was"). Added to B41 as step 5.
+- **No control after loading save 41 until the camera mode changes** (owner, 2026-12-05 evening: "when i resume
+  save 41 (mine), i can't control the character. if i change to 3rd person i can"). Cycling the modes in the
+  operations menu back to the game's camera fixes it. The owner's save, read-only:
+  `.scratch/owner-2026-12-05/control-41/ffx_041-no-control`. Compare owner bug 74 (cb3f812, the focus flag on
+  save 33). Lane B42 `resume-control`.
+- **A black screen after the Wakka and Lulu movie (`ILL_us`) at ×4** (owner, 2026-12-05 evening). The movie view's
+  black backdrop stayed up and the camera kept saying "movie" after a long unfocused pause during the movie. The owner's
+  save 44 and log: `.scratch/owner-2026-12-05/movie-black-44/` (read-only). Given to lane B42 `resume-control` as its
+  second bug.
+- **First person's eye about 12 inches too high** (owner, 2026-12-05 evening: "the 1st person camera is like 12 inches
+  above where it should be based on tidus's character model"). `CameraModes.First` puts the eye at the highest bone
+  (likely a hair spike), less 6% of his height. Fix: the head bone's eye level. Given to B39's reviewer
+  (review-first-person-turn) as part of that review.
 - **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
   wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
   message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
@@ -141,6 +217,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   between the 3D world and the game's menu windows, not over them. Reuse the Esc backdrop's capture and blur, with a
   setting if the cost shows. Check: the field blurred behind every page of the menu, the menu's text sharp, no blur
   in battle menus unless asked, and the cost against the Esc backdrop's 0.43 ms.
+  **Done** (B30, landed 95d94bd; cost 0.48 ms; owner check 26). Left: the field backdrop's render texture and glass
+  are made on the first V press, not in the boot warm-up (a possible one-off stutter); the game's own save and load
+  menus (slots 0xf/0x10) are excluded from the ffx-rust slot table but weren't seen live.
 - **A game window above the Esc menu box stays bright** (display-saves, 2026-12-04, picture
   `.scratch/landed/display-saves/menu-over-choice.png` once landed). The pause backdrop (`PcMenuBackdrop`) dims only
   the 3D world, behind every UI element. `Ui.KeepMenuAbove` puts the menu after the game's windows, so the menu box
@@ -186,7 +265,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   them on the Controls page in a second column ("FFXU" or "Extra") beside the game's ("Gameplay"), rebindable
   where the code reads a binding (move hard-coded keys into `GameInput`'s bindings with defaults), with the
   same capture row and conflict check. **Group with:** the message-text lane's key icons (both need a key's
-  display name per device).
+  display name per device). Lane B54 `controls-extra` (2026-12-05 23:53).
 - **The Settings rail kept the old category marked** (owner, 2026-12-04): up and down changed the page but not
   the mark. Fixed in the lead's lane `cursor-menus` (`PauseView.HandleOpenInput` redraws when the category
   changes, with a test).
@@ -249,6 +328,38 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   pass can serve the game's render scale below 100% (the "Upscaling and anti-aliasing" item). Measure the cost
   per frame at 1080p and 4K on x-left; check licences before copying any shader code (MIT is fine, no GPL).
   **Group with:** the AV1 movie swap below, then the upscaling item.
+  **Next lane when a slot frees** (owner asked again, 2026-12-05 evening: "FSR upscaling for FMVs"). First check
+  which movie files the player plays now and at what size, so the pass works on them as they are, whatever the AV1
+  swap decides.
+  **An Upscalers section in Settings › Graphics** (owner, 2026-12-05 evening: "We could add other upscalers too.
+  Under settings > graphics, let's add an upscalers section with upscaler choice, options, and a toggle to apply just
+  to FMVs or to everything if render scale < 100%"). So the lane builds:
+  - **Upscaler:** a choice of several, not only FSR. Candidates (licences checked first, no GPL/LGPL): Bilinear,
+    Lanczos, AMD FSR 1 (EASU + RCAS, MIT), NVIDIA Image Scaling (NIS, MIT), Anime4K (MIT; suits the CG movies' clean
+    edges), and for the game itself Unity 6 URP's own filters (FSR 1, STP the temporal upscaler) where they beat a
+    pass of our own. Pick a sensible default after comparing them.
+  - **Options** for the chosen upscaler, shown only when they apply: sharpness for FSR's RCAS and NIS, strength or
+    variant for Anime4K, and so on.
+  - **Apply to:** "Movies only" or "Movies and the game" (the game only when Render scale is under 100%; today a
+    lower render scale is just stretched).
+  - Configurable (`GLOSSARY.md`): every choice is kept between runs.
+  - Checks: a still and a 60 fps clip of the same movie frames with each upscaler (a choice gallery for the owner,
+    like the foliage one), the cost per frame at 1080p and 4K on x-left, and render scale 50/75% in Besaid with each
+    one that applies to the game.
+- **Name entry: type past the limit, shown in red, Confirm disabled** (owner, 2026-12-05 evening: "text input should
+  let you type more than 8 chars but after 8 they go red and confirm button disabled"). FFXU's name entry
+  (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
+  `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
+  counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:49); the
+  Skip FMV button below waits for sphere-grid, which edits `CutsceneSkip.cs`.
+- **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
+  `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
+  `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
+- **Always 1×: flickering lights and other animations that look wrong sped up** (owner, 2026-12-05 evening: "light
+  flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it
+  at 1x. We'll group some animations into this 'always 1x' bucket, too, as we find them"). One list in the code of
+  what runs on the wall clock whatever the game speed (see `GLOSSARY.md`), first entry the Besaid temple's flicker.
+  Lane B43 `always-1x`.
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
@@ -396,6 +507,19 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   props, effects and any other animated mesh must be too (at every speed, ×1 included), with real cuts and warps
   still cutting. Find every path that draws a game-animated mesh at its newest pose only, and blend it like the
   characters'. Group with "3D objects animate in steps too" (World and movies) and the game-frames work (53bca66).
+  **Done** (B36 smooth-3d, landed f37d6e6 after an Opus review; owner check 32): effects blend between updates at ×1
+  too (B27 did only above ×1); map objects, characters, cloth, ragdolls and pyreflies already did. A respawned
+  particle is drawn where the game has it, per particle; UVs and flipbook frames step on purpose. Save 30's rocks: still
+  on 66% of moving frames before, 16% after; the rest is the host's own slow updates (the Baaj cadence entry).
+  `--no-smooth-3d` for comparison. Cost +0.72 ms a frame in an effect-heavy room (Kilika, ~9.5k effect vertices), small
+  in Besaid; a cheaper upload is the follow-up line the review added. Map-object blending wasn't seen moving in a
+  room yet (none moved in the rooms tried).
+  - Lane B36 (smooth-3d) blends the effects at ×1 too. Its cost in heavy rooms: Kilika (developer save 15, about
+    9.5k effect vertices) +0.72 ms a frame on minus off, exclusive, after the review's fix (+1.18 before it). What
+    is left is two copies of every vertex per new capture (the blend's kept copy and the GPU starts) plus the second
+    vertex channel set in the upload. A cheaper form: keep the GPU starts as the last capture's own mesh buffer
+    (swap two meshes, or `SetVertexBufferData` on a start stream) instead of copying, and match draws once per
+    capture rather than per vertex. Only worth it if Kilika-like rooms show in a frame-time budget.
 - **Baaj's fish-men are the Sahagin** (owner, 2026-12-05): name them so in notes and checks.
 
 - **Baaj's underwater scene at speed** (owner check 13's question, answered 2026-12-05). The owner's save 30 reaches
@@ -403,6 +527,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `.scratch/owner-2026-12-05/baaj-underwater/ffx_030-baaj-underwater` (hand it to a run with `--loadpack`, never edit
   it, delete the x-left copy after use). Check its texture animations and effects at ×2 and ×4 with the smooth-picture
   work (53bca66) and lane N3's missing effect frames.
+  **Cadence measured** (lane smooth-3d, 2026-12-05, save 30 at ×1 on x-left): over the rock fall (about 7.4 s) the host
+  makes 12.8-13.1 updates a second, update_ms mean 44 and p95 181-200, 2.3 ticks an update. In its slowest 2 s it makes
+  3.5 updates a second at about 177 ms each (8 ticks an update), against about 22 ms over the whole run. The same
+  before and after smooth-3d's blend, so the host's own update is slow there, not the drawing. With the ×1 blend the
+  rocks glide for about 8 frames, then wait for the next host update. **Give to:** the Baaj host-speed work (above,
+  "Baaj ... at speed", N3 host-cost).
 - **The Destruction Sphere's pedestal shows a ghost arm** (owner, build 016; fx-reflections didn't reach it). The
   framebuffer-copy flip (fx-reflections, landed 0f7cc0e) fixed the effects it reached (Valefor's encounter, Ammes,
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
@@ -489,16 +619,46 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Remaster look
 
+- **Falling water remastered** (owner, 2026-12-05 20:54, after reporting the waterfall flashing in the Valefor and
+  Garuda battle, save 51: "we should consider the waterfall an opportunity to remaster those parts of the game, too
+  (falling water generally might be a good scope)"). Waterfalls, falls and spouts in fields and battle scenes, in the
+  Remastered look: flowing water with foam, mist and spray where it lands, smooth at every game speed and
+  frame rate. Classic stays the game's own. The flashing at ×1.5/×2 goes to lane always-1x first; its report lists
+  what the falling water is made of (meshes, UV scroll, texture frames, effects), and the brief starts from that.
+  Same family as the underwater look and the foliage lanes; a choice gallery (water styles) before building.
+
+- **Recreated trees and bushes on Besaid (foliage approach C)** (owner's pick in the foliage gallery, 2026-12-05
+  evening: approach A+B for now, and "Yes, as a later lane" for C). New tree and bush models placed where the game's
+  plants stand, in Remastered only. Lane R6 `foliage` writes the scope and risks in its report; brief after R6 lands.
+
 - **Shadows** (owner, 2026-12-05: "add support for shadows"). Real-time shadows in the Remastered look: the sun or the
   room's key light casting from characters, fiends and props onto the room and each other, soft and stable (no
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
   no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
   keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
-- **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034: "rikku's goggles are still broken I think, at
-  least visually"). B22 (e03b7dd) hides the goggles part where the game hides it, proven on developer save 3 only.
-  Check her model in the owner's save 32 (just before Klikk, when the Al Bhed arrive:
-  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`), and on the Al Bhed boat later: the goggles on her head
-  or in her hand, their texture, and any part drawn when it shouldn't be.
+  **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
+  quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
+- **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
+  its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
+  Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
+- **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034) — fixed on lane `rikku-goggles` (B40). Not
+  hidden parts: B22's read is right (the renderer's segment hide bytes match the model flags in save 32 and
+  developer saves 3, 4, 5 and 7; parts 2 and 3 are two hood pieces sharing one geometry). The goggle lens (c041
+  material 1, `ALPHA_ENABLED` + `SPECULAR_SUGIMOTO`) is blended in the game (SRC_ALPHA / INV_SRC_ALPHA, depth write
+  on, alpha test 0.521; texture alpha 0.51-1), and FFXU forced every character material to opaque plus alpha test
+  (`ClassicMaterials.Apply`, from the gd-ffx port), so the lens was a solid block. B40 blends the 12 glass materials
+  only; her eyes show through a tinted lens in both looks. Still to see: the goggles-off moment after Klikk (needs a
+  save after the fight; `--pose-fight` stops at window 64).
+- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05). 98 of 276 character
+  materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),
+  some fiends and weapons. The game draws them in its blended Transparent pass (SRC_ALPHA, INV_SRC_ALPHA, depth
+  write, cut at `AlphaThreshold`); FFXU (and gd-ffx) draws them opaque with the alpha test, and B40 blends only the
+  12 glass ones. Many are near-binary cut-outs where blending changes only the edges: Wakka's c101:9 (studded
+  lattice and Blitzball emblem) has 1.9% of its texels partly transparent and looks the same before and after in
+  developer save 6; w002 0.6%; n084 and n085 none. Fixing it changes every character's hair edges, so it needs: the
+  draw order within each model (hair cards over hair cards), before/after close-ups of the party and a few fiends in
+  both looks, and the sweep's picture check re-judged (its references are gd-ffx's, which draw them opaque too).
+  B40's UV overlay and material list are the starting point (`.scratch/landed/rikku-goggles/` once it lands).
 - **Switch between the original and new graphics while playing** (owner, 2026-12-04: "some remakes have a toggle
   where you can switch between old and new graphics. That would be cool for us to do, too, and it would allow you
   to preserve a vanilla look for comparison to the baselines").

@@ -741,21 +741,29 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **For a future FFXU client, now:** ignore unknown capability and rules bits. A client that doesn't advertise the
   capability never receives the longer Cmd. ffx-multiplayer will send the final values at merge.
 
-## 2026-12-05: Pursuers, fiends that follow a Rally latecomer (design; build started, not merged)
+## 2026-12-05: Pursuers, fiends that follow a Rally latecomer (merged: mod main `07ed67d`, relay main `6a89a07`)
 
-- **What:** when a Rally latecomer walks in, 1-3 fiends from their own area appear with them. A host room option,
-  off by default.
-- **Spec (once written):** mod `docs/design.md` §3.15.
-- **Planned wire (gated):**
-  - a new channel 8, `Pursuit`, sticky to Others: kind `u8` = 1, zone `u16`, group `u8`, n `u8`, then n ×
-    {formation `u8`, weight `u8`, id0 `u16`, id1 `u16`, id2 `u16`}, n ≤ 16. Drop it if unhandled;
-  - Pose capability **bit 4 (`0x10`)** = PURSUERS (Rally call takes bit 3);
-  - BattleRules **bit 3 (`8`)** = Pursuers (Rally call takes `4`);
-  - BattleStart: when the rules byte has bit 3, a pursuer block follows it: n `u8` (0..3), n × {slot `u8`, id `u16`,
-    chr `u8`};
-  - the host sets the bit only when every member, spectators included, advertises capability bit 4.
-- **For a future FFXU client, now:** nothing, as long as it doesn't advertise capability bit 4: drop channel 8 and
-  ignore unknown rules bits. ffx-multiplayer will send the final values at merge.
+- **What:** with Rally and the host's room option on, a far player's battle brings the fiends that were chasing
+  them. The host draws that player's zone formation from the Start seed; every game loads it hidden and reveals it
+  at that player's planned Rally turn. A battle won before they arrive pays only its own formation.
+- **Spec:** mod `docs/design.md` §3.15; relay `docs/protocol.md` §3.
+- **Wire (final):**
+  - channel 8, `Pursuit` (sticky, to Others, relayed unparsed), type 1: zone `u16`, group `u8`, n `u8` (0..16), then
+    n × {formation `u8`, weight `u8`, id0 `u16`, id1 `u16`, id2 `u16`}; unknown ids `0xffff`;
+  - Pose capability **bit 4 (`0x10`)** = PURSUERS;
+  - BattleRules **bit 3 (`8`)** = Pursuers;
+  - BattleStart: when the rules byte has bit 3, a pursuer block follows the rules byte (which keeps its offset):
+    n `u8` (0..7; the design draft said 0..3), n × {slot `u8`, id `u16` (`0x1000 | n`), chr `u8`}. The reader is
+    strict: a slot past 7, an id without `0x1000`, a `chr` not late in the Rally plan, a repeated slot or id, or more
+    than three for one character is a protocol error;
+  - the host sets the bit only when the room option, Rally and Co-op are on, the plan isn't empty, and every other
+    member, spectators included, advertises `0x10` (a member whose Pose hasn't arrived counts as no support).
+- **Checked:** two review rounds, live on desktop, suite 1654/0/0.
+- **For a future FFXU client, now:** nothing to stay compatible: drop channel 8 and keep capability bit 4 clear, and
+  rooms with FFXU in them play without Pursuers. To support it, follow §3.15: send the zone list on channel 8, read
+  the block, load and reveal the pursuers.
+- **Next from ffx-multiplayer:** Full party (Pose `0x20`, rules `0x10`, its block after the pursuer block), in
+  review.
 
 ## 2026-12-05: browser co-op on the public relay
 
@@ -767,3 +775,61 @@ From the exe-wasm-conversion session (the owner agreed on 2026-12-05). This is l
 - **No change to the wire:** browser seats join as spectators (they send no Cmd), and their Pose caps are `0x06`.
 - **What it means for FFXU:** nothing to build. FFXU has no multiplayer client yet. When one is written, it must not
   assume every member can act: a spectator member (no Cmd) is valid.
+
+## 2026-12-05: the co-op guest's Start (ffx-multiplayer `546d185`, browser `fcbca35`)
+
+From ffx-multiplayer and the exe-wasm-conversion session. No wire change. Spec: the mod's design.md §3.1 and §3.17
+("The guest's derived caches").
+- **A guest applying the host's save block on a co-op Start** must, in this order:
+  1. copy the host's block in;
+  2. keep its own settings, but take the host's grid kind (config `+0x3D0C` bits 14..15);
+  3. call `eiAbmParaGet` (`0x00A54860`, cdecl, no arguments), only when the battle state is 0 and `g_BtlExe` is 0. It
+     rebuilds the caches outside the block, `g_BtlAbilityMap` (`0x01135E00`) and `g_BtlDamageRates` (`0x02311240`);
+  4. copy the same received bytes again (never re-read live memory);
+  5. keep its settings again.
+  Without it, a guest fell out of sync at turn 3 on a Weapon or Armor command or a gear-boosted damage roll; with it,
+  22 of 22 turns matched live.
+- **Hashes:** a guest counts Hash frames only from the Start's seat holders, the host and itself.
+- **What it means for FFXU:** nothing to build now. A future FFXU client that applies a host block must follow the
+  order above.
+
+## 2026-12-05: duels (PvP design, not merged) and overlays at any window size (mod main `bd1d09e`)
+
+From ffx-multiplayer. The PvP part is a design on its `pvp` branch (design §3.18), not merged yet; nothing to build.
+- **A duel's authority is its challenger**, in every mode. The challenger stamps the duel's Start with rules bit 5,
+  even when it isn't the room's host. A Start from anyone other than the host is accepted only with bit 5 set, and
+  only for a duel agreed on channel 9 (the same duel id, sent by the challenger). Battles that aren't duels keep the
+  host as authority.
+- A build without duels refuses a bit-5 Start with `Dropped A=10`.
+- Decline reason 7 is `SharedSave`. A guest whose party is the host's, after a shared battle, can't duel until they
+  load their own save.
+- Opponent records carry synced totals from the sphere grid: HP (u32), MP (u32) and 8 stat bytes.
+- Escape in a duel always succeeds. The first actor to flee forfeits for their team.
+
+Merged in mod main `bd1d09e`, design §3.19 (UiPlace/OverlaySpots): overlays that follow Widerscreen. No wire change.
+- **The lesson for any UI placed over the game's HUD:** fit to the size the game renders at, then scale to the window
+  separately on each axis. Never fit to the window's client area alone. A render 1080 pixels high shown in a client
+  1051 pixels high is squeezed in y only.
+- The CTB owner bars cover the six visible rows, and only actors that players own.
+- **What it means for FFXU:** nothing to build. FFXU draws its own UI at the window's size, not over the game's
+  rendered HUD. A future client that marks the game's own HUD must follow the rule above.
+
+## 2026-12-05: PvP duels steps 1-2 merged (mod main `46cae3e`)
+
+From ffx-multiplayer. Duels (design §3.18) are now on the mod's main branch. Nothing to build until FFXU has a
+multiplayer client. The wire facts for that client:
+- **Pose capability `0x40` (PVP):** advertise it only if the client plays duels.
+- **Start rules bit 5 (`0x20`):** the Start carries an opponent block, appended last.
+- **A client without duels** refuses a bit-5 Start with `Dropped A=10` (a new value, final).
+- **Channel 9 is Duel:** Challenge 1, Accept 2, Decline 3, Pick 4, Records 5, Rematch 6 (reserved: ignore it).
+- **New decline reasons:** 5 `Withdrawn`, 6 `BadRecords`, 7 `SharedSave`. Show any reason the client doesn't know as
+  "declined".
+- **Test vectors:** the mod's `docs/pvp-vectors.json` (sha256 starts `20c82c71`).
+
+Coming next, with details once it's fixed: opponent record v2 (synced sphere-grid totals, plus owned gear capped at
+16 weapons and 16 armour per character).
+
+**Players with the same colour** (display only, no wire change): resolved in join order (the relay's member order).
+Each member keeps their pick unless an earlier member already shows it; otherwise they get the next free palette
+colour after their pick. The palette order: Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral. If every colour is
+taken, they keep their pick. The mod's code: `PlayerColors.Resolve` in `Session/Support.Pure.cs`.

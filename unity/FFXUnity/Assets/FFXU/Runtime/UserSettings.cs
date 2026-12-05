@@ -74,6 +74,14 @@ namespace FFXU.Runtime
         // Lane R5 (ragdolls): "KO'd fighters: Ragdoll / Classic" on the Game page. Remastered only (--look=classic keeps
         // the game's own behaviour whatever this says). Command line: --ragdolls=on|off.
         public bool Ragdolls = true;
+        // lane B43 (always-1x): "Flickering lights at normal speed" on the Game page. True (the default): the
+        // animations on the always-1x list (AlwaysAtOne) play at 1x whatever the game speed. --always-1x=off for a run.
+        public bool AlwaysAtOne = true;
+
+        // Lane R6 (foliage): "Foliage: Off / Low / High" on the Graphics page. The Remastered look's wind, leaf shading
+        // and generated grass (Looks.Foliage.FoliageRuntime); --look=classic keeps the game's own plants whatever this
+        // says. Command line: --foliage=off|low|high (on = high).
+        public Looks.Foliage.FoliageQuality Foliage = Looks.Foliage.FoliageQuality.High;
 
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
@@ -84,12 +92,25 @@ namespace FFXU.Runtime
         // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
         public bool ClassicPickups;
 
+        // lane B33 (cloister-skip): "Cloister of Trials: Ask / Off" on the Game page. True (the default, "Ask"):
+        // entering an unfinished Cloister of Trials offers to skip it; false ("Off"): no panel.
+        // Command line: --cloister-skip=ask|off.
+        public bool CloisterSkipAsk = true;
+
+        // lane B39 (first-person-turn): "First person turns the leader" on the Controls page. True (the default): in the
+        // First person camera the party leader, standing, turns to face where the view looks (Cameras.CameraModes).
+        public bool FirstPersonTurnsLeader = true;
+
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 
         // lane R3 (caustic-glass): what shows behind the Esc menu (Glass, Blur or Dim) and the glass's look, for the
         // Interface page and the Developer page. Command line: --menu-background=, --menu-glass-polarity=, --menu-glass=.
         public Looks.MenuBackgroundSettings MenuBackground = new();
+
+        // lane B45 (upscalers): GPU upscaler for movies and optionally the game when Render scale < 100%.
+        // Command line: --upscaler=, --upscaler-sharpness=, --upscaler-variant=, --upscale-game.
+        public Looks.Upscale.UpscaleSettings Upscale = new();
 
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
@@ -141,10 +162,12 @@ namespace FFXU.Runtime
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
+            run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
+            run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();
             return run;
         }
@@ -193,6 +216,8 @@ namespace FFXU.Runtime
             Minimap.Clamp();
             MenuBackground ??= new Looks.MenuBackgroundSettings();
             MenuBackground.Clamp();
+            Upscale ??= new Looks.Upscale.UpscaleSettings();
+            Upscale.Clamp();
         }
 
         [Serializable]

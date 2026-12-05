@@ -60,7 +60,7 @@ namespace FFXU.Runtime.UI
         internal const uint TutorialMenuMask = 1u << 0x16;
         /// <summary>Menu slot 0x13: the sphere grid screen.</summary>
         internal const uint GridMenuMask = 1u << 0x13;
-        /// <summary>Game updates to hold each tutorial Confirm tap (2, the probe's hold; 1 can be missed at 8×).</summary>
+        /// <summary>Game updates to hold each tutorial Confirm tap (2, the probe's hold; 1 can be missed at 8x).</summary>
         internal const int TutorialTapHoldUpdates = 2;
         /// <summary>Minimum game updates between tutorial Confirm taps (the probe's observed 24-update cadence).</summary>
         internal const uint TutorialTapGapUpdates = 24;
@@ -68,18 +68,80 @@ namespace FFXU.Runtime.UI
         /// own panel demonstrations can outlast a plain dialogue wait, so this is deliberately longer than a tap.</summary>
         internal const double StallSeconds = 10.0;
 
+        /// <summary>
+        /// Shared plain-dialogue confirm pacer (reused by <see cref="Cloister.CloisterView"/>):
+        /// requires <see cref="WaitingConfirmSnapshots"/> distinct updates on the same waiting plain window
+        /// and at least <see cref="TapGapUpdates"/> between taps.
+        /// </summary>
+        internal struct PlainMessageConfirmer
+        {
+            private int _waitingWindowPlusOne;
+            private uint _waitingUpdate;
+            private int _waitingCount;
+            private uint _lastTapUpdate;
+            private bool _hasTapped;
+
+            internal void Reset()
+            {
+                _waitingWindowPlusOne = 0;
+                _waitingUpdate = 0;
+                _waitingCount = 0;
+            }
+
+            internal void ResetAll()
+            {
+                Reset();
+                _lastTapUpdate = 0;
+                _hasTapped = false;
+            }
+
+            internal bool Tick(Snapshot s, uint hiddenMessages, Action<int, int>? tapConfirm)
+            {
+                int waitingWindow = FindWaitingPlainWindow(s, hiddenMessages);
+                if (waitingWindow < 0)
+                {
+                    Reset();
+                    return false;
+                }
+                int key = waitingWindow + 1;
+                if (key != _waitingWindowPlusOne)
+                {
+                    _waitingWindowPlusOne = key;
+                    _waitingUpdate = s.Update;
+                    _waitingCount = 1;
+                    return false;
+                }
+                if (s.Update != _waitingUpdate)
+                {
+                    _waitingUpdate = s.Update;
+                    _waitingCount++;
+                }
+                if (_waitingCount >= WaitingConfirmSnapshots
+                    && (!_hasTapped || unchecked(s.Update - _lastTapUpdate) >= TapGapUpdates))
+                {
+                    _hasTapped = true;
+                    _lastTapUpdate = s.Update;
+                    Reset();
+                    tapConfirm?.Invoke(ConfirmScan, ConfirmTapHoldUpdates);
+                    return true;
+                }
+                return false;
+            }
+        }
+
         private bool _hasControlSince;
         private uint _controlSinceUpdate;
-        private uint _lastTapUpdate;
-        private bool _hasTapped;
-        private int _waitingWindow = -1;
-        private uint _waitingUpdate;
-        private int _waitingCount;
+        private PlainMessageConfirmer _confirmer;
         private bool _skippedMidMovie;
         private bool _hasProgress;
         private ulong _progressKey;
         private double _progressAt;
         private Func<double>? _clock;
+        private bool _tutorialHasTapped;
+        private uint _tutorialLastTapUpdate;
+        private int _tutorialWaitingWindow = -1;
+        private uint _tutorialWaitingUpdate;
+        private int _tutorialWaitingCount;
 
         internal bool Active { get; private set; }
         internal double SavedSpeed { get; private set; } = 1.0;
@@ -99,13 +161,6 @@ namespace FFXU.Runtime.UI
         }
 
         internal static bool HasNameEntry(Snapshot s) => (s.Menus.MainMask & NameEntryMask) != 0;
-
-        /// <summary>True while the game's tutorial controller (slot 0x16) is active.</summary>
-        internal static bool TutorialActive(Snapshot s) => (s.Menus.MainMask & TutorialMenuMask) != 0;
-
-        /// <summary>True for the sphere grid opened by the tutorial controller (slots 0x16 + 0x13).</summary>
-        internal static bool TutorialGridOpen(Snapshot s) =>
-            s.SphereGrid.Open && (s.Menus.MainMask & (TutorialMenuMask | GridMenuMask)) == (TutorialMenuMask | GridMenuMask);
 
         internal static bool HasBlockingMenu(Snapshot s)
         {
@@ -146,6 +201,13 @@ namespace FFXU.Runtime.UI
 
         internal static bool HasPlainOpenMessage(Snapshot s, uint hiddenMessages) =>
             FindWaitingPlainWindow(s, hiddenMessages) >= 0;
+
+        /// <summary>True while the game's tutorial controller (slot 0x16) is active.</summary>
+        internal static bool TutorialActive(Snapshot s) => (s.Menus.MainMask & TutorialMenuMask) != 0;
+
+        /// <summary>True for the sphere grid opened by the tutorial controller (slots 0x16 + 0x13).</summary>
+        internal static bool TutorialGridOpen(Snapshot s) =>
+            s.SphereGrid.Open && (s.Menus.MainMask & (TutorialMenuMask | GridMenuMask)) == (TutorialMenuMask | GridMenuMask);
 
         /// <summary>
         /// Returns the window index of a tutorial message that is open and waiting for Confirm. The tutorial's
@@ -204,19 +266,20 @@ namespace FFXU.Runtime.UI
             Taps = 0;
             _hasControlSince = false;
             _controlSinceUpdate = 0;
-            _lastTapUpdate = 0;
-            _hasTapped = false;
+            _confirmer.ResetAll();
             _skippedMidMovie = false;
             _clock = clock;
             _hasProgress = false;
             _progressKey = 0;
             _progressAt = (_clock ?? Now)();
+            _tutorialHasTapped = false;
+            _tutorialLastTapUpdate = 0;
+            ResetWaitingWindow();
             if (s != null)
             {
                 _progressKey = ProgressKey(s);
                 _hasProgress = true;
             }
-            ResetWaitingWindow();
             setSpeed?.Invoke(SkipSpeed);
             return TriggerResult.Started;
         }
@@ -244,9 +307,10 @@ namespace FFXU.Runtime.UI
 
         private void ResetWaitingWindow()
         {
-            _waitingWindow = -1;
-            _waitingUpdate = 0;
-            _waitingCount = 0;
+            _confirmer.Reset();
+            _tutorialWaitingWindow = -1;
+            _tutorialWaitingUpdate = 0;
+            _tutorialWaitingCount = 0;
         }
 
         private static double Now() => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
@@ -280,6 +344,47 @@ namespace FFXU.Runtime.UI
                 h = Mix(h, (ulong)m.Text.Length);
             }
             return h;
+        }
+
+        /// <summary>
+        /// Advances the tutorial with the game's own Confirm key. Tutorial messages are state 2 with or without
+        /// the usual waiting bit; the tutorial's grid demonstrations and final confirmation have no message at
+        /// all, so those states get the same plain Confirm a player would press. The hold is the tutorial's
+        /// observed two updates so an 8x tap is not missed.
+        /// </summary>
+        private bool TutorialConfirm(Snapshot s, uint hiddenMessages, Action<int, int>? tapConfirm)
+        {
+            int waitingWindow = FindTutorialMessageWindow(s, hiddenMessages);
+            if (waitingWindow >= 0)
+            {
+                if (waitingWindow != _tutorialWaitingWindow)
+                {
+                    _tutorialWaitingWindow = waitingWindow;
+                    _tutorialWaitingUpdate = s.Update;
+                    _tutorialWaitingCount = 1;
+                    return false;
+                }
+                if (s.Update != _tutorialWaitingUpdate)
+                {
+                    _tutorialWaitingUpdate = s.Update;
+                    _tutorialWaitingCount++;
+                }
+                if (_tutorialWaitingCount < WaitingConfirmSnapshots) return false;
+            }
+            else
+            {
+                _tutorialWaitingWindow = -1;
+                _tutorialWaitingUpdate = 0;
+                _tutorialWaitingCount = 0;
+            }
+            if (_tutorialHasTapped && unchecked(s.Update - _tutorialLastTapUpdate) < TutorialTapGapUpdates) return false;
+            _tutorialHasTapped = true;
+            _tutorialLastTapUpdate = s.Update;
+            _tutorialWaitingWindow = -1;
+            _tutorialWaitingUpdate = 0;
+            _tutorialWaitingCount = 0;
+            tapConfirm?.Invoke(ConfirmScan, TutorialTapHoldUpdates);
+            return true;
         }
 
         /// <summary>
@@ -380,49 +485,10 @@ namespace FFXU.Runtime.UI
                 return StopReason.None;
             }
 
-            int waitingWindow = FindWaitingPlainWindow(s, hiddenMessages);
-            if (waitingWindow < 0 && tutorial)
-                waitingWindow = FindTutorialMessageWindow(s, hiddenMessages);
-            if (waitingWindow < 0)
-            {
-                ResetWaitingWindow();
-                // The tutorial also waits for Confirm in states with no message: its grid's demonstration
-                // panels and the final confirmation are the game's own tutorial script, so the same plain
-                // Confirm a player presses advances them. Normal grids and cutscenes never take this path.
-                if (tutorial && (!_hasTapped || unchecked(s.Update - _lastTapUpdate) >= TutorialTapGapUpdates))
-                {
-                    _hasTapped = true;
-                    _lastTapUpdate = s.Update;
-                    Taps++;
-                    tapConfirm?.Invoke(ConfirmScan, TutorialTapHoldUpdates);
-                }
-                return StopReason.None;
-            }
-
-            if (waitingWindow != _waitingWindow)
-            {
-                _waitingWindow = waitingWindow;
-                _waitingUpdate = s.Update;
-                _waitingCount = 1;
-                return StopReason.None;
-            }
-
-            if (s.Update != _waitingUpdate)
-            {
-                _waitingUpdate = s.Update;
-                _waitingCount++;
-            }
-
-            uint gap = tutorial ? TutorialTapGapUpdates : TapGapUpdates;
-            if (_waitingCount >= WaitingConfirmSnapshots
-                && (!_hasTapped || unchecked(s.Update - _lastTapUpdate) >= gap))
-            {
-                _hasTapped = true;
-                _lastTapUpdate = s.Update;
-                Taps++;
-                ResetWaitingWindow();
-                tapConfirm?.Invoke(ConfirmScan, tutorial ? TutorialTapHoldUpdates : ConfirmTapHoldUpdates);
-            }
+            bool tapped = tutorial
+                ? TutorialConfirm(s, hiddenMessages, tapConfirm)
+                : _confirmer.Tick(s, hiddenMessages, tapConfirm);
+            if (tapped) Taps++;
             return StopReason.None;
         }
     }

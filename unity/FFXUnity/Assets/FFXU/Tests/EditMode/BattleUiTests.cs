@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
+using T = FFXU.Runtime.UI.BattleMenuView;
 
 namespace FFXU.Tests
 {
@@ -27,7 +28,7 @@ namespace FFXU.Tests
             /// <summary>Lane B28: heads by battler index; with any, the records are 72 bytes (with the head fields).</summary>
             public readonly Dictionary<int, (float X, float Y, float Z, float Feet)> Heads = new();
             public bool ListOpen;
-            public int Columns = 2, ListCursor, ListDepth = 1, ListWindow = 6;
+            public int Columns = 2, ListCursor, ListDepth = 1, ListWindow = 6, ListPage;
             public int Version = 3;
 
             public byte[] Bytes()
@@ -47,7 +48,7 @@ namespace FFXU.Tests
                 if (hasList)
                 {
                     b.Add((byte)(ListOpen ? 1 : 0)); b.Add((byte)ListDepth); b.Add(0); b.Add((byte)ListWindow); b.Add(0); b.Add((byte)Columns); b.Add(4); b.Add(2);
-                    U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add((byte)(GearCells.Count > 0 ? 12 : 8)); b.Add(0);
+                    U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add((byte)(GearCells.Count > 0 ? 12 : 8)); b.Add((byte)ListPage);
                 }
                 foreach (var x in Battlers)
                 {
@@ -530,6 +531,328 @@ namespace FFXU.Tests
             // an older view (8-byte cells): no records, every cell named by its id as before
             r.GearCells.Clear();
             Assert.That(Parse(r).List.Cells[0].Gear, Is.EqualTo(-1L));
+        }
+
+        [Test]
+        public void ThePageTabLitIsTheGamesOwnPage()
+        {
+            // the page byte is level 1's window kind: the left page 0xc, the right page 0xd, else a main page list
+            Assert.That(T.TabFor(0, 0), Is.EqualTo(T.PageTab.Main), "level 0 is the main page");
+            Assert.That(T.TabFor(0, 0xc), Is.EqualTo(T.PageTab.Main), "a stale byte at level 0 is still the main page");
+            Assert.That(T.TabFor(1, 0xc), Is.EqualTo(T.PageTab.Left));
+            Assert.That(T.TabFor(1, 0xd), Is.EqualTo(T.PageTab.Right));
+            Assert.That(T.TabFor(2, 0xd), Is.EqualTo(T.PageTab.Right), "the Weapon list under the right page");
+            Assert.That(T.TabFor(2, 0xc), Is.EqualTo(T.PageTab.Left), "a list under the left page (Mix, Grand Summon)");
+            Assert.That(T.TabFor(1, 6), Is.EqualTo(T.PageTab.Main), "Item, Magic... are the main page's own lists");
+            Assert.That(T.TabFor(-1, 0), Is.EqualTo(T.PageTab.None), "no window");
+        }
+
+        [Test]
+        public void ATabClickIsOneOfTheGamesOwnPageKeysOrNothing()
+        {
+            int L = CommandList.Left, R = CommandList.Right;
+            // the main page (level 0): Left opens the left page when the game would, Right the right page when it lists one
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Left, true, true), Is.EqualTo(L));
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Right, true, true), Is.EqualTo(R));
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Left, false, true), Is.EqualTo(0), "MsCheckLeftWindow 0: Left clicks 3");
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Right, true, false), Is.EqualTo(0), "an empty right page");
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Main, true, true), Is.EqualTo(0), "the page shown");
+            // a page at its own level: the other way goes back to the main page; the far page is two keys away
+            Assert.That(T.TabKey(T.PageTab.Left, 1, T.PageTab.Main, true, true), Is.EqualTo(R));
+            Assert.That(T.TabKey(T.PageTab.Right, 1, T.PageTab.Main, true, true), Is.EqualTo(L));
+            Assert.That(T.TabKey(T.PageTab.Left, 1, T.PageTab.Right, true, true), Is.EqualTo(0));
+            Assert.That(T.TabKey(T.PageTab.Right, 1, T.PageTab.Left, true, true), Is.EqualTo(0));
+            // a list under a page, or a main page command's list: the game's Left and Right move in the list there
+            Assert.That(T.TabKey(T.PageTab.Right, 2, T.PageTab.Main, true, true), Is.EqualTo(0));
+            Assert.That(T.TabKey(T.PageTab.Main, 1, T.PageTab.Right, true, true), Is.EqualTo(0));
+            Assert.That(T.TabKey(T.PageTab.Main, 1, T.PageTab.Left, true, true), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheListsPageAndTheRightPageBitAreDecoded()
+        {
+            var r = Battle();
+            r.ListOpen = true; r.ListDepth = 2; r.ListWindow = 7; r.ListPage = 0xd;
+            r.Cells.Add((0x5000, 6, -1));
+            r.Limits[0] = (40, 100, 4 | 1);
+            var v = Parse(r);
+            Assert.That((v.List.Window, v.List.Page), Is.EqualTo((7, 0xd)));
+            var hero = v.Find(0)!;
+            Assert.That((hero.RightPage, hero.TriggerReady, hero.OverdriveReady), Is.EqualTo((true, true, false)));
+            r.ListOpen = false;
+            Assert.That(Parse(r).List.Page, Is.EqualTo(0), "a closed list has no page");
+        }
+
+        [Test]
+        public void TheBodyUnderThePointerIsTheSmallestBoxHoldingIt()
+        {
+            // a large fiend's box behind a small one's: the small one is what the pointer is on
+            var bodies = new List<(int, UnityEngine.Rect)>
+            {
+                (20, new UnityEngine.Rect(100, 100, 400, 300)),
+                (21, new UnityEngine.Rect(200, 150, 60, 80)),
+                (22, new UnityEngine.Rect(700, 100, 100, 100)),
+            };
+            Assert.That(T.BodyAt(bodies, new UnityEngine.Vector2(220, 170)), Is.EqualTo(21));
+            Assert.That(T.BodyAt(bodies, new UnityEngine.Vector2(120, 120)), Is.EqualTo(20));
+            Assert.That(T.BodyAt(bodies, new UnityEngine.Vector2(750, 150)), Is.EqualTo(22));
+            Assert.That(T.BodyAt(bodies, new UnityEngine.Vector2(600, 50)), Is.EqualTo(-1), "between bodies: none");
+        }
+
+        /// <summary>A tick on the monsters' side, one battler aimed at, the side swappable, the layout not known (B28's).</summary>
+        private static int Walk(AimWalk w, bool picking, int character, int count, bool listed, uint update, double now) =>
+            w.Tick(picking, character, count, AimWalk.SideOf(character), character >= 0 && character < 32 ? 1u << character : 0,
+                true, listed, -1, update, now);
+
+        /// <summary>A tick with the game's layout <paramref name="type"/> and the cursor on <paramref name="character"/>.</summary>
+        private static int Walk(AimWalk w, int type, int character, int count, uint update, uint mask = 0, bool switchable = true) =>
+            w.Tick(true, character, count, AimWalk.SideOf(character), mask != 0 ? mask : 1u << character, switchable, true,
+                type, update, 0);
+
+        [Test]
+        public void EachLayoutWalksWithItsOwnPairAndSwapsWithTheOther()
+        {
+            // the game's TOBtlGetTargetPad frame table (back, forward, swap, swap) by g_BtlPadOrientation
+            Assert.That(AimWalk.Keys(0), Is.EqualTo((CommandList.Down, CommandList.Up, CommandList.Right)));
+            Assert.That(AimWalk.Keys(1), Is.EqualTo((CommandList.Up, CommandList.Down, CommandList.Right)));
+            Assert.That(AimWalk.Keys(2), Is.EqualTo((CommandList.Left, CommandList.Right, CommandList.Down)));
+            Assert.That(AimWalk.Keys(3), Is.EqualTo((CommandList.Right, CommandList.Left, CommandList.Down)));
+            foreach (int type in new[] { 0, 1, 2, 3 })
+            {
+                var keys = AimWalk.Keys(type);
+                bool upDown = AimWalk.WalksUpDown(type);
+                bool walkIsVertical = keys.Forward == CommandList.Up || keys.Forward == CommandList.Down;
+                Assert.That(walkIsVertical, Is.EqualTo(upDown), $"type {type}");
+                bool swapIsVertical = keys.Swap == CommandList.Up || keys.Swap == CommandList.Down;
+                Assert.That(swapIsVertical, Is.Not.EqualTo(upDown), $"type {type}: the swap is the other pair");
+            }
+        }
+
+        [Test]
+        public void AnUpDownBattleWalksAFiendWithUpDownNeverLeftRight()
+        {
+            // layout 0 (the party at the bottom): Left/Right would swap to the party; the walk taps Down, then Up back
+            var w = new AimWalk();
+            w.Aim(20, true, 0);
+            Assert.That(Walk(w, 0, 21, 3, 100), Is.EqualTo(CommandList.Down));
+            Assert.That(Walk(w, 0, 22, 3, 105), Is.EqualTo(CommandList.Down));
+            Assert.That(Walk(w, 0, 22, 3, 110), Is.EqualTo(CommandList.Up), "the side's end: back with Up");
+            Assert.That(Walk(w, 0, 21, 3, 115), Is.EqualTo(CommandList.Up));
+            Assert.That(Walk(w, 0, 20, 3, 120), Is.EqualTo(CommandList.Confirm));
+        }
+
+        [Test]
+        public void ALeftRightBattleWalksWithLeftRight()
+        {
+            var w = new AimWalk();
+            w.Aim(22, false, 0);
+            Assert.That(Walk(w, 2, 20, 3, 100), Is.EqualTo(CommandList.Left), "layout 2: Left is forward");
+            Assert.That(Walk(w, 2, 21, 3, 105), Is.EqualTo(CommandList.Left));
+            Assert.That(Walk(w, 2, 22, 3, 110), Is.EqualTo(0), "arrived, no Confirm asked");
+            w = new AimWalk();
+            w.Aim(22, false, 0);
+            Assert.That(Walk(w, 3, 20, 3, 100), Is.EqualTo(CommandList.Right), "layout 3: Right is forward");
+        }
+
+        [Test]
+        public void ABattlerOnTheOtherSideIsReachedBySwappingOnceThenWalking()
+        {
+            foreach (int type in new[] { 0, 2 })
+            {
+                var keys = AimWalk.Keys(type);
+                var w = new AimWalk();
+                w.Aim(1, true, 0);
+                // the cursor on a fiend; the click was on party member 1
+                Assert.That(Walk(w, type, 20, 3, 100), Is.EqualTo(keys.Swap), $"type {type}: the swap key first");
+                Assert.That(Walk(w, type, 20, 3, 102), Is.EqualTo(0), "it settles first");
+                // the game put the cursor on the nearest party member (0); the walk goes on along the party
+                Assert.That(Walk(w, type, 0, 2, 105), Is.EqualTo(keys.Forward));
+                Assert.That(Walk(w, type, 1, 2, 110), Is.EqualTo(CommandList.Confirm), "the one clicked is confirmed");
+            }
+        }
+
+        [Test]
+        public void AWholeSideOnTheOtherSideConfirmsOnceSwapped()
+        {
+            var w = new AimWalk();
+            w.Aim(21, true, 0);
+            Assert.That(Walk(w, 0, 0, 2, 100, mask: 0b11), Is.EqualTo(CommandList.Right), "swap to the fiends");
+            uint fiends = 0b111u << 20;
+            Assert.That(Walk(w, 0, 22, 3, 105, mask: fiends), Is.EqualTo(CommandList.Confirm), "the whole side holds 21");
+        }
+
+        [Test]
+        public void NoSwapWhereTheWindowKeepsItsSide()
+        {
+            var w = new AimWalk();
+            w.Aim(1, true, 0);
+            Assert.That(Walk(w, 0, 20, 3, 100, switchable: false), Is.EqualTo(0));
+            Assert.That(w.Want, Is.EqualTo(-1), "a battler the window can't reach: no key, the walk stops");
+        }
+
+        [Test]
+        public void ASwapThatDidNotTakeStops()
+        {
+            var w = new AimWalk();
+            w.Aim(1, true, 0);
+            Assert.That(Walk(w, 2, 20, 3, 100), Is.EqualTo(CommandList.Down));
+            // still on the fiends after the swap settled (the other list was empty): no second try
+            Assert.That(Walk(w, 2, 20, 3, 105), Is.EqualTo(0));
+            Assert.That(w.Want, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void AnUnexpectedSwapStopsTheWalkAndItPlansAgain()
+        {
+            // the layout not known (an older plug-in): the walk taps Right as B28's, which in this battle swaps the side
+            var w = new AimWalk();
+            w.Aim(21, true, 0);
+            Assert.That(w.Tick(true, 20, 3, 1, 1u << 20, true, true, -1, 100, 0), Is.EqualTo(CommandList.Right));
+            // the cursor is now on the party: the walk doesn't walk on there, it swaps back with the other pair
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, -1, 105, 0), Is.EqualTo(CommandList.Right),
+                "back to the fiends with the pair that swaps (Left/Right, learnt)");
+            Assert.That(w.Tick(true, 20, 3, 1, 1u << 20, true, true, -1, 110, 0), Is.EqualTo(CommandList.Down),
+                "then the walk takes Up/Down");
+            Assert.That(w.Tick(true, 21, 3, 1, 1u << 21, true, true, -1, 115, 0), Is.EqualTo(CommandList.Confirm));
+        }
+
+        [Test]
+        public void APointerPassingOverAnotherBattlerDoesNotTakeOverAClick()
+        {
+            // a click on party member 1 from the fiends: the swap and walk take a few taps, and the pointer passes over
+            // fiend 22 on its way back; the click's battler is the one confirmed, never the one passed over
+            var w = new AimWalk();
+            w.Aim(1, true, 0);
+            Assert.That(Walk(w, 2, 20, 3, 100), Is.EqualTo(CommandList.Down), "the swap to the party");
+            w.Aim(22, false, 0.05);
+            Assert.That(w.Want, Is.EqualTo(1), "a hover doesn't take over a click's walk");
+            Assert.That(Walk(w, 2, 0, 2, 105), Is.EqualTo(CommandList.Left));
+            Assert.That(Walk(w, 2, 1, 2, 110), Is.EqualTo(CommandList.Confirm));
+            // a hover's walk that a click moves elsewhere confirms the clicked one; one a hover moves doesn't confirm
+            w = new AimWalk();
+            w.Aim(21, false, 0);
+            w.Aim(22, false, 0.01);
+            Assert.That(Walk(w, 2, 22, 3, 100), Is.EqualTo(0), "a hover arrives without Confirm");
+            w.Aim(20, true, 1);
+            w.Aim(21, true, 1.01);
+            Assert.That(Walk(w, 2, 21, 3, 200), Is.EqualTo(CommandList.Confirm), "the last click wins");
+        }
+
+        [Test]
+        public void ATapInFlightWhenThePickClosesIsNotASideChangeInTheNext()
+        {
+            // a walk tap along the fiends, then the pick closed before it was read back; the next turn's pick opens on
+            // the party (the game's own choice), which is no side change of the walk's to learn a layout from
+            var w = new AimWalk();
+            w.Aim(21, false, 0);
+            Assert.That(w.Tick(true, 20, 3, 1, 1u << 20, true, true, -1, 100, 0), Is.EqualTo(CommandList.Right));
+            Assert.That(w.Tick(false, -1, 0, 0, 0, false, false, -1, 101, 0), Is.EqualTo(0));
+            w.Aim(1, false, 10);
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, -1, 300, 10), Is.EqualTo(CommandList.Right),
+                "it walks with B28's Right: nothing learnt from the old pick");
+        }
+
+        [Test]
+        public void SidesSwappingBackAndForthStop()
+        {
+            // a known layout whose walk keeps swapping (not the game's rule): two unexpected swaps at most
+            var w = new AimWalk();
+            w.Aim(21, false, 0);
+            int taps = 0, side = 1;
+            for (uint u = 100; u < 400 && w.Want >= 0; u += 5)
+            {
+                int key = w.Tick(true, side == 1 ? 20 : 0, 3, side, 1u, true, true, 2, u, 0);
+                if (key != 0) { taps++; side ^= 1; }
+            }
+            Assert.That(w.Want, Is.EqualTo(-1));
+            Assert.That(taps, Is.LessThanOrEqualTo(2 * AimWalk.Swaps + 1));
+        }
+
+        [Test]
+        public void AnAimWalksRightTurnsBackAtTheEndAndConfirmsOnArrival()
+        {
+            // the side's order: 20, 21, 22; the cursor on 21, the aim at 20 (to its left)
+            var w = new AimWalk();
+            w.Aim(20, true, 0);
+            Assert.That(Walk(w, true, 21, 3, true, 100, 0), Is.EqualTo(CommandList.Right), "the walk tries Right first");
+            Assert.That(Walk(w, true, 21, 3, true, 102, 0), Is.EqualTo(0), "no tap before the game has taken the last one");
+            Assert.That(Walk(w, true, 22, 3, true, 105, 0), Is.EqualTo(CommandList.Right));
+            // Right moved nothing: the side's end, so the walk turns back
+            Assert.That(Walk(w, true, 22, 3, true, 110, 0), Is.EqualTo(CommandList.Left));
+            Assert.That(Walk(w, true, 21, 3, true, 115, 0), Is.EqualTo(CommandList.Left));
+            Assert.That(Walk(w, true, 20, 3, true, 120, 0), Is.EqualTo(CommandList.Confirm), "Confirm once there");
+            Assert.That(w.Want, Is.EqualTo(-1));
+            Assert.That(Walk(w, true, 20, 3, true, 125, 0), Is.EqualTo(0), "nothing after the Confirm");
+        }
+
+        [Test]
+        public void ANewAimWaitsForTheTapInFlight()
+        {
+            // a hover moves on while a tap is still being taken: no second tap is planned from the old cursor
+            var w = new AimWalk();
+            w.Aim(22, false, 0);
+            Assert.That(Walk(w, true, 20, 3, true, 100, 0), Is.EqualTo(CommandList.Right));
+            w.Aim(21, false, 0.01);
+            Assert.That(Walk(w, true, 20, 3, true, 101, 0.02), Is.EqualTo(0), "the tap in flight settles first");
+            Assert.That(Walk(w, true, 21, 3, true, 105, 0.1), Is.EqualTo(0), "that tap reached the new aim: no Confirm, no tap");
+            Assert.That(w.Want, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void AnAimStopsWhenThePickClosesTheBattlerLeavesOrTimeRunsOut()
+        {
+            var w = new AimWalk();
+            w.Aim(21, true, 0);
+            Assert.That(Walk(w, false, 20, 3, true, 100, 0), Is.EqualTo(0));
+            Assert.That(w.Want, Is.EqualTo(-1), "the pick closed: no tap, no Confirm later");
+            w.Aim(21, true, 1);
+            Assert.That(Walk(w, true, 20, 3, false, 100, 1), Is.EqualTo(0));
+            Assert.That(w.Want, Is.EqualTo(-1), "the battler left the side's list (it died)");
+            w.Aim(21, false, 2);
+            Assert.That(Walk(w, true, 20, 3, true, 100, 2 + AimWalk.GiveUp + .1), Is.EqualTo(0));
+            Assert.That(w.Want, Is.EqualTo(-1), "it gives up in time");
+            // a battler the cursor never reaches: two passes along the side at most
+            w.Aim(25, false, 10);
+            int taps = 0;
+            for (uint u = 0; u < 200 && w.Want >= 0; u += 5)
+                if (Walk(w, true, 20, 3, true, 1000 + u, 10) != 0) taps++;
+            Assert.That(taps, Is.LessThanOrEqualTo(2 * 3 + 2));
+            Assert.That(w.Want, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void ADoubleClickConfirmsOnce()
+        {
+            var w = new AimWalk();
+            w.Aim(20, true, 0);
+            Assert.That(Walk(w, true, 20, 3, true, 100, 0), Is.EqualTo(CommandList.Confirm));
+            w.Aim(20, true, 0.2);
+            Assert.That(w.Want, Is.EqualTo(-1), "the second click of a double click is held back");
+            Assert.That(Walk(w, true, 20, 3, true, 105, 0.25), Is.EqualTo(0));
+            w.Aim(20, true, AimWalk.ConfirmGap + .1);
+            Assert.That(w.Want, Is.EqualTo(20), "a later aim is taken again");
+        }
+
+        [Test]
+        public void TheOutlineHasNothingToDrawOnceCleared()
+        {
+            var o = new BattleTargetOutline();
+            try
+            {
+                o.Clear();
+                Assert.That(o.Outlined, Is.EqualTo(0));
+            }
+            finally { o.Dispose(); o.Dispose(); }
+        }
+
+        [Test]
+        public void AFoesOutlineIsWarmAndThePartysCool()
+        {
+            var foe = BattleTargetOutline.ColourFor(1);
+            var ally = BattleTargetOutline.ColourFor(0);
+            Assert.That(foe.r, Is.GreaterThan(foe.b), "a foe's side: warm (an attack)");
+            Assert.That(ally.b, Is.GreaterThan(ally.r), "the party's side: cool (a cure, a buff)");
+            Assert.That(foe, Is.Not.EqualTo(ally));
         }
 
         [Test]

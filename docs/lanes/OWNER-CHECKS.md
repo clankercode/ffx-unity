@@ -157,9 +157,157 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Klikk fight, when Rikku arrives, the window should show her line ("Gimme a break!!!"), not Tidus's earlier "Just
     hold on. I'll get more wood!". Checked live on save 32 up to the grenade tutorial.
     Result:
-24. **Weapon and armour names in battle** (landed 1bc0fa9; in the first build after 036). In a battle, open the
+24. **Weapon and armour names in battle** (landed 1bc0fa9; in build 037). In a battle, open the
     Weapon and Armor lists (Right on the command menu, to the page with Weapon/Armor/Escape). Each row should name the
     piece ("Longsword", "Metal Shield"), never `0x5000` or a blank. Checked on developer save 51 in both looks.
+    Result:
+25. **The operations menu's X, and pauses that don't undo each other** (landed with ops-close; in build
+    037). Open the operations menu (`\` twice): an X at its top right closes it with a click, and the click
+    doesn't reach the game. Then: set Camera › Mode to Free (the game holds), open F12, press "Pause updates", then
+    "Resume updates": the game should stay held (F12 says who still holds it) until you leave Free. The same with the
+    room map (M) opened and closed while Free holds. No run clicked the X with a real mouse yet.
+    Result:
+26. **The blur behind the game's own menu** (landed 95d94bd; in build 038). Press V in the field:
+    the world behind the game's menu should blur under glass, as it does behind the Esc menu, with the game's windows
+    and text still sharp. Try Items, Abilities, Config and Help; then Esc over the open game menu (only one blur,
+    no flash when it closes back); then Settings › Menu background set to Blur and Dim. The sphere grid board, shops,
+    name entry and save screens keep the plain look. The very first V press may stutter once (the glass is made
+    then). Checked on developer save 7 headless; the game's own save and load menus weren't reached.
+    Result:
+27. **Tabs over the battle command window** (landed 2531590; in build 038). In any battle, three
+    short tabs sit on the command window's top edge: "◂ Overdrive/Trigger", "Commands", "Equip ▸". The lit one follows
+    the game's own page (Left and Right on the d-pad), and the Weapon list under Equip keeps Equip lit. Click a tab
+    to switch where one press would (from Commands to either side, or back); the far side and deeper lists do nothing.
+    The Overdrive tab turns gold when an Overdrive is ready. Both looks. Checked by a self-check clicking all 5 moves
+    on Tidus's turn; not yet by hand with a real mouse.
+    Result:
+28. **Skipping a Cloister of Trials** (landed e130387; in build 038). Your save
+    `ffx_008-in-cloister` (Besaid's cloister, unfinished): about half a second after you have control, a panel
+    "Cloister of Trials" offers "Skip it + Destruction Sphere", "Skip it" and "Play it myself". Try each from a fresh
+    load: the first ends in the next room with the Rod of Wisdom in your items; the second ends there with the
+    hidden chest still closed; the third closes the panel and changes nothing. Esc or the mouse's back button
+    dismisses it like the third; the game doesn't pause meanwhile. Settings › Game › "Cloister of Trials" set to Off
+    stops the offer. Checked live at Besaid only (all three choices); the other five cloisters need a save inside
+    them. The "Prize taken" line may name the item in Japanese (BACKLOG, UI polish).
+    Result:
+29. **Background volume** (your report; landed def3493; in build 038). Settings › Audio: set
+    Background well below Master, then click another window while the game plays: the game's sound (music, voices,
+    effects) should drop to Background × Master within about a tenth of a second, and come back when you click the
+    game again. Try it during a movie too, and with Mute Background. Measured on the test box with your levels
+    (Master 0.406, Background 0.135): the game's mix 0.406 focused, 0.055 unfocused. Not yet listened to by ear, and
+    no real movie was measured (a test tone stood in).
+    Result:
+30. **People and props stay put in Third person, First person and Free** (your report; landed 40a0d01; in the
+    first build after 038). Besaid village (developer save 8, or walk there): in Third person, turn the camera away
+    from where the game's own camera looks, and walk past the tents and the villagers. Nobody should pop in or out
+    while they're in view; the shopkeeper and the NPCs at the back of the tent now show. The same in Free, flying
+    round. With the game's camera nothing changes. Known: a villager the game's camera can't see has its hair and
+    cloth hanging still (not swaying) until the game's camera sees them again (BACKLOG).
+    Result:
+31. **Battle targets outlined, and bodies picked with the mouse** (your request; landed 5c23cd7; in the first build
+    after 039). In any battle (developer save 7 has Besaid's), choose Attack: the fiend the game aims at gets a soft
+    warm ring; choose a Potion: your party member gets a cool ring. Move the mouse over a fiend's or a party member's
+    body: the game's own cursor walks to it; click: that target is confirmed. Check that a still mouse never moves
+    the cursor while you use the keyboard or a pad, and that a key press stops a walk that's under way. The ring goes
+    when the pick closes and under the Esc menu. `--no-target-outline` turns the ring off for comparison.
+    Result:
+32. **Falling rocks and effects move smoothly at ×1** (your report; landed f37d6e6; in the first build after 039).
+    Your save `ffx_030-baaj-underwater` (`.scratch/owner-2026-12-05/baaj-underwater/`): walk forward at ×1 and watch
+    the rocks fall before the Sahagin. They should glide, not step at 30 fps; a short hold can remain where the game
+    itself is slow to update there (it makes only 3-4 updates a second at the worst moment). Also any battle's spell
+    and hit effects at ×1. `--no-smooth-3d` shows the old drawing for comparison.
+    Result:
+33. **Rikku's goggle lenses are glass** (your report; landed a48bc2d; in the first build after 040). Your save 32
+    (`.scratch/owner-2026-12-05/klikk/`), Rikku's arrival in the Klikk fight, both looks: her eyes show through a
+    tinted lens; before, the lenses were solid blue. The moment she takes them off (the scene after Klikk) is still
+    unchecked: a save from after Klikk would show it.
+    Result:
+34. **You can walk after starting or loading, in the game's camera** (your save 41; landed 0c56e9a; in the first build
+    after 040). Load save 41 (or start fresh) and walk at once, without touching the operations menu. Before, the
+    leader stood still until a camera mode had been changed once. This was likely also the "couldn't walk" in save 33: the zero turn came in with the camera modes (37280ec), so builds 033 and 034 both had it until a camera mode was changed once.
+    Result:
+35. **All six Cloisters of Trials can be skipped, Destruction Sphere included** (lane B38; landed c142782; in the first
+    build after 040). Extends 28 to Kilika, Djose, Macalania, Bevelle and Zanarkand: entering any unfinished cloister
+    offers the same panel, and "Skip it + Destruction Sphere" ends in the next room with that cloister's prize (Red
+    Armlet, Magic Sphere, Luck Sphere, HP Sphere, Magistral Rod) and its statue counted for Baaj's six. Checked live on
+    the test boxes in each cloister, all three choices. The panel no longer flashes over the title when a save loads
+    straight into a cloister. With the game in English the "Prize taken" line names the item in English. A save of
+    yours inside any of the five (or the B44 debug launcher's Cloisters tab when it lands) is the way to try it.
+    Result:
+36. **No black screen after the Wakka and Lulu movie (ILL_us)** (your save 44; lane B42; landed 3b8d11d; in the first
+    build after 041). The movie view now lets go within 1 s whenever the game's movie is gone, however it ended. Your
+    black screen didn't happen on the test boxes, where the game keeps running unfocused (yours stood still about
+    13 minutes), so this fix targets the likely cause rather than a reproduced one. Load save 44 at ×4, let the movie
+    play (try clicking away from the window during it), and see that the village comes back. If it stays black, send
+    the log: it now says "no longer the game's movie", "before its picture showed" or "closed".
+    Result:
+37. **Fiends' turn-order pictures framed by body shape; Kimahri as a foe head and shoulders** (lane B37; landed
+    f1919aa; in the first build after 041). Each fiend and aeon is framed one of four ways: head and shoulders for
+    upright bodies, head and front for four-legged ones (Dingo, Condor), the middle for round ones (flans, the Larva),
+    or all of it (the elementals). Kimahri as a foe in Besaid, and Biran and Yenke on Mt. Gagazet, now show head and
+    shoulders like his party picture, not a body with the top third empty. Look at the turn bar in any battle, the
+    Kimahri fight especially.
+    Result:
+38. **First person turns Tidus, at his eye height** (lane B39; landed 108406d; in the first build after 041). In the
+    operations menu's First person, turning the view with the mouse or stick turns Tidus too, so he walks where you
+    look; standing, a quarter turn takes about 0.3 s. Nothing turns him during a scene or a battle. The eye sits at his
+    head, not about a foot above it (your report). Settings › Controls, "First person turns the leader", turns it off.
+    Try it on Besaid beach: turn, walk, talk to someone in front of you.
+    Result:
+39. **Brotherhood's tassels hang from the hilt** (your save 46; lane B46; landed 1731095; in the first build after
+    042). In the cutscene your save 46 opens on, the two cloth tassels on Tidus's sword no longer stretch across the
+    picture or blink out; they hang from the hilt and swing with it. The cause was FFXU's, not the game's: the tassels
+    are a second part of the sword model, and FFXU moved them with the sword twice. Load save 46 and watch the first
+    15 s.
+    Result:
+40. **Item and gil notices in the lower middle** (your request; landed 5cbe5e1; in the first build after 042). The
+    notices for items, gil and key items you pick up now sit centred across the screen, about four fifths of the way
+    down, and rise into place from below instead of sliding in from the left. Open any chest (Besaid beach has two).
+    A message window opened at the same moment draws over them.
+    Result:
+41. **Temple flames and the Besaid falls at normal speed, at any game speed** (your reports; lane B43; landed a12a0f1;
+    in the first build after 042). At ×1.5, ×2 or ×4 the lamp flames in the Besaid temple's Monks' Chamber and the
+    Besaid falls (in the Garuda battle and on the path above the beach) no longer flicker or flash; they play at the
+    game's normal pace while everything else runs fast. At ×1 nothing changes. Settings › Game, "Flickering lights at
+    normal speed", turns it off. Your save 51 (Valefor and Garuda) at ×2 shows the falls.
+    Result:
+42. **Plants in the wind and grass on the ground** (your picks A and B; lane R6; landed da8a520; in the first build
+    after 042). In Remastered the game's own plants bend in passing gusts of wind, let light through their leaves and
+    vary a little in tint; plants under water sway with a current instead. Grassy ground near the paths grows real
+    blades of grass. Walk Besaid's beach, the crossroads, the valley and the village. Settings › Graphics, "Foliage":
+    Off, Low or High (High by default). Entering a room can hitch once for a moment while the grass is set up.
+    Result:
+43. **Painted rooms line up with their doors at any window shape** (your save 62; lane B51; landed 178f763; in the
+    first build after 043). In rooms with a painted background, the 3D doors, props and people now sit on their
+    painted places at 4:3, 16:9 and wider windows such as yours (about 2.23:1), as the camera pans or sways. Past 16:9
+    the painting's sides are filled with a soft, darkened blur of its own edges instead of black. Load your save 62
+    (the Liki's door) in your usual window. At 16:9 nothing changes.
+    Result:
+44. **GPU upscalers for movies, and for the game below 100% Render scale** (lane B45; landed 996217b; in the first
+    build after 044). Settings › Graphics › Upscalers picks how full-screen movies are scaled up: Off (bilinear),
+    Lanczos, AMD FSR 1 (the default, at 80% sharpness), NVIDIA NIS or Anime4K (Fast or Quality). "Apply to: Movies and
+    the game" also scales the game picture whenever Render scale is under 100%; the menus stay sharp at full size.
+    Watch a CG movie (the Luca one on save 22, or any) with FSR 1 and then Off, and look at faces and edges. The
+    side-by-side gallery at http://x-boss:10435/ffxu/upscalers/index.html is waiting for your picks.
+    Result:
+45. **Mouse aim follows each battle's target keys** (lane B49; landed b6ae6dc; in the first build after 044). Each
+    battle's camera sets which arrow keys walk the target cursor along a side and which swap sides. The mouse now
+    matches it: hovering walks the cursor along the side you point at and never swaps sides, and clicking a body on
+    the other side swaps and picks that one. Try it in the Kimahri fight and the Garuda fight, where the camera turns,
+    and in any ordinary fight.
+    Result:
+46. **Third person nearer, with see-through scenery** (your request; lane B41; landed ca284c5; in the first build
+    after 044). Third person now sits about a third as far back as before, and a wall or tree between the camera and
+    Tidus thins to a fine dither around him instead of hiding him. The mouse wheel (or the operations menu's row)
+    sets the distance from 0.45× to 10×. Tab locks the cursor to the camera; with the lock on, E answers a choice and
+    Q backs out, W/S move a choice's cursor, and at a Cloister the skip offer takes E and Q too. R recentres. In the
+    Free camera the wheel sets the field of view. Walk Besaid's village and the beach in Third person; talk to the
+    save sphere with the lock on.
+    Result:
+47. **The battle results over the world, in glass** (your request; lane B50; landed 0625f45; in the first build
+    after 044). In Remastered the battle results now sit over a frosted picture of the place you were in before the
+    battle, as the Esc menu does; Settings › Graphics › menu backdrop picks Glass, Blur or Dim. Classic keeps its
+    gradient. Win any fight in Besaid and watch the results open and close (no flash on closing).
     Result:
 
 ## Done

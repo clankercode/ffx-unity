@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use ffx_battle::actor::bridge::{CHR_TOP, ms_get_chr};
 use ffx_battle::misc::bridge::{MENU_COMMAND, MENU_COMMAND_SET};
-use ffx_battle::state::bridge::{COMMAND_CUE, COMMAND_CUE_COUNT, CUE_SIZE, STATUS};
+use ffx_battle::state::bridge::{COMMAND_CUE, COMMAND_CUE_COUNT, CUE_SIZE, PAD_ORIENTATION, STATUS};
 use ffx_battle::turn::bridge::{CTB_FRAME, ms_get_ctb_list};
 use ffx_bridge::Mem;
 use ffx_host::arena::Arena;
@@ -235,7 +235,10 @@ pub struct Battler {
     pub limit_max: u8,
     /// `MsCheckLeftWindow(actor)` for a party member: bit 0 a Trigger
     /// Command on offer (a free row of its specials page), bit 1 an
-    /// Overdrive it can pay. Left on the main page opens that page.
+    /// Overdrive it can pay. Left on the main page opens that page. Bit 2
+    /// (lane B28): its right page (Weapon, Armor, Escape…) lists a command,
+    /// so Right on the main page opens it (`TOBtlGetMainPad`'s count of
+    /// `MsGetSaveWindow(actor, 0xd)`, trailing 0xff entries not counted).
     pub left: u8,
     /// Where the game puts its head (lane B28): its model's optional
     /// position 1 (`Ch_OptposGet(chr, 1)`, what `MsGetChrHeadPos` reads),
@@ -356,6 +359,10 @@ pub struct List {
     /// kind (`+6`).
     pub kind: u8,
     pub window: u8,
+    /// The page the list is under (lane B28): level 1's window kind (0xc
+    /// the left page, 0xd the right one, another a main page command's
+    /// list), 0 at the main page itself.
+    pub page: u8,
     pub actor: u8,
     /// Down moves the cursor this many entries and Right one.
     pub columns: u8,
@@ -399,6 +406,13 @@ pub struct View {
     pub kana: bool,
     /// The open command list, `None` without one.
     pub list: Option<List>,
+    /// Lane B49: the target window's key layout, `g_BtlPadOrientation`
+    /// (`0x0112c9cd`, `MsBattleCursorType`, 0..=3; the battle script sets it
+    /// with native `0x7099` as it moves the camera). `TOBtlGetTargetPad`
+    /// takes its keys from it: 0 Up/Down walk the side (Up back), 1 the same
+    /// with Down back, 2 Left/Right walk it (Right back), 3 Left back; the
+    /// other pair swaps the side.
+    pub cursor_type: u8,
 }
 
 impl Default for View {
@@ -420,6 +434,7 @@ impl Default for View {
             gear: Vec::new(),
             kana: false,
             list: None,
+            cursor_type: 0,
         }
     }
 }
@@ -560,6 +575,17 @@ fn gear_record(mem: &mut impl Mem, id: u16) -> u32 {
     name | character << 16 | kana << 24 | 1 << 31
 }
 
+/// Whether actor `actor`'s right page lists a command, as Right on the main
+/// page asks (`TOBtlGetMainPad`): `MsGetSaveWindow(actor, 0xd, &n)` with its
+/// trailing empty (0xff) entries not counted.
+fn right_page(mem: &mut impl Mem, actor: u32) -> bool {
+    let count = CHECK_FRAME + 0x20;
+    mem.write(count, 0u32);
+    let list = ffx_battle::menu::bridge::ms_get_save_window(mem, actor, 0xd, count);
+    let n = mem.read::<u32>(count).min(8);
+    (0..n).any(|k| mem.read::<u16>(list.wrapping_add(2 * k)) != 0xff)
+}
+
 /// The exchange list of the results screen while it is open and the spoils
 /// don't fit.
 fn gear(mem: &mut impl Mem) -> Vec<Gear> {
@@ -693,6 +719,7 @@ fn command_list(mem: &mut impl Mem) -> Option<List> {
         depth,
         kind: mem.read(w + 2),
         window: byte(mem.read::<i16>(w + 6)),
+        page: if depth >= 1 { byte(mem.read::<i16>(BTL_LEVELS + BTL_LEVEL + 6)) } else { 0 },
         actor: actor.to_le_bytes()[0],
         columns: byte(mem.read::<i16>(w + 0x38)),
         rows: byte(mem.read::<i16>(w + 0x3a)),
@@ -753,7 +780,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         let lists = ffx_battle::misc::bridge::ITEM_MEM2.get(&check) != 0;
         for x in battlers.iter_mut().filter(|x| lists && u32::from(x.index) < FIRST_MONSTER) {
             let bits = ffx_battle::minor::bridge::ms_check_left_window(&mut check, u32::from(x.index));
-            x.left = u8::try_from(bits & 3).unwrap_or(0);
+            let right = right_page(&mut check, u32::from(x.index));
+            x.left = u8::try_from(bits & 3).unwrap_or(0) | u8::from(right) << 2;
         }
     }
     let growth = growth(&mut mem);
@@ -761,6 +789,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     let kana = mem.read::<u32>(SAVE_MENU) & 8 != 0;
     let ctb_hidden = mem.read::<u32>(CTB_HIDDEN) == 1;
     let window_targets = mem.read::<u32>(CTB_WINDOW_MASK);
+    let cursor_type = PAD_ORIENTATION.get(&mem).cast_unsigned();
     let window = window(&mem);
     profile::add(profile::LEFT, left_started);
     // in an overlay of its own: the checks' lists and locals stay out of the order's ports
@@ -798,6 +827,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         gear,
         kana,
         list: command_list,
+        cursor_type,
     }
 }
 
@@ -845,7 +875,8 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.push(u8::from(v.kana));
     b.push(GEAR as u8);
     b.extend(v.window_targets.to_le_bytes());
-    b.extend([WINDOW_ROWS as u8, 0, 0, 0]);
+    // byte 49 (lane B49): 0x80 | the target window's key layout (0 from an older library: not known)
+    b.extend([WINDOW_ROWS as u8, 0x80 | (v.cursor_type & 3), 0, 0]);
     let empty = List::default();
     let list = v.list.as_ref().unwrap_or(&empty);
     b.extend([
@@ -861,7 +892,7 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.extend(list.first.to_le_bytes());
     b.extend(list.cursor.to_le_bytes());
     b.extend(u16::try_from(list.cells.len()).unwrap_or(0).to_le_bytes());
-    b.extend([CELL as u8, 0]);
+    b.extend([CELL as u8, list.page]);
     debug_assert_eq!(b.len(), HEADER);
     for x in &v.battlers {
         let start = b.len();
@@ -1240,6 +1271,24 @@ mod tests {
     }
 
     #[test]
+    fn the_target_windows_key_layout_is_the_games_pad_orientation() {
+        let m = battle();
+        m.put(BTL_ACTION_DEPTH, &[0xff]);
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(v.cursor_type, 0, "0 until a battle script sets it");
+        assert_eq!(encode(&v)[49], 0x80);
+        for t in 1..=3u8 {
+            m.put(0x0112_c9cd, &[t]);
+            let v = read(&m, 0, &mut Overkills::default());
+            assert_eq!(v.cursor_type, t);
+            assert_eq!(encode(&v)[49], 0x80 | t, "byte 49: set and the layout");
+        }
+        // outside a battle it is not read
+        m.put(0x0112_a8e0, &[0]);
+        assert_eq!(read(&m, 0, &mut Overkills::default()).cursor_type, 0);
+    }
+
+    #[test]
     fn the_games_own_window_rows_are_read_as_it_arranged_them() {
         let m = battle();
         let rows = 0x3200_0000;
@@ -1355,12 +1404,24 @@ mod tests {
             ]
         );
         assert_eq!(l.cells[2].usable, -4, "an empty cell is drawn as nothing");
+        assert_eq!(l.page, 6, "level 1 is a main page command's own list");
         let b = encode(&v);
+        assert_eq!(b[67], 6, "the page in the header's last byte");
         assert_eq!(&b[52..60], [1, 1, 0, 6, 0, 2, 4, 2]);
         assert_eq!((u16::from_le_bytes([b[62], b[63]]), u16::from_le_bytes([b[64], b[65]])), (3, 5));
         let at = b.len() - 5 * CELL;
         assert_eq!(&b[at..at + CELL], [0x00, 0x20, b[at + 2], 1, 12, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(&b[at + 2 * CELL..at + 3 * CELL], [0xff, 0, 0xfc, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // lane B28: a list under the right page (level 1 kind 0xd) says so at level 2; the main page has none
+        let w2 = BTL_LEVELS + 2 * BTL_LEVEL;
+        m.put(w + 6, &[0xd]);
+        m.put(w2 + 6, &[7]);
+        m.u32(w2 + 0x20, ids);
+        m.put(BTL_ACTION_DEPTH, &[2]);
+        let l = read(&m, 2, &mut Overkills::default()).list.expect("level 2");
+        assert_eq!((l.depth, l.window, l.page), (2, 7, 0xd));
+        m.put(BTL_ACTION_DEPTH, &[0]);
+        assert_eq!(read(&m, 3, &mut Overkills::default()).list.expect("level 0").page, 0);
         // no level: no list
         m.put(BTL_ACTION_DEPTH, &[0xff]);
         assert!(read(&m, 1, &mut Overkills::default()).list.is_none());
@@ -1406,6 +1467,8 @@ mod tests {
         m.put(mem2 + 0x28, &page);
         m.put(swordplay + 0x26, &[100]);
         m.put(TOP + 0x5bc, &[40, 100]);
+        // its right page empty (all 0xff): Right on the main page would click 3
+        m.put(mem2 + 0x38, &[0xff, 0].repeat(8));
         let before = m.0.borrow().clone();
         let v = read(&m, 0, &mut Overkills::default());
         assert_eq!(*m.0.borrow(), before, "the check wrote into the game");
@@ -1418,6 +1481,12 @@ mod tests {
         let b = encode(&v);
         let at = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 0).unwrap();
         assert_eq!(&b[at + 52..at + 56], [100, 100, 3, 0]);
+        // lane B28: a right page with Escape (then empty rows) opens on Right: bit 2
+        let mut right = [0xff, 0].repeat(8);
+        right[..2].copy_from_slice(&0x3003u16.to_le_bytes());
+        m.put(mem2 + 0x38, &right);
+        let v = read(&m, 2, &mut Overkills::default());
+        assert_eq!(v.battlers.iter().find(|x| x.index == 0).expect("actor 0").left, 7, "and the right page");
         // the cell flag: Swordplay in an open list costs gauge
         let w = BTL_LEVELS + BTL_LEVEL;
         m.put(BTL_ACTION_DEPTH, &[1]);

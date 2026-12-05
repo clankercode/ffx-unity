@@ -42,10 +42,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 7. **The Unity editor only through the CLI.** Start it with `unity run`, `unity open`, `unity build`,
    `unity test` (never `Editor/Unity` directly: the licence lives in the CLI's sign-in). One editor
    at a time per project folder: take `flock` on `.scratch/unity.lock` around each editor run.
-8. **No players on this machine, and no visible windows here.** Every player run (self-checks, the sweep, GPU
-   benchmarks, screenshots) goes to the test box with `tools/xleft.sh` (see "Every player runs on the test box"
-   below). On this machine only builds, cargo, the editor in batch mode and EditMode tests run. Xvfb renders on the
-   CPU (llvmpipe): its frame times are not the project's numbers; the box's GPU runs are.
+8. **No visible windows on this machine, and players only through `tools/xleft.sh`.** Every player run (self-checks,
+   the sweep, GPU benchmarks, screenshots) goes through `tools/xleft.sh` (see "Every player runs on the test box"
+   below). Since 2026-12-05 this machine (x-boss) takes **hidden runs** too: `tools/xleft.sh --host x-boss run
+   --headless ...` runs the player through this machine's own tmc, on its GPU (Radeon 8060S, Vulkan), on a virtual
+   display, two at once (the owner: "we can run unity builds locally again ... load significantly down"). Use it for
+   self-checks, stills and logs. Windowed GPU runs, benchmarks, cited frame times and the sweep stay on x-left. Never
+   start a player here any other way (no `xvfb-run`, no `FFXU_LOCAL_PLAYER`).
 9. **Scope.** Change only what your brief owns. Do not reformat, refactor or "improve" other lanes'
    files; report problems you see there instead.
 10. **No pushing.** Commits are local. Pushing, publishing, opening issues or pull requests upstream
@@ -111,9 +114,17 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - **On the box:** a headless player gets two software-renderer threads, four cores and 6 GB of memory, and the box
     takes three headless players at most (the script enforces all of it).
   - **Never** set `FFXU_CPU_QUOTA` higher, and never set `FFXU_LOCAL_PLAYER` (it exists for the lead's emergencies).
-- **Every player runs on the test box, x-left, never here** (the owner, 2026-12-04: players here took 3-6 GB of RAM
-  each). `tools/capped.sh` refuses to start a player, `xvfb-run` or the sweep on this machine. Builds, cargo, the
-  editor and EditMode tests still run here.
+- **Every player runs on the test box, x-left, or hidden on this machine through tmc** (the owner, 2026-12-04:
+  players here took 3-6 GB of RAM each; 2026-12-05: local runs again, the load being down). `tools/capped.sh` still
+  refuses to start a player, `xvfb-run` or the sweep directly on this machine. Builds, cargo, the editor and EditMode
+  tests run here.
+  - **x-boss (this machine):**
+    - `tools/xleft.sh --host x-boss sync`, then `tools/xleft.sh --host x-boss run --headless --timeout S -- <args>`;
+    - its folders are `/data/shared/ffxu-runs/<lane>`, and `fetch` and `clean` take `--host x-boss` the same way;
+    - two hidden runs at once, 6 GB and four cores each, through tmc (`tmc status --game ffxu` lists them);
+    - no windowed runs, no `--exclusive`, no sweep there: the script refuses them.
+    - Use it when x-left is busy or for quick self-checks. Pictures from it are fine as evidence; frame times aren't.
+  The rest of this section is about x-left (the default host).
   - `tools/xleft.sh sync` copies your built player to the box (its folder is `/data/shared/ffxu-runs/<lane>`).
   - `tools/xleft.sh run --headless --timeout S -- <player args>`: a self-check or any hidden run, muted, with 6 GB of
     memory and four cores. On x-left it's a hidden `tmc` run on the Radeon (Vulkan, on a virtual display the owner
@@ -190,6 +201,11 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - The lead removes a finished lane's worktree with `tools/wt.sh rm <lane>` (it refuses while
     anything is uncommitted or unlanded), and runs `tools/clean.sh` (dry run first) for the main
     tree after each progress build.
+- **Progress builds** are made with `tools/release.sh NNN SLUG`, then `tools/release.sh --publish NNN SLUG`
+  (`docs/dev-tools.md`, "Progress builds"), never with a copied script. It reuses native and EditMode results that are
+  proven for the same sources, so run `tools/unity.sh test` at a clean HEAD after a landing (its pass is stamped). A
+  waiting release takes the build lock before newly queued lane jobs ("a progress build goes first"); nothing running
+  is interrupted.
 
 ## Definition of done (a lane's deliverable)
 

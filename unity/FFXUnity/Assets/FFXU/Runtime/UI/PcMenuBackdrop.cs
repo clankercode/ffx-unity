@@ -26,6 +26,11 @@ namespace FFXU.Runtime.UI
     internal sealed class PcMenuBackdrop
     {
         internal static PcMenuBackdrop Current { get; private set; }
+        /// <summary>
+        /// Every backdrop (the Esc menu's, the field menu's in lane B30, and the battle results' in lane B50): the one
+        /// that starts cuts the others' glass, which may still be easing out from a menu that closed a moment ago.
+        /// </summary>
+        private static readonly System.Collections.Generic.List<PcMenuBackdrop> All = new();
         private readonly VisualElement _image;
         private RTHandle _texture;
         private Camera _camera;
@@ -95,10 +100,11 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _parent;
         private readonly UnityEngine.Events.UnityAction _beforeRender;
         private CausticGlass _glass;
+        private RTHandle _source;
         private MenuBackground _mode = MenuBackground.Blur;
         private float _fade, _fadeTarget, _dimAlpha = -1;
         private int _glassWarm, _fadeFrame = -1, _stillAt = -1;
-        private bool _glassOn, _live, _crossfade;
+        private bool _glassOn, _live, _crossfade, _sourceDimImage;
         private float _stillOpacity = 1, _stillTintFor = -1;
         internal MenuBackground Mode => _mode;
         /// <summary>The still (tests: where it sits among the UI root's children).</summary>
@@ -106,12 +112,31 @@ namespace FFXU.Runtime.UI
         /// <summary>0 (no glass) to 1 (the glass in full), before easing.</summary>
         internal float GlassFade => _fade;
         internal float GlassTarget => _fadeTarget;
+        /// <summary>True when using a pre-captured source frame (lane B50: battle results).</summary>
+        internal bool HasSource => _source != null && _source.rt != null;
+        /// <summary>For cost measurements (lane B50): the caustic glass's blur pass (null until created).</summary>
+        internal MaskedBlurPass GlassPass => _glass?.Pass;
+        /// <summary>True when a requested blur capture timed out without a render target to read.</summary>
+        private bool CaptureTimedOut => WantsCapture && _capturedAt < 0 && Time.frameCount - _wantedAt > 5;
+        /// <summary>Whether this backdrop has a visual (glass, still or dimmed picture) ready to show behind its screen.</summary>
+        internal bool HasVisual
+        {
+            get
+            {
+                if (Current != this) return false;
+                if (_mode == MenuBackground.Glass) return CausticGlass.Supported && (HasSource || _capturedAt >= 0 || !WantsCapture);
+                if (_mode == MenuBackground.Blur) return (_capturedAt >= 0 && _texture != null && _texture.rt != null) || (WantsCapture && !CaptureTimedOut);
+                return HasSource || _camera != null;
+            }
+        }
 
-        // Each frame, before anything is drawn (also after the menu has closed, while the glass eases out).
+        // Each frame, before anything is drawn (also after the menu has closed, while the glass or source fades out).
         private void BeforeRender()
         {
             if (_fadeFrame == Time.frameCount) return;
             _fadeFrame = Time.frameCount;
+            if (HasSource) { BeforeRenderSource(); return; }
+            if (_glass != null) _glass.Pass.Source = null;
             bool warm = _glassWarm > 0;
             if (warm && _fade <= 0 && _fadeTarget <= 0)
             {
@@ -144,6 +169,72 @@ namespace FFXU.Runtime.UI
             if (_fade >= 1) EndCrossfade();
         }
 
+        // Lane B50: a pre-captured source frame (battle results, where the live camera sits behind the game's black
+        // fade). All three modes (Glass, Blur, Dim) fade smoothly in from black on open and back out on close over
+        // FadeSeconds (0.2 s), matching the Esc menu's steady look pixel for pixel.
+        private void BeforeRenderSource()
+        {
+            if (_fade <= 0 && _fadeTarget <= 0)
+            {
+                GlassOff();
+                ShowImage(false);
+                SetStill(1);
+                if (Current != this) { _source = null; SetDim(-1); }
+                return;
+            }
+            if (_mode == MenuBackground.Glass)
+            {
+                if (!CausticGlass.Supported) { _fade = _fadeTarget = 0; GlassOff(); if (Current != this) { _source = null; SetDim(-1); } return; }
+                _fade = Step(_fade, _fadeTarget, Time.unscaledDeltaTime);
+                float e = Ease(_fade);
+                _glass ??= new CausticGlass();
+                _glass.Pass.Source = _source;
+                var look = Settings.Glass;
+                float lift = GlassLift(1f);
+                look.Blur.Tint *= GlassTint * (lift * e);
+                look.Blur.Light *= GlassTint.g * (lift * e);
+                _glass.Look = look;
+                _glass.Strength = 1f;
+                _glass.Update(Screen.width, Screen.height);
+                if (!_glassOn) { LookPasses.Add(_glass.Pass); _glassOn = true; }
+                SetDim(Current == this ? GlassDim : GlassDim * e);
+                if (_fade <= 0 && _fadeTarget <= 0) { GlassOff(); if (Current != this) { _source = null; SetDim(-1); } }
+                return;
+            }
+            GlassOff();
+            if (_mode == MenuBackground.Blur && _capturedAt < 0) return;
+            _fade = Step(_fade, _fadeTarget, Time.unscaledDeltaTime);
+            float alpha = Ease(_fade);
+            if (_fade <= 0 && _fadeTarget <= 0)
+            {
+                ShowImage(false);
+                SetStill(1);
+                if (Current != this) { _source = null; SetDim(-1); }
+                return;
+            }
+            ShowImage(true);
+            SetStill(alpha);
+            SetDim(Current == this ? PlainDim : PlainDim * alpha);
+        }
+
+        private void BindStillImage(bool dimSource)
+        {
+            if (dimSource && HasSource)
+            {
+                _image.style.backgroundImage = Background.FromRenderTexture(_source.rt);
+                _sourceDimImage = true;
+                _stillTintFor = -1;
+                _image.style.unityBackgroundImageTintColor = Color.white;
+                return;
+            }
+            if (_sourceDimImage)
+            {
+                _sourceDimImage = false;
+                if (_texture != null && _texture.rt != null) _image.style.backgroundImage = Background.FromRenderTexture(_texture.rt);
+                _stillTintFor = -1;
+            }
+        }
+
         private void SetStill(float opacity)
         {
             if (opacity == _stillOpacity) return;
@@ -170,7 +261,7 @@ namespace FFXU.Runtime.UI
         private void SetDim(float alpha)
         {
             float overlay = alpha < 0 ? PlainDim : alpha;
-            if (overlay != _stillTintFor) { _stillTintFor = overlay; _image.style.unityBackgroundImageTintColor = StillTint(overlay); }
+            if (!_sourceDimImage && overlay != _stillTintFor) { _stillTintFor = overlay; _image.style.unityBackgroundImageTintColor = StillTint(overlay); }
             if (alpha == _dimAlpha) return;
             _dimAlpha = alpha;
             if (alpha < 0) _parent.style.backgroundColor = StyleKeyword.Null;
@@ -181,6 +272,37 @@ namespace FFXU.Runtime.UI
         {
             _mode = mode;
             EndCrossfade();
+            if (HasSource)
+            {
+                if (mode == MenuBackground.Glass)
+                {
+                    WantsCapture = false;
+                    _capturedAt = -1;
+                    ShowImage(false);
+                    if (_camera != null && _cameraEnabled && !_camera.enabled) _camera.enabled = true;
+                    _fadeTarget = 1;
+                    return;
+                }
+                GlassOff();
+                SetDim(-1);
+                if (mode == MenuBackground.Blur)
+                {
+                    BindStillImage(false);
+                    if (_camera != null && _cameraEnabled && !_camera.enabled) _camera.enabled = true;
+                    ShowImage(false);
+                    _capturedAt = -1;
+                    _wantedAt = Time.frameCount;
+                    WantsCapture = true;
+                    _fadeTarget = 1;
+                    return;
+                }
+                WantsCapture = false;
+                _capturedAt = -1;
+                BindStillImage(true);
+                ShowImage(true);
+                _fadeTarget = 1;
+                return;
+            }
             if (mode != MenuBackground.Glass) SetDim(-1);
             if (mode == MenuBackground.Blur) { _fade = _fadeTarget = 0; Recapture(); return; }
             // Glass and Dim: no still; the camera keeps drawing the held frame.
@@ -195,6 +317,7 @@ namespace FFXU.Runtime.UI
             _parent = parent;
             _beforeRender = BeforeRender;
             Application.onBeforeRender += _beforeRender;
+            All.Add(this);
             _image = new VisualElement { pickingMode = PickingMode.Ignore };
             _image.style.position = Position.Absolute;
             _image.style.left = _image.style.right = _image.style.top = _image.style.bottom = 0;
@@ -224,7 +347,7 @@ namespace FFXU.Runtime.UI
             _texture?.Release();
             _texture = RTHandles.Alloc(w, h, colorFormat: GraphicsFormat.R8G8B8A8_UNorm,
                 filterMode: FilterMode.Bilinear, name: "PC menu backdrop");
-            _image.style.backgroundImage = Background.FromRenderTexture(_texture.rt);
+            if (!_sourceDimImage) _image.style.backgroundImage = Background.FromRenderTexture(_texture.rt);
         }
 
         /// <summary>One capture with nothing shown, to build the blur passes before the first open.</summary>
@@ -260,20 +383,60 @@ namespace FFXU.Runtime.UI
             });
         }
 
-        internal void Start()
+        internal void Start(RTHandle source = null)
         {
+            var previous = Current;
             Current = this;
+            // lane B30/B50: one glass at a time. Another backdrop's glass still easing out (the Esc menu closed back
+            // onto the field menu or battle results, or one menu opened just after another closed) comes off now: else
+            // the world is blurred twice for the fade, and this menu's still is captured with that glass in it.
+            for (int i = 0; i < All.Count; i++)
+                if (All[i] != this) All[i].CutGlass();
             _warming = false;
+            _source = source;
             _camera = Ui.Camera;
-            _cameraEnabled = _camera != null && _camera.enabled;
+            // A camera a previous backdrop rested (the field menu's, when the Esc menu opens over it) is handed back
+            // with the screen: this menu captures the world. Any other disabled camera stays as it was.
+            _cameraEnabled = _camera != null && (_camera.enabled || previous != null && previous != this && previous.Rested(_camera));
             _capturedAt = -1;
             _wantedAt = Time.frameCount;
             _mode = Resolve(Settings.Mode, CausticGlass.Supported);
-            // Glass opens on the still too: the open frame and the next are Blur's, whatever the background.
-            WantsCapture = _mode != MenuBackground.Dim;
             _live = false;
             _stillAt = -1;
             EndCrossfade();
+            if (HasSource)
+            {
+                _fade = 0;
+                _fadeTarget = 1;
+                if (_mode == MenuBackground.Glass)
+                {
+                    WantsCapture = false;
+                    BindStillImage(false);
+                    ShowImage(false);
+                    if (_cameraEnabled && !_camera.enabled) _camera.enabled = true;
+                }
+                else if (_mode == MenuBackground.Blur)
+                {
+                    BindStillImage(false);
+                    ShowImage(false);
+                    WantsCapture = true;
+                    if (_cameraEnabled && !_camera.enabled) _camera.enabled = true;
+                }
+                else
+                {
+                    WantsCapture = false;
+                    BindStillImage(true);
+                    ShowImage(true);
+                    SetStill(0);
+                }
+            }
+            else
+            {
+                BindStillImage(false);
+                // Glass opens on the still too: the open frame and the next are Blur's, whatever the background.
+                WantsCapture = _mode != MenuBackground.Dim;
+                if (WantsCapture && _cameraEnabled && !_camera.enabled) _camera.enabled = true;
+            }
             // (a screen added at the back since, the map's, goes in front of the still: under the dim like the rest)
             if (_image.parent is { } root && root.IndexOf(_image) != 0) _image.SendToBack();
         }
@@ -295,6 +458,31 @@ namespace FFXU.Runtime.UI
                 var mode = Resolve(Settings.Mode, CausticGlass.Supported);
                 if (mode != _mode) SetMode(mode);
                 _live = live;
+            }
+            if (started && HasSource)
+            {
+                _fadeTarget = live ? 0 : 1;
+                if (_mode == MenuBackground.Glass)
+                {
+                    if (_camera != null && _cameraEnabled && !_camera.enabled) _camera.enabled = true;
+                    return;
+                }
+                if (_mode == MenuBackground.Blur)
+                {
+                    if (_capturedAt < 0)
+                    {
+                        if (WantsCapture && Time.frameCount - _wantedAt > 5 && !_warned)
+                        {
+                            _warned = true;
+                            Debug.LogWarning("ffx pc-menu: no frame to capture behind the menu; showing the fallback");
+                        }
+                        return;
+                    }
+                    if (Time.frameCount > _capturedAt && _camera != null && _cameraEnabled && _camera.enabled) _camera.enabled = false;
+                    return;
+                }
+                if (_camera != null && _cameraEnabled && _camera.enabled) _camera.enabled = false;
+                return;
             }
             bool glass = started && _mode == MenuBackground.Glass;
             if (!glass) _fadeTarget = 0;
@@ -348,17 +536,46 @@ namespace FFXU.Runtime.UI
             if (_warming) return;
             if (Current == this) Current = null;
             WantsCapture = false;
-            ShowImage(false);
             if (_camera != null && _cameraEnabled) _camera.enabled = true;
             _fadeTarget = 0; _live = false;
             EndCrossfade();
+            if (HasSource && _fade > 0) return;
+            ShowImage(false);
             SetDim(-1);
+            _source = null;
         }
+
+        /// <summary>
+        /// Stops at once: the glass comes off this frame instead of easing out. For a backdrop that hands the screen
+        /// to another menu's backdrop (the Esc menu over the field menu), where two glasses must never be on at once.
+        /// </summary>
+        internal void StopImmediate()
+        {
+            Stop();
+            CutGlass();
+        }
+
+        // This backdrop has the camera off: it was on when the backdrop started, and it rests it behind the still.
+        private bool Rested(Camera camera) => _camera == camera && _cameraEnabled && !camera.enabled;
+
+        // The glass off at once, whatever its fade (the warm-up's glass frames are its own and stay).
+        private void CutGlass()
+        {
+            if (_glass != null) _glass.Pass.Source = null;
+            if (HasSource && Current != this) { ShowImage(false); SetDim(-1); _source = null; }
+            if (_fade <= 0 && _fadeTarget <= 0) return;
+            _fade = _fadeTarget = 0;
+            GlassOff();
+        }
+
+        /// <summary>Tests: a glass easing out from <paramref name="fade"/>, as after a menu closed.</summary>
+        internal void EaseOutForTest(float fade) { _fade = fade; _fadeTarget = 0; }
 
         internal void Dispose()
         {
-            _warming = false; Stop(); _texture?.Release(); _texture = null;
+            _warming = false; StopImmediate(); _texture?.Release(); _texture = null;
             Application.onBeforeRender -= _beforeRender;
+            All.Remove(this);
             _fade = 0; GlassOff();
             _glass?.Dispose(); _glass = null;
             _image.RemoveFromHierarchy();
@@ -380,7 +597,7 @@ namespace FFXU.Runtime.UI
                 if (target == null || !target.WantsCapture) return;
                 var resources = data.Get<UniversalResourceData>();
                 if (resources.isActiveTargetBackBuffer) return;
-                var source = resources.activeColorTexture;
+                var source = target.HasSource ? graph.ImportTexture(target._source) : resources.activeColorTexture;
                 var desc = graph.GetTextureDesc(source);
                 target.Prepare(desc.width, desc.height);
                 int w = target._texture.rt.width, h = target._texture.rt.height;

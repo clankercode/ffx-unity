@@ -43,12 +43,29 @@ namespace FFXU.Runtime.Cameras
         /// the game's camera in battles, cutscenes and other scenes without the player's control, movies, menus, rooms
         /// drawn in 2D and room changes, and with no leader to follow.
         /// </summary>
-        public static CameraMode Effective(CameraMode asked, in Scene s)
+        public static CameraMode Effective(CameraMode asked, in Scene s) => Effective(asked, s, false);
+
+        /// <summary>
+        /// The same with the camera lock (lane B41, Tab): <paramref name="locked"/> keeps Third and First through
+        /// cutscenes and talks (no player control). What can't be drawn from the player's own camera still wins: a
+        /// battle (its own stage and cameras), a movie (full screen), a menu (full screen, or one that holds the
+        /// input), a 2D room (its pictures fit only the game's view), a room change (nothing to draw yet) and no
+        /// leader (nobody to follow).
+        /// </summary>
+        public static CameraMode Effective(CameraMode asked, in Scene s, bool locked)
         {
             if (asked is CameraMode.Game or CameraMode.Free) return asked;
-            bool gameWins = s.Battle || !s.PlayerControl || s.Menu || s.Movie || !s.Scene3d || s.Loading || !s.Leader;
+            bool gameWins = s.Battle || (!s.PlayerControl && !locked) || s.Menu || s.Movie || !s.Scene3d || s.Loading || !s.Leader;
             return gameWins ? CameraMode.Game : asked;
         }
+
+        /// <summary>
+        /// Whether the cursor is locked to the view (the mouse turns the camera) in Third and First person (lane B41):
+        /// only while the mode has the input, and, with the camera lock off, not while something on the screen takes
+        /// a click (a choice window, the cloister skip's offer, an input dialog). With the lock on the cursor stays
+        /// locked and keys answer.
+        /// </summary>
+        public static bool CursorLocked(bool hasInput, bool locked, bool clickable) => hasInput && (locked || !clickable);
 
         /// <summary>
         /// Resuming waits until the scene has let go for <paramref name="settle"/> seconds (the control comes and goes
@@ -133,6 +150,54 @@ namespace FFXU.Runtime.Cameras
             if (a == Vector2.zero || b == Vector2.zero) return 180;
             return Vector2.Angle(a, b);
         }
+
+        // ---- the leader's heading (lane B39) -----------------------------------------------------------------------------
+
+        /// <summary>
+        /// The game's direction (radians, as <c>Ch_SetDir</c> takes it) that faces a view at <paramref name="viewYaw"/>
+        /// (Unity's degrees about y; 0 looks along +z). A character walks at its direction θ along field (cos θ, sin θ),
+        /// which is Unity's (x, z) (<see cref="GameStateView.FieldPoint"/> keeps x and z), and the view looks along
+        /// (sin ψ, cos ψ): θ = 90° − ψ, wrapped to (−π, π].
+        /// </summary>
+        public static float HeadingForViewYaw(float viewYaw) => WrapRadians((90f - viewYaw) * Mathf.Deg2Rad);
+
+        /// <summary>The view's yaw (degrees) that looks where the game's direction <paramref name="heading"/> faces.</summary>
+        public static float ViewYawForHeading(float heading) => 90f - heading * Mathf.Rad2Deg;
+
+        /// <summary>The ground direction (Unity's x, z) the game's direction <paramref name="heading"/> faces.</summary>
+        public static Vector2 HeadingDirection(float heading) => new Vector2(Mathf.Cos(heading), Mathf.Sin(heading));
+
+        /// <summary>The angle in (−π, π].</summary>
+        public static float WrapRadians(float a)
+        {
+            if (float.IsNaN(a) || float.IsInfinity(a)) return 0;
+            float r = a % (2 * Mathf.PI);
+            if (r <= -Mathf.PI) r += 2 * Mathf.PI;
+            else if (r > Mathf.PI) r -= 2 * Mathf.PI;
+            return r;
+        }
+
+        /// <summary>The angle in degrees between two of the game's directions.</summary>
+        public static float HeadingGap(float a, float b) => Mathf.Abs(WrapRadians(a - b)) * Mathf.Rad2Deg;
+
+        /// <summary>
+        /// The First person eye bone: the highest of the first <paramref name="count"/> <paramref name="heights"/> whose
+        /// element the drawn skin follows (<paramref name="used"/>); -1 when none is. The game's skeleton also has elements
+        /// no skin follows (attach and effect points: Tidus's element 111 stands 6 units above his skull), so the highest of
+        /// all put the eye about a foot above his eyes (owner, 2026-12-05).
+        /// </summary>
+        public static int HighestUsedBone(float[] heights, int count, bool[] used)
+        {
+            int at = -1;
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < count && i < heights.Length && i < used.Length; i++)
+                if (used[i] && heights[i] > best) { best = heights[i]; at = i; }
+            return at;
+        }
+
+        /// <summary>Whether element <paramref name="i"/> counts for the leader's size: every element while the skin is not
+        /// known (<paramref name="used"/> null), otherwise only those the drawn skin follows (lane B41).</summary>
+        public static bool Counts(bool[]? used, int i) => used == null || i < used.Length && used[i];
 
         // ---- the third-person camera ------------------------------------------------------------------------------------
 
