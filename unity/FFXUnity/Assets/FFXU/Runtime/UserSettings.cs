@@ -89,6 +89,10 @@ namespace FFXU.Runtime
         // Command line: --cloister-skip=ask|off.
         public bool CloisterSkipAsk = true;
 
+        // lane B39 (first-person-turn): "First person turns the leader" on the Controls page. True (the default): in the
+        // First person camera the party leader, standing, turns to face where the view looks (Cameras.CameraModes).
+        public bool FirstPersonTurnsLeader = true;
+
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 

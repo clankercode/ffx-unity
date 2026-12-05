@@ -125,5 +125,24 @@ namespace FFXU.Tests
 
         [Test]
         public void TheDefaultIsTheToast() => Assert.That(new Runtime.UserSettings().ClassicPickups, Is.False);
+
+        [Test]
+        public void FeedSitsCentredInLowerMiddle()
+        {
+            var root = new VisualElement();
+            var feed = new PickupFeed(root);
+            var box = root.Q<VisualElement>("pickup-feed");
+            Assert.That(box, Is.Not.Null);
+            Assert.That(box.style.left.value, Is.EqualTo(Length.Percent(50)));
+            Assert.That(box.style.bottom.value, Is.EqualTo(Length.Percent(20)));
+            Assert.That(box.style.translate.value, Is.EqualTo(new Translate(Length.Percent(-50), 17)));
+            Assert.That(box.style.alignItems.value, Is.EqualTo(Align.Center));
+            feed.Add(2, 0x2000, 1, "Potion", 0);
+            feed.Render(0);
+            var row = box[0];
+            Assert.That(row.style.translate.value, Is.EqualTo(new Translate(0, 12)));
+            feed.Render(PickupFeed.SlideIn);
+            Assert.That(row.style.translate.value, Is.EqualTo(new Translate(0, 0)));
+        }
     }
 }
