@@ -603,7 +603,7 @@ namespace FFXU.Runtime.RoomMap
             Markers.Clear();
             float radius = cell * .5f / MapMarkers.Pad;
             for (int i = 0; i < kinds.Length; i++)
-                Markers.Add(new Vector2(-atlas.width * .5f + cell * (i + .5f), 0), Vector2.up, MapMarkers.Shape(kinds[i]), radius, MapMarkers.Colour(kinds[i]));
+                Markers.Add(new Vector2(-atlas.width * .5f + cell * (i + .5f), 0), Vector2.up, MapMarkers.Shape(kinds[i]), radius, MapMarkers.Colour(kinds[i]), MapMarkers.Variant(kinds[i]));
             Markers.Upload();
             var cmd = _cmd;
             cmd.Clear();
