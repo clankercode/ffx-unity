@@ -17,13 +17,9 @@ pub unsafe extern "C" fn ffxu_battle_cameras(g: *mut Game, out: *mut u8, cap: u3
     }
     unsafe {
         with_game(g, |_| {
-            let b = crate::battle_cameras::encoded();
-            if b.len() > cap as usize {
-                return 0;
-            }
-            // SAFETY: the caller passes at least `cap` writable bytes, and `b` fits.
-            std::ptr::copy_nonoverlapping(b.as_ptr(), out, b.len());
-            i32::try_from(b.len()).unwrap_or(0)
+            // SAFETY: the caller passes at least `cap` writable bytes at `out`.
+            let out = std::slice::from_raw_parts_mut(out, cap as usize);
+            i32::try_from(crate::battle_cameras::encoded_into(out)).unwrap_or(0)
         })
     }
 }

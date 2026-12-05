@@ -128,6 +128,37 @@ namespace FFXU.Tests
             Assert.AreEqual("Actor 3", BattleCameras.NameOf(3));
         }
 
+        /// <summary>
+        /// The read runs once an update while the toolbar's setting is on: it makes nothing (its objects are kept and
+        /// read again in place). That it allocates no bytes is measured in the player, where the editor's and the
+        /// players' allocation counter reads 0: <c>--camera-cost</c> counts with Boehm's total.
+        /// </summary>
+        [Test]
+        public void AReadOfTheSameBattleMakesNothing()
+        {
+            var c = new BattleCameras();
+            byte[] record = Record();
+            Assert.IsTrue(c.Parse(record, record.Length));
+            var first = c.Shots[0];
+            string name = c.Name;
+            // a list that shrank to one shot and grew back keeps the first shot's object
+            byte[] one = Record(shots: 1);
+            one[7] = (byte)BattleCameras.None.OneShot;
+            Assert.IsTrue(c.Parse(one, one.Length));
+            Assert.AreEqual(1, c.Shots.Count);
+            Assert.IsTrue(c.Parse(record, record.Length));
+            Assert.AreEqual(3, c.Shots.Count);
+            Assert.AreEqual(((short?)8, 0x671u), (c.Shots[0].Id, c.Shots[0].Label), "read again in place");
+            Assert.AreSame(first, c.Shots[0], "the shots keep their objects");
+            Assert.AreSame(name, c.Name, "the battle's name is decoded once");
+            Assert.AreSame(BattleCameras.NameOf(3), BattleCameras.NameOf(3), "an id's name is made once");
+            // the other fields are read again in place: a shot's place is learned while the game waits
+            c.Shots[0].Place = new Vector3(1f, 2f, 3f);
+            Assert.IsTrue(c.Parse(record, record.Length));
+            Assert.IsNull(c.Shots[0].Place, "the record's, not the one left over");
+            Assert.IsTrue(c.HasList);
+        }
+
         [Test]
         public void NothingIsAskedWithoutAGame()
         {

@@ -17,7 +17,7 @@
 //! `pushimm <the shot's case id>; nop; nop; nop`, so the game's own entry sets the picked shot every time it
 //! runs (the interpreter runs the block in place). Auto writes the original six bytes back. The site is written
 //! only while FFXU holds a pick; with none (the default) nothing of the game is written. Nothing is read at a
-//! boundary while nobody looks ([`encoded`]), and a pick held for a reader that stopped looking is given back
+//! boundary while nobody looks ([`encoded_into`]), and a pick held for a reader that stopped looking is given back
 //! before the module sleeps.
 use std::sync::{Mutex, PoisonError};
 
@@ -536,7 +536,8 @@ pub fn apply(mem: &mut impl Mem, prev: Option<State>, moving: bool) -> Option<St
             _ => s.why = Some(NoShots::Malformed),
         }
     }
-    let Some(idle) = s.idle.clone() else {
+    // borrowed, not copied: the boundary makes nothing while the battle lasts
+    let Some(idle) = s.idle.as_ref() else {
         return Some(s);
     };
     s.game_shot = shot_for(&idle.shots, first_present_id(mem), &s.cases);
@@ -550,7 +551,7 @@ pub fn apply(mem: &mut impl Mem, prev: Option<State>, moving: bool) -> Option<St
     s.request = live_request(mem);
     s.eye = live_point(mem, 1);
     s.look_at = live_point(mem, 0);
-    let at = site_addr(mem, block, &idle);
+    let at = site_addr(mem, block, idle);
     match want {
         Some(k) => {
             let Some(id) = pick_id(&idle.shots, k) else { return Some(s) };
@@ -610,11 +611,14 @@ pub fn apply(mem: &mut impl Mem, prev: Option<State>, moving: bool) -> Option<St
 /// The game thread's boundary (`crate::game::run_frame_jobs`). Nothing is read and no game code runs while
 /// nobody looks ([`looking`]): with the toolbar's setting off and no trace, the game runs as without FFXU.
 pub fn observe(exec: &mut ffx_host::exec::Exec) {
-    let prev = STATE.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    if !looking() && !nobody_looking(prev.as_ref()) {
+    let awake = looking();
+    // The state stays behind its lock for the boundary and is worked on in place: nothing is copied per boundary,
+    // and a reader that comes meanwhile waits for the new state instead of finding the battle gone.
+    let mut slot = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    if !awake && !nobody_looking(slot.as_ref()) {
         return;
     }
-    if prev.is_none() && STATUS.get(&exec.mem()) == 0 {
+    if slot.is_none() && STATUS.get(&exec.mem()) == 0 {
         return;
     }
     let (mut next, idle) = {
@@ -622,7 +626,7 @@ pub fn observe(exec: &mut ffx_host::exec::Exec) {
         let handle = live_request(&exec.mem());
         let moving = exec.call_cdecl(CAM_IS_MOVING, &[handle, 1]).is_ok_and(|r| r != 0);
         let mut mem = exec.mem();
-        let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(&mut mem, prev, moving)))
+        let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply(&mut mem, slot.take(), moving)))
             .unwrap_or(None);
         let idle = idle_now(&mem);
         (next, idle)
@@ -647,7 +651,7 @@ pub fn observe(exec: &mut ffx_host::exec::Exec) {
             s.refused += 1;
         }
     }
-    *STATE.lock().unwrap_or_else(PoisonError::into_inner) = next;
+    *slot = next;
 }
 
 /// The wire form ("FXBC", version 1): an 80-byte header, then 24 bytes a shot.
@@ -679,10 +683,12 @@ pub fn observe(exec: &mut ffx_host::exec::Exec) {
 /// | 78 | `u8` | 1 while the camera has a move under way (`Cam_IsMoving`) |
 /// | 79 | `u8` | 0 |
 /// | 80 | per shot | `i16` case id (`i16::MIN` the default), `u8` ids reaching it, `u8` 1 where its place is known, `u32` its label, `f32[3]` where it puts the camera, `u32` 0 |
-#[must_use]
-pub fn encode(s: &State, in_battle: bool) -> Vec<u8> {
+///
+/// Into a buffer given, which is cleared first: the reader's scratch, so that a read makes nothing. The tests have
+/// a helper that returns a `Vec`.
+pub fn encode_into(s: &State, in_battle: bool, b: &mut Vec<u8>) {
     let shots = s.idle.as_ref().map_or(&[][..], |i| &i.shots[..]);
-    let mut b = Vec::with_capacity(HEADER + SHOT_BYTES * shots.len());
+    b.clear();
     b.extend_from_slice(b"FXBC");
     b.extend_from_slice(&1u16.to_le_bytes());
     b.push(u8::from(in_battle));
@@ -730,13 +736,16 @@ pub fn encode(s: &State, in_battle: bool) -> Vec<u8> {
         }
         b.extend_from_slice(&0u32.to_le_bytes());
     }
-    b
 }
 
-/// The newest state's wire form. Asking for it is what keeps the module reading at the game thread's boundaries
-/// ([`observe`]); after a pause of [`READER_IDLE`] boundaries the battle is read afresh.
+/// The reader's scratch, filled again for each read: the state is encoded where it lies, so a read makes nothing.
+static WIRE: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+/// The newest state's wire form, copied into `out`: its length, or 0 when it does not fit. Asking for it is what
+/// keeps the module reading at the game thread's boundaries ([`observe`]); after a pause of [`READER_IDLE`]
+/// boundaries the battle is read afresh.
 #[must_use]
-pub fn encoded() -> Vec<u8> {
+pub fn encoded_into(out: &mut [u8]) -> usize {
     {
         let mut since = READER.lock().unwrap_or_else(PoisonError::into_inner);
         if *since >= READER_IDLE {
@@ -744,9 +753,18 @@ pub fn encoded() -> Vec<u8> {
         }
         *since = 0;
     }
-    let s = STATE.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    let in_battle = s.is_some();
-    encode(&s.unwrap_or_default(), in_battle)
+    let slot = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut b = WIRE.lock().unwrap_or_else(PoisonError::into_inner);
+    b.reserve(HEADER + SHOT_BYTES * MAX_SHOTS);
+    match slot.as_ref() {
+        Some(s) => encode_into(s, true, &mut b),
+        None => encode_into(&State::default(), false, &mut b),
+    }
+    if b.len() > out.len() {
+        return 0;
+    }
+    out[..b.len()].copy_from_slice(&b);
+    b.len()
 }
 
 #[cfg(test)]
@@ -772,6 +790,13 @@ mod tests {
         fn image_base(&self) -> u32 {
             0x0040_0000
         }
+    }
+
+    /// The wire form of a state, as the reader's scratch would hold it.
+    fn encode(s: &State, in_battle: bool) -> Vec<u8> {
+        let mut b = Vec::new();
+        super::encode_into(s, in_battle, &mut b);
+        b
     }
 
     /// A script block with one worker (type 2) whose entries are given code offsets into `code`, and labels.
@@ -1181,7 +1206,9 @@ mod tests {
         while looking() {}
         assert!(!looking(), "asleep until the wire form is asked for");
         *STATE.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        let _ = encoded();
+        let mut wire = [0u8; HEADER];
+        assert_eq!(encoded_into(&mut wire), HEADER, "no battle: the header alone");
+        assert_eq!(encoded_into(&mut wire[..HEADER - 1]), 0, "it does not fit");
         for _ in 0..READER_IDLE {
             assert!(looking(), "read while somebody looks");
         }
