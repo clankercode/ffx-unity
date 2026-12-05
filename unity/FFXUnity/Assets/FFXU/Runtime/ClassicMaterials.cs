@@ -62,6 +62,14 @@ namespace FFXU.Runtime
                     "MIN" => BlendOp.Min, "MAX" => BlendOp.Max, _ => BlendOp.Add }
             };
         }
+        /// <summary>
+        /// Lane B40: a character material the game draws blended, as glass: the <c>ALPHA_ENABLED</c> variant with
+        /// <c>SPECULAR_SUGIMOTO</c> (Rikku's goggle lenses, c041), whose mapped pass (Transparent) blends. It keeps that
+        /// pass's blend, depth write and cull, the alpha test, and its alpha; every other character material stays opaque
+        /// with the alpha test (the other <c>ALPHA_ENABLED</c> ones, hair cards among them, are left as they were).
+        /// </summary>
+        internal static bool IsCharacterGlass(MaterialExtras x) =>
+            x.Switches.Contains("ALPHA_ENABLED") && x.Switches.Contains("SPECULAR_SUGIMOTO") && MapPass(x)?.Blend != null;
         internal static bool IsWater(MaterialExtras x) => Contains(x, "water") || Contains(x, "wave");
         private static bool Contains(MaterialExtras m, string text) => m.Effect?.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
         private static float Value(MaterialExtras m, string name, float fallback = 0) =>
@@ -114,7 +122,9 @@ namespace FFXU.Runtime
             var m = new Material(shader) { name = x.Effect ?? family };
             var pass = MapPass(x);
             var s = StateOf(x, water && pass == null);
-            if (layer || character) s = StateOf(new MaterialExtras(), layer);
+            bool glass = character && IsCharacterGlass(x);
+            if (glass) s = StateOf(x, false);
+            else if (layer || character) s = StateOf(new MaterialExtras(), layer);
             if (layer) s.Cull = CullMode.Off;
             bool refract = water && x.Switches.Contains("REFRACTION_ENABLED");
             if (refract)
@@ -144,6 +154,7 @@ namespace FFXU.Runtime
             Keyword(m, "FFX_UV_SCROLL", x.Switches.Contains("UV_SCROLL"));
             Keyword(m, "FFX_TEXTURE", x.Switches.Contains("TEXTURE_ENABLED"));
             Keyword(m, "FFX_REFRACTION", refract);
+            Keyword(m, "FFX_CHAR_GLASS", glass);
             if (water)
             {
                 m.SetVector("_UVSets", new Vector4(UV(x, "TEXCOORD0"), UV(x, "TEXCOORD4"), UV(x, "TEXCOORD6"), UV(x, "TEXCOORD7", 1)));

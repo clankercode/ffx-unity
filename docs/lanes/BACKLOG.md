@@ -188,6 +188,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   black backdrop stayed up and the camera kept saying "movie" after a long unfocused pause during the movie. The owner's
   save 44 and log: `.scratch/owner-2026-12-05/movie-black-44/` (read-only). Given to lane B42 `resume-control` as its
   second bug.
+- **First person's eye about 12 inches too high** (owner, 2026-12-05 evening: "the 1st person camera is like 12 inches
+  above where it should be based on tidus's character model"). `CameraModes.First` puts the eye at the highest bone
+  (likely a hair spike), less 6% of his height. Fix: the head bone's eye level. Given to B39's reviewer
+  (review-first-person-turn) as part of that review.
 - **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
   wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
   message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
@@ -603,6 +607,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Remaster look
 
+- **Recreated trees and bushes on Besaid (foliage approach C)** (owner's pick in the foliage gallery, 2026-12-05
+  evening: approach A+B for now, and "Yes, as a later lane" for C). New tree and bush models placed where the game's
+  plants stand, in Remastered only. Lane R6 `foliage` writes the scope and risks in its report; brief after R6 lands.
+
 - **Shadows** (owner, 2026-12-05: "add support for shadows"). Real-time shadows in the Remastered look: the sun or the
   room's key light casting from characters, fiends and props onto the room and each other, soft and stable (no
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
@@ -613,24 +621,24 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
   its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
   Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
-- **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034: "rikku's goggles are still broken I think, at
-  least visually"). B22 (e03b7dd) hides the goggles part where the game hides it, proven on developer save 3 only.
-  Check her model in the owner's save 32 (just before Klikk, when the Al Bhed arrive:
-  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`), and on the Al Bhed boat later: the goggles on her head
-  or in her hand, their texture, and any part drawn when it shouldn't be.
-  **Cause found** (lane B40 `rikku-goggles`, 2026-12-05): not hidden parts (B22's read is right; parts 2 and 3 are
-  two hood pieces sharing one geometry). The goggle lens (c041 material 1, `ALPHA_ENABLED` + `SPECULAR_SUGIMOTO`)
-  is blended in the game (SRC_ALPHA / INV_SRC_ALPHA, depth write on, alpha test 0.521; texture alpha 0.51-1), so
-  her eyes show through a tinted lens. FFXU forces every character material to opaque plus alpha test
-  (`ClassicMaterials.Apply`, from the gd-ffx port), so the lens is a solid block. B40 fixes the 12 lens materials
-  only.
-- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40). 98 of 276 character materials across
-  60 models carry `ALPHA_ENABLED`: hair cards for the whole party, some fiends and weapons. The game draws them in
-  its blended Transparent pass (blend, depth write, alpha test); FFXU draws them opaque with an alpha test. Fixing
-  it changes every character's hair edges, so it needs: the draw order within each model (hair cards over hair
-  cards), before/after close-ups of the party and a few fiends in both looks, and the sweep's picture check
-  re-judged (its references are gd-ffx's, which draw them opaque too). B40's UV overlay and material list are the
-  starting point (`.scratch/landed/rikku-goggles/` once it lands).
+- **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034) — fixed on lane `rikku-goggles` (B40). Not
+  hidden parts: B22's read is right (the renderer's segment hide bytes match the model flags in save 32 and
+  developer saves 3, 4, 5 and 7; parts 2 and 3 are two hood pieces sharing one geometry). The goggle lens (c041
+  material 1, `ALPHA_ENABLED` + `SPECULAR_SUGIMOTO`) is blended in the game (SRC_ALPHA / INV_SRC_ALPHA, depth write
+  on, alpha test 0.521; texture alpha 0.51-1), and FFXU forced every character material to opaque plus alpha test
+  (`ClassicMaterials.Apply`, from the gd-ffx port), so the lens was a solid block. B40 blends the 12 glass materials
+  only; her eyes show through a tinted lens in both looks. Still to see: the goggles-off moment after Klikk (needs a
+  save after the fight; `--pose-fight` stops at window 64).
+- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05). 98 of 276 character
+  materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),
+  some fiends and weapons. The game draws them in its blended Transparent pass (SRC_ALPHA, INV_SRC_ALPHA, depth
+  write, cut at `AlphaThreshold`); FFXU (and gd-ffx) draws them opaque with the alpha test, and B40 blends only the
+  12 glass ones. Many are near-binary cut-outs where blending changes only the edges: Wakka's c101:9 (studded
+  lattice and Blitzball emblem) has 1.9% of its texels partly transparent and looks the same before and after in
+  developer save 6; w002 0.6%; n084 and n085 none. Fixing it changes every character's hair edges, so it needs: the
+  draw order within each model (hair cards over hair cards), before/after close-ups of the party and a few fiends in
+  both looks, and the sweep's picture check re-judged (its references are gd-ffx's, which draw them opaque too).
+  B40's UV overlay and material list are the starting point (`.scratch/landed/rikku-goggles/` once it lands).
 - **Switch between the original and new graphics while playing** (owner, 2026-12-04: "some remakes have a toggle
   where you can switch between old and new graphics. That would be cool for us to do, too, and it would allow you
   to preserve a vanilla look for comparison to the baselines").

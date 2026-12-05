@@ -38,6 +38,9 @@ namespace FFXU.Runtime
     /// against the size the game poses it at (<see cref="StateView3D.MeasureSize"/>): the check fails when one differs by
     /// more than <see cref="SizeTolerance"/>, when no monster was measured, or when the game's update stops for
     /// <see cref="StallSeconds"/> seconds.
+    /// <c>--pose-clip=N</c> (lane B40, with <c>--pose-closeup</c> and <c>--pose-shots</c>): the first close-up also keeps
+    /// N frames at 60 fps (every drawn frame, <c>clip-*/NNNN.png</c> and <c>clip.csv</c> with each frame's update and real
+    /// time), the camera turning half way round the head from the front, while the game plays on.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class PoseSelfTest : MonoBehaviour
@@ -55,6 +58,7 @@ namespace FFXU.Runtime
         private float _watch;
         private bool _tap, _fight, _closing;
         private string? _closeUp;
+        private int _clipFrames, _clipPending;
         private string _watchLevel = "";
         private int _watchUnmatched = -1;
         private double _watchSettle = -1;
@@ -94,6 +98,8 @@ namespace FFXU.Runtime
             _tap = GameSettings.Flag("pose-tap");
             _fight = GameSettings.Flag("pose-fight");
             _closeUp = GameSettings.Arg("pose-closeup");
+            _clipFrames = Math.Max(0, GameSettings.Int("pose-clip", 0));
+            if (_clipFrames > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
             _sizeCheck = GameSettings.Flag("pose-size");
             for (int round = Math.Max(1, GameSettings.Int("pose-repeat", 1)); round > 0; round--)
                 foreach (var part in (GameSettings.Arg("pose-then") ?? "").Split(','))
@@ -287,6 +293,49 @@ namespace FFXU.Runtime
                 ScreenCapture.CaptureScreenshot(file);
                 yield return null;
                 Debug.Log($"ffx pose: close-up {file} at update {update}");
+            }
+            if (_clipFrames > 0)
+            {
+                // lane B40: one clip, the camera turning from the front half way round the head, every frame at 60 fps
+                int frames = _clipFrames;
+                _clipFrames = 0;
+                string dir = Path.Combine(Path.GetFullPath(_shotDir!), $"clip-{name}");
+                Directory.CreateDirectory(dir);
+                using var csv = new StreamWriter(Path.Combine(dir, "clip.csv"));
+                csv.WriteLine("frame,update,real_time_s");
+                for (int k = 0; k < frames; k++)
+                {
+                    float turn = Mathf.PI * k / Math.Max(1, frames - 1);
+                    var around = Quaternion.AngleAxis(turn * Mathf.Rad2Deg, Vector3.up) * facing;
+                    world.CloseUp = (head + around * distance + Vector3.up * distance * .1f, head);
+                    yield return new WaitForEndOfFrame();
+                    // read back on the GPU and encode off the main thread, so keeping a frame does not stall the next
+                    var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+                    ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                    string file = Path.Combine(dir, $"{k:0000}.jpg");
+                    int w = rt.width, h = rt.height;
+                    System.Threading.Interlocked.Increment(ref _clipPending);
+                    UnityEngine.Rendering.AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+                    {
+                        RenderTexture.ReleaseTemporary(rt);
+                        if (request.hasError) { System.Threading.Interlocked.Decrement(ref _clipPending); return; }
+                        var data = new Unity.Collections.NativeArray<byte>(request.GetData<byte>(), Unity.Collections.Allocator.Persistent);
+                        System.Threading.Tasks.Task.Run(() =>
+                        {
+                            try
+                            {
+                                var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 92);
+                                File.WriteAllBytes(file, jpg.ToArray());
+                                jpg.Dispose();
+                            }
+                            finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _clipPending); }
+                        });
+                    });
+                    csv.WriteLine($"{k},{GameHost.Instance?.View.Current?.Update ?? 0},{Time.realtimeSinceStartupAsDouble:F4}");
+                }
+                for (int wait = 0; wait < 600 && System.Threading.Volatile.Read(ref _clipPending) > 0; wait++) yield return null;
+                csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}");
+                Debug.Log($"ffx pose: clip {dir}, {frames} frame(s) at update {update}");
             }
             world.CloseUp = null;
             _closing = false;
