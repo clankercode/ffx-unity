@@ -151,6 +151,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   as the walk turn does) or draw him turned and hand the game a matching heading. Hidden in First person anyway, so
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
+- **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
+  Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
+  - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
+    time"), and the "Third-person distance" option goes up to about 10×.
+  - Scenery between the camera and the leader goes mostly see-through instead of pulling the camera in ("quite
+    distracting"), as the minimap does with what's above the floor.
+  - Tab frees the mouse to click a choice in a message (the cloister skip, a reply in a talk).
+  - E confirms (as C), Q cancels (as X) and R is triangle (as V), in Third and First person only. Free keeps Q/E for
+    down and up.
+- **No control after loading save 41 until the camera mode changes** (owner, 2026-12-05 evening: "when i resume
+  save 41 (mine), i can't control the character. if i change to 3rd person i can"). Cycling the modes in the
+  operations menu back to the game's camera fixes it. The owner's save, read-only:
+  `.scratch/owner-2026-12-05/control-41/ffx_041-no-control`. Compare owner bug 74 (cb3f812, the focus flag on
+  save 33). Lane B42 `resume-control`.
 - **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
   wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
   message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
@@ -275,6 +289,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   pass can serve the game's render scale below 100% (the "Upscaling and anti-aliasing" item). Measure the cost
   per frame at 1080p and 4K on x-left; check licences before copying any shader code (MIT is fine, no GPL).
   **Group with:** the AV1 movie swap below, then the upscaling item.
+- **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
+  `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
+  `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
+- **Always 1×: flickering lights and other animations that look wrong sped up** (owner, 2026-12-05 evening: "light
+  flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it
+  at 1x. We'll group some animations into this 'always 1x' bucket, too, as we find them"). One list in the code of
+  what runs on the wall clock whatever the game speed (see `GLOSSARY.md`), first entry the Besaid temple's flicker.
+  Lane B43 `always-1x`.
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
