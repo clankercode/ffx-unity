@@ -455,6 +455,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     your shot. Try a real pad's L3, and switch the setting off mid-battle (the game's camera should come back at once).
     Result:
 
+66. **Room graph: Warp** (lane B66 `room-warp`; landed be47e9f; in the first build after 054). Use a save you don't
+    mind changing (a warp runs the room's own arrival event, which can move story progress, and the game autosaves on
+    arrival; loading an earlier save is the only undo). `~` › Room graph, click a room, then Warp on its card: you
+    arrive at its entrance with control. Try a room far ahead in the story, one in another region, and Warp with the
+    field menu open or in a battle (the button greys with the reason). Warp is mouse-only for now. Do the rooms you
+    land in work, and does the card say clearly what a warp changes?
+    Result:
+
 ## Done
 
 (None yet.)
