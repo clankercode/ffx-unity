@@ -489,6 +489,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     any part stay in the wrong look?
     Result:
 
+70. **Hotkeys stay quiet while you type** (lane B74 `hotkey-capture`; landed 523c84bf; in the first build after
+    057). A test can't type on a real keyboard in the player, so this needs your hands. `~` › Room graph, press `/`,
+    type `m-` and press F9: the search should read `m-`, and the room map, FPS display and frame times should stay
+    put. Then Esc (leaves the search), Esc (closes the graph), M: the room map should open. Do the same in the Atel
+    view's search (`~` › Atel scripts) and in the game's name entry (rename an aeon or Tidus). Also hold a direction
+    through a room change: you should keep walking on the other side.
+    Result:
+
 ## Done
 
 (None yet.)

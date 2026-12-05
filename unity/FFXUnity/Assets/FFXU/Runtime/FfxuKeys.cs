@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime
 {
@@ -368,5 +370,273 @@ namespace FFXU.Runtime
             Build();
             return (uint)scan < 256 ? ModeActions[scan] : -1;
         }
+
+        // ---- capture, text-field focus, and held-key release guard (lane B74) ---------------------------------------
+
+        private const uint NameEntryMask = 0x4000;
+        internal const ushort PadLeftStick = 0x40;
+        internal const ushort PadRightStick = 0x80;
+
+        private static readonly List<UIDocument> WatchedDocs = new(4);
+        private static readonly bool[] BlockedKeys = new bool[512];
+        private static int _blockedKeyCount;
+        private static ushort _blockedPad;
+        private static int _blockedFrame = -1;
+        private static bool _wasTextFocused;
+        private static bool _assumeFocusCached;
+        private static bool _assumeFocus;
+        internal static Func<bool>? TextFocusOverrideForTest;
+        internal static Func<bool>? BindingOverrideForTest;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCaptureState()
+        {
+            WatchedDocs.Clear();
+            ClearBlocked();
+            _wasTextFocused = false;
+            _assumeFocusCached = false;
+            _assumeFocus = false;
+            TextFocusOverrideForTest = null;
+            BindingOverrideForTest = null;
+        }
+
+        private static bool AssumeFocus()
+        {
+            if (!_assumeFocusCached) { _assumeFocus = GameSettings.Flag("assume-focus"); _assumeFocusCached = true; }
+            return _assumeFocus;
+        }
+
+        /// <summary>Registers a UI Toolkit document so <see cref="TextFieldFocused"/> sees any text field focused in it.</summary>
+        internal static void WatchTextFocus(UIDocument? doc)
+        {
+            if (doc != null && !WatchedDocs.Contains(doc)) WatchedDocs.Add(doc);
+        }
+
+        internal static void UnwatchTextFocus(UIDocument? doc)
+        {
+            if (doc != null) WatchedDocs.Remove(doc);
+        }
+
+        /// <summary>True when <paramref name="focused"/> is an editable UI Toolkit text field or lives inside one.</summary>
+        internal static bool IsTextInput(Focusable? focused)
+        {
+            for (var cur = focused as VisualElement; cur != null; cur = cur.parent)
+            {
+                if (cur is TextField tf) return !tf.isReadOnly;
+                if (cur is IntegerField i) return !i.isReadOnly;
+                if (cur is FloatField f) return !f.isReadOnly;
+                if (cur.ClassListContains(TextInputBaseField<string>.ussClassName)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>True while any watched UI Toolkit panel has keyboard focus on an editable text field. Allocation 0.</summary>
+        internal static bool TextFieldFocused()
+        {
+            if (TextFocusOverrideForTest != null) return TextFocusOverrideForTest();
+            for (int i = WatchedDocs.Count - 1; i >= 0; i--)
+            {
+                var doc = WatchedDocs[i];
+                if (doc == null) { WatchedDocs.RemoveAt(i); continue; }
+                if (!doc.isActiveAndEnabled) continue;
+                var focused = doc.rootVisualElement?.panel?.focusController?.focusedElement;
+                if (focused != null && IsTextInput(focused)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>The one rule for whether non-capturing FFXU hotkeys may fire. Pure, for EditMode tests.</summary>
+        internal static bool HotkeysFree(bool focused, bool captured, bool textFocused) =>
+            focused && !captured && !textFocused;
+
+        /// <summary>True while Settings › Controls is waiting for a key bind.</summary>
+        internal static bool BindingKey() =>
+            BindingOverrideForTest != null ? BindingOverrideForTest() : UI.Ui.Instance?.Pause?.Options?.Editing == true;
+
+        /// <summary>True while the window is focused, no view captures input (including the PC menu unless
+        /// <paramref name="allowPcMenu"/> is true and Settings › Controls is not waiting for a key bind, plus game
+        /// name entry), and no UI Toolkit text field has keyboard focus.</summary>
+        internal static bool HotkeysFree(GameHost? host, bool allowPcMenu = false)
+        {
+            bool focused = host != null ? host.Focused : (Application.isFocused || AssumeFocus());
+            bool pcBlocked = host != null && host.PcCaptured && (!allowPcMenu || BindingKey());
+            bool captured = host != null && (host.Captured || pcBlocked
+                || (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0));
+            return HotkeysFree(focused, captured, TextFieldFocused());
+        }
+
+        internal static void ClearBlocked()
+        {
+            Array.Clear(BlockedKeys, 0, BlockedKeys.Length);
+            _blockedKeyCount = 0;
+            _blockedPad = 0;
+            _blockedFrame = -1;
+        }
+
+        /// <summary>Withholds every currently pressed key and pad button from <see cref="PressedFree"/>,
+        /// <see cref="HeldFree"/>, <see cref="PadPressedFree"/> and <see cref="PadHeldFree"/> until released
+        /// (called when a capturing view lets go or a text field blurs).</summary>
+        internal static void BlockHeld() => BlockHeld(Keyboard.current, Gamepad.current);
+
+        internal static void BlockKey(Key key, int frame)
+        {
+            _blockedFrame = frame;
+            int code = (int)key;
+            if ((uint)code < (uint)BlockedKeys.Length && !BlockedKeys[code])
+            {
+                BlockedKeys[code] = true;
+                _blockedKeyCount++;
+            }
+        }
+
+        internal static void BlockPad(ushort bits, int frame)
+        {
+            _blockedFrame = frame;
+            _blockedPad |= bits;
+        }
+
+        internal static void BlockHeld(Keyboard? k, Gamepad? p)
+        {
+            int frame = Time.frameCount;
+            _blockedFrame = frame;
+            if (k != null)
+            {
+                var all = k.allKeys;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var key = all[i];
+                    if (key.isPressed || key.wasPressedThisFrame) BlockKey(key.keyCode, frame);
+                }
+            }
+            if (p != null) _blockedPad |= ReadPadButtons(p, includePressedThisFrame: true);
+        }
+
+        /// <summary>Clears any blocked key or pad button once released; also blocks held controls when a text field blurs.
+        /// Called once per frame at the top of <see cref="GameHost.Update"/>.</summary>
+        internal static void TickBlocked() => TickBlocked(Keyboard.current, Gamepad.current);
+
+        internal static void TickBlocked(Keyboard? k, Gamepad? p)
+        {
+            bool textFocused = TextFieldFocused();
+            if (_wasTextFocused && !textFocused) BlockHeld(k, p);
+            _wasTextFocused = textFocused;
+
+            int frame = Time.frameCount;
+            if (_blockedKeyCount > 0)
+            {
+                if (k == null)
+                {
+                    Array.Clear(BlockedKeys, 0, BlockedKeys.Length);
+                    _blockedKeyCount = 0;
+                }
+                else
+                {
+                    for (int i = 1; i < BlockedKeys.Length && _blockedKeyCount > 0; i++)
+                    {
+                        if (!BlockedKeys[i]) continue;
+                        var ctrl = k[(Key)i];
+                        IsKeyBlocked((Key)i, ctrl.isPressed, ctrl.wasPressedThisFrame, frame);
+                    }
+                }
+            }
+            if (_blockedPad != 0)
+            {
+                if (p == null) _blockedPad = 0;
+                else
+                {
+                    bool sameFrame = frame == _blockedFrame;
+                    ushort held = ReadPadButtons(p, includePressedThisFrame: false);
+                    ushort fresh = sameFrame ? (ushort)0 : ReadPadButtons(p, includePressedThisFrame: true, onlyPressedThisFrame: true);
+                    _blockedPad = (ushort)(_blockedPad & held & ~fresh);
+                }
+            }
+        }
+
+        /// <summary>True while <paramref name="key"/> is still withheld after a capture release or text-field blur.</summary>
+        internal static bool IsKeyBlocked(Keyboard? k, Key key)
+        {
+            int code = (int)key;
+            if ((uint)code >= (uint)BlockedKeys.Length || !BlockedKeys[code] || k == null) return false;
+            var ctrl = k[key];
+            return IsKeyBlocked(key, ctrl.isPressed, ctrl.wasPressedThisFrame, Time.frameCount);
+        }
+
+        internal static bool IsKeyBlocked(Key key, bool isPressed, bool wasPressedThisFrame, int frame)
+        {
+            int code = (int)key;
+            if ((uint)code >= (uint)BlockedKeys.Length || !BlockedKeys[code]) return false;
+            if (!isPressed || (frame != _blockedFrame && wasPressedThisFrame))
+            {
+                BlockedKeys[code] = false;
+                if (_blockedKeyCount > 0) _blockedKeyCount--;
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>The action's key went down this frame while hotkeys are free and not withheld from a release.</summary>
+        internal static bool PressedFree(GameHost? host, FfxuAction a, bool allowPcMenu = false) =>
+            PressedFree(host, Keyboard.current, a, allowPcMenu);
+        internal static bool PressedFree(GameHost? host, Keyboard? k, FfxuAction a, bool allowPcMenu = false)
+        {
+            if (k == null || !HotkeysFree(host, allowPcMenu)) return false;
+            var key = KeyOf(a);
+            return key != Key.None && k[key].wasPressedThisFrame && !IsKeyBlocked(k, key);
+        }
+
+        /// <summary>The action's key is held while hotkeys are free and not withheld from a release.</summary>
+        internal static bool HeldFree(GameHost? host, FfxuAction a) => HeldFree(host, Keyboard.current, a);
+        internal static bool HeldFree(GameHost? host, Keyboard? k, FfxuAction a)
+        {
+            if (k == null || !HotkeysFree(host)) return false;
+            var key = KeyOf(a);
+            return key != Key.None && k[key].isPressed && !IsKeyBlocked(k, key);
+        }
+
+        /// <summary>A pad hotkey button (e.g. <see cref="PadRightStick"/>, <see cref="PadLeftStick"/>) went down this
+        /// frame while hotkeys are free and not withheld from a release.</summary>
+        internal static bool PadPressedFree(GameHost? host, Gamepad? pad, ushort buttonBit)
+        {
+            if (pad == null || !HotkeysFree(host)) return false;
+            var ctrl = PadControl(pad, buttonBit);
+            return ctrl != null && ctrl.wasPressedThisFrame && !IsPadBlocked(buttonBit, ctrl.isPressed, ctrl.wasPressedThisFrame, Time.frameCount);
+        }
+
+        /// <summary>A pad hotkey button is held while hotkeys are free and not withheld from a release.</summary>
+        internal static bool PadHeldFree(GameHost? host, Gamepad? pad, ushort buttonBit)
+        {
+            if (pad == null || !HotkeysFree(host)) return false;
+            var ctrl = PadControl(pad, buttonBit);
+            return ctrl != null && ctrl.isPressed && !IsPadBlocked(buttonBit, ctrl.isPressed, ctrl.wasPressedThisFrame, Time.frameCount);
+        }
+
+        internal static bool IsPadBlocked(ushort bit, bool isPressed, bool wasPressedThisFrame, int frame)
+        {
+            if ((_blockedPad & bit) == 0) return false;
+            if (!isPressed || (frame != _blockedFrame && wasPressedThisFrame))
+            {
+                _blockedPad &= (ushort)~bit;
+                return false;
+            }
+            return true;
+        }
+
+        private static ButtonControl? PadControl(Gamepad p, ushort bit) => bit switch
+        {
+            PadLeftStick => p.leftStickButton,
+            PadRightStick => p.rightStickButton,
+            _ => null,
+        };
+
+        private static ushort ReadPadButtons(Gamepad p, bool includePressedThisFrame, bool onlyPressedThisFrame = false)
+        {
+            ushort mask = 0;
+            if (PadActive(p.leftStickButton, includePressedThisFrame, onlyPressedThisFrame)) mask |= PadLeftStick;
+            if (PadActive(p.rightStickButton, includePressedThisFrame, onlyPressedThisFrame)) mask |= PadRightStick;
+            return mask;
+        }
+
+        private static bool PadActive(ButtonControl b, bool includePressedThisFrame, bool onlyPressedThisFrame) =>
+            onlyPressedThisFrame ? b.wasPressedThisFrame : (b.isPressed || (includePressedThisFrame && b.wasPressedThisFrame));
     }
 }

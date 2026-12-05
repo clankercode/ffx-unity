@@ -265,3 +265,157 @@ really sleeps.
   the executor's floor (arena access and dispatch), not one function. Faster ports are ffx-rust's work.
 - **`Sg_CanSpeedUp`** refuses catch-up on some maps (Kilika's woods) by design: there a frame over 33 ms always slows
   the game, so those maps need the frame under 33 ms, which they now have.
+
+## Unity's frame at HEAD (lane B71)
+
+Measured 2026-12-06 on x-left: `--exclusive`, 1920×1080 fullscreen, the bench's 10-second uncapped
+window (`docs/dev-tools.md`, "Standalone options"). Every run's "GPU during the run" line showed
+other processes at 2.0-2.3% of the GPU. Box CPU was 26-34% except where noted (above ~40% counts as contended). The HEAD
+numbers are from the a8d0d8c player (ffxu-dev 6008f0a plus the bench changes). Targets (REQUIREMENTS, design §12):
+Classic at least 160 fps, Remastered at least 100 fps, frame mean at most 6.5 ms, 1% low above 100 fps (frame p99 under
+10 ms), no frame over 33 ms outside map loads.
+
+**Work** is the main thread's player loop less Unity's frame-limit sleep and present waits
+(`main_work_minus_present_wait`). **Render** is Unity's render thread and **GPU** the GPU frame. The gap between frames
+is beside them only. All values are ms.
+
+### Every scene, both looks (HEAD, two runs each)
+
+Classic:
+
+| scene | fps r1 / r2 | work mean/p95/p99 | render mean/p99 | GPU mean/p99 | draws | GC/s | gap p99/max |
+|---|---|---|---|---|---|---|---|
+| Besaid beach (save 7) | 255 / 257 | 3.67/8.38/9.06 | 0.69/1.10 | 1.96/2.00 | 201 | 0.0 | 9.11/41 |
+| Besaid walk, room change | 343 / 343 | 2.75/3.54/9.09 | 0.58/1.00 | 1.64/2.08 | 163 | 2.1 | 9.20/158 |
+| Luca (save 22), r1 only | 239 / 216 | 3.99/9.03/10.01 | 0.62/1.03 | 1.67/1.84 | 213 | 1.2 | 10.26/75 |
+| Battle (save 7) | 307 / 313 | 3.03/4.59/5.16 | 0.73/1.19 | 1.88/1.92 | 264 | 0.1 | 5.46/36 |
+| kami01, 2D room (dev 52) | 222 / 222 | 4.37/9.56/10.24 | 0.54/0.93 | 1.24/1.29 | 202 | 0.1 | 10.32/50 |
+| Valefor summon (dev 12, battle 34) | 319 / 314 | 2.94/5.33/6.43 | 0.72/1.19 | 1.77/2.45 | 197 | 0.3 | 6.66/45 |
+
+Remastered (default preset):
+
+| scene | fps r1 / r2 | work mean/p95/p99 | render mean/p99 | GPU mean/p99 | draws | GC/s | gap p99/max |
+|---|---|---|---|---|---|---|---|
+| Besaid beach (save 7) | 219 / 222 | 4.19/9.35/10.15 | 0.84/1.36 | 2.98/4.02 | 313 | 0.1 | 10.29/44 |
+| Besaid walk, room change | 263 / 268 | 3.43/4.36/21.63 | 0.87/1.35 | 2.39/4.49 | 236 | 3.0 | 21.70/172 |
+| Luca (save 22) | 232 / 234 | 4.04/9.27/10.35 | 0.74/1.17 | 2.33/2.61 | 261 | 1.2 | 10.47/75 |
+| Battle (save 7) | 283 / 284 | 3.27/4.81/5.40 | 0.87/1.33 | 2.38/3.46 | 309 | 0.1 | 5.65/36 |
+| kami01, 2D room (dev 52) | 212 / 213 | 4.50/9.59/10.46 | 0.69/1.41 | 2.82/2.94 | 611 | 0.1 | 10.51/34 |
+| Valefor summon (dev 12, battle 34) | 288 / 293 | 3.17/5.67/6.86 | 0.83/1.30 | 2.19/2.74 | 240 | 0.3 | 7.07/33 |
+
+Values are the mean of the two runs. The repeats agree within 1-3%. The exception is Classic Luca r2 (216 vs 239 fps):
+x-left's CPU was at 43% during it, so that row gives r1 only. Per-frame managed allocation (`gc_alloc_kb_per_frame`)
+is unavailable on the release Mono player (`GC.GetAllocatedBytesForCurrentThread()` returns 0 on Mono; the profiler
+counter requires a development player). `GC/s` is Unity's Mono Gen-0/1/2 collections (0.0-0.3/s in steady scenes,
+1.2-3.0/s in Luca and during room changes).
+
+What it says:
+
+- **Both looks clear their fps targets and the 6.5 ms mean everywhere.** Classic runs at 222-343 fps, Remastered at
+  212-293 fps.
+- **Every scene is bound by the main thread, not the GPU.** Work is 3-4.5 ms against a render thread under 0.9 ms and
+  a GPU at 1.2-3.0 ms.
+- **The 1% low is the miss.** Besaid, Luca and kami01 sit at a work p99 of 9-11 ms in both looks, about 100 fps.
+- **The spikes are the game's updates.** Work is bimodal. The frames that take a new game update (30 a second)
+  carry 8.4-9.4 ms of work, p99 10-11.3 (Remastered, the runs below). The frames between only interpolate, at about
+  3 ms (bench fields `work_update_frames` and `work_between_frames`).
+- **Besaid walk's p99 is its room change** (bsil00 → bsil02) inside the window. In Remastered that change costs one
+  frame of 61 ms in `FoliageRuntime`'s room set-up, and one of 60-103 ms of async continuations
+  (`ScriptRunDelayedDynamicFrameRate`). Map-load frames are exempt from the 33 ms rule.
+
+### Where an update frame's time goes
+
+The release player has no per-script profiler markers. The bench wraps Unity's loop systems; for diagnosis, scratch
+builds (never committed) wrapped each script's `LateUpdate` and the suspects inside it in `BenchProbe` spans. Those
+runs were hidden on x-boss, which is faster than x-left, so only the shares count. The p99 is the update frame's cost;
+the mean is spread over every frame. ms, mean/p99 per frame, before the fixes:
+
+| item | Classic Besaid | Classic kami01 | Remastered Besaid | owner file |
+|---|---|---|---|---|
+| characters: bone locals twice + setting bones | 0.23/1.12 | 0.32/2.12 | 0.25/1.26 | `StateView3D.cs` (BoneDriver) |
+| effects capture (FX.DrawTick): build p99 1.4-1.7, blended upload 0.8-0.9, read 0.5 | 0.12/1.98 | 0.02/0.28 | 0.15/2.25 | `Effects/EffectDrawView.Rendering.cs` |
+| cloth | 0.01/0.17 | 0.10/1.59 | 0.01/0.20 | `Effects/ClothView.cs` |
+| blob shadows (skeleton copy each frame) | 0.12/0.26 | 0.21/0.46 | | `Look/GroundShadows/GroundShadowView.cs` |
+| map objects, all placed each frame (43 of 73 parts at Besaid never move) | 0.17/0.39 | | 0.17/0.38 | `StateView3D.cs` (UpdateObjects) |
+| `GameStateView.Actors()` rebuilt for each caller | 0.07/0.13 | 0.06/0.11 | | `GameStateView.cs` |
+| Unity FinishFrameRendering | 0.59/1.29 | 0.51/1.22 | 0.77/1.71 | engine |
+| Unity UpdateAllRenderers + skinned meshes | 0.16 | 0.35 | 0.17 | engine |
+
+The scripts run on Mono (the Linux IL2CPP module isn't installed), so plain C# loops over bones, vertices and cloth
+points are several times slower than compiled code.
+
+### Cost by feature (Remastered Besaid; HEAD + bench split, 7c597ba; two runs each)
+
+| run | fps | work mean/p99 | update frames mean/p99 | render mean | GPU mean/p99 | draws |
+|---|---|---|---|---|---|---|
+| Remastered Besaid, all on | 224 | 4.15/10.13 | 8.90/11.22 | 0.84 | 2.95/4.01 | 312 |
+| shadows and blob shadows off | 244 | 3.77/9.51 | 8.68/10.20 | 0.77 | 2.67/3.57 | 206 |
+| foliage off | 239 | 3.92/9.73 | 8.77/10.35 | 0.77 | 2.59/2.85 | 306 |
+| anti-aliasing (SMAA) off | 233 | 4.02/9.87 | 8.87/10.52 | 0.76 | 2.81/3.80 | 310 |
+| remastered effects off | 226 | 4.08/9.47 | 8.37/10.05 | 0.84 | 2.93/4.02 | 312 |
+| smooth 3D off | 235 | 3.95/8.57 | 7.70/9.24 | 0.83 | 2.85/4.02 | 312 |
+| Remastered kami01, all on | 211 | 4.54/10.36 | 9.41/11.22 | 0.68 | 2.83/2.93 | 617 |
+| flora and foliage off (kami01) | 213 | 4.51/10.29 | 9.41/11.34 | 0.67 | 2.83/2.93 | 618 |
+
+Each feature's cost in Remastered Besaid (all on, less the feature off):
+
+| feature | work | GPU mean | note |
+|---|---|---|---|
+| shadows (R7) + blob shadows (B57) | +0.38 | +0.28 | 106 draws: the shadow map's casters |
+| foliage (R6) | +0.23 | +0.36 | GPU p99 +1.2 ms: the grass's heavier frames |
+| anti-aliasing (SMAA, B63) | +0.13 | +0.14 | |
+| smooth 3D (B36) | +0.20 | +0.10 | p99 +1.6: blending the effects capture in each update frame (blended upload, starts) |
+| remastered effects (R1) | +0.07 | +0.02 | |
+| flora (R9) at kami01 | +0.03 | 0.00 | a 2D room: nothing grows |
+| blob shadows (B57), Classic kami01 | +0.48 | +0.07 | 3 + 3 alternating runs, 54f4821a: 235 vs 268 fps |
+
+### What this lane fixed (one commit each)
+
+Before and after on x-left, exclusive, same scene. Values are work mean/p99 (fps):
+
+| fix | scene | before | after |
+|---|---|---|---|
+| **Bones reuse the last update's locals as the past** (257f0e1a, `StateView3D.cs` BoneDriver): each update worked out every bone's local pose twice, the second time for the update before, which the last decode had already done. | Classic Besaid | 3.85/9.67 (245) | 3.62/8.41 (259) |
+| | Classic kami01 | 4.37/10.12 (222) | 4.16/8.74 (232) |
+| | Remastered Besaid | 4.15/10.13 (224) | 4.04/9.24 (230) |
+| **Cloth measures its motion only for the effects check** (54f4821a, `Effects/ClothView.cs`): two inverse matrices a character and two transforms a cloth point every update, for numbers only `--selftest-effects` reads. | Classic kami01 | 4.16/8.74 (232) | 4.07/8.21 (237) |
+
+Both together, against HEAD:
+
+| scene | HEAD work mean/p99 (fps) | after (54f4821a + ffxu-dev) |
+|---|---|---|
+| Classic Besaid | 3.67/9.06 (256) | 3.67/8.25 (255) |
+| Classic Luca | 3.99/10.01 (239, r1) | 3.73/8.56 (254) |
+| Classic kami01 | 4.37/10.24 (222) | 4.11/8.57 (235) |
+| Remastered Besaid | 4.19/10.15 (221) | 4.05/9.22 (229, 2 runs) |
+| Remastered Luca | 4.04/10.35 (233) | 3.88/9.00 (242) |
+| Remastered kami01 | 4.50/10.46 (212) | 4.17/8.57 (228) |
+
+Every Classic and Remastered scene now has a work p99 under 10 ms, so the 1% low clears 100 fps (room changes
+excepted). The full after table (one run each) is in `.scratch/frame-audit/REPORT.md` on the lane branch. Checks:
+`tools/xleft.sh sweep 7 15 27` exact 3/3; EditMode 1269 of 1276 passed, 0 failed (7 skipped);
+`--selftest-effects --devsave=7` PASS with cloth still measured.
+
+### Follow-ups, by gain
+
+1. **The effects capture rebuild, about 2 ms of each update frame** in effect-heavy rooms
+   (`Effects/EffectDrawView.Rendering.cs`: `ReadCapture`, `Build`, `Sanitise`, `UploadBlended`). Read and build off the
+   main thread on a job or worker, then upload on the main thread only. Merge `Sanitise` into the build loop (one pass
+   over the vertices, not two). The biggest share of an update frame's spike.
+2. **IL2CPP for the Linux and Windows players** (build settings, `tools/unity.sh` build; the Linux IL2CPP module needs
+   installing). The hot paths are plain C# loops on Mono. Expect a large cut on every update frame; it needs a measured
+   trial and a check that native plug-in calls and reflection-based settings survive stripping.
+3. **Spread BoneDriver over the frames between updates, or move it to jobs** (`StateView3D.cs`). After fix 1, posing
+   is still 1-2 ms of each update frame (probe p99). `Locals` could run for the next update on the frames between,
+   or as a Burst job over all characters.
+4. **Blob shadows, 0.45-0.5 ms of every Classic frame at kami01** (`Look/GroundShadows/GroundShadowView.cs`): it copies
+   every caster's skeleton lists and reads every bone's world position each frame. Keep each caster's bone transforms
+   once per model, read only the 5-6 bones the shape uses, and rebuild shapes only when an update arrives or the root
+   moved.
+5. **Remastered room change: foliage set-up 61 ms in one frame** (`Look/Foliage/FoliageRuntime.cs`, `SetRoom`), plus
+   60-103 ms of async continuations on the room's first frames. Map-load frames are exempt, but a 61 ms stall is a
+   visible hitch; spread the set-up over frames, or do it behind the load.
+6. **Map objects re-placed every frame** (`StateView3D.cs`, `UpdateObjects`, 0.17 ms/frame at Besaid): skip parts
+   whose world matrix matches the update before once their transform holds it.
+7. **`GameStateView.Actors()` rebuilt for each caller** (`GameStateView.cs`; characters, cloth, blob shadows, cameras,
+   map; 0.06 ms/frame): cache it per frame.
