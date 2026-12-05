@@ -161,7 +161,7 @@ namespace FFXU.Runtime.Effects
             if (!_atActive) return;
             _atLatest.Clear();
             for (int i = 0; i < Capture.Draws.Count; i++)
-                if (AlwaysAtOne.Effect(_owners.IdAt(i, _level))) CopyDraw(Capture, Capture.Draws[i], _atLatest);
+                if (AlwaysAtOne.Effect(_owners.IdAt(i, _level)) && !FallTaken(_owners.IdAt(i, _level))) CopyDraw(Capture, Capture.Draws[i], _atLatest);
             double ticks = TicksOf(Capture.Update, state);
             if (_atLatest.Draws.Count == 0) { AtOneReset(); return; }
             // the game's clock went back in the same room (a load, a script's pin): start again from this state, or
@@ -348,6 +348,9 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < _atParts.Count; i++)
                 if (_atParts[i].Pass == pass) cmd.DrawMesh(_atMesh, Matrix4x4.identity, _atParts[i].Material, i);
         }
+
+        /// <summary>Lane R10: a fall the falling-water look draws instead (never kept here).</summary>
+        private bool FallTaken(string id) => _fallsHidden && Looks.FallingWater.FallingWaterRules.Effect(id);
 
         /// <summary>Whether Build leaves draw <paramref name="id"/> out: a listed effect while it plays on its own clock.</summary>
         private bool AtOneSkips(string id) => _atActive && AlwaysAtOne.Effect(id);
