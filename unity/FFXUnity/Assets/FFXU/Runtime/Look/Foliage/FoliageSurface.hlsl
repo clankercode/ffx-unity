@@ -1,0 +1,47 @@
+// Lane R6: the classic map surface with the foliage look around it. ClassicSurface.hlsl is included unchanged (its
+// Vert and Frag do all of the game's own work: UVs, morphs, fog, the tone curve); this file moves the vertex after
+// it and shades the pixel after it. Per-vertex motion data comes from a vertex stream the foliage runtime adds to
+// its copy of the plant's mesh (TEXCOORD7: x bend weight, y seed, z sway in world units, w kind).
+#include "Assets/FFXU/Runtime/Shaders/ClassicSurface.hlsl"
+#include "Assets/FFXU/Runtime/Look/Foliage/Foliage.hlsl"
+
+// x: motion scale (0 still .. 1), y: translucency, z: variation (set once a frame by FoliageRuntime)
+float4 _FoliageLook;
+
+struct FoliageAttributes
+{
+    float3 p : POSITION; float3 n : NORMAL; float4 tangent : TANGENT; float2 uv : TEXCOORD0; float2 uv1 : TEXCOORD1;
+    float2 colourRG : TEXCOORD2; float2 colourBA : TEXCOORD3; float4 colour : COLOR;
+    float4 foliage : TEXCOORD7;
+};
+
+struct FoliageVaryings
+{
+    float4 clip : SV_POSITION; float4 uv : TEXCOORD0; float3 world : TEXCOORD1; float3 normal : TEXCOORD2;
+    float3 tangent : TEXCOORD3; float4 colour : COLOR;
+    float4 foliage : TEXCOORD5;
+};
+
+FoliageVaryings FoliageVert(FoliageAttributes i)
+{
+    Attributes a;
+    a.p = i.p; a.n = i.n; a.tangent = i.tangent; a.uv = i.uv; a.uv1 = i.uv1;
+    a.colourRG = i.colourRG; a.colourBA = i.colourBA; a.colour = i.colour;
+    Varyings c = Vert(a);
+    FoliageVaryings o;
+    float3 world = c.world + FoliageMotion(c.world, i.foliage.x, i.foliage.y, i.foliage.z) * _FoliageLook.x;
+    o.world = world;
+    o.clip = TransformWorldToHClip(world);
+    o.uv = c.uv; o.normal = c.normal; o.tangent = c.tangent; o.colour = c.colour;
+    o.foliage = float4(i.foliage.x, i.foliage.y, i.foliage.w, 0);
+    return o;
+}
+
+float4 FoliageFrag(FoliageVaryings v) : SV_Target
+{
+    Varyings c;
+    c.clip = v.clip; c.uv = v.uv; c.world = v.world; c.normal = v.normal; c.tangent = v.tangent; c.colour = v.colour;
+    float4 colour = Frag(c);
+    colour.rgb = FoliageShade(colour.rgb, v.world, v.normal, v.foliage.x, v.foliage.y, v.foliage.z, _FoliageLook.y, _FoliageLook.z);
+    return colour;
+}

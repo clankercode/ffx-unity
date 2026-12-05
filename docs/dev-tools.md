@@ -9,12 +9,14 @@
   - **Game**: the game's camera, as always.
   - **Free**: the game is held at its frame boundary and gets no input; WASD move, Q/E go down/up, the mouse looks, Shift is ×4; on a pad the left stick moves, the right stick looks, the triggers go down/up and L3 is fast. Leaving Free lets the game go on from the update it was held at, with its own camera.
   - **Third person**: behind and above the party leader, following with smoothing; the boom is pulled in at the room's walls (the walk mesh's floor field) and in front of its plants, rocks and overhangs: while Third person is on, the drawn room's own triangles stand as mesh colliders on layer 30 (baked off the main thread once a room, colliding with nothing else, removed when the mode ends), and a sphere cast from the leader stops the boom at them; it is let out again over about a third of a second. The mouse or the right stick orbits, the wheel zooms (also the menu's distance row).
-  - **First person**: at the leader's eyes (their highest bone), the leader's model and what they hold hidden; the mouse or right stick looks.
+  - **First person**: at the leader's eyes (the highest bone their drawn skin follows; the snapshot also sends elements no skin uses, which stood about a foot above Tidus's head), the leader's model and what they hold hidden; the mouse or right stick looks. Standing, the leader turns to face where the view looks (lane B39; Settings › Controls › "First person turns the leader", on by default; `--first-person-turn=on|off` for a run). FFXU asks for the view's heading each frame (`ffxu_set_player_heading`, `native/include/ffx_unity_heading.h`). At the frame boundary the native core writes it as the player's direction (`+0x168`, what `Ch_SetDir` sets). It writes only while the player has the control (the script context's control bit, as the snapshot's `PlayerControl`, and no battle), stands (speed 0) and has no stick or d-pad level up and no fixed direction. The game then turns the facing to it at its own standing rate (`Ch_MoveMotion`). Walking, the game's own steering sets the direction from the turned input, so he faces the walk: forward is the view, and a strafe faces the strafe until he stops. A suspended First person (a menu, a message, a scene, a battle) and every other mode ask nothing, so he keeps his heading. Entering First person starts the view where he faces.
   - In Third and First person the player walks as usual: the game steers by its own camera, so the arrows, the d-pad and the left stick are turned into the game camera's frame before the game reads them (`GameInput.Turn`). The stick turns exactly; the arrows and d-pad go to the nearest of the eight directions the game reads (within 22.5°).
   - The game's camera wins in battles, scenes without the player's control, movies, menus, rooms drawn in 2D and room changes: Third and First person show the game's camera there ("game camera: battle" in the row) and come back half a second after the game hands the control back. The mouse is locked while a mode other than Game looks with it.
   - **What the own cameras show** (lane B35): the game hides characters for its own camera (`Ch_CullByDistance` sets hide bits 0x08, outside its view, and 0x20, beyond the character's clip distance `+0x174`, only when nothing else hides them). In Free, Third and First person a character hidden only that way is drawn (`GameStateView.CulledByGameCamera`); every other reason the game has still holds (the script's hide byte, `flags2` 0x20, alpha, a parked matrix, magic 0x13c/0x280/0x245/0xa8 and character 0x5075), and Unity's frustum culling decides the view. Distance: everything the game keeps loaded is drawn; the game's clip distance is not applied from our camera. Scene meshes need nothing: their `drawn` (the draw link) is set by the group mask, `setMeshVisible` and the 2D layers, never by the camera, whose frustum test runs later in the renderer. With the game's camera nothing changes. `--game-camera-cull` keeps the old rule in every mode. `--selftest-camera-cull --devsave=8 --assume-focus [--cull-clip=DIR] [--cull-cost=S]` (Besaid village) turns Third person to the side where most game-culled characters are in view and takes pictures with the old rule and the new at the same update (they must differ by at least 200 pixels), then in Free (turned to its best view the same way), and keeps every frame of a walk with the view turned; it also checks, every frame of the run, that no game-culled character is drawn against the mode drawn (the mode is decided in `CameraModes.Update`, before the characters are shown). Bones and motion stay live for a culled character (`Ch_CalcMain` clears 0x08/0x20 before its motion step), but the game runs no cloth for it (`Ch_DrawMain`'s last walk skips a nonzero hide byte), so its hair and cloth hang skinned until the game's own camera sees it.
-  - `--selftest-ops-cameras --devsave=7 --assume-focus [--ops-clip=DIR] [--ops-cost=S] [--battle=F,G,N]` checks the lot on the game: one tap reaches the game, a double tap opens and closes the menu and keeps the arrows and Enter from the game, Free moves the camera with the update fixed, Third looks all around the leader (8 directions) and the room never stands between the camera and the leader, Third and First follow the leader and walk forward away from the view turned a quarter from the game's, and a battle suspends Third person and its end brings it back. Every step fails after 5 s without progress. `--ops-clip` keeps every frame at 60 fps of each part, `--ops-cost` the modes' cost per frame.
+  - `--selftest-ops-cameras --devsave=7 --assume-focus [--ops-clip=DIR] [--ops-cost=S] [--battle=F,G,N]` checks the lot on the game: one tap reaches the game, a double tap opens and closes the menu and keeps the arrows and Enter from the game, Free moves the camera with the update fixed, Third looks all around the leader (8 directions) and the room never stands between the camera and the leader, Third and First follow the leader and walk forward away from the view turned a quarter from the game's, and a battle suspends Third person and its end brings it back. Every step fails after 5 s without progress. It also checks First person turning the leader (lane B39; `--ops-no-turn` leaves this part out). Standing, a view turned 90° and then 180° must turn him to within 6° without a step. Confirm with the view turned away from the nearest person must start nothing, and turned to them it must start a talk. After a walk, Game and Third person must show him facing where the view looked. With the setting off he must not turn. `--ops-clip` adds `turn-third/` (the turn seen from Third person) and `turn-*.png`. `--ops-clip` keeps every frame at 60 fps of each part, `--ops-cost` the modes' cost per frame.
+  - `--selftest-ops-cameras=quick --devsave=7 --assume-focus` (lane T1, `OpsCamerasQuickTest`) is the progress build's short version: the operations menu opens and closes, Free moves with the game held and the game runs on after, and Third and First person are drawn, the leader walks and they leave for Game (First hides the model). Each mode once, no battle and no look-around, in well under 90 s; the same 5 s stall rule. Lanes changing the cameras run the full check.
 - `--selftest-resume-control` (with `--loadpack=SAVE` or `--devsave=N`, and `--assume-focus` on a hidden run) waits for the field with the player's control and the game's camera, holds the up arrow for 1 s through a virtual keyboard and fails if the leader walked under 2 units. Each step logs what holds the input (`GameHost.InputState`: focus, captors, pause holds, `GameInput`'s captured, HoldAll, Turn, blocked keys). `--resume-cycle` retries a stuck walk after the camera modes are cycled (Free, Third, Game). Lane B42: `GameInput.Turn` started every session as the zero vector (it was set from `TurnIdentity` before that was initialised), which turned every arrow into nothing in the game's camera until a camera mode's change.
+- `--selftest-movie-close` (with a save that reaches a movie: `--loadpack=SAVE --pose-watch=S --pose-tap`, e.g. the Wakka and Lulu movie `ILL_us` from just before it, at `--speed=4`) watches FFXU's movie view against the game's own movie and fails when the view stands more than 3 s after the game's movie went; it passes once the view closed and the game ran 10 updates on. `--movie-unfocus=S` takes the window's focus for S seconds a few seconds in (`GameHost.ForceFocusForTest`, which works under `--assume-focus`). `--movie-trace` logs the view's and the game's movie state every 2 s. Lane B42: the view now also lets its movie go when the game names another movie or none for 1 s, or stops it before its picture came up (`MovieView.GoneFromGame`): before, either left the black backdrop over the game for good.
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
 
 ## Display and the load prompt
@@ -33,13 +35,44 @@ A chosen resolution, window mode and monitor are kept in `settings.json` (`Width
 - `--pose-watch=S` follows a `--loadpack` scene for S seconds instead, with a report after each map change (`--pose-tap` confirms through the talking). With `--pose-tap`, `--pose-fight` also has each fighter attack the first target in a battle, to watch a scene past it. It changes what the game does, so it is opt-in and for a run's own data folder only. It fails within 5 s if a command window stops responding to its presses.
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 - `--pose-size` also measures each shown fiend's and aeon's size every 2 s: the spread of its posed bones in the game against the spread of the bones drawn (`ffx pose: size ... ratio R ... ok|DIFFERS`). The run fails if any ratio is more than 10% from 1, or if no fiend or aeon was measured. With `--pose-size`, the run also fails within 5 s if the game's update counter stops.
-- `--pose-clip=N` (lane B40, with `--pose-closeup` and `--pose-shots`): the first close-up also keeps N frames at 60 fps (`clip-NAME/NNNN.jpg`, read back without stalling the game, with `clip.csv` giving each frame's update and real time), the camera turning half way round the head; make a video with `ffmpeg -framerate 60`. Run it windowed on x-left (the GPU box).
+- `--pose-clip=N` (lane B40, with `--pose-closeup` and `--pose-shots`): the first close-up also keeps N frames at 60 fps (`clip-NAME/NNNN.jpg`, read back without stalling the game, with `clip.csv` giving each frame's update and real time), the camera turning half way round the head; make a video with `ffmpeg -framerate 60`. Run it windowed on x-left (the GPU box). With `--pose-watch=S` (and `--pose-shots`, no `--pose-closeup`), `--pose-clip=N` keeps N frames at 60 fps of the scene itself (`watch-clip/NNNN.jpg` and `clip.csv`), and `--pose-watch-actor=MODEL` writes a per-update bone and cloth trace (`trace-MODEL.txt`).
 
 **Character size.** A model is drawn at the size in its root matrix, as the game's own drawing does (`StateView3D.RootScale`). Checked in a picture on a real GPU: Valefor, 4.00, beside Yuna in battle 34. Known, not verified in a picture: `f010` in `mcfr11` (developer save 80), whose root matrix gives 1.30. A bone the game doesn't pose in an update (its element left at the identity) is put back to its rest pose, and its children are placed under that pose. It doesn't keep the last pose it was given. Klikk (`m158`) poses element 1 in Baaj's cutscene but not in its battle; keeping the stale pose drew it about twice its size, or off screen at near cameras. The Al Bhed's guns, whose bones are never posed, were drawn only in part the same way. A zero element (the game hides that part) shrinks to a point at its place.
 
 **Hidden parts.** The game hides a character's model parts with each model's hide flag (`Ch_ModelSetHide`: Rikku's face with goggles after Klikk, `Native_7080_ChrSetAltParts`, and any part with `Native_5054_ChrSetPartHide`). The state API's snapshot has no such flag, so the native core reads it for the drawn update (`ffxu_hidden_parts`, `native/include/ffx_unity_parts.h`). `HiddenParts` then cuts away the submeshes of those model ids (the importer's `ffx_model_id`) with a per-submesh `_AlphaThreshold` above any alpha. The pose reports log `hidden models ... (applied ...)` and each part's state (`parts [model on|off bounds]`).
 
 **Goggle lenses** (lane B40). A character material of the game's blended glass variant (`ALPHA_ENABLED` with `SPECULAR_SUGIMOTO`: Rikku's goggle lenses, c041 material 1, and eleven more across the cached models) is drawn as the game's `Transparent` pass draws it: blended (SRC_ALPHA, INV_SRC_ALPHA) with depth write, after the opaque character parts, and still cut at its `AlphaThreshold` (`ClassicMaterials.IsCharacterGlass`, the `FFX_CHAR_GLASS` variant of the character shader). The lens texture's alpha runs 0.51 to 1, so the eyes show through tinted glass; before, the lenses were drawn solid. Every other character material, the other 86 `ALPHA_ENABLED` ones (hair cards among them) included, stays opaque with the alpha test, as gd-ffx draws them; blending those as the game does is a separate backlog item.
+
+## Turn-bar avatars
+
+Each battler in the turn-order bar is its own model drawn live into a disc (`BattlePortraits`). The party are framed on
+their head bones. Every fiend and aeon gets one of four framing modes (lane B37, `PortraitFraming`), decided once per
+model and logged as `ffx portraits: chr mNNN framed MODE (by shape|by model; ...)`:
+
+- **humanoid**: head and shoulders, for a body taller than it is long with its head on top (Qactuar, Sinspawn Echuilles).
+- **quadruped**: the head and the front of the body, seen from the side and a little in front, for a long body with its
+  head towards one end (Dingo, Melusine, Kusariqqu, Condor).
+- **midpoint**: the middle 80% of the body each way, for round or odd bodies (Larva, flans, Aerouge, Buer, Lord Ochu,
+  Geosgaeno, Sinspawn Geneaux); a head point on the body (a flan's face) stays in the picture.
+- **frame-all**: all of it, for bodies whose drawn parts fill little of their box (the elementals' orbs), and for a tall
+  curve whose head point is its tip (Geneaux's tentacles).
+
+Shape decides from about 190 of the model's own vertices, posed each frame: height against length, where the game's head
+point lies along the body and up it, and how much of the body's box its parts fill. A short table by model id
+(`PortraitFraming.ByModel`) names the owner's two: the Larva (m209, midpoint) and the Gold Element (m080, frame-all). The
+picture is then fit to the mode's part of the posed body as the portrait camera sees it, so it is centred on it. Every
+avatar, the party's and the aeons' included, has a light outline against its flat backdrop.
+
+`--selftest-portraits --devsave=N --battle=F,G,N [--portrait-large] [--portrait-shots=DIR]` starts that battle, waits for
+every avatar, and saves each one as the bar shows it (`DIR/F-G-N-INDEX-NAME.png`), the avatar texture and the screen.
+It logs each slot's framing (`framed MODE`, the body's box and where the head point is in it) and how the model fills
+its disc: the share, by quarter, where the filled pixels' middle is (in radii from the centre) and how far they span.
+Developer save 51 with `--battle=34,0,0` is the owner's Thunder Plains picture (the Larva and the Gold Element); `34,0,1`
+to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
+
+- `--portrait-mode=humanoid|quadruped|midpoint|frame-all` frames every fiend and aeon in one mode;
+- `--portrait-mode=legacy` keeps lane B28's framing (face part, else head point);
+- `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody.
 
 ## Ragdoll check
 
@@ -160,6 +193,19 @@ tools/xleft.sh run --timeout 300 -- --devsave=52 --language=en --assume-focus --
 
 Measure frame rates with a GPU run on x-left (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
 
+### Always 1× (lane B43)
+
+The always-1x list (`Runtime/AlwaysAtOne.cs`) names the effects that play at the game's normal rate whatever the game speed: the Besaid temple's flames (`bsyt03-fp0`..`fp4`) and the Besaid falls (`bsil05_a-fp*` in battle, `bsil05-fp*` in the field). An effect's id is `<level>-fp<n>` (its room or battle map, and its field program); the room check lists every drawn effect's id, its draws, vertices and textures, and whether it is on the list. To add one, find its id that way and add an `Entry` with the owner's words as its reason. Settings › Game › "Flickering lights at normal speed" (default on) switches the list; `--always-1x=on|off` sets it for a run.
+
+```sh
+tools/xleft.sh --host x-boss run --headless --timeout 300 -- --loadpack=PACK --language=en --assume-focus \
+  --selftest-room-anim=garuda --battle=8,0,4 --room-anim-speeds=1,1.5,2,4 --room-anim-fps=60 --room-anim-seconds=5
+```
+
+- `--room-anim-speeds=1,4` measures each cap at each game speed. Each measurement reports the game's clock, the logic ticks an update, the light values' changes, and the listed effects' source: how many game ticks a wall second it advanced and how often it jumped to the newest state. The check fails when a speed's listed rate differs from ×1's by more than 10%, when the game's clock did not take the speed, or when nothing on the list was drawn.
+- `--battle=F,G,N` asks for that battle (the encounter table's field record, group and formation) once the walk is done, and measures in it. The Valefor and Garuda battle (`bsil05_50`) is `8,0,4`: field 8 is bsil05, whose one group lists formations 0, 1, 2, 3, 50, 51, 52. `--room-anim-battle-wait=S` waits S seconds after it starts (default 6; 0 records the opening camera sweep). `--room-anim-battle` measures a battle the run starts in.
+- The walk from developer save 8 to room 146 stops at bsvr02 (Tidus against a bed in a hut, step 10) since early December. The owner's save 7 (the great hall) with `--room-anim-walk=146` gets there.
+
 ## Game frames at speed
 
 `--selftest-game-frames=DIR` (with `--devsave=N`) records what every drawn frame showed at each game speed and frame rate cap, to see what steps above ×1. A battle from developer save 7, old drawing against new at each speed:
@@ -238,3 +284,100 @@ The game's message windows fade by the game's own opening and closing: the drawn
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
+
+## Level import (editor only)
+
+An editor tool for finding a room's meshes, materials and textures (lane R6 uses it to find Besaid's foliage). It runs
+`ffx-import --out .scratch/level-import map <level>` on the game found by `FFX_GAME_DIR` (else `tools/find-game.sh`),
+then loads the room's `.glb` with glTFast into a new untitled scene, with the player's classic materials
+(`ClassicMaterials.Apply`), at the player's map scale. Each renderer is named `<mesh> [mat N: <texture file>]`.
+The importer is `FFXU_IMPORT_BIN`, else the shared Cargo target's `release/ffx-import` (build it with
+`cargo build --release -p ffx-import` in `native/`). The code is the editor-only assembly
+`Assets/FFXU/Editor/LevelImport/` (`FFXU.Editor.LevelImport`).
+
+- **FFXU › Level import › Import room...** asks for a level path or name (`/map/bsil/bsil03/`, `bsil03`) and opens the
+  browser when the import is done.
+- **FFXU › Level import › Browser** lists the room's materials: index, texture, effect, alpha mode, blend, two-sided,
+  triangles, renderers, a thumbnail and the foliage census class when `.scratch/foliage/census/<room>.json` exists
+  (`tools/foliage-census.py`). A text filter and a "Foliage only" toggle narrow the list; **Select** selects the
+  renderers that use a material and frames them in the Scene view. The list is kept in memory only: after a script
+  reload, import the room again.
+- **Batch:** one line per material (index, texture, census class, alpha, triangles) and a summary line
+  (`FFXU level import: <room> (<level>): N materials, ...`), then the editor exits 0 (1 on a failure). Through the
+  locks, as `tools/unity.sh` runs the editor (use its mirror, `.scratch/unity-mirror/FFXUnity`, when the project is
+  open in an editor):
+
+  ```
+  flock .scratch/unity.lock tools/capped.sh nice -n 15 unity run <project> --log-file .scratch/level-import.log --no-tail -- \
+      -nographics -executeMethod FFXU.Editor.LevelImport.ImportBatch -ffxuRoom /map/bsil/bsil03/ [-ffxuOut <dir>]
+  ```
+
+**It never ships.** Everything the import writes is in the ignored `.scratch/level-import/` (an `-ffxuOut` under
+`Assets/` is refused), the scene is never saved, and every imported object, mesh, material and texture is marked
+not to be saved. The build guard (`LevelImportBuildGuard`, an `IPreprocessBuildWithReport`) fails any player build when
+an asset under `Assets/` is a `.glb`, `.gltf`, `.dds` or `.ktx2`, or when a scene or anything a scene uses has a path
+through `level-import` or `.scratch`; on a pass it logs `FFXU build guard: no imported level in the build`. The
+EditMode tests `LevelImportGuardTests` cover the rule (`LevelImportGuard.Forbidden`), check the project, and read a
+sample census.
+
+## Foliage census (lane R6)
+
+`tools/foliage-census.py --out .scratch/foliage/census --import-dir <dir of .glb>` (or room `.glb` files as arguments)
+reads rooms exported by `ffx-import map` and scores every material by what it does (alpha cut, blend, two-sided),
+what its texture looks like (the share cut away, how ragged the cut's edge is, the share of green and yellow-green
+texels, saturation) and the shape of its meshes (how upright, how tall). It writes per room a JSON list of every
+material with its measures and class (`leaf-card`, `frond`, `grass-card`, `ground-grass`, `other`), a contact sheet
+of the candidates' textures, and `summary.json`. The thresholds are the runtime's (`Runtime/Look/Foliage/FoliageRules.cs`):
+keep them in step. Everything it writes is derived from the game: keep it under `.scratch/`. The level import's
+browser shows the class next to each material when the room's census JSON exists.
+
+```sh
+export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
+for r in bsil/bsil00 bsil/bsil03 bsvr/bsvr00; do .build/cargo-target/release/ffx-import --out .scratch/foliage/import map /map/$r/; done
+tools/foliage-census.py --out .scratch/foliage/census --import-dir .scratch/foliage/import/map
+```
+
+## Foliage check (lane R6)
+
+`--selftest-foliage=DIR --devsave=N` (dev builds, on the test box): in each room it reaches, the same held frame in
+the classic look and the foliage look (`NN-room-classic.png`, `NN-room-foliage.png`), and `report.txt` with what the
+rules found. `--foliage-walk=20,41` walks on to those maps first (a picture pair in each); `--foliage-turn=DEG` turns
+the third-person camera for the pictures; `--foliage-clip=S` keeps every frame at a 60 fps cap for S seconds while
+the leader walks (`clip/0000.jpg`..., `ffmpeg -framerate 60`); `--foliage-cost=S` measures the look on against off,
+S seconds a phase, uncapped (use `--exclusive`). Fails when a Besaid room has no plant. See
+`Runtime/Look/Foliage/README.md`.
+
+## Progress builds (`tools/release.sh`)
+
+`tools/release.sh NNN SLUG` builds and checks a progress build from the checkout's HEAD; `tools/release.sh --publish
+NNN SLUG` then writes `/data/progress/ffxu/NNN-SLUG/` (`FFXU_PROGRESS_ROOT` moves it). `--dry-run` prints the plan,
+with what will be skipped and why, without building; `--full` runs every step. The lead writes the README text
+(`.scratch/release-NNN-README.md`, with `COMMIT`, `CHECKED_BLOCK` and `CHECKS_OPEN` to fill), the checked block
+(`.scratch/release-NNN-checked.md`) and the new entry of `.scratch/progress-CHANGES.md` (with `commit \`COMMIT\``).
+
+- **Steps.** The build lock, then native (Linux build and install, clippy, tests), EditMode, the Linux player from
+  HEAD (`FFXU_UNITY_SOURCE=head`, into `.build/release-NNN/linux64`, retried once), then the smoke checks. Each step is
+  logged in `.scratch/release-NNN.log` (`== HH:MM:SS step`), and a table of step times ends it.
+- **Reused when proven** (stamps in the main tree's `.scratch/proven/`, keyed by content, so a later commit that
+  changed none of a step's inputs reuses them):
+  - native is skipped when a passing native build of the same `native/`, carried patches (`docs/upstream/`), ffx-rust
+    pin and native tools is stamped and the installed plug-in is that build ("native unchanged since COMMIT"). With
+    the same sources but another plug-in installed it builds and installs again, without clippy or tests.
+  - EditMode is skipped when `tools/unity.sh test` passed on the same Unity project tree with the same plug-in. The
+    stamp is written by any passing `tools/unity.sh test` on HEAD's sources (`FFXU_UNITY_SOURCE=head`, or no changes
+    under `unity/FFXUnity`), in any checkout: a lane's post-land check at the landed commit counts.
+  - No separate compile check: EditMode, or the player build when EditMode is reused, compiles every assembly.
+  - The player build and the smoke checks always run.
+- **The build lock.** The release takes it once for all its build steps (the tools it runs inherit it) and gives it
+  back before the smoke checks. Waiting, it goes first: its PID and start time are in `.scratch/build.lock.next`, and
+  other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
+  nobody). A running job is never interrupted.
+- **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`),
+  waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and
+  Swordplay in battle 6 on x-left (its three slots), and the walk after a load (`--selftest-resume-control`) on
+  x-boss. The release fails if any fails; each one's result line ends the log, and its output and player log are kept
+  in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
+  (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
+- **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
+  copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
+  (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
