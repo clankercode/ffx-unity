@@ -197,7 +197,7 @@ rm -f -- "$scratch/release-$n.ok"
 printf '%s\n' "$commit" > "$scratch/release-$n-commit"
 step() { printf '== %s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log"; }
 times=() t0=0 tname="" start=$(date +%s)
-begin() { tname=$1 t0=$(date +%s); step "$@"; }
+begin() { tname="$*" t0=$(date +%s); step "$@"; }
 end() { local s=$(( $(date +%s) - t0 )); times+=("$(printf '%-22s %2d:%02d' "$tname" $((s / 60)) $((s % 60)))"); }
 summary() {
     local s=$(( $(date +%s) - start ))
@@ -267,14 +267,24 @@ cat -- "$keep"/sync-*.out >> "$log"
 run_check() {
     local name=$1 host=$2 pargs=$3 out rc=0 plog t=$SECONDS
     out=$keep/$name.out
-    # shellcheck disable=SC2086 # the arguments are words
-    tools/xleft.sh --host "$host" run --headless --fresh --timeout 300 -- $pargs > "$out" 2>&1 || rc=$?
+    # tmc takes one launch at a time on a box and refuses another meanwhile (exit 75, "another FFX Unity launch is in
+    # progress"): try again, for up to two minutes
+    local tries=0
+    while :; do
+        rc=0
+        # shellcheck disable=SC2086 # the arguments are words
+        tools/xleft.sh --host "$host" run --headless --fresh --timeout 300 -- $pargs > "$out" 2>&1 || rc=$?
+        if [[ $rc != 75 ]] || ! grep -q 'launch is in progress' "$out" || (( ++tries >= 24 )); then break; fi
+        plog=$(sed -n 's/^Log: //p' "$out" | tail -1); [[ -n $plog ]] && rm -f -- "$plog"
+        sleep 5
+    done
+    (( tries > 0 )) && printf 'tmc was busy launching: started after %s tries\n' "$((tries + 1))" >> "$out"
     plog=$(sed -n 's/^Log: //p' "$out" | tail -1)
     if [[ -n $plog && -f $plog ]]; then mv -- "$plog" "$keep/$name.log"; plog=$keep/$name.log; fi
     printf '%s\n' $((SECONDS - t)) > "$keep/$name.secs"
     {
         printf -- '-- %s on %s: exit %s after %ss (%s)\n' "$name" "$host" "$rc" $((SECONDS - t)) "${plog:-no log}"
-        grep -a -E '^ffx selftest(: | ops-cameras: FAIL)|GPU during|Waiting' "$plog" "$out" 2>/dev/null | cut -c1-400 | head -20
+        grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|GPU during|Waiting|tmc was busy|launch is in progress' "$plog" "$out" 2>/dev/null | cut -c1-400 | head -20
     } > "$keep/$name.summary"
     cat -- "$keep/$name.summary" >> "$log"
     return "$rc"
@@ -287,6 +297,7 @@ for c in "${checks[@]}"; do
     rm -f -- "$keep/$name".{out,log,secs,summary}
     run_check "$name" "$host" "$pargs" & pids+=($!) names+=("$name")
     step "started $name on $host (PID $!)"
+    sleep 4   # tmc launches one at a time on a box
 done
 failed=()
 for i in "${!pids[@]}"; do wait "${pids[i]}" || failed+=("${names[i]}"); done
