@@ -198,7 +198,9 @@ tools/test-box.sh (not published) --host local-box run --headless --timeout 300 
 
 - `--room-anim-speeds=1,4` measures each cap at each game speed. Each measurement reports the game's clock, the logic ticks an update, the light values' changes, and the listed effects' source: how many game ticks a wall second it advanced and how often it jumped to the newest state. The check fails when a speed's listed rate differs from ×1's by more than 10%, when the game's clock did not take the speed, or when nothing on the list was drawn.
 - `--battle=F,G,N` asks for that battle (the encounter table's field record, group and formation) once the walk is done, and measures in it. The Valefor and Garuda battle (`bsil05_50`) is `8,0,4`: field 8 is bsil05, whose one group lists formations 0, 1, 2, 3, 50, 51, 52. `--room-anim-battle-wait=S` waits S seconds after it starts (default 6; 0 records the opening camera sweep). `--room-anim-battle` measures a battle the run starts in.
-- The walk from developer save 8 to room 146 stops at bsvr02 (Tidus against a bed in a hut, step 10) since early December. The owner's save 7 (the great hall) with `--room-anim-walk=146` gets there.
+- The walk from developer save 8 to room 146 stops at bsvr02 (Tidus against a bed in a hut, step 10) since early December. The owner's save 7 (the great hall) with `--room-anim-walk=146` gets there, but lanes never
+  take an owner save themselves: only the lead hands one over (RULES). Without it, measure the Besaid falls from
+  developer save 7 with `--battle=8,0,4`.
 
 ## Game frames at speed
 
@@ -386,3 +388,33 @@ with what will be skipped and why, without building; `--full` runs every step. T
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
+
+## GPU upscalers
+
+Settings › Graphics › Upscalers chooses a live GPU upscaler for full-screen movies and, when "Apply to" is set to "Movies and the game", for the game picture whenever Render scale is under 100% (UI always stays at full resolution). Kept upscalers: Off (bilinear), Lanczos, AMD FSR 1 (EASU + RCAS, default for movies at 80% sharpness), NVIDIA NIS, and Anime4K (Fast S / Quality M). Command-line overrides for one run: `--upscaler=off|bilinear|lanczos|fsr1|nis|anime4k|anime4k-s|anime4k-m`, `--upscaler-sharpness=0..1`, `--upscaler-variant=fast|quality`, and `--upscale-game` (or `--upscale-game=on|off`).
+
+- `--selftest-upscalers --devsave=22 --language=en --assume-focus` plays the Luca CG movie (`LCI_us.webm`) through every upscaler, checks that each output texture is present, matches the expected display dimensions, is non-black/non-flat, preserves brightness within ±0.08 of bilinear, and runs only once per new decoded movie frame; fails within 5 s if stuck.
+- `--upscaler-shots=DIR [--upscaler-frames=F1,F2] [--upscaler-target=WxH]` saves identical paused movie frames through every upscaler; `--upscaler-clip=DIR [--upscaler-clip-frames=N]` captures consecutive decoded frames for each upscaler; `--upscaler-import-movie=NAME` imports a stock movie by basename for capture.
+- `--upscaler-game-shots=DIR --devsave=7` captures Besaid beach at Render scale 100%, 75% and 50% through every upscaler (verifying `GameUpscalePass` ran and none are black).
+- `--upscaler-cost=S` benchmarks uncapped wall/GPU cost of every upscaler at 1920×1080 and 2560×1440 (run on test-box with `--exclusive`, `--timeout <= 300`).
+
+## Mouse aim and the target window's keys
+
+The game's target window takes its keys from `g_BtlPadOrientation` (`0x0112c9cd`, `MsBattleCursorType`), which a
+battle's script sets with native `0x7099` as it moves the camera: 0 and 1 walk the side with Up/Down and swap it with
+Left/Right, 2 and 3 the other way (lane B49). FFXU's battle view carries it (header byte 49), and the mouse aim
+(`AimWalk`) walks with the battle's keys: a hover walks the side aimed at and never swaps it; a click on the other side
+swaps and confirms the one clicked. Battles seen, `--devsave=7 --battle=F,0,0`: 3 (`cdsp00_00`) layout 3, 4 and 6
+(`cdsp07_00`, `bsil07_00`) layout 2, 7 (`bsil04_00`, Kimahri) layout 0, 8 (`bsil05_00`, Garuda's map) layout 1,
+9 (`slik02_00`, Sin's fin) layout 2.
+
+`--selftest-battle-ui --battle-ui-aim-axes` checks it live: it logs the layout, hovers every body of the side aimed at
+(the game's cursor must land on each and the side must hold), points at the other side (no swap), then clicks a fiend
+and, on the next turn, a party member; the game's target bits at the walk's Confirm must hold the one clicked.
+`--battle-ui-stop-after-aim` ends the check there. `--aim-trace` logs the layout as it changes and every aim, tap and
+arrival of the walk.
+
+```
+tools/test-box.sh (not published) --host local-box run --headless --timeout 240 -- --devsave=7 --language=en --assume-focus \
+  --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
+```

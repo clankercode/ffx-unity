@@ -14,7 +14,9 @@
  *     31 u8 turns per list T    32 u16 overkills        34 u16 gear rows G
  *     36 u32 overkill AP bonus  40 u8 battler bytes (72) 41 u8 characters C
  *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
- *     48 u8 window rows W
+ *     48 u8 window rows W     49 u8 (lane B49) 0x80 | the target window's keys, g_BtlPadOrientation
+ *        (MsBattleCursorType): 0 Up/Down walk the side (Up back), 1 Down back, 2 Left/Right walk it
+ *        (Right back), 3 Left back; the other pair swaps the side. 0 from an older library: not known
  *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
  *     52 u8 list open           53 i8 level             54 u8 kind (1 target)  55 u8 window kind
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)

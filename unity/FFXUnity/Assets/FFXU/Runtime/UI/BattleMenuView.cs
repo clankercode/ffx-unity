@@ -52,6 +52,8 @@ namespace FFXU.Runtime.UI
             return _bigNumbers[v] = v.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         private readonly List<int> _targetIds = new();
+        // lane B49: the other side's battlers while the game lets the side swap (a click there swaps and confirms)
+        private readonly List<int> _otherIds = new();
         private readonly List<(VisualElement Mark, Vector3 Point)> _hands = new();
         private readonly BattleEndView _end;
         private readonly BattleStatusLine _status;
@@ -100,10 +102,14 @@ namespace FFXU.Runtime.UI
         private uint _aimMask;
         private readonly List<Renderer> _bodyRenderers = new();
         private readonly List<(int Actor, Rect Box)> _bodies = new();
+        // lane B49: the other side's bodies while the side can swap (a click there swaps and confirms)
+        private readonly List<(int Actor, Rect Box)> _otherBodies = new();
         private Vector2 _lastPointer = new(-1, -1);
         /// <summary>For the checks: the battler under the mouse (-1 none), and the bodies' screen boxes (panel points).</summary>
         internal int BodyHovered { get; private set; } = -1;
         internal IReadOnlyList<(int Actor, Rect Box)> Bodies => _bodies;
+        /// <summary>Lane B49, for the checks: the other side's bodies while the side can swap (a click there swaps).</summary>
+        internal IReadOnlyList<(int Actor, Rect Box)> OtherBodies => _otherBodies;
         /// <summary>For the checks: aims and confirms sent by a body under the mouse.</summary>
         internal static int BodyAims, BodyConfirms;
 
@@ -154,8 +160,12 @@ namespace FFXU.Runtime.UI
             BattleData.Shared.PickTarget = (actor, confirm) =>
             {
                 // a whole side is aimed at: a click on any of it confirms the side (a pointer only shows it)
-                if (_wholeSide) { if (confirm && _handsOpen > 0 && _sideIds.Contains(actor)) ConfirmSide(); return; }
-                if (_targetIds.Contains(actor) && _handsOpen > 0) Aim(actor, confirm);
+                if (_handsOpen == 0) return;
+                // lane B49: a click on the other side swaps to it (the game's own swap key, which the battle's layout
+                // names) and confirms the one clicked there; a pointer alone never swaps the side
+                if (confirm && _otherIds.Contains(actor)) { Aim(actor, true); return; }
+                if (_wholeSide) { if (confirm && _sideIds.Contains(actor)) ConfirmSide(); return; }
+                if (_targetIds.Contains(actor)) Aim(actor, confirm);
             };
             // "All enemies" / "All allies": the heading is a button too
             _target.pickingMode = PickingMode.Position;
@@ -181,6 +191,11 @@ namespace FFXU.Runtime.UI
             if (BattleData.Shared.View.ActingActor != BattleView.NoActor) open = false;
             PanelOpen = open;
             _shown = s; _targeting = open && targeting; _side = target.Side; _aimMask = target.Mask;
+            if (AimTrace && s.World.Battle && (BattleData.Shared.View.CursorType != _tracedLayout || target.Open != _tracedOpen))
+            {
+                _tracedLayout = BattleData.Shared.View.CursorType; _tracedOpen = target.Open;
+                Debug.Log($"ffx aim: layout {_tracedLayout} target window {(target.Open ? "open" : "shut")} side {target.Side} switchable {target.Switchable} in {s.World.Level} update {s.Update}");
+            }
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
@@ -277,18 +292,19 @@ namespace FFXU.Runtime.UI
             }
             PlaceHelp();
             if (!targeting) return;
-            _targetNames.Clear(); _targetIds.Clear(); _targetHps.Clear();
+            _targetNames.Clear(); _targetIds.Clear(); _targetHps.Clear(); _otherIds.Clear();
             int active = -1;
             foreach (var b in s.Battlers)
             {
-                if (!b.Exists || b.Dead || (b.Index >= BattleHudView.FirstMonster) != (target.Side == 1)) continue;
+                if (!b.Exists || b.Dead) continue;
+                if ((b.Index >= BattleHudView.FirstMonster) != (target.Side == 1)) { if (target.Switchable) _otherIds.Add(b.Index); continue; }
                 if (b.Index == target.Character) active = _targetNames.Count;
                 _targetIds.Add(b.Index);
                 _targetNames.Add(BattleHudView.Name(s, text, b.Index));
                 _targetHps.Add(SensorModel.TargetHpText(sensor, b.Index));
             }
-            // a row aims by the game's own cursor walk (Aim), not by the list's Up/Down (lane B28: Up and Down swap
-            // the side in the game's target window; Left and Right walk the side in the game's own order)
+            // a row aims by the game's own cursor walk (Aim), not by the list's own Up/Down: which of the game's keys
+            // walk the side and which swap it is the battle's (lane B49, AimWalk.Keys)
             _targets.Present(_targetNames, active, target.Side, null, (row, confirm) => { if (row < _targetIds.Count) Aim(_targetIds[row], confirm); }, _targetHps, null);
             // The heading says "Target" and the list marks the one aimed at. A command that takes a whole side says
             // so in a line of its own (the list can mark only one row).
@@ -313,7 +329,7 @@ namespace FFXU.Runtime.UI
                     mark.RegisterCallback<ClickEvent>(e =>
                     {
                         // lane B28: on a whole side every mark confirms it; walking the game's cursor to one battler
-                        // there (Up/Down) would only switch side or narrow the aim, and the click did nothing
+                        // there would only swap the side or narrow the aim, and the click did nothing
                         if (_wholeSide) { ConfirmSide(); e.StopPropagation(); return; }
                         int actor = (int)mark.userData;
                         if (_targetIds.Contains(actor)) { Aim(actor, true); e.StopPropagation(); }
@@ -480,7 +496,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void PickBodies(UnityEngine.Camera? camera)
         {
-            _bodies.Clear();
+            _bodies.Clear(); _otherBodies.Clear();
             int hovered = -1;
             var s = _shown;
             var mouse = UnityEngine.InputSystem.Mouse.current;
@@ -493,30 +509,43 @@ namespace FFXU.Runtime.UI
             if (_targeting && s != null && camera != null && StateView3D.Instance is { } world && _root.panel != null)
             {
                 var panel = _root.panel.visualTree.worldBound;
-                foreach (int actor in _targetIds)
+                for (int k = 0; k < _targetIds.Count + _otherIds.Count; k++)
                 {
+                    bool other = k >= _targetIds.Count;
+                    int actor = other ? _otherIds[k - _targetIds.Count] : _targetIds[k];
                     if (BattleHudView.ActorOf(s, actor) is not { } a) continue;
                     _bodyRenderers.Clear();
                     if (!world.Renderers(a.Slot, _bodyRenderers)) continue;
                     var b = _bodyRenderers[0].bounds;
                     for (int i = 1; i < _bodyRenderers.Count; i++) b.Encapsulate(_bodyRenderers[i].bounds);
-                    if (ScreenBox(camera, b, panel) is { } box) _bodies.Add((actor, box));
+                    if (ScreenBox(camera, b, panel) is { } box) (other ? _otherBodies : _bodies).Add((actor, box));
                 }
                 if (mouse != null && input && Screen.width > 0 && Screen.height > 0)
                 {
                     var at = new Vector2(pointer.x * panel.width / Screen.width, (Screen.height - pointer.y) * panel.height / Screen.height);
                     bool overUi = _root.panel.Pick(at) is { } picked && picked != _root && picked.pickingMode == PickingMode.Position;
-                    if (!overUi) hovered = BodyAt(_bodies, at);
+                    // a hover takes the side aimed at only (lane B49: a pointer never swaps the side); a click takes the
+                    // smallest body under the pointer on either side (a party member in front of a fiend is clicked)
+                    bool click = mouse.leftButton.wasPressedThisFrame;
+                    if (!overUi)
+                    {
+                        hovered = BodyAt(_bodies, at);
+                        if (click && _otherBodies.Count > 0)
+                        {
+                            int other = BodyAt(_otherBodies, at);
+                            if (other >= 0 && (hovered < 0 || Area(_otherBodies, other) < Area(_bodies, hovered))) hovered = other;
+                        }
+                    }
                     if (hovered >= 0)
                     {
-                        bool click = mouse.leftButton.wasPressedThisFrame;
                         if (click) { BodyConfirms++; BattleData.Shared.PickTarget?.Invoke(hovered, true); }
-                        else if (moved && hovered != BodyHovered) { BodyAims++; BattleData.Shared.PickTarget?.Invoke(hovered, false); }
+                        // lane B49: a body of the other side takes a click, not a hover (a pointer never swaps the side)
+                        else if (moved && hovered != BodyHovered && _targetIds.Contains(hovered)) { BodyAims++; BattleData.Shared.PickTarget?.Invoke(hovered, false); }
                     }
                 }
             }
             BodyHovered = hovered;
-            if (s != null) _outline.Update(s, _targeting, _side, _aimMask, hovered);
+            if (s != null) _outline.Update(s, _targeting, _side, _aimMask, _targetIds.Contains(hovered) ? hovered : -1);
         }
 
         // lane B28: the battler the game's target cursor is being walked to
@@ -524,9 +553,14 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Aims the game's target cursor at <paramref name="actor"/> (and with <paramref name="confirm"/> confirms it
-        /// there): the game's own Left/Right walk along the side, read back each step (<see cref="AimWalk"/>).
+        /// there): the game's own keys walk along the side (and swap it first for a battler on the other side), read
+        /// back each step; which keys do which is the battle's layout (lane B49, <see cref="AimWalk"/>).
         /// </summary>
-        private void Aim(int actor, bool confirm) => _aim.Aim(actor, confirm, Time.realtimeSinceStartupAsDouble);
+        private void Aim(int actor, bool confirm)
+        {
+            if (AimTrace) Debug.Log($"ffx aim: aim at {actor}{(confirm ? " and confirm" : "")} (walking to {_aim.Want})");
+            _aim.Aim(actor, confirm, Time.realtimeSinceStartupAsDouble);
+        }
 
         /// <summary>
         /// One frame of the walk: a tap once the game has taken the last one; Confirm on arrival. A key or pad button of
@@ -534,6 +568,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void WalkAim()
         {
+            if (!_targeting || _shown?.Menus.BattleTarget == null) _aim.PickClosed();
             if (_aim.Want < 0) return;
             var host = GameHost.Instance;
             if (host == null) return;
@@ -542,14 +577,31 @@ namespace FFXU.Runtime.UI
             { _aim.Cancel(); return; }
             var s = _shown;
             var t = s?.Menus.BattleTarget;
-            int key = _aim.Tick(_targeting && s != null && t != null, t?.Character ?? -1, t?.Count ?? 0,
-                _targetIds.Contains(_aim.Want), s?.Update ?? 0, Time.realtimeSinceStartupAsDouble);
+            int wanted = _aim.Want;
+            int key = _aim.Tick(_targeting && s != null && t != null, t?.Character ?? -1, t?.Count ?? 0, t?.Side ?? 0,
+                t?.Mask ?? 0, t?.Switchable ?? false, _targetIds.Contains(_aim.Want) || _otherIds.Contains(_aim.Want),
+                BattleData.Shared.View.CursorType, s?.Update ?? 0, Time.realtimeSinceStartupAsDouble);
+            if (AimTrace && key == 0 && _aim.Want < 0 && wanted >= 0)
+                Debug.Log(t?.Character == wanted ? $"ffx aim: arrived at {wanted}" : $"ffx aim: walk to {wanted} dropped (cursor {t?.Character} side {t?.Side} listed {_targetIds.Contains(wanted) || _otherIds.Contains(wanted)})");
             if (key == 0) return;
+            if (AimTrace) Debug.Log($"ffx aim: want {_aim.Want} key 0x{key:x} cursor {t?.Character} side {t?.Side} count {t?.Count} mask 0x{t?.Mask:x} layout {BattleData.Shared.View.CursorType} update {s?.Update}");
             host.TapUpdates(key, 2);
-            if (key == CommandList.Confirm) AimConfirms++;
+            if (key == CommandList.Confirm) { AimConfirms++; AimConfirmedMask = t?.Mask ?? 0; }
         }
         /// <summary>For the checks: Confirms sent at the end of an aim walk.</summary>
         internal static int AimConfirms;
+        /// <summary>For the checks (lane B49): the game's target bits when the last aim walk confirmed.</summary>
+        internal static uint AimConfirmedMask;
+        /// <summary>Lane B49 (checks): <c>--aim-trace</c> logs every tap of the aim walk with the target window it was planned from.</summary>
+        private static readonly bool AimTrace = GameSettings.Flag("aim-trace");
+        private int _tracedLayout = -2;
+        private bool _tracedOpen;
+
+        private static float Area(IReadOnlyList<(int Actor, Rect Box)> bodies, int actor)
+        {
+            foreach (var (a, box) in bodies) if (a == actor) return box.width * box.height;
+            return float.MaxValue;
+        }
 
         /// <summary>The battler whose box holds <paramref name="at"/>, the smallest box first; -1 none.</summary>
         internal static int BodyAt(IReadOnlyList<(int Actor, Rect Box)> bodies, Vector2 at)
@@ -585,7 +637,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _hands.Count; i++) Ui.Show(_hands[i].Mark, false);
             // the outline and the bodies too (Place stops while the Esc menu is up), and no walk runs on under it
             _outline.Clear();
-            _bodies.Clear(); BodyHovered = -1;
+            _bodies.Clear(); _otherBodies.Clear(); BodyHovered = -1;
             _aim.Cancel();
         }
 
