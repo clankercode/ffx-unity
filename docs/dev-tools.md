@@ -132,7 +132,25 @@ tools/bench.sh besaid-walk luca battle
 
 The runner uses a private 1920×1080 KWin session, Vulkan and a private data directory. It refuses software-rendered and wrong-resolution results. On a machine with a dedicated Agent desktop, `FFXU_BENCH_AGENT=1` permits fallback to that desktop. Do not run it on a desktop that lacks the dedicated Agent desktop. Set `FFXU_PLAYER_DIR` to use a different build root.
 
-Standalone options: `--bench=besaid|besaid-walk|luca|battle` and optionally `--bench-json=PATH`. A ready scene settles for 4 seconds, then records a 10-second VSync-off, uncapped window. JSON under `.scratch/b5/bench/` contains wall frame timing, budget misses, GC counts and available Unity counters. `-1` means the counter was unavailable, not that its cost was zero.
+Standalone options: `--bench=besaid|besaid-walk|luca|battle|field|summon` and optionally `--bench-json=PATH`. A ready scene settles for 4 seconds, then records a 10-second VSync-off, uncapped window. JSON under `.scratch/b5/bench/` contains wall frame timing, budget misses, GC counts and available Unity counters. `-1` means the counter was unavailable, not that its cost was zero.
+
+Lane B71 added:
+- **Scenes.** `field` measures whatever room `--devsave=N` opens (52 is kami01, a pre-rendered 2D room), with
+  `--bench-map=M` to wait for another map. `summon` needs `--devsave=N --battle=F,G,N`: it drives Yuna's Summon row and
+  starts the window once an aeon is drawn (B71 used `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, Valefor).
+  `--bench-seconds=S` (at most 60) changes the window.
+- **The work, not the gap.** `main_work` runs from the end of `TimeUpdate.WaitForLastPresentationAndUpdateTime`
+  (Unity's frame-limit sleep and present wait) to the end of `PostLateUpdate`. `main_work_minus_present_wait` also
+  drops the main thread's `Gfx.WaitForPresentOnGfxThread`; cite that one. Each is
+  `{samples, mean, p50, p95, p99, max}` in ms, as are `render_thread`, `gpu_frame` and `frame_gap` (the time between
+  frames, only beside them).
+- **Update frames.** `work_update_frames` and `work_between_frames` split the work by whether the frame took a new
+  game update (30 a second).
+- **Other fields.** `gc_per_second` and `gc_alloc_kb_per_frame`. `slowest_frames` lists the 8 slowest frames with
+  every loop system and probe of at least 0.25 ms in them. Each `main_thread_costs` entry has its own `p99_ms`.
+- **BenchProbe.** `BenchProbe.Begin()`/`End(name, t)` (`Runtime/Debug/BenchSamples.cs`) times a named main-thread
+  span during a bench (reported as `probe/NAME`). The release player has no per-script profiler markers, so a
+  diagnosis wraps the suspects in probes in a scratch build and removes them after.
 
 ## Developer-save sweep
 
