@@ -157,6 +157,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Klikk fight, when Rikku arrives, the window should show her line ("Gimme a break!!!"), not Tidus's earlier "Just
     hold on. I'll get more wood!". Checked live on save 32 up to the grenade tutorial.
     Result:
+24. **Weapon and armour names in battle** (landed 1bc0fa9; in the first build after 036). In a battle, open the
+    Weapon and Armor lists (Right on the command menu, to the page with Weapon/Armor/Escape). Each row should name the
+    piece ("Longsword", "Metal Shield"), never `0x5000` or a blank. Checked on developer save 51 in both looks.
+    Result:
 
 ## Done
 
