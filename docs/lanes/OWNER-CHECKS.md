@@ -463,6 +463,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     land in work, and does the card say clearly what a warp changes?
     Result:
 
+67. **Atel scripts view** (lane B68 `atel-view`; landed d3470ad; in the first build after 054). `~` › Atel scripts:
+    the room's script on the right (instructions with native names), its workers on the left (camera and actor
+    badges, the ones that moved lit, waiting ones dimmed), the live PC highlighted. Pause, then Step 1: one update
+    runs and the PCs move. Try it in a battle (the controller chips switch scripts), search (`/`, e.g. a native name
+    or `0x46`), keyboard, mouse and pad; Esc closes and the game plays on. Is it readable and useful?
+    Result:
+
 ## Done
 
 (None yet.)
