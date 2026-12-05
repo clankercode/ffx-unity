@@ -15,7 +15,8 @@ namespace FFXU.Runtime.UI.Cloister
     /// </summary>
     internal sealed class CloisterView
     {
-        private const int ArrowUpScan = 0xc8, ArrowDownScan = 0xd0, EnterScan = 0x1c, ConfirmKeyScan = 0x2e, SpaceScan = 0x39;
+        private const int ArrowUpScan = 0xc8, ArrowDownScan = 0xd0, EnterScan = 0x1c, ConfirmKeyScan = 0x2e, SpaceScan = 0x39,
+            OwnConfirmScan = 0x12, OwnCancelScan = 0x10;
 
         private readonly VisualElement _panel;
         private readonly MenuList _choices;
@@ -145,10 +146,13 @@ namespace FFXU.Runtime.UI.Cloister
                 GameInput.BlockHeldInput();
 
             bool padBack = p?.buttonEast.wasPressedThisFrame == true;
-            if (escape || mouseBack || padBack)
+            // lane B41: in Third and First person E and Q are the game's confirm and cancel, so they answer this offer too
+            bool ownCancel = GameInput.OwnModeKeys && k?.qKey.wasPressedThisFrame == true;
+            if (escape || mouseBack || padBack || ownCancel)
             {
                 // the pad's Cancel would also reach the game (the field menu's button on some layouts)
                 if (padBack) GameInput.BlockHeldInput();
+                if (ownCancel) GameInput.WithholdUntilReleased(OwnCancelScan);
                 PickChoice(2);
                 return true;
             }
@@ -169,8 +173,10 @@ namespace FFXU.Runtime.UI.Cloister
             bool confirmKey = k?.cKey.wasPressedThisFrame == true;
             bool space = k?.spaceKey.wasPressedThisFrame == true;
             bool padConfirm = p?.buttonSouth.wasPressedThisFrame == true;
-            if (enter || confirmKey || space || padConfirm)
+            bool ownConfirm = GameInput.OwnModeKeys && k?.eKey.wasPressedThisFrame == true;
+            if (enter || confirmKey || space || padConfirm || ownConfirm)
             {
+                if (ownConfirm) GameInput.WithholdUntilReleased(OwnConfirmScan);
                 if (enter) GameInput.WithholdUntilReleased(EnterScan);
                 if (confirmKey) GameInput.WithholdUntilReleased(ConfirmKeyScan);
                 if (space) GameInput.WithholdUntilReleased(SpaceScan);
