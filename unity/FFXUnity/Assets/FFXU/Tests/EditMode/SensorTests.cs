@@ -221,6 +221,39 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void CommandHelpComesBackAfterAnAimThatShowedNothing()
+        {
+            // review fix: an aim without Sensor hid the help label, and leaving the aim left it hidden (the "nothing"
+            // key matched the "already cleared" one), so the command help never showed again in that battle
+            var safe = new VisualElement();
+            var helpBox = new VisualElement();
+            var helpLabel = new Label();
+            helpBox.Add(helpLabel);
+            var view = new SensorView(safe, helpBox, helpLabel, false);
+            var text = new FFXU.Runtime.UI.UiText();
+            var none = BuildRecord(flags: SensorState.FlagInBattle | SensorState.FlagHelpEnabled, targetHp: 0, targetMaxHp: 0,
+                targetWeak: 0, targetAbsorb: 0, targetImmune: 0);
+            var st = new SensorState();
+            Assert.IsTrue(st.Parse(none, none.Length));
+
+            view.ClearTargetHelp(); // the command menu first
+            Assert.IsFalse(view.RenderTargetHelp(text, st), "nothing to show without Sensor");
+            Assert.AreEqual(DisplayStyle.None, helpLabel.style.display.value, "an empty aim hides the label");
+            view.ClearTargetHelp(); // back to the commands
+            Assert.AreEqual(DisplayStyle.Flex, helpLabel.style.display.value, "the command help label shows again");
+
+            // and the same after an aim that did show something
+            var shown = BuildRecord();
+            Assert.IsTrue(st.Parse(shown, shown.Length));
+            Assert.IsTrue(view.RenderTargetHelp(text, st));
+            Assert.IsTrue(helpBox.ClassListContains("battle-help-sensor"));
+            view.ClearTargetHelp();
+            Assert.AreEqual(DisplayStyle.Flex, helpLabel.style.display.value);
+            Assert.IsFalse(helpBox.ClassListContains("battle-help-sensor"));
+            Assert.AreEqual("", view.ShownMeta);
+        }
+
+        [Test]
         public void SensorViewAppliesClassicLookClassesCleanly()
         {
             var safe = new VisualElement();

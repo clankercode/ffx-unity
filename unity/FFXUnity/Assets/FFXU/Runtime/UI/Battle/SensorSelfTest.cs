@@ -350,6 +350,13 @@ namespace FFXU.Runtime.UI.Battle
 
             if (sensor.PartySensor && m.BattleWindow != 0 && m.BattleDepth == 0 && !m.BattleTarget.Open && view.ActingActor == BattleView.NoActor)
             {
+                // review fix: after the aim without Sensor, the command menu's help label shows again
+                var helpLabel = Ui.Instance?.Battle.HelpBox.Q<Label>(className: "battle-help");
+                if (helpLabel != null && helpLabel.style.display.value == DisplayStyle.None)
+                {
+                    Finish(false, "the command help label stayed hidden after an aim without Sensor");
+                    return;
+                }
                 _aimSettledAt = -1;
                 _phase = Phase.AimOn;
                 _stepAt = now;
