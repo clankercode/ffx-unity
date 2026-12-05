@@ -531,6 +531,19 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Check her model in the owner's save 32 (just before Klikk, when the Al Bhed arrive:
   `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`), and on the Al Bhed boat later: the goggles on her head
   or in her hand, their texture, and any part drawn when it shouldn't be.
+  **Cause found** (lane B40 `rikku-goggles`, 2026-12-05): not hidden parts (B22's read is right; parts 2 and 3 are
+  two hood pieces sharing one geometry). The goggle lens (c041 material 1, `ALPHA_ENABLED` + `SPECULAR_SUGIMOTO`)
+  is blended in the game (SRC_ALPHA / INV_SRC_ALPHA, depth write on, alpha test 0.521; texture alpha 0.51-1), so
+  her eyes show through a tinted lens. FFXU forces every character material to opaque plus alpha test
+  (`ClassicMaterials.Apply`, from the gd-ffx port), so the lens is a solid block. B40 fixes the 12 lens materials
+  only.
+- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40). 98 of 276 character materials across
+  60 models carry `ALPHA_ENABLED`: hair cards for the whole party, some fiends and weapons. The game draws them in
+  its blended Transparent pass (blend, depth write, alpha test); FFXU draws them opaque with an alpha test. Fixing
+  it changes every character's hair edges, so it needs: the draw order within each model (hair cards over hair
+  cards), before/after close-ups of the party and a few fiends in both looks, and the sweep's picture check
+  re-judged (its references are gd-ffx's, which draw them opaque too). B40's UV overlay and material list are the
+  starting point (`.scratch/landed/rikku-goggles/` once it lands).
 - **Switch between the original and new graphics while playing** (owner, 2026-12-04: "some remakes have a toggle
   where you can switch between old and new graphics. That would be cool for us to do, too, and it would allow you
   to preserve a vanilla look for comparison to the baselines").
