@@ -50,16 +50,21 @@ namespace FFXU.Runtime.DebugTools
             }
         }
 
-        /// <summary>Compact label for zoomed-in nodes (strips leading region prefix like "Besaid - ").</summary>
+        private static readonly string[] PlaceSeparators = { " - ", " – ", "・", ": ", "：" };
+
+        /// <summary>Compact label for zoomed-in nodes (strips leading region prefix like "Besaid - " or "ビサイド島・").</summary>
         public string ShortName
         {
             get
             {
                 string name = DisplayName;
-                int sep = name.IndexOf(" - ", StringComparison.Ordinal);
-                if (sep > 0 && sep + 3 < name.Length) return name.Substring(sep + 3);
-                sep = name.IndexOf(": ", StringComparison.Ordinal);
-                if (sep > 0 && sep + 2 < name.Length) return name.Substring(sep + 2);
+                for (int i = 0; i < PlaceSeparators.Length; i++)
+                {
+                    string sep = PlaceSeparators[i];
+                    int at = name.IndexOf(sep, StringComparison.Ordinal);
+                    if (at > 0 && at + sep.Length < name.Length)
+                        return name.Substring(at + sep.Length).Trim();
+                }
                 return name;
             }
         }

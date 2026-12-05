@@ -67,10 +67,28 @@ namespace FFXU.Runtime.DebugTools
             Directory.CreateDirectory(dir);
             // Allow UI Toolkit layout, Painter2D redraw, and render pipeline to settle cleanly.
             for (int i = 0; i < 8; i++) yield return null;
+            yield return new WaitForEndOfFrame();
+            var rgba = ScreenCapture.CaptureScreenshotAsTexture();
+            var px = rgba.GetPixels32();
+            int w = rgba.width, h = rgba.height;
+            long sum = 0;
+            int step = Math.Max(1, px.Length / 4096);
+            int sampled = 0;
+            for (int i = 0; i < px.Length; i += step)
+            {
+                sum += px[i].r + px[i].g + px[i].b;
+                sampled++;
+            }
+            double meanLuma = sampled > 0 ? (double)sum / (sampled * 3.0) : 0.0;
+            var rgb = new Texture2D(w, h, TextureFormat.RGB24, false);
+            rgb.SetPixels32(px);
+            rgb.Apply();
             string file = Path.Combine(dir, name);
-            ScreenCapture.CaptureScreenshot(file);
-            for (int i = 0; i < 4; i++) yield return null;
-            Say($"picture {file}");
+            File.WriteAllBytes(file, rgb.EncodeToPNG());
+            Destroy(rgb);
+            Destroy(rgba);
+            Say($"picture {file} ({w}x{h}, meanLuma={meanLuma:F1})");
+            if (meanLuma < 5.0) Finish(false, $"captured picture {name} appears blank (meanLuma={meanLuma:F1})");
         }
 
         private IEnumerator Run()
@@ -154,9 +172,11 @@ namespace FFXU.Runtime.DebugTools
             // 3. Pictures: whole world graph, Besaid zoomed, hover+details card.
             graph.FitAll();
             yield return Shot(shots, "room-graph-whole.png");
+            if (_finished) yield break;
 
             graph.FocusRegion("besaid");
             yield return Shot(shots, "room-graph-besaid.png");
+            if (_finished) yield break;
 
             graph.CenterOnRoom(currentMap, 1.45f);
             graph.SelectRoom(currentMap);
@@ -165,6 +185,7 @@ namespace FFXU.Runtime.DebugTools
             if (!graph.HoverCardVisible || !graph.DetailsCardVisible)
             { Finish(false, $"expected hover ({graph.HoverCardVisible}) and details ({graph.DetailsCardVisible}) cards visible"); yield break; }
             yield return Shot(shots, "room-graph-hover.png");
+            if (_finished) yield break;
 
             // Clear hover & details, then measure open pan cost (Painter2D draw + pooled label sync) over 90 frames.
             graph.HoverRoomForTest(-1);
