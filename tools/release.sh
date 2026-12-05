@@ -66,7 +66,7 @@ if [[ $mode == publish ]]; then
     ok=$(cat "$scratch/release-$n.ok" 2>/dev/null || true)
     ffx_sh=${FFXU_RELEASE_FFX_SH:-}
     if [[ -z $ffx_sh ]]; then
-        ffx_sh=$(find "$progress" -mindepth 2 -maxdepth 2 -name ffx.sh -not -path "$dest/*" 2>/dev/null | sort | tail -1)
+        ffx_sh=$(find "$progress" -mindepth 2 -maxdepth 2 -name ffx.sh -not -path "$dest/*" -not -path "$progress/.*" 2>/dev/null | sort | tail -1)
     fi
     missing=()
     [[ -n $commit ]] || missing+=("$scratch/release-$n-commit (run the build first)")
@@ -87,7 +87,9 @@ if [[ $mode == publish ]]; then
         for m in "${missing[@]}"; do printf 'publish: missing %s\n' "$m" >&2; done
         exit 1
     fi
-    mkdir -p "$dest"
+    # built in a hidden staging folder and renamed when complete: a failed publish leaves no half-made build behind
+    final=$dest dest=$progress/.$n-$slug.partial
+    rm -rf -- "$dest"; mkdir -p "$dest"
     rsync -a --exclude '*_BurstDebugInformation_DoNotShip' --exclude '.scratch' "$player/linux64/" "$dest/linux64/"
     cp -- "$ffx_sh" "$dest/ffx.sh"
     python3 -I - "$n" "$commit" "$dest" "$scratch" <<'PY'
@@ -109,15 +111,21 @@ changes_file.write_text(changes)
 pathlib.Path(dest, 'CHANGES.md').write_text(changes)
 print(f'README: {open_checks} owner checks open')
 PY
-    ls -la "$dest"; du -sh "$dest"
     if (cd "$dest" && find . \( -name '*DoNotShip*' -o -path '*/.scratch*' \) -print -quit) | grep -q .; then
         printf 'publish: %s has DoNotShip or .scratch files\n' "$dest" >&2; exit 1
     fi
+    mv -T -- "$dest" "$final"
+    ls -la "$final"; du -sh "$final"
     exit 0
 fi
 
 # ------------------------------------------------------------------------------------------------------------ build
-commit=$(git rev-parse --short HEAD)
+commit=$(git rev-parse --short HEAD) pinned=$(git rev-parse HEAD)
+# The release is HEAD's: a landing during it (HEAD moves) stops it rather than ship a mix (the lead's 042 same_head).
+same_head() { [[ $(git rev-parse HEAD) == "$pinned" ]] || fail "HEAD moved during the release (from $commit to $(git rev-parse --short HEAD); a landing?): run it again"; }
+# tools/native.sh builds the working tree, while the native key is HEAD's: an uncommitted change to the native inputs
+# (or the ffx-rust submodule on another commit) would build and stamp a plug-in that isn't HEAD's.
+native_dirty() { git status --porcelain --ignore-submodules=dirty -- native docs/upstream upstream/ffx-rust tools/native.sh tools/ffx-rust-source.sh; }
 # the smoke checks, run at once: name, host, the player's arguments
 checks=(
     # x-left takes three hidden runs, x-boss two: three there, one here, all at once
@@ -141,21 +149,6 @@ elif [[ -f $proven/native-$nkey ]]; then
     fi
 else
     why_native="native changed (no passing build of key $nkey)"
-    # Before the stamps existed: an earlier progress build whose log got past the native tests, at a commit with the
-    # same native sources, while the installed plug-in is this checkout's build of those sources too.
-    own_rev=$(cat "$root/.build/native/linux/libffx_unity_core.so.rev" 2>/dev/null || true)
-    if [[ -n $own_rev && $(native_key "$own_rev" || true) == "$nkey" ]] \
-        && cmp -s -- "$root/.build/native/linux/libffx_unity_core.so" "$linux_plugin"; then
-        olds=("$shared"/.scratch/release-[0-9][0-9][0-9]-commit)
-        for (( i = ${#olds[@]} - 1; i >= 0; i-- )); do
-            old=${olds[i]}; [[ -f $old ]] || continue
-            ocommit=$(cat "$old") olog=${old%-commit}.log
-            if [[ $(native_key "$ocommit" || true) == "$nkey" ]] && grep -qE '^== [0-9:]+ unity (check|test|EditMode)' "$olog" 2>/dev/null; then
-                native_plan=skip why_native="native unchanged since $ocommit (build $(basename "${old%-commit}"), whose native tests passed; the installed plug-in is a build at $own_rev)"
-                break
-            fi
-        done
-    fi
 fi
 # EditMode's key includes the plug-in, so it is known now only when native is skipped; otherwise decided after install
 editmode_decide() {
@@ -169,6 +162,12 @@ editmode_decide() {
     fi
 }
 
+# a native build must build HEAD's sources (a skip reuses the plug-in the stamp names, whatever the working tree holds)
+dirty=$(native_dirty)
+if [[ $native_plan != skip && -n $dirty ]]; then
+    printf 'release: native would be built, but its inputs differ from HEAD (commit or revert them first):\n%s\n' "$dirty" >&2
+    [[ $dry == 1 ]] || exit 1
+fi
 if [[ $dry == 1 ]]; then
     printf 'release %s-%s from %s (HEAD %s)\n' "$n" "$slug" "$root" "$commit"
     case $native_plan in
@@ -212,7 +211,7 @@ export CARGO_BUILD_JOBS=4
 
 # The build lock once for every build step (the nested tools inherit it), first in line (tools/shared.sh); given back
 # before the smoke checks, which don't build. A release that ends early drops its place in line too.
-trap '[[ $(cat "$shared/.scratch/build.lock.next" 2>/dev/null) == "$$" ]] && rm -f -- "$shared/.scratch/build.lock.next"' EXIT
+trap build_lock_next_clear EXIT
 begin build lock
 take_build_lock --priority 2>> "$log"; end   # not in a pipe: the lock (fd 8) and its export stay in this shell
 step "native: $native_plan: $why_native"
@@ -226,10 +225,13 @@ if [[ $native_plan == run ]]; then
     tools/native.sh clippy >> "$log" 2>&1 || fail native clippy; end
     begin native test; waitmem
     tools/native.sh test >> "$log" 2>&1 || fail native test; end
+    same_head
+    [[ -z $(native_dirty) ]] || fail "the native inputs changed during the build"
     mkdir -p "$proven"
     printf '%s %s %s\n' "$commit" "$(plugin_sha)" "$(date -Is)" > "$proven/native-$nkey"
 fi
 
+same_head
 export FFXU_UNITY_SOURCE=head FFXU_PLAYER_DIR=$player
 editmode_decide
 step "EditMode: $editmode_plan: $why_editmode"
@@ -244,6 +246,7 @@ if ! tools/unity.sh build linux64 >> "$log" 2>&1; then
     step "unity linux64 failed once; retrying"; sleep 20
     tools/unity.sh build linux64 >> "$log" 2>&1 || fail unity linux64
 fi; end
+same_head   # the player was built from the HEAD that native and EditMode were proven for
 
 export FFXU_XLEFT_DIR=$box
 drop_build_lock
@@ -284,8 +287,13 @@ run_check() {
     printf '%s\n' $((SECONDS - t)) > "$keep/$name.secs"
     {
         printf -- '-- %s on %s: exit %s after %ss (%s)\n' "$name" "$host" "$rc" $((SECONDS - t)) "${plog:-no log}"
-        grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|GPU during|Waiting|tmc was busy|launch is in progress' "$plog" "$out" 2>/dev/null | cut -c1-400 | head -20
-    } > "$keep/$name.summary"
+        grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|GPU during|Waiting|tmc was busy|launch is in progress' "$plog" "$out" 2>/dev/null | cut -c1-400 | head -20 || true
+    } > "$keep/$name.summary"   # (|| true: no match, or head closing the pipe, must not end the check under set -e)
+    # exit 0 alone isn't a pass: the player must have said so (a self-check that never started exits 0 too)
+    if [[ $rc == 0 ]] && { ! grep -a -q '^ffx selftest: PASS' "${plog:-/dev/null}" 2>/dev/null \
+        || grep -a -q '^ffx selftest: FAIL' "$plog" 2>/dev/null; }; then
+        printf -- '-- %s: exit 0, but no "ffx selftest: PASS" line or a FAIL line too\n' "$name" >> "$keep/$name.summary"; rc=1
+    fi
     cat -- "$keep/$name.summary" >> "$log"
     return "$rc"
 }
