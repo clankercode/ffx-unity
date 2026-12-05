@@ -163,6 +163,21 @@ namespace FFXU.Runtime.Cameras
         /// <summary>The angle in degrees between two of the game's directions.</summary>
         public static float HeadingGap(float a, float b) => Mathf.Abs(WrapRadians(a - b)) * Mathf.Rad2Deg;
 
+        /// <summary>
+        /// The First person eye bone: the highest of the first <paramref name="count"/> <paramref name="heights"/> whose
+        /// element the drawn skin follows (<paramref name="used"/>); -1 when none is. The game's skeleton also has elements
+        /// no skin follows (attach and effect points: Tidus's element 111 stands 6 units above his skull), so the highest of
+        /// all put the eye about a foot above his eyes (owner, 2026-12-05).
+        /// </summary>
+        public static int HighestUsedBone(float[] heights, int count, bool[] used)
+        {
+            int at = -1;
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < count && i < heights.Length && i < used.Length; i++)
+                if (used[i] && heights[i] > best) { best = heights[i]; at = i; }
+            return at;
+        }
+
         // ---- the third-person camera ------------------------------------------------------------------------------------
 
         /// <summary>Where a camera at <paramref name="yaw"/> and <paramref name="pitch"/> (degrees; pitch above the

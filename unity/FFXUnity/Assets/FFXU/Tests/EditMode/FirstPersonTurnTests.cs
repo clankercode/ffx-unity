@@ -32,6 +32,20 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheEyeBoneIsTheHighestTheSkinFollows()
+        {
+            // Tidus standing (live, save 7): skull 15.9, an unskinned element 21.9, shoulders 14.7
+            var heights = new[] { 0f, 14.7f, 15.9f, 21.9f, 12f };
+            var used = new[] { true, true, true, false, true };
+            Assert.That(CameraMath.HighestUsedBone(heights, heights.Length, used), Is.EqualTo(2));
+            // lying or swimming the skull is no longer highest: the highest skinned bone still wins, never the unused one
+            Assert.That(CameraMath.HighestUsedBone(new[] { 3f, 9f, 4f, 30f }, 4, new[] { true, true, true, false }), Is.EqualTo(1));
+            Assert.That(CameraMath.HighestUsedBone(heights, heights.Length, new bool[5]), Is.EqualTo(-1));
+            // a skin mask shorter than the snapshot's elements (a model drawn with fewer): only the known ones count
+            Assert.That(CameraMath.HighestUsedBone(heights, heights.Length, new[] { true, true }), Is.EqualTo(1));
+        }
+
+        [Test]
         public void TheViewYawComesBackFromTheHeading([Values(-3f, -1.5f, 0f, .7f, 3.1f)] float heading)
         {
             float yaw = CameraMath.ViewYawForHeading(heading);

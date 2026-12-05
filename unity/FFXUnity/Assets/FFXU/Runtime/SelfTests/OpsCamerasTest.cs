@@ -401,6 +401,7 @@ namespace FFXU.Runtime
             if (mode == CameraMode.First) Verdict(modes.HiddenRenderers > 0, $"first: the leader's model is hidden ({modes.HiddenRenderers} renderers)");
             // the eye at a skinned bone of the head, not above the body (owner, 2026-12-05: a foot too high); the numbers
             // are logged with the eye bone's choice ("ffx cameras: first person eye for ...")
+            if (mode == CameraMode.First) Shot("first-eye"); // the First person view from the eye (Besaid beach)
             if (mode == CameraMode.First)
                 // (the reach counts elements no skin follows: Tidus's is 28 units with his skull at 16, so only a sanity range)
                 Verdict(modes.EyeAbove > modes.LeaderHeight * .4f && modes.EyeAbove < modes.LeaderHeight * .75f,
