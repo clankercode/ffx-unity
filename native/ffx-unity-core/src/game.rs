@@ -375,6 +375,7 @@ impl Game {
         };
         let limit = Duration::from_secs_f64(seconds);
         let start = Instant::now();
+        crate::hidden::set_hidden(false);
         self.bridge.close();
         self.boundary.stop();
         self.bridge.audio.stop();
@@ -399,6 +400,7 @@ impl Game {
         crate::abi::name_entry::reset();
         crate::cloister::reset();
         crate::map_jump::reset();
+        crate::hidden::reset();
         true
     }
 

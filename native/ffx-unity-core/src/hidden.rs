@@ -93,6 +93,7 @@ static SHOWN_BOUNDARIES: AtomicU64 = AtomicU64::new(0);
 
 /// Hooks the boundary and the skipped calls (before the boot).
 pub fn register(table: &mut Table) {
+    reset();
     KEEP_DRAW.store(
         keeps_draw(std::env::var_os("FFXU_HIDDEN_KEEP_DRAW").as_deref()),
         Ordering::Relaxed,
@@ -115,6 +116,13 @@ pub(crate) fn vfx_enabled_for(allowed: bool, frame_hidden: bool, keep_draw: bool
 #[must_use]
 pub fn keeps_draw(v: Option<&std::ffi::OsStr>) -> bool {
     v.is_some_and(|v| v == "1")
+}
+
+/// Clears the asked and latched hidden flags (on boot and game stop so the
+/// process-wide atomics can never stick across runs).
+pub fn reset() {
+    ASKED.store(false, Ordering::Release);
+    FRAME_HIDDEN.store(false, Ordering::Release);
 }
 
 /// Unity's word: the window is minimized (true) or shown again (false).
@@ -289,6 +297,19 @@ mod tests {
         latch();
         assert!(!skips(true));
         assert_eq!(counts().frames, before + 1, "a shown frame isn't counted");
+    }
+
+    #[test]
+    fn reset_clears_asked_and_frame_hidden() {
+        let _t = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        set_hidden(true);
+        latch();
+        assert!(asked());
+        assert!(frame_hidden());
+        reset();
+        assert!(!asked());
+        assert!(!frame_hidden());
+        assert!(!skips(true));
     }
 
     #[test]
