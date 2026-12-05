@@ -97,6 +97,18 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Third/First person and Free camera: things pop in and out by the game's camera, not ours** (owner, 2026-12-05
+  late: "some items and npcs are culled based on where the game *thinks* the camera should be, rather than based on
+  what the camera is actually seeing directly"). Cause: FFXU shows a character only when the game drew it
+  (`GameStateView.Drawn` reads `Actor.drawn`, what `Ch_DrawMain` handed to `graphicCharacterInstanceSetVisible`
+  after the distance cull `Ch_CullByDistance`, flags bit `0x800`), and a scene mesh only when `SceneMesh.drawn`
+  (`StateView3D.cs` `r.enabled = m.Drawn`). The game makes both choices for its own camera. Fix: in FFXU's own camera
+  modes (Third, First, Free), decide visibility from the game's non-camera reasons only (hide byte, `flags2` 0x20,
+  alpha, the script's own hides and per-id cases) and let Unity's own frustum culling handle the view: show what the
+  game would draw if its camera were ours. Needs: split `Actor.drawn` into its camera part and the rest (native, from
+  `Ch_DrawMain`'s decision; ffx-rust documents the inputs), and the same for scene meshes. With the game's camera
+  nothing changes (the sweep stays exact). Check: Besaid village in Third person, walking past NPCs and props from
+  behind; none should vanish while in view. A Kiro job (dev-camera tooling, owner priority).
 - **Key labels ignore the game's confirm-button swap** (message-text's review, 2026-12-05). `ButtonGlyphs` names the
   key bound in `GameInput`, but if the player swapped Confirm and Cancel in the game's own config, a prompt for
   Circle/Cross may name the other key. Read the game's swap setting and label to match. Small; with the next
