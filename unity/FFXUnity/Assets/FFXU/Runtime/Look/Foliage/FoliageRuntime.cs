@@ -78,11 +78,20 @@ namespace FFXU.Runtime.Looks.Foliage
         private long _lastUpdate = -1;
         private float _lastAlpha;
         private static readonly int WindId = Shader.PropertyToID("_FoliageWind"), WaterId = Shader.PropertyToID("_FoliageWater"),
-            LightId = Shader.PropertyToID("_FoliageLight"), LookId = Shader.PropertyToID("_FoliageLook");
+            LightId = Shader.PropertyToID("_FoliageLight"), LookId = Shader.PropertyToID("_FoliageLook"),
+            WaterAreaId = Shader.PropertyToID("_FoliageWaterArea");
         /// <summary>The wind's direction (degrees from +x towards +z) and strength 0..1. A check may set them.</summary>
         public float WindAngle = 35, WindStrength = .55f;
         /// <summary>The room's water surface height (world units), when the room has a water surface.</summary>
         public float? WaterLevel { get; private set; }
+        /// <summary>The water surface's extent over the ground (world x, z): only plants under it are under water.</summary>
+        public Rect WaterArea { get; private set; }
+        /// <summary>The room's floor (the walk mesh), once read; the grass and the check's views keep to it.</summary>
+        internal RoomMap.WalkGeometry? Floor { get; private set; }
+
+        /// <summary>Whether a point is under the room's water: below its surface and within its extent.</summary>
+        internal bool UnderWater(Vector3 at, float depth = 3) =>
+            WaterLevel is { } w && at.y < w - depth && WaterArea.Contains(new Vector2(at.x, at.z));
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -145,9 +154,9 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             var f = floor.SampleField(at.x, at.z);
             float away = f.x, height = f.y;
-            if (away > 600) return false;
-            // up to 1.2 units of rise a unit out from the floor's edge, and a little slack on the floor itself
-            return at.y <= height + 25 + away * 1.2f && at.y >= height - 60 - away * 1.2f;
+            // within 8 m of where the party can walk; a gentle slope up from the floor's edge, a steeper one down
+            if (away > 80) return false;
+            return at.y <= height + 12 + away * .8f && at.y >= height - 30 - away * 1.2f;
         }
 
         private void BuildGrass()
@@ -157,13 +166,15 @@ namespace FFXU.Runtime.Looks.Foliage
             _grassPending = false;
             var floor = _floor is { IsCompletedSuccessfully: true } done ? done.Result : null;
             _floor = null;
+            Floor = floor;
             _grass ??= new FoliageGrass();
             _grass.MaxDistance = _applied == FoliageQuality.High ? 400 : 220;
             _grass.MaxBlades = _applied == FoliageQuality.High ? 60000 : 25000;
+            if (_ground.Count == 0) { _grass.Clear(); return; }
             if (floor != null) _grass.Build(_ground, _density, at => OnGround(floor, at));
             else _grass.Build(_ground, _density);
             Debug.Log($"ffx foliage: {_room}: {Blades} generated blade(s) in {_grass.BuildMilliseconds:F1} ms; "
-                + (floor != null ? $"{_grass.Lifted} off the ground left out" : "no walk mesh, every grassy part grows"));
+                + (floor != null ? $"{_grass.Lifted} off the ground left out [{string.Join(", ", _grass.Parts)}]" : "no walk mesh, every grassy part grows"));
         }
 
         private void Tick(GameHost? host)
@@ -186,6 +197,7 @@ namespace FFXU.Runtime.Looks.Foliage
             float rad = WindAngle * Mathf.Deg2Rad;
             Shader.SetGlobalVector(WindId, new Vector4(Mathf.Cos(rad), Mathf.Sin(rad), WindStrength, (float)_clock));
             Shader.SetGlobalVector(WaterId, WaterLevel is { } w ? new Vector4(w, 1, 1, 0) : Vector4.zero);
+            Shader.SetGlobalVector(WaterAreaId, new Vector4(WaterArea.xMin, WaterArea.yMin, WaterArea.xMax, WaterArea.yMax));
             var dirs = Shader.GetGlobalVectorArray("_ffx_light_dirs");
             var cols = Shader.GetGlobalVectorArray("_ffx_light_colours");
             Vector3 toLight = dirs != null && dirs.Length > 0 && dirs[0].sqrMagnitude > 1e-6f ? ((Vector3)dirs[0]).normalized : new Vector3(.4f, .8f, -.45f).normalized;
@@ -241,7 +253,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     {
                         var b = p.Renderer.bounds;
                         // a sea that reaches the horizon, or a pool: a level surface
-                        if (b.size.y < .05f * Mathf.Max(b.size.x, b.size.z) && (WaterLevel == null || b.max.y > WaterLevel)) WaterLevel = b.max.y;
+                        if (b.size.y < .05f * Mathf.Max(b.size.x, b.size.z) && (WaterLevel == null || b.max.y > WaterLevel))
+                        { WaterLevel = b.max.y; WaterArea = new Rect(b.min.x, b.min.z, b.size.x, b.size.z); }
                     }
             }
             var counts = new Dictionary<FoliageKind, int>();
@@ -281,9 +294,9 @@ namespace FFXU.Runtime.Looks.Foliage
             Plants = plants; PlantTriangles = triangles;
             Apply(true);
             _density = density;
-            _grassPending = _ground.Count > 0;
+            _grassPending = true;
             _floor = null;
-            if (_grassPending && GameHost.Instance?.Game is { } game && GameHost.Instance.View.Current is { } snap)
+            if (GameHost.Instance?.Game is { } game && GameHost.Instance.View.Current is { } snap)
             {
                 // the grass grows on the floor and the slopes up from it: the walk mesh, read off the main thread
                 string level = _room;
@@ -357,6 +370,8 @@ namespace FFXU.Runtime.Looks.Foliage
             _grass?.Clear();
             _grassPending = false;
             _floor = null;
+            Floor = null;
+            WaterArea = default;
             Plants = PlantTriangles = 0;
             Census = "";
             WaterLevel = null;

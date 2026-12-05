@@ -62,9 +62,10 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>
         /// An eye looking at <paramref name="target"/> from <paramref name="distance"/>: round the target by turns and
         /// at two heights, the first whose line to the target is clear of the room for most of the way, that stands over
-        /// a floor (not inside the ground), and that keeps to the water's side asked for.
+        /// a floor and above the walk mesh's (not inside the ground), and that keeps to the water's side asked for.
         /// </summary>
-        internal static bool Aim(RoomColliders room, Vector3 target, float distance, float pitch, float? below, out Vector3 eye)
+        internal static bool Aim(RoomColliders room, Vector3 target, float distance, float pitch, float? below,
+            RoomMap.WalkGeometry? floor, out Vector3 eye)
         {
             eye = default;
             float bestClear = -1;
@@ -79,6 +80,13 @@ namespace FFXU.Runtime.Looks.Foliage
                         var at = target - dir * d;
                         if (below is { } level && at.y > level - 3) continue;
                         if (!OverFloor(at)) continue;
+                        // above ground: where a person could stand and look, over the walk mesh's floor, not under
+                        // it (the room's underside faces up too, so a floor below is not enough)
+                        if (below == null && floor != null)
+                        {
+                            var f = floor.SampleField(at.x, at.z);
+                            if (f.x > 60 || at.y < f.y + 2) continue;
+                        }
                         // clear from the eye to near the target (the plants themselves stand at the target)
                         float clear = Clear(room, at, target, d);
                         if (clear > bestClear) { bestClear = clear; eye = at; }

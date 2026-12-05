@@ -89,6 +89,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (!GameSettings.Flag("foliage-no-views") && (foliage.Plants >= 5 || foliage.Blades > 0)) yield return Views(host, foliage, $"{step:00}-{room}");
                 if (step >= rooms.Count) break;
                 yield return walker.Walk(host, rooms[step], Late);
+                // the lodge's door is a narrow walk: one more try from where it stopped (a stuck walk still fails)
+                if (walker.Error != null && !Late())
+                {
+                    _report.AppendLine($"  walk to map {string.Join("/", rooms[step])}: tried again after: {walker.Error}");
+                    yield return walker.Walk(host, rooms[step], Late);
+                }
                 if (walker.Error != null) { Finish(false, $"the walk to map {string.Join("/", rooms[step])} stopped: {walker.Error}"); yield break; }
                 step++;
             }
@@ -188,18 +194,19 @@ namespace FFXU.Runtime.Looks.Foliage
             double until = Time.realtimeSinceStartupAsDouble + 20;
             while (!_room.Ready && Time.realtimeSinceStartupAsDouble < until) { _room.Tick(StateView3D.Instance); yield return null; }
             if (!_room.Ready) { _report.AppendLine($"  {name}: no views (the room's colliders did not bake)"); yield break; }
+            while (foliage.Floor == null && Time.realtimeSinceStartupAsDouble < until) yield return null;
             var all = new List<Vector3>();
             foliage.PlantPoints(all);
             float? water = foliage.WaterLevel;
             var above = new List<Vector3>();
             var under = new List<Vector3>();
-            foreach (var p in all) (water is { } w && p.y < w - 3 ? under : above).Add(p);
+            foreach (var p in all) (foliage.UnderWater(p) ? under : above).Add(p);
             var views = new List<(FoliageView View, float? Below)>();
             void Add(string tag, IReadOnlyList<Vector3> points, float cell, float pitch, float? below)
             {
                 if (points.Count < 12 || !FoliageViews.Densest(points, cell, out var middle, out float radius)) return;
                 float distance = Mathf.Clamp(radius * 2.6f, 35, 260);
-                if (FoliageViews.Aim(_room!, middle, distance, pitch, below, out var eye))
+                if (FoliageViews.Aim(_room!, middle, distance, pitch, below, foliage.Floor, out var eye))
                     views.Add((new FoliageView { Name = tag, Eye = eye, Target = middle, Fov = 50 }, below));
                 else _report.AppendLine($"  {name}-{tag}: no clear view of the cluster at {middle:F0}");
             }
