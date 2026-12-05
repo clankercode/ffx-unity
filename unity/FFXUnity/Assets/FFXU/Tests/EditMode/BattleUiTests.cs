@@ -21,11 +21,13 @@ namespace FFXU.Tests
             public readonly List<(int Actor, int Ticks)> Window = new();
             public readonly List<(int Id, int Usable, int Value)> Cells = new();
             public readonly HashSet<int> OverdriveCells = new();
+            /// <summary>Lane B28: gear name records by cell (bit 31 set); with any, the cells are 12 bytes.</summary>
+            public readonly Dictionary<int, uint> GearCells = new();
             public readonly Dictionary<int, (int Limit, int Max, int Left)> Limits = new();
             /// <summary>Lane B28: heads by battler index; with any, the records are 72 bytes (with the head fields).</summary>
             public readonly Dictionary<int, (float X, float Y, float Z, float Feet)> Heads = new();
             public bool ListOpen;
-            public int Columns = 2, ListCursor, ListDepth = 1;
+            public int Columns = 2, ListCursor, ListDepth = 1, ListWindow = 6;
             public int Version = 3;
 
             public byte[] Bytes()
@@ -44,8 +46,8 @@ namespace FFXU.Tests
                 bool hasList = Version >= 3;
                 if (hasList)
                 {
-                    b.Add((byte)(ListOpen ? 1 : 0)); b.Add((byte)ListDepth); b.Add(0); b.Add(6); b.Add(0); b.Add((byte)Columns); b.Add(4); b.Add(2);
-                    U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add(8); b.Add(0);
+                    b.Add((byte)(ListOpen ? 1 : 0)); b.Add((byte)ListDepth); b.Add(0); b.Add((byte)ListWindow); b.Add(0); b.Add((byte)Columns); b.Add(4); b.Add(2);
+                    U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add((byte)(GearCells.Count > 0 ? 12 : 8)); b.Add(0);
                 }
                 foreach (var x in Battlers)
                 {
@@ -83,6 +85,7 @@ namespace FFXU.Tests
                         var c = Cells[k];
                         U16(c.Id); b.Add((byte)(sbyte)c.Usable);
                         b.Add((byte)((c.Value >= 0 ? 1 : 0) | (OverdriveCells.Contains(k) ? 2 : 0))); U32((uint)Math.Max(0, c.Value));
+                        if (GearCells.Count > 0) U32(GearCells.TryGetValue(k, out var g) ? g : 0);
                     }
                 return b.ToArray();
             }
@@ -507,6 +510,26 @@ namespace FFXU.Tests
             Assert.That(Parse(r).List.Open, Is.False);
             r.ListOpen = true; r.Version = 2;
             Assert.That(Parse(r).List.Open, Is.False);
+        }
+
+        [Test]
+        public void AGearListsCellsCarryTheirEquipmentRecordsName()
+        {
+            // the Weapon list (window 7) holds 0x5000 + the equipment slot, not a kernel id: the view carries each
+            // piece's name record (name | character << 16 | kana << 24, bit 31 = gear), which names the row
+            var r = Battle();
+            r.ListOpen = true; r.ListDepth = 2; r.ListWindow = 7;
+            r.Cells.Add((0x5002, 6, -1)); r.Cells.Add((0x5000, 6, -1)); r.Cells.Add((0xff, -4, -1));
+            r.GearCells[0] = 0x1234u | 1u << 16 | 1u << 24 | 1u << 31;
+            r.GearCells[1] = 0x0040u | 3u << 16 | 1u << 31;
+            var l = Parse(r).List;
+            Assert.That((l.Window, l.Count), Is.EqualTo((7, 3)));
+            Assert.That(l.Cells[0].Gear, Is.EqualTo(0x1234L | 1L << 16 | 1L << 24));
+            Assert.That(l.Cells[1].Gear, Is.EqualTo(0x0040L | 3L << 16));
+            Assert.That(l.Cells[2].Gear, Is.EqualTo(-1L), "the empty cell is no gear");
+            // an older view (8-byte cells): no records, every cell named by its id as before
+            r.GearCells.Clear();
+            Assert.That(Parse(r).List.Cells[0].Gear, Is.EqualTo(-1L));
         }
 
         [Test]

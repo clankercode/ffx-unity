@@ -80,6 +80,12 @@ namespace FFXU.Runtime.UI.Battle
         public uint Value;
         /// <summary>It costs Overdrive gauge (the command's <c>limit_cost</c>): an Overdrive, not a Trigger Command.</summary>
         public bool Overdrive;
+        /// <summary>
+        /// A piece of gear's name record (the Weapon and Armor lists' <c>0x5000 + slot</c>, lane B28): its
+        /// <c>w_name</c> record <c>| character &lt;&lt; 16 | kana &lt;&lt; 24</c> (<see cref="Interop.FfxGame.GearRecord"/>'s
+        /// key); -1 for any other cell.
+        /// </summary>
+        public long Gear;
         public bool Blank => Id == Empty || Usable == -4;
         public bool Locked => !Blank && Usable < 0;
     }
@@ -264,6 +270,8 @@ namespace FFXU.Runtime.UI.Battle
                     int o = at + cellSize * k;
                     ref var c = ref l.Cells[k];
                     c.Id = U16(b, o); c.Usable = (sbyte)b[o + 2]; c.HasValue = (b[o + 3] & 1) != 0; c.Overdrive = (b[o + 3] & 2) != 0; c.Value = U32(b, o + 4);
+                    uint record = cellSize >= 12 ? U32(b, o + 8) : 0;
+                    c.Gear = (record & 0x8000_0000u) != 0 ? record & 0x1ff_ffff : -1;
                 }
             }
             return true;
