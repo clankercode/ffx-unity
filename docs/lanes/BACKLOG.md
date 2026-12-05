@@ -523,6 +523,21 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## Effects
 
+- **The opening's fire (lane B59 `intro-fire`): landed 1f23496** (owner check 58; Opus-high review fixed 1: the
+  fire detector turned the S.S. Liki's nine square lamp cards (`slik04`, developer save 12) into flames; it now
+  keeps only cards at least 1.15 times taller than wide). GPU +0.557 ms at the campfire, main thread +0.148 ms. Left:
+  - Detected braziers draw the new flame on top of the game's card, which still shows; only `znkd06-fp0` is a real
+    replacement. Kilika's temple has 12 cards and hits the 10-fire cap.
+  - The opening map `znkd06` has no texture animations, so the campfire itself (an effect flipbook) still steps
+    above ×1 in Classic or with `--fire=off`; the texture cross-fade is sound (no allocation at ×1, one pooled
+    RenderTexture per animation, freed on room change).
+  - Cost: most of the GPU is the firelight pass, a 112-unit cube that covers the screen at the campfire with a depth
+    load per pixel. Cheaper if needed: a light radius around 20, or a half-resolution light.
+  - Opening pyreflies density (the owner's call): 3 emitters (`znkd06-fp5` every 3.4 s, `fp6`/`fp17` every 4.6 s,
+    set in the `OpeningPyreflies` constructor), 12 lights a burst, about 58 alive at once. To tone down: intervals
+    about 7 and 9 s, or `fp5` only.
+  - A Settings › Graphics row for the fire (only `--fire=off` today).
+
 - **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
   2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
   draws our water (fog starts at 6 m). Classic and Off keep the game's. Owner check 52. Left: cost self-test recorded

@@ -390,6 +390,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     `http://x-boss:10435/ffxu/flora/index.html`. GPU +0.34 ms at the crossroads with everything on.
     Result:
 
+58. **The opening's black and credits, a Remastered campfire, smooth fires at speed** (lane B59 `intro-fire`;
+    landed 1f23496; in the first build after 050). Start a new game with "Skip intro" off. The opening now starts on
+    black with the game's title-card credits, then fades in. In Remastered the campfire is a soft layered flame with
+    embers and firelight on the ground, and Kilika's braziers (developer save 18, the temple) get the same flame; the
+    S.S. Liki's lamps stay the game's. The pyreflies there are FFXU's own (the ones from build 033). At ×2 and up,
+    animated textures blend between frames instead of flashing. `--fire=off` on the command line brings back the
+    game's fire (no Settings row yet). Say if the pyreflies are too many: ours are far denser than the game's (compare
+    `http://x-boss:10435/ffxu/intro-pyreflies/index.html`); toning them down is a one-line change.
+    Result:
+
 ## Done
 
 (None yet.)
