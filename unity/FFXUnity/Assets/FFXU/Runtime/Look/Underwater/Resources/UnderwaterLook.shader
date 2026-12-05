@@ -101,7 +101,8 @@ Shader "FFXU/Look/Underwater"
             float3 dir = ray / max(length(ray), 1e-4);
 
             // caustics on surfaces that face the light, map and characters alike
-            float3 n = normalize(cross(ddy(w), ddx(w)));
+            float3 cr = cross(ddy(w), ddx(w));
+            float3 n = dot(cr, cr) > 1e-12 ? normalize(cr) : float3(0, 1, 0);
             if (dot(n, -dir) < 0) n = -n;
             float facing = pow(saturate(dot(n, -_UwLight.xyz)), _UwCaustic.w);
             float3 l = _UwLight.xyz;
@@ -157,7 +158,7 @@ Shader "FFXU/Look/Underwater"
             float box = _UwMotes.x;
             float t = _UwTime * _UwMotes.w;
             // each mote drifts on its own slow path, upward overall, and wraps around a box that follows the camera
-            float3 drift = float3(sin(t * (.21 + seed.x * .2) + seed.y * 6.28), .35 + .3 * seed.z, cos(t * (.17 + seed.y * .2) + seed.x * 6.28)) * t * .06 * box;
+            float3 drift = float3(sin(t * (.21 + seed.x * .2) + seed.y * 6.28) * .04, (.35 + .3 * seed.z) * t * .06, cos(t * (.17 + seed.y * .2) + seed.x * 6.28) * .04) * box;
             float3 local = frac(seed + (drift - eye) / box) - .5;
             float3 pos = eye + local * box;
             float edge = saturate((.5 - max(abs(local.x), max(abs(local.y), abs(local.z)))) * 8);

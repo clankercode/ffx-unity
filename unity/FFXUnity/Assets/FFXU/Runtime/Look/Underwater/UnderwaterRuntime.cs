@@ -50,7 +50,8 @@ namespace FFXU.Runtime.Looks.Underwater
         /// runtime is never made, so it is always false and the game's overlay draws as before; with Underwater: Off
         /// it is false too.
         /// </summary>
-        public static bool Replaces => Instance is { } u && u._on;
+        private bool ShouldRun => _material != null && (Override ?? Effective(UserSettings.Current)) == UnderwaterLook.On;
+        public static bool Replaces => Instance is { } u && u.ShouldRun;
 
         /// <summary>A check may force the setting.</summary>
         public UnderwaterLook? Override;
@@ -61,7 +62,6 @@ namespace FFXU.Runtime.Looks.Underwater
         /// <summary>The look's time, seconds on the game's clock (interpolated between updates; still while paused).</summary>
         public double Clock => _clock.Now;
 
-        private bool _on;
         private Material? _material;
         private Pass? _pass;
         private CausticsField? _field;
@@ -116,14 +116,14 @@ namespace FFXU.Runtime.Looks.Underwater
         {
             var host = GameHost.Instance;
             var s = host?.View?.Current;
-            _on = _material != null && (Override ?? Effective(UserSettings.Current)) == UnderwaterLook.On;
+            bool on = ShouldRun;
             if (s == null || host == null) { Sense.Clear(); Strength = 0; return; }
             var fx = EffectsRuntime.Instance;
             Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.UnderwaterDraws > 0);
             bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;
             float dt = _clock.Advance(s.Update, host.View.Alpha, frozen);
             // the ease is on real time (a menu over a paused game still finishes it); a cut (a new room) snaps
-            float target = _on && Sense.Under ? 1 : 0;
+            float target = on && Sense.Under ? 1 : 0;
             Strength = host.View.Cut ? target : Mathf.MoveTowards(Strength, target, Time.unscaledDeltaTime / .25f);
             if (Strength <= 0 || _field == null) return;
             // the caustics' own clock follows the game's (paused: still; ×2: twice as fast)

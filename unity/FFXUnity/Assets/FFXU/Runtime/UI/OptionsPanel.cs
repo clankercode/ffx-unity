@@ -148,7 +148,7 @@ namespace FFXU.Runtime.UI
             Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, GameSettings.ForceClassic, GameSettings.Arg("shadows") != null), d =>
             { if (GameSettings.ForceClassic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
             // lane R8: read every frame by the underwater look, so a change shows at once
-            Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On, "underwater");
+            Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (GameSettings.ForceClassic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B45 (upscalers): Settings > Graphics > Upscalers section

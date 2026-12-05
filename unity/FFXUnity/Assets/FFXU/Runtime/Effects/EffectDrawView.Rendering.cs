@@ -39,6 +39,7 @@ namespace FFXU.Runtime.Effects
         internal string IdOf(int draw) => _owners.IdAt(draw, _level);
         /// <summary>Lane R8: the shown capture's draws of the game's underwater overlay (drawn or left out).</summary>
         internal int UnderwaterDraws { get; private set; }
+        private bool _underwaterReplaces;
         internal uint FxOwner(int draw) => _fxOwnersLength >= 8 + 4 * draw && U32(_fxOwners, 0) == Capture.Draws.Count ? U32(_fxOwners, 4 + 4 * draw) : 0;
         private static int _frameBufferLogged;
         // One line per run: the UVs a FrameBuffer draw actually carries, so a shifted sample can be told from a flip.
@@ -171,6 +172,8 @@ namespace FFXU.Runtime.Effects
             // back at 1× with --no-smooth-3d (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
             // is drawn again as the game has it, whether or not a new capture comes this frame
             if (!blend && _blend.Stop()) _pending = true;
+            // lane R8: rebuild the shown capture when Underwater flips (Settings live preview while paused, or frame 0)
+            if (UnderwaterDraws > 0 && _underwaterReplaces != Looks.Underwater.UnderwaterRuntime.Replaces) _pending = true;
             _newest = state.Update;
             long wanted = NoCursor ? state.Update : _cursor.Next(state.Update, speed);
             bool fresh = decoded != _seen || _level != state.World.Level || wanted != _wanted;
@@ -266,6 +269,7 @@ namespace FFXU.Runtime.Effects
         {
             _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
             UnderwaterDraws = 0; // lane R8
+            _underwaterReplaces = Looks.Underwater.UnderwaterRuntime.Replaces;
             _startsUploaded = false;
             int used = 0, drawn = 0, textured = 0;
             Grow(ref _indices, Capture.IndexCount);
