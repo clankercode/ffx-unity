@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.RoomMap
 {
-    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping }
+    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest }
 
     /// <summary>
     /// One thing marked on the map. The game's own markers and any other source's (a multiplayer layer's
@@ -38,7 +38,7 @@ namespace FFXU.Runtime.RoomMap
         {
             Position = position, Icon = icon, Colour = MapMarkers.Colour(icon), Size = 1, Facing = float.NaN,
             Pinned = icon is MarkerKind.Exit or MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.Ping,
-            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest => 2, MarkerKind.Ping => 3, MarkerKind.Player => 4, _ => 1 })
+            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.OpenedChest => 2, MarkerKind.Ping => 3, MarkerKind.Player => 4, _ => 1 })
         };
 
         /// <summary>The same, from a point in the game's field space (y down).</summary>
@@ -81,12 +81,24 @@ namespace FFXU.Runtime.RoomMap
         public static void Unregister(IMapMarkerSource source) => Others.Remove(source);
 
         /// <summary>
-        /// A character's marker from its kind (0 party, 1 monster, 2 NPC, 3 aeon, 5 object) and model. Of the
-        /// objects only two are marked: the save sphere (<c>f001</c> on every map) and the treasure chests
+        /// The chest's motion ids (<c>f002</c> = <c>0x5002</c>, shared with the Al Bhed <c>f170</c>):
+        /// <c>0x50021001</c> is the closed stand (<c>f002/mot/resident0.mgrp</c>); <c>0x50021000</c> opens on foot,
+        /// <c>0x50021003</c> opens on a chocobo, and <c>0x50021002</c> is the opened stand every chest script sets via
+        /// <c>Native_ChrSetAutoMotion</c> (<c>0x5025</c>) both when opened and on room load when its save bit is set.
+        /// </summary>
+        public const uint ChestOpenMotion = 0x50021000u, ChestClosedMotion = 0x50021001u, ChestOpenedMotion = 0x50021002u, ChestChocoboOpenMotion = 0x50021003u;
+
+        /// <summary>Whether a chest actor's current motion (<c>Actor.Motion</c>) is its opened stand or opening motion.</summary>
+        public static bool IsChestOpened(uint motion) =>
+            motion == ChestOpenedMotion || motion == ChestOpenMotion || motion == ChestChocoboOpenMotion;
+
+        /// <summary>
+        /// A character's marker from its kind (0 party, 1 monster, 2 NPC, 3 aeon, 5 object), model and current motion.
+        /// Of the objects only two are marked: the save sphere (<c>f001</c> on every map) and the treasure chests
         /// (<c>f002</c> and the Al Bhed <c>f170</c>, the only two models the game's scripts give the chest's
         /// open stand to). Weapons, props and skeletons are not marked.
         /// </summary>
-        public static MarkerKind Classify(byte kind, string model, bool player)
+        public static MarkerKind Classify(byte kind, string model, bool player, uint motion = 0)
         {
             if (player) return MarkerKind.Player;
             switch (kind)
@@ -94,7 +106,10 @@ namespace FFXU.Runtime.RoomMap
                 case 0: return MarkerKind.Party;
                 case 2: return MarkerKind.Person;
                 case 1: case 3: return MarkerKind.Creature;
-                case 5: return model == "f001" ? MarkerKind.SaveSphere : model == "f002" || model == "f170" ? MarkerKind.Chest : MarkerKind.None;
+                case 5:
+                    if (model == "f001") return MarkerKind.SaveSphere;
+                    if (model == "f002" || model == "f170") return IsChestOpened(motion) ? MarkerKind.OpenedChest : MarkerKind.Chest;
+                    return MarkerKind.None;
                 default: return MarkerKind.None;
             }
         }
@@ -117,6 +132,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Creature => new Color32(255, 150, 120, 255),
             MarkerKind.SaveSphere => new Color32(104, 200, 255, 255),
             MarkerKind.Chest => new Color32(240, 176, 74, 255),
+            MarkerKind.OpenedChest => new Color32(194, 158, 96, 215),
             MarkerKind.Exit => new Color32(255, 200, 104, 255),
             MarkerKind.Ping => new Color32(255, 240, 150, 255),
             _ => new Color32(255, 255, 255, 255)
@@ -130,7 +146,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Person => 2.7f,
             MarkerKind.Creature => 3.1f,
             MarkerKind.SaveSphere => 4.6f,
-            MarkerKind.Chest => 4.2f,
+            MarkerKind.Chest or MarkerKind.OpenedChest => 4.2f,
             MarkerKind.Exit => 4.4f,
             MarkerKind.Ping => 2.6f,
             _ => 3
@@ -138,8 +154,9 @@ namespace FFXU.Runtime.RoomMap
 
         internal static int Shape(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest => 3, MarkerKind.Exit => 4, _ => 0
+            MarkerKind.Player => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, _ => 0
         };
+        internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
         internal const int PointerShape = 5, PulseShape = 6;
         /// <summary>The quad's half size over the shape's radius (the shader's PAD).</summary>
         internal const float Pad = 2.2f;
@@ -160,7 +177,7 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public static float Reach(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest => 1.4f, _ => 1.3f
+            MarkerKind.Player => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, _ => 1.3f
         };
 
         /// <summary>
@@ -424,7 +441,8 @@ namespace FFXU.Runtime.RoomMap
         public void Dispose()
         {
             if (_vertices.IsCreated) _vertices.Dispose();
-            UnityEngine.Object.Destroy(Mesh);
+            if (Application.isPlaying) UnityEngine.Object.Destroy(Mesh);
+            else UnityEngine.Object.DestroyImmediate(Mesh);
         }
     }
 }

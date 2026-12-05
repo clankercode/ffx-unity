@@ -222,6 +222,52 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BottomBattleSubtitleClearsPartyPanelAt16By9AndStaysCentredWhenRoomAllows()
+        {
+            // 16:9 panel coordinates (used by both 1280x720 at 1x and 1920x1080 at 1.5x): party panel sits at right edge.
+            var view16x9 = new UnityEngine.Vector2(1280, 720);
+            var party16x9 = new UnityEngine.Rect(760, 592, 496, 104);
+            var subSize = new UnityEngine.Vector2(293, 126);
+            var raw = FFXU.Runtime.UI.MessageView.AnchorFrame(view16x9, subSize, 136, 338, 376, 396, 4);
+            Assert.That(raw.x + subSize.x, Is.GreaterThan(party16x9.xMin), "raw centred subtitle overlaps the party panel");
+
+            var cleared = FFXU.Runtime.UI.MessageView.ClearObstacle(view16x9, subSize, raw, party16x9, out float maxW);
+            Assert.That(cleared.x + subSize.x, Is.EqualTo(party16x9.xMin - FFXU.Runtime.UI.MessageView.PartyClearanceGap).Within(0.5f),
+                "right edge is inset cleanly before the party panel");
+            Assert.That(cleared.x, Is.GreaterThanOrEqualTo(FFXU.Runtime.UI.MessageView.EdgeMargin));
+            Assert.That(cleared.y, Is.EqualTo(raw.y), "vertical placement stays the game's");
+            Assert.That(maxW, Is.EqualTo(party16x9.xMin - FFXU.Runtime.UI.MessageView.PartyClearanceGap - FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.5f),
+                "reports available wrap width left of the party panel");
+
+            // A wide subtitle that exceeds the space left of the party panel gets clamped to EdgeMargin and wrapped to maxW.
+            var wideSize = new UnityEngine.Vector2(820, 100);
+            var wideRaw = FFXU.Runtime.UI.MessageView.AnchorFrame(view16x9, wideSize, 96, 352, 416, 396, 4);
+            var wideCleared = FFXU.Runtime.UI.MessageView.ClearObstacle(view16x9, wideSize, wideRaw, party16x9, out float wideMax);
+            Assert.That(wideCleared.x, Is.EqualTo(FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.5f));
+            Assert.That(wideCleared.x + wideMax, Is.EqualTo(party16x9.xMin - FFXU.Runtime.UI.MessageView.PartyClearanceGap).Within(0.5f));
+
+            // 21:9 (2560x1080 -> panel 1707x720): plenty of room between the centred subtitle and the party panel.
+            var view21x9 = new UnityEngine.Vector2(1707, 720);
+            var party21x9 = new UnityEngine.Rect(1707 - 24 - 496, 592, 496, 104);
+            var rawWide = FFXU.Runtime.UI.MessageView.AnchorFrame(view21x9, subSize, 136, 338, 376, 396, 4);
+            var kept = FFXU.Runtime.UI.MessageView.ClearObstacle(view21x9, subSize, rawWide, party21x9, out _);
+            Assert.That(kept, Is.EqualTo(rawWide), "stays centred at the game's place when there is room");
+
+            // Mid-screen tutorial box above the party panel: untouched, no width cap.
+            var midSize = new UnityEngine.Vector2(560, 140);
+            var midRaw = FFXU.Runtime.UI.MessageView.AnchorFrame(view16x9, midSize, 96, 140, 416, 220, 4);
+            Assert.That(midRaw.y + midSize.y, Is.LessThan(party16x9.yMin));
+            var midKept = FFXU.Runtime.UI.MessageView.ClearObstacle(view16x9, midSize, midRaw, party16x9, out float midMax);
+            Assert.That(midKept, Is.EqualTo(midRaw), "windows above the party panel never move");
+            Assert.That(float.IsPositiveInfinity(midMax), Is.True);
+
+            // Hidden party panel (empty rect): untouched.
+            var hiddenKept = FFXU.Runtime.UI.MessageView.ClearObstacle(view16x9, subSize, raw, default, out float hiddenMax);
+            Assert.That(hiddenKept, Is.EqualTo(raw));
+            Assert.That(float.IsPositiveInfinity(hiddenMax), Is.True);
+        }
+
+        [Test]
         public void KnownAlBhedLettersArePinkAndOtherColourCodesKeepTheirColours()
         {
             // Colour 6 is the only one this lane changed: its neighbours stay as they were.
