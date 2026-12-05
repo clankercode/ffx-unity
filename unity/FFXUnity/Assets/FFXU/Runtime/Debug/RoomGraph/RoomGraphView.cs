@@ -731,7 +731,7 @@ namespace FFXU.Runtime.DebugTools
             _hoverCard.style.paddingTop = 8; _hoverCard.style.paddingBottom = 8;
             _hoverCard.style.backgroundColor = CardBgColor;
             _hoverCard.style.borderTopWidth = _hoverCard.style.borderBottomWidth = _hoverCard.style.borderLeftWidth = _hoverCard.style.borderRightWidth = 1;
-            _hoverCard.style.borderTopColor = _hoverCard.style.borderBottomColor = _hoverCard.style.borderLeftColor = _hoverCard.style.borderRightColor = new Color32(0x6b, 0xc7, 0xb8, 255);
+            _hoverCard.style.borderTopColor = _hoverCard.style.borderBottomColor = _hoverCard.style.borderLeftColor = _hoverCard.style.borderRightColor = (Color)new Color32(0x6b, 0xc7, 0xb8, 255);
             _hoverCard.style.borderTopLeftRadius = _hoverCard.style.borderTopRightRadius = _hoverCard.style.borderBottomLeftRadius = _hoverCard.style.borderBottomRightRadius = 5;
 
             _hoverTitle = new Label("") { pickingMode = PickingMode.Ignore };
@@ -775,7 +775,7 @@ namespace FFXU.Runtime.DebugTools
             _detailsCard.style.paddingTop = 10; _detailsCard.style.paddingBottom = 10;
             _detailsCard.style.backgroundColor = CardBgColor;
             _detailsCard.style.borderTopWidth = _detailsCard.style.borderBottomWidth = _detailsCard.style.borderLeftWidth = _detailsCard.style.borderRightWidth = 1;
-            _detailsCard.style.borderTopColor = _detailsCard.style.borderBottomColor = _detailsCard.style.borderLeftColor = _detailsCard.style.borderRightColor = new Color32(0xf3, 0xc7, 0x87, 220);
+            _detailsCard.style.borderTopColor = _detailsCard.style.borderBottomColor = _detailsCard.style.borderLeftColor = _detailsCard.style.borderRightColor = (Color)new Color32(0xf3, 0xc7, 0x87, 220);
             _detailsCard.style.borderTopLeftRadius = _detailsCard.style.borderTopRightRadius = _detailsCard.style.borderBottomLeftRadius = _detailsCard.style.borderBottomRightRadius = 5;
 
             // Stop clicks/wheel inside details card from panning or zooming the canvas underneath.

@@ -419,7 +419,7 @@ namespace FFXU.Runtime.DebugTools
             string? dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             string json = SerializeCache(model);
-            string tmp = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            string tmp = $"{path}.{Guid.NewGuid():N}.tmp";
             try
             {
                 File.WriteAllText(tmp, json, new UTF8Encoding(false));
