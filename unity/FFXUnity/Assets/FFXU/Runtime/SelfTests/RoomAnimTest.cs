@@ -101,7 +101,16 @@ namespace FFXU.Runtime
         private readonly bool[] _arrows = new bool[4];
         private string _dir = "";
         private string? _error;
-        private bool _started;
+        private bool _started, _walkOnly;
+        /// <summary>Lane B27: why the last walk stopped (null: it arrived).</summary>
+        internal string? Error => _error;
+        /// <summary>Lane B27: a walker for another check (its <see cref="Walk"/> only; it measures nothing).</summary>
+        internal static RoomAnimTest Walker(GameObject on)
+        {
+            var walker = on.AddComponent<RoomAnimTest>();
+            walker._walkOnly = true;
+            return walker;
+        }
         // Unity's refusals of a mesh upload ("Mesh.vertices is too small..."): an effect capture drawn with the last
         // capture's vertices, which is what made build 011's lamps flicker
         private int _meshWarnings;
@@ -127,7 +136,7 @@ namespace FFXU.Runtime
 
         private void Update()
         {
-            if (_started || GameHost.Instance is not { Started: true } host) return;
+            if (_walkOnly || _started || GameHost.Instance is not { Started: true } host) return;
             _started = true;
             StartCoroutine(Run(host));
         }
@@ -423,8 +432,9 @@ namespace FFXU.Runtime
             return null;
         }
 
-        private IEnumerator Walk(GameHost host, List<int> targets, Func<bool> late)
+        internal IEnumerator Walk(GameHost host, List<int> targets, Func<bool> late)
         {
+            _error = null;
             while (!late() && (!Settled(host) || Player(host) == null)) yield return null;
             if (late() || host.View.Current is not { } here || host.Game is not { } game) { _error = $"timed out before the walk: {Where(host)}"; yield break; }
             string from = here.World.Level;

@@ -15,6 +15,8 @@ namespace FFXU.Runtime
         public float P50 => Percentile(.50);
         public float P99 => Percentile(.99);
         public float Max => Percentile(1);
+        /// <summary>The newest sample in milliseconds (0 before the first).</summary>
+        public float Last { get; private set; }
 
         public FrameStats(int capacity = 240)
         {
@@ -30,12 +32,13 @@ namespace FFXU.Runtime
             if (Count == _ring.Length) _sum -= _ring[_next];
             else Count++;
             _sum += ms;
+            Last = ms;
             _ring[_next] = ms;
             if (++_next == _ring.Length) _next = 0;
             _dirty = true;
         }
 
-        public void Clear() { Count = 0; _next = 0; _sum = 0; _dirty = false; }
+        public void Clear() { Count = 0; _next = 0; _sum = 0; _dirty = false; Last = 0; }
 
         private float Percentile(double rank)
         {
