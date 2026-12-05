@@ -51,7 +51,8 @@ namespace FFXU.Runtime.Looks
             Directory.CreateDirectory(_dir);
             _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
             Say($"look {LiveLook.Label}, {(LiveLook.Pinned ? "pinned by --look" : "switchable")}; pictures in {_dir}");
-            if (CostPresses > 0 || SteadySeconds > 0) StartCoroutine(Cost(CostPresses));
+            if (GameSettings.Flag("live-look-awkward")) StartCoroutine(Awkward());
+            else if (CostPresses > 0 || SteadySeconds > 0) StartCoroutine(Cost(CostPresses));
             else BesaidTest.BeforeCapture = Proof;
         }
 
@@ -209,6 +210,7 @@ namespace FFXU.Runtime.Looks
             // --live-look-markers (diagnosis): every main-thread time marker, read on the frames near a press
             var markers = GameSettings.Flag("live-look-markers") ? Markers() : new List<(string Name, ProfilerRecorder R)>();
             var markerLines = new List<string>();
+            string beforeMem = Memory(), beforeObjs = Objects();
             try
             {
                 for (int i = 0; i <= presses && !Late(); i++)
@@ -250,7 +252,10 @@ namespace FFXU.Runtime.Looks
             {
                 $"room {room}, {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}, " +
                 $"{pressFrames.Count} presses, uncapped, look {LiveLook.Label} {(LiveLook.Pinned ? "pinned" : "switchable")}",
-                Memory(),
+                "before " + beforeMem,
+                "after  " + Memory(),
+                "before " + beforeObjs,
+                "after  " + Objects(),
             };
             bool over = false;
             foreach (bool classic in new[] { false, true })
@@ -346,6 +351,114 @@ namespace FFXU.Runtime.Looks
             double managed = Mb(GC.GetTotalMemory(false));
             return FormattableString.Invariant(
                 $"memory: process {Mb(rss):F1} MB resident, Unity allocated {unity:F1} MB, graphics driver {driver:F1} MB, managed {managed:F1} MB");
+        }
+
+        private static string Objects() =>
+            $"objects: GameObjects {FindObjectsByType<GameObject>(FindObjectsSortMode.None).Length}, " +
+            $"Materials {Resources.FindObjectsOfTypeAll<Material>().Length}, " +
+            $"Meshes {Resources.FindObjectsOfTypeAll<Mesh>().Length}, LookPasses {LookPasses.Count}";
+
+        // ---- awkward moments (review) --------------------------------------------------------------------------------
+
+        private IEnumerator Awkward()
+        {
+            var problems = new List<string>();
+            var errors = new List<string>();
+            void OnLog(string msg, string stack, LogType type)
+            {
+                if (type is LogType.Exception or LogType.Error) errors.Add($"{type}: {msg}");
+            }
+            Application.logMessageReceived += OnLog;
+            var shots = new Dictionary<string, Texture2D>();
+            try
+            {
+                if (GameSettings.Arg("battle") != null)
+                {
+                    while (!Late() && !(GameHost.Instance is { Started: true } h && h.View.Current is { World: { Battle: true } }
+                        && UI.Ui.Instance is { BattleHudShown: true })) yield return null;
+                    if (Late()) { Finish(false, "battle never started"); yield break; }
+                    double settle = Time.realtimeSinceStartupAsDouble + 1.5;
+                    while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+                    Say("awkward battle: pressing F7 4 times mid-battle");
+                    for (int i = 0; i < 4; i++)
+                    {
+                        bool before = LiveLook.Classic;
+                        Press(Key.F7); yield return null; Press();
+                        if (LiveLook.Classic == before) problems.Add($"battle press {i}: look did not flip");
+                        for (int k = 0; k < 5; k++) yield return null;
+                        if (i == 0) yield return Shot("awkward-battle-classic", shots);
+                        if (i == 1) yield return Shot("awkward-battle-remastered", shots);
+                    }
+                }
+                else
+                {
+                    while (!Late() && !(FieldReady() && UI.Ui.Instance?.Pause is { Warm: true })) yield return null;
+                    if (Late()) { Finish(false, "field never became ready"); yield break; }
+                    double settle = Time.realtimeSinceStartupAsDouble + 1.0;
+                    while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+                    var ui = UI.Ui.Instance!;
+
+                    // 1) Esc menu (Settings > Graphics)
+                    Press(Key.F10); yield return null; Press();
+                    double wait = Time.realtimeSinceStartupAsDouble + 5.0;
+                    while (!ui.Pause.Blocking && Time.realtimeSinceStartupAsDouble < wait) yield return null;
+                    if (!ui.Pause.Blocking) problems.Add("F10 did not open Settings");
+                    else
+                    {
+                        ui.Pause.Options.SetCategory(UI.OptionsPanel.GraphicsPage);
+                        for (int k = 0; k < 5; k++) yield return null;
+                        Press(Key.F7); yield return null; Press();
+                        if (!LiveLook.Classic) problems.Add("Esc/Settings: F7 did not switch to Classic");
+                        if (!ui.Pause.Options.TryRowTextForTest(UI.OptionsPanel.GraphicsPage, "Look", out string txt1) || !txt1.Contains("Classic"))
+                            problems.Add($"Esc/Settings: Look row did not update to Classic ({txt1})");
+                        for (int k = 0; k < 4; k++) yield return null;
+                        yield return Shot("awkward-esc-classic", shots);
+
+                        Press(Key.F7); yield return null; Press();
+                        if (LiveLook.Classic) problems.Add("Esc/Settings: second F7 did not switch back to Remastered");
+                        if (!ui.Pause.Options.TryRowTextForTest(UI.OptionsPanel.GraphicsPage, "Look", out string txt2) || !txt2.Contains("Remastered"))
+                            problems.Add($"Esc/Settings: Look row did not update to Remastered ({txt2})");
+                        for (int k = 0; k < 4; k++) yield return null;
+                        yield return Shot("awkward-esc-remastered", shots);
+
+                        Press(Key.Escape); yield return null; Press();
+                        wait = Time.realtimeSinceStartupAsDouble + 5.0;
+                        while (ui.Pause.Blocking && Time.realtimeSinceStartupAsDouble < wait) yield return null;
+                        if (ui.Pause.Blocking) problems.Add("Esc did not close Settings");
+                    }
+
+                    // 2) Field menu (Triangle = V)
+                    for (int k = 0; k < 15; k++) yield return null;
+                    Press(Key.V);
+                    for (int k = 0; k < 4; k++) yield return null;
+                    Press();
+                    wait = Time.realtimeSinceStartupAsDouble + 5.0;
+                    while (!ui.FieldBackdropOpen && Time.realtimeSinceStartupAsDouble < wait) yield return null;
+                    if (!ui.FieldBackdropOpen) problems.Add("V did not open field menu backdrop");
+                    else
+                    {
+                        for (int k = 0; k < 15; k++) yield return null;
+                        Press(Key.F7); yield return null; Press();
+                        if (!LiveLook.Classic) problems.Add("field menu: F7 did not switch to Classic");
+                        if (ui.FieldBackdropOpen) problems.Add("field menu: backdrop stayed open in Classic");
+                        for (int k = 0; k < 3; k++) yield return null;
+                        yield return Shot("awkward-fieldmenu-classic", shots);
+
+                        Press(Key.F7); yield return null; Press();
+                        if (LiveLook.Classic) problems.Add("field menu: second F7 did not switch back to Remastered");
+                        if (!ui.FieldBackdropOpen) problems.Add("field menu: backdrop did not return in Remastered");
+                        for (int k = 0; k < 15; k++) yield return null;
+                        yield return Shot("awkward-fieldmenu-remastered", shots);
+                    }
+                }
+                if (errors.Count > 0) problems.Add($"errors/exceptions: {string.Join(" | ", errors)}");
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLog;
+                foreach (var t in shots.Values) if (t != null) Destroy(t);
+            }
+            Finish(problems.Count == 0, problems.Count == 0 ? "awkward moments ok" : string.Join("; ", problems));
         }
 
         private bool Late() => Time.realtimeSinceStartupAsDouble > _deadline - 5;
