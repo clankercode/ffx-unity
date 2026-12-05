@@ -220,10 +220,15 @@ ffxu.log(tostring(pcall(rawset, ffxu.state, 'map', 3)))
 ffxu.log(tostring(pcall(setmetatable, ffxu.state, {})))
 ffxu.log(tostring(pcall(function() ffxu.ui.panel = nil end)))
 ffxu.log(tostring(getmetatable(ffxu.state)))
-ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.state.party[1].name .. ' ' .. #ffxu.state.party)");
+ffxu.log(tostring(pcall(table.insert, ffxu.state.party, 1, { hp = 9999 })))
+ffxu.log(tostring(pcall(table.remove, ffxu.state.party, 1)))
+ffxu.log(tostring(pcall(table.sort, ffxu.state.party)))
+ffxu.log(tostring(pcall(function() ffxu.settings.list[1] = 'z' end)))
+ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.state.party[1].name .. ' ' .. #ffxu.state.party)",
+                Toml("ro", 1, "[settings]\nlist = [\"a\", \"b\"]\n"));
             Load();
             var logs = _services.Logs("ro");
-            Assert.That(logs.GetRange(0, 6), Is.EqualTo(new[] { "false", "false", "false", "false", "false", "false" }));
+            Assert.That(logs.GetRange(0, 10), Is.EqualTo(new[] { "false", "false", "false", "false", "false", "false", "false", "false", "false", "false" }));
             Assert.That(logs, Does.Contain("map 7 Besaid Tidus 1"));
         }
 
@@ -258,9 +263,12 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
         [Test]
         public void HugeStringsAreRefused()
         {
-            Write("big", "ffxu.log(tostring(pcall(string.rep, 'x', 1e9))) ffxu.log(#string.rep('ab', 3, ','))");
+            Write("big", "ffxu.log(tostring(pcall(string.rep, 'x', 1e9)))" +
+                " ffxu.log(tostring(pcall(string.rep, 'x', 1/0)))" +
+                " ffxu.log(tostring(pcall(string.rep, 'x', 0/0)))" +
+                " ffxu.log(#string.rep('ab', 3, ','))");
             Load();
-            Assert.That(_services.Logs("big"), Is.EqualTo(new[] { "false", "8", "loaded Mod big 1.0 (mod API 1)" }));
+            Assert.That(_services.Logs("big"), Is.EqualTo(new[] { "false", "false", "false", "8", "loaded Mod big 1.0 (mod API 1)" }));
         }
 
         // ---- running ------------------------------------------------------------------------------------------------
