@@ -26,7 +26,12 @@ entry, move it into that lane's brief and delete it here.
   reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
   number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
   or on first use, cached in the data folder; nothing of the game shipped). Lane B64 `room-graph` (agy, brief
-  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25).
+  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25). **Landed a0d029e** (owner check 61; Opus-high review
+  fixed 3: opaque hover/details cards, a reopen during the first load started a second archive pass, the self-test
+  retakes an all-black read-back). Left: `ReadText` starts at 1 KB, so the batch export runs twice on a cold load
+  (cache the string in `Classic` or pass a size hint); place names sit in the data-folder cache (keep or drop?); the
+  region test lists codes by hand (read the live catalogue); a Warp button on the details card; dynamic map jumps
+  (airship destinations) aren't edges.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
