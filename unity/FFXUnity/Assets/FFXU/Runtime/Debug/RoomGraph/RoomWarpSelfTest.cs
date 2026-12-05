@@ -253,8 +253,8 @@ namespace FFXU.Runtime.DebugTools
             if (!graph.DetailsCardVisible) { Finish(false, "details card did not open for map 17"); yield break; }
             if (graph.WarpButton == null || !graph.WarpButton.enabledSelf)
             { Finish(false, $"Warp button unexpectedly disabled for map 17: {graph.WarpReasonLabel?.text}"); yield break; }
-            if (graph.WarpWarningLabel == null || !graph.WarpWarningLabel.text.Contains("Story flags"))
-            { Finish(false, "missing story-flags warning under details card"); yield break; }
+            if (graph.WarpWarningLabel == null || !graph.WarpWarningLabel.text.Contains("story progress"))
+            { Finish(false, "missing story-progress warning under details card"); yield break; }
             yield return Shot(shots, "warp-card-bsvr00.png");
             if (_finished) yield break;
 

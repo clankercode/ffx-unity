@@ -26,8 +26,8 @@ namespace FFXU.Runtime.DebugTools
     /// dialogs on the way, as the player would. On arrival the warp keeps a pack of the room (the player's own game made
     /// it, in their data folder; nothing is shipped), so the next warp there is a load.</item>
     /// </list>
-    /// Not the native map jump (<c>ffxu_request_map_jump</c>, which the Room Graph uses with safety checks): a jump does
-    /// not change story flags, so it would land with the story and the room's script state the game never set up
+    /// Not the native map jump (<c>ffxu_request_map_jump</c>, which the Room Graph uses with safety checks): a jump sets
+    /// no story flag itself (only the target room's own event runs), so it would land with the story and the room's script state the game never set up
     /// together. A load or a walk only ever reaches states the game made itself.
     /// <para>The skips then run the cloister skip exactly as the offer panel's choices do
     /// (<see cref="CloisterView.PickChoice"/>), and check the game's bits after: the room left, the story at or past the

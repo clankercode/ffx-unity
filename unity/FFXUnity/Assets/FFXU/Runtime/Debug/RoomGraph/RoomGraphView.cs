@@ -68,6 +68,10 @@ namespace FFXU.Runtime.DebugTools
         private static readonly Color WarpOkGreen = new Color32(0x74, 0xe8, 0xb0, 255);
         private static readonly Color WarpErrorBg = new Color32(0x33, 0x13, 0x16, 245);
         private static readonly Color WarpBannerBg = new Color32(0x0f, 0x28, 0x34, 242);
+        /// <summary>The line under the Warp button: the jump itself sets no story flag, but the room's own event runs
+        /// (save 7 to Kilika port moved story progress from 118 to 292), and there is no undo but a reload.</summary>
+        internal const string WarpWarningText =
+            "The room's own event runs as if you walked in; it can change story progress. Reload a save to undo.";
 
         private bool _open, _captured, _built;
         private Func<bool>? _previousClaim, _claim;
@@ -976,7 +980,7 @@ namespace FFXU.Runtime.DebugTools
             _detailsLinksBox = new VisualElement { pickingMode = PickingMode.Ignore };
             _detailsScroll.Add(_detailsLinksBox);
 
-            _detailsWarpWarning = new Label("Story flags are not changed; the target room's event runs as entered.")
+            _detailsWarpWarning = new Label(WarpWarningText)
             {
                 name = "room-graph-warp-warning",
                 pickingMode = PickingMode.Ignore

@@ -21,7 +21,8 @@ their script doorway/loading-zone exits. Dev builds only (`BuildFlavor.IsDev`), 
   one-way arrowheads, and room nodes via `generateVisualContent` / `Painter2D`, plus pooled non-overlapping region and
   zoomed room labels. The pinned details card includes a **Warp here** button (with an entrance picker when script
   exits know more than one entrance for the room; otherwise entrance 0), live native refusal text when a warp is unsafe,
-  and a warning that story flags are not changed. Holds game input (`GameHost.Capture`) and claims Escape
+  and a warning that the room's own event runs as if walked into and can change story progress (reloading a save is
+  the only undo). Holds game input (`GameHost.Capture`) and claims Escape
   (`PcMenuRouting.EscapeClaimed`) while open; zero per-frame work while closed except while following an active warp.
 - `RoomWarpTracker.cs` — Pure C# entrance-picker rules (`RoomWarpRules`) and arrival follow-up (`RoomWarpTracker`):
   checks that the room changes within 10 s and the party leader regains control, failing immediately with a red banner
