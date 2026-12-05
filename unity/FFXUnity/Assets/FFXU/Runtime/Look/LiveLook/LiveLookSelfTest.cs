@@ -450,12 +450,14 @@ namespace FFXU.Runtime.Looks
                         double glassSettle = Time.realtimeSinceStartupAsDouble + 0.35;
                         while (Time.realtimeSinceStartupAsDouble < glassSettle) yield return null;
                         Press(Key.F7); yield return null; Press();
+                        yield return new WaitForEndOfFrame(); // let Ui.LateUpdate tick FieldMenuBackdrop on the press frame
                         if (!LiveLook.Classic) problems.Add("field menu: F7 did not switch to Classic");
                         if (ui.FieldBackdropOpen) problems.Add("field menu: backdrop stayed open in Classic");
                         for (int k = 0; k < 3; k++) yield return null;
                         yield return Shot("awkward-fieldmenu-classic", shots);
 
                         Press(Key.F7); yield return null; Press();
+                        yield return new WaitForEndOfFrame();
                         if (LiveLook.Classic) problems.Add("field menu: second F7 did not switch back to Remastered");
                         if (!ui.FieldBackdropOpen) problems.Add("field menu: backdrop did not return in Remastered");
                         double backSettle = Time.realtimeSinceStartupAsDouble + 0.35;
