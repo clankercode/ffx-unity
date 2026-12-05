@@ -328,6 +328,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     confirm do nothing until you delete back to the limit. Try typing a long name, then backspacing until it fits.
     Result:
 
+50. **Shadows in Remastered** (lane R7; landed 1458816; in the first build after 045). Characters, props and
+    the room cast shadows from the room's own light, in Remastered only. Settings › Graphics › Shadows: Off, Low or
+    High (High by default). Walk Besaid's beach, the village and Kilika: shadows should move with the character and
+    match the light, and setting it back to Off should remove them at once. Classic stays shadowless.
+    Result:
+
 ## Done
 
 (None yet.)

@@ -639,6 +639,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
   no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
   keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
+  **Landed 1458816** (owner check 50). Left from its review: R6's foliage and grass shaders don't mirror
+  `FFXU_SHADOWS` yet (lane R9 `flora` owns those files now); `luca06`'s shadow wasn't pictured (no player control
+  there); the Kilika walk self-check failed at (0,0,0) while the room shot passed; OpenGL Core cost wasn't measured.
   **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
   quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
