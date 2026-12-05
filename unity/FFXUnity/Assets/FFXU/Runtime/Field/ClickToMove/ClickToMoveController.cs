@@ -385,6 +385,21 @@ namespace FFXU.Runtime.Field.ClickToMove
             RefreshTalkTargets(game, s, force: true);
         }
 
+        /// <summary>Returns true if <paramref name="ray"/> hits any currently talkable target (for self-test floor picking).</summary>
+        internal bool HitsTalkTarget(Ray ray) => PickTalkTarget(ray, out _);
+
+        /// <summary>Diagnostic summary of why a field pointer click would be refused (for self-tests).</summary>
+        internal string DescribePointerGate(Vector2 screenPos)
+        {
+            var host = GameHost.Instance;
+            var s = host?.View.Current;
+            var camMode = CameraModes.Instance != null ? CameraModes.Instance.Drawn : CameraMode.Game;
+            return $"enabled={Enabled}, focused={host?.Focused}, captured={host?.Captured}, ctrl={s?.World.PlayerControl}, "
+                + $"msgs={s?.Messages.Count}, menu={(s != null && IsMenuOrOverlayOpen(s))}, cam={camMode}, "
+                + $"lock={UnityEngine.Cursor.lockState}, inside={InsideScreen(screenPos)}, overUi={IsPointerOverUi(screenPos)}, "
+                + $"mouse={Mouse.current?.name ?? "null"}, pos={Mouse.current?.position.ReadValue()}";
+        }
+
         private void HandlePointerClick(
             GameHost host,
             FfxGame game,
@@ -426,6 +441,8 @@ namespace FFXU.Runtime.Field.ClickToMove
                     _phase = Phase.TurningToTalk;
                     _turnStartTime = Time.realtimeSinceStartupAsDouble;
                     GameInput.SyntheticStick = Vector2.zero;
+                    EnsureVisuals();
+                    _walkMarker?.Show(_destination, FloorMarkerRadius, true, GameSettings.ForceClassic, 0f);
                     WalksStarted++;
                     ClearHover();
                     return;
