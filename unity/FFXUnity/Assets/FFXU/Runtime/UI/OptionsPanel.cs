@@ -141,7 +141,7 @@ namespace FFXU.Runtime.UI
             // lane R1b: read every frame by the effects, so a change shows at the next death
             Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies, "pyreflies");
             // lane R7: real-time shadows (Remastered); applied at once
-            Choice(1, "Shadows", () => Looks.ShadowSettings.Label(_prefs.Shadows, GameSettings.ForceClassic, GameSettings.Arg("shadows") != null), d =>
+            Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, GameSettings.ForceClassic, GameSettings.Arg("shadows") != null), d =>
             { if (GameSettings.ForceClassic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });

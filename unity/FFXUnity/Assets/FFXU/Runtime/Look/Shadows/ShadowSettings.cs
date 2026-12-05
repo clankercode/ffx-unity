@@ -43,14 +43,53 @@ namespace FFXU.Runtime.Looks
         /// <summary>Whether a level needs the pipeline asset changed (a runtime copy; Off changes nothing).</summary>
         public static bool ChangesPipeline(UserSettings s) => Effective(s.Shadows, GameSettings.ForceClassic) != ShadowLevel.Off;
 
+        /// <summary>The shipped URP asset's shadow fields, restored when switching back to Off.</summary>
+        private readonly struct PipelineShadows
+        {
+            public readonly int Resolution, Cascades;
+            public readonly float Distance, Cascade2Split, CascadeBorder, DepthBias, NormalBias;
+            public readonly Vector3 Cascade4Split;
+            public PipelineShadows(UniversalRenderPipelineAsset u)
+            {
+                Resolution = u.mainLightShadowmapResolution;
+                Cascades = u.shadowCascadeCount;
+                Distance = u.shadowDistance;
+                Cascade2Split = u.cascade2Split;
+                Cascade4Split = u.cascade4Split;
+                CascadeBorder = u.cascadeBorder;
+                DepthBias = u.shadowDepthBias;
+                NormalBias = u.shadowNormalBias;
+            }
+            public void Restore(UniversalRenderPipelineAsset u)
+            {
+                u.mainLightShadowmapResolution = Resolution;
+                u.shadowCascadeCount = Cascades;
+                u.shadowDistance = Distance;
+                u.cascade2Split = Cascade2Split;
+                u.cascade4Split = Cascade4Split;
+                u.cascadeBorder = CascadeBorder;
+                u.shadowDepthBias = DepthBias;
+                u.shadowNormalBias = NormalBias;
+            }
+        }
+        private static PipelineShadows? _shipped;
+
         /// <summary>
         /// Applies the level: the runtime copy of the pipeline asset (<paramref name="urp"/>, null while none was made:
-        /// Off) gets the level's size, cascades and distance. The light and the keyword follow in <see cref="ShadowView"/>.
+        /// Off) gets the level's size, cascades and distance, and restores its shipped values on Off. The light and the
+        /// keyword follow in <see cref="ShadowView"/> (Off turns them off immediately).
         /// </summary>
         public static void Apply(UserSettings s, UniversalRenderPipelineAsset? urp)
         {
             Quality = Effective(s.Shadows, GameSettings.ForceClassic);
-            if (urp == null || Quality == ShadowLevel.Off) return;
+            if (urp != null) _shipped ??= new PipelineShadows(urp);
+            if (Quality == ShadowLevel.Off)
+            {
+                if (urp != null && _shipped.HasValue) _shipped.Value.Restore(urp);
+                ShadowView.ApplyOff();
+                return;
+            }
+            if (urp == null) return;
             var l = For(Quality);
             urp.mainLightShadowmapResolution = l.Resolution;
             urp.shadowCascadeCount = l.Cascades;
