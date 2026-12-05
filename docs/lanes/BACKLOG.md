@@ -845,4 +845,6 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `src/Xertrov.Multiplayer/Render/KeepOut.Pure.cs`). Chat bubbles and name plates keep their top edge through a sway
   of up to 1 px, then snap to the nearest whole pixel (state per speaker and message id, name plates on a reserved id,
   cleared on a room change). The turn-order strip indents rows by delay against one right edge, text on whole pixels.
-  A full party: a load-time extra whose place is taken stays in reserve and is no longer pending.
+  A full party: a load-time extra whose place is taken stays in reserve and is no longer pending. Friends' exit
+  lantern labels settle the same way, on their own key (player, lantern position, stack place), apart from the name
+  plate (mod main a76563a, `KeepOut.Settler.Lantern`).
