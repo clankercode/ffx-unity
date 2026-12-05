@@ -119,6 +119,14 @@ namespace FFXU.Runtime
 
         // ---- the bindings -------------------------------------------------------------------------------------------
 
+        private static bool TryParseKey(string? raw, out Key key)
+        {
+            key = Key.None;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            string s = raw!.Trim();
+            return char.IsLetter(s[0]) && Enum.TryParse(s, true, out key) && key != Key.None && Enum.IsDefined(typeof(Key), key);
+        }
+
         /// <summary>The key <paramref name="a"/> has with these settings (its default unless rebound; Key.None for a
         /// chord).</summary>
         internal static Key KeyOf(UserSettings prefs, FfxuAction a)
@@ -126,14 +134,14 @@ namespace FFXU.Runtime
             var info = Info(a);
             if (!info.Rebindable || prefs.FfxuKeyBindings == null) return info.Default;
             foreach (var b in prefs.FfxuKeyBindings)
-                if (b != null && b.Id == info.Id && Enum.TryParse(b.Key, out Key key) && key != Key.None) return key;
+                if (b != null && b.Id == info.Id && TryParseKey(b.Key, out Key key)) return key;
             return info.Default;
         }
 
         /// <summary>
         /// Who holds <paramref name="key"/> against binding <paramref name="a"/> to it, or null when it is free:
-        /// a reserved key, a modifier, another FFXU action active at the same time, or (for a key the game must not
-        /// get) one of the game's actions or keys.
+        /// a reserved key, a modifier, another FFXU action active at the same time, or (outside camera modes) one of
+        /// the game's actions or keys.
         /// </summary>
         internal static string? Conflict(UserSettings prefs, FfxuAction a, Key key)
         {
@@ -145,26 +153,27 @@ namespace FFXU.Runtime
             foreach (var other in Table)
                 if (other.Action != a && Overlap(other.Scope, info.Scope) && KeyOf(prefs, other.Action) == key)
                     return "FFXU: " + other.Label;
-            if (!info.Withheld) return null;
-            return GameHolder(prefs, scan);
+            if (info.Scope != FfxuScope.Always) return null;
+            int ownExtra = !info.Withheld && ScanCode.Of(info.Default) is int def ? def : 0;
+            return GameHolder(prefs, scan, ownExtra);
         }
 
         /// <summary>The game's action or key on <paramref name="scan"/> (Gameplay: …), or null.</summary>
-        private static string? GameHolder(UserSettings prefs, int scan)
+        private static string? GameHolder(UserSettings prefs, int scan, int skipExtra = 0)
         {
             foreach (var (action, name) in GameInput.KeyActions)
                 if (GameInput.ControlOf(prefs, action, false) == scan) return "Gameplay: " + name;
             foreach (var (extra, name) in GameExtras)
-                if (extra == scan && GameInput.ActionOf(prefs, scan, false) == scan) return "the game's " + name;
+                if (extra == scan && extra != skipExtra && GameInput.ActionOf(prefs, scan, false) == scan) return "the game's " + name;
             return null;
         }
 
-        /// <summary>The FFXU action that keeps <paramref name="scan"/> from the game (so no game action may be bound to
-        /// it), or null.</summary>
+        /// <summary>The FFXU action that holds <paramref name="scan"/> outside camera modes (so no game action may be
+        /// bound to it), or null.</summary>
         internal static string? GameConflict(UserSettings prefs, int scan)
         {
             foreach (var info in Table)
-                if (info.Withheld && info.Rebindable && ScanCode.Of(KeyOf(prefs, info.Action)) == scan) return "FFXU: " + info.Label;
+                if (info.Scope == FfxuScope.Always && info.Rebindable && ScanCode.Of(KeyOf(prefs, info.Action)) == scan) return "FFXU: " + info.Label;
             foreach (Key key in FixedKeys)
                 if (ScanCode.Of(key) == scan) return "FFXU: reserved (" + key + ")";
             return null;
@@ -187,8 +196,47 @@ namespace FFXU.Runtime
             return true;
         }
 
-        /// <summary>Every FFXU key back to its default.</summary>
-        internal static void Reset(UserSettings prefs) { prefs.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>(); Changed(); }
+        /// <summary>Every FFXU key back to its default, moving any displaced game action off a now-taken key.</summary>
+        internal static void Reset(UserSettings prefs)
+        {
+            prefs.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
+            for (int pass = 0; pass < GameInput.KeyActions.Length; pass++)
+            {
+                bool moved = false;
+                foreach (var (action, _) in GameInput.KeyActions)
+                {
+                    int control = GameInput.ControlOf(prefs, action, false);
+                    if (control != 0 && GameConflict(prefs, control) != null)
+                    { GameInput.Bind(prefs, action, action, false); moved = true; }
+                }
+                if (!moved) break;
+            }
+            Changed();
+        }
+
+        /// <summary>Drops any saved FFXU rebinds that conflict (e.g. after resetting Gameplay to defaults).</summary>
+        internal static void DropConflicts(UserSettings prefs)
+        {
+            if (prefs.FfxuKeyBindings != null && prefs.FfxuKeyBindings.Length > 0)
+            {
+                var list = new List<FfxuKeyBinding>(prefs.FfxuKeyBindings);
+                bool removed;
+                do
+                {
+                    removed = false;
+                    prefs.FfxuKeyBindings = list.ToArray();
+                    for (int i = list.Count - 1; i >= 0; i--)
+                    {
+                        var b = list[i];
+                        var info = b != null ? Array.Find(Table, t => t.Id == b.Id) : null;
+                        if (info == null || !TryParseKey(b!.Key, out Key key) || Conflict(prefs, info.Action, key) != null)
+                        { list.RemoveAt(i); removed = true; }
+                    }
+                } while (removed);
+                prefs.FfxuKeyBindings = list.ToArray();
+            }
+            Changed();
+        }
 
         /// <summary>The key's name for the Controls page (the layout's own name outside batch mode).</summary>
         internal static string KeyName(Key key)
@@ -242,7 +290,7 @@ namespace FFXU.Runtime
                 if (colon <= 0) colon = part.IndexOf('=');
                 if (colon <= 0) continue;
                 string id = part.Substring(0, colon).Trim();
-                if (Enum.TryParse(part.Substring(colon + 1).Trim(), true, out Key key) && key != Key.None
+                if (TryParseKey(part.Substring(colon + 1), out Key key)
                     && Array.Exists(Table, t => t.Id == id && t.Rebindable)) list.Add((id, key));
                 else Debug.LogWarning($"ffx: --bind: '{part}' is not an FFXU action and key");
             }

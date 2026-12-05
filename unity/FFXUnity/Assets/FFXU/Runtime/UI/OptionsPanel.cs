@@ -346,7 +346,7 @@ namespace FFXU.Runtime.UI
             foreach (var (scan, name) in GameInput.KeyActions) Binding(gameplay, 0, name, r => { r.Source = scan; });
             ColumnHeader(gameplay, "Pad");
             foreach (var (bit, name) in GameInput.PadActions) Binding(gameplay, 0, name, r => { r.Source = bit; r.Pad = true; });
-            ColumnButton(gameplay, 0, "Reset to defaults", () => { GameInput.ResetBindings(); FfxuKeys.Changed(); });
+            ColumnButton(gameplay, 0, "Reset to defaults", () => { GameInput.ResetBindings(); FfxuKeys.DropConflicts(_prefs); });
             foreach (var info in FfxuKeys.Table)
                 Binding(ffxu, 1, info.Label, r => { r.Ffxu = info.Action; r.Enabled = info.Rebindable; });
             ColumnButton(ffxu, 1, "Reset to defaults", () => FfxuKeys.Reset(_prefs));
@@ -379,7 +379,7 @@ namespace FFXU.Runtime.UI
                 : row.Column == 1 ? FfxuKeys.Shown(_prefs, row.Ffxu) : GameInput.BindingName(row.Source, row.Pad);
             row.Change = _ => { _binding = row; _bindingNote = null; };
             row.Element = row.Button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
-            row.Button.RegisterCallback<ClickEvent>(e => { FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
+            row.Button.RegisterCallback<ClickEvent>(e => { if (!RowAvailable(row)) return; FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
             row.Element.AddToClassList("pc-setting");
             row.Element.AddToClassList("pc-binding");
             if (!row.Enabled) row.Element.AddToClassList("pc-binding-fixed");
@@ -388,9 +388,9 @@ namespace FFXU.Runtime.UI
 
         private void ColumnButton(VisualElement column, int index, string title, Action reset)
         {
-            var row = new Row { Name = title, Column = index, Read = () => "", Change = _ => { reset(); Refresh(ControlsPage, true); } };
+            var row = new Row { Name = title, Column = index, Read = () => "", Change = _ => { _binding = null; _bindingNote = null; reset(); Refresh(ControlsPage, true); } };
             row.Element = row.Button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
-            row.Button.RegisterCallback<ClickEvent>(e => { FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
+            row.Button.RegisterCallback<ClickEvent>(e => { if (!RowAvailable(row)) return; FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
             row.Element.AddToClassList("pc-setting");
             row.Element.AddToClassList("pc-binding");
             row.Element.AddToClassList("pc-binding-reset");

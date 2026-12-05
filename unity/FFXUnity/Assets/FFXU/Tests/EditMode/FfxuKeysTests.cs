@@ -83,8 +83,14 @@ namespace FFXU.Tests
             Assert.That(conflict, Is.EqualTo("FFXU: Quick save"));
             // the game's own extras (a booster) and reserved keys
             Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.F1), Does.Contain("booster"));
-            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.F12), Does.Contain("reserved"));
-            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.LeftCtrl), Does.Contain("modifier"));
+            foreach (var reserved in new[] { Key.Escape, Key.Backslash, Key.F7, Key.F9, Key.F11, Key.F12 })
+                Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, reserved), Does.Contain("reserved"), reserved.ToString());
+            foreach (var mod in new[] { Key.LeftShift, Key.RightShift, Key.LeftCtrl, Key.RightCtrl, Key.LeftAlt, Key.RightAlt, Key.LeftMeta, Key.RightMeta })
+                Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, mod), Does.Contain("modifier"), mod.ToString());
+            // corrupt numeric key names in settings fall back to default
+            prefs.FfxuKeyBindings = new[] { new FfxuKeyBinding { Id = "fps", Key = "999" } };
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FpsHud), Is.EqualTo(Key.Minus));
+            prefs.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
             // the other way: a game action can't be bound to a key FFXU keeps from the game
             Assert.That(FfxuKeys.GameConflict(prefs, 0x0c), Is.EqualTo("FFXU: FPS display"), "Minus");
             Assert.That(FfxuKeys.GameConflict(prefs, 0x58), Does.Contain("reserved"), "F12");
@@ -112,9 +118,52 @@ namespace FFXU.Tests
         [Test]
         public void BindArgumentsParseIdsAndKeys()
         {
-            var binds = FfxuKeys.ParseBinds("fps:K, quick-save=F5,nope:K,menu:F1");
-            Assert.That(binds, Is.EqualTo(new[] { ("fps", Key.K), ("quick-save", Key.F5) }), "unknown and fixed actions are dropped");
+            var binds = FfxuKeys.ParseBinds("fps:K, quick-save=F5,nope:K,menu:F1,fps:999,fps:1");
+            Assert.That(binds, Is.EqualTo(new[] { ("fps", Key.K), ("quick-save", Key.F5) }), "unknown, fixed and numeric keys are dropped");
             Assert.That(FfxuKeys.ParseBinds(null), Is.Empty);
+        }
+
+        [Test]
+        public void SkipMovieRefusesGameplayKeysAndCanRebindBackToEnd()
+        {
+            var prefs = new UserSettings();
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.SkipMovie, Key.C), Is.EqualTo("Gameplay: Confirm"));
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.SkipMovie, Key.B), Is.EqualTo("Gameplay: Start"));
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.SkipMovie, Key.F1), Does.Contain("booster"));
+            Assert.That(FfxuKeys.GameConflict(prefs, 0xcf), Is.EqualTo("FFXU: Skip a movie"), "End is held by Skip a movie");
+            Assert.That(FfxuKeys.Bind(prefs, FfxuAction.SkipMovie, Key.K, out var conflict), Is.True, conflict);
+            Assert.That(FfxuKeys.GameConflict(prefs, 0x25), Is.EqualTo("FFXU: Skip a movie"), "rebound SkipMovie blocks Gameplay");
+            Assert.That(FfxuKeys.Bind(prefs, FfxuAction.SkipMovie, Key.End, out conflict), Is.True, conflict);
+            Assert.That(prefs.FfxuKeyBindings, Is.Empty, "back onto default End");
+        }
+
+        [Test]
+        public void ResettingEitherColumnClearsCrossColumnCollisions()
+        {
+            // Gameplay Confirm -> K, FFXU FPS -> C, FFXU QuickSave -> -, FFXU RoomMap -> J; Gameplay reset clears FPS and QuickSave, keeps RoomMap
+            var prefs = new UserSettings();
+            GameInput.Bind(prefs, 0x2e, 0x25, false);
+            Assert.That(FfxuKeys.Bind(prefs, FfxuAction.FpsHud, Key.C, out _), Is.True);
+            Assert.That(FfxuKeys.Bind(prefs, FfxuAction.QuickSave, Key.Minus, out _), Is.True);
+            Assert.That(FfxuKeys.Bind(prefs, FfxuAction.RoomMap, Key.J, out _), Is.True);
+            prefs.Keys = Array.Empty<int>();
+            FfxuKeys.DropConflicts(prefs);
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FpsHud), Is.EqualTo(Key.Minus));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.QuickSave), Is.EqualTo(Key.F6));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.RoomMap), Is.EqualTo(Key.J));
+
+            // FFXU FPS -> K, Gameplay Confirm -> -, Gameplay Cancel -> C, Gameplay Up -> I; FFXU reset frees -, keeps Up on I
+            var prefs2 = new UserSettings();
+            Assert.That(FfxuKeys.Bind(prefs2, FfxuAction.FpsHud, Key.K, out _), Is.True);
+            GameInput.Bind(prefs2, 0x2e, 0x0c, false);
+            GameInput.Bind(prefs2, 0x2d, 0x2e, false);
+            GameInput.Bind(prefs2, 0xc8, 0x17, false);
+            FfxuKeys.Reset(prefs2);
+            Assert.That(FfxuKeys.KeyOf(prefs2, FfxuAction.FpsHud), Is.EqualTo(Key.Minus));
+            Assert.That(GameInput.ControlOf(prefs2, 0x2e, false), Is.EqualTo(0x2e), "Confirm moved off -");
+            Assert.That(GameInput.ControlOf(prefs2, 0x2d, false), Is.EqualTo(0x2d), "Cancel moved off C");
+            Assert.That(GameInput.ControlOf(prefs2, 0xc8, false), Is.EqualTo(0x17), "unrelated Gameplay rebind kept");
+            Assert.That(FfxuKeys.GameConflict(prefs2, GameInput.ControlOf(prefs2, 0x2e, false)), Is.Null);
         }
         // ---- the Controls page (step 3) ----
 
