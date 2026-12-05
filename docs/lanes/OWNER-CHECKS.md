@@ -432,6 +432,37 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     keeps the plants' shadows. In Kilika woods (save 15), no sea grass grows on the river's reflection.
     Result:
 
+63. **Less power when minimized or behind another window** (lane B61 `background-power`; landed 68af256; in the
+    first build after 052). Settings › Display › "In the background": Save power (the default) or Full speed.
+    Minimize FFXU while it plays: the game, its clock and the music keep going, but Unity draws 1 frame in 10 and
+    the GPU goes nearly idle (25% → 0.5% busy on the test box); behind another window it runs at 30 fps. Click back:
+    full speed at once. The whole process still uses about 1.5 cores minimized (was about 2.4): most of that is the
+    game's own threads, which a native follow-up will quiet. Wayland sessions can't see a minimize (30 fps only).
+    Result:
+
+64. **Lua mods with live reload** (lane B62 `lua-mods`; landed 2e5c761; in the first build after 053). Settings ›
+    Mods › "Mods folder" opens `<data>/mods/`. Copy `samples/mods/hello-ffxu` (a panel with the party's HP) and
+    `samples/mods/battle-log` (toasts at each battle's start and end) from the repository into it; they appear on the
+    Mods page at once. Edit `hello-ffxu/main.lua` while playing and save: the panel changes within a second, with no
+    restart. Break it (a syntax error) and save: only that mod stops, its error shows on the Mods page, and the game
+    plays on; fix it and it comes back. Guide: `docs/modding.md`. The panel and toasts look as you'd like?
+    Result:
+
+65. **Battle camera picker** (lane B52 `battle-cameras`; landed bd923a3; in the first build after 053). Settings ›
+    Game › "Battle camera controls" (off by default). In a battle, press `.` or the pad's L3, or hover the small tab
+    at the top middle: a slim toolbar steps through the shots the game picks from while no one acts (7-9 a
+    formation), with Auto to give the camera back. An attack or a spell still plays its own camera, then returns to
+    your shot. Try a real pad's L3, and switch the setting off mid-battle (the game's camera should come back at once).
+    Result:
+
+66. **Room graph: Warp** (lane B66 `room-warp`; landed be47e9f; in the first build after 054). Use a save you don't
+    mind changing (a warp runs the room's own arrival event, which can move story progress, and the game autosaves on
+    arrival; loading an earlier save is the only undo). `~` › Room graph, click a room, then Warp on its card: you
+    arrive at its entrance with control. Try a room far ahead in the story, one in another region, and Warp with the
+    field menu open or in a battle (the button greys with the reason). Warp is mouse-only for now. Do the rooms you
+    land in work, and does the card say clearly what a warp changes?
+    Result:
+
 ## Done
 
 (None yet.)

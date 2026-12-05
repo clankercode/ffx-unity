@@ -12,6 +12,18 @@ entry, move it into that lane's brief and delete it here.
   `background-power` (Opus high, brief `docs/lanes/briefs/B61-background-power.md`, started 02:22): a window-state
   signal (minimized/hidden vs unfocused vs focused), a throttle that keeps the game's clock and sound running,
   Settings › Display › "In the background" (Save power by default), and before/after CPU and GPU numbers.
+  **Landed 68af256** (owner check 63; Opus-high review fixed 2: benches and picture checks never throttle, the
+  restore check allows a frame's own work). Minimized: whole process 232-245% → 139-153% of a core, Unity's threads
+  ~75% → ~14%, player GPU ~25% → 0.5%; game clock and mix keep pace. Left:
+  - **The owner's goal (well under 10% of a core) needs native work:** 125-137% stays in the game's own threads
+    (`game thread 0x1` 70-87%, `ffx-game` ~51%). A "hidden" flag through the C ABI that skips the PhyreEngine scene
+    draw while minimized (`PhyreScene_Draw*`, `DrawMostVFX` as `--skip-vfx-draw` does, the skinning and job-worker
+    draw passes), then pace the game thread's frame wait instead of spinning; refresh what Unity reads (thumbnail,
+    poses, menu captures) on restore. Expected 10-30% of a core; a run must confirm.
+  - `BackgroundTest`'s render-thread and GPU recorders read 0 (use FrameTimingManager or drop them).
+  - Wayland can't see a minimize (x-left's Vulkan runs stay at 30 fps); a reader only if `-force-wayland` ships.
+  - Save thumbnails while minimized: 1 frame in 10 is drawn, so `Freeze()` often returns null.
+  - `AudioPolicy.cs`'s header comment (lines 8-13) is wrong for `--mute`.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
@@ -32,11 +44,26 @@ entry, move it into that lane's brief and delete it here.
   (cache the string in `Classic` or pass a size hint); place names sit in the data-folder cache (keep or drop?); the
   region test lists codes by hand (read the live catalogue); a Warp button on the details card; dynamic map jumps
   (airship destinations) aren't edges.
+- **Room graph › Warp, locked and unlocked** (REQUIREMENTS: "warping to any of the rooms, seeing what is locked and
+  unlocked"). Lane B66 `room-warp` (agy, brief `docs/lanes/briefs/B66-room-warp.md`). **Landed be47e9f** (owner
+  check 66; Opus-high review fixed 4: the card no longer says story flags are untouched (a room's own event runs and
+  can move story progress; loading an earlier save is the only undo), the gate read runs only for about 90 updates
+  after a request (was 1.7 µs every update), a redirect (258 → 271) is reported as one, and a live refusal
+  self-test; the `0x80` bit is the game's own and the game clears it). Left: Warp is mouse-only (no keyboard or pad
+  room pick in the graph); a live refusal with a talk box waiting for a press; the self-test's blank room-graph
+  picture flake; the live 70→17 native test runs only with `FFX_GAME_DIR` set.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
   `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
   (state, events, overlay panel, toasts, speed/pause/quick save), reload on save, a Mods page, two sample mods.
+  **Landed 2e5c761** (owner check 64; agy review fixed 8 in two rounds: read-only tables, native-call budgets and
+  1 MiB caps, reload stamp, pause rollback, re-entry depth, symlink containment, errors pcall can't catch; 30 + 12
+  live attack mods refused). Left:
+  - Each panel redraw allocates about 32 KB (KopiLua `str_format` scratch buffers, a fresh table per tick in
+    `hello-ffxu`): pool the buffers or cut the sample's per-update formatting.
+  - `ffxu.state.party` reads the save's front line: during a summon or a swap, read the active battlers instead (as
+    `BattleHudView` does).
 
 ## Battle UI
 
@@ -96,6 +123,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
   camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
   Both looks. Lane B52 `battle-cameras` (`docs/lanes/briefs/B52-battle-cameras.md`), 2026-12-05 23:47.
+  **Landed bd923a3** (owner check 65; Opus-high review fixed 2: a pick writes only over the game's own bytes or
+  FFXU's own pick, a battle known by its block address and scene name, so a new battle in the same block is never
+  written with the old offset; the setting off gives the camera back at once). Toolbar 1.14 µs and 0 B an update.
+  Left: a self-check step that switches the setting off mid-battle; each formation's shots reviewed one by one.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
@@ -833,4 +864,6 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `src/Xertrov.Multiplayer/Render/KeepOut.Pure.cs`). Chat bubbles and name plates keep their top edge through a sway
   of up to 1 px, then snap to the nearest whole pixel (state per speaker and message id, name plates on a reserved id,
   cleared on a room change). The turn-order strip indents rows by delay against one right edge, text on whole pixels.
-  A full party: a load-time extra whose place is taken stays in reserve and is no longer pending.
+  A full party: a load-time extra whose place is taken stays in reserve and is no longer pending. Friends' exit
+  lantern labels settle the same way, on their own key (player, lantern position, stack place), apart from the name
+  plate (mod main a76563a, `KeepOut.Settler.Lantern`).
