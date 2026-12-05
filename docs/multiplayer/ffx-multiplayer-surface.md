@@ -775,3 +775,20 @@ From the exe-wasm-conversion session (the owner agreed on 2026-12-05). This is l
 - **No change to the wire:** browser seats join as spectators (they send no Cmd), and their Pose caps are `0x06`.
 - **What it means for FFXU:** nothing to build. FFXU has no multiplayer client yet. When one is written, it must not
   assume every member can act: a spectator member (no Cmd) is valid.
+
+## 2026-12-05: the co-op guest's Start (ffx-multiplayer `546d185`, browser `fcbca35`)
+
+From ffx-multiplayer and the exe-wasm-conversion session. No wire change. Spec: the mod's design.md §3.1 and §3.17
+("The guest's derived caches").
+- **A guest applying the host's save block on a co-op Start** must, in this order:
+  1. copy the host's block in;
+  2. keep its own settings, but take the host's grid kind (config `+0x3D0C` bits 14..15);
+  3. call `eiAbmParaGet` (`0x00A54860`, cdecl, no arguments), only when the battle state is 0 and `g_BtlExe` is 0. It
+     rebuilds the caches outside the block, `g_BtlAbilityMap` (`0x01135E00`) and `g_BtlDamageRates` (`0x02311240`);
+  4. copy the same received bytes again (never re-read live memory);
+  5. keep its settings again.
+  Without it, a guest fell out of sync at turn 3 on a Weapon or Armor command or a gear-boosted damage roll; with it,
+  22 of 22 turns matched live.
+- **Hashes:** a guest counts Hash frames only from the Start's seat holders, the host and itself.
+- **What it means for FFXU:** nothing to build now. A future FFXU client that applies a host block must follow the
+  order above.
