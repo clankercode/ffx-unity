@@ -894,8 +894,15 @@ namespace FFXU.Runtime.DebugTools
                 }
                 return;
             }
-            _hoveredMap = _cursorMap;
             _hoverPointer = WorldToScreen(worldPos, _pan, _zoom, CanvasSize());
+            // Same room as shown: only move the card. Stick pan and trigger zoom call this every frame, and a rebuild
+            // makes new labels and strings each time (review B72).
+            if (_hoveredMap == _cursorMap && HoverCardVisible)
+            {
+                PositionHoverCard();
+                return;
+            }
+            _hoveredMap = _cursorMap;
             UpdateHoverCard();
         }
 
