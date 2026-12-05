@@ -335,11 +335,12 @@ namespace FFXU.Runtime
             Button(game, 0, physical?.leftButton, inside);
             Button(game, 1, physical?.rightButton, inside);
             Button(game, 2, physical?.middleButton, inside);
-            Button(game, 3, physical?.backButton, inside);
+            // the back button is FFXU's "back" in every menu (PcMenuRouting.MouseBack), never the game's button 4
+            Button(game, 3, null, inside);
             Button(game, 4, physical?.forwardButton, inside);
         }
 
-        private void Button(FfxGame game, int index, ButtonControl button, bool active)
+        private void Button(FfxGame game, int index, ButtonControl? button, bool active)
         {
             bool pressed = button != null && button.isPressed;
             _blockedMouse[index] &= pressed;

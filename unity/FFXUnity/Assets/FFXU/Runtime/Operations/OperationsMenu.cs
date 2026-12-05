@@ -182,7 +182,8 @@ namespace FFXU.Runtime.Operations
         {
             int rows = OperationRows.Rows.Count;
             bool close = keys != null && (keys.escapeKey.wasPressedThisFrame || keys.backspaceKey.wasPressedThisFrame)
-                || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.selectButton.wasPressedThisFrame);
+                || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.selectButton.wasPressedThisFrame)
+                || UI.PcMenuRouting.MouseBack;
             if (close) { Close(host); return; }
             if (rows == 0) return;
             bool up = keys != null && (keys.upArrowKey.isPressed || keys.wKey.isPressed) || pad != null && (pad.dpad.up.isPressed || pad.leftStick.ReadValue().y > .6f);
