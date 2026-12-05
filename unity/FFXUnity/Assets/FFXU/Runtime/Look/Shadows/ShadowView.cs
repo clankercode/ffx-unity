@@ -55,7 +55,24 @@ namespace FFXU.Runtime.Looks
             var light = ExistingLight();
             if (light != null) light.shadows = LightShadows.None;
             _level = "";
-            _trimmedParts = null;
+        }
+
+        /// <summary>Lane B75: in a switchable run starting in Classic, pre-classifies map shadow casters and caches the inactive light so the first switch to Remastered does no scan.</summary>
+        internal static void WarmRoom(string level, IReadOnlyList<ClassicLibrary.Part>? parts)
+        {
+            if (!LiveLook.Switchable || parts == null || parts.Count == 0 || ReferenceEquals(parts, _trimmedParts)) return;
+            _trimmedParts = parts;
+            int kept = ShadowSettings.ApplyMapCasters(parts, out int dropped);
+            var light = Light();
+            if (light != null && !ShadowSettings.On) light.shadows = LightShadows.None;
+            Debug.Log($"ffx shadows: {ShadowRule.Key(level)} (warm): {kept} map props cast, {dropped} map parts too big to cast");
+        }
+
+        /// <summary>Lane B75: caches the inactive directional shadow light at startup in switchable Classic runs.</summary>
+        internal static void WarmLight()
+        {
+            var light = Light();
+            if (light != null && !ShadowSettings.On) light.shadows = LightShadows.None;
         }
 
         /// <summary>The key light's vector as the characters' shader takes it (ClassicMaterials.SetLook's formula: the

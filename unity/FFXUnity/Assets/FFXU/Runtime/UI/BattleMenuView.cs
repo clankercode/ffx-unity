@@ -181,9 +181,9 @@ namespace FFXU.Runtime.UI
 
         internal void Render(Snapshot s, UiText text)
         {
-            if (_lookRevision != Looks.LiveLook.Revision)
+            if (s.World.Battle && _lookRevision != Looks.LiveLook.Revision)
             {
-                // lane B67: F7 in a battle: the tabs' and the Sensor's colours follow the look
+                // lane B67/B75: F7 in a battle: the tabs' and the Sensor's colours follow the look (skip hidden field repaints)
                 _lookRevision = Looks.LiveLook.Revision;
                 _tabs.EnableInClassList("battle-tabs-classic", Looks.LiveLook.Classic);
                 _sensor.SetClassic(Looks.LiveLook.Classic);
