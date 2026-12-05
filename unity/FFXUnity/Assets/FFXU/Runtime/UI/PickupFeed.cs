@@ -8,8 +8,8 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.UI
 {
     /// <summary>
-    /// Lane B16 (pickup-toasts): what a chest gives, as a toast feed in the bottom-left corner instead of the game's
-    /// blocking "Obtained X!" window. The core closes the window through the game's own path
+    /// Lane B16 (pickup-toasts): what a chest gives, as a toast feed in the lower middle of the screen instead of the
+    /// game's blocking "Obtained X!" window. The core closes the window through the game's own path
     /// (native/ffx-unity-core/src/abi/pickups.rs); this draws what was given. Up to four rows, newest at the bottom;
     /// each stays about 3 s (key items 5 s and gold-edged), then fades; identical pickups within a second merge.
     /// No allocation per frame and nothing drawn while empty.
@@ -51,11 +51,13 @@ namespace FFXU.Runtime.UI
         {
             _root = new VisualElement { name = "pickup-feed", pickingMode = PickingMode.Ignore };
             _root.style.position = Position.Absolute;
-            // Bottom left, clear of the minimap (top right) and of message windows' usual lower-centre place.
-            _root.style.left = 30;
-            _root.style.bottom = 34;
+            // Lower middle: centred horizontally (x = 0.5) with the newest row's middle at y = 0.8 of the screen
+            // height (bottom at 20% from the bottom, shifted down by half a row). Older rows stack above it.
+            _root.style.left = Length.Percent(50);
+            _root.style.bottom = Length.Percent(20);
+            _root.style.translate = new Translate(Length.Percent(-50), RowHeight * 0.5f);
             _root.style.flexDirection = FlexDirection.Column;
-            _root.style.alignItems = Align.FlexStart;
+            _root.style.alignItems = Align.Center;
             root.Add(_root);
             for (int i = 0; i < MaxRows; i++) _rows[i] = new Row(_root);
             Ui.Show(_root, false);
@@ -148,10 +150,10 @@ namespace FFXU.Runtime.UI
                 _rows[i].Show(live);
                 if (!live) continue;
                 double left = _entries[i].Until - now, age = now - _entries[i].Shown;
-                // A short slide-in from the left, then the fade at the end. The row's slot opens with the slide and
+                // A short rise from below, then the fade at the end. The row's slot opens with the rise and
                 // closes with the fade, so the rows around it move smoothly instead of jumping a row's height.
                 float alpha = Mathf.Clamp01((float)Math.Min(age / SlideIn, left / Fade));
-                _rows[i].Fade(alpha, (float)Math.Max(0, 1 - age / SlideIn) * -18, alpha * alpha * (3 - 2 * alpha));
+                _rows[i].Fade(alpha, (float)Math.Max(0, 1 - age / SlideIn) * 12, alpha * alpha * (3 - 2 * alpha));
             }
             bool shown = _count != 0 && !_covered;
             if (shown != _shown) { _shown = shown; Ui.Show(_root, shown); }
@@ -241,8 +243,9 @@ namespace FFXU.Runtime.UI
             internal void Show(bool on) => Ui.Show(Root, on);
 
             /// <summary>
-            /// Opacity, the slide's offset and how open the row's slot is (0..1 of its height and gap). Small steps are
-            /// skipped, but the end values (opacity 1, offset 0, fully open or shut) are always written exactly.
+            /// Opacity, the vertical rise offset and how open the row's slot is (0..1 of its height and gap). Small
+            /// steps are skipped, but the end values (opacity 1, offset 0, fully open or shut) are always written
+            /// exactly.
             /// </summary>
             internal void Fade(float alpha, float shift, float open)
             {
@@ -256,7 +259,7 @@ namespace FFXU.Runtime.UI
                 if (shift != _shift && (Math.Abs(shift - _shift) > 0.05f || shift == 0))
                 {
                     _shift = shift;
-                    Root.style.translate = new Translate(shift, 0);
+                    Root.style.translate = new Translate(0, shift);
                 }
                 if (open != _open && (Math.Abs(open - _open) > 0.002f || open == 0 || open == 1))
                 {
