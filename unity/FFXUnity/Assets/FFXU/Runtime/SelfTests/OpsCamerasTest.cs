@@ -506,7 +506,8 @@ namespace FFXU.Runtime
             yield return Seconds(.8, "b41: the boom at 1×");
             var cam = StateView3D.ClassicCamera!;
             float boom = (cam.transform.position - modes.Pivot).magnitude / Mathf.Max(1, modes.LeaderHeight);
-            Verdict(boom > 2.4f && boom < 3.4f, $"b41: the boom at 1× is {boom:F2} leader heights (3.2 asked, less where the floor's edge or the floor below holds it)");
+            Verdict(boom > CameraModes.ThirdBoomHeights * .75f && boom < CameraModes.ThirdBoomHeights + .2f,
+                $"b41: the boom at 1× is {boom:F2} leader heights ({CameraModes.ThirdBoomHeights} asked, less where the floor's edge or the floor below holds it)");
             float z = 1;
             for (int i = 0; i < 40; i++) z = ThirdPersonView.StepZoom(z, 1);
             Verdict(z == ThirdPersonView.MaxZoom && ThirdPersonView.MaxZoom == 10, $"b41: the distance row steps up to {z:F2}×");
