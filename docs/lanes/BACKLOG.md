@@ -417,6 +417,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   props, effects and any other animated mesh must be too (at every speed, ×1 included), with real cuts and warps
   still cutting. Find every path that draws a game-animated mesh at its newest pose only, and blend it like the
   characters'. Group with "3D objects animate in steps too" (World and movies) and the game-frames work (53bca66).
+  - Lane B36 (smooth-3d) blends the effects at ×1 too. Its cost in heavy rooms: Kilika (developer save 15, about
+    9.5k effect vertices) +0.72 ms a frame on minus off, exclusive, after the review's fix (+1.18 before it). What
+    is left is two copies of every vertex per new capture (the blend's kept copy and the GPU starts) plus the second
+    vertex channel set in the upload. A cheaper form: keep the GPU starts as the last capture's own mesh buffer
+    (swap two meshes, or `SetVertexBufferData` on a start stream) instead of copying, and match draws once per
+    capture rather than per vertex. Only worth it if Kilika-like rooms show in a frame-time budget.
 - **Baaj's fish-men are the Sahagin** (owner, 2026-12-05): name them so in notes and checks.
 
 - **Baaj's underwater scene at speed** (owner check 13's question, answered 2026-12-05). The owner's save 30 reaches
