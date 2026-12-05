@@ -53,11 +53,18 @@ namespace FFXU.Runtime
             new Entry(Kind.Effect, "bsil05_a-fp5", Waterfall),
             new Entry(Kind.Effect, "bsil05_a-fp6", Waterfall),
             new Entry(Kind.Effect, "bsil05_a-fp8", Waterfall),
-            // the same falls from the field (bsil05): the main fall, and the strips of the falls on the right
-            new Entry(Kind.Effect, "bsil05-fp16", Waterfall),
+            // the same falls from the field (bsil05): the main falls' sheets (fp4, fp16), their strips (13888) and splashes
+            // (14464, 14528); not fp17 (the frame buffer's ripple), fp46 or fp48
+            new Entry(Kind.Effect, "bsil05-fp3", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp4", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp6", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp8", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp9", Waterfall),
             new Entry(Kind.Effect, "bsil05-fp10", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp11", Waterfall),
             new Entry(Kind.Effect, "bsil05-fp14", Waterfall),
             new Entry(Kind.Effect, "bsil05-fp15", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp16", Waterfall),
             new Entry(Kind.Effect, "bsil05-fp18", Waterfall),
             new Entry(Kind.Effect, "bsil05-fp19", Waterfall),
             new Entry(Kind.Effect, "bsil05-fp20", Waterfall),
@@ -67,6 +74,22 @@ namespace FFXU.Runtime
             new Entry(Kind.Effect, "bsil05-fp24", Waterfall),
             new Entry(Kind.Effect, "bsil05-fp25", Waterfall),
             new Entry(Kind.Effect, "bsil05-fp26", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp27", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp28", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp30", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp31", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp32", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp33", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp34", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp37", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp38", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp39", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp40", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp41", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp42", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp43", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp44", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp45", Waterfall),
         };
 
         private static HashSet<string>? _effects;

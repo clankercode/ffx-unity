@@ -27,6 +27,7 @@ public sealed class AlwaysAtOneTests
         Assert.That(AlwaysAtOne.Effect("bsil05_a-fp7"), Is.False);
         Assert.That(AlwaysAtOne.Effect("bsil00-fp16"), Is.False);
         Assert.That(AlwaysAtOne.Effect("bsil05-fp17"), Is.False, "the frame-buffer distortion stays with the game");
+        Assert.That(AlwaysAtOne.Effect("bsil05-fp46"), Is.False);
     }
 
     [Test]
