@@ -111,6 +111,12 @@ namespace FFXU.Runtime.UI
         private bool _reportedFailure, _startup;
         private readonly List<MenuList> _menus = new();
         private readonly UiText _text = new();
+        /// <summary>
+        /// Lane B29 (--message-cost): each frame's time in the message view's own code (its render, its fades and the
+        /// button labels' device check) in stopwatch ticks: the render (0 on frames without a game update), the per-frame
+        /// tick, and the number of the game's message windows.
+        /// </summary>
+        internal static Action<long, long, int> MessageCost;
 
         /// <summary>
         /// Later siblings paint on top. When a message window (or anything else) has been added after the Esc menu,
@@ -372,17 +378,22 @@ namespace FFXU.Runtime.UI
                     s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange);
                 LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
                 _text.Bind(game, s.World.Language);
+                long messageCost = 0;
                 if (_decoded != host.View.Decoded)
                 {
                     _decoded = host.View.Decoded;
                     _hud.Render(s, _text);
                     _field.Render(s, _text);
                     Battle.Render(s, _text);
+                    long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
+                    if (MessageCost != null) messageCost = System.Diagnostics.Stopwatch.GetTimestamp() - renderBegan;
                 }
+                long tickBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Messages.Tick(Time.unscaledDeltaTime);
                 // lane B29: the device a button prompt names (the one last used), and the bindings
                 FFXU.Runtime.UI.Text.ButtonGlyphs.Observe(Keyboard.current, Gamepad.current, Time.frameCount);
+                if (MessageCost != null) MessageCost(messageCost, System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan, s.Messages.Count);
                 if (!Pause.Blocking)
                 {
                     _hud.Place();

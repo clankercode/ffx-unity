@@ -12,7 +12,8 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
-    /// <c>--selftest-message-fade --language=en --assume-focus [--fade-clip=DIR]</c>: from the title, New Game, then the
+    /// <c>--selftest-message-fade --language=en --assume-focus [--fade-clip=DIR] [--message-cost]</c>: from the title,
+    /// New Game, then the
     /// new-game choices (the sphere grid's and those after it): each opens, is confirmed and closes; it ends when no
     /// choice has followed for 3 s. Every frame (a 60 fps cap) logs each message window's game state and the opacity
     /// FFXU drew it at (<c>DIR/frames.csv</c>), and with <c>--fade-clip</c> is kept as a JPEG. It fails when a step stops for 5 s, and when a window's opacity jumped
@@ -36,6 +37,7 @@ namespace FFXU.Runtime.SelfTests
         private string? _dir;
         private bool _pictures;
         private StreamWriter? _csv;
+        private readonly System.Collections.Generic.List<long> _costs = new(4096), _renders = new(4096), _ticks = new(4096);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -56,6 +58,8 @@ namespace FFXU.Runtime.SelfTests
             _csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}; {SystemInfo.graphicsDeviceType}");
             _csv.WriteLine("frame,real_time_s,update,phase,window,state,opacity,openness");
             _progress = Time.realtimeSinceStartupAsDouble + 120; // the boot gets two minutes
+            // --message-cost: the message view's own time each frame a game window is up (Ui.MessageCost)
+            if (GameSettings.Flag("message-cost")) Ui.MessageCost = (render, tick, windows) => { if (windows > 0 && _pressed) { _costs.Add(render + tick); _renders.Add(render); _ticks.Add(tick); } };
             StartCoroutine(Capture());
         }
 
@@ -184,6 +188,26 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_phase == Phase.Done) return;
             _phase = Phase.Done;
+            Ui.MessageCost = null;
+            if (_costs.Count > 0)
+            {
+                double ms = 1000.0 / System.Diagnostics.Stopwatch.Frequency, sum = 0;
+                var order = new System.Collections.Generic.List<int>(_costs.Count);
+                for (int i = 0; i < _costs.Count; i++) order.Add(i);
+                order.Sort((a, b) => _costs[b].CompareTo(_costs[a]));
+                for (int k = 0; k < 6 && k < order.Count; k++)
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx: message-cost: slow frame {0}: render {1:F4} ms, tick {2:F4} ms",
+                        order[k], _renders[order[k]] * ms, _ticks[order[k]] * ms));
+                long renderSum = 0, tickSum = 0; int renderFrames = 0;
+                for (int i = 0; i < _costs.Count; i++) { renderSum += _renders[i]; tickSum += _ticks[i]; if (_renders[i] > 0) renderFrames++; }
+                Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx: message-cost: render {0:F4} ms a frame ({1} render frames), tick {2:F4} ms a frame",
+                    renderSum * ms / _costs.Count, renderFrames, tickSum * ms / _costs.Count));
+                _costs.Sort();
+                foreach (long c in _costs) sum += c;
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx: message-cost: {0} frames with a window up: mean {1:F4} ms, p50 {2:F4}, p95 {3:F4}, max {4:F4} ms",
+                    _costs.Count, sum / _costs.Count * ms, _costs[_costs.Count / 2] * ms, _costs[(int)(_costs.Count * 0.95)] * ms, _costs[^1] * ms));
+            }
             string line = $"ffx selftest: message-fade {(ok ? "PASS" : "FAIL")}: {detail} ({_frame} frames in {_dir})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(ok));
