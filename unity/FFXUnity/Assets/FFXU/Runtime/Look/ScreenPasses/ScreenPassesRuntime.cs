@@ -95,9 +95,12 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             _ => forceClassic,
         };
 
+        // read once: the command line doesn't change (no string scan per frame)
+        private static readonly string? _lookArg = GameSettings.Arg("screen-look") ?? GameSettings.Arg("dream-look");
+
         private void LateUpdate()
         {
-            Classic = ForcedClassic ?? ClassicLook(GameSettings.Arg("screen-look") ?? GameSettings.Arg("dream-look"), GameSettings.ForceClassic);
+            Classic = ForcedClassic ?? ClassicLook(_lookArg, LiveLook.Classic);
             var host = GameHost.Instance;
             var view = host?.View;
             if (host?.Game == null || view?.Current is not { } s) { Show(false); ShowShatter(false); return; }

@@ -63,7 +63,7 @@ namespace FFXU.Runtime.UI.Battle
             _dir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
             Directory.CreateDirectory(_dir);
             _tag = GameSettings.Arg("sensor-tag") ?? "";
-            _look = GameSettings.ForceClassic ? "classic" : "remastered";
+            _look = Looks.LiveLook.Classic ? "classic" : "remastered";
             _walk = GameSettings.Flag("sensor-walk");
             _started = _updateAt = _stepAt = Time.realtimeSinceStartupAsDouble;
         }

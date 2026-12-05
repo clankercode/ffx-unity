@@ -100,8 +100,15 @@ namespace FFXU.Runtime
             return true;
         }
 
+        /// <summary>
+        /// Lane B67: runs at the held update before the picture is taken (the live-look check presses F7 there and
+        /// takes its own pictures); null in every other run.
+        /// </summary>
+        internal static Func<IEnumerator>? BeforeCapture;
+
         private IEnumerator Capture(string path, string note)
         {
+            if (BeforeCapture != null) yield return BeforeCapture();
             yield return new WaitForEndOfFrame();
             Texture2D? texture = null, rgb = null;
             try
@@ -115,7 +122,7 @@ namespace FFXU.Runtime
                 rgb.Apply();
                 File.WriteAllBytes(path, rgb.EncodeToPNG());
                 Debug.Log($"ffx selftest: picture {path}");
-                if (GameSettings.ForceClassic)
+                if (Looks.LiveLook.Classic)
                 {
                     // World/post currently have only the Classic path. Check that the Classic
                     // camera and effects runtime actually exist for the captured frame.
