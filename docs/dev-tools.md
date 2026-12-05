@@ -232,3 +232,24 @@ The game's message windows fade by the game's own opening and closing: the drawn
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
+
+## Mouse aim and the target window's keys
+
+The game's target window takes its keys from `g_BtlPadOrientation` (`0x0112c9cd`, `MsBattleCursorType`), which a
+battle's script sets with native `0x7099` as it moves the camera: 0 and 1 walk the side with Up/Down and swap it with
+Left/Right, 2 and 3 the other way (lane B49). FFXU's battle view carries it (header byte 49), and the mouse aim
+(`AimWalk`) walks with the battle's keys: a hover walks the side aimed at and never swaps it; a click on the other side
+swaps and confirms the one clicked. Battles seen, `--devsave=7 --battle=F,0,0`: 3 (`cdsp00_00`) layout 3, 4 and 6
+(`cdsp07_00`, `bsil07_00`) layout 2, 7 (`bsil04_00`, Kimahri) layout 0, 8 (`bsil05_00`, Garuda's map) layout 1,
+9 (`slik02_00`, Sin's fin) layout 2.
+
+`--selftest-battle-ui --battle-ui-aim-axes` checks it live: it logs the layout, hovers every body of the side aimed at
+(the game's cursor must land on each and the side must hold), points at the other side (no swap), then clicks a fiend
+and, on the next turn, a party member; the game's target bits at the walk's Confirm must hold the one clicked.
+`--battle-ui-stop-after-aim` ends the check there. `--aim-trace` logs the layout as it changes and every aim, tap and
+arrival of the walk.
+
+```
+tools/test-box.sh (not published) --host local-box run --headless --timeout 240 -- --devsave=7 --language=en --assume-focus \
+  --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
+```
