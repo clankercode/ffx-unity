@@ -23,11 +23,15 @@
 //! threads' stacks, 1 MB at a time. Two runs' files diffed name the first
 //! update and the region (and the megabyte) where they part.
 //!
-//! `FFXU_AUDIT_DUMP=<dir>` writes the hashed regions at the last update.
+//! `FFXU_AUDIT_DUMP=<dir>` writes the hashed regions at the last update, and
+//! `FFXU_AUDIT_SHOW=U,U...` writes there the snapshot (as text) and the cloth
+//! capture of those updates, to name what differs.
 //!
 //! `FFXU_AUDIT_SKIP_FROM=N` keeps the game's world draw until update `N`
 //! and skips it from there (`world_skip::set_skipping`), so a run can hold
 //! the same heap layout as a run that never skips until the window starts.
+//! `FFXU_AUDIT_VFX_FROM=N` does the same for the effects' mesh draws
+//! (`FFXU_SKIP_VFX_DRAW=1`, `world_skip::set_vfx_skipping`).
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -71,11 +75,23 @@ const UP: u8 = 0xc8;
 /// - `save:N`: developer save N, then nothing (the scene plays itself);
 /// - `walk:N`: save N, then the leader walks forward (up held), with Enter
 ///   tapped every 45 updates (talk, confirm);
-/// - `battle:N`: save N, then battle 3,0,0 at `at + 200`, auto-battle on
-///   (F4) and Enter tapped every 20 updates.
+/// - `battle:N[:F,G,N]`: save N, then battle 3,0,0 (or F,G,N) at
+///   `at + 200`, auto-battle on (F4) and Enter tapped every 20 updates.
 #[must_use]
 pub fn scene(name: &str, at: u32) -> Option<Scene> {
-    let (kind, save) = name.split_once(':')?;
+    let (kind, rest) = name.split_once(':')?;
+    let (save, battle) = match rest.split_once(':') {
+        Some((save, b)) => {
+            let mut p = b.split(',').map(str::parse::<u16>);
+            let (Some(Ok(f)), Some(Ok(g)), Some(Ok(n)), None) =
+                (p.next(), p.next(), p.next(), p.next())
+            else {
+                return None;
+            };
+            (save, (f, u8::try_from(g).ok()?, u8::try_from(n).ok()?))
+        }
+        None => (rest, (3, 0, 0)),
+    };
     let save: i32 = save.parse().ok().filter(|n| (1..=110).contains(n))?;
     let mut steps = vec![(at, Step::DevSave(save))];
     let tap = |steps: &mut Vec<(u32, Step)>, u: u32, key: u8| {
@@ -91,7 +107,7 @@ pub fn scene(name: &str, at: u32) -> Option<Scene> {
             }
         }
         "battle" => {
-            steps.push((at + 200, Step::Battle(3, 0, 0)));
+            steps.push((at + 200, Step::Battle(battle.0, battle.1, battle.2)));
             for k in 0..8 {
                 tap(&mut steps, at + 260 + 40 * k, F4);
             }
@@ -125,6 +141,44 @@ const CHUNK: u32 = 0x10_0000;
 
 /// The audit's line for update `update`: `u <update> pub <name>=<crc> ...
 /// arena <start>:<name>=<crc>,<crc>,...` (one CRC a megabyte).
+/// The battle effect's magic ID (`0x00c64ca0`, ffx-rust docs/harness.md,
+/// "battle-overdrive"): which spell or attack effect is loaded, for the
+/// audit's log.
+fn magic(shared: &Shared) -> u16 {
+    shared
+        .arena()
+        .slice(0x00c6_4ca0, 2)
+        .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))
+}
+
+/// The encounter field index of the map the player is on (the field table
+/// `*0x0112a9c8`, 14 bytes a field, `i16` map number first; the map at
+/// `0x0112ca94`): what a `Request::Battle` takes to fight there.
+fn field_index(shared: &Shared) -> Option<u32> {
+    let arena = shared.arena();
+    let word = |addr: u32, len: u32| arena.slice(addr, len);
+    let fields = word(0x0112_a9c8, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))?;
+    let count = word(0x0112_a9d0, 2).map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])))?;
+    let map = word(0x0112_ca94, 2).map(|b| [b[0], b[1]])?;
+    (0..count.min(0x400)).find(|i| word(fields + i * 14, 2) == Some(&map[..]))
+}
+
+/// Writes update `update`'s snapshot (its `Debug` text) and cloth capture
+/// under `dir`.
+fn show(shared: &Shared, snap: &ffx_state::Snapshot, dir: &std::path::Path, update: u32) {
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(
+        dir.join(format!("snapshot-{update}.txt")),
+        format!("{snap:#?}"),
+    );
+    let cloth = shared
+        .cloth
+        .frame(update)
+        .map(|f| f.encode())
+        .unwrap_or_default();
+    let _ = std::fs::write(dir.join(format!("cloth-{update}.bin")), cloth);
+}
+
 fn line(shared: &Shared, snap: &ffx_state::Snapshot, update: u32) -> String {
     let mut out = format!("u {update} tick {} pub", crate::media::updates());
     let mut put = |name: &str, bytes: &[u8]| {
@@ -221,6 +275,14 @@ pub fn observe(shared: &Arc<Shared>, bridge: Arc<crate::platform::Bridge>) {
     let skip_from = std::env::var("FFXU_AUDIT_SKIP_FROM")
         .ok()
         .and_then(|s| s.parse::<u32>().ok());
+    let vfx_from = std::env::var("FFXU_AUDIT_VFX_FROM")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok());
+    let shows: Vec<u32> = std::env::var("FFXU_AUDIT_SHOW")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|s| s.parse().ok())
+        .collect();
     let name = std::env::var("FFXU_AUDIT_SCENE").unwrap_or_else(|_| "save:1".into());
     let Some(scene) = scene(&name, at) else {
         eprintln!("ffx audit: unknown scene {name:?}");
@@ -248,6 +310,10 @@ pub fn observe(shared: &Arc<Shared>, bridge: Arc<crate::platform::Bridge>) {
         crate::world_skip::set_skipping(false);
         eprintln!("ffx audit: the world draw kept until update {n}");
     }
+    if let Some(n) = vfx_from {
+        crate::world_skip::set_vfx_skipping(false);
+        eprintln!("ffx audit: the effects' mesh draws kept until update {n}");
+    }
     eprintln!(
         "ffx audit: scene {name} at {at}, {count} updates from {from}, world draw skipped: {}",
         crate::world_skip::skipping()
@@ -259,6 +325,9 @@ pub fn observe(shared: &Arc<Shared>, bridge: Arc<crate::platform::Bridge>) {
         let update = snap.update;
         if skip_from == Some(update) {
             crate::world_skip::set_skipping(true);
+        }
+        if vfx_from == Some(update) {
+            crate::world_skip::set_vfx_skipping(true);
         }
         let mut k = next.load(Ordering::Relaxed) as usize;
         while let Some((u, step)) = scene.steps.get(k).filter(|(u, _)| *u <= update) {
@@ -281,16 +350,30 @@ pub fn observe(shared: &Arc<Shared>, bridge: Arc<crate::platform::Bridge>) {
             k += 1;
         }
         next.store(u32::try_from(k).unwrap_or(u32::MAX), Ordering::Relaxed);
+        if update == at + 150 {
+            eprintln!(
+                "ffx audit: map {} encounters {:?} field index {:?}",
+                snap.world.level,
+                crate::encounters::current(&shared),
+                field_index(&shared)
+            );
+        }
         if update >= from && update < from + count {
             let l = line(&shared, snap, update);
+            if shows.contains(&update)
+                && let Some(dir) = std::env::var_os("FFXU_AUDIT_DUMP")
+            {
+                show(&shared, snap, std::path::Path::new(&dir), update);
+            }
             let mut f = file
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = writeln!(
                 f,
-                "{l} world {} vfx_draws_skipped {} map {} battle {} messages {} event {} frame {}",
+                "{l} world {} vfx_draws_skipped {} magic {:04x} map {} battle {} messages {} event {} frame {}",
                 crate::world_skip::skipped(),
                 crate::world_skip::vfx_skipped(),
+                magic(&shared),
                 snap.world.level,
                 snap.world.battle,
                 snap.messages.len(),
@@ -340,6 +423,9 @@ mod tests {
             scene("save:24", 10).expect("a scene").steps,
             vec![(10, Step::DevSave(24))]
         );
+        let k = scene("battle:15:9,1,2", 60).expect("a scene");
+        assert!(k.steps.contains(&(260, Step::Battle(9, 1, 2))));
+        assert!(scene("battle:15:9,1", 0).is_none() && scene("battle:15:9,1,2,3", 0).is_none());
         assert!(
             scene("save:0", 0).is_none()
                 && scene("fly:3", 0).is_none()
