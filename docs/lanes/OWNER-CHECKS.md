@@ -248,6 +248,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     shoulders like his party picture, not a body with the top third empty. Look at the turn bar in any battle, the
     Kimahri fight especially.
     Result:
+38. **First person turns Tidus, at his eye height** (lane B39; landed 108406d; in the first build after 041). In the
+    operations menu's First person, turning the view with the mouse or stick turns Tidus too, so he walks where you
+    look; standing, a quarter turn takes about 0.3 s. Nothing turns him during a scene or a battle. The eye sits at his
+    head, not about a foot above it (your report). Settings › Controls, "First person turns the leader", turns it off.
+    Try it on Besaid beach: turn, walk, talk to someone in front of you.
+    Result:
 
 ## Done
 
