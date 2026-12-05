@@ -1,0 +1,13 @@
+{
+    "name": "FFXU.Modding",
+    "rootNamespace": "FFXU.Modding",
+    "references": [
+        "FFXU.Api",
+        "FFXU.Interop",
+        "FFXU.Runtime",
+        "MoonSharp.Interpreter",
+        "UnityEngine.UI",
+        "Unity.InputSystem"
+    ],
+    "autoReferenced": false
+}
