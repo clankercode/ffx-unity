@@ -298,7 +298,7 @@ namespace FFXU.Runtime.DebugTools
                 TestHelper.Say(target >= 0 ? $"Walking from room {fromMap} to {target}." : talk ? $"Talking to actor {actor} in room {fromMap}." : $"Walking to a point in room {fromMap}.");
                 _host.Capture(this, true);
                 float side = 1f, best = float.MaxValue, dodge = 0f;
-                double now0 = Time.realtimeSinceStartupAsDouble, progressed = now0, moved = now0, dodgeUntil = 0, lastTap = 0, lastChoiceTap = 0, choiceSince = -1;
+                double now0 = Time.realtimeSinceStartupAsDouble, progressed = now0, moved = now0, dodgeUntil = 0, lastTap = 0, lastChoiceTap = 0;
                 Vector3 lastPos = start;
                 int flips = 0, dodges = 0;
                 bool talked = false;
@@ -317,29 +317,16 @@ namespace FFXU.Runtime.DebugTools
                             if (talk) talked = true;
                             Steer(Vector3.zero, side);
                             if (Math.Abs(Game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) Game.SetSpeed(CutsceneSkip.SkipSpeed);
+                            // Kilika's talk:5 and Djose's hall door open a choice whose first option continues to the cloister
                             if (CutsceneSkip.HasChoice(s))
                             {
-                                if (_site.PickChoice)
-                                {
-                                    if (now - lastChoiceTap > 0.5) { _tap(ConfirmScan, 2); lastChoiceTap = now; }
-                                }
-                                else
-                                {
-                                    if (choiceSince < 0) choiceSince = now;
-                                    else if (now - choiceSince > StallSeconds)
-                                    { Fail($"unexpected choice during walk in room {fromMap} ({step})."); yield break; }
-                                }
+                                if (now - lastChoiceTap > 0.5) { _tap(ConfirmScan, 2); lastChoiceTap = now; }
                             }
-                            else
-                            {
-                                choiceSince = -1;
-                                Confirm(s);
-                            }
+                            else Confirm(s);
                             progressed = moved = now;
                             yield return null;
                             continue;
                         }
-                        choiceSince = -1;
                         if (Math.Abs(Game.Speed - 1.0) > 1e-4) Game.SetSpeed(1.0);
                         int near = 0; float nearest = float.MaxValue;
                         for (int i = 0; i < way.Count; i++) { float d = Flat(way[i] - p).sqrMagnitude; if (d < nearest) { nearest = d; near = i; } }
@@ -386,7 +373,7 @@ namespace FFXU.Runtime.DebugTools
                         if (s.World.PlayerControl) break;
                         if (Math.Abs(Game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) Game.SetSpeed(CutsceneSkip.SkipSpeed);
                         double now = Time.realtimeSinceStartupAsDouble;
-                        if (CutsceneSkip.HasChoice(s) && _site.PickChoice)
+                        if (CutsceneSkip.HasChoice(s))
                         {
                             if (now - lastChoiceTap > 0.5) { _tap(ConfirmScan, 2); lastChoiceTap = now; }
                         }
@@ -508,7 +495,10 @@ namespace FFXU.Runtime.DebugTools
                 byte endBits = end.ChestBits;
                 int story = snap.World.Story;
                 string bits = $"room {startRoom}→{snap.World.Map}, story {startStory}→{story}, Anima bits 0x{startBits:x2}→0x{endBits:x2}";
-                if (story < _site.DoneStory) { Fail($"the story is {story}, below the trial's done value {_site.DoneStory} ({bits})."); yield break; }
+                if (_site.SkipStory > 0 && story < _site.SkipStory)
+                { Fail($"the story is {story}, below the trial's done value {_site.SkipStory} ({bits})."); yield break; }
+                if (_site.ExitRoom > 0 && snap.World.Map != _site.ExitRoom)
+                { Fail($"the skip landed in room {snap.World.Map}, expected {_site.ExitRoom} ({bits})."); yield break; }
                 if (Math.Abs(Game.Speed - 1.0) > 1e-4) { Fail($"the speed wasn't put back: {Game.Speed:F2} ({bits})."); yield break; }
                 if (sphere)
                 {

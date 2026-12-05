@@ -99,6 +99,8 @@ namespace FFXU.Tests
             var names = new[] { "Besaid", "Kilika", "Djose", "Macalania", "Bevelle", "Zanarkand" };
             var rooms = new ushort[] { 122, 108, 214, 239, 306, 320 };
             var done = new ushort[] { 164, 344, 998, 1550, 2145, 2775 };
+            var skipStory = new ushort[] { 164, 0, 998, 1550, 0, 2775 };
+            var exits = new ushort[] { 103, 45, 90, 80, 226, 318 };
             Assert.That(CloisterSite.All.Length, Is.EqualTo(6));
             for (int i = 0; i < 6; i++)
             {
@@ -106,6 +108,8 @@ namespace FFXU.Tests
                 Assert.That(site.Name, Is.EqualTo(names[i]));
                 Assert.That(site.Room, Is.EqualTo(rooms[i]), site.Name);
                 Assert.That(site.DoneStory, Is.EqualTo(done[i]), site.Name + " (native TRIALS done_story)");
+                Assert.That(site.SkipStory, Is.EqualTo(skipStory[i]), site.Name + " (native step done_story)");
+                Assert.That(site.ExitRoom, Is.EqualTo(exits[i]), site.Name + " (post-trial room)");
                 Assert.That(site.Bit, Is.EqualTo((byte)(1 << i)), site.Name + " (Baaj's Anima bit order)");
                 Assert.That(CloisterSite.ForRoom(site.Room), Is.SameAs(site));
                 Assert.That(CloisterSite.Find(site.Name.ToUpperInvariant()), Is.SameAs(site));
