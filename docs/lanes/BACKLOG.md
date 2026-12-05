@@ -748,3 +748,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
   before a duel). Vectors: `docs/pvp-vectors.json` on `pvp-duel` (sha256 5ed4ee64c4fa3224). Nothing to do until FFXU
   builds a multiplayer client; read their step-3 notes then.
+- **Shared display rules, UX fix batch B** (ffx-multiplayer, 2026-12-06, mod main d49184e; no wire change; their
+  `docs/design.md` §5). Player colours: in join order, a later member whose pick is already shown takes the next free
+  colour after it (Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral; all taken keeps the pick); earlier members
+  never change; resolved once, drawn everywhere. Who-commands-whom lists name only joined characters (`ply_save`
+  +0x2c bit 4); a Co-op Party guest sees the 7 main characters, Seymour only if he joined that guest's save; a player
+  holding only unjoined characters reads "not in the party yet", never "Spectating". Bit 4 may mean "ever joined".
