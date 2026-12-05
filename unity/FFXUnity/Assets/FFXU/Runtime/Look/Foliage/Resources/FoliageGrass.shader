@@ -21,7 +21,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     // counts from the draw's first instance)
 
     // FoliageGrass.Blade (48 bytes)
-    struct GrassBlade { float3 position; float seed; float2 uv; uint material; uint pad; float4 colour; };
+    struct GrassBlade { float3 position; float seed; float2 uv; uint material; float edge; float4 colour; };
     StructuredBuffer<GrassBlade> _Blades;
     int _InstanceBase;
     float _MaxDistance, _GrassCut;
@@ -64,8 +64,9 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         float fade = saturate((_MaxDistance - far) / (.25 * _MaxDistance));
         fade *= fade * (3 - 2 * fade);
 
-        // the blade: 1.5-4.5 units tall (15-45 cm), 3-6 cm wide, turned around the clump, leaning out and bending
-        float height = lerp(1.5, 4.5, h1 * h1) * fade * alive;
+        // the blade: 1.5-4.5 units tall (15-45 cm), taller along path edges and rocks (edge boost), 3-6 cm wide
+        float edgeScale = 1 + saturate(b.edge) * .62;
+        float height = lerp(1.5, 4.5, h1 * h1) * edgeScale * fade * alive;
         float halfWidth = lerp(.15, .3, h2) * (1 - .8 * pow(y, 1.5));
         float angle = b.seed * 6.2831853 + k * 2.0944 + (h3 - .5) * .9;
         float2 across = float2(cos(angle), sin(angle));
