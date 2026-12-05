@@ -377,3 +377,12 @@ with what will be skipped and why, without building; `--full` runs every step. T
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
+
+## GPU upscalers
+
+Settings › Graphics › Upscalers chooses a live GPU upscaler for full-screen movies and, when "Apply to" is set to "Movies and the game", for the game picture whenever Render scale is under 100% (UI always stays at full resolution). Kept upscalers: Off (bilinear), Lanczos, AMD FSR 1 (EASU + RCAS, default for movies at 80% sharpness), NVIDIA NIS, and Anime4K (Fast S / Quality M). Command-line overrides for one run: `--upscaler=off|bilinear|lanczos|fsr1|nis|anime4k|anime4k-s|anime4k-m`, `--upscaler-sharpness=0..1`, `--upscaler-variant=fast|quality`, and `--upscale-game` (or `--upscale-game=on|off`).
+
+- `--selftest-upscalers --devsave=22 --language=en --assume-focus` plays the Luca CG movie (`LCI_us.webm`) through every upscaler, checks that each output texture is present, matches the expected display dimensions, is non-black/non-flat, preserves brightness within ±0.08 of bilinear, and runs only once per new decoded movie frame; fails within 5 s if stuck.
+- `--upscaler-shots=DIR [--upscaler-frames=F1,F2] [--upscaler-target=WxH]` saves identical paused movie frames through every upscaler; `--upscaler-clip=DIR [--upscaler-clip-frames=N]` captures consecutive decoded frames for each upscaler; `--upscaler-import-movie=NAME` imports a stock movie by basename for capture.
+- `--upscaler-game-shots=DIR --devsave=7` captures Besaid beach at Render scale 100%, 75% and 50% through every upscaler (verifying `GameUpscalePass` ran and none are black).
+- `--upscaler-cost=S` benchmarks uncapped wall/GPU cost of every upscaler at 1920×1080 and 2560×1440 (run on test-box with `--exclusive`, `--timeout <= 300`).
