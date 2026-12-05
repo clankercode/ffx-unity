@@ -136,6 +136,28 @@ namespace FFXU.Runtime
         // Command line: --skip-fmv=on|off.
         public bool SkipFmvButton = true;
 
+        // lane B61 (background-power): "In the background: Full speed / Save power" on the Display page. False (the
+        // default, Save power): minimized or hidden, Unity's frame runs at 10 Hz and draws one picture a second, and behind
+        // another window it is capped at 30 fps (BackgroundPower); the game, its sound and its clock never slow. True:
+        // the player's frame limit always. Command line: --background=full|save.
+        public bool BackgroundFullSpeed;
+
+        // lane B62 (lua-mods): Settings › Mods. Mods: the Lua mod loader on or off (default on). EnabledMods and
+        // DisabledMods: the player's choice per mod id, over the mod's own `enabled` in its mod.toml. --no-mods turns the
+        // loader off for a run; automated runs (self-tests, benchmarks, developer saves, the sweep) run without mods unless
+        // --mods or --selftest-mods asks for them (ModsForRun).
+        public bool Mods = true;
+        public string[] EnabledMods = Array.Empty<string>(), DisabledMods = Array.Empty<string>();
+
+        /// <summary>Lane B62: whether this run loads mods: never with <c>--no-mods</c>; always with <c>--mods</c> or
+        /// <c>--selftest-mods</c>; otherwise the saved switch, except in an automated run.</summary>
+        internal static bool ModsForRun(bool saved, Func<string, string> arg, Func<string, bool> flag, bool automated) =>
+            !flag("no-mods") && (flag("mods") || flag("selftest-mods") || arg("selftest-mods") != null || !automated && saved);
+
+        // lane B52 (battle-cameras): "Battle camera controls" on the Game page. False (the default): no toolbar in a
+        // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
+        public bool BattleCameras;
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -189,6 +211,8 @@ namespace FFXU.Runtime
             run.Keys = (int[])Keys.Clone();
             run.PadButtons = (int[])PadButtons.Clone();
             run.FfxuKeyBindings = (FfxuKeyBinding[])FfxuKeyBindings.Clone();
+            run.EnabledMods = (string[])EnabledMods.Clone(); // lane B62
+            run.DisabledMods = (string[])DisabledMods.Clone();
             run.Speed = Number(arg("speed"), Speed);
             run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
             run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);
@@ -205,6 +229,8 @@ namespace FFXU.Runtime
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
+            run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
+            run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();
@@ -253,6 +279,8 @@ namespace FFXU.Runtime
             Keys ??= Array.Empty<int>();
             PadButtons ??= Array.Empty<int>();
             FfxuKeyBindings ??= Array.Empty<FfxuKeyBinding>();
+            EnabledMods ??= Array.Empty<string>(); // lane B62
+            DisabledMods ??= Array.Empty<string>();
             Minimap ??= new RoomMap.MapSettings();
             Minimap.Clamp();
             MenuBackground ??= new Looks.MenuBackgroundSettings();
