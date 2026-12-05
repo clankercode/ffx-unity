@@ -169,6 +169,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   operations menu back to the game's camera fixes it. The owner's save, read-only:
   `.scratch/owner-2026-12-05/control-41/ffx_041-no-control`. Compare owner bug 74 (cb3f812, the focus flag on
   save 33). Lane B42 `resume-control`.
+- **A black screen after the Wakka and Lulu movie (`ILL_us`) at ×4** (owner, 2026-12-05 evening). The movie view's
+  black backdrop stayed up and the camera kept saying "movie" after a long unfocused pause during the movie. The owner's
+  save 44 and log: `.scratch/owner-2026-12-05/movie-black-44/` (read-only). Given to lane B42 `resume-control` as its
+  second bug.
 - **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
   wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
   message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
