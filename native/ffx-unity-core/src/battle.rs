@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use ffx_battle::actor::bridge::{CHR_TOP, ms_get_chr};
 use ffx_battle::misc::bridge::{MENU_COMMAND, MENU_COMMAND_SET};
-use ffx_battle::state::bridge::{COMMAND_CUE, COMMAND_CUE_COUNT, CUE_SIZE, STATUS};
+use ffx_battle::state::bridge::{COMMAND_CUE, COMMAND_CUE_COUNT, CUE_SIZE, PAD_ORIENTATION, STATUS};
 use ffx_battle::turn::bridge::{CTB_FRAME, ms_get_ctb_list};
 use ffx_bridge::Mem;
 use ffx_host::arena::Arena;
@@ -406,6 +406,13 @@ pub struct View {
     pub kana: bool,
     /// The open command list, `None` without one.
     pub list: Option<List>,
+    /// Lane B49: the target window's key layout, `g_BtlPadOrientation`
+    /// (`0x0112c9cd`, `MsBattleCursorType`, 0..=3; the battle script sets it
+    /// with native `0x7099` as it moves the camera). `TOBtlGetTargetPad`
+    /// takes its keys from it: 0 Up/Down walk the side (Up back), 1 the same
+    /// with Down back, 2 Left/Right walk it (Right back), 3 Left back; the
+    /// other pair swaps the side.
+    pub cursor_type: u8,
 }
 
 impl Default for View {
@@ -427,6 +434,7 @@ impl Default for View {
             gear: Vec::new(),
             kana: false,
             list: None,
+            cursor_type: 0,
         }
     }
 }
@@ -781,6 +789,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     let kana = mem.read::<u32>(SAVE_MENU) & 8 != 0;
     let ctb_hidden = mem.read::<u32>(CTB_HIDDEN) == 1;
     let window_targets = mem.read::<u32>(CTB_WINDOW_MASK);
+    let cursor_type = PAD_ORIENTATION.get(&mem).cast_unsigned();
     let window = window(&mem);
     profile::add(profile::LEFT, left_started);
     // in an overlay of its own: the checks' lists and locals stay out of the order's ports
@@ -818,6 +827,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         gear,
         kana,
         list: command_list,
+        cursor_type,
     }
 }
 
@@ -865,7 +875,8 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.push(u8::from(v.kana));
     b.push(GEAR as u8);
     b.extend(v.window_targets.to_le_bytes());
-    b.extend([WINDOW_ROWS as u8, 0, 0, 0]);
+    // byte 49 (lane B49): 0x80 | the target window's key layout (0 from an older library: not known)
+    b.extend([WINDOW_ROWS as u8, 0x80 | (v.cursor_type & 3), 0, 0]);
     let empty = List::default();
     let list = v.list.as_ref().unwrap_or(&empty);
     b.extend([
@@ -1257,6 +1268,24 @@ mod tests {
         assert_eq!((b[4], b[34], b[42], b[43], b[48]), (3, 0, 0, 8, 16));
         // no command list open
         assert_eq!((b[52], b[64], b[66]), (0, 0, CELL as u8));
+    }
+
+    #[test]
+    fn the_target_windows_key_layout_is_the_games_pad_orientation() {
+        let m = battle();
+        m.put(BTL_ACTION_DEPTH, &[0xff]);
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(v.cursor_type, 0, "0 until a battle script sets it");
+        assert_eq!(encode(&v)[49], 0x80);
+        for t in 1..=3u8 {
+            m.put(0x0112_c9cd, &[t]);
+            let v = read(&m, 0, &mut Overkills::default());
+            assert_eq!(v.cursor_type, t);
+            assert_eq!(encode(&v)[49], 0x80 | t, "byte 49: set and the layout");
+        }
+        // outside a battle it is not read
+        m.put(0x0112_a8e0, &[0]);
+        assert_eq!(read(&m, 0, &mut Overkills::default()).cursor_type, 0);
     }
 
     #[test]
