@@ -104,10 +104,27 @@ namespace FFXU.Runtime.Field.ClickToMove
             float distSq = dx * dx + dz * dz;
             float stop = isFinalWaypoint ? arriveRadius : CornerRadius;
             if (distSq <= stop * stop) return Vector2.zero;
-            if (viewForward.sqrMagnitude < 1e-6f || viewRight.sqrMagnitude < 1e-6f) return Vector2.zero;
-
             float dist = Mathf.Sqrt(distSq);
-            Vector2 dir = new Vector2(dx / dist, dz / dist);
+            return StickForDirection(new Vector2(dx / dist, dz / dist), dist, viewForward, viewRight, isFinalWaypoint, arriveRadius, slowRadius);
+        }
+
+        /// <summary>
+        /// Projects a unit horizontal world direction (<paramref name="dir"/>) at remaining distance
+        /// <paramref name="dist"/> into the active view's analog left-stick frame.
+        /// </summary>
+        public static Vector2 StickForDirection(
+            Vector2 dir,
+            float dist,
+            Vector2 viewForward,
+            Vector2 viewRight,
+            bool isFinalWaypoint,
+            float arriveRadius = ArriveRadius,
+            float slowRadius = 12f)
+        {
+            float stop = isFinalWaypoint ? arriveRadius : CornerRadius;
+            if (dist <= stop) return Vector2.zero;
+            if (dir.sqrMagnitude < 1e-6f || viewForward.sqrMagnitude < 1e-6f || viewRight.sqrMagnitude < 1e-6f) return Vector2.zero;
+
             float sx = Vector2.Dot(dir, viewRight);
             float sy = Vector2.Dot(dir, viewForward);
             Vector2 stick = new Vector2(sx, sy);
@@ -122,6 +139,32 @@ namespace FFXU.Runtime.Field.ClickToMove
                 mag = Mathf.Lerp(MinStickMagnitude, 1f, t);
             }
             return stick * mag;
+        }
+
+        /// <summary>
+        /// Smoothly deflects a unit horizontal walk direction (<paramref name="dir"/>) tangentially around a
+        /// standing actor at horizontal offset <paramref name="toObstacle"/> so the player steps around NPCs
+        /// standing on the open walk mesh instead of stalling against their collision cylinder.
+        /// </summary>
+        public static Vector2 DeflectAroundObstacle(Vector2 dir, float distToGoal, Vector2 toObstacle, float avoidRadius = 9.5f)
+        {
+            if (dir.sqrMagnitude < 1e-6f || avoidRadius <= 0f) return dir;
+            float proj = Vector2.Dot(toObstacle, dir);
+            float lookAhead = Mathf.Min(distToGoal, avoidRadius * 2.2f);
+            if (proj <= -1f || proj >= lookAhead) return dir;
+
+            Vector2 right = new Vector2(dir.y, -dir.x);
+            float lat = Vector2.Dot(toObstacle, right);
+            float absLat = Mathf.Abs(lat);
+            if (absLat >= avoidRadius) return dir;
+
+            float side = lat >= 0f ? -1f : 1f;
+            float proximity = 1f - Mathf.Clamp01(absLat / avoidRadius);
+            float longitudinal = 1f - Mathf.Clamp01(Mathf.Max(0f, proj) / (avoidRadius * 2.2f));
+            float weight = Mathf.Clamp01(proximity * (0.55f + 0.65f * longitudinal));
+            Vector2 steered = dir + right * (side * weight * 1.45f);
+            float len = steered.magnitude;
+            return len > 1e-5f ? steered / len : dir;
         }
 
         /// <summary>

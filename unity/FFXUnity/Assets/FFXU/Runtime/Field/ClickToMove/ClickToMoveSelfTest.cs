@@ -604,6 +604,33 @@ namespace FFXU.Runtime.Field.ClickToMove
             return false;
         }
 
+        private static bool PathNearAnyActor(GameHost host, Vector3 start, List<Vector3> waypoints, float margin = 12f)
+        {
+            float mSq = margin * margin;
+            var actors = host.View.Actors();
+            for (int a = 0; a < actors.Count; a++)
+            {
+                var f = actors[a];
+                if (f.Actor.Player || !f.Shown) continue;
+                Vector3 ap = f.Root.Origin;
+                Vector2 q = new Vector2(ap.x, ap.z);
+                Vector3 prev = start;
+                for (int i = 0; i < waypoints.Count; i++)
+                {
+                    Vector3 next = waypoints[i];
+                    if (Mathf.Abs(ap.y - next.y) < 16f || Mathf.Abs(ap.y - prev.y) < 16f)
+                    {
+                        Vector2 p0 = new Vector2(prev.x, prev.z), p1 = new Vector2(next.x, next.z);
+                        Vector2 d = p1 - p0;
+                        float t = d.sqrMagnitude > 1e-4f ? Mathf.Clamp01(Vector2.Dot(q - p0, d) / d.sqrMagnitude) : 0f;
+                        if ((p0 + d * t - q).sqrMagnitude < mSq) return true;
+                    }
+                    prev = next;
+                }
+            }
+            return false;
+        }
+
         private static bool NearAnyActor(GameHost host, Vector3 p, float margin = 10f)
         {
             float mSq = margin * margin;
@@ -657,7 +684,9 @@ namespace FFXU.Runtime.Field.ClickToMove
                 if (!nav.Raycast(ray, out WalkRayHit hit, 0f) || hit.Snapped) continue;
                 if (HorizontalDist(hit.Point, mid) > 8f) continue;
                 if (!nav.FindPath(playerPos, hit.Point, _scratchWay, -1, hit.Triangle)) continue;
+                if (PathNearAnyActor(host, playerPos, _scratchWay, 12f)) continue;
 
+                float interiorBonus = nav.IsInteriorOpen(t) ? 35f : 0f;
                 if (requireDetour)
                 {
                     if (_scratchWay.Count < 2) continue;
@@ -667,7 +696,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                     for (int i = 0; i < _scratchWay.Count; i++) { pathLen += HorizontalDist(prev, _scratchWay[i]); prev = _scratchWay[i]; }
                     float ratio = pathLen / Mathf.Max(1f, dist);
                     if (ratio < 1.04f) continue;
-                    float score = ratio * 100f - Mathf.Abs(dist - 75f) * 0.3f;
+                    float score = ratio * 100f + interiorBonus - Mathf.Abs(dist - 75f) * 0.3f;
                     if (score > bestScore)
                     {
                         bestScore = score;
@@ -678,8 +707,8 @@ namespace FFXU.Runtime.Field.ClickToMove
                 }
                 else
                 {
-                    // Prefer a clear, reasonably far point (around 65..100 units so the walk is crisp and visible).
-                    float score = -Mathf.Abs(dist - 75f) - (_scratchWay.Count > 1 ? 8f : 0f);
+                    // Prefer a clear, reasonably far interior point (around 65..100 units so the walk is crisp and visible).
+                    float score = interiorBonus - Mathf.Abs(dist - 75f) - (_scratchWay.Count > 1 ? 8f : 0f);
                     if (score > bestScore)
                     {
                         bestScore = score;

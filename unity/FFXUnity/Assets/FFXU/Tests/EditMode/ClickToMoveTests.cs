@@ -346,5 +346,20 @@ namespace FFXU.Tests.EditMode
             Assert.That(info.Rebindable, Is.False);
             Assert.That(FFXU.Runtime.FfxuKeys.Shown(prefs, FFXU.Runtime.FfxuAction.ClickToMove), Does.Contain("Left click"));
         }
+
+        [Test]
+        public void DeflectAroundObstacle_SidestepsBlockingNpcAndIgnoresFarOrBehind()
+        {
+            Vector2 fwd = new Vector2(0f, 1f);
+            // NPC slightly to the right and ahead -> deflects to the left (-X).
+            Vector2 steered = ClickToMoveMath.DeflectAroundObstacle(fwd, 30f, new Vector2(2f, 8f), 9.5f);
+            Assert.That(steered.x, Is.LessThan(-0.25f));
+            Assert.That(steered.y, Is.GreaterThan(0.1f));
+            Assert.That(steered.magnitude, Is.EqualTo(1f).Within(1e-4f));
+
+            // NPC behind the player or outside avoidRadius -> unchanged.
+            Assert.That(ClickToMoveMath.DeflectAroundObstacle(fwd, 30f, new Vector2(0f, -5f), 9.5f), Is.EqualTo(fwd));
+            Assert.That(ClickToMoveMath.DeflectAroundObstacle(fwd, 30f, new Vector2(15f, 8f), 9.5f), Is.EqualTo(fwd));
+        }
     }
 }

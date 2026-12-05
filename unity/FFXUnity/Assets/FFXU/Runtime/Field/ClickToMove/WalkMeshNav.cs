@@ -110,6 +110,19 @@ namespace FFXU.Runtime.Field.ClickToMove
 
         public bool IsBlocked(int t) => (uint)t >= (uint)_triCount || _blocked[t];
 
+        /// <summary>True when triangle <paramref name="t"/> and all three of its edge neighbours are open.</summary>
+        public bool IsInteriorOpen(int t)
+        {
+            if (IsBlocked(t)) return false;
+            int o = t * 7;
+            for (int e = 0; e < 3; e++)
+            {
+                int n = _mesh.Triangles[o + 3 + e];
+                if (n < 0 || n >= _triCount || _blocked[n]) return false;
+            }
+            return true;
+        }
+
         /// <summary>
         /// Casts <paramref name="ray"/> against the open walk-mesh triangles (nearest hit).
         /// If no open triangle is hit, checks blocked triangles or the horizontal plane at
