@@ -25,7 +25,10 @@ entry, move it into that lane's brief and delete it here.
   `crates/ffx-battle/src/gear.rs`; Valefor has it) sees a targeted fiend's HP and its help text when aiming, as in the
   game. FFXU's own battle HUD shows no fiend HP today (B10 keeps hidden values hidden "unless the game shows them
   (Scan or Sensor)"). Show what the game shows, where the game decides it, in FFXU's style; Scan the same way. Lane
-  B48 `sensor` (brief).
+  B48 `sensor` (brief). **Landed ad86671** (owner check 48). Left from its review: cache the native Sensor state and
+  its encoding on an unchanged update (as `ffxu_battle_view` could too); `BattleMenuView.Place` sets the help's
+  styles every frame while the panel is open; not run: 4:3 pictures, a fiend dying while aimed at, a live fiend
+  hidden from Sensor (`STAT_SP_SEE_THROUGH`; native tests cover the rule).
 
 Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
 Kimahri/Yuna/Rikku checks; the rest need a lane.
@@ -636,6 +639,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
   no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
   keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
+  **Landed 1458816** (owner check 50). Left from its review: R6's foliage and grass shaders don't mirror
+  `FFXU_SHADOWS` yet (lane R9 `flora` owns those files now); `luca06`'s shadow wasn't pictured (no player control
+  there); the Kilika walk self-check failed at (0,0,0) while the room shot passed; OpenGL Core cost wasn't measured.
   **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
   quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw

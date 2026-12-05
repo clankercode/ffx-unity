@@ -34,6 +34,7 @@ Shader "FFXU/Classic/Cloth"
         _LayerRect("Layer pixel rectangle", Vector) = (0,0,512,448)
         _LayerUV("Layer UV rectangle", Vector) = (0,0,1,1)
         _MapPanY("Layer camera pan", Float) = 0
+        _ShadowReceive("Real-time shadows received (lane R7)", Float) = 0
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1
@@ -58,6 +59,7 @@ Shader "FFXU/Classic/Cloth"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
 
             #define FFX_CHARACTER 1
             #define FFX_CLOTH 1
@@ -76,6 +78,24 @@ Shader "FFXU/Classic/Cloth"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+
+            #define FFX_CHARACTER 1
+            #define FFX_CLOTH 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Tags { "LightMode"="ShadowCaster" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite On
+            ColorMask 0
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_SHADOW_CASTER 1 // lane R7: casts the main light's real-time shadow (Remastered)
 
             #define FFX_CHARACTER 1
             #define FFX_CLOTH 1

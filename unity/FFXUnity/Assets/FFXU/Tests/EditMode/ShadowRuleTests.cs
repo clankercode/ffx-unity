@@ -1,0 +1,239 @@
+// FFXU (lane R7, shadows): the light rule, prop bounds, material gating and setting parsing.
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Tests.EditMode
+{
+    public class ShadowRuleTests
+    {
+        [Test]
+        public void FromAnglesProducesUnitTravelVectors()
+        {
+            var north = ShadowRule.FromAngles(0, 0);
+            Assert.That(Vector3.Distance(north, Vector3.forward), Is.LessThan(1e-5f));
+            var east = ShadowRule.FromAngles(0, 90);
+            Assert.That(Vector3.Distance(east, Vector3.right), Is.LessThan(1e-5f));
+            var down = ShadowRule.FromAngles(90, 0);
+            Assert.That(Vector3.Distance(down, Vector3.down), Is.LessThan(1e-5f));
+            Assert.That(ShadowRule.Elevation(Vector3.zero), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TravelIsAgainstTheShaderVectorAndKeepsItsBearing()
+        {
+            // the shader lights n by dot(L, n): L towards the light; light from the +x side, 60° up, travels to -x, down
+            var toward = ShadowRule.FromAngles(60, 270) * -1; // travel to -x means towards light is +x and up
+            var travel = ShadowRule.Travel(toward);
+            Assert.That(travel.magnitude, Is.EqualTo(1).Within(1e-4f));
+            Assert.That(travel.y, Is.LessThan(0), "travels downwards");
+            Assert.That(travel.x, Is.LessThan(0), "away from the light's side");
+            Assert.That(travel.z, Is.EqualTo(0).Within(1e-4f));
+            Assert.That(ShadowRule.Elevation(travel), Is.EqualTo(60).Within(.01f));
+        }
+
+        [Test]
+        public void ElevationIsClampedToASunLikeHeight()
+        {
+            Assert.That(ShadowRule.Elevation(ShadowRule.Travel(-ShadowRule.FromAngles(5, 100))), Is.EqualTo(ShadowRule.MinElevation).Within(.01f));
+            Assert.That(ShadowRule.Elevation(ShadowRule.Travel(-ShadowRule.FromAngles(89, 100))), Is.EqualTo(ShadowRule.MaxElevation).Within(.01f));
+            // a light from below still casts downwards
+            Assert.That(ShadowRule.Elevation(ShadowRule.Travel(-ShadowRule.FromAngles(-30, 100))), Is.EqualTo(ShadowRule.MinElevation).Within(.01f));
+        }
+
+        [Test]
+        public void BearingSurvivesTheClampAndVerticalUsesDefaultBearing()
+        {
+            var raw = -ShadowRule.FromAngles(10, 123);
+            var t = ShadowRule.Travel(raw);
+            Assert.That(Mathf.Atan2(t.x, t.z) * Mathf.Rad2Deg, Is.EqualTo(123).Within(.05f));
+
+            var neg = ShadowRule.Travel(-ShadowRule.FromAngles(85, -120));
+            Assert.That(Mathf.Atan2(neg.x, neg.z) * Mathf.Rad2Deg, Is.EqualTo(-120).Within(.05f));
+
+            var overhead = ShadowRule.Travel(Vector3.up);
+            Assert.That(ShadowRule.Elevation(overhead), Is.EqualTo(ShadowRule.MaxElevation).Within(.01f));
+            Assert.That(Mathf.Atan2(overhead.x, overhead.z) * Mathf.Rad2Deg, Is.EqualTo(ShadowRule.DefaultBearing).Within(.05f));
+
+            var below = ShadowRule.Travel(Vector3.down);
+            Assert.That(ShadowRule.Elevation(below), Is.EqualTo(ShadowRule.MinElevation).Within(.01f));
+            Assert.That(Mathf.Atan2(below.x, below.z) * Mathf.Rad2Deg, Is.EqualTo(ShadowRule.DefaultBearing).Within(.05f));
+        }
+
+        [Test]
+        public void NoKeyLightOrNonFiniteGivesTheDefaultSun()
+        {
+            var t = ShadowRule.Travel(Vector3.zero);
+            Assert.That(ShadowRule.Elevation(t), Is.EqualTo(ShadowRule.DefaultElevation).Within(.01f));
+            Assert.That(Mathf.Atan2(t.x, t.z) * Mathf.Rad2Deg, Is.EqualTo(ShadowRule.DefaultBearing).Within(.05f));
+            Assert.That(ShadowRule.Travel(new Vector3(float.NaN, 1, 0)), Is.EqualTo(t));
+            Assert.That(ShadowRule.Travel(new Vector3(float.PositiveInfinity, 0, 0)), Is.EqualTo(t));
+        }
+
+        [Test]
+        public void StrengthFollowsTheKeyAgainstTheAmbientAndGuardsNonFinite()
+        {
+            var ambient = new Vector3(.4f, .4f, .4f);
+            Assert.That(ShadowRule.Strength(Vector3.zero, ambient), Is.EqualTo(0));
+            Assert.That(ShadowRule.Strength(new Vector3(.05f, .05f, .05f), Vector3.zero), Is.EqualTo(0), "at threshold: none");
+            Assert.That(ShadowRule.Strength(new Vector3(.1f, .1f, .1f), ambient), Is.EqualTo(0).Within(1e-4f), "a weak key: none");
+            Assert.That(ShadowRule.Strength(new Vector3(.9f, .9f, .9f), ambient), Is.EqualTo(ShadowRule.MaxStrength).Within(1e-3f), "a sunny room");
+            float mid = ShadowRule.Strength(new Vector3(.4f, .4f, .4f), ambient);
+            Assert.That(mid, Is.GreaterThan(0).And.LessThan(ShadowRule.MaxStrength));
+            // RGB luminance weights: green contributes more than blue
+            Assert.That(ShadowRule.Strength(new Vector3(0, .5f, 0), ambient), Is.GreaterThan(ShadowRule.Strength(new Vector3(0, 0, .5f), ambient)));
+            // negative or non-finite inputs never produce NaN
+            Assert.That(ShadowRule.Strength(new Vector3(.5f, .5f, .5f), new Vector3(-1, -1, -1)), Is.EqualTo(ShadowRule.MaxStrength).Within(1e-4f));
+            Assert.That(ShadowRule.Strength(new Vector3(.5f, .5f, .5f), new Vector3(float.NaN, 0, 0)), Is.EqualTo(ShadowRule.MaxStrength).Within(1e-4f));
+            Assert.That(ShadowRule.Strength(new Vector3(float.NaN, 1, 1), ambient), Is.EqualTo(0));
+            Assert.That(ShadowRule.Strength(new Vector3(float.PositiveInfinity, 1, 1), ambient), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheTableOverridesStrengthAndDirectionAndUnknownRoomsUseTheRule()
+        {
+            ShadowRule.Table["test99"] = new ShadowRule.Entry(elevation: 50, strength: .2f);
+            ShadowRule.Table["test98"] = new ShadowRule.Entry(bearing: -45);
+            ShadowRule.Table["test97"] = new ShadowRule.Entry(strength: 2.5f);
+            try
+            {
+                var l = ShadowRule.For("/map/test/test99/", -ShadowRule.FromAngles(70, 10), Vector3.one, Vector3.zero);
+                Assert.That(l.Strength, Is.EqualTo(.2f).Within(1e-5f));
+                Assert.That(ShadowRule.Elevation(l.Travel), Is.EqualTo(50).Within(.01f));
+                Assert.That(Mathf.Atan2(l.Travel.x, l.Travel.z) * Mathf.Rad2Deg, Is.EqualTo(10).Within(.05f), "the game's bearing kept");
+
+                var b = ShadowRule.For("/map/test/test98/", -ShadowRule.FromAngles(62, 10), Vector3.one, Vector3.zero);
+                Assert.That(ShadowRule.Elevation(b.Travel), Is.EqualTo(62).Within(.01f), "the game's elevation kept");
+                Assert.That(Mathf.Atan2(b.Travel.x, b.Travel.z) * Mathf.Rad2Deg, Is.EqualTo(-45).Within(.05f));
+                Assert.That(b.Strength, Is.EqualTo(ShadowRule.MaxStrength).Within(1e-4f));
+
+                var clamped = ShadowRule.For("/map/test/test97/", -ShadowRule.FromAngles(60, 20), Vector3.one, Vector3.zero);
+                Assert.That(clamped.Strength, Is.EqualTo(1).Within(1e-5f));
+            }
+            finally
+            {
+                ShadowRule.Table.Remove("test99");
+                ShadowRule.Table.Remove("test98");
+                ShadowRule.Table.Remove("test97");
+            }
+
+            // built-in table rooms keep their tuned strength and unknown rooms fall back to the rule
+            var hut = ShadowRule.For("/map/bsvr/bsvr02/", -ShadowRule.FromAngles(55, 20), Vector3.one, Vector3.zero);
+            Assert.That(hut.Strength, Is.EqualTo(.3f).Within(1e-5f));
+            var night = ShadowRule.For("/map/zkrn/zkrn00/", -ShadowRule.FromAngles(-5, 20), Vector3.one, Vector3.zero);
+            Assert.That(night.Strength, Is.EqualTo(.25f).Within(1e-5f));
+            Assert.That(ShadowRule.Elevation(night.Travel), Is.EqualTo(ShadowRule.MinElevation).Within(.01f));
+            var unknown = ShadowRule.For("/map/luca/luca06/", -ShadowRule.FromAngles(50, 80), Vector3.one, new Vector3(.2f, .2f, .2f));
+            Assert.That(unknown.Strength, Is.EqualTo(ShadowRule.MaxStrength).Within(1e-4f));
+            Assert.That(ShadowRule.Elevation(unknown.Travel), Is.EqualTo(50).Within(.01f));
+        }
+
+        [Test]
+        public void LevelKeyIsTheShortName()
+        {
+            Assert.AreEqual("bsil00", ShadowRule.Key("/map/bsil/bsil00/"));
+            Assert.AreEqual("bsil00", ShadowRule.Key("/map/bsil/bsil00"));
+            Assert.AreEqual("bsil00", ShadowRule.Key("bsil00"));
+            Assert.AreEqual("", ShadowRule.Key(""));
+            Assert.AreEqual("", ShadowRule.Key(null));
+        }
+
+        [Test]
+        public void ParseEffectiveLabelAndUserSettingsOverride()
+        {
+            Assert.AreEqual(ShadowLevel.Off, ShadowRule.Parse("OFF", ShadowLevel.High));
+            Assert.AreEqual(ShadowLevel.Off, ShadowRule.Parse("0", ShadowLevel.High));
+            Assert.AreEqual(ShadowLevel.Off, ShadowRule.Parse("false", ShadowLevel.High));
+            Assert.AreEqual(ShadowLevel.Low, ShadowRule.Parse(" low ", ShadowLevel.High));
+            Assert.AreEqual(ShadowLevel.Low, ShadowRule.Parse("1", ShadowLevel.High));
+            Assert.AreEqual(ShadowLevel.High, ShadowRule.Parse("high", ShadowLevel.Off));
+            Assert.AreEqual(ShadowLevel.High, ShadowRule.Parse("2", ShadowLevel.Off));
+            Assert.AreEqual(ShadowLevel.High, ShadowRule.Parse("on", ShadowLevel.Off));
+            Assert.AreEqual(ShadowLevel.High, ShadowRule.Parse("true", ShadowLevel.Off));
+            Assert.AreEqual(ShadowLevel.Low, ShadowRule.Parse("nonsense", ShadowLevel.Low));
+            Assert.AreEqual(ShadowLevel.Low, ShadowRule.Parse(null, ShadowLevel.Low));
+
+            Assert.AreEqual(ShadowLevel.Off, ShadowSettings.Effective(2, classic: true));
+            Assert.AreEqual(ShadowLevel.High, ShadowSettings.Effective(2, classic: false));
+            Assert.AreEqual(ShadowLevel.Off, ShadowSettings.Effective(-5, classic: false));
+            Assert.AreEqual(ShadowLevel.High, ShadowSettings.Effective(99, classic: false));
+
+            Assert.AreEqual("Off (Classic look)", ShadowSettings.Label(2, classic: true, commandLine: false));
+            Assert.AreEqual("Low (this run)", ShadowSettings.Label(1, classic: false, commandLine: true));
+            Assert.AreEqual("High", ShadowSettings.Label(2, classic: false, commandLine: false));
+
+            var low = ShadowSettings.For(ShadowLevel.Low);
+            var high = ShadowSettings.For(ShadowLevel.High);
+            Assert.AreEqual(1024, low.Resolution);
+            Assert.AreEqual(2, low.Cascades);
+            Assert.AreEqual(500f, low.Distance);
+            Assert.AreEqual(2048, high.Resolution);
+            Assert.AreEqual(4, high.Cascades);
+            Assert.AreEqual(900f, high.Distance);
+
+            Assert.IsFalse(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.Off }));
+            Assert.IsTrue(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.Low }));
+            Assert.IsTrue(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.High }));
+
+            var prefs = new UserSettings { Shadows = 2 };
+            var overridden = prefs.WithOverrides(k => k == "shadows" ? "low" : null, _ => false);
+            Assert.AreEqual(1, overridden.Shadows);
+            Assert.AreEqual(2, prefs.Shadows);
+        }
+
+        [Test]
+        public void PropBoundsScaleAndRejectWallsOrEmptyMeshes()
+        {
+            // glTF map meshes live under MapScale (10): a 3-unit local prop is 30 game units (casts), a 6-unit wall is 60 (dropped)
+            var mapScale = Matrix4x4.Scale(Vector3.one * ClassicLibrary.MapScale);
+            var prop = ShadowSettings.WorldBoundsSize(new Bounds(Vector3.zero, new Vector3(3, 2, 3)), mapScale);
+            Assert.That(prop, Is.EqualTo(new Vector3(30, 20, 30)));
+            Assert.IsTrue(ShadowSettings.IsPropSized(prop));
+
+            var wall = ShadowSettings.WorldBoundsSize(new Bounds(Vector3.zero, new Vector3(6, 3, 1)), mapScale);
+            Assert.IsFalse(ShadowSettings.IsPropSized(wall));
+
+            // a 45° rotation enlarges the AABB of a 3.5x3.5 local square (35*sqrt(2) ≈ 49.5 > 45)
+            var rotated = Matrix4x4.TRS(Vector3.zero, Quaternion.Euler(0, 45, 0), Vector3.one * ClassicLibrary.MapScale);
+            var rotSize = ShadowSettings.WorldBoundsSize(new Bounds(Vector3.zero, new Vector3(3.5f, 1, 3.5f)), rotated);
+            Assert.That(rotSize.x, Is.EqualTo(35f * Mathf.Sqrt(2f)).Within(.05f));
+            Assert.IsFalse(ShadowSettings.IsPropSized(rotSize));
+
+            // degenerate / empty / non-finite bounds never cast
+            Assert.IsFalse(ShadowSettings.IsPropSized(Vector3.zero));
+            Assert.IsFalse(ShadowSettings.IsPropSized(new Vector3(float.NaN, 10, 10)));
+        }
+
+        [Test]
+        public void CharacterGlassNeitherCastsNorReceivesWhileOpaqueCharacterDoes()
+        {
+            // lane B40 (rikku-goggles) + lane R7 (shadows): blended glass lenses stay off while opaque characters cast/receive
+            var shader = Resources.Load<Shader>("ClassicCharacter");
+            Assert.IsNotNull(shader);
+            var opaque = new Material(shader);
+            var glass = new Material(shader);
+            try
+            {
+                opaque.SetFloat("_SrcBlend", (float)BlendMode.One);
+                opaque.SetFloat("_DstBlend", (float)BlendMode.Zero);
+                ShadowSettings.Material(opaque, "chr");
+                Assert.That(opaque.GetFloat("_ShadowReceive"), Is.EqualTo(1));
+                Assert.IsTrue(opaque.GetShaderPassEnabled("ShadowCaster"));
+
+                glass.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                glass.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                glass.EnableKeyword("FFX_CHAR_GLASS");
+                ShadowSettings.Material(glass, "chr");
+                Assert.That(glass.GetFloat("_ShadowReceive"), Is.EqualTo(0));
+                Assert.IsFalse(glass.GetShaderPassEnabled("ShadowCaster"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(opaque);
+                Object.DestroyImmediate(glass);
+            }
+        }
+    }
+}
