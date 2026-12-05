@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime.UI.Battle.Overdrive;
@@ -711,26 +712,46 @@ namespace FFXU.Runtime.UI.Battle
                 hud.Cameras.Render(game, s, BattleCameras.Trace || BattleCameraBar.Enabled);
                 hud.CameraBar.Render(s, game, BattleCameraBar.Enabled && text.BattleStatus(s).Length != 0);
             }
+            // the least time and the least bytes of five batches: another thread's allocations in a batch only add
             double best = double.MaxValue;
-            long bytes = 0;
+            long least = long.MaxValue;
             const int updates = 1000;
             for (int batch = 0; batch < 5; batch++)
             {
                 for (int i = 0; i < updates; i++) Update();
-                long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), b0 = GC.GetAllocatedBytesForCurrentThread();
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), b0 = Allocated();
                 for (int i = 0; i < updates; i++) Update();
                 double took = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1e6 / System.Diagnostics.Stopwatch.Frequency / updates;
-                if (took < best) { best = took; bytes = (GC.GetAllocatedBytesForCurrentThread() - b0 + updates / 2) / updates; }
+                long allocated = Allocated() - b0;
+                if (took < best) best = took;
+                if (allocated >= 0 && allocated < least) least = allocated;
             }
             // per frame: the toolbar's place, as BattleHudView places it (no key or L3 is pressed)
             const int frames = 20000;
             for (int i = 0; i < 2000; i++) hud.CameraBar.Place(host);
-            long f0 = System.Diagnostics.Stopwatch.GetTimestamp(), fb = GC.GetAllocatedBytesForCurrentThread();
+            long f0 = System.Diagnostics.Stopwatch.GetTimestamp(), fb = Allocated();
             for (int i = 0; i < frames; i++) hud.CameraBar.Place(host);
             double perFrame = (System.Diagnostics.Stopwatch.GetTimestamp() - f0) * 1e6 / System.Diagnostics.Stopwatch.Frequency / frames;
-            long frameBytes = (GC.GetAllocatedBytesForCurrentThread() - fb + frames / 2) / frames;
+            long frameBytes = Allocated() - fb;
             return FormattableString.Invariant(
-                $"{(on ? "on" : "off")} {best:F2} us per update ({bytes} B), {perFrame:F3} us per frame ({frameBytes} B)");
+                $"{(on ? "on" : "off")} {best:F2} us per update ({Bytes(least < 0 ? -1 : (least + updates / 2) / updates)}), {perFrame:F3} us per frame ({Bytes(frameBytes < 0 ? -1 : (frameBytes + frames / 2) / frames)})");
+        }
+
+        private static string Bytes(long bytes) => bytes < 0 ? "n/a" : bytes.ToString(CultureInfo.InvariantCulture) + " B";
+
+        // Mono's GetAllocatedBytesForCurrentThread reads 0 in the players (it said "0 B" for a read that makes eleven
+        // objects). Boehm's running total of bytes allocated (every thread, never decreases) is exact where the
+        // player's Mono exports it (the Linux player does); -1 elsewhere, as Runtime/Look/LookTest.cs does.
+        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
+
+        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
+        private static extern UIntPtr BoehmTotalBytes();
+
+        private static long Allocated()
+        {
+            if (!_boehm) return -1;
+            try { return (long)BoehmTotalBytes(); }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
         }
 
         /// <summary>One of the frame's counters: the render thread's and the main thread's (Render), or the limiter's sleep (Internal).</summary>
