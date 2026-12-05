@@ -28,6 +28,18 @@ namespace FFXU.Runtime.UI
             _windows.TryGetValue(id, out var w) && w.Shown ? w.Panel.resolvedStyle.opacity : -1;
         /// <summary>For the checks: how far the game has opened window <paramref name="id"/> (0..1; -1 unknown).</summary>
         internal float OpennessForTest(int id) => _windows.TryGetValue(id, out var w) && w.Shown ? w.Openness : -1;
+        /// <summary>For the checks: the drawn panel box and viewport size for window <paramref name="id"/>.</summary>
+        internal bool BoundsForTest(int id, out Rect panel, out Vector2 view)
+        {
+            if (_windows.TryGetValue(id, out var w) && w.Shown)
+            {
+                panel = w.Panel.layout;
+                view = w.Root.layout.size;
+                return true;
+            }
+            panel = default; view = default;
+            return false;
+        }
 
         internal MessageView(VisualElement root, Ui ui)
         {
@@ -94,8 +106,11 @@ namespace FFXU.Runtime.UI
             byte.TryParse(s, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
 
         // Low nibble of the TO pen (1 is default); use the corresponding FFXU theme colors.
+        // Index 6 (code low nibble 7, pen 0x56): the game's own text uses it only around each Al Bhed Primer letter
+        // ("{0a:97}X{0a:41}" in the event texts), and its Al Bhed windows draw known letters and names in it, so FFXU
+        // draws it pink (lane B47; cyan before, which no game text needed).
         private static readonly string[] Palette = {
-            null, "#8bb8ff", "#ff7777", "#85e7a6", "#ffe085", "#bd9aff", "#85e2ef", "#b6bdc9",
+            null, "#8bb8ff", "#ff7777", "#85e7a6", "#ffe085", "#bd9aff", "#ff8be0", "#b6bdc9",
             "#95a5ff", "#ffc081", "#fba4d9", "#d9e8ff", "#ff9e83", "#c2eba4", "#ffffff"
         };
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -147,16 +162,32 @@ namespace FFXU.Runtime.UI
                 var output = new StringBuilder();
                 string color = null;
                 bool align = false;
+                bool digitCursor = false;
                 text = text.Trim('\r', '\n', ' ');
                 void Span()
                 {
-                    if (!_rich || color == Palette[_color]) return;
+                    if (!_rich || digitCursor || color == Palette[_color]) return;
                     if (color != null) output.Append("</color>");
                     color = Palette[_color];
                     if (color != null) output.Append("<color=").Append(color).Append('>');
                 }
+                void BeginDigitCursor()
+                {
+                    if (!_rich || digitCursor) return;
+                    if (color != null) { output.Append("</color>"); color = null; }
+                    // Lane B47 (step 6): match the game's teal digit highlight box (0x80008080) in FFXU's palette
+                    output.Append("<mark=#2bb6c966 padding=\"4,4,1,1\"><color=#ffe085><b><u>");
+                    digitCursor = true;
+                }
+                void EndDigitCursor()
+                {
+                    if (!digitCursor) return;
+                    output.Append("</u></b></color></mark>");
+                    digitCursor = false;
+                }
                 void EndLine()
                 {
+                    EndDigitCursor();
                     if (color != null) { output.Append("</color>"); color = null; }
                     if (align) { output.Append("</align>"); align = false; }
                 }
@@ -227,10 +258,15 @@ namespace FFXU.Runtime.UI
                             if (FFXU.Runtime.UI.Text.ButtonCodes.Label(arg) is { } label) Button(label);
                             else Unknown(token);
                             break;
+                        case 0x10:
+                            // Lane B47 (step 6): selected digit in a number-entry window ({10:5e}D{10:5f})
+                            if (arg == 0x5e) BeginDigitCursor();
+                            else if (arg == 0x5f) EndDigitCursor();
+                            break;
                         // Breaks/timers and choice markers are handled by the window; icon packets
                         // are not text. 08/0d are no-ops and the other group-4 bytes do not draw.
                         case 0x01: case 0x02: case 0x05: case 0x06: case 0x08: case 0x09:
-                        case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x10: case 0x11:
+                        case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x11:
                         case 0x14: case 0x15: case 0x18:
                         case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b:
                             break;
@@ -258,12 +294,54 @@ namespace FFXU.Runtime.UI
             Mathf.Clamp(x / 512f * view.x - size.x * 0.5f, 8, Mathf.Max(8, view.x - size.x - 8)),
             Mathf.Clamp(y / 448f * view.y - size.y - 16, 8, Mathf.Max(8, view.y - size.y - 8)));
 
+        /// <summary>
+        /// Lane B47: maps a TO message window's placed rectangle (<c>g_Windows[i] +0x28..+0x34</c>, in the game's
+        /// 512x416 PS2 UI coordinates) into <paramref name="view"/>, aligning the corner or centre chosen by
+        /// <paramref name="anchor"/> (0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right, 4 centre). Used for
+        /// battle message windows (<c>TODrawAMES*</c>), which never write to <c>g_AtelMsgWindows</c>.
+        /// </summary>
+        public static Vector2 AnchorFrame(Vector2 view, Vector2 size, float x0, float y0, float x1, float y1, ushort anchor)
+        {
+            float sx = view.x / 512f, sy = view.y / 416f;
+            float left, top;
+            switch (anchor)
+            {
+                case 1: left = x0 * sx; top = y1 * sy - size.y; break;
+                case 2: left = x1 * sx - size.x; top = y0 * sy; break;
+                case 3: left = x1 * sx - size.x; top = y1 * sy - size.y; break;
+                case 4: left = (x0 + x1) * 0.5f * sx - size.x * 0.5f; top = (y0 + y1) * 0.5f * sy - size.y * 0.5f; break;
+                default: left = x0 * sx; top = y0 * sy; break;
+            }
+            return new Vector2(
+                Mathf.Clamp(left, 8, Mathf.Max(8, view.x - size.x - 8)),
+                Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
+        }
+
+        internal enum FramePlace { Point, Rect, Keep }
+
+        /// <summary>
+        /// Lane B47: where a window goes this update. Outside battle (or with <c>--old-message-place</c>) always at the
+        /// script's point (<see cref="Anchor"/>). In battle at the game's TO rectangle when this update's frame has one
+        /// (<see cref="FFXU.Interop.MessageWindowFrame.HasRect"/>: the TO record is in use now, so a rect left from an
+        /// earlier window at the same index is never read); a closing window (state 3) that has lost its frame keeps
+        /// the place it had, so it does not jump to the top left while it fades; otherwise at the point.
+        /// </summary>
+        internal static FramePlace FramePlacement(bool battle, FFXU.Interop.MessageWindowFrame frame, int state) =>
+            !battle ? FramePlace.Point
+            : frame.HasRect ? FramePlace.Rect
+            : state == 3 ? FramePlace.Keep
+            : FramePlace.Point;
+
         private readonly FFXU.Interop.MessageWindows _frames = new();
         /// <summary>
         /// <c>--message-fade=step</c>: the windows drawn as before lane B29 (full when open, 0.65 while the game opens
         /// or closes them, gone at once), for the before-and-after clips.
         /// </summary>
         private static readonly bool OldStep = GameSettings.Arg("message-fade") == "step";
+        /// <summary>
+        /// <c>--old-message-place</c>: ignore the TO window rectangle in battle (before lane B47), for comparison runs.
+        /// </summary>
+        private static readonly bool OldPlace = GameSettings.Flag("old-message-place");
         private double _lastRender = -1;
 
         internal void Render(Snapshot snap, UiText text, uint hidden = 0)
@@ -309,7 +387,20 @@ namespace FFXU.Runtime.UI
                 w.State = m.State;
                 w.Fade.Update(m.State, w.Openness, update);
                 w.Draw();
-                w.X = m.X; w.Y = m.Y; w.Place();
+                w.X = m.X; w.Y = m.Y;
+                switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
+                {
+                    case FramePlace.Rect:
+                        w.UseFrameRect = true;
+                        w.FrameX0 = frame.RectX0; w.FrameY0 = frame.RectY0;
+                        w.FrameX1 = frame.RectX1; w.FrameY1 = frame.RectY1;
+                        w.FrameAnchor = frame.Anchor;
+                        break;
+                    case FramePlace.Point:
+                        w.UseFrameRect = false;
+                        break;
+                }
+                w.Place();
                 Body = layout.Body;
                 if (layout.Options.Length > 0) Choices = w.Rows;
             }
@@ -392,6 +483,9 @@ namespace FFXU.Runtime.UI
             internal readonly int Id;
             internal string[] Options = Array.Empty<string>();
             internal int X, Y;
+            internal bool UseFrameRect;
+            internal float FrameX0, FrameY0, FrameX1, FrameY1;
+            internal ushort FrameAnchor;
             internal bool Seen, Shown;
             /// <summary>The game's openness at the last update (0..1); -1 unknown; -2 gone from the game.</summary>
             internal float Openness = -1;
@@ -431,6 +525,7 @@ namespace FFXU.Runtime.UI
                 Ui.Show(Panel, false);
                 Fade.Reset();
                 Shown = false;
+                UseFrameRect = false;
                 Openness = -1;
                 _drawn = -1;
             }
@@ -440,7 +535,9 @@ namespace FFXU.Runtime.UI
                 var size = Panel.layout.size;
                 var view = Root.layout.size;
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
-                var at = Anchor(view, size, X, Y);
+                var at = UseFrameRect
+                    ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
+                    : Anchor(view, size, X, Y);
                 Panel.style.left = at.x;
                 Panel.style.top = at.y;
             }
