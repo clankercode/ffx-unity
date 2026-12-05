@@ -171,10 +171,13 @@ const ALBHED_IN: u32 = SCRATCH + 0x60;
 /// Game colour codes matching `TODrawMessageText_008dea40` (`ffx-menu/src/m5m_k.rs`),
 /// `TODrawMessageWaitNamesp` (`ffx-glue-other/src/h4b_h.rs`) and
 /// `TODrawMovieMessageWaitNamesp` (`ffx-system/src/m5b_menu.rs`) for Al Bhed
-/// windows (`+0x10 == 0x4000`): `pen + 0x1b = 0x60` (low nibble 0, white face)
+/// windows (`+0x10 == 0x4000`): `pen + 0x1b = 0x60` (colour 0, the plain face)
 /// for untranslated/Al Bhed glyphs (`TOConvAlbhedWord` 0 or 1), and `0x56`
-/// (low nibble 6, pink/magenta face `0x00b5f890[6]`) for known letters (result 2)
-/// and macros.
+/// (colour 6) for known letters (result 2) and macros. `TOSetDrawInfo` turns
+/// `{0a:a1}` into 0x60 and `{0a:97}` into 0x56 (low nibble minus 1, high
+/// nibble minus 4); the colour is the font sheet's column the low nibble
+/// picks (`TOGetTextureName`), the same colour 6 the game's own text uses
+/// around each Al Bhed Primer letter.
 const ALBHED_COLOR_UNTRANSLATED: [u8; 2] = [0x0a, 0xa1];
 const ALBHED_COLOR_KNOWN: [u8; 2] = [0x0a, 0x97];
 
@@ -228,7 +231,10 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
         }
     }
     let mut out = Vec::with_capacity(bytes.len() + 16);
-    let mut known_color = false;
+    // The colour the markup is in: Some(true) the known colour, Some(false) the plain one, None after a colour code
+    // of the text's own (the game sets the pen again at every letter of an Al Bhed window, so such a code never
+    // colours a letter: the next letter states its colour whatever it is).
+    let mut known_color = Some(false);
     let mut i = 0;
     while i < bytes.len() {
         let n = msg::skip_code(|j| bytes.get(i + j as usize).copied().unwrap_or(0)) as usize;
@@ -242,12 +248,12 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
         // shortened to the one character the conversion writes)
         if grp != 4 || matches!(code[0], 5 | 6 | 0x0c | 0x0f | 0x11 | 0x24..=0x2b | 0x47) {
             if code[0] == 0x0a && code.len() == 2 {
-                known_color = (code[1] & 0x0f) == 7;
+                known_color = None;
             } else if grp == 3 && !matches!(code[0], 0x14 | 0x15 | 0x18) {
                 // Macros (character names, numbers) draw in colour 0x56 in Al Bhed windows.
-                if !known_color {
+                if known_color != Some(true) {
                     out.extend_from_slice(&ALBHED_COLOR_KNOWN);
-                    known_color = true;
+                    known_color = Some(true);
                 }
             }
             out.extend_from_slice(code);
@@ -265,13 +271,13 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
         // Spaces (0x3a) carry no ink; keeping the current colour run avoids splitting tags between known words.
         if code != [0x3a] {
             let want_known = status == 2;
-            if want_known != known_color {
+            if known_color != Some(want_known) {
                 out.extend_from_slice(if want_known {
                     &ALBHED_COLOR_KNOWN
                 } else {
                     &ALBHED_COLOR_UNTRANSLATED
                 });
-                known_color = want_known;
+                known_color = Some(want_known);
             }
         }
         if len == 0 {
