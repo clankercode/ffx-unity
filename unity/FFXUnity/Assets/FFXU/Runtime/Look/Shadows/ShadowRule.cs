@@ -1,0 +1,132 @@
+// FFXU (lane R7, shadows): where the shadows fall from and how dark they are, per room. Pure arithmetic (tested).
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks
+{
+    /// <summary>Settings › Graphics › Shadows.</summary>
+    public enum ShadowLevel { Off = 0, Low = 1, High = 2 }
+
+    /// <summary>One room's shadow light: the way the light travels (world, unit), and the strength (0 none, 1 full).</summary>
+    public readonly struct ShadowLight
+    {
+        public readonly Vector3 Travel;
+        public readonly float Strength;
+        public ShadowLight(Vector3 travel, float strength) { Travel = travel; Strength = strength; }
+        public override string ToString() =>
+            FormattableString.Invariant($"travel ({Travel.x:F2}, {Travel.y:F2}, {Travel.z:F2}) elevation {ShadowRule.Elevation(Travel):F0}° strength {Strength:F2}");
+    }
+
+    /// <summary>
+    /// The light rule (README "The light's direction"): the game's key light, the one the characters' shader lights
+    /// by (<c>_ffx_light_dirs[0]</c>), as the sun. Its height is kept between <see cref="MinElevation"/> and
+    /// <see cref="MaxElevation"/> (the bearing kept), so shadows stay near the feet. The strength follows how much of
+    /// the characters' light the key light is against the ambient. A per-room table overrides either.
+    /// </summary>
+    public static class ShadowRule
+    {
+        public const float MinElevation = 40, MaxElevation = 75, DefaultElevation = 55, DefaultBearing = 35;
+        public const float MaxStrength = .55f;
+
+        /// <summary>A room's own choice: a fixed travel direction (from elevation and bearing, degrees) and/or a strength.</summary>
+        public readonly struct Entry
+        {
+            public readonly float? Elevation, Bearing, Strength;
+            public Entry(float? elevation = null, float? bearing = null, float? strength = null)
+            { Elevation = elevation; Bearing = bearing; Strength = strength; }
+        }
+
+        /// <summary>
+        /// Rooms where the rule reads wrong (keyed by the level's short name, <c>bsil00</c>). Step 4 of the lane fills it
+        /// from the sweep; an entry with only a strength keeps the game's direction.
+        /// </summary>
+        public static readonly Dictionary<string, Entry> Table = new Dictionary<string, Entry>(StringComparer.Ordinal)
+        {
+            // Besaid: the huts and the lodge are lit by the same bright key as the beach; indoors the shade is softer
+            { "bsvr01", new Entry(strength: .3f) }, { "bsvr02", new Entry(strength: .3f) }, { "bsvr03", new Entry(strength: .3f) },
+            { "bsvr04", new Entry(strength: .3f) }, { "bsvr05", new Entry(strength: .3f) }, { "bsvr06", new Entry(strength: .3f) },
+            // night: Zanarkand's ruins under the stars (the key light from below the horizon)
+            { "zkrn00", new Entry(strength: .25f) },
+        };
+
+        /// <summary>The level's short name: <c>/map/bsil/bsil00/</c> is <c>bsil00</c>.</summary>
+        public static string Key(string level)
+        {
+            if (string.IsNullOrEmpty(level)) return "";
+            string t = level.TrimEnd('/');
+            int slash = t.LastIndexOf('/');
+            return slash >= 0 ? t.Substring(slash + 1) : t;
+        }
+
+        /// <summary>The height of a travel direction above the horizon, degrees (a light going down is positive).</summary>
+        public static float Elevation(Vector3 travel) =>
+            travel.sqrMagnitude < 1e-12f ? 0 : Mathf.Asin(Mathf.Clamp(-travel.normalized.y, -1, 1)) * Mathf.Rad2Deg;
+
+        /// <summary>A travel direction from its elevation and its compass bearing (degrees, from +z towards +x).</summary>
+        public static Vector3 FromAngles(float elevation, float bearing)
+        {
+            float e = elevation * Mathf.Deg2Rad, b = bearing * Mathf.Deg2Rad;
+            return new Vector3(Mathf.Cos(e) * Mathf.Sin(b), -Mathf.Sin(e), Mathf.Cos(e) * Mathf.Cos(b)).normalized;
+        }
+
+        /// <summary>
+        /// The travel direction from the shader's key-light vector <paramref name="towardLight"/>: the character shader
+        /// lights a normal n by dot(L, n), so L points towards the light and the light travels along -L. Its height is
+        /// clamped; a light from below or straight above keeps the default bearing.
+        /// </summary>
+        public static Vector3 Travel(Vector3 towardLight)
+        {
+            if (towardLight.sqrMagnitude < 1e-8f || !IsFinite(towardLight)) return FromAngles(DefaultElevation, DefaultBearing);
+            var travel = -towardLight.normalized;
+            var flat = new Vector3(travel.x, 0, travel.z);
+            float bearing = flat.sqrMagnitude < 1e-6f ? DefaultBearing : Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg;
+            float elevation = Mathf.Clamp(Elevation(travel), MinElevation, MaxElevation);
+            return FromAngles(elevation, bearing);
+        }
+
+        /// <summary>
+        /// The strength from the characters' light: the key's share of key plus ambient (by luminance), scaled so a sunny
+        /// room (key about twice the ambient) gets <see cref="MaxStrength"/>, and none below a faint key.
+        /// </summary>
+        public static float Strength(Vector3 keyColour, Vector3 ambient)
+        {
+            float key = Luminance(keyColour), amb = Luminance(ambient);
+            if (!(key > .05f) || !float.IsFinite(key)) return 0;
+            if (!float.IsFinite(amb)) amb = 0;
+            float share = key / (key + Mathf.Max(amb, 0));
+            return MaxStrength * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.3f, .65f, share));
+        }
+
+        /// <summary>A room's shadow light from the game's look values (the shader's key vector and colours), and the table.</summary>
+        public static ShadowLight For(string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient)
+        {
+            var travel = Travel(towardLight);
+            float strength = Strength(keyColour, ambient);
+            if (Table.TryGetValue(Key(level), out var e))
+            {
+                if (e.Elevation.HasValue || e.Bearing.HasValue)
+                {
+                    var flat = new Vector3(travel.x, 0, travel.z);
+                    float bearing = e.Bearing ?? (flat.sqrMagnitude < 1e-6f ? DefaultBearing : Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg);
+                    travel = FromAngles(e.Elevation ?? Elevation(travel), bearing);
+                }
+                if (e.Strength.HasValue) strength = Mathf.Clamp01(e.Strength.Value);
+            }
+            return new ShadowLight(travel, strength);
+        }
+
+        /// <summary>Settings and the command line: <c>off</c>, <c>low</c>, <c>high</c> (any case); anything else keeps the fallback.</summary>
+        public static ShadowLevel Parse(string? value, ShadowLevel fallback) => value?.Trim().ToLowerInvariant() switch
+        {
+            "off" or "0" or "false" => ShadowLevel.Off,
+            "low" or "1" => ShadowLevel.Low,
+            "high" or "2" or "on" or "true" => ShadowLevel.High,
+            _ => fallback,
+        };
+
+        private static float Luminance(Vector3 c) => .299f * c.x + .587f * c.y + .114f * c.z;
+        private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+    }
+}
