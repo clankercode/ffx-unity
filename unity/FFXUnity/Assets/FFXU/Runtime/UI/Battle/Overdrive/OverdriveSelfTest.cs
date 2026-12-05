@@ -286,7 +286,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 for (int i = 0; i < list.Count; i++) if (!list.Cells[i].Blank && list.Cells[i].Gear >= 0) gear++;
                 if (gear == 0) { Finish(false, $"the {_name} list (window 0x{list.Window:x}) has no gear cell: {names}"); return true; }
             }
-            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"overdrive-{_name.Replace(' ', '-').ToLowerInvariant()}-{(GameSettings.ForceClassic ? "classic" : "remastered")}.png"));
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"overdrive-{_name.Replace(' ', '-').ToLowerInvariant()}-{(Looks.LiveLook.Classic ? "classic" : "remastered")}.png"));
             Log($"{_name} list open at update {s.Update}: window 0x{list.Window:x}, level {list.Depth}, {list.Count} cell(s) in {list.Columns} column(s), cursor {list.Cursor}: {names}");
             Log($"{shown} row(s) drawn as the game has them ({greyed} greyed), top {view.Top}, {view.AboveCount} more above, {view.BelowCount} more below");
             Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
@@ -467,7 +467,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         }
 
         private void ShotBody(string stage) =>
-            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"body-{_name.ToLowerInvariant()}-{stage}-{(GameSettings.ForceClassic ? "classic" : "remastered")}.png"));
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"body-{_name.ToLowerInvariant()}-{stage}-{(Looks.LiveLook.Classic ? "classic" : "remastered")}.png"));
 
         private void Click(int at, BattleMenuView view, double now)
         {
@@ -479,7 +479,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         }
 
         private void Shot(string page) =>
-            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"tabs-{page}-{(GameSettings.ForceClassic ? "classic" : "remastered")}.png"));
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"tabs-{page}-{(Looks.LiveLook.Classic ? "classic" : "remastered")}.png"));
 
         /// <summary>The page the list is under: the right one (0xd) for the gear lists, else the left (specials) one.</summary>
         private int Page => _gearList ? BattleMenuView.RightWindow : BattleMenuView.SpecialsWindow;

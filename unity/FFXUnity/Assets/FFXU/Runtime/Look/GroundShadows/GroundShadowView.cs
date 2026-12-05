@@ -132,7 +132,7 @@ namespace FFXU.Runtime.Looks
                 var camera = StateView3D.ClassicCamera;
                 bool hideActors = world == null || world.HideCharacters;
                 bool shouldDraw = GroundShadowRule.ShouldDraw(
-                    ShadowSettings.Quality, GameSettings.ForceClassic, hideActors, _cliDisabled || ForceDisabled);
+                    ShadowSettings.Quality, LiveLook.Classic, hideActors, _cliDisabled || ForceDisabled);
 
                 if (!shouldDraw || host == null || !host.Started || world == null || camera == null
                     || host.View.Current is not { } snap || string.IsNullOrEmpty(world.MapLevel))
