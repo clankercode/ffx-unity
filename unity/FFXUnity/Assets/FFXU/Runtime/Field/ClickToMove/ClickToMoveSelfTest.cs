@@ -42,6 +42,7 @@ namespace FFXU.Runtime.Field.ClickToMove
         private Mouse? _mouse;
         private Keyboard? _keyboard;
         private readonly List<Vector3> _scratchWay = new List<Vector3>(32);
+        private bool _relaxActors;
         private readonly List<Renderer> _scratchRenderers = new List<Renderer>(16);
         private MapExit[] _exits = Array.Empty<MapExit>();
 
@@ -144,6 +145,156 @@ namespace FFXU.Runtime.Field.ClickToMove
             {
                 Finish(false, $"idle performed {idleRays} raycasts while pointer was still (must be 0)");
                 yield break;
+            }
+
+            Debug.Log(FormattableString.Invariant($"ffx click-move review: walk mesh {ctrl.NavSource} in {ctrl.NavMs:F2} ms"));
+
+            // ---- Review stage A: hover cost (pointer sweeping the screen, no click) ---------------------------------
+            {
+                int q0 = ctrl.TalkQueries; long qt0 = ctrl.TalkQueryTicks;
+                ctrl.Cost = default;
+                ctrl.Measure = true;
+                var hoverStats = new FrameWorkSample();
+                int step = 0;
+                yield return MeasureWork(hoverStats, Mathf.Max(1.0f, _costSeconds), () =>
+                {
+                    // a slow raster over the middle of the screen: the pointer moves every frame and crosses the NPCs
+                    step++;
+                    float u = 0.15f + 0.7f * Mathf.PingPong(step * 0.013f, 1f);
+                    float v = 0.25f + 0.5f * Mathf.PingPong(step * 0.0021f, 1f);
+                    MoveMouse(new Vector2(Screen.width * u, Screen.height * v));
+                });
+                ctrl.Measure = false;
+                var hc = ctrl.Cost;
+                int queries = ctrl.TalkQueries - q0;
+                double hoverMs = hc.Frames > 0 ? hc.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / hc.Frames : 0.0;
+                double queryMs = queries > 0 ? (ctrl.TalkQueryTicks - qt0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / queries : 0.0;
+                Debug.Log(FormattableString.Invariant(
+                    $"ffx click-move cost hover: frames={hc.Frames}, ctrlBytesPerFrame={(hc.Frames > 0 ? (double)hc.Bytes / hc.Frames : 0):F1}, ctrlMean={hoverMs:F4} ms, talkQueries={queries} (mean {queryMs:F4} ms each, once per game update at most), outlineFrames={ctrl.HoverOutlineFrames}; {hoverStats.Format()}"));
+                if (ctrl.IsWalking) { Finish(false, "review A: hovering started a walk"); yield break; }
+                MoveMouse(new Vector2(8f, 8f));
+                yield return WaitFrames(4);
+            }
+
+            // ---- Review stage B: no click, no synthetic pad (the device-arrival message is never sent for it) --------
+            if (GameInput.SyntheticPadPackets != 0)
+            {
+                Finish(false, $"review B: {GameInput.SyntheticPadPackets} synthetic pad packets before any click");
+                yield break;
+            }
+            Debug.Log("ffx click-move review: no synthetic pad packet before the first click (idle and hover)");
+
+            // ---- Review stage C: clicks over FFXU and game UI never start a walk ------------------------------------
+            {
+                var cam0 = StateView3D.ClassicCamera!;
+                Vector2 uiScreen = default;
+                bool foundUi = FindVisibleFloorTarget(host, cam0, ctrl, ctrl.Nav, PlayerPos(host), 35f, 180f, requireDetour: false, maxDeltaY: 12f, out uiScreen, out _, out _)
+                    || FindVisibleFloorTarget(host, cam0, ctrl, ctrl.Nav, PlayerPos(host), 18f, 180f, requireDetour: false, maxDeltaY: 40f, out uiScreen, out _, out _);
+                if (!foundUi)
+                {
+                    // any open floor in view that the ray hits unsnapped (actors and exits nearby allowed: no walk is wanted)
+                    float w = Screen.width, h = Screen.height;
+                    for (int gy = 3; gy <= 7 && !foundUi; gy++)
+                        for (int gx = 2; gx <= 8 && !foundUi; gx++)
+                        {
+                            var sp = new Vector2(w * gx / 10f, h * gy / 10f);
+                            var ray = cam0.ScreenPointToRay(sp);
+                            if (!ctrl.HitsTalkTarget(ray) && ctrl.Nav.Raycast(ray, out WalkRayHit uh, 0f) && !uh.Snapped
+                                && HorizontalDist(uh.Point, PlayerPos(host)) > 10f)
+                            { uiScreen = sp; foundUi = true; }
+                        }
+                }
+                if (!foundUi)
+                {
+                    Finish(false, "review C: no visible floor point to click under the UIs");
+                    yield break;
+                }
+                // control: the same point walks with nothing open
+                yield return ClickScreen(uiScreen);
+                if (!ctrl.IsWalking) { Finish(false, $"review C: the control click didn't walk ({ctrl.DescribePointerGate(uiScreen)})"); yield break; }
+                ctrl.StopWalk(WalkCancelReason.KeyInput);
+                yield return WaitFrames(3);
+
+                string? uiErr = null;
+                // the operations menu (\ \)
+                if (Operations.OperationsMenu.Instance is { } ops)
+                {
+                    ops.Show(host);
+                    yield return ClickUnder("operations menu", uiScreen, ctrl, false, e => uiErr = e);
+                    yield return CaptureShot("r1-click-under-operations-menu.png");
+                    ops.Close(host);
+                    yield return WaitFrames(8);
+                    if (uiErr != null) { Finish(false, uiErr); yield break; }
+                }
+                // the debug launcher (~, dev builds)
+                if (DebugTools.DebugLauncher.Instance is { } launcher)
+                {
+                    launcher.Show(host);
+                    yield return ClickUnder("debug launcher", uiScreen, ctrl, false, e => uiErr = e);
+                    yield return CaptureShot("r2-click-under-debug-launcher.png");
+                    launcher.Close();
+                    // the click may have chosen a launcher row (it is the launcher's click): close what it opened
+                    yield return WaitFrames(4);
+                    Operations.OperationsMenu.Instance?.Close(host);
+                    yield return WaitFrames(8);
+                    if (uiErr != null) { Finish(false, uiErr); yield break; }
+                }
+                // F12's developer panel, opened with its key as a player would
+                if (host.GetComponent<StateOverlay>() != null)
+                {
+                    yield return PressKey(Key.F12);
+                    if (StateOverlay.FullOpen)
+                    {
+                        yield return ClickUnder("F12 panel", uiScreen, ctrl, false, e => uiErr = e);
+                        yield return CaptureShot("r3-click-under-f12-panel.png");
+                    }
+                    else uiErr = "review C: F12 didn't open the developer panel";
+                    yield return PressKey(Key.F12);
+                    yield return WaitFrames(10);
+                    if (uiErr != null) { Finish(false, uiErr); yield break; }
+                }
+                // the game's own field menu (Triangle): no walk, and the game must still get the mouse button
+                double freeWait = Time.realtimeSinceStartupAsDouble + 3.0;
+                while (host.Captured && Time.realtimeSinceStartupAsDouble < freeWait) yield return null;
+                if (host.Captured) { Finish(false, $"review C: input still captured before the game menu step ({host.InputState()})"); yield break; }
+                host.TapUpdates(GameInput.TriangleAction, 2);
+                double menuWait = Time.realtimeSinceStartupAsDouble + 5.0;
+                while (host.View.Current is { } ms && ms.Menus.MainMask == 0 && Time.realtimeSinceStartupAsDouble < menuWait) yield return null;
+                if (host.View.Current?.Menus.MainMask is 0 or null)
+                {
+                    Debug.Log("ffx click-move review: the game's field menu didn't open (skipped)");
+                }
+                else
+                {
+                    yield return WaitFrames(10);
+                    yield return ClickUnder("game field menu", uiScreen, ctrl, true, e => uiErr = e);
+                    yield return CaptureShot("r4-click-under-game-menu.png");
+                    double closeWait = Time.realtimeSinceStartupAsDouble + 8.0;
+                    while (host.View.Current is { } cs && cs.Menus.MainMask != 0 && Time.realtimeSinceStartupAsDouble < closeWait)
+                    {
+                        host.TapUpdates(GameInput.CancelAction, 2);
+                        yield return WaitFrames(12);
+                    }
+                    if (host.View.Current?.Menus.MainMask is not 0) uiErr ??= "review C: the game's field menu didn't close";
+                    double ctlWait = Time.realtimeSinceStartupAsDouble + 5.0;
+                    while (host.View.Current is { } c2 && !c2.World.PlayerControl && Time.realtimeSinceStartupAsDouble < ctlWait) yield return null;
+                    yield return WaitFrames(10);
+                    if (uiErr != null) { Finish(false, uiErr); yield break; }
+                }
+                Debug.Log("ffx click-move review: clicks under the operations menu, debug launcher, F12 panel and the game's field menu started no walk");
+                // let the field come back (the menu's backdrop, the camera) before the walks
+                double settle = Time.realtimeSinceStartupAsDouble + 10.0;
+                while (!Settled(host) && Time.realtimeSinceStartupAsDouble < settle) yield return null;
+                yield return WaitFrames(30);
+                for (int tries = 0; tries < 20; tries++)
+                {
+                    var c1 = StateView3D.ClassicCamera;
+                    if (c1 != null && FindVisibleFloorTarget(host, c1, ctrl, ctrl.Nav, PlayerPos(host), 18f, 180f, requireDetour: false, maxDeltaY: 40f, out _, out _, out _)) break;
+                    yield return WaitFrames(15);
+                }
+                var sNow = host.View.Current;
+                Debug.Log(FormattableString.Invariant($"ffx click-move review: after the UI clicks player={PlayerPos(host):F1}, settled={Settled(host)}, ctrl={sNow?.World.PlayerControl}, menu={sNow?.Menus.MainMask}, cam={StateView3D.ClassicCamera?.transform.position:F1}, captured={host.Captured}"));
+                yield return CaptureShot("r5-after-ui-clicks.png");
             }
 
             // ---- Stage 1: Far floor click + arrival (+ optional 60 fps --clip) -------------------------------------
@@ -297,6 +448,35 @@ namespace FFXU.Runtime.Field.ClickToMove
             }
             yield return CaptureShot("05-key-cancelled.png");
             Debug.Log("ffx click-move test: stage 3 key cancel ok (reason=KeyInput, marker hidden)");
+
+            // ---- Review stage D: a pad in slot 0: the walk is merged into it, and its stick cancels the walk ---------
+            if (GameSettings.Flag("click-move-pad"))
+            {
+                var pad = InputSystem.AddDevice<Gamepad>("FFXU virtual click-move pad");
+                yield return WaitFrames(10);
+                cam = StateView3D.ClassicCamera!;
+                if (!FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 28f, 180f, requireDetour: false, maxDeltaY: 12f, out Vector2 padScreen, out _, out _))
+                    FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 14f, 180f, requireDetour: false, maxDeltaY: 30f, out padScreen, out _, out _);
+                Vector3 padStart = PlayerPos(host);
+                yield return ClickScreen(padScreen);
+                double padMove = Time.realtimeSinceStartupAsDouble + 3.0;
+                while (ctrl.IsWalking && HorizontalDist(PlayerPos(host), padStart) < 6f && Time.realtimeSinceStartupAsDouble < padMove) yield return null;
+                float moved = HorizontalDist(PlayerPos(host), padStart);
+                string? padErr = moved < 6f ? $"review D: with a pad in slot 0 the walk didn't move the player ({moved:F1}u, walking={ctrl.IsWalking}, stop={ctrl.LastStopReason})" : null;
+                if (padErr == null && ctrl.IsWalking)
+                {
+                    InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = new Vector2(-0.9f, 0f) });
+                    yield return WaitFrames(4);
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return WaitFrames(3);
+                    if (ctrl.IsWalking || ctrl.LastStopReason != WalkCancelReason.StickInput)
+                        padErr = $"review D: the pad's stick didn't cancel the walk (walking={ctrl.IsWalking}, stop={ctrl.LastStopReason})";
+                }
+                InputSystem.RemoveDevice(pad);
+                yield return WaitFrames(6);
+                if (padErr != null) { ctrl.StopWalk(WalkCancelReason.KeyInput); Finish(false, padErr); yield break; }
+                Debug.Log(FormattableString.Invariant($"ffx click-move review: pad in slot 0: walk merged (moved {moved:F1}u), its stick cancelled it (StickInput)"));
+            }
 
             // ---- Stage 4: Camera modes (Third person and First person in 3D rooms) ----------------------------------
             if (scene3d && CameraModes.Instance is { } camModes)
@@ -515,6 +695,36 @@ namespace FFXU.Runtime.Field.ClickToMove
             yield return null;
         }
 
+        /// <summary>Review: a click at <paramref name="screen"/> with a UI open must start no walk; with the game's own
+        /// menu (<paramref name="gameGetsIt"/>) the press must still reach the game.</summary>
+        private IEnumerator ClickUnder(string what, Vector2 screen, ClickToMoveController ctrl, bool gameGetsIt, Action<string> onError)
+        {
+            yield return WaitFrames(4);
+            int walks = ctrl.WalksStarted, presses = GameInput.LeftMousePressesSent;
+            yield return ClickScreen(screen);
+            yield return WaitFrames(3);
+            int sent = GameInput.LeftMousePressesSent - presses;
+            if (ctrl.IsWalking || ctrl.WalksStarted != walks)
+            {
+                ctrl.StopWalk(WalkCancelReason.MenuOpened);
+                onError($"review C: a click under the {what} started a walk");
+                yield break;
+            }
+            if (gameGetsIt && sent == 0) { onError($"review C: the click under the {what} didn't reach the game"); yield break; }
+            Debug.Log($"ffx click-move review: click under the {what}: no walk, presses to the game {sent}");
+        }
+
+        private IEnumerator PressKey(Key key)
+        {
+            if (_keyboard == null) yield break;
+            _keyboard.MakeCurrent();
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(key));
+            yield return WaitFrames(2);
+            _keyboard.MakeCurrent();
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+            yield return WaitFrames(4);
+        }
+
         private static IEnumerator WaitFrames(int n)
         {
             for (int i = 0; i < n; i++) yield return null;
@@ -663,28 +873,29 @@ namespace FFXU.Runtime.Field.ClickToMove
             bestWayCount = 0;
             float bestScore = float.NegativeInfinity;
             float w = Screen.width, h = Screen.height;
+            Span<int> why = stackalloc int[8];
 
             for (int t = 0; t < nav.TriangleCount; t++)
             {
                 if (nav.IsBlocked(t)) continue;
                 nav.GetTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
                 Vector3 mid = (a + b + c) * (1f / 3f);
-                if (Mathf.Abs(mid.y - playerPos.y) > maxDeltaY) continue;
+                if (Mathf.Abs(mid.y - playerPos.y) > maxDeltaY) { why[0]++; continue; }
                 float dist = HorizontalDist(playerPos, mid);
-                if (dist < minDist || dist > maxDist) continue;
-                if (NearAnyExit(mid) || NearAnyActor(host, mid, 11f)) continue;
+                if (dist < minDist || dist > maxDist) { why[1]++; continue; }
+                if (NearAnyExit(mid) || NearAnyActor(host, mid, 11f)) { why[2]++; continue; }
 
                 Vector3 sp = cam.WorldToScreenPoint(mid);
                 if (sp.z <= 1f || sp.x < w * 0.12f || sp.x > w * 0.88f || sp.y < h * 0.14f || sp.y > h * 0.86f)
-                    continue;
+                { why[3]++; continue; }
 
                 Vector2 screenPt = new Vector2(sp.x, sp.y);
                 Ray ray = cam.ScreenPointToRay(screenPt);
-                if (ctrl.HitsTalkTarget(ray)) continue;
-                if (!nav.Raycast(ray, out WalkRayHit hit, 0f) || hit.Snapped) continue;
-                if (HorizontalDist(hit.Point, mid) > 8f) continue;
-                if (!nav.FindPath(playerPos, hit.Point, _scratchWay, -1, hit.Triangle)) continue;
-                if (PathNearAnyActor(host, playerPos, _scratchWay, 12f)) continue;
+                if (ctrl.HitsTalkTarget(ray)) { why[4]++; continue; }
+                if (!nav.Raycast(ray, out WalkRayHit hit, 0f) || hit.Snapped) { why[5]++; continue; }
+                if (HorizontalDist(hit.Point, mid) > 8f) { why[5]++; continue; }
+                if (!nav.FindPath(playerPos, hit.Point, _scratchWay, -1, hit.Triangle)) { why[6]++; continue; }
+                if (!_relaxActors && PathNearAnyActor(host, playerPos, _scratchWay, 12f)) { why[7]++; continue; }
 
                 float interiorBonus = nav.IsInteriorOpen(t) ? 35f : 0f;
                 if (requireDetour)
@@ -718,6 +929,16 @@ namespace FFXU.Runtime.Field.ClickToMove
                     }
                 }
             }
+            if (bestScore == float.NegativeInfinity && !_relaxActors)
+            {
+                // review: the walk deflects around standing NPCs, so a path that passes one is still a fair test
+                _relaxActors = true;
+                bool again = FindVisibleFloorTarget(host, cam, ctrl, nav, playerPos, minDist, maxDist, requireDetour, maxDeltaY, out bestScreen, out bestWorld, out bestWayCount);
+                _relaxActors = false;
+                if (again) return true;
+            }
+            if (bestScore == float.NegativeInfinity && !_relaxActors)
+                Debug.Log($"ffx click-move test: no floor point (dY {why[0]}, dist {why[1]}, exit/actor {why[2]}, off screen {why[3]}, talk {why[4]}, ray {why[5]}, path {why[6]}, path near actor {why[7]}; talkTargets={ctrl.TalkTargetCount}, cam={cam.transform.position:F1})");
             return bestScore > float.NegativeInfinity;
         }
 

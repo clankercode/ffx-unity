@@ -133,6 +133,13 @@ namespace FFXU.Runtime.Field.ClickToMove
         internal int ConfirmsSent { get; private set; }
         /// <summary>Talks refused because the game's own check would not pick the clicked worker (review).</summary>
         internal int TalksRefused { get; private set; }
+        /// <summary>Native talk-target queries so far and their time (review: the hover cost).</summary>
+        internal int TalkQueries { get; private set; }
+        internal long TalkQueryTicks { get; private set; }
+        /// <summary>How the last walk mesh arrived and how long it took from the first ask (ms; -1 none yet).</summary>
+        internal string NavSource { get; private set; } = "";
+        internal double NavMs { get; private set; } = -1;
+        private long _navAskedAt;
         internal bool Measure { get; set; }
         internal (int Frames, long Bytes, long Ticks) Cost;
 
@@ -812,7 +819,10 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (!force && _talkSnapshotUpdate == s.Update && _talkLevel == s.World.Level) return;
             _talkSnapshotUpdate = s.Update;
             _talkLevel = s.World.Level;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             _talkCount = game.ReadTalkTargets(_talkBuf);
+            TalkQueryTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            TalkQueries++;
         }
 
         private bool FindTalkByWorker(ushort workerId, out TalkTargetInfo found)
@@ -938,11 +948,14 @@ namespace FFXU.Runtime.Field.ClickToMove
             {
                 if (!ReferenceEquals(_navSourceMesh, mapWalk))
                 {
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                     _navSourceMesh = mapWalk;
                     _navLevel = level;
                     _navMap = map;
                     _nav = new WalkMeshNav(mapWalk);
                     _navLoading = null;
+                    NavSource = "MapView's mesh, built on the main thread";
+                    NavMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 }
                 return;
             }
@@ -950,6 +963,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (_navLoading != null && _navLoadingLevel == level && _navLoadingMap == map) return;
             _navLoadingLevel = level;
             _navLoadingMap = map;
+            _navAskedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             _navLoading = Task.Run(() =>
             {
                 var data = MapData.Parse(game.ClassicMapGameData(level), map);
@@ -969,6 +983,8 @@ namespace FFXU.Runtime.Field.ClickToMove
                 _navSourceMesh = _nav.Mesh;
                 _navLevel = _navLoadingLevel;
                 _navMap = _navLoadingMap;
+                NavSource = "parsed off the main thread";
+                NavMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _navAskedAt) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             }
         }
 
