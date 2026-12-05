@@ -52,6 +52,17 @@ entry, move it into that lane's brief and delete it here.
   self-test; the `0x80` bit is the game's own and the game clears it). Left: Warp is mouse-only (no keyboard or pad
   room pick in the graph); a live refusal with a talk box waiting for a press; the self-test's blank room-graph
   picture flake; the live 70→17 native test runs only with `FFX_GAME_DIR` set.
+- **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
+  (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
+  rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8
+  → 7.45 ms over 48,593 lines), the header named the dead hook; self-test can step until a PC moves). The N2 stall
+  check now runs (it was dead: ffx-rust bypasses `Atel_ExecCtrlWorks`). Left:
+  - Blank pictures on x-left Vulkan (field); the read-back is black too, so it needs a camera RenderTexture capture.
+    x-boss gives a blank first picture now and then (same as the room graph's flake).
+  - The controller chip counts live workers (80) where the script has 72; say which.
+  - Light-grey default scrollbars; the visible rows' strings rebuilt every game update while open (small).
+  - Step-until-moved as the self-test's default in battle.
+  - Next slice: breakpoints on story progress (`g_SaveData + 0x0bec` writes through storage 0) and on an instruction.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
@@ -829,6 +840,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Blitzball PvP, one team per player** (ffx-multiplayer, 2026-12-06, a design proposal only:
+  `/data/ff33-wt/notes/mp-blitz/design-proposal.md`). A new channel 10 (Decide, Aim and a 30-tick hash) keeps both
+  games in step tick by tick on the `bltz` event script. Not built yet: they first check live that two games stay
+  deterministic. Relevant to REQUIREMENTS' "blitzball vs friends" and to the C-track (a C# Atel VM must keep the
+  same lockstep). Nothing to do until they send a merge notice.
 - **PvP opponent record v2** (ffx-multiplayer, 2026-12-06, branch `pvp-duel` 9f87979): challenge flag bit 0 marks v2;
   decline reason 8 = UpdateNeeded; each record carries the owner's synced grid sums and owned gear (at most 16 weapons
   and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
