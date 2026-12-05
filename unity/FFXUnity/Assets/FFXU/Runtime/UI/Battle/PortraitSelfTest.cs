@@ -139,7 +139,7 @@ namespace FFXU.Runtime.UI.Battle
                 // the first command window, the bar settled, every avatar drawn (or 20 s for the slow ones)
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                     && now - _entered > 2.5 && (hud.Portraits.Pending == 0 || now - _entered > 20)
-                    && (!_summon || Aeon(s, data) >= 0):
+                    && (!_summon || Aeon(s, data) is int aeon && aeon >= 0 && hud.Portraits.Ready(hud.Portraits.CellOf(aeon))):
                     _phase = 2; _entered = now;
                     StartCoroutine(Save(s, hud, data));
                     break;

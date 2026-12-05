@@ -173,7 +173,7 @@ namespace FFXU.Tests
             // a wolf (Dingo's sizes, its bind pose): 7.5 wide, 11.4 high, 20.8 long; its head 3.1 by 4.3 by 3.0 at the front
             var body = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 1.3f, -1.1f), new UnityEngine.Vector3(7.5f, 11.4f, 20.8f));
             var head = Corners(new UnityEngine.Vector3(-1.57f, -3.52f, -11.49f), new UnityEngine.Vector3(1.57f, .81f, -8.52f));
-            Assert.That(BattlePortraits.FaceFrame(head, body, out var centre, out float radius), Is.True);
+            Assert.That(BattlePortraits.FaceFrame(head, head[7], body, out var centre, out float radius), Is.True);
             foreach (var corner in head)
                 Assert.That(UnityEngine.Vector3.Distance(corner, centre), Is.LessThanOrEqualTo(radius + 1e-4f), "all of the head is in the picture");
             Assert.That(centre.z, Is.LessThan(-9.5f), "centred on the head, not on the back of the skull");
@@ -182,19 +182,26 @@ namespace FFXU.Tests
             // a small head on a big body (a bird's, an aeon's): seen with its neck, at least its share of all of it
             var aeon = new UnityEngine.Bounds(UnityEngine.Vector3.zero, new UnityEngine.Vector3(15, 12.8f, 7.3f));
             var small = Corners(new UnityEngine.Vector3(-.5f, -3.7f, -.7f), new UnityEngine.Vector3(.5f, -2.6f, .3f));
-            Assert.That(BattlePortraits.FaceFrame(small, aeon, out centre, out radius), Is.True);
+            Assert.That(BattlePortraits.FaceFrame(small, small[0], aeon, out centre, out radius), Is.True);
             Assert.That(radius, Is.EqualTo(BattlePortraits.FaceMinShare * .30f * aeon.size.magnitude).Within(1e-4f));
             Assert.That(centre, Is.EqualTo(new UnityEngine.Vector3(0, -3.15f, -.2f)).Using(UnityEngine.TestTools.Utils.Vector3EqualityComparer.Instance));
             // a part as big as all of it (a plant whose bulb is most of it): never wider than all of it
             var plant = new UnityEngine.Bounds(new UnityEngine.Vector3(0, -37, -2), new UnityEngine.Vector3(220, 112, 59));
             var bulb = Corners(new UnityEngine.Vector3(-110, -93, -31), new UnityEngine.Vector3(110, 13, 21));
-            Assert.That(BattlePortraits.FaceFrame(bulb, plant, out _, out radius), Is.True);
+            Assert.That(BattlePortraits.FaceFrame(bulb, bulb[0], plant, out _, out radius), Is.True);
             Assert.That(radius, Is.LessThanOrEqualTo(.30f * plant.size.magnitude + 1e-4f));
+            // a head point off its part (Ixion's, at the tip of its mane): the picture holds both
+            var mane = Corners(new UnityEngine.Vector3(-2, 0, 0), new UnityEngine.Vector3(2, 2, 2));
+            var tip = new UnityEngine.Vector3(0, 1, 9);
+            Assert.That(BattlePortraits.FaceFrame(mane, tip, body, out centre, out radius), Is.True);
+            Assert.That(UnityEngine.Vector3.Distance(tip, centre), Is.LessThanOrEqualTo(radius + 1e-4f), "the head point is in the picture");
+            foreach (var corner in mane)
+                Assert.That(UnityEngine.Vector3.Distance(corner, centre), Is.LessThanOrEqualTo(radius + 1e-4f), "and all of the part");
             // a part away from the body (a bad read) or of no size: not used
             var far = Corners(new UnityEngine.Vector3(200, 0, 0), new UnityEngine.Vector3(201, 1, 1));
-            Assert.That(BattlePortraits.FaceFrame(far, body, out _, out _), Is.False);
+            Assert.That(BattlePortraits.FaceFrame(far, far[0], body, out _, out _), Is.False);
             var dot = Corners(UnityEngine.Vector3.one, UnityEngine.Vector3.one);
-            Assert.That(BattlePortraits.FaceFrame(dot, body, out _, out _), Is.False);
+            Assert.That(BattlePortraits.FaceFrame(dot, dot[0], body, out _, out _), Is.False);
         }
 
         [Test]
