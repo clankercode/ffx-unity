@@ -11,7 +11,8 @@ namespace FFXU.Runtime.Looks.AntiAliasing
     /// Process-wide live anti-aliasing state. Applies changes immediately without reloading or blanking frames:
     /// full-screen modes (FXAA, SMAA) register <see cref="AntiAliasingPass"/> on <see cref="LookPasses"/>;
     /// MSAA modes (2×, 4×) set <c>allowMSAA</c> on <see cref="StateView3D.ClassicCamera"/> and <c>msaaSampleCount</c>
-    /// on the runtime copy of the URP asset. In Classic (<c>--look=classic</c>), AA is always Off.
+    /// on the runtime copy of the URP asset. In the Classic look (<see cref="LiveLook"/>), AA is always Off; lane B67:
+    /// <see cref="Apply"/> runs again on a look switch, so the mode follows on the frame of the press.
     /// </summary>
     public static class AntiAliasingRuntime
     {
@@ -27,7 +28,7 @@ namespace FFXU.Runtime.Looks.AntiAliasing
         {
             get
             {
-                if (GameSettings.ForceClassic) return AntiAliasingMode.Off;
+                if (LiveLook.Classic) return AntiAliasingMode.Off;
                 var wanted = _override ?? _configured;
                 return AntiAliasingSettings.ResolveForDevice(wanted, AntiAliasingSettings.MsaaSupported);
             }
@@ -42,7 +43,7 @@ namespace FFXU.Runtime.Looks.AntiAliasing
         /// <summary>True when <paramref name="s"/> requires the runtime copy of the URP asset for MSAA.</summary>
         public static bool ChangesPipeline(UserSettings s)
         {
-            if (GameSettings.ForceClassic) return false;
+            if (LiveLook.Classic) return false;
             var wanted = _override ?? AntiAliasingSettings.Effective(s.AntiAliasing, false);
             var mode = AntiAliasingSettings.ResolveForDevice(wanted, AntiAliasingSettings.MsaaSupported);
             return AntiAliasingSettings.MsaaSampleCount(mode) > 1;
@@ -52,7 +53,7 @@ namespace FFXU.Runtime.Looks.AntiAliasing
         public static void Apply(UserSettings s, UniversalRenderPipelineAsset? urp)
         {
             if (urp != null) _runtimeUrp = urp;
-            _configured = AntiAliasingSettings.Effective(s.AntiAliasing, GameSettings.ForceClassic);
+            _configured = AntiAliasingSettings.Effective(s.AntiAliasing, false);
             ApplyActive(urp ?? _runtimeUrp);
         }
 
@@ -81,7 +82,7 @@ namespace FFXU.Runtime.Looks.AntiAliasing
 
         private static void ApplyActive(UniversalRenderPipelineAsset? urp)
         {
-            var wanted = GameSettings.ForceClassic ? AntiAliasingMode.Off : (_override ?? _configured);
+            var wanted = LiveLook.Classic ? AntiAliasingMode.Off : (_override ?? _configured);
             var active = ActiveMode;
             if (wanted != active && !_loggedMsaaFallback)
             {

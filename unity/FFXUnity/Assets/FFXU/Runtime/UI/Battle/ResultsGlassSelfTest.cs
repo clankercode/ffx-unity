@@ -90,7 +90,7 @@ namespace FFXU.Runtime.UI.Battle
 
             var end = s.Menus.BattleEnd;
             var view = ui.Battle.End;
-            bool classic = GameSettings.ForceClassic;
+            bool classic = Looks.LiveLook.Classic;
 
             // Start 60 fps clip capture once the battle has actually run cleanly and its battle-end fade begins.
             bool fadeOut = ResultsBackdropCapture.HasFadeOut(s, Effects.EffectsRuntime.Instance?.Fade.Visible == true);

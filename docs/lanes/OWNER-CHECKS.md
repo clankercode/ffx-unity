@@ -481,6 +481,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     bottom should match the device you last used. Does it feel quick, and can you reach the room you want?
     Result:
 
+69. **Switch Classic / Remastered while playing** (lane B67 `live-look`; landed f2ef9bb; in the first build after
+    055). Press F7 anywhere (field, battle, the Esc menu, the field menu), or use Settings › Graphics › Look. The
+    whole picture flips on the next frame and the game keeps running: foliage, flora, shadows, fire, pyreflies,
+    underwater, anti-aliasing. Press it a few times in Kilika's woods and at the opening campfire. The first switch
+    to Classic can stutter once (about 24 ms); later ones shouldn't. Does Classic look like the original, and does
+    any part stay in the wrong look?
+    Result:
+
 ## Done
 
 (None yet.)

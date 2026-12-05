@@ -68,6 +68,10 @@ namespace FFXU.Runtime
         // lane B54 (controls-extra): FFXU's own keys rebound on Settings › Controls (FfxuKeys); only the changed ones
         public FfxuKeyBinding[] FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
 
+        // Lane B67 (live-look): "Look: Remastered / Classic" on the Graphics page, also switched by F7 while playing
+        // (Looks.LiveLook). False (the default): Remastered. --look=classic|remastered pins the look for a run.
+        public bool ClassicLook;
+
         // Lane R1 (fx-remaster): recreated effects. "Effects: Classic / Remastered" (false: every effect the classic
         // way), then one switch per recreated effect. Read every frame, so a menu can flip them while playing.
         // Command line: --fx-remaster=false, --fx-pyreflies=false, --fx-footsteps=false. Not saved (as on ffxu-dev):

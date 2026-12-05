@@ -34,17 +34,23 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             RemasterDefaults.Install(parent);
             _test = FxSelfTest.Create(this);
+            // lane B67: F7 hands the replacements back (or takes them) at the press, not at the next new capture
+            Looks.LiveLook.Changed += OnLook;
         }
+        private void OnLook(bool classic) => ApplySettings();
 
         private void ApplySettings()
         {
             var u = UserSettings.Current;
-            // --look=classic wins over the settings: Classic stays the yardstick (design 7.1)
-            bool master = Effective(u.RemasteredEffects, GameSettings.ForceClassic), pyreflies = Effective(u.RemasteredPyreflies && PyreflyLook.Smoke(u), GameSettings.ForceClassic),
-                footsteps = Effective(u.RemasteredFootsteps, GameSettings.ForceClassic);
+            // the Classic look wins over the settings: Classic stays the yardstick (design 7.1); lane B67: read every
+            // frame, so F7 hands every recreated effect back to the game's own on the frame of the press
+            bool classic = Looks.LiveLook.Classic;
+            bool master = Effective(u.RemasteredEffects, classic), pyreflies = Effective(u.RemasteredPyreflies && PyreflyLook.Smoke(u), classic),
+                footsteps = Effective(u.RemasteredFootsteps, classic);
             if (_applied && master == _master && pyreflies == _pyreflies && footsteps == _footsteps) return;
             _applied = true; _master = master; _pyreflies = pyreflies; _footsteps = footsteps;
-            if (EffectReplacements.Master && !_master) EffectReplacements.KillAll();
+            // the events taken before are the game's again: their classic draws come back (lane B67)
+            if (EffectReplacements.Master && !_master) { _pending.Clear(); EffectReplacements.KillAll(); EffectReplacements.ForgetTaken(); }
             EffectReplacements.Master = _master;
             EffectReplacements.SetEnabled(PyrefliesSetting, _pyreflies);
             EffectReplacements.SetEnabled(FootstepsSetting, _footsteps);
@@ -104,18 +110,22 @@ namespace FFXU.Runtime.Effects.Remaster
             _test?.Tick(host, world, s, dt);
         }
 
-        public void Dispose() => EffectReplacements.Reset();
+        public void Dispose()
+        {
+            Looks.LiveLook.Changed -= OnLook;
+            EffectReplacements.Reset();
+        }
     }
 
     /// <summary>
     /// Lane R1b: "Pyreflies: Smoke / Classic" (<see cref="UserSettings.ClassicPyreflies"/>, default Smoke) as it takes
     /// effect. <c>--pyreflies=smoke|classic</c> sets it for the run; under <c>--look=classic</c> it is Classic unless
-    /// the run asks otherwise (and the Classic look then switches every recreated effect off anyway).
+    /// the run asks otherwise (and the Classic look, pinned or live, switches every recreated effect off anyway).
     /// </summary>
     public static class PyreflyLook
     {
         /// <summary>This run's override, or null (read once: nothing is parsed per frame).</summary>
-        public static readonly bool? Forced = Override(GameSettings.Arg("pyreflies"), GameSettings.ForceClassic);
+        public static readonly bool? Forced = Override(GameSettings.Arg("pyreflies"), Looks.LiveLook.ClassicOnly);
 
         public static bool? Override(string arg, bool forceClassic) => arg switch
         {
@@ -128,10 +138,10 @@ namespace FFXU.Runtime.Effects.Remaster
         public static bool Smoke(UserSettings settings) => Smoke(settings, Forced);
         public static bool Smoke(UserSettings settings, bool? forced) => forced ?? !settings.ClassicPyreflies;
         /// <summary>The setting's name for the menu.</summary>
-        public static string Label(UserSettings settings) => Label(settings, Forced, GameSettings.ForceClassic);
+        public static string Label(UserSettings settings) => Label(settings, Forced, Looks.LiveLook.Classic);
         /// <summary>The label for a given override and look: under <c>--look=classic</c> the game's own are drawn whatever the rest says.</summary>
         public static string Label(UserSettings settings, bool? forced, bool forceClassic) =>
-            forceClassic ? "Classic (this run)"
+            forceClassic ? "Classic (Classic look)"
             : forced is bool f ? (f ? "Smoke" : "Classic") + " (this run)"
             : settings.ClassicPyreflies ? "Classic" : "Smoke";
     }
