@@ -857,8 +857,11 @@ namespace FFXU.Runtime.UI
         internal void Bind(FfxGame game, byte language)
         {
             var code = MessageView.LanguageCode(language);
-            if (ReferenceEquals(Game, game) && Language == code) return;
-            Game = game; Language = code;
+            // lane B29: a button's label follows the device and the bindings, and every cleaned text below may hold
+            // one (help lines, names), so a change of either reads them all again
+            int glyphs = FFXU.Runtime.UI.Text.ButtonGlyphs.Version;
+            if (ReferenceEquals(Game, game) && Language == code && _glyphs == glyphs) return;
+            Game = game; Language = code; _glyphs = glyphs;
             _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
             _help = default; _status = default;
         }
@@ -869,8 +872,6 @@ namespace FFXU.Runtime.UI
         private string Cached(byte[] bytes, Dictionary<string, string> cache, bool plain)
         {
             if (bytes.Length == 0) return "";
-            // lane B29: a button's label follows the device and the bindings, so a change of either reads again
-            if (_glyphs != FFXU.Runtime.UI.Text.ButtonGlyphs.Version) { _glyphs = FFXU.Runtime.UI.Text.ButtonGlyphs.Version; _raw.Clear(); }
             string key = Convert.ToBase64String(bytes);
             if (cache.TryGetValue(key, out var value)) return value;
             if (cache.Count >= 512) cache.Clear();

@@ -772,6 +772,15 @@ fn an_albhed_line_in_english_translates_the_letters_not_known() {
 }
 
 #[test]
+fn a_run_of_dashes_in_an_albhed_line_keeps_every_dash() {
+    // 0x47 ("-") repeated is one code to TOSkipCode; the letters around it still change
+    let table = 0x0187_62a8;
+    let text = [0x57, 0x47, 0x47, 0x47, 0x78, 0];
+    let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
+    assert_eq!(none, vec![0x58, 0x47, 0x47, 0x47, 0x79]);
+}
+
+#[test]
 fn an_albhed_line_in_japanese_uses_the_kana_table() {
     // language 0 (not English): single-byte codes 0x5f..=0xae through 0x0187626c; 0xaf.. stay
     let table = 0x0187_626c;
