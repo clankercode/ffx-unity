@@ -397,6 +397,70 @@ public sealed class GameStateView
     /// </summary>
     public static bool Drawn(Actor a) => a.Drawn && a.Hidden == 0 && a.Alpha > 0 && !ZeroSize(a.World);
 
+    // ---- lane B35 (camera-cull): the game's choice split into its camera part and the rest --------------------------
+
+    /// <summary>
+    /// The hide byte's (<c>+0x180</c>) bits <c>Ch_CullByDistance</c> sets for the game's camera (ffx-rust's
+    /// <c>ffx-chara</c> <c>parts.rs</c>): 0x08 its render instance outside the game camera's view
+    /// (<c>graphicCharacterInstanceIsVisible</c>, the scene camera's frustum), 0x20 farther from the game camera
+    /// (<c>MsCameraGetPosNow(1)</c>) than the clip distance <c>+0x174</c>. It clears both first and sets one only when no
+    /// other hide bit is set, and <c>Ch_CalcMain</c> keeps only 0x13 of the byte each update, so a snapshot's byte with
+    /// only these bits says "hidden for the game's camera, for nothing else". A culled character still moves and
+    /// animates (<c>Ch_CalcMain</c> runs it after that mask), so its snapshot matrix and bones are live.
+    /// </summary>
+    public const byte CameraHideBits = 0x28;
+    /// <summary><c>+0x194</c> bit 11 (<c>F_CLIP</c>): <c>Ch_CullByDistance</c> may cull the character.</summary>
+    public const uint CullApplies = 0x800;
+    /// <summary><c>+0x194</c> bit 13 (<c>F_DRAW_EFFECT</c>): hidden while magic 0x280 or 0x245 plays.</summary>
+    private const uint DrawEffect = 0x2000;
+    /// <summary><c>+0x198</c> bit 5: the model is purged; <c>Ch_DrawMain</c> skips the character.</summary>
+    private const uint Purged = 0x20;
+
+    /// <summary>
+    /// The game hid the character only for its own camera: it would draw it if its camera were ours. That is
+    /// <c>Ch_DrawMain</c>'s walk 3 (<c>show</c> in ffx-rust's <c>draw_main.rs</c>) with the cull's result taken out:
+    /// the cull applies (<see cref="CullApplies"/>) and set only camera bits (<see cref="CameraHideBits"/>); the model is
+    /// not purged; the alpha shows; and none of the cases after the cull hides it (magic 0x13c hides kinds 0 and 3; magic
+    /// 0x280/0x245 hides <see cref="DrawEffect"/> characters; magic 0xa8 hides 0x10d3; 0x5075 takes a per-instance hide
+    /// from a table the snapshot does not carry, so it keeps the game's choice). A character with no bones has no
+    /// model read yet and is left as the game has it.
+    /// </summary>
+    public static bool CulledByGameCamera(Actor a, int magic)
+    {
+        if (a.Drawn || (a.Flags & CullApplies) == 0) return false;
+        if (a.Hidden == 0 || (a.Hidden & ~CameraHideBits) != 0) return false;
+        if ((a.Flags2 & Purged) != 0 || !(a.Alpha > 0) || ZeroSize(a.World) || a.Bones.Count == 0) return false;
+        int kind = a.Id >> 12;
+        if (magic == 0x13c && (kind == 0 || kind == 3)) return false;
+        if ((magic == 0x280 || magic == 0x245) && (a.Flags & DrawEffect) != 0) return false;
+        if (magic == 0xa8 && a.Id == 0x10d3) return false;
+        if (a.Id == 0x5075) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Whether to show the character. With the game's camera (<paramref name="ownCamera"/> false) it is
+    /// <see cref="Drawn(Actor)"/>, exactly as before. With FFXU's own camera (Third, First, Free) a character the game hid
+    /// only for its camera is shown too (<see cref="CulledByGameCamera"/>), and Unity's own frustum culling decides the
+    /// view. Distance: everything the game keeps loaded is shown (the game's clip distance is not applied from our
+    /// camera): the rooms' clip distances are set for the game's fixed views, and the owner's goal is no pop-in.
+    /// </summary>
+    public static bool Shows(Actor a, int magic, bool ownCamera) => Drawn(a) || ownCamera && CulledByGameCamera(a, magic);
+
+    /// <summary>
+    /// FFXU's own camera draws this frame (Third, First or Free: <see cref="Cameras.CameraModes.Drawn"/>, decided in its
+    /// Update, before any view shows the characters, so a switch never draws a frame with the other mode's characters):
+    /// characters the game hid only for its camera are shown (<see cref="Shows"/>). False with the game's camera, and
+    /// while an own mode gives way to it.
+    /// </summary>
+    public static bool OwnCamera => !GameCameraCull && Cameras.CameraModes.Instance is { } m && m.Drawn != Cameras.CameraMode.Game;
+
+    /// <summary>
+    /// The old rule in every mode (<c>--game-camera-cull</c>, or the camera-cull check's "before" pictures): characters
+    /// show only as the game's camera drew them.
+    /// </summary>
+    public static bool GameCameraCull { get; set; } = GameSettings.Flag("game-camera-cull");
+
     /// <summary>
     /// The characters this frame (by slot), interpolated where the same character was there an
     /// update before. The list is reused: valid until the next call.
@@ -408,6 +472,8 @@ public sealed class GameStateView
             return _frames;
         var prev = PreviousOf();
         var cur = Current.Actors;
+        bool own = OwnCamera;
+        int magic = Current.Effects.Magic;
         for (int i = 0; i < cur.Count; i++)
         {
             var a = cur[i];
@@ -415,7 +481,7 @@ public sealed class GameStateView
             var p = prev[i];
             if (p != null)
                 root = FieldTransform(p.World).InterpolateWith(root, Alpha);
-            _frames.Add(new ActorFrame(a, p, root, Drawn(a), Alpha));
+            _frames.Add(new ActorFrame(a, p, root, Shows(a, magic, own), Alpha));
         }
         return _frames;
     }
