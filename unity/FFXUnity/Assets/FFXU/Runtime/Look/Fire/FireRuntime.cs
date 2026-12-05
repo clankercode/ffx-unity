@@ -53,7 +53,9 @@ namespace FFXU.Runtime.Looks.Fire
             Pyreflies = new OpeningPyreflies();
             RegisterReplacements();
             IntroFireSelfTest.Install(this);
+            LiveLook.Changed += OnLook; // lane B67: the fire follows F7 on the frame of the press
         }
+        private void OnLook(bool classic) => SyncFireSetting(force: false);
 
         private void RegisterReplacements()
         {
@@ -220,6 +222,7 @@ namespace FFXU.Runtime.Looks.Fire
 
         private void OnDestroy()
         {
+            LiveLook.Changed -= OnLook;
             ShowUi2d(false);
             if (_pyrefliesRegistered)
             {
