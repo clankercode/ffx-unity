@@ -12,8 +12,9 @@ namespace FFXU.Runtime.Cameras
 {
     /// <summary>
     /// The camera modes (the owner, 2026-12-05: "camera modes: free cam, 3rd person, 1st person. can go in debug menu"),
-    /// picked in the operations menu. Each frame, after <see cref="StateView3D"/> has set the Unity camera from the game's
-    /// and posed the characters (its order 100) and before the effects and the room map read the camera (150), a mode
+    /// picked in the operations menu. Each frame the mode drawn is decided in Update (before <see cref="StateView3D"/>
+    /// shows the characters by it), and after <see cref="StateView3D"/> has set the Unity camera from the game's and
+    /// posed the characters (its order 100) and before the effects and the room map read the camera (150), a mode
     /// other than Game puts its own pose and projection on the same camera.
     /// <list type="bullet">
     /// <item><b>Game</b> (the default): the game's camera, as before; this component then only reads the mode.</item>
@@ -172,8 +173,20 @@ namespace FFXU.Runtime.Cameras
 
         private void OnApplicationFocus(bool focused) { if (!focused) Lock(false); }
 
-        private void LateUpdate()
+        /// <summary>The mode was decided this frame (<see cref="Update"/>): <see cref="LateUpdate"/> places the camera.</summary>
+        private bool _decided, _freeFromCamera;
+        private long _decideTicks;
+
+        /// <summary>
+        /// Decides the mode drawn this frame (<see cref="Drawn"/>), before any LateUpdate: <see cref="StateView3D"/> (100)
+        /// shows the characters by it (<see cref="GameStateView.OwnCamera"/>, lane B35), and decided in this component's
+        /// LateUpdate (120) it reached them a frame late: entering an own mode, the characters the game's camera culled
+        /// were missing for the first frame; leaving one (every talk, scene, battle or menu), they stood in the game's
+        /// view for a frame. Update runs after <see cref="GameHost"/>'s, so the snapshot is this frame's.
+        /// </summary>
+        private void Update()
         {
+            _decided = false;
             var host = GameHost.Instance;
             var world = StateView3D.Instance;
             var camera = StateView3D.ClassicCamera;
@@ -204,8 +217,24 @@ namespace FFXU.Runtime.Cameras
             if (why != Suspended && why != "settling")
                 Debug.Log(why.Length > 0 ? $"ffx cameras: {CameraMath.Names[(int)Asked]} gives way to the game's camera: {why}" : $"ffx cameras: {CameraMath.Names[(int)Asked]} may come back");
             Suspended = why;
-            if (effective != _was) { Leave(effective); Enter(effective, camera); }
+            if (effective != _was) { Leave(effective); Enter(effective); }
             Drawn = effective;
+            _decideTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
+            _decided = true;
+        }
+
+        private void LateUpdate()
+        {
+            if (!_decided || GameHost.Instance is not { View: { Current: { } s } view } host || StateView3D.ClassicCamera is not { } camera) return;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp() - _decideTicks;
+            var effective = Drawn;
+            if (_freeFromCamera && effective == CameraMode.Free)
+            {
+                var t = camera.transform;
+                var e = t.rotation.eulerAngles;
+                _freePosition = t.position; _yaw = e.y; _pitch = Normal(e.x); _freeFov = camera.fieldOfView;
+            }
+            _freeFromCamera = false;
             float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
             // the mouse, keys and sticks are the mode's only while no other screen holds them (F12's panel and its fields,
             // the save screens, name entry, the room map, this menu): otherwise the cursor stays free for that screen
@@ -328,15 +357,14 @@ namespace FFXU.Runtime.Cameras
 
         // ---- entering and leaving ---------------------------------------------------------------------------------------
 
-        private void Enter(CameraMode mode, Camera camera)
+        private void Enter(CameraMode mode)
         {
             _was = mode;
-            var t = camera.transform;
-            var e = t.rotation.eulerAngles;
             switch (mode)
             {
                 case CameraMode.Free:
-                    _freePosition = t.position; _yaw = e.y; _pitch = Normal(e.x); _freeFov = camera.fieldOfView;
+                    // the pose is taken in LateUpdate, once StateView3D has put the game's camera on it this frame
+                    _freeFromCamera = true;
                     if (GameHost.Instance is { } host) _holding = host.HoldPause(_pauseOwner, true) || _holding;
                     GameInput.HoldAll = true;
                     break;
