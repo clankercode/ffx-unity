@@ -813,3 +813,23 @@ Merged in mod main `bd1d09e`, design §3.19 (UiPlace/OverlaySpots): overlays tha
 - The CTB owner bars cover the six visible rows, and only actors that players own.
 - **What it means for FFXU:** nothing to build. FFXU draws its own UI at the window's size, not over the game's
   rendered HUD. A future client that marks the game's own HUD must follow the rule above.
+
+## 2026-12-05: PvP duels steps 1-2 merged (mod main `46cae3e`)
+
+From ffx-multiplayer. Duels (design §3.18) are now on the mod's main branch. Nothing to build until FFXU has a
+multiplayer client. The wire facts for that client:
+- **Pose capability `0x40` (PVP):** advertise it only if the client plays duels.
+- **Start rules bit 5 (`0x20`):** the Start carries an opponent block, appended last.
+- **A client without duels** refuses a bit-5 Start with `Dropped A=10` (a new value, final).
+- **Channel 9 is Duel:** Challenge 1, Accept 2, Decline 3, Pick 4, Records 5, Rematch 6 (reserved: ignore it).
+- **New decline reasons:** 5 `Withdrawn`, 6 `BadRecords`, 7 `SharedSave`. Show any reason the client doesn't know as
+  "declined".
+- **Test vectors:** the mod's `docs/pvp-vectors.json` (sha256 starts `20c82c71`).
+
+Coming next, with details once it's fixed: opponent record v2 (synced sphere-grid totals, plus owned gear capped at
+16 weapons and 16 armour per character).
+
+**Players with the same colour** (display only, no wire change): resolved in join order (the relay's member order).
+Each member keeps their pick unless an earlier member already shows it; otherwise they get the next free palette
+colour after their pick. The palette order: Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral. If every colour is
+taken, they keep their pick. The mod's code: `PlayerColors.Resolve` in `Session/Support.Pure.cs`.
