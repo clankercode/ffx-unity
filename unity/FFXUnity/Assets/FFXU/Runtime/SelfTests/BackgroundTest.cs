@@ -122,8 +122,9 @@ namespace FFXU.Runtime.SelfTests
             yield return Measure(focused, gameHost);
 
             // 2. unfocused, visible: the focus lost through GameHost's real path; the window system says another window is active
+            // pinned for the phase: the box's desktop may move its own focus meanwhile (other players open windows on it)
             gameHost.ForceFocusForTest(false);
-            BackgroundPower.TestUnityFocus = null;
+            BackgroundPower.TestUnityFocus = false;
             BackgroundPower.TestProbe = WindowProbe.Inactive;
             bool reached = false;
             yield return WaitState(WindowState.Unfocused, ok => reached = ok);
@@ -198,7 +199,10 @@ namespace FFXU.Runtime.SelfTests
             // within one frame time of the limit: the first picture no later than two frame times after the change (+5 ms)
             if (gap > 2 * frameTime + 0.005) _failures.Add(F("restore: first picture {0:F1} ms after the change", gap * 1000));
 
-            // 5. focused again, briefly: the pace holds
+            // 5. focused again, briefly: the pace holds (pinned, as above)
+            BackgroundPower.TestUnityFocus = true;
+            BackgroundPower.TestProbe = WindowProbe.Active;
+            yield return WaitState(WindowState.Focused);
             var after = new Phase("focused again");
             yield return Measure(after, gameHost, Math.Min(_seconds, 10));
 
@@ -224,6 +228,20 @@ namespace FFXU.Runtime.SelfTests
         }
 
         private IEnumerator Measure(Phase p, GameHost host, double seconds = 0)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                var want = BackgroundPower.State;
+                int changed = BackgroundPower.ChangedFrame;
+                yield return MeasureOnce(p, host, seconds);
+                if (BackgroundPower.ChangedFrame == changed && BackgroundPower.State == want) yield break;
+                Debug.Log($"ffx background: phase {p.Name}: the window's state changed while it was measured (the box's desktop moved the focus); again");
+                if (attempt >= 2) { _failures.Add($"{p.Name}: the state kept changing while measured"); yield break; }
+                if (BackgroundPower.State != want) yield return WaitState(want);
+            }
+        }
+
+        private IEnumerator MeasureOnce(Phase p, GameHost host, double seconds)
         {
             if (seconds <= 0) seconds = _seconds;
             yield return new WaitForSecondsRealtime((float)Settle);
