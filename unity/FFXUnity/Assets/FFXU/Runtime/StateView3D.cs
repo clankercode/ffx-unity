@@ -1148,6 +1148,8 @@ namespace FFXU.Runtime
             private long _decoded = -1;
             // the character _present was worked out from (lane B71): the next update's past when it is the same one
             private Actor? _presentOf;
+            /// <summary>For the tests: whether the last decode swapped <c>_present</c> into <c>_past</c> instead of recomputing.</summary>
+            internal bool LastReusedPast { get; private set; }
             public BoneDriver(ClassicLibrary.Instance instance)
             {
                 var root = instance.Root.transform;
@@ -1365,6 +1367,7 @@ namespace FFXU.Runtime
                     // view keeps that snapshot as Previous, untouched): its locals are _present already, so they become
                     // _past instead of being worked out again (half of the bone work of an update frame)
                     bool reuse = blend && _decoded >= 0 && decoded == _decoded + 1 && ReferenceEquals(prev, _presentOf);
+                    LastReusedPast = reuse;
                     _decoded = decoded;
                     if (reuse) (_past, _present) = (_present, _past);
                     Locals(a,_present);
