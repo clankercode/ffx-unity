@@ -281,17 +281,16 @@ with what will be skipped and why, without building; `--full` runs every step. T
   changed none of a step's inputs reuses them):
   - native is skipped when a passing native build of the same `native/`, carried patches (`docs/upstream/`), ffx-rust
     pin and native tools is stamped and the installed plug-in is that build ("native unchanged since COMMIT"). With
-    the same sources but another plug-in installed it builds and installs again, without clippy or tests. Before the
-    first stamp, an earlier progress build's log that got past the native tests at a commit with the same sources
-    counts.
+    the same sources but another plug-in installed it builds and installs again, without clippy or tests.
   - EditMode is skipped when `tools/unity.sh test` passed on the same Unity project tree with the same plug-in. The
     stamp is written by any passing `tools/unity.sh test` on HEAD's sources (`FFXU_UNITY_SOURCE=head`, or no changes
     under `unity/FFXUnity`), in any checkout: a lane's post-land check at the landed commit counts.
   - No separate compile check: EditMode, or the player build when EditMode is reused, compiles every assembly.
   - The player build and the smoke checks always run.
 - **The build lock.** The release takes it once for all its build steps (the tools it runs inherit it) and gives it
-  back before the smoke checks. Waiting, it goes first: its PID is in `.scratch/build.lock.next`, and other takers
-  (`tools/shared.sh`) hold back while that PID lives. A running job is never interrupted.
+  back before the smoke checks. Waiting, it goes first: its PID and start time are in `.scratch/build.lock.next`, and
+  other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
+  nobody). A running job is never interrupted.
 - **Smoke checks, all at once**, each its own hidden run (`tools/test-box.sh (not published) run --headless --fresh --timeout 300`),
   waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and
   Swordplay in battle 6 on test-box (its three slots), and the walk after a load (`--selftest-resume-control`) on
