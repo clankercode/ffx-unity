@@ -12,6 +12,18 @@ entry, move it into that lane's brief and delete it here.
   `background-power` (Opus high, brief `docs/lanes/briefs/B61-background-power.md`, started 02:22): a window-state
   signal (minimized/hidden vs unfocused vs focused), a throttle that keeps the game's clock and sound running,
   Settings › Display › "In the background" (Save power by default), and before/after CPU and GPU numbers.
+  **Landed 68af256** (owner check 63; Opus-high review fixed 2: benches and picture checks never throttle, the
+  restore check allows a frame's own work). Minimized: whole process 232-245% → 139-153% of a core, Unity's threads
+  ~75% → ~14%, player GPU ~25% → 0.5%; game clock and mix keep pace. Left:
+  - **The owner's goal (well under 10% of a core) needs native work:** 125-137% stays in the game's own threads
+    (`game thread 0x1` 70-87%, `ffx-game` ~51%). A "hidden" flag through the C ABI that skips the PhyreEngine scene
+    draw while minimized (`PhyreScene_Draw*`, `DrawMostVFX` as `--skip-vfx-draw` does, the skinning and job-worker
+    draw passes), then pace the game thread's frame wait instead of spinning; refresh what Unity reads (thumbnail,
+    poses, menu captures) on restore. Expected 10-30% of a core; a run must confirm.
+  - `BackgroundTest`'s render-thread and GPU recorders read 0 (use FrameTimingManager or drop them).
+  - Wayland can't see a minimize (x-left's Vulkan runs stay at 30 fps); a reader only if `-force-wayland` ships.
+  - Save thumbnails while minimized: 1 frame in 10 is drawn, so `Freeze()` often returns null.
+  - `AudioPolicy.cs`'s header comment (lines 8-13) is wrong for `--mute`.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
