@@ -67,7 +67,7 @@ namespace FFXU.Modding
         }
 
         private ScriptRuntimeException Over() =>
-            new ScriptRuntimeException($"stopped: ran longer than its {BudgetMs:0.#} ms budget") { DoNotDecorateMessage = false };
+            new ScriptRuntimeException($"stopped: ran longer than its {BudgetMs:0.#} ms budget") { DoNotDecorateMessage = false, Uncatchable = true };
 
         // The rest of IDebugger: no source or byte-code debugging, nothing watched, always run on.
         public DebuggerCaps GetDebuggerCaps() => 0;

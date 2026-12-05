@@ -146,7 +146,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 			// metamethods, xpcall, coroutine.resume) throw ScriptRuntimeException instead of CLR StackOverflowException.
 			if (m_Script.Options.MaxCallDepth > 0 && m_Script.NativeCallDepth >= m_Script.Options.MaxCallDepth)
 			{
-				throw new ScriptRuntimeException("call stack depth limit exceeded (re-entrant native call)");
+				throw new ScriptRuntimeException("call stack depth limit exceeded (re-entrant native call)") { Uncatchable = true };
 			}
 
 			int threadID = GetThreadId();

@@ -267,12 +267,20 @@ namespace MoonSharp.Interpreter.Execution.VM
 					}
 				}
 
-				for (int i = 0; i < m_ExecutionStack.Count; i++)
+				// FFXU patch (lane B62): do not swallow Uncatchable sandbox errors (budget/depth) in pcall/xpcall,
+				// and run ErrorHandlerBeforeUnwind only up to the catching frame (avoiding d! blowup on nested xpcalls).
+				bool uncatchable = ((ScriptRuntimeException)ex).Uncatchable;
+				if (!uncatchable)
 				{
-					var c = m_ExecutionStack.Peek(i);
+					for (int i = 0; i < m_ExecutionStack.Count; i++)
+					{
+						var c = m_ExecutionStack.Peek(i);
 
-					if (c.ErrorHandlerBeforeUnwind != null)
-						ex.DecoratedMessage = PerformMessageDecorationBeforeUnwind(c.ErrorHandlerBeforeUnwind, ex.DecoratedMessage, GetCurrentSourceRef(instructionPtr));
+						if (c.ErrorHandlerBeforeUnwind != null)
+							ex.DecoratedMessage = PerformMessageDecorationBeforeUnwind(c.ErrorHandlerBeforeUnwind, ex.DecoratedMessage, GetCurrentSourceRef(instructionPtr));
+						if (c.ErrorHandler != null || (c.Flags & CallStackItemFlags.EntryPoint) != 0)
+							break;
+					}
 				}
 
 
@@ -280,7 +288,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 				{
 					CallStackItem csi = PopToBasePointer();
 
-					if (csi.ErrorHandler != null)
+					if (csi.ErrorHandler != null && !uncatchable)
 					{
 						instructionPtr = csi.ReturnAddress;
 
@@ -343,6 +351,8 @@ namespace MoonSharp.Interpreter.Execution.VM
 			}
 			catch (ScriptRuntimeException innerEx)
 			{
+				// FFXU patch (lane B62): never swallow Uncatchable sandbox errors in xpcall's message handler.
+				if (innerEx.Uncatchable) throw;
 				return innerEx.Message + "\n" + decoratedMessage;
 			}
 

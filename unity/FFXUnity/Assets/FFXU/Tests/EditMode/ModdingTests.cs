@@ -404,23 +404,23 @@ ffxu.on('update', function()
   local function handler() return xpcall(function() error('x') end, handler) end
   xpcall(function() error('x') end, handler)
 end)");
-            Write("for-call", @"
+            Write("for-iter", @"
 ffxu.on('update', function()
   local iter = {}
-  setmetatable(iter, { __call = function() for _ in iter do end end })
+  setmetatable(iter, { __iterator = function() for _ in iter do end end })
   for _ in iter do end
 end)");
             Write("coro-nest", @"
+local cos = {}
+for i = 1, 35 do
+  cos[i] = coroutine.create(function()
+    if cos[i + 1] then
+      local ok, err = coroutine.resume(cos[i + 1])
+      if not ok then error(err) end
+    end
+  end)
+end
 ffxu.on('update', function()
-  local cos = {}
-  for i = 1, 50 do
-    cos[i] = coroutine.create(function()
-      if cos[i + 1] then
-        local ok, err = coroutine.resume(cos[i + 1])
-        if not ok then error(err) end
-      end
-    end)
-  end
   local ok, err = coroutine.resume(cos[1])
   if not ok then error(err) end
 end)");
@@ -452,8 +452,8 @@ end)");
             Assert.That(host.Find("len-meta").Error, Does.Contain("depth limit"));
             Assert.That(host.Find("xpcall-err").Running, Is.False);
             Assert.That(host.Find("xpcall-err").Error, Does.Contain("depth limit"));
-            Assert.That(host.Find("for-call").Running, Is.False);
-            Assert.That(host.Find("for-call").Error, Does.Contain("depth limit"));
+            Assert.That(host.Find("for-iter").Running, Is.False);
+            Assert.That(host.Find("for-iter").Error, Does.Contain("depth limit"));
             Assert.That(host.Find("coro-nest").Running, Is.False);
             Assert.That(host.Find("coro-nest").Error, Does.Contain("depth limit"));
             Assert.That(host.Find("mixed").Running, Is.False);

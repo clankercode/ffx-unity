@@ -59,6 +59,8 @@ namespace MoonSharp.Interpreter.CoreLib
 				}
 				catch (ScriptRuntimeException ex)
 				{
+					// FFXU patch (lane B62): never swallow Uncatchable sandbox errors in pcall/xpcall.
+					if (ex.Uncatchable) throw;
 					executionContext.PerformMessageDecorationBeforeUnwind(handlerBeforeUnwind, ex);
 					return DynValue.NewTupleNested(DynValue.False, DynValue.NewString(ex.DecoratedMessage));
 				}
