@@ -39,79 +39,86 @@ public sealed class AlwaysAtOneTests
 
     /// <summary>
     /// The game hands over a state every <paramref name="ticksAnUpdate"/> ticks, <paramref name="updatesASecond"/> times a
-    /// wall second; FFXU draws at <paramref name="fps"/>. Returns the ticks the effect advanced over 10 s, and the most
-    /// it fell behind the game.
+    /// wall second; FFXU draws at <paramref name="fps"/>. Returns the ticks played a wall second, and the most the head
+    /// ran ahead of the game (never) and fell behind it.
     /// </summary>
-    private static (double Advanced, double Behind) Run(double ticksAnUpdate, double updatesASecond, double fps, double seconds = 10)
+    private static (double Rate, double Ahead, double Behind, int Jumps) Run(double ticksAnUpdate, double updatesASecond, double fps, double seconds = 20)
     {
-        var clock = new AtOneClock();
-        double dt = 1 / fps, gameTicks = 1000, nextUpdate = 0, newest = gameTicks, behind = 0;
-        clock.Start(gameTicks);
+        var head = new AtOnePlayhead();
+        double dt = 1 / fps, game = 1000, nextUpdate = 0, ahead = double.NegativeInfinity, behind = 0;
+        head.Start(game);
         for (double t = 0; t < seconds; t += dt)
         {
-            while (nextUpdate <= t) { gameTicks += ticksAnUpdate; newest = gameTicks; nextUpdate += 1 / updatesASecond; }
-            if (clock.Advance(dt, false, newest)) clock.Took(newest);
-            behind = Math.Max(behind, gameTicks - (clock.From + (clock.To - clock.From) * clock.Weight));
+            while (nextUpdate <= t) { game += ticksAnUpdate; nextUpdate += 1 / updatesASecond; }
+            head.Advance(dt, false, game);
+            ahead = Math.Max(ahead, head.Head - game);
+            behind = Math.Max(behind, game - head.Head);
         }
-        return (clock.Advanced, behind);
+        return (head.Advanced / seconds, ahead, behind, head.Jumps);
     }
 
-    [TestCase(1, 30, 60)]     // x1
-    [TestCase(3, 20, 60)]     // x2: about 3 ticks an update, 20 updates a second (lane B27)
-    [TestCase(9, 9.3, 60)]    // x4: 9 ticks an update, about 9 updates a second
+    [TestCase(1, 30, 60)]     // x1 (the head is bypassed there; it still keeps up)
+    [TestCase(1.5, 80, 60)]   // x4 in the temple: about 1.5 ticks an update (lane B43's run)
+    [TestCase(3, 20, 60)]     // x2 in a battle: about 3 ticks an update (lane B27)
+    [TestCase(9, 9.3, 60)]    // x4 in a battle: 9 ticks an update
     [TestCase(9, 9.3, 144)]
-    [TestCase(9, 27, 30)]     // x8
-    public void TheEffectAdvances30TicksASecondAtEverySpeed(double ticksAnUpdate, double updatesASecond, double fps)
+    [TestCase(4, 60, 30)]     // x8
+    public void TheEffectPlays30TicksASecondAtEverySpeed(double ticksAnUpdate, double updatesASecond, double fps)
     {
-        var (advanced, behind) = Run(ticksAnUpdate, updatesASecond, fps);
-        Assert.That(advanced / 10, Is.EqualTo(30).Within(30 * .03), "ticks a wall second");
-        // it never runs ahead of the game (it shows only states the game has), and falls at most a few moves behind
-        Assert.That(behind, Is.GreaterThanOrEqualTo(-1e-6));
+        var (rate, ahead, behind, _) = Run(ticksAnUpdate, updatesASecond, fps);
+        double gameRate = ticksAnUpdate * updatesASecond;
+        Assert.That(rate, Is.EqualTo(Math.Min(30, gameRate)).Within(1.5), "ticks a wall second");
+        Assert.That(ahead, Is.LessThanOrEqualTo(1e-6), "never a state the game has not made");
+        // it falls behind by at most a stretch and what the game makes while it plays it
+        Assert.That(behind, Is.LessThan(AtOnePlayhead.SegmentTicks * Math.Max(gameRate / 30, 1) + 2 * ticksAnUpdate + 2));
     }
 
     [Test]
-    public void ItNeverRunsAheadOfTheGame()
+    public void AboveOneXItJumpsToTheNewestEveryStretch()
     {
-        // the game slower than 1x (a heavy room): the effect waits at the newest state, it does not invent one
-        var (advanced, _) = Run(1, 15, 60);
-        Assert.That(advanced / 10, Is.EqualTo(15).Within(.6));
+        var (_, _, _, jumps) = Run(1.5, 80, 60);
+        // 20 s at 30 ticks a second is 600 ticks of play: a jump each 90
+        Assert.That(jumps, Is.InRange(5, 7));
+    }
+
+    [Test]
+    public void AtOneXItNeverJumps()
+    {
+        var (_, _, _, jumps) = Run(1, 30, 60);
+        Assert.That(jumps, Is.Zero);
+    }
+
+    [Test]
+    public void SlowerThanOneXItWaitsAtTheNewest()
+    {
+        var (rate, ahead, _, _) = Run(1, 15, 60);
+        Assert.That(rate, Is.EqualTo(15).Within(.6));
+        Assert.That(ahead, Is.LessThanOrEqualTo(1e-6));
     }
 
     [Test]
     public void HeldItStandsStill()
     {
-        var clock = new AtOneClock();
-        clock.Start(100);
-        Assert.That(clock.Advance(1 / 60.0, false, 109), Is.True);
-        clock.Took(109);
-        double phase = clock.Phase, advanced = clock.Advanced;
-        for (int i = 0; i < 60; i++) Assert.That(clock.Advance(1 / 60.0, true, 200), Is.False);
-        Assert.That(clock.Phase, Is.EqualTo(phase));
-        Assert.That(clock.Advanced, Is.EqualTo(advanced));
+        var head = new AtOnePlayhead();
+        head.Start(100);
+        head.Advance(.1, false, 200);
+        double at = head.Head;
+        for (int i = 0; i < 60; i++) head.Advance(1 / 60.0, true, 300);
+        Assert.That(head.Head, Is.EqualTo(at));
     }
 
     [Test]
-    public void AMoveTakesItsTicksAt30ASecond()
+    public void AJumpCrossFadesOverAFifthOfASecond()
     {
-        var clock = new AtOneClock();
-        clock.Start(0);
-        Assert.That(clock.Advance(.001, false, 9), Is.True);
-        clock.Took(9);
-        // 9 ticks at 30 a second: 0.3 s from A to B
-        for (int i = 0; i < 17; i++) clock.Advance(1 / 60.0, false, 9);
-        Assert.That(clock.Weight, Is.LessThan(1));
-        clock.Advance(1 / 60.0, false, 9);
-        clock.Advance(1 / 60.0, false, 9);
-        Assert.That(clock.Weight, Is.EqualTo(1));
-    }
-
-    [Test]
-    public void ALongGapIsCappedAtTheMostAnUpdateFolds()
-    {
-        var clock = new AtOneClock();
-        clock.Start(0);
-        clock.Advance(.001, false, 500);
-        clock.Took(500);
-        Assert.That(clock.Span, Is.EqualTo(AtOneClock.MostSpan));
+        var head = new AtOnePlayhead();
+        head.Start(0);
+        int frames = 0;
+        while (head.Jumps == 0 && frames++ < 1000) head.Advance(1 / 60.0, false, 400);
+        Assert.That(head.Jumps, Is.EqualTo(1));
+        Assert.That(head.HeadWeight, Is.LessThan(.1f));
+        for (int i = 0; i < 6; i++) head.Advance(1 / 60.0, false, 400);
+        Assert.That(head.HeadWeight, Is.InRange(.3f, .7f));
+        for (int i = 0; i < 7; i++) head.Advance(1 / 60.0, false, 400);
+        Assert.That(head.HeadWeight, Is.EqualTo(1));
     }
 }
