@@ -165,9 +165,11 @@ namespace FFXU.Runtime
                 _camera.fieldOfView = c.FovY * Mathf.Rad2Deg;
                 float squeeze = c.Squeezed ? 4f / 3 : 1;
                 // lane B11: the one aspect policy (Viewport): the game's Hor+ from 4:3 up (unchanged), Vert- below
-                // (2D rooms are capped at their painting's width by their own side fill, lane B51: no cutscene cap there)
-                var frame = Viewport.Update(_camera.aspect, !c.Squeezed && Viewport.IsCutscene(s.World.PlayerControl,
-                    s.World.Battle, s.World.MapChange, s.World.SceneLoading || MapLevel != s.World.Level));
+                // (2D rooms are capped at their painting's width by their own side fill, lane B51: no cutscene cap there;
+                // nor under a playing movie, which covers the world and has its own pillarbox)
+                var frame = Viewport.Update(_camera.aspect, !c.Squeezed && Media.MovieView.Instance is not { IsActive: true }
+                    && Viewport.IsCutscene(s.World.PlayerControl, s.World.Battle, s.World.MapChange,
+                        s.World.SceneLoading || MapLevel != s.World.Level));
                 _camera.projectionMatrix = Viewport.Projection(frame, c.FovY, squeeze, c.Shift, c.Squeezed ? c.OffsetY : 0,
                     _camera.nearClipPlane, _camera.farClipPlane);
                 CutsceneCap.Tick(frame, Time.unscaledDeltaTime);
