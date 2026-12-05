@@ -438,6 +438,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the GPU goes nearly idle (25% → 0.5% busy on the test box); behind another window it runs at 30 fps. Click back:
     full speed at once. The whole process still uses about 1.5 cores minimized (was about 2.4): most of that is the
     game's own threads, which a native follow-up will quiet. Wayland sessions can't see a minimize (30 fps only).
+    **Updated** (lane B69 `hidden-power`, landed b521402, in the first build after 055): minimized now uses about
+    0.9 of a core (the game's own update and an ffx-host thread floor are most of it). Minimize in a battle while a
+    spell plays and restore: the effects should be there on the first frame back, and a save made while minimized
+    should show that room's picture.
     Result:
 
 64. **Lua mods with live reload** (lane B62 `lua-mods`; landed 2e5c761; in the first build after 053). Settings ›

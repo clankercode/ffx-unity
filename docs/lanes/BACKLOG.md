@@ -15,11 +15,19 @@ entry, move it into that lane's brief and delete it here.
   **Landed 68af256** (owner check 63; Opus-high review fixed 2: benches and picture checks never throttle, the
   restore check allows a frame's own work). Minimized: whole process 232-245% → 139-153% of a core, Unity's threads
   ~75% → ~14%, player GPU ~25% → 0.5%; game clock and mix keep pace. Left:
-  - **The owner's goal (well under 10% of a core) needs native work:** 125-137% stays in the game's own threads
-    (`game thread 0x1` 70-87%, `ffx-game` ~51%). A "hidden" flag through the C ABI that skips the PhyreEngine scene
-    draw while minimized (`PhyreScene_Draw*`, `DrawMostVFX` as `--skip-vfx-draw` does, the skinning and job-worker
-    draw passes), then pace the game thread's frame wait instead of spinning; refresh what Unity reads (thumbnail,
-    poses, menu captures) on restore. Expected 10-30% of a core; a run must confirm.
+  - **The owner's goal (well under 10% of a core) needs native work.** Lane B69 `hidden-power` (brief
+    `docs/lanes/briefs/B69-hidden-power.md`). **Landed b521402** (agy review: land with follow-ups, 3 fixes: effect
+    capture paused while hidden and the first restored picture waits for fresh effects, the hidden flag cleared on
+    stop and quit, a minimized save's thumbnail can't come from another room or before a load). A native "hidden"
+    flag skips particle fills, `renderMeshInstance` and `RenderShadow` while minimized. Minimized (x-left, real
+    iconify, 60 s): 141.8% → 87.9% of a core (`ffx-game` 46.1%, the game's update; `game thread 0x1*` 32.8%;
+    Unity 6.6%). The 9.9% deflate was the first texture import, not steady state (0 samples minimized). Left:
+    - The restore wait sleeps up to 50 ms on Unity's main thread once (39.2 ms measured): hold the last picture or
+      skip effect draws until the fresh capture instead.
+    - The ~33% floor is ffx-host's one shared `Condvar` (`notify_all` wakes four idle job workers on every signal,
+      `crates/ffx-host/src/sync.rs`): per-object waits upstream, or a carried patch. Not FFXU's code.
+    - `PMeshInstance_updateBoundsFromSkeleton` (`0x004f96a0`, ~21% of the minimized update): audit as a hidden skip.
+    - Slowing the game's update while minimized would change the game clock's behaviour: the owner's call.
   - `BackgroundTest`'s render-thread and GPU recorders read 0 (use FrameTimingManager or drop them).
   - Wayland can't see a minimize (x-left's Vulkan runs stay at 30 fps); a reader only if `-force-wayland` ships.
   - Save thumbnails while minimized: 1 frame in 10 is drawn, so `Freeze()` often returns null.
