@@ -194,6 +194,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (Texture != null) { Texture.Release(); Object.Destroy(Texture); Texture = null; }
             if (_probe != null) { _probe.Release(); Object.Destroy(_probe); _probe = null; }
+            if (_copy != null) { _copy.Release(); Object.Destroy(_copy); _copy = null; }
             _probeCell = -1;
             for (int i = 0; i < Cells; i++) if (_cells[i].Tone == 1) _cells[i].Tone = 0;
             _commands?.Release(); _commands = null;
@@ -424,10 +425,12 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(FogId, NoFog);
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
+            _outlined = 0;
             for (int i = 0; i < Cells; i++)
                 if (InUse(_cells[i]) && DrawCell(cmd, world, i, s, v, now)) DrawnLast++;
             cmd.DisableScissorRect();
             Probe(cmd);
+            Outline(cmd);
             cmd.SetGlobalFloat(LinearOut, 0);
             cmd.SetGlobalVector(FogId, fog);
             cmd.SetGlobalVector(AmbientId, ambient);
@@ -530,6 +533,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             c.Drawn = now; c.Shown = c.Size;
             Drawn++;
+            if (b.Monster) _outlined |= 1 << cell;
             if (!c.Ready) { c.Ready = true; Version++; c.ToneAt = now; }
             // once its picture has settled, a fiend's slot is read back once for its colours (after the frame's draws)
             else if (b.Monster && c.Tone == 0 && now - c.ToneAt > ToneDelay && _probeCell < 0) _probeCell = cell;
@@ -560,6 +564,63 @@ namespace FFXU.Runtime.UI.Battle
             cmd.RequestAsyncReadback(_probe, 0, GraphicsFormat.R32G32B32A32_SFloat, r => Read(r, cell, battler, back));
         }
         private const int ProbeSize = 32;
+
+        /// <summary>The fiends' slots drawn this frame (a bit each), to be outlined.</summary>
+        private int _outlined;
+        private RenderTexture? _copy;
+        private Material? _outline;
+        private MaterialPropertyBlock? _outlineProps;
+        private static readonly int PoSource = Shader.PropertyToID("_PoSource"), PoRect = Shader.PropertyToID("_PoRect"),
+            PoTexel = Shader.PropertyToID("_PoTexel"), PoBack = Shader.PropertyToID("_PoBack"), PoColour = Shader.PropertyToID("_PoColour");
+        /// <summary>The fiends' outline (display values) and its width, in pixels of a slot 52 px across.</summary>
+        internal static readonly Color OutlineColour = new(.96f, .90f, .78f, .9f);
+        internal const float OutlineWidth = 1.6f;
+        /// <summary>For the checks: no outline (<c>--no-portrait-outline</c>).</summary>
+        internal static bool NoOutline = GameSettings.Flag("no-portrait-outline");
+
+        /// <summary>
+        /// Lane B28 (the owner): a fiend reads against any ground with a light outline round it. Once a frame with a fiend
+        /// drawn, the avatars' texture is copied (resolved) and each fiend's slot gets the outline: the ground's pixels
+        /// within <see cref="OutlineWidth"/> of the fiend's, told apart by the slot's flat backdrop colour.
+        /// </summary>
+        private void Outline(CommandBuffer cmd)
+        {
+            if (_outlined == 0 || NoOutline || Texture == null) return;
+            if (_outline == null)
+            {
+                var shader = Resources.Load<Shader>("PortraitOutline");
+                if (shader == null) { NoOutline = true; return; }
+                _outline = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+                _outlineProps = new MaterialPropertyBlock();
+            }
+            if (_copy == null || _copy.width != Texture.width || _copy.height != Texture.height)
+            {
+                if (_copy != null) { _copy.Release(); Object.Destroy(_copy); }
+                _copy = new RenderTexture(Texture.width, Texture.height, 0, GraphicsFormat.B10G11R11_UFloatPack32)
+                { name = "FFXU portraits (copy)", filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
+                _copy.Create();
+            }
+            cmd.Blit(Texture, _copy);
+            cmd.SetRenderTarget(Texture, RenderBufferLoadAction.Load, RenderBufferStoreAction.StoreAndResolve,
+                RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
+            cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
+            var colour = OutlineColour.linear;
+            colour.a = OutlineColour.a;
+            for (int i = 0; i < Cells; i++)
+            {
+                if ((_outlined & 1 << i) == 0) continue;
+                ref var c = ref _cells[i];
+                var props = _outlineProps!;
+                props.Clear();
+                props.SetTexture(PoSource, _copy);
+                props.SetVector(PoRect, new Vector4(c.At.x / (float)Width, c.At.y / (float)Height, c.Size / (float)Width, c.Size / (float)Height));
+                props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, Mathf.Max(1, OutlineWidth * c.Size / 52f), 0));
+                props.SetVector(PoBack, c.Back);
+                props.SetVector(PoColour, colour);
+                cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
+                cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, props);
+            }
+        }
         private RenderTexture? _probe;
         private int _probeCell = -1;
 
