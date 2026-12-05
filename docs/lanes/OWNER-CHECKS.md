@@ -167,6 +167,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     "Resume updates": the game should stay held (F12 says who still holds it) until you leave Free. The same with the
     room map (M) opened and closed while Free holds. No run clicked the X with a real mouse yet.
     Result:
+26. **The blur behind the game's own menu** (landed 95d94bd; in the first build after 037). Press V in the field:
+    the world behind the game's menu should blur under glass, as it does behind the Esc menu, with the game's windows
+    and text still sharp. Try Items, Abilities, Config and Help; then Esc over the open game menu (only one blur,
+    no flash when it closes back); then Settings › Menu background set to Blur and Dim. The sphere grid board, shops,
+    name entry and save screens keep the plain look. The very first V press may stutter once (the glass is made
+    then). Checked on developer save 7 headless; the game's own save and load menus weren't reached.
+    Result:
 
 ## Done
 

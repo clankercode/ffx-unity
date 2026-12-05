@@ -141,6 +141,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   between the 3D world and the game's menu windows, not over them. Reuse the Esc backdrop's capture and blur, with a
   setting if the cost shows. Check: the field blurred behind every page of the menu, the menu's text sharp, no blur
   in battle menus unless asked, and the cost against the Esc backdrop's 0.43 ms.
+  **Done** (B30, landed 95d94bd; cost 0.48 ms; owner check 26). Left: the field backdrop's render texture and glass
+  are made on the first V press, not in the boot warm-up (a possible one-off stutter); the game's own save and load
+  menus (slots 0xf/0x10) are excluded from the ffx-rust slot table but weren't seen live.
 - **A game window above the Esc menu box stays bright** (display-saves, 2026-12-04, picture
   `.scratch/landed/display-saves/menu-over-choice.png` once landed). The pause backdrop (`PcMenuBackdrop`) dims only
   the 3D world, behind every UI element. `Ui.KeepMenuAbove` puts the menu after the game's windows, so the menu box
