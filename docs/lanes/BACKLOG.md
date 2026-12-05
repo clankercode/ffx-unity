@@ -30,6 +30,22 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   cost against 0.3 ms.
 - **The mouse's back button (button 4) goes back a menu** (owner). In FFXU's menus and in the game's menus, as Esc or X
   do. Lead fix (small), 2026-12-05.
+- **Equipment names show as `0x5000` when changing weapons or armour in battle** (owner, 2026-12-05 late: "i see
+  like 0x5000 as the name, tho description says Longsword. similarly armor names don't show up"). Sent to
+  battle-polish (B28): gear cells go through `UiText.Kernel()` and fall back to hex; name them from the equipment
+  record (`UiText.Gear`/`weapon_name`), and add Weapon and Armor lists to its list self-check.
+- **Command-window tabs: which list you're in** (owner, 2026-12-05 late: "it often doesn't show whether you're in
+  the main list, or the 'sub' list (weapon/armor/escape), or in the overdrive/trigger list. Maybe we can have like 3
+  short tabs across the top of that UI component"). Sent to battle-polish (B28): three short tabs over the command
+  window, the one the game is on lit, read from the game's page.
+- **Battle camera picker** (owner idea, 2026-12-05 late). With a setting on (for example Settings › Battle › "Battle
+  camera controls"), list the game's ambient battle cameras, the ones it cycles through when no one is acting.
+  Let the player pick one or step through them. Keep the UI out of the way: a small indicator near the top middle
+  of the window, and hovering or clicking it drops down a slim toolbar (previous, next, the camera's name or number,
+  "auto" to hand back to the game). While a fiend or character acts, the game's own action cameras still play; the
+  pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
+  camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
+  Both looks. Needs a lane.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
@@ -81,6 +97,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **The operations menu needs an X at its top right to close it** (owner, 2026-12-05 late). A click closes the menu
+  as a second `\` tap or Esc does; hover shows it's a button. Both looks. Small: lead fix or a Kiro job
+  (`Runtime/Operations/`).
 - **First person: the mouse turns Tidus too** (owner, 2026-12-05: "moving the camera with the mouse doesn't rotate the
   character; we should lock the character's rotation to the mouse/camera view"). In First person, the leader faces
   where the view looks, while standing and walking. The game owns his heading, so either steer the game (turn input,

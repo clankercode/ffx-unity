@@ -111,6 +111,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
       differs. `--skip-vfx-draw` is an off-by-default experiment that brings Baaj to full speed; it isn't proven exact
       in battles with spells yet.
     Result:
+15. **Spiral Cut and the other Overdrive screens** (landed 13a6d0e; in build 035). Your report that Spiral Cut did
+    nothing came from 033/034, which didn't have these screens. Fill Tidus's Overdrive gauge and use Spiral Cut: the
+    timing bar should show with its bright zone and moving marker, and Confirm (C or Enter) with the marker in the
+    zone should land the hit. If your save has Auron or Lulu with a full gauge, try Bushido (press the buttons shown,
+    in order) and Fury (Left and Right in turn). Checked on x-left with developer saves 7 and 12, never on your path.
+    Result:
+16. **The mouse's back button** (landed 23e6776; in build 035). Press it in the Esc menu, Settings, the save list,
+    the operations menu, the room map and the game's own menu (V) and its sub-screens. Each press should go back one
+    level, as X or Esc does. In battle it does nothing yet.
+    Result:
+17. **Third person with WASD and past the floor's edge** (landed 22be01b; in build 035). Operations menu › Camera ›
+    Mode: Third person, then walk with WASD (the arrow keys still work). With the game's camera WASD should do
+    nothing. On a narrow path (Besaid's beach path) the camera should now reach its full distance. If it swings out
+    somewhere it looks wrong, turn on Camera › "Boom stops at the floor's edge" and say where.
+    Result:
 
 ## Done
 
