@@ -71,8 +71,12 @@ namespace FFXU.Tests
             save.Menus.MainMask = 0x2;
             save.Menus.SaveState = 1;
             Assert.That(FieldMenuBackdrop.Shows(save, false, false), Is.False, "a save screen");
+            save.Menus.SaveState = 0x15;
+            Assert.That(FieldMenuBackdrop.Shows(save, false, false), Is.False, "the Al Bhed sphere's save merge");
             save.Menus.SaveState = 0xa;
             Assert.That(FieldMenuBackdrop.Shows(save, false, false), Is.True, "the save machine's idle value after a save");
+            save.Menus.SaveState = 0x14;
+            Assert.That(FieldMenuBackdrop.Shows(save, false, false), Is.True, "the sphere merge's end state is play");
 
             var grid = Field();
             grid.Menus.MainMask = 0x2;
