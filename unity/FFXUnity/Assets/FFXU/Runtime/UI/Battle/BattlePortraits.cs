@@ -43,6 +43,8 @@ namespace FFXU.Runtime.UI.Battle
             // where the portrait camera looks (its turns and zooms are eased)
             public Vector3 Centre, Direction;
             public float Radius;
+            /// <summary>Framed on a face part, how far it reaches from the centre (0: not): what stands between it and the camera (a raised arm) is not drawn.</summary>
+            public float Close;
         }
         private struct Draw
         {
@@ -59,6 +61,12 @@ namespace FFXU.Runtime.UI.Battle
             public int Head = -2, Crown = -1;
             public Transform? HeadBone, CrownBone;
             public float Height;
+            // lane B28: a fiend's or an aeon's face, the part of its skin its head point's bone moves (-2: not looked
+            // for yet, -1: none), as a box in that bone's space
+            public int Face = -2;
+            public Transform? FaceBone;
+            public Vector3 FaceMin, FaceMax;
+            public bool FaceLogged;
             public readonly List<Draw> Draws = new();
         }
 
@@ -189,6 +197,8 @@ namespace FFXU.Runtime.UI.Battle
         }
         internal double DrawnAt(int cell) => _cells[cell].Drawn;
         internal RectInt Slot(int cell) => new RectInt(_cells[cell].At.x, _cells[cell].At.y, _big, _big);
+        /// <summary>For the checks: what stands behind a slot's battler (linear).</summary>
+        internal Color Backdrop(int cell) => _cells[cell].Battler >= BattleHudView.FirstMonster ? FoeBack : PartyBack;
         /// <summary>Slots in use that have no picture yet.</summary>
         internal int Pending
         {
@@ -234,7 +244,8 @@ namespace FFXU.Runtime.UI.Battle
                 if (!InUse(c)) continue;
                 line.Append(line.Length > 0 ? "; " : "").Append("slot ").Append(i).Append(" battler ").Append(c.Battler).Append(' ').Append(c.Size).Append(" px")
                     .Append(c.Ready ? " ready" : " no picture").Append(c.Ready || c.Why == null ? "" : " (" + c.Why + ")");
-                if (c.Framed) line.Append(" at ").Append(c.Centre.ToString("F1")).Append(" radius ").Append(c.Radius.ToString("F1"));
+                if (c.Framed) line.Append(" at ").Append(c.Centre.ToString("F1")).Append(" radius ").Append(c.Radius.ToString("F1"))
+                    .Append(" from ").Append(c.Direction.ToString("F2"));
             }
             return line.ToString();
         }
@@ -303,9 +314,10 @@ namespace FFXU.Runtime.UI.Battle
                 drawn = "";
                 foreach (var part in model.Parts)
                     if (part.Renderer != null)
-                        drawn += $" [{part.Renderer.GetType().Name} {part.Renderer.name} {(part.Renderer.enabled ? "on" : "off")} size {part.Renderer.bounds.size:F1}]";
+                        drawn += $" [{part.Renderer.GetType().Name} {part.Renderer.name} {(part.Renderer.enabled ? "on" : "off")} at {part.Renderer.bounds.center:F1} size {part.Renderer.bounds.size:F1}]";
             }
-            return $"root {root:F1}, {actor.Bones.Count} bones {min:F1}..{max:F1}, meshes {drawn}";
+            string head = b.HasHead ? $", head point {GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)):F1}" : "";
+            return $"root {root:F1}{head}, {actor.Bones.Count} bones {min:F1}..{max:F1}, meshes {drawn}";
         }
 
         /// <summary>For the checks: the texture as a PNG.</summary>
@@ -443,7 +455,8 @@ namespace FFXU.Runtime.UI.Battle
             // a model is skinned when a camera first draws it: its first frames have nothing to show
             if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
             if (now - list.First < 0.25) return Skip(ref c, "new");
-            if (!Aim(actor, b, model, list, out var centre, out var direction, out float radius)) return Skip(ref c, "no framing");
+            if (!Aim(actor, b, model, list, out var centre, out var direction, out float radius, out float close)) return Skip(ref c, "no framing");
+            c.Close = close;
             if (c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
             {
                 // The camera turns and zooms gently, but stays on its subject. A leap crosses the field in a few
@@ -463,7 +476,10 @@ namespace FFXU.Runtime.UI.Battle
             var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(c.Centre - eye, Vector3.up), Vector3.one).inverse;
             // a camera looks along -z
             view.SetRow(2, -view.GetRow(2));
-            var projection = Matrix4x4.Perspective(Fov, 1, distance * .2f, distance * 2.5f);
+            // a face is clipped at the front of its picture's sphere: an arm, a talon or a wing held before it is not
+            // drawn (closer, at the part's own reach, cuts into the head: a part's box is wider than the face)
+            float near = c.Close > 0 ? Mathf.Max(distance * .2f, distance - c.Radius) : distance * .2f;
+            var projection = Matrix4x4.Perspective(Fov, 1, near, distance * 2.5f);
             // all of the slot is cleared (a larger picture may have been there), then the picture's own pixels
             // are drawn. The clear may change the matrices: set them after it.
             var slot = new Rect(c.At.x, c.At.y, _big, _big);
@@ -526,13 +542,185 @@ namespace FFXU.Runtime.UI.Battle
             return list;
         }
 
+        /// <summary>Of a fiend's or an aeon's height from its feet to its head, how much the picture's radius takes.</summary>
+        internal const float HeadRadius = .42f;
+        /// <summary>How far below its head point a fiend's picture is centred, in radii (the face a little above the middle).</summary>
+        internal const float HeadDrop = .22f;
         /// <summary>
-        /// Where a battler's portrait camera looks: at a party member's head and shoulders, at all of a fiend
+        /// The tightest a fiend is framed, as a share of all of its picture: a wide, flat body whose head is low (a
+        /// shell like Sinspawn Geneaux's) would otherwise fill the circle with its skin.
+        /// </summary>
+        internal const float HeadMinShare = .40f;
+
+        /// <summary>
+        /// Lane B28: a fiend's or an aeon's framing on its head. <paramref name="head"/> is the game's head point
+        /// (the model's point 1, in Unity space), <paramref name="feet"/> the same point at the feet's height, and
+        /// <paramref name="box"/> the drawn meshes' bounds. The picture shows the head and the upper body: a radius of
+        /// <see cref="HeadRadius"/> of the height from the feet to the head, centred <see cref="HeadDrop"/> radii below
+        /// the head. Never wider than the picture it had before (all of the body, or a tall one's head and shoulders:
+        /// none is zoomed out), never tighter than <see cref="HeadMinShare"/> of all of it. False (frame it as before)
+        /// when the point is far from the body or the height is nothing.
+        /// </summary>
+        internal static bool HeadFrame(Vector3 head, Vector3 feet, Bounds box, out Vector3 centre, out float radius)
+        {
+            centre = head; radius = 0;
+            float whole = .30f * box.size.magnitude, height = Vector3.Distance(head, feet);
+            if (!(whole > 1e-3f) || !(height > 1e-3f) || float.IsNaN(head.x + head.y + head.z)) return false;
+            // a point the meshes do not reach (a model the game posed elsewhere, a bad read): not to be trusted
+            if (box.SqrDistance(head) > .04f * box.size.sqrMagnitude) return false;
+            // the widest it was framed before (Aim's head-and-shoulders radius for a tall one, else all of it)
+            float h = box.size.y, w = Mathf.Max(box.size.x, box.size.z);
+            float before = h > 1.35f * w ? Mathf.Min(whole, Mathf.Max(.30f * h, .50f * w)) : whole;
+            radius = Mathf.Clamp(HeadRadius * height, HeadMinShare * whole, before);
+            centre = head - HeadDrop * radius * Vector3.up;
+            return true;
+        }
+
+        /// <summary>
+        /// The tightest a face part is framed, as a share of all of the body: a small head on a big body (a bird's,
+        /// an aeon's) is seen with its neck, not as a smudge.
+        /// </summary>
+        internal const float FaceMinShare = .30f;
+        /// <summary>The fewest of a skin's vertices a bone must move to be taken for the face.</summary>
+        private const int FaceLeast = 16;
+        private static readonly List<Vector3> FaceVertices = new();
+        private static readonly List<BoneWeight> FaceWeights = new();
+        /// <summary>Each model's point 1 bone (its <c>.chr</c> table; -1: none), read once per model.</summary>
+        private static readonly Dictionary<string, int> HeadElements = new();
+
+        /// <summary>
+        /// Lane B28: a fiend's or an aeon's face. The game's head point (its point 1, what <c>MsGetChrHeadPos</c>
+        /// reads) is a bone's position plus a small offset: on a wolf the back of its skull, on an Ochu the bulb's
+        /// root pushed up by the model's scale, on an aeon the top of its neck. So the point alone does not say where
+        /// the face is, but its bone does: the part of the skin that bone moves is the head (the bulb, the beak). The
+        /// bone is the one the model's own point table names (<c>.chr</c>, read by the native library); its part is
+        /// found once, in the pose the skin was bound in (each vertex goes with the bone that weighs most on it), and
+        /// followed as the bone moves. The picture holds it (<see cref="FaceFrame"/>). False when the table, the bone
+        /// or a readable skin is missing (framed on the point instead).
+        /// </summary>
+        private static bool Face(ClassicLibrary.Instance model, DrawList list, Vector3 head, Bounds box, out Vector3 centre, out float radius, out float reach)
+        {
+            centre = head; radius = 0; reach = 0;
+            if (list.Face == -2) FindFace(model, list);
+            if (list.Face < 0 || list.FaceBone == null) return false;
+            var m = list.FaceBone.localToWorldMatrix;
+            Vector3 lo = list.FaceMin, hi = list.FaceMax;
+            for (int k = 0; k < 8; k++)
+                Corners[k] = m.MultiplyPoint3x4(new Vector3((k & 1) == 0 ? lo.x : hi.x, (k & 2) == 0 ? lo.y : hi.y, (k & 4) == 0 ? lo.z : hi.z));
+            bool ok = FaceFrame(Corners, head, box, out centre, out radius, out reach);
+            if (ok && !list.FaceLogged)
+            {
+                list.FaceLogged = true;
+                Debug.Log($"ffx portraits: {model.Root.name}'s face part posed at {centre:F1} (head point {head:F1}, body {box.center:F1} size {box.size:F1}), radius {radius:F1}");
+            }
+            return ok;
+        }
+        private static readonly Vector3[] Corners = new Vector3[8];
+
+        /// <summary>The model's point 1 bone element from its own point table (-1: none, or no library).</summary>
+        private static int HeadElement(ClassicLibrary.Instance model)
+        {
+            // a model's root is named "<kind> <name>" (ClassicLibrary): "chr m009"
+            string name = model.Root.name, chr = name.Substring(name.LastIndexOf(' ') + 1);
+            if (HeadElements.TryGetValue(chr, out int element)) return element;
+            element = -1;
+            if (GameHost.Instance?.Game is { } game)
+                foreach (var p in game.ClassicCharacterPoints(chr))
+                    if (p.id == 1) { element = p.element; break; }
+            HeadElements[chr] = element;
+            return element;
+        }
+
+        private static void FindFace(ClassicLibrary.Instance model, DrawList list)
+        {
+            list.Face = -1;
+            int element = HeadElement(model);
+            if (element < 0) { Debug.Log($"ffx portraits: {model.Root.name} has no head point in its table"); return; }
+            string bone = BoneName + element;
+            int count = 0, total = 0;
+            Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
+            Transform? found = null;
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer skin || !skin.enabled || part.Mesh == null || !part.Mesh.isReadable) continue;
+                var bones = skin.bones;
+                int j = -1;
+                for (int k = 0; k < bones.Length; k++) if (bones[k] != null && bones[k].name == bone) { j = k; break; }
+                var mesh = part.Mesh;
+                total += mesh.vertexCount;
+                if (j < 0) continue;
+                mesh.GetVertices(FaceVertices); mesh.GetBoneWeights(FaceWeights); mesh.GetBindposes(Binds);
+                if (FaceWeights.Count != FaceVertices.Count || j >= Binds.Count) continue;
+                // the bone's own space, the same in every part that names it (its bind pose)
+                var into = Binds[j];
+                found = bones[j];
+                for (int v = 0; v < FaceVertices.Count; v++)
+                {
+                    var w = FaceWeights[v];
+                    int most = w.boneIndex0; float weight = w.weight0;
+                    if (w.weight1 > weight) { most = w.boneIndex1; weight = w.weight1; }
+                    if (w.weight2 > weight) { most = w.boneIndex2; weight = w.weight2; }
+                    if (w.weight3 > weight) most = w.boneIndex3;
+                    if (most != j) continue;
+                    var p = into.MultiplyPoint3x4(FaceVertices[v]);
+                    if (float.IsNaN(p.x + p.y + p.z) || float.IsInfinity(p.x + p.y + p.z)) continue;
+                    min = Vector3.Min(min, p); max = Vector3.Max(max, p); count++;
+                }
+            }
+            FaceVertices.Clear(); FaceWeights.Clear(); Binds.Clear();
+            if (found == null || count < FaceLeast)
+            {
+                Debug.Log($"ffx portraits: {model.Root.name}'s head bone {element} moves {count} of {total} vertices: framed on its point");
+                return;
+            }
+            list.Face = count; list.FaceBone = found; list.FaceMin = min; list.FaceMax = max;
+            Debug.Log($"ffx portraits: {model.Root.name}'s face is bone {element}'s part ({count} of {total} vertices, {Vector3.Distance(min, max):F2} across)");
+        }
+
+        /// <summary>
+        /// The picture of a face part: centred on it and just holding it (<paramref name="corners"/>, its box's eight
+        /// corners as posed) and the game's head point (<paramref name="head"/>), never tighter than <see cref="FaceMinShare"/> of all of the body (<paramref name="box"/>)
+        /// and never wider than the picture it had before (<see cref="HeadFrame"/>'s limit). False when the part is outside the body or has no size.
+        /// </summary>
+        internal static bool FaceFrame(Vector3[] corners, Vector3 head, Bounds box, out Vector3 centre, out float radius) =>
+            FaceFrame(corners, head, box, out centre, out radius, out _);
+
+        /// <param name="reach">How far the part and the head point reach from <paramref name="centre"/> (what must stay drawn).</param>
+        internal static bool FaceFrame(Vector3[] corners, Vector3 head, Bounds box, out Vector3 centre, out float radius, out float reach)
+        {
+            centre = Vector3.zero; radius = 0;
+            for (int k = 0; k < 8; k++) centre += corners[k];
+            centre /= 8;
+            reach = 0;
+            for (int k = 0; k < 8; k++) reach = Mathf.Max(reach, (corners[k] - centre).sqrMagnitude);
+            reach = Mathf.Sqrt(reach);
+            // the game's head point too, when its offset takes it off the part (Ixion's is the mane's tip, the face
+            // ahead of it): the smallest sphere holding the part's sphere and the point
+            float off = Vector3.Distance(head, centre);
+            if (off > reach && !float.IsNaN(off))
+            {
+                float grown = .5f * (off + reach);
+                centre += (grown - reach) * (head - centre) / off;
+                reach = grown;
+            }
+            float whole = .30f * box.size.magnitude;
+            if (!(whole > 1e-3f) || !(reach > 1e-4f) || float.IsNaN(centre.x + centre.y + centre.z)) return false;
+            if (box.SqrDistance(centre) > .04f * box.size.sqrMagnitude) return false;
+            float h = box.size.y, w = Mathf.Max(box.size.x, box.size.z);
+            float before = h > 1.35f * w ? Mathf.Min(whole, Mathf.Max(.30f * h, .50f * w)) : whole;
+            radius = Mathf.Clamp(reach, FaceMinShare * whole, before);
+            return true;
+        }
+
+        /// <summary>
+        /// Where a battler's portrait camera looks: at a party member's head and shoulders, at a fiend's or an aeon's
+        /// head and upper body when the game gives its head point (<see cref="HeadFrame"/>), else at all of a fiend
         /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
         /// from the front), a little to one side and above.
         /// </summary>
-        private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius)
+        private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius, out float close)
         {
+            close = 0;
             var root = GameStateView.FieldPoint(a.Position);
             direction = Vector3.forward; centre = root; radius = 0;
             // the meshes say where the body is (a skeleton may hold bones far from it)
@@ -563,6 +751,17 @@ namespace FFXU.Runtime.UI.Battle
                     centre = .5f * (list.HeadBone.position + list.CrownBone.position) - .22f * radius * Vector3.up;
                 }
                 else radius = .36f * size.magnitude;
+            }
+            else if (b.HasHead && Face(model, list, GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)), box, out var faceCentre, out float faceRadius, out float faceReach))
+            {
+                // lane B28: on the part of the body the game's head point hangs on (its point 1's bone), not on all of it
+                centre = faceCentre; radius = faceRadius; close = faceReach;
+            }
+            else if (b.HasHead && HeadFrame(GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)),
+                         GameStateView.FieldPoint(new Vector3(b.HeadX, b.Feet, b.HeadZ)), box, out var headCentre, out float headRadius))
+            {
+                // a skin that cannot be read: on the head point itself
+                centre = headCentre; radius = headRadius;
             }
             else if (h > 1.35f * w)
             {

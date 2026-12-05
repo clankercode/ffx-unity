@@ -15,7 +15,8 @@ namespace FFXU.Runtime.UI.Battle
     /// end through the game's own input and checks the turn order bar, the names and the results on the way.
     /// <c>--battle-ui-shots=DIR</c> saves a picture of each stage; <c>--battle-ui-cost</c> measures what the bar and
     /// its avatars cost per frame at 60 frames a second while a target is chosen (the frame's GPU and main-thread
-    /// time with the bar against without it, and the time and the allocations of the bar's own code).
+    /// time with the bar against without it, and the time and the allocations of the bar's own code);
+    /// <c>--battle-ui-stop-after-cost</c> then ends the check there (PASS with both kinds of segment measured).
     /// <c>--battle-ui-sequence</c> saves the acting battler's avatar over consecutive frames of its action as one
     /// contact sheet, and logs which of those frames redrew it. <c>--battle-ui-hover</c> walks the command window
     /// (and one level of its sub-menus) with the game's own cursor before the first command is given: for every
@@ -788,6 +789,13 @@ namespace FFXU.Runtime.UI.Battle
                         + $"main thread {_main[1] / a - _main[0] / b:F3} ms (frame {_main[1] / a:F3} with, {_main[0] / b:F3} without); "
                         + $"the bar's own code {_own / a:F4} ms, {_ownBytes / a:F1} B allocated; frame allocations {_alloc[1] / a:F0} B with, {_alloc[0] / b:F0} B without");
                     Application.targetFrameRate = -1;
+                    // --battle-ui-stop-after-cost: the cost is the whole proof (a long battle need not be fought out, and
+                    // a run that ends on its timeout reads as a hang)
+                    if (GameSettings.Flag("battle-ui-stop-after-cost"))
+                    {
+                        Finish(_segments[1] > 0 && _segments[0] > 0, $"battle UI cost measured over {_segments[1]} segment(s) with the bar and {_segments[0]} without; stopped after the cost");
+                        return;
+                    }
                     _phase = 11; _entered = now;
                     return;
                 }

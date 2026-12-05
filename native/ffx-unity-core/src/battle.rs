@@ -237,6 +237,49 @@ pub struct Battler {
     /// Command on offer (a free row of its specials page), bit 1 an
     /// Overdrive it can pay. Left on the main page opens that page.
     pub left: u8,
+    /// Where the game puts its head (lane B28): its model's optional
+    /// position 1 (`Ch_OptposGet(chr, 1)`, what `MsGetChrHeadPos` reads),
+    /// and the height of its feet (`y` of the bottom position `+0x694`),
+    /// field space as the game computed them this update. `None` without a
+    /// model or when the model has no point 1.
+    pub head: Option<Head>,
+}
+
+/// A battler's head and feet as its model's points give them (field space,
+/// `y` down: the feet are below the head when `feet > head[1]`). Kept as the
+/// `f32`s' bits, as the game stored them (finite: [`head`] checks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Head {
+    pub head: [u32; 3],
+    pub feet: u32,
+}
+
+impl Head {
+    #[must_use]
+    pub fn at(f: [f32; 3], feet: f32) -> Self {
+        Self {
+            head: f.map(f32::to_bits),
+            feet: feet.to_bits(),
+        }
+    }
+}
+
+/// The model's optional positions (`Ch_OptposCalc`, 16 bytes each: x, y, z,
+/// and w 1 when the point exists) and its bottom position.
+const CHR_OPTPOS: u32 = 0x524;
+const CHR_OPTPOS_BOTTOM: u32 = 0x694;
+
+/// [`Battler::head`] of field character `chara` (0: none). Only the point
+/// itself counts: `Ch_OptposGet` would fall back on position 0 or the root,
+/// which is the feet of most models.
+fn head(mem: &impl Mem, chara: u32) -> Option<Head> {
+    if chara == 0 {
+        return None;
+    }
+    let p: [f32; 4] = mem.read(chara.wrapping_add(CHR_OPTPOS + 16));
+    let feet: f32 = mem.read(chara.wrapping_add(CHR_OPTPOS_BOTTOM + 4));
+    let finite = p.iter().all(|v| v.is_finite()) && feet.is_finite();
+    (finite && p[3] != 0.0).then(|| Head::at([p[0], p[1], p[2]], feet))
 }
 
 /// A command with its user and targets (a cue entry, 0x48 bytes).
@@ -474,6 +517,7 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 limit,
                 limit_max,
                 left: 0,
+                head: head(mem, chara),
             })
         })
         .collect()
@@ -736,7 +780,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
 pub const VERSION: u16 = 3;
 const HEADER: usize = 68;
-const BATTLER: usize = 56;
+const BATTLER: usize = 72;
 const GEAR: usize = 8;
 const CELL: usize = 8;
 
@@ -804,7 +848,11 @@ pub fn encode(v: &View) -> Vec<u8> {
         b.extend([x.ctb, n as u8, x.tick, 0]);
         b.extend(&x.name[..n]);
         b.resize(start + 12 + NAME_BYTES, 0);
-        b.extend([x.limit, x.limit_max, x.left, 0]);
+        b.extend([x.limit, x.limit_max, x.left, u8::from(x.head.is_some())]);
+        let h = x.head.unwrap_or(Head::at([0.0; 3], 0.0));
+        for v in [h.head[0], h.head[1], h.head[2], h.feet] {
+            b.extend(v.to_le_bytes());
+        }
         debug_assert_eq!(b.len(), start + BATTLER);
     }
     for t in v.turns.iter().chain(&v.preview_turns) {
@@ -1151,7 +1199,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([b[6], b[7]]) as usize, HEADER);
         assert_eq!((b[12], b[13], b[14], b[15]), (1, 1, 0, 3));
         assert_eq!(u32::from_le_bytes(b[16..20].try_into().unwrap()), 1 << 20);
-        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 56, 18));
+        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 72, 18));
         assert_eq!(
             b.len(),
             HEADER + 4 * BATTLER + 8 * TURNS + 12 * 18 + 4 * WINDOW_ROWS
@@ -1355,5 +1403,37 @@ mod tests {
         assert_eq!(l.cells.iter().map(|c| (c.id, c.overdrive)).collect::<Vec<_>>(), [(0x3119, true), (0xff, false), (0x3101, false)]);
         let b = encode(&v);
         assert_eq!(b[b.len() - 3 * CELL + 3] & 2, 2);
+    }
+
+    #[test]
+    fn a_battler_carries_its_models_head_point() {
+        let m = battle();
+        // the fiend's field character: point 1 set (w 1), its feet below it (y down)
+        let chara = 0x3600_0000u32;
+        m.u32(TOP + 20 * SIZE, chara);
+        let mut p = Vec::new();
+        for v in [1.5f32, -80.0, 40.0, 1.0] {
+            p.extend(v.to_le_bytes());
+        }
+        m.put(chara + CHR_OPTPOS + 16, &p);
+        m.put(chara + CHR_OPTPOS_BOTTOM + 4, &(-30.0f32).to_le_bytes());
+        // the other fiend's model has no point 1 (w 0): position 0 is not taken for it
+        let other = 0x3700_0000u32;
+        m.u32(TOP + 21 * SIZE, other);
+        m.put(other + CHR_OPTPOS, &p);
+        let v = read(&m, 0, &mut Overkills::default());
+        let at = |i: u8| v.battlers.iter().position(|x| x.index == i).unwrap();
+        assert_eq!(v.battlers[at(20)].head, Some(Head::at([1.5, -80.0, 40.0], -30.0)));
+        assert_eq!(v.battlers[at(21)].head, None, "no point 1");
+        assert_eq!(v.battlers[at(0)].head, None, "no model");
+        let b = encode(&v);
+        let r = &b[HEADER + BATTLER * at(20)..][..BATTLER];
+        assert_eq!(r[55], 1);
+        let f = |o: usize| f32::from_le_bytes(r[o..o + 4].try_into().unwrap());
+        assert_eq!((f(56), f(60), f(64), f(68)), (1.5, -80.0, 40.0, -30.0));
+        assert_eq!(b[HEADER + BATTLER * at(21) + 55], 0);
+        // a point the game has not computed (NaN) is not handed on
+        m.put(chara + CHR_OPTPOS + 20, &f32::NAN.to_le_bytes());
+        assert_eq!(read(&m, 1, &mut Overkills::default()).battlers[at(20)].head, None);
     }
 }
