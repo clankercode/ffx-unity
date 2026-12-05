@@ -6,8 +6,8 @@ using UnityEngine;
 namespace FFXU.Runtime.Effects
 {
     /// <summary>
-    /// The effects come from the game once an update, as finished vertices (no particle or emitter state), so above
-    /// 1× a burst of updates moves them in steps. This blends a capture's positions and colours from the capture shown
+    /// The effects come from the game once an update, as finished vertices (no particle or emitter state), so they move
+    /// in steps: at 30 Hz at 1× (13 updates a second in Baaj, lane B36), in bursts above 1×. This blends a capture's positions and colours from the capture shown
     /// before it, draw by draw, where the two draws are the same one: the same instance key, the n-th draw of that key,
     /// the same vertex count and the same texture. A draw with no match (just started, or its vertex count changed) is
     /// drawn as the game has it. UVs are never blended: a texture frame is the game's own (an atlas cell), and a mix of
@@ -69,11 +69,15 @@ namespace FFXU.Runtime.Effects
         /// <summary>Forgets the capture shown (a new room, or the speed back at 1×): the next one is not blended.</summary>
         internal void Reset() { _hasKept = false; Blending = false; Matched = 0; }
 
-        /// <summary>A new capture is shown: its draws are matched to the one shown before, which it then replaces.</summary>
-        internal void Begin(EffectDrawView.Frame now, bool blend)
+        /// <summary>
+        /// A new capture is shown: its draws are matched to the one shown before, which it then replaces. A matched draw
+        /// whose middle moved more than <paramref name="warp"/> since (a draw the game reused for another particle, a
+        /// teleport) is drawn as the game has it: lane B36, no smear across a jump.
+        /// </summary>
+        internal void Begin(EffectDrawView.Frame now, bool blend, float warp = float.PositiveInfinity)
         {
-            // at 1× nothing is blended, so nothing is kept either (no copy of every capture): the first capture above
-            // 1× starts afresh
+            // not blended (switched off, or 1× with --no-smooth-3d): nothing is kept either (no copy of every capture),
+            // so the first blended capture starts afresh
             if (!blend) { Reset(); return; }
             Blending = false; Matched = 0;
             _draws = now.Draws.Count; _vertices = now.VertexCount;
@@ -81,6 +85,7 @@ namespace FFXU.Runtime.Effects
             if (_hasKept && now.Update > _keptUpdate && now.Update - _keptUpdate <= MostApart)
             {
                 Matched = Match(_keptDraws, now.Draws, _match, _at, _nth);
+                if (Matched > 0 && !float.IsPositiveInfinity(warp)) Matched -= Unwarp(_keptPositions, now, _match, warp);
                 Blending = Matched > 0;
             }
             if (Blending)
@@ -125,6 +130,34 @@ namespace FFXU.Runtime.Effects
                 matched++;
             }
             return matched;
+        }
+
+        /// <summary>
+        /// Lane B36: un-matches each matched draw whose valid vertices' middle moved more than <paramref name="warp"/>
+        /// between <paramref name="before"/> and <paramref name="now"/>; returns how many it un-matched.
+        /// </summary>
+        internal static int Unwarp(Vector3[] before, EffectDrawView.Frame now, int[] match, float warp)
+        {
+            int dropped = 0;
+            float most = warp * warp;
+            for (int i = 0; i < now.Draws.Count; i++)
+            {
+                int from = match[i];
+                if (from < 0) continue;
+                var d = now.Draws[i];
+                Vector3 a = Vector3.zero, b = Vector3.zero;
+                int n = 0;
+                for (int k = 0; k < d.Vertices; k++)
+                {
+                    Vector3 p = before[from + k], q = now.Positions[d.First + k];
+                    if (!EffectDrawView.ValidPoint(p) || !EffectDrawView.ValidPoint(q)) continue;
+                    a += p; b += q; n++;
+                }
+                if (n == 0 || ((b - a) / n).sqrMagnitude <= most) continue;
+                match[i] = -1;
+                dropped++;
+            }
+            return dropped;
         }
 
         /// <summary>The blend's start per vertex for the GPU (<see cref="Starts"/>): positions and colours.</summary>

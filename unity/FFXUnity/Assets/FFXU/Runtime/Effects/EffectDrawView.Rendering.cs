@@ -106,13 +106,28 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane B27: <c>--no-frame-cursor</c> draws the newest capture each frame (the old way, for the before clip).</summary>
         internal static bool NoCursor = GameSettings.Flag("no-frame-cursor");
 
-        /// <summary>Lane B27: the effects' geometry moved between captures above 1× (positions and colours, not UVs).</summary>
+        /// <summary>Lane B27: the effects' geometry moved between captures (positions and colours, not UVs); at every speed
+        /// since lane B36.</summary>
         private readonly EffectBlend _blend = new();
         private int _usedIndices;
         // the blend last uploaded: a frame at the same moment (alpha held at 1 until the next update) uploads nothing
         private float _uploadedAlpha = -1;
         /// <summary>Lane B27: <c>--no-fx-blend</c> draws each capture's geometry as it is (the old way).</summary>
         internal static bool NoBlend = GameSettings.Flag("no-fx-blend");
+        /// <summary>
+        /// Lane B36: <c>--no-smooth-3d</c> blends the effects above 1× only, as lane B27 did (the before clip): at 1× each
+        /// capture is drawn as it is, so every effect steps at the game's update rate.
+        /// </summary>
+        internal static bool NoSmooth = GameSettings.Flag("no-smooth-3d");
+        /// <summary>Lane B36: whether the effects' geometry is blended at <paramref name="speed"/>: at every speed, unless
+        /// switched off (<see cref="NoBlend"/>), or 1× and below with <see cref="NoSmooth"/>.</summary>
+        internal static bool Blends(double speed) => !NoBlend && (!NoSmooth || UpdateCursor.Steps(speed));
+        /// <summary>
+        /// Lane B36: a matched draw whose middle moves further than this in one update (times the ticks it folds) is a jump,
+        /// not motion: the characters' warp limit. Baaj's underwater motes move 3-6 units an update and jump about 170 when
+        /// the game respawns one into the same draw; the map objects' looser 200 drew those jumps as a slide over 4 frames.
+        /// </summary>
+        internal const float WarpDistance = GameStateView.WarpDistance;
         /// <summary>Lane B27, for the checks: draws of the shown capture blended from the one before.</summary>
         internal int Blended => _blend.Blending ? _blend.Matched : 0;
         /// <summary>Lane B27, for the checks: the positions drawn this frame (the blend's while blending, else the capture's).</summary>
@@ -137,15 +152,16 @@ namespace FFXU.Runtime.Effects
 
         /// <summary>
         /// One drawn frame. <paramref name="alpha"/> is where between the last two game updates this frame is (the
-        /// characters' blend) and <paramref name="speed"/> the speed the game runs at: above 1× the capture's geometry
-        /// is blended from the capture shown before it by <paramref name="alpha"/>; at 1× it is drawn as it is.
+        /// characters' blend) and <paramref name="speed"/> the speed the game runs at: the capture's geometry is blended
+        /// from the capture shown before it by <paramref name="alpha"/> (<see cref="Blends"/>), a draw that moved more than
+        /// <see cref="WarpDistance"/> times <paramref name="span"/> excepted.
         /// </summary>
-        internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha = 1, double speed = 1)
+        internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha = 1, double speed = 1, float span = 1)
         {
             if (Disabled || !_shader) return;
             if (_level != state.World.Level) { _cursor.Reset(); _blend.Reset(); }
-            bool blend = !NoBlend && UpdateCursor.Steps(speed);
-            // back at 1× (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
+            bool blend = Blends(speed);
+            // back at 1× with --no-smooth-3d (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
             // is drawn again as the game has it, whether or not a new capture comes this frame
             if (!blend && _blend.Stop()) _pending = true;
             _newest = state.Update;
@@ -184,7 +200,7 @@ namespace FFXU.Runtime.Effects
                 CaptureChosen?.Invoke(game, state);
                 Remaster.EffectReplacements.BeginCapture();
                 Revision++;
-                if (valid) _blend.Begin(Capture, blend); else _blend.Reset();
+                if (valid) _blend.Begin(Capture, blend, WarpDistance * Mathf.Max(span, 1)); else _blend.Reset();
             }
             else if (!_pending)
             {
