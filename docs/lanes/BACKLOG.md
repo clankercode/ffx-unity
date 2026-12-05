@@ -20,6 +20,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Battle UI
 
+- **Sensor in battle** (owner, 2026-12-05 20:53: "implement sensor for battle"; "valefor has sensor so can test that
+  at the same time", save 51). A character with Sensor (weapon auto-ability, flag `0x8000` in ffx-rust
+  `crates/ffx-battle/src/gear.rs`; Valefor has it) sees a targeted fiend's HP and its help text when aiming, as in the
+  game. FFXU's own battle HUD shows no fiend HP today (B10 keeps hidden values hidden "unless the game shows them
+  (Scan or Sensor)"). Show what the game shows, where the game decides it, in FFXU's style; Scan the same way. Lane
+  B48 `sensor` (brief).
+
 Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
 Kimahri/Yuna/Rikku checks; the rest need a lane.
 
@@ -606,6 +613,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   allocations). **Group with:** the speed/animation items (effect textures, 3D objects at speed).
 
 ## Remaster look
+
+- **Falling water remastered** (owner, 2026-12-05 20:54, after reporting the waterfall flashing in the Valefor and
+  Garuda battle, save 51: "we should consider the waterfall an opportunity to remaster those parts of the game, too
+  (falling water generally might be a good scope)"). Waterfalls, falls and spouts in fields and battle scenes, in the
+  Remastered look: flowing water with foam, mist and spray where it lands, smooth at every game speed and
+  frame rate. Classic stays the game's own. The flashing at ×1.5/×2 goes to lane always-1x first; its report lists
+  what the falling water is made of (meshes, UV scroll, texture frames, effects), and the brief starts from that.
+  Same family as the underwater look and the foliage lanes; a choice gallery (water styles) before building.
 
 - **Recreated trees and bushes on Besaid (foliage approach C)** (owner's pick in the foliage gallery, 2026-12-05
   evening: approach A+B for now, and "Yes, as a later lane" for C). New tree and bush models placed where the game's
