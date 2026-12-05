@@ -34,7 +34,13 @@ namespace FFXU.Tests
         [TestCase(0x4000u, TestName = "name entry")]
         [TestCase(0x20000u, TestName = "the battle results")]
         [TestCase(0x80000u, TestName = "the sphere grid's board")]
-        [TestCase(0x400000u, TestName = "the 0x800000 menu")]
+        [TestCase(0x400000u, TestName = "menu mode 0x800000's slot")]
+        [TestCase(0x8000u, TestName = "the game's save menu")]
+        [TestCase(0x10000u, TestName = "the game's load menu")]
+        [TestCase(0x4001u, TestName = "name entry beside the main window's slot")]
+        [TestCase(0x1002u, TestName = "a shop beside a field menu bit")]
+        [TestCase(0x8002u, TestName = "the save menu over the main menu")]
+        [TestCase(0x80002u, TestName = "the sphere grid's board over the main menu")]
         [TestCase(0u, TestName = "no menu")]
         public void TheBackdropStaysOffOtherScreens(uint mask)
         {
@@ -92,6 +98,33 @@ namespace FFXU.Tests
             noSave.Save.Valid = false;
             noSave.Menus.MainMask = 0x2;
             Assert.That(FieldMenuBackdrop.Shows(noSave, false, false), Is.False, "no field menu without a game in play");
+        }
+
+        [Test]
+        public void ABackdropThatStartsCutsTheOtherBackdropsGlass()
+        {
+            // the Esc menu closed back onto the field menu: its glass eases out while the field's starts
+            var esc = new PcMenuBackdrop(new UnityEngine.UIElements.VisualElement());
+            var field = new PcMenuBackdrop(new UnityEngine.UIElements.VisualElement());
+            try
+            {
+                esc.EaseOutForTest(.8f);
+                field.Start();
+                Assert.That(esc.GlassFade, Is.EqualTo(0f), "one glass at a time, not two stacked for the fade");
+                Assert.That(esc.GlassTarget, Is.EqualTo(0f));
+                field.Stop();
+                // and the other way: the Esc menu opened just after the field menu closed
+                field.EaseOutForTest(.5f);
+                esc.Start();
+                Assert.That(field.GlassFade, Is.EqualTo(0f));
+                esc.Stop();
+                // a menu reopened while its own glass eases out keeps it (its open starts again from the still)
+                esc.EaseOutForTest(.5f);
+                esc.Start();
+                Assert.That(esc.GlassFade, Is.EqualTo(.5f));
+                esc.Stop();
+            }
+            finally { esc.Dispose(); field.Dispose(); }
         }
 
         [Test]
