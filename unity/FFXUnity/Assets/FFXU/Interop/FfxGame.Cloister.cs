@@ -59,6 +59,7 @@ namespace FFXU.Interop
         public ushort StartedRoom;
         public byte StepIndex;
         public byte StepCount;
+        public byte ChestBits;
         public uint Visit;
         public uint VCount;
 
@@ -106,6 +107,7 @@ namespace FFXU.Interop
             state.StartedRoom = U16(bytes, 26);
             state.StepIndex = bytes[28];
             state.StepCount = bytes[29];
+            state.ChestBits = bytes[30];
             state.Visit = U32(bytes, 32);
             state.VCount = U32(bytes, 36);
             return true;
