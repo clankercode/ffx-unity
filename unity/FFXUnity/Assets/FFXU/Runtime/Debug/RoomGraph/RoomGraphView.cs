@@ -562,11 +562,24 @@ namespace FFXU.Runtime.DebugTools
             bar.Add(_statsLabel);
 
             _searchField = new TextField { name = "room-graph-search" };
-            _searchField.style.width = 230;
+            _searchField.style.width = 240;
             _searchField.style.height = 28;
             _searchField.style.marginRight = 12;
+            _searchField.style.marginTop = _searchField.style.marginBottom = 0;
             _searchField.style.fontSize = 13;
             _searchField.textEdition.placeholder = "Search place, level, or map #…";
+            if (_searchField.Q(className: TextField.inputUssClassName) is { } searchInput)
+            {
+                searchInput.style.backgroundColor = (Color)new Color32(0x16, 0x36, 0x42, 255);
+                searchInput.style.color = TextCream;
+                searchInput.style.borderTopWidth = searchInput.style.borderBottomWidth = searchInput.style.borderLeftWidth = searchInput.style.borderRightWidth = 1;
+                searchInput.style.borderTopColor = searchInput.style.borderBottomColor = searchInput.style.borderLeftColor = searchInput.style.borderRightColor = BarBorderColor;
+                searchInput.style.borderTopLeftRadius = searchInput.style.borderTopRightRadius = searchInput.style.borderBottomLeftRadius = searchInput.style.borderBottomRightRadius = 4;
+                searchInput.style.paddingLeft = 8; searchInput.style.paddingRight = 8;
+                searchInput.style.paddingTop = 2; searchInput.style.paddingBottom = 2;
+                searchInput.style.unityTextAlign = TextAnchor.MiddleLeft;
+                searchInput.style.fontSize = 13;
+            }
             _searchField.RegisterValueChangedCallback(e => OnSearchChanged(e.newValue));
             _searchField.RegisterCallback<KeyDownEvent>(e =>
             {
@@ -1061,10 +1074,19 @@ namespace FFXU.Runtime.DebugTools
             Vector2 size = CanvasSize();
             float cardW = 300f;
             float estH = 95f + (_hoverExitsBox != null ? _hoverExitsBox.childCount * 17f : 0f);
-            float x = _hoverPointer.x + 18f;
-            float y = _hoverPointer.y + 18f;
-            if (x + cardW > size.x - 10f) x = _hoverPointer.x - cardW - 18f;
-            if (y + estH > size.y - 10f) y = _hoverPointer.y - estH - 14f;
+            // Offset cleanly clear of the node dot and its short-name label below it.
+            float x = _hoverPointer.x + 22f;
+            float y = _hoverPointer.y - estH - 18f;
+            if (y < 10f) y = _hoverPointer.y + 30f;
+            if (x + cardW > size.x - 10f) x = _hoverPointer.x - cardW - 22f;
+            if (y + estH > size.y - 10f) y = size.y - estH - 10f;
+            // Avoid overlapping the bottom-right details card when both are visible.
+            if (DetailsCardVisible && x + cardW > size.x - 344f && y + estH > size.y - 320f)
+            {
+                float altX = _hoverPointer.x - cardW - 24f;
+                if (altX >= 10f) x = altX;
+                else y = Mathf.Max(10f, size.y - 340f - estH);
+            }
             x = Mathf.Clamp(x, 10f, Mathf.Max(10f, size.x - cardW - 10f));
             y = Mathf.Clamp(y, 10f, Mathf.Max(10f, size.y - estH - 10f));
             _hoverCard.style.left = x;
@@ -1551,7 +1573,7 @@ namespace FFXU.Runtime.DebugTools
                 _regionLabels.Add(lbl);
             }
 
-            float headerFontSize = Mathf.Clamp(8.5f + _zoom * 4.5f, 9.5f, 14.5f);
+            float headerFontSize = Mathf.Clamp(7.5f + _zoom * 4.8f, 8.5f, 14.5f);
             float headerH = Mathf.Clamp(RoomGraphLayout.HeaderHeight * _zoom, 15f, 34f);
 
             for (int i = 0; i < _regionLabels.Count; i++)
@@ -1621,9 +1643,9 @@ namespace FFXU.Runtime.DebugTools
                 bool priority = map == _currentMap || map == _selectedMap || map == _hoveredMap;
                 string shortText = map == _currentMap
                     ? $"★ {room.ShortName} (#{map})"
-                    : (room.ShortName.Length > 22 ? room.ShortName.Substring(0, 21) + "…" : room.ShortName);
-                float estW = Mathf.Clamp(shortText.Length * (roomFontSize * 0.56f) + 10f, 38f, 175f);
-                float estH = roomFontSize + 5f;
+                    : (room.ShortName.Length > 24 ? room.ShortName.Substring(0, 23) + "…" : room.ShortName);
+                float estW = Mathf.Clamp(EstimateLabelWidth(shortText, roomFontSize) + 14f, 44f, 200f);
+                float estH = roomFontSize + 6f;
                 float lx = Mathf.Clamp(sp.x - estW * 0.5f, 4f, Mathf.Max(4f, viewSize.x - estW - 4f));
                 float ly = sp.y + nodeR + 3f;
                 var rect = new Rect(lx - 2f, ly - 1f, estW + 4f, estH + 2f);
@@ -1653,6 +1675,17 @@ namespace FFXU.Runtime.DebugTools
 
             for (int i = used; i < _roomLabels.Count; i++) Ui.Show(_roomLabels[i], false);
             _lastLabelSyncMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        }
+
+        private static float EstimateLabelWidth(string text, float fontSize)
+        {
+            float w = 0f;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                w += c > 0x2E7F ? fontSize * 1.05f : (char.IsUpper(c) ? fontSize * 0.68f : fontSize * 0.58f);
+            }
+            return w;
         }
 
         private bool OverlapsAny(Rect r)

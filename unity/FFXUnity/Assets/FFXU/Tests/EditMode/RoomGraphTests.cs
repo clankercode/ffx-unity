@@ -173,6 +173,8 @@ namespace FFXU.Tests
             var model = RoomGraphData.ParseCatalogueAndExits(catalogue, exits, "us", "test-key");
             Assert.That(model.Rooms.Count, Is.EqualTo(2));
             Assert.That(model.RoomsByMap[70].Place, Is.EqualTo("Besaid - Beach"));
+            Assert.That(model.RoomsByMap[70].ShortName, Is.EqualTo("Beach"));
+            Assert.That(new RoomNode(1, "bsil0000", "/map/bsil/bsil00/", "bsil", "Area・Harbour", "besaid").ShortName, Is.EqualTo("Harbour"));
             Assert.That(model.RoomsByMap[71].Place, Is.EqualTo("Besaid - Beach"), "falls back to level place");
             Assert.That(model.RoomsByMap[70].RegionId, Is.EqualTo("besaid"));
             Assert.That(model.Edges.Count, Is.EqualTo(1));

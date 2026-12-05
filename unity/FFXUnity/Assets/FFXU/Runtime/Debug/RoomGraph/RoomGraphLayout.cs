@@ -144,7 +144,7 @@ namespace FFXU.Runtime.DebugTools
             int n = Math.Max(1, roomCount);
             int cols = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(n * 1.35)));
             int rows = Math.Max(1, (int)Math.Ceiling((double)n / cols));
-            float titleMinW = Math.Max(MinBoxWidth, title.Length * 10.5f + 44f);
+            float titleMinW = Math.Max(MinBoxWidth, title.Length * 13.5f + 48f);
             float w = Math.Max(titleMinW, cols * NodeSpacing + PadX * 2f);
             float h = Math.Max(MinBoxHeight, rows * NodeSpacing + PadTop + PadBottom);
             return new Vector2(w, h);
@@ -287,20 +287,20 @@ namespace FFXU.Runtime.DebugTools
                 pos[idx] = ClampToRect(new Vector2(x + jitterX, y + jitterY), inner);
             }
 
-            // Deterministic Fruchterman-Reingold force relaxation.
+            // Deterministic Fruchterman-Reingold force relaxation with balanced interior distribution.
             float area = inner.width * inner.height;
-            float ideal = Mathf.Clamp(Mathf.Sqrt(area / n) * 0.82f, 30f, 76f);
+            float ideal = Mathf.Clamp(Mathf.Sqrt(area / n) * 0.78f, 30f, 72f);
             float idealSq = ideal * ideal;
-            float initialTemp = Math.Max(10f, Math.Min(inner.width, inner.height) * 0.25f);
+            float initialTemp = Math.Max(8f, Math.Min(inner.width, inner.height) * 0.20f);
             var disp = new Vector2[n];
 
             for (int iter = 0; iter < ForceIterations; iter++)
             {
                 float t = 1f - (float)iter / ForceIterations;
-                float temp = Math.Max(1.5f, initialTemp * t);
+                float temp = Math.Max(1.2f, initialTemp * t);
                 Array.Clear(disp, 0, n);
 
-                // Repulsion between all pairs in the region.
+                // Moderated repulsion between pairs so disconnected nodes spread across the box instead of pinning to walls.
                 for (int i = 0; i < n; i++)
                 {
                     for (int j = i + 1; j < n; j++)
@@ -318,7 +318,7 @@ namespace FFXU.Runtime.DebugTools
                         {
                             dir = delta / dist;
                         }
-                        float force = idealSq / dist;
+                        float force = (0.48f * idealSq) / dist;
                         Vector2 push = dir * force;
                         disp[i] += push;
                         disp[j] -= push;
@@ -336,22 +336,22 @@ namespace FFXU.Runtime.DebugTools
                         Vector2 delta = pos[j] - pos[i];
                         float dist = delta.magnitude;
                         if (dist < 0.01f) continue;
-                        float force = (dist * dist) / (ideal * 0.72f);
+                        float force = (dist * dist) / (ideal * 0.90f);
                         Vector2 pull = (delta / dist) * force;
                         disp[i] += pull;
                         disp[j] -= pull;
                     }
                 }
 
-                // Gentle gravity toward box centre (or toward the edge facing a cross-region neighbour).
+                // Interior gravity (stronger for isolated nodes) and gentle border affinity for cross-region gateways.
                 for (int i = 0; i < n; i++)
                 {
                     Vector2 target = crossCount[i] > 0
                         ? new Vector2(
-                            inner.center.x + crossDir[i].x * inner.width * 0.42f,
-                            inner.center.y + crossDir[i].y * inner.height * 0.42f)
+                            inner.center.x + crossDir[i].x * inner.width * 0.38f,
+                            inner.center.y + crossDir[i].y * inner.height * 0.38f)
                         : inner.center;
-                    float weight = crossCount[i] > 0 ? 0.18f : (adj[i].Count == 0 ? 0.08f : 0.04f);
+                    float weight = crossCount[i] > 0 ? 0.24f : (adj[i].Count == 0 ? 0.26f : 0.12f);
                     disp[i] += (target - pos[i]) * weight;
                 }
 
