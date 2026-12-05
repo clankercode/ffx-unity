@@ -34,11 +34,26 @@ namespace FFXU.Runtime.UI.Battle
 
         private readonly bool _classic;
         private int _metaKey = -1;
+        private bool _aiming;
         private string _statusCache = "";
         private string _helpCache = "";
         private bool _scanShown;
         private int _scanKey = -1;
         private string _scanNameCache = "", _scanHelpCache = "", _scanImmCache = "";
+        // the decoded texts and the native arrays they came from (SensorState keeps an array while its bytes stay)
+        private string? _textLanguage;
+        private byte[]? _helpSrc;
+        private string _helpText = "";
+        private readonly List<byte[]> _statusSrc = new List<byte[]>();
+        private bool _statusSrcValid;
+        private string _statusText = "";
+        private byte[]? _scanNameSrc, _scanHelpSrc;
+        private int _scanNameActor = -1;
+        private string _scanNameText = "", _scanHelpText = "";
+        private readonly List<byte[]> _scanImmSrc = new List<byte[]>();
+        private bool _scanImmSrcValid;
+        private string _scanImmText = "";
+        private readonly byte[] _scanMasks = new byte[4];
 
         /// <summary>For checks: the aiming Sensor help text shown right now ("" none).</summary>
         internal string ShownHelp => _helpCache;
@@ -129,17 +144,18 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Resets the help box back to normal command-help mode when not targeting.</summary>
         internal void ClearTargetHelp()
         {
+            // the aim's own state is undone once, whatever the aim showed: an aim that showed nothing hid the help
+            // label too (its "nothing" key is not "never aimed"), so leaving it must show the label again
+            if (!_aiming) return;
+            _aiming = false;
             _helpCache = "";
             ShownMeta = "";
-            if (_metaKey != 0)
-            {
-                _metaKey = 0;
-                _statusCache = "";
-                Ui.Show(_metaBox, false);
-                Ui.Show(_helpLabel, true);
-                _helpBox.EnableInClassList("battle-help-sensor", false);
-                _helpLabel.EnableInClassList("battle-help-sensor-text", false);
-            }
+            _metaKey = -1;
+            _statusCache = "";
+            Ui.Show(_metaBox, false);
+            Ui.Show(_helpLabel, true);
+            _helpBox.EnableInClassList("battle-help-sensor", false);
+            _helpLabel.EnableInClassList("battle-help-sensor-text", false);
         }
 
         /// <summary>
@@ -148,20 +164,42 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         internal bool RenderTargetHelp(UiText text, SensorState sensor)
         {
+            _aiming = true;
             bool showInfo = sensor.ShowInfo;
-            string help = sensor.ShowHelp && sensor.TargetHelp.Length > 0 ? text.Raw(sensor.TargetHelp) : "";
+            // SensorState keeps the same arrays while the bytes don't change: decode and join only when one did (or
+            // the language did), not each frame of an aim
+            if (!ReferenceEquals(_textLanguage, text.Language))
+            {
+                _textLanguage = text.Language;
+                _helpSrc = null;
+                _statusSrc.Clear();
+                _statusSrcValid = false;
+            }
+            byte[] helpBytes = sensor.ShowHelp ? sensor.TargetHelp : Array.Empty<byte>();
+            if (!ReferenceEquals(helpBytes, _helpSrc))
+            {
+                _helpSrc = helpBytes;
+                _helpText = helpBytes.Length > 0 ? text.Raw(helpBytes) : "";
+            }
+            string help = _helpText;
             _helpCache = help;
 
-            string statuses = "";
-            if (showInfo && sensor.TargetStatuses.Count > 0)
+            var statusBytes = showInfo ? sensor.TargetStatuses : (IReadOnlyList<byte[]>)Array.Empty<byte[]>();
+            if (!_statusSrcValid || !SameArrays(statusBytes, _statusSrc))
             {
-                for (int i = 0; i < sensor.TargetStatuses.Count; i++)
+                _statusSrcValid = true;
+                _statusSrc.Clear();
+                string joined = "";
+                for (int i = 0; i < statusBytes.Count; i++)
                 {
-                    string s = text.Raw(sensor.TargetStatuses[i]);
+                    _statusSrc.Add(statusBytes[i]);
+                    string s = text.Raw(statusBytes[i]);
                     if (s.Length == 0) continue;
-                    statuses = statuses.Length == 0 ? s : statuses + "  ·  " + s;
+                    joined = joined.Length == 0 ? s : joined + "  ·  " + s;
                 }
+                _statusText = joined;
             }
+            string statuses = _statusText;
 
             int elemBits = showInfo
                 ? (sensor.TargetWeak | (sensor.TargetAbsorb << 4) | (sensor.TargetImmune << 8) | (sensor.TargetHalf << 12))
@@ -249,17 +287,43 @@ namespace FFXU.Runtime.UI.Battle
             }
             if (!open) return;
 
-            string name = sensor.ScanName.Length > 0
-                ? text.Raw(sensor.ScanName)
-                : BattleHudView.Name(s, text, sensor.ScanActor);
-            string help = sensor.ScanHelp.Length > 0 ? text.Raw(sensor.ScanHelp) : "";
-            string imm = "";
-            for (int i = 0; i < sensor.ScanImmunities.Count; i++)
+            // decode and join only when the native arrays (or the language) changed, not each frame the popup is up
+            if (!ReferenceEquals(_textLanguage, text.Language))
             {
-                string line = text.Raw(sensor.ScanImmunities[i]);
-                if (line.Length == 0) continue;
-                imm = imm.Length == 0 ? line : imm + "  ·  " + line;
+                _textLanguage = text.Language;
+                _helpSrc = null;
+                _statusSrcValid = false;
+                _scanNameSrc = _scanHelpSrc = null;
+                _scanImmSrcValid = false;
             }
+            if (!ReferenceEquals(sensor.ScanName, _scanNameSrc) || sensor.ScanActor != _scanNameActor)
+            {
+                _scanNameSrc = sensor.ScanName;
+                _scanNameActor = sensor.ScanActor;
+                _scanNameText = sensor.ScanName.Length > 0
+                    ? text.Raw(sensor.ScanName)
+                    : BattleHudView.Name(s, text, sensor.ScanActor);
+            }
+            if (!ReferenceEquals(sensor.ScanHelp, _scanHelpSrc))
+            {
+                _scanHelpSrc = sensor.ScanHelp;
+                _scanHelpText = sensor.ScanHelp.Length > 0 ? text.Raw(sensor.ScanHelp) : "";
+            }
+            if (!_scanImmSrcValid || !SameArrays(sensor.ScanImmunities, _scanImmSrc))
+            {
+                _scanImmSrcValid = true;
+                _scanImmSrc.Clear();
+                string joined = "";
+                for (int i = 0; i < sensor.ScanImmunities.Count; i++)
+                {
+                    _scanImmSrc.Add(sensor.ScanImmunities[i]);
+                    string line = text.Raw(sensor.ScanImmunities[i]);
+                    if (line.Length == 0) continue;
+                    joined = joined.Length == 0 ? line : joined + "  ·  " + line;
+                }
+                _scanImmText = joined;
+            }
+            string name = _scanNameText, help = _scanHelpText, imm = _scanImmText;
 
             int key = HashCode.Combine(sensor.ScanActor, sensor.ScanHp, sensor.ScanMaxHp, sensor.ScanStr, sensor.ScanMag,
                 sensor.ScanWeak, sensor.ScanAbsorb, (sensor.ScanImmune << 4) | sensor.ScanHalf);
@@ -277,12 +341,13 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Text(_scanStr, sensor.ScanStr.ToString());
             Ui.Text(_scanMag, sensor.ScanMag.ToString());
 
-            byte[] masks = { sensor.ScanWeak, sensor.ScanAbsorb, sensor.ScanImmune, sensor.ScanHalf };
+            _scanMasks[0] = sensor.ScanWeak; _scanMasks[1] = sensor.ScanAbsorb;
+            _scanMasks[2] = sensor.ScanImmune; _scanMasks[3] = sensor.ScanHalf;
             for (int r = 0; r < 4; r++)
             {
                 for (int e = 0; e < 4; e++)
                 {
-                    bool lit = (masks[r] & SensorModel.Elements[e].Bit) != 0;
+                    bool lit = (_scanMasks[r] & SensorModel.Elements[e].Bit) != 0;
                     _scanLamps[r][e].EnableInClassList("scan-elem-on", lit);
                 }
             }
@@ -290,6 +355,15 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Show(_scanImmunityBox, imm.Length > 0);
             Ui.Text(_scanImmunities, imm);
             Ui.Text(_scanHelp, help);
+        }
+
+        /// <summary>The same arrays (by reference) in the same order: SensorState kept every one of them.</summary>
+        private static bool SameArrays(IReadOnlyList<byte[]> now, List<byte[]> was)
+        {
+            if (now.Count != was.Count) return false;
+            for (int i = 0; i < now.Count; i++)
+                if (!ReferenceEquals(now[i], was[i])) return false;
+            return true;
         }
     }
 }
