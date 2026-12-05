@@ -70,12 +70,13 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (m.Window >= MessageWindows.Count || m.State != 2) continue;
                 var frame = _windows.Frames[m.Window];
-                string drawn = MessageView.Clean(ui.GameText.Message(s, m));
+                string raw = ui.GameText.Message(s, m);
+                string drawn = MessageView.Clean(raw);
                 string stored = MessageView.Clean(ui.GameText.Decoded(m.Text));
                 string key = $"{m.Window}:{stored}";
                 if (!_seen.Add(key)) continue;
                 Debug.Log($"ffx: albhed: window {m.Window} al-bhed {frame.AlBhed} letters 0x{_windows.AlBhedLetters:x7}"
-                    + $"{(_windows.AlBhedForced ? " (forced)" : "")}: drawn \"{drawn.Replace('\n', ' ')}\" stored \"{stored.Replace('\n', ' ')}\"");
+                    + $"{(_windows.AlBhedForced ? " (forced)" : "")}: drawn \"{drawn.Replace('\n', ' ')}\" raw \"{raw.Replace('\n', ' ')}\" stored \"{stored.Replace('\n', ' ')}\"");
                 if (!frame.AlBhed) continue;
                 bool allKnown = _windows.AlBhedLetters == 0x03ff_ffff;
                 if (!allKnown && drawn == stored && HasLetters(stored))

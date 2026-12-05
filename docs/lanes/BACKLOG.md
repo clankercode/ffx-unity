@@ -120,6 +120,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      back to the id in hex for any id with no name. Treat the game's empty ids as blank rows (not selectable),
      and keep the hex fallback for development builds only.
   **Group with:** the CTB framing and Overdrive items above (one battle-UI lane after agy1's `battle-ui-3`).
+- **Battle subtitle overlaps the party panel** (review of B47, 2026-12-06). At 1280×720 the bottom-centre
+  battle subtitle's right edge overlaps FFXU's party panel by about 25 px. It is drawn on top and stays readable.
+  Not a placement bug. A battle-HUD follow-up: shorten or inset the subtitle so it clears the panel at 16:9.
 - **Battle status lines are not shown** (owner, 2026-12-04: "Stole Grenade" never appears). The game shows a
   one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
   Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
@@ -639,6 +642,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
   no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
   keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
+  **Landed 1458816** (owner check 50). Left from its review: R6's foliage and grass shaders don't mirror
+  `FFXU_SHADOWS` yet (lane R9 `flora` owns those files now); `luca06`'s shadow wasn't pictured (no player control
+  there); the Kilika walk self-check failed at (0,0,0) while the room shot passed; OpenGL Core cost wasn't measured.
   **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
   quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
