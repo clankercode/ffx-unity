@@ -15,7 +15,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   the preview images, probably because of its tail, but also the bg colour kinda blends in"). Pick each enemy
   portrait's background darker, and away from the fiend's own colours (for example, from the portrait's average hue,
   turned opposite and darkened). Klikk's tail also fills the frame: check its head framing with the owner's save 32
-  (`.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`, read-only).
+  (`.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`, read-only). The owner also asks for an outline drawn
+  around the enemy inside its CTB icon (the turn-order portrait), so a fiend like Klikk reads against any background.
 - **Greyed-out commands: the hover shows no change** (owner: the highlight, the yellow left border, the colour change
   and the arrow look the same on a greyed-out row as on a live one, so it's hard to tell you're on one). Grey and
   wash out those indicators too on a locked row.
