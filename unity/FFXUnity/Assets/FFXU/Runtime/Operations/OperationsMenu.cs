@@ -64,6 +64,9 @@ namespace FFXU.Runtime.Operations
             Instance = this;
             _local = (row, confirm) => { _cursor = row; if (confirm) Change(row, 1); else Present(); };
             BuiltInRows.Register();
+            // lane B44: the operations menu in the debug launcher (~)
+            DebugTools.LauncherEntries.Add("operations", "Operations menu (\\ \\)", "Camera modes, game speed, pause and step, save and load.",
+                () => { if (GameHost.Instance is { } host) Show(host); });
             _previousClaim = PcMenuRouting.EscapeClaimed;
             // F10 opens Settings over anything but a screen that claimed Escape: this menu is one while it is open
             _claim = () => Open || _previousClaim?.Invoke() == true;
