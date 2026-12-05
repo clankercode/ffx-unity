@@ -1,8 +1,11 @@
 using System;
 using System.Text;
+using FFXU.Api;
+using FFXU.Runtime;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace FFXU.Tests
 {
@@ -70,7 +73,7 @@ namespace FFXU.Tests
             Assert.AreEqual(((short?)8, 1, 0x671u, (Vector3?)null), (c.Shots[0].Id, c.Shots[0].Ids, c.Shots[0].Label, c.Shots[0].Place));
             Assert.AreEqual("Ifrit", c.Shots[1].Name);
             Assert.AreEqual((0x6cbu, (short?)null, 0), (c.Shots[2].Label, c.Shots[2].Id, c.Shots[2].Ids));
-            Assert.AreEqual("Default", c.Shots[2].Name);
+            Assert.AreEqual("Party", c.Shots[2].Name);
             Assert.AreEqual(new Vector3(-38.17f, -22.49f, -73.07f), c.Shots[2].Place);
         }
 
@@ -115,7 +118,7 @@ namespace FFXU.Tests
         [Test]
         public void ShotsAreNamedByTheirCase()
         {
-            Assert.AreEqual("Default", BattleCameras.NameOf(null));
+            Assert.AreEqual("Party", BattleCameras.NameOf(null));
             Assert.AreEqual("Valefor", BattleCameras.NameOf(8));
             Assert.AreEqual("Ifrit", BattleCameras.NameOf(9));
             Assert.AreEqual("Anima", BattleCameras.NameOf(13));
@@ -131,6 +134,81 @@ namespace FFXU.Tests
             var c = new BattleCameras();
             Assert.IsFalse(c.PickShot(null, 0));
             Assert.IsFalse(c.PickShot(null, -1), "nor auto");
+        }
+
+        [Test]
+        public void AStepWalksTheListAndBackToAuto()
+        {
+            Assert.AreEqual(-1, BattleCameraBar.Auto);
+            // next: auto, the first, ..., the last, auto again
+            Assert.AreEqual(0, BattleCameraBar.Stepped(BattleCameraBar.Auto, 3, 1));
+            Assert.AreEqual(1, BattleCameraBar.Stepped(0, 3, 1));
+            Assert.AreEqual(2, BattleCameraBar.Stepped(1, 3, 1));
+            Assert.AreEqual(-1, BattleCameraBar.Stepped(2, 3, 1), "past the last camera: auto");
+            // previous: auto, the last, ..., the first, auto again
+            Assert.AreEqual(2, BattleCameraBar.Stepped(-1, 3, -1));
+            Assert.AreEqual(1, BattleCameraBar.Stepped(2, 3, -1));
+            Assert.AreEqual(0, BattleCameraBar.Stepped(1, 3, -1));
+            Assert.AreEqual(-1, BattleCameraBar.Stepped(0, 3, -1), "before the first camera: auto");
+            // no step, no list, a pick the list no longer has
+            Assert.AreEqual(1, BattleCameraBar.Stepped(1, 3, 0));
+            Assert.AreEqual(-1, BattleCameraBar.Stepped(1, 0, 1), "no cameras: auto");
+            Assert.AreEqual(0, BattleCameraBar.Stepped(5, 3, 1));
+            Assert.AreEqual(2, BattleCameraBar.Stepped(5, 3, -1));
+        }
+
+        [Test]
+        public void TheToolbarIsDrawnOnlyWhileACameraShowsOrOneIsPicked()
+        {
+            var s = new Snapshot();
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, -1, false, false), "outside a battle");
+            s.World.Battle = true;
+            Assert.IsFalse(BattleCameraBar.Shown(false, s, true, 0, -1, false, false), "the setting is off");
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, false, 0, -1, false, false), "this battle has no list");
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, -1, -1, false, false), "an action's own camera");
+            Assert.IsTrue(BattleCameraBar.Shown(true, s, true, 0, -1, false, false), "the game's own camera shows");
+            Assert.IsTrue(BattleCameraBar.Shown(true, s, true, -1, 1, false, false), "a pick is held through an action");
+            Assert.IsTrue(BattleCameraBar.Shown(true, s, true, -1, -1, true, false), "a pick waits for the game to be idle");
+            // message windows, the status line, the game's menus, the battle's end and the PC menu hide it
+            s.Messages.Add(new Message());
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "a message window");
+            s.Messages.Clear();
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, true), "the status line");
+            s.Menus.EscMenu = true;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the PC menu");
+            s.Menus.EscMenu = false;
+            s.Menus.MainMask = 1;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "one of the game's menus");
+            s.Menus.MainMask = 0;
+            s.Menus.BattleEnd.Open = true;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the battle's end");
+        }
+
+        [Test]
+        public void TheCommandLineTurnsItOnForARunOnly()
+        {
+            Assert.IsNull(BattleCameraBar.ForcedSetting(null, false));
+            Assert.IsTrue(BattleCameraBar.ForcedSetting("on", false));
+            Assert.IsFalse(BattleCameraBar.ForcedSetting("off", true), "off is off, even for the self-test");
+            Assert.IsTrue(BattleCameraBar.ForcedSetting(null, true), "the self-test turns it on");
+            // the default is off; a run's override is not the saved setting
+            var saved = new UserSettings();
+            Assert.IsFalse(saved.BattleCameras);
+            Assert.IsTrue(saved.WithOverrides(name => name == "battle-cameras" ? "on" : null, _ => false).BattleCameras);
+            Assert.IsFalse(new UserSettings { BattleCameras = true }.WithOverrides(name => name == "battle-cameras" ? "off" : null, _ => false).BattleCameras);
+            Assert.IsTrue(new UserSettings { BattleCameras = true }.WithOverrides(_ => null, _ => false).BattleCameras);
+        }
+
+        [Test]
+        public void TheStepKeyIsFfxuSOwn()
+        {
+            var prefs = new UserSettings();
+            Assert.AreEqual(Key.Period, FfxuKeys.KeyOf(prefs, FfxuAction.CameraNext));
+            // the game never gets it, and no game action may be bound to it: the command window keeps its keys
+            Assert.IsTrue(GameInput.OwnKey(Key.Period));
+            Assert.AreEqual("FFXU: Battle camera: next", FfxuKeys.GameConflict(prefs, 0x34), "period, DIK 0x34");
+            // the Controls page lists it with the pad's button, as the room map's
+            Assert.AreEqual(".  ·  L3", FfxuKeys.Shown(prefs, FfxuAction.CameraNext));
         }
     }
 }

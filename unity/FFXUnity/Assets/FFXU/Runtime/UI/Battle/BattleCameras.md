@@ -113,19 +113,34 @@ is read, every one of the eight picks shows at its own place, a command's own ca
 back when it ends, auto returns the game's own view, and a reader that stops reading gets the game's own view back
 without asking.
 
-## The toolbar (step 4)
+## The toolbar
 
-Settings › Battle › "Battle camera controls" (Off by default). With it on, a small indicator sits at the top
-middle of the battle view. Hovering or clicking it opens a slim bar with previous, next, "Camera N / M" and Auto.
-There are pad and keyboard keys to step (`GameInput`, with defaults). It hides during message windows, cutscenes
-and while an action plays (nothing of the list is showing), and it never takes the command window's keys. With the
-setting Off nothing is read, nothing is written to the game and no bar is drawn.
+Settings › Game › "Battle camera controls" (Off by default; `--battle-cameras=on|off` for a run, and
+`--selftest-battle-cameras` turns it on for its check). The brief names a Settings › Battle page; the game's Settings has
+none, so the row sits on the Game page with the other battle rules.
+
+- **The indicator.** With the setting on, a small tab hangs from the top middle of a battle once its list is read and a
+  camera of the list shows: "Camera 3 / 9", or "Camera · auto". Hovering it, or clicking it, opens a slim bar under it:
+  previous (◂), "3 / 9   Ifrit" (the camera's number of the total, and who it was made for: Party, Valefor, Ifrit, Ixion,
+  Shiva, Bahamut, Anima, Yojimbo, the Magus Sisters), next (▸, with the key that does the same and the pad's) and Auto.
+  The bar closes 0.6 s after the pointer leaves it unless a click on the indicator pinned it (a second click unpins it).
+- **Stepping.** "." steps forward (Settings › Controls, "Battle camera: next", rebindable there) and the pad's L3 does
+  the same; the bar's first button steps back. A step walks the list round, and past its last camera back to auto.
+- **Hidden.** Nothing is drawn while the setting is off; the battle has no list (below); a message window or the status
+  line ("Stole Grenade!") is on; one of the game's menus or the PC menu is open; the battle ends; or an action's own
+  camera is on with nothing picked (a cutscene too). A pick held stays listed through an action, with "…" while its
+  request waits for the game to be idle.
+- **The command window keeps its keys.** The step key is FFXU's own (lane B54's table: always withheld from the game,
+  and no game action can be bound to it), and the game's default table binds nothing to it. The pad's L3 is unbound in
+  the game. The toolbar sends the game nothing: a step only asks the native side for a camera.
+- **Off is as without FFXU.** With the setting off nothing is read (the native module sleeps without a reader), nothing
+  is written and no toolbar is drawn; the step key does nothing.
 
 ## Limits
 
-- 22 formation files have no idle entry of this shape (no `0x1c`, or a split entry). There FFXU offers nothing
-  (the indicator says "no cameras").
-- A shot meant for an aeon is used with the party on the field: its framing was made for that field, so it shows
-  the battle, though not always centred on the party.
+- 22 formation files have no idle entry of this shape (no `0x1c`, or a split entry). There FFXU offers nothing: no
+  indicator is drawn.
+- A shot meant for an aeon is used with the party on the field: its framing was made for that field, so it shows the
+  battle, though not always centred on the party.
 - The game's action cameras (`system_01`, magic files) are not in the list. They animate and depend on the actor
   and target, so they aren't idle views.
