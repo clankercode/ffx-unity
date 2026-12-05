@@ -38,7 +38,22 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private double _started, _readySince = -1, _progressAt, _nextTap, _stepAt;
         private uint _lastUpdate, _tapAt;
         private string _menuSeen = "";
-        private bool _finish, _cost, _listOnly, _gearList;
+        private bool _finish, _cost, _listOnly, _gearList, _tabsMode;
+        // the tabs: the clicks in turn (the tab clicked, the page and level the game must be at after it), the mouse
+        private static readonly (BattleMenuView.PageTab Click, BattleMenuView.PageTab Then, int Depth, string What)[] TabPlan =
+        {
+            (BattleMenuView.PageTab.Right, BattleMenuView.PageTab.Right, 1, "Equip opens the right page"),
+            (BattleMenuView.PageTab.Left, BattleMenuView.PageTab.Right, 1, "the far tab (two keys away) does nothing"),
+            (BattleMenuView.PageTab.Main, BattleMenuView.PageTab.Main, 0, "Commands goes back from the right page"),
+            (BattleMenuView.PageTab.Left, BattleMenuView.PageTab.Left, 1, "Overdrive opens the left page"),
+            (BattleMenuView.PageTab.Main, BattleMenuView.PageTab.Main, 0, "Commands goes back from the left page"),
+        };
+        private int _tabAt = -1, _tabClicksBefore, _tabSettled;
+        private double _tabClickedAt;
+        private string _tabSeen = "";
+        private int _pressesBefore;
+        private double _tabReadyAt;
+        private BattleWalkCheck? _mouse;
         private int _listSettled;
         private FrameClip? _clip;
         private int _clipTail = -1;
@@ -80,10 +95,15 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 // lane B28: the left page's gear lists (Tidus's), named from the equipment records
                 "weapon" => (0, OverdriveWindow.None, "Weapon"),
                 "armor" => (0, OverdriveWindow.None, "Armor"),
+                // lane B28: the command window's page tabs, clicked with the check's mouse (Tidus, gauge full)
+                "tabs" => (0, OverdriveWindow.None, "Tabs"),
                 _ => (0, OverdriveWindow.Swordplay, "Swordplay"),
             };
             _listOnly = _kind == OverdriveWindow.None;
             _gearList = _name is "Weapon" or "Armor";
+            _tabsMode = _name == "Tabs";
+            // the check's mouse from the start: events queued on a device added that same frame are lost
+            if (_tabsMode) { _mouse = new BattleWalkCheck { Skip = true }; _mouse.Click(null, Vector2.zero); }
             if (GameSettings.Arg("overdrive-clip") is { } dir)
             {
                 _clip = new FrameClip(Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir), 1500);
@@ -136,6 +156,11 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle: " + host.Game.LastError); break; }
                     if (!host.Game.SelfCheckFullGauge(_actor)) { Finish(false, "the full gauge was refused: " + host.Error); break; }
                     Go(Step.Turn, now);
+                    break;
+                case Step.Turn when _tabsMode:
+                    if (now - _stepAt > 90) { Finish(false, $"the tabs check never finished: click {_tabAt} ({Where(s, data)})"); break; }
+                    if (s.Menus.BattleCharacter == _actor && s.Menus.BattleWindow != 0 && !s.Menus.BattleTarget.Open) Tabs(s, data, ui, now);
+                    else Turn(s, data, host, now);
                     break;
                 case Step.Turn when _listOnly:
                     if (now - _stepAt > 60) { Finish(false, $"the {_name} list never opened ({Where(s, data)})"); break; }
@@ -225,6 +250,67 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
             return true;
         }
+
+        /// <summary>
+        /// Lane B28's tab check, on the character's own turn: each click of <see cref="TabPlan"/> in turn, with the
+        /// check's mouse on the tab itself; the game's own window record must then be on that page (its level and level
+        /// 1's kind) and the tab lit must be the game's page. A tab more than one key away must send nothing. Each page
+        /// is pictured once the window has drawn it.
+        /// </summary>
+        private void Tabs(Snapshot s, BattleData data, Ui ui, double now)
+        {
+            var view = ui.Battle;
+            var list = data.View.List;
+            var m = s.Menus;
+            var game = BattleMenuView.TabFor(m.BattleDepth, list.Page);
+            // the game's level and page as they change, for a failure's line
+            string seenPage = $"{s.Update}:{m.BattleDepth}/{(list.Open ? list.Depth : -1)}/0x{list.Page:x}/0x{list.Window:x}";
+            if (_tabAt >= 0 && seenPage.Substring(seenPage.IndexOf(':')) != _tabSeen) { _tabSeen = seenPage.Substring(seenPage.IndexOf(':')); _trace.Append(' ').Append(seenPage); }
+            if (!list.Open || list.Depth != m.BattleDepth) return;
+            if (_tabAt < 0)
+            {
+                // the main page first: both side pages must be on offer (a full gauge; Tidus's Weapon, Armor, Escape)
+                // the game takes no page key while its window still slides in (its step function isn't idle yet): a
+                // steady 1.2 s on the main page first, as a hand would take
+                if (game != BattleMenuView.PageTab.Main || m.BattleDepth != 0) { _tabSettled = 0; return; }
+                if (_tabSettled++ == 0) _tabReadyAt = now;
+                if (now - _tabReadyAt < 1.2) return;
+                if ((view.TabsShown & 7) != 7) { Finish(false, $"the main page shows tabs {view.TabsShown} (want all three: {Where(s, data)})"); return; }
+                if (view.TabLit != BattleMenuView.PageTab.Main) { Finish(false, $"the main page lights {view.TabLit}"); return; }
+                Shot("main");
+                Click(0, view, now);
+                return;
+            }
+            var step = TabPlan[_tabAt];
+            // the game's page at the click's level, held for a few frames, and the window's lit tab with it
+            bool there = game == step.Then && m.BattleDepth == step.Depth;
+            if (!there) { _tabSettled = 0; if (now - _tabClickedAt > 4) Finish(false, $"after click {_tabAt} ({step.What}) the game is at {game} level {m.BattleDepth}, page 0x{list.Page:x}; {BattleMenuView.TabClicks - _tabClicksBefore} key(s) sent ({GameInput.PressesSent[CommandList.Left] + GameInput.PressesSent[CommandList.Right] - _pressesBefore} reached the game), tab at {view.TabOf(step.Click).worldBound}"); return; }
+            // each page held 1.2 s (the window slides in before it takes the next key); a click that must do nothing
+            // waits as long, then checks nothing was sent
+            if (_tabSettled++ == 0) _tabReadyAt = now;
+            if (now - _tabReadyAt < 1.2) return;
+            int sent = BattleMenuView.TabClicks - _tabClicksBefore;
+            bool none = step.Click != step.Then;
+            if (sent != (none ? 0 : 1)) { Finish(false, $"click {_tabAt} ({step.What}) sent {sent} page key(s)"); return; }
+            if (view.TabLit != game) { Finish(false, $"click {_tabAt}: the game is on {game}, the window lights {view.TabLit}"); return; }
+            Log($"click {_tabAt}: {step.What}: the game at {game} (level {m.BattleDepth}, page 0x{list.Page:x}), tab lit {view.TabLit}, {sent} key(s)");
+            if (!none && step.Then != BattleMenuView.PageTab.Main) Shot(step.Then == BattleMenuView.PageTab.Left ? "left" : "right");
+            if (_tabAt + 1 < TabPlan.Length) { Click(_tabAt + 1, view, now); return; }
+            _mouse.Release();
+            Finish(true, $"Tabs: {_passed} turn(s) passed; {_log}");
+        }
+
+        private void Click(int at, BattleMenuView view, double now)
+        {
+            _tabAt = at; _tabSettled = 0; _tabClickedAt = now; _tabClicksBefore = BattleMenuView.TabClicks;
+            _pressesBefore = GameInput.PressesSent[CommandList.Left] + GameInput.PressesSent[CommandList.Right];
+            // --tabs-direct (diagnosis): the tab's own click handler without the mouse
+            if (GameSettings.Flag("tabs-direct")) { view.ClickTab(TabPlan[at].Click); return; }
+            _mouse!.Click(view, view.TabOf(TabPlan[at].Click).worldBound.center);
+        }
+
+        private void Shot(string page) =>
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"tabs-{page}-{(GameSettings.ForceClassic ? "classic" : "remastered")}.png"));
 
         /// <summary>The page the list is under: the right one (0xd) for the gear lists, else the left (specials) one.</summary>
         private int Page => _gearList ? BattleMenuView.RightWindow : BattleMenuView.SpecialsWindow;
@@ -475,6 +561,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         {
             if (_finish) return;
             _finish = true;
+            _mouse?.Release();
             if (_trace.Length > 0) Debug.Log($"ffx overdrive: trace (seen/window:marker step){_trace}");
             OverdriveScreens.Measure = false;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({why})");

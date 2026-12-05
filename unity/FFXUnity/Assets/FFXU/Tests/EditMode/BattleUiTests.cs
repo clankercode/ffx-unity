@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
+using T = FFXU.Runtime.UI.BattleMenuView;
 
 namespace FFXU.Tests
 {
@@ -27,7 +28,7 @@ namespace FFXU.Tests
             /// <summary>Lane B28: heads by battler index; with any, the records are 72 bytes (with the head fields).</summary>
             public readonly Dictionary<int, (float X, float Y, float Z, float Feet)> Heads = new();
             public bool ListOpen;
-            public int Columns = 2, ListCursor, ListDepth = 1, ListWindow = 6;
+            public int Columns = 2, ListCursor, ListDepth = 1, ListWindow = 6, ListPage;
             public int Version = 3;
 
             public byte[] Bytes()
@@ -47,7 +48,7 @@ namespace FFXU.Tests
                 if (hasList)
                 {
                     b.Add((byte)(ListOpen ? 1 : 0)); b.Add((byte)ListDepth); b.Add(0); b.Add((byte)ListWindow); b.Add(0); b.Add((byte)Columns); b.Add(4); b.Add(2);
-                    U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add((byte)(GearCells.Count > 0 ? 12 : 8)); b.Add(0);
+                    U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add((byte)(GearCells.Count > 0 ? 12 : 8)); b.Add((byte)ListPage);
                 }
                 foreach (var x in Battlers)
                 {
@@ -530,6 +531,56 @@ namespace FFXU.Tests
             // an older view (8-byte cells): no records, every cell named by its id as before
             r.GearCells.Clear();
             Assert.That(Parse(r).List.Cells[0].Gear, Is.EqualTo(-1L));
+        }
+
+        [Test]
+        public void ThePageTabLitIsTheGamesOwnPage()
+        {
+            // the page byte is level 1's window kind: the left page 0xc, the right page 0xd, else a main page list
+            Assert.That(T.TabFor(0, 0), Is.EqualTo(T.PageTab.Main), "level 0 is the main page");
+            Assert.That(T.TabFor(0, 0xc), Is.EqualTo(T.PageTab.Main), "a stale byte at level 0 is still the main page");
+            Assert.That(T.TabFor(1, 0xc), Is.EqualTo(T.PageTab.Left));
+            Assert.That(T.TabFor(1, 0xd), Is.EqualTo(T.PageTab.Right));
+            Assert.That(T.TabFor(2, 0xd), Is.EqualTo(T.PageTab.Right), "the Weapon list under the right page");
+            Assert.That(T.TabFor(2, 0xc), Is.EqualTo(T.PageTab.Left), "a list under the left page (Mix, Grand Summon)");
+            Assert.That(T.TabFor(1, 6), Is.EqualTo(T.PageTab.Main), "Item, Magic... are the main page's own lists");
+            Assert.That(T.TabFor(-1, 0), Is.EqualTo(T.PageTab.None), "no window");
+        }
+
+        [Test]
+        public void ATabClickIsOneOfTheGamesOwnPageKeysOrNothing()
+        {
+            int L = CommandList.Left, R = CommandList.Right;
+            // the main page (level 0): Left opens the left page when the game would, Right the right page when it lists one
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Left, true, true), Is.EqualTo(L));
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Right, true, true), Is.EqualTo(R));
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Left, false, true), Is.EqualTo(0), "MsCheckLeftWindow 0: Left clicks 3");
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Right, true, false), Is.EqualTo(0), "an empty right page");
+            Assert.That(T.TabKey(T.PageTab.Main, 0, T.PageTab.Main, true, true), Is.EqualTo(0), "the page shown");
+            // a page at its own level: the other way goes back to the main page; the far page is two keys away
+            Assert.That(T.TabKey(T.PageTab.Left, 1, T.PageTab.Main, true, true), Is.EqualTo(R));
+            Assert.That(T.TabKey(T.PageTab.Right, 1, T.PageTab.Main, true, true), Is.EqualTo(L));
+            Assert.That(T.TabKey(T.PageTab.Left, 1, T.PageTab.Right, true, true), Is.EqualTo(0));
+            Assert.That(T.TabKey(T.PageTab.Right, 1, T.PageTab.Left, true, true), Is.EqualTo(0));
+            // a list under a page, or a main page command's list: the game's Left and Right move in the list there
+            Assert.That(T.TabKey(T.PageTab.Right, 2, T.PageTab.Main, true, true), Is.EqualTo(0));
+            Assert.That(T.TabKey(T.PageTab.Main, 1, T.PageTab.Right, true, true), Is.EqualTo(0));
+            Assert.That(T.TabKey(T.PageTab.Main, 1, T.PageTab.Left, true, true), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void TheListsPageAndTheRightPageBitAreDecoded()
+        {
+            var r = Battle();
+            r.ListOpen = true; r.ListDepth = 2; r.ListWindow = 7; r.ListPage = 0xd;
+            r.Cells.Add((0x5000, 6, -1));
+            r.Limits[0] = (40, 100, 4 | 1);
+            var v = Parse(r);
+            Assert.That((v.List.Window, v.List.Page), Is.EqualTo((7, 0xd)));
+            var hero = v.Find(0)!;
+            Assert.That((hero.RightPage, hero.TriggerReady, hero.OverdriveReady), Is.EqualTo((true, true, false)));
+            r.ListOpen = false;
+            Assert.That(Parse(r).List.Page, Is.EqualTo(0), "a closed list has no page");
         }
 
         [Test]
