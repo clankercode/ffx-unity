@@ -11,6 +11,7 @@ using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+using UnityEngine.UIElements;
 using UnityEngine.Video;
 
 namespace FFXU.Runtime.Looks.Upscale
@@ -65,7 +66,9 @@ namespace FFXU.Runtime.Looks.Upscale
         private string? _shotsDir;
         private string? _clipDir;
         private string? _gameShotsDir;
+        private string? _presentShotDir;
         private string? _importMovie;
+        private HashSet<string>? _costModes;
         private float _costSeconds;
         private int _clipFrames = 90;
         private int[] _shotFrames = { 120 };
@@ -82,6 +85,7 @@ namespace FFXU.Runtime.Looks.Upscale
                 || GameSettings.Arg("upscaler-shots") != null
                 || GameSettings.Arg("upscaler-clip") != null
                 || GameSettings.Arg("upscaler-game-shots") != null
+                || GameSettings.Arg("upscaler-present-shot") != null
                 || GameSettings.Arg("upscaler-cost") != null;
             if (!enabled) return;
 
@@ -91,7 +95,9 @@ namespace FFXU.Runtime.Looks.Upscale
             t._shotsDir = ResolveDir(GameSettings.Arg("upscaler-shots"));
             t._clipDir = ResolveDir(GameSettings.Arg("upscaler-clip"));
             t._gameShotsDir = ResolveDir(GameSettings.Arg("upscaler-game-shots"));
+            t._presentShotDir = ResolveDir(GameSettings.Arg("upscaler-present-shot"));
             t._importMovie = GameSettings.Arg("upscaler-import-movie");
+            t._costModes = ParseModeSet(GameSettings.Arg("upscaler-cost-modes"));
             t._costSeconds = ParseFloat(GameSettings.Arg("upscaler-cost"), 0f);
             t._clipFrames = Math.Max(10, GameSettings.Int("upscaler-clip-frames", 90));
             t._timeoutSec = Math.Max(30, GameSettings.Int("selftest-timeout", 240));
@@ -109,6 +115,20 @@ namespace FFXU.Runtime.Looks.Upscale
         private static float ParseFloat(string? s, float fallback) =>
             s != null && float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && float.IsFinite(v)
                 ? v : fallback;
+
+        private static HashSet<string>? ParseModeSet(string? list)
+        {
+            if (string.IsNullOrEmpty(list)) return null;
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in list.Split(','))
+            {
+                string trimmed = p.Trim();
+                if (trimmed.Length > 0) set.Add(trimmed);
+            }
+            return set.Count > 0 ? set : null;
+        }
+
+        private bool ShouldRunCostMode(string slug) => _costModes == null || _costModes.Contains(slug);
 
         private static int[] ParseFrames(string? list, int single)
         {
@@ -207,6 +227,12 @@ namespace FFXU.Runtime.Looks.Upscale
             while (!_done && MeasureMeanLuma(video.texture) < 0.03f && Time.realtimeSinceStartupAsDouble - brightStart < 5.0)
                 yield return null;
 
+            if (_presentShotDir != null)
+            {
+                yield return RunMoviePresentationCheck(movie, video, _presentShotDir);
+                if (_done) yield break;
+            }
+
             if (GameSettings.Flag("selftest-upscalers"))
             {
                 yield return RunMovieSelfTest(movie, video, target);
@@ -281,9 +307,9 @@ namespace FFXU.Runtime.Looks.Upscale
                 if (src == null) { Fail("video.texture became null during selftest"); yield break; }
 
                 // Bilinear reference at target size
-                var bilinData = CaptureBilinear(src, target.x, target.y, out float bilinMean, out float bilinStd);
+                var bilinData = CaptureBilinear(src, target.x, target.y, out float bilinMean, out float bilinStd, out var bilinRgb);
                 Debug.Log(FormattableString.Invariant(
-                    $"ffx upscalers: [bilinear] frame={frame} src={src.width}x{src.height} dst={target.x}x{target.y} mean={bilinMean:F4} std={bilinStd:F4} ok"));
+                    $"ffx upscalers: [bilinear] frame={frame} src={src.width}x{src.height} dst={target.x}x{target.y} mean={bilinMean:F4} std={bilinStd:F4} rgb=({bilinRgb.x:F2},{bilinRgb.y:F2},{bilinRgb.z:F2}) ok"));
                 if (bilinMean < 0.01f || bilinStd < 0.002f)
                 {
                     Fail($"source movie frame {frame} is black or flat (mean={bilinMean:F4}, std={bilinStd:F4})");
@@ -338,12 +364,13 @@ namespace FFXU.Runtime.Looks.Upscale
                     }
 
                     // Read back pixels and check brightness, variance, and color fidelity against bilinear.
-                    ReadTextureStats(rt, out float mean, out float std, out float madVsBilin, bilinData);
+                    ReadTextureStats(rt, out float mean, out float std, out float madVsBilin, out var rgb, bilinData);
+                    Vector3 dRgb = rgb - bilinRgb;
                     bool blackOrFlat = mean < 0.01f || std < 0.002f;
                     bool colorShift = Math.Abs(mean - bilinMean) > 0.08f;
                     bool identicalToBilin = madVsBilin < 0.0002f;
                     Debug.Log(FormattableString.Invariant(
-                        $"ffx upscalers: [{mode.Slug}] frame={frame} src={src.width}x{src.height} dst={rt.width}x{rt.height} fmt={rt.graphicsFormat} mean={mean:F4} std={std:F4} dMean={mean - bilinMean:+0.0000;-0.0000} madVsBilin={madVsBilin:F4} {(blackOrFlat || colorShift ? "FAIL" : "ok")}"));
+                        $"ffx upscalers: [{mode.Slug}] frame={frame} src={src.width}x{src.height} dst={rt.width}x{rt.height} fmt={rt.graphicsFormat} mean={mean:F4} std={std:F4} dMean={mean - bilinMean:+0.0000;-0.0000} dRGB=({dRgb.x:+0.00;-0.00},{dRgb.y:+0.00;-0.00},{dRgb.z:+0.00;-0.00}) madVsBilin={madVsBilin:F4} {(blackOrFlat || colorShift ? "FAIL" : "ok")}"));
 
                     if (blackOrFlat)
                     {
@@ -390,6 +417,8 @@ namespace FFXU.Runtime.Looks.Upscale
                 {
                     Texture src = video.texture;
                     long actualFrame = video.frame;
+                    // Save raw decoded source texture at its own native size for reference checks
+                    SaveTexturePng(src, src.width, src.height, Path.Combine(outDir, $"{movie.MovieName}-f{actualFrame}-{src.width}x{src.height}-source.png"));
                     // Save bilinear reference at exact target size
                     SaveTexturePng(src, target.x, target.y, Path.Combine(outDir, $"{movie.MovieName}-f{actualFrame}-{target.x}x{target.y}-bilinear.png"));
                     foreach (var mode in AllModes)
@@ -398,6 +427,11 @@ namespace FFXU.Runtime.Looks.Upscale
                         var rt = movie.Upscaler.RunDirect(src, target.x, target.y, mode.Settings);
                         if (rt == null) { Fail($"shot {mode.Slug} returned null"); yield break; }
                         SaveTexturePng(rt, target.x, target.y, Path.Combine(outDir, $"{movie.MovieName}-f{actualFrame}-{target.x}x{target.y}-{mode.Slug}.png"));
+                        if (mode.Settings.Kind == UpscalerKind.Anime4k && movie.Upscaler.Anime2x != null)
+                        {
+                            var a2x = movie.Upscaler.Anime2x;
+                            SaveTexturePng(a2x, a2x.width, a2x.height, Path.Combine(outDir, $"{movie.MovieName}-f{actualFrame}-{a2x.width}x{a2x.height}-{mode.Slug}-2x.png"));
+                        }
                     }
                     Debug.Log($"ffx upscalers: saved stills for {movie.MovieName} frame={actualFrame} at {target.x}x{target.y} in {outDir}");
                 }
@@ -481,6 +515,7 @@ namespace FFXU.Runtime.Looks.Upscale
                     const int repeats = 16;
                     foreach (var mode in AllModes)
                     {
+                        if (!ShouldRunCostMode(mode.Slug)) continue;
                         _stage = $"cost-{sz.x}x{sz.y}-{mode.Slug}";
                         UpscalerRuntime.MovieTargetOverride = sz;
                         UpscalerRuntime.SetOverride(mode.Settings);
@@ -595,6 +630,7 @@ namespace FFXU.Runtime.Looks.Upscale
                     yield return null;
                     Texture src = vp.texture;
                     long f = vp.frame;
+                    SaveTexturePng(src, src.width, src.height, Path.Combine(_shotsDir, $"{movieName}-f{f}-{src.width}x{src.height}-source.png"));
                     SaveTexturePng(src, target.x, target.y, Path.Combine(_shotsDir, $"{movieName}-f{f}-{target.x}x{target.y}-bilinear.png"));
                     foreach (var mode in AllModes)
                     {
@@ -602,6 +638,11 @@ namespace FFXU.Runtime.Looks.Upscale
                         var rt = upscaler.RunDirect(src, target.x, target.y, mode.Settings);
                         if (rt == null) { Fail($"import shot {mode.Slug} returned null"); yield break; }
                         SaveTexturePng(rt, target.x, target.y, Path.Combine(_shotsDir, $"{movieName}-f{f}-{target.x}x{target.y}-{mode.Slug}.png"));
+                        if (mode.Settings.Kind == UpscalerKind.Anime4k && upscaler.Anime2x != null)
+                        {
+                            var a2x = upscaler.Anime2x;
+                            SaveTexturePng(a2x, a2x.width, a2x.height, Path.Combine(_shotsDir, $"{movieName}-f{f}-{a2x.width}x{a2x.height}-{mode.Slug}-2x.png"));
+                        }
                     }
                     Debug.Log($"ffx upscalers: saved imported stills for {movieName} frame={f} at {target.x}x{target.y}");
                     vp.Play();
@@ -735,10 +776,13 @@ namespace FFXU.Runtime.Looks.Upscale
                 {
                     int pct = Mathf.RoundToInt(scale * 100);
                     OptionsPanel.SetRenderScaleForTest(scale);
+                    bool savedSource = false;
                     foreach (var mode in AllModes)
                     {
                         _stage = $"game-shot-rs{pct}-{mode.Slug}";
                         UpscalerRuntime.SetOverride(mode.Settings);
+                        if (!savedSource && mode.Settings.Kind != UpscalerKind.Off)
+                            GameUpscalePass.CaptureNextSource = true;
                         int before = GameUpscalePass.UpscaledFrames;
                         for (int k = 0; k < 5; k++) yield return new WaitForEndOfFrame();
 
@@ -749,6 +793,12 @@ namespace FFXU.Runtime.Looks.Upscale
                                 Fail($"game rs{pct} {mode.Slug}: GameUpscalePass did not execute");
                                 yield break;
                             }
+                            if (!savedSource && GameUpscalePass.CapturedSource != null)
+                            {
+                                var cap = GameUpscalePass.CapturedSource;
+                                SaveTexturePng(cap, cap.width, cap.height, Path.Combine(outDir, $"besaid-rs{pct}-source-{cap.width}x{cap.height}.png"));
+                                savedSource = true;
+                            }
                             Debug.Log($"ffx upscalers: game rs{pct}% [{mode.Slug}] src={GameUpscalePass.LastSourceSize.x}x{GameUpscalePass.LastSourceSize.y} dst={GameUpscalePass.LastDestinationSize.x}x{GameUpscalePass.LastDestinationSize.y} ok");
                         }
                         float shotMean = SaveScreenPng(Path.Combine(outDir, $"besaid-rs{pct}-{mode.Slug}-{Screen.width}x{Screen.height}.png"));
@@ -758,6 +808,7 @@ namespace FFXU.Runtime.Looks.Upscale
             }
             finally
             {
+                GameUpscalePass.ReleaseCapturedSource();
                 UpscalerRuntime.SetOverride(null);
                 OptionsPanel.SetRenderScaleForTest(1.0f);
                 host?.HoldPause(this, false);
@@ -780,6 +831,7 @@ namespace FFXU.Runtime.Looks.Upscale
                     OptionsPanel.SetRenderScaleForTest(scale);
                     foreach (var mode in AllModes)
                     {
+                        if (!ShouldRunCostMode(mode.Slug)) continue;
                         _stage = $"game-cost-rs{pct}-{mode.Slug}";
                         UpscalerRuntime.SetOverride(mode.Settings);
                         double warmUntil = Time.realtimeSinceStartupAsDouble + 1.0;
@@ -853,25 +905,96 @@ namespace FFXU.Runtime.Looks.Upscale
             return (float)(sum / Math.Max(1, px.Length));
         }
 
-        private Color32[] CaptureBilinear(Texture src, int w, int h, out float mean, out float std)
+        /// <summary>
+        /// Verifies that MovieView's UI Toolkit Image draws MovieUpscaler.Output at an exact 1:1 pixel copy on screen
+        /// (no second resample via PanelSettings scale or fractional layout size).
+        /// </summary>
+        private IEnumerator RunMoviePresentationCheck(MovieView movie, VideoPlayer video, string outDir)
+        {
+            _stage = "movie-presentation-check";
+            Directory.CreateDirectory(outDir);
+            var prevOverride = UpscalerRuntime.MovieTargetOverride;
+            // Clear MovieTargetOverride so MovieUpscaler picks the real display target (Screen.width x Screen.height).
+            UpscalerRuntime.MovieTargetOverride = Vector2Int.zero;
+            UpscalerRuntime.SetOverride(new UpscaleSettings { Kind = UpscalerKind.Fsr1, Sharpness = 0.8f, Scope = UpscaleScope.MoviesOnly });
+            movie.Upscaler.InvalidateCache();
+
+            // Wait for any initial room/movie fade-in or loading screen to clear on the actual screen.
+            double brightWait = Time.realtimeSinceStartupAsDouble;
+            float screenMean = 0f;
+            while (!_done && Time.realtimeSinceStartupAsDouble - brightWait < 10.0)
+            {
+                yield return new WaitForEndOfFrame();
+                screenMean = MeasureScreenMeanLuma();
+                if (screenMean >= 0.05f) break;
+                double next = Time.realtimeSinceStartupAsDouble + 0.25;
+                while (Time.realtimeSinceStartupAsDouble < next) yield return null;
+            }
+
+            var host = GameHost.Instance;
+            host?.HoldPause(this, true);
+            bool wasPlaying = video.isPlaying;
+            video.Pause();
+            try
+            {
+                movie.Upscaler.InvalidateCache();
+                for (int k = 0; k < 5; k++) yield return new WaitForEndOfFrame();
+
+                var rt = movie.Upscaler.Output;
+                var doc = movie.GetComponent<UIDocument>();
+                var img = doc?.rootVisualElement?.Q<UnityEngine.UIElements.Image>();
+                if (rt == null || img == null)
+                {
+                    Debug.LogWarning($"ffx upscalers: movie-present skipped (rt={(rt != null ? $"{rt.width}x{rt.height}" : "null")}, img={(img != null ? "ok" : "null")}, screen={Screen.width}x{Screen.height})");
+                    yield break;
+                }
+
+                var ps = doc!.panelSettings;
+                Rect wb = img.worldBound;
+                Rect layout = img.layout;
+                Rect rootLayout = doc.rootVisualElement.layout;
+                float scaleX = rootLayout.width > 0 ? Screen.width / rootLayout.width : 1f;
+                float scaleY = rootLayout.height > 0 ? Screen.height / rootLayout.height : 1f;
+                float drawnW = wb.width * scaleX;
+                float drawnH = wb.height * scaleY;
+                bool exact = Math.Abs(drawnW - rt.width) < 0.01f && Math.Abs(drawnH - rt.height) < 0.01f;
+                bool loadingShown = LoadingScreen.Instance != null && LoadingScreen.Instance.Shown;
+
+                float capturedMean = SaveScreenPng(Path.Combine(outDir, $"present-screen-{Screen.width}x{Screen.height}.png"));
+                SaveTexturePng(rt, rt.width, rt.height, Path.Combine(outDir, $"present-rt-{rt.width}x{rt.height}.png"));
+
+                Debug.Log(FormattableString.Invariant(
+                    $"ffx upscalers: movie-present screen={Screen.width}x{Screen.height} rt={rt.width}x{rt.height} scaleMode={ps.scaleMode} psScale={ps.scale:F3} rootLayout={rootLayout.width:F2}x{rootLayout.height:F2} imgBound=({wb.x:F3},{wb.y:F3},{wb.width:F3},{wb.height:F3}) imgLayout={layout.width:F3}x{layout.height:F3} screenScale=({scaleX:F4},{scaleY:F4}) drawnPx={drawnW:F3}x{drawnH:F3} exact1to1={exact} screenMean={capturedMean:F4} loadingShown={loadingShown}"));
+            }
+            finally
+            {
+                UpscalerRuntime.MovieTargetOverride = prevOverride;
+                UpscalerRuntime.SetOverride(null);
+                if (wasPlaying) video.Play();
+                host?.HoldPause(this, false);
+            }
+        }
+
+        private Color32[] CaptureBilinear(Texture src, int w, int h, out float mean, out float std, out Vector3 meanRgb)
         {
             var tex = BlitAndRead(src, w, h);
             var px = tex.GetPixels32();
-            ComputeStats(px, null, out mean, out std, out _);
+            ComputeStats(px, null, out mean, out std, out _, out meanRgb);
             return px;
         }
 
-        private void ReadTextureStats(Texture src, out float mean, out float std, out float madVsRef, Color32[]? reference)
+        private void ReadTextureStats(Texture src, out float mean, out float std, out float madVsRef, out Vector3 meanRgb, Color32[]? reference)
         {
             var tex = BlitAndRead(src, src.width, src.height);
             var px = tex.GetPixels32();
-            ComputeStats(px, reference, out mean, out std, out madVsRef);
+            ComputeStats(px, reference, out mean, out std, out madVsRef, out meanRgb);
         }
 
-        private static void ComputeStats(Color32[] px, Color32[]? reference, out float mean, out float std, out float mad)
+        private static void ComputeStats(Color32[] px, Color32[]? reference, out float mean, out float std, out float mad, out Vector3 meanRgb)
         {
             // Stride by 4 pixels to keep verification instantaneous even at 1440p.
             double sum = 0, sum2 = 0, diffSum = 0;
+            double sumR = 0, sumG = 0, sumB = 0;
             int count = 0;
             bool hasRef = reference != null && reference.Length == px.Length;
             for (int i = 0; i < px.Length; i += 4)
@@ -879,6 +1002,9 @@ namespace FFXU.Runtime.Looks.Upscale
                 double y = (0.2126 * px[i].r + 0.7152 * px[i].g + 0.0722 * px[i].b) / 255.0;
                 sum += y;
                 sum2 += y * y;
+                sumR += px[i].r;
+                sumG += px[i].g;
+                sumB += px[i].b;
                 if (hasRef)
                 {
                     diffSum += (Math.Abs(px[i].r - reference![i].r)
@@ -892,6 +1018,7 @@ namespace FFXU.Runtime.Looks.Upscale
             mean = (float)m;
             std = (float)Math.Sqrt(v);
             mad = hasRef && count > 0 ? (float)(diffSum / count) : 0f;
+            meanRgb = count > 0 ? new Vector3((float)(sumR / count), (float)(sumG / count), (float)(sumB / count)) : Vector3.zero;
         }
 
         private void SaveTexturePng(Texture src, int w, int h, string path)
@@ -911,7 +1038,7 @@ namespace FFXU.Runtime.Looks.Upscale
             var tex = ScreenCapture.CaptureScreenshotAsTexture();
             try
             {
-                ComputeStats(tex.GetPixels32(), null, out float mean, out _, out _);
+                ComputeStats(tex.GetPixels32(), null, out float mean, out _, out _, out _);
                 return mean;
             }
             finally { Destroy(tex); }
@@ -922,7 +1049,7 @@ namespace FFXU.Runtime.Looks.Upscale
             var tex = ScreenCapture.CaptureScreenshotAsTexture();
             try
             {
-                ComputeStats(tex.GetPixels32(), null, out float mean, out _, out _);
+                ComputeStats(tex.GetPixels32(), null, out float mean, out _, out _, out _);
                 File.WriteAllBytes(path, tex.EncodeToPNG());
                 return mean;
             }

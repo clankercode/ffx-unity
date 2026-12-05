@@ -438,7 +438,7 @@ namespace FFXU.Runtime.UI
                 if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking, now);
                 if (_menuSaves) UpdateSavesPage(game);
                 else if (!SelfEnding && host.Focused && !host.Captured && !PcMenuRouting.Claimed
-                    && Keyboard.current?.f6Key.wasPressedThisFrame == true)
+                    && FfxuKeys.Pressed(FfxuAction.QuickSave))
                     QuickSaveKey(game, s.Menus.MainMask != 0 || s.Menus.EscMenu);
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;

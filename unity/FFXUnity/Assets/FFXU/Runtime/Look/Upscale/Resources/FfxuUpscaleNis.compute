@@ -324,7 +324,10 @@ void NVScaler(uint3 groupID : SV_GroupID, uint groupIndex : SV_GroupIndex)
         {
             uint py = (i / uint(numTilePixelsX)) * 2;
             uint px = i % uint(numTilePixelsX);
-            float kShift = 0.5 - (kSupportSize - 1) * 0.5;
+            // NIS_Scaler.h uses integer division: (kSupportSize - 1) / 2 == 2, so kShift == -1.5.
+            // That places tile[px + 2] on the exact texel center (floor(srcX) + 0.5) * _kSrcNormX,
+            // aligned with SamplePerceptual(coord) below (using * 0.5 gave -2.0: a 0.5-texel shift and 2x2 blur).
+            const float kShift = 0.5 - float((kSupportSize - 1) / 2);
             const float tx = (srcBlockStartX + int(px) + kShift) * _kSrcNormX;
             const float ty = (srcBlockStartY + int(py) + kShift) * _kSrcNormY;
 

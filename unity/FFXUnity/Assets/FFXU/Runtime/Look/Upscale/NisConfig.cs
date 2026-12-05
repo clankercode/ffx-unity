@@ -32,6 +32,16 @@ namespace FFXU.Runtime.Looks.Upscale
         public const int BlockHeight = 24;
         public const int PhaseCount = 64;
         public const int FilterStride = 8;
+        public const int SupportSize = 6;
+        /// <summary>
+        /// Tile sampling shift matching NVIDIA NIS_Scaler.h: 0.5 - ((kSupportSize - 1) / 2) = -1.5.
+        /// Places tile[px + 2] at the exact texel center (floor(src) + 0.5), aligned with SamplePerceptual(coord).
+        /// </summary>
+        public const float TileShift = 0.5f - (SupportSize - 1) / 2;
+
+        /// <summary>Source texel-space coordinate sampled for shared-memory tile index <paramref name="tileIdx"/>.</summary>
+        public static float TileSampleCoord(int srcBlockStart, int tileIdx) =>
+            srcBlockStart + tileIdx + TileShift;
 
         public float DetectRatio;
         public float DetectThres;

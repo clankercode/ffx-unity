@@ -58,6 +58,8 @@ namespace FFXU.Runtime
         public double Speed = 1;
         public string TextLanguage = "", VoiceLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
+        // lane B54 (controls-extra): FFXU's own keys rebound on Settings › Controls (FfxuKeys); only the changed ones
+        public FfxuKeyBinding[] FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
 
         // Lane R1 (fx-remaster): recreated effects. "Effects: Classic / Remastered" (false: every effect the classic
         // way), then one switch per recreated effect. Read every frame, so a menu can flip them while playing.
@@ -82,6 +84,15 @@ namespace FFXU.Runtime
         // and generated grass (Looks.Foliage.FoliageRuntime); --look=classic keeps the game's own plants whatever this
         // says. Command line: --foliage=off|low|high (on = high).
         public Looks.Foliage.FoliageQuality Foliage = Looks.Foliage.FoliageQuality.High;
+
+        // Lane R7 (shadows): "Shadows: Off / Low / High" on the Graphics page (0, 1, 2). Remastered only (--look=classic
+        // draws none whatever this says). Command line: --shadows=off|low|high.
+        public int Shadows = 2;
+
+        // Lane R8 (underwater): "Underwater: Off / On" on the Graphics page. On (the default): under water the Remastered
+        // look leaves out the game's full-screen underwater overlay and draws FFXU's own (Looks.Underwater); Off keeps the
+        // game's overlay. --look=classic keeps the game's overlay whatever this says. Command line: --underwater=off|on.
+        public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.On;
 
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
@@ -111,6 +122,11 @@ namespace FFXU.Runtime
         // lane B45 (upscalers): GPU upscaler for movies and optionally the game when Render scale < 100%.
         // Command line: --upscaler=, --upscaler-sharpness=, --upscaler-variant=, --upscale-game.
         public Looks.Upscale.UpscaleSettings Upscale = new();
+
+        // lane B60 (skip-fmv): "Skip FMV button" on the Graphics page. True (the default): shows a "Skip FMV" button
+        // in the lower left while a movie plays (hidden until the mouse moves, then hidden again after sitting still).
+        // Command line: --skip-fmv=on|off.
+        public bool SkipFmvButton = true;
 
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
@@ -154,6 +170,7 @@ namespace FFXU.Runtime
             var run = (UserSettings)MemberwiseClone();
             run.Keys = (int[])Keys.Clone();
             run.PadButtons = (int[])PadButtons.Clone();
+            run.FfxuKeyBindings = (FfxuKeyBinding[])FfxuKeyBindings.Clone();
             run.Speed = Number(arg("speed"), Speed);
             run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
             run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);
@@ -162,10 +179,12 @@ namespace FFXU.Runtime
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
+            run.Shadows = (int)Looks.ShadowRule.Parse(arg("shadows"), (Looks.ShadowLevel)Shadows);
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
+            run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();
@@ -208,10 +227,12 @@ namespace FFXU.Runtime
             Background = Bounded(Background, 0, 1);
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
+            Shadows = Mathf.Clamp(Shadows, 0, 2);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();
             PadButtons ??= Array.Empty<int>();
+            FfxuKeyBindings ??= Array.Empty<FfxuKeyBinding>();
             Minimap ??= new RoomMap.MapSettings();
             Minimap.Clamp();
             MenuBackground ??= new Looks.MenuBackgroundSettings();

@@ -2,8 +2,9 @@
 # Sourced by the tools: where the machine-wide shared resources live when running from a lane
 # worktree (tools/wt.sh). $root is this checkout; $shared is the main tree (the parent of the
 # common .git directory), the same as $root in the main tree itself.
-#   $shared/.scratch/build.lock    one heavy FFXU build (cargo or Unity) at a time on the machine
-#   $shared/.scratch/unity.lock    one Unity job at a time on the machine
+#   $shared/.scratch/build.lock.N  heavy FFXU builds (cargo or Unity); N slots, FFXU_BUILD_SLOTS (default 3)
+#   $shared/.scratch/unity.lock.N  Unity editor jobs; the same slot count
+#   $root/.scratch/unity.lock      one Unity editor per checkout (that checkout's mirror)
 #   $shared/.scratch/refs          the reference oracle's pictures
 #   $shared/.build/cargo-target    the Cargo build directory (Cargo locks it itself)
 #   $shared/.build/ffx-rust-patched patched copies of pinned upstream/ffx-rust (tools/ffx-rust-source.sh)
@@ -11,10 +12,12 @@
 # shellcheck disable=SC2154 # $root is the sourcing script's checkout
 shared=$(cd -- "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
 
-# Take the machine-wide build lock on fd 8 for the rest of the calling script (2026-12-04: other
-# projects' live tests stop when the machine's load passes 30; a Unity build plus cargo took it to 44).
-# Take it before unity.lock, never after. A script run by one that holds it inherits the lock
-# (FFXU_BUILD_LOCKED), so nested tools never wait on themselves.
+# Take one machine-wide build slot for the rest of the calling script (2026-12-04: other projects'
+# live tests stop when the machine's load passes 30; a Unity build plus cargo, before the 2-worker
+# cap, took it to 44). The slice still caps every FFXU job together at 8 cores and 18 GB, so the
+# slot count is 3 (owner, 2026-12-06: 2-4 is fine; 4 presses the 18 GB cap). Override with
+# FFXU_BUILD_SLOTS. Take a build slot before a Unity slot, never after. A script run by one that
+# holds it inherits the lock (FFXU_BUILD_LOCKED), so nested tools never wait on themselves.
 # A progress build goes first (take_build_lock --priority, tools/release.sh): while it waits, its PID is in
 # build.lock.next, and other takers hold back until it has the lock, so it takes the lock next when the running job
 # ends. A running job is never interrupted. (Checkouts that haven't merged this queue in the kernel as before.)
@@ -31,37 +34,75 @@ build_lock_next_alive() {
 }
 # drop this shell's place in line (a release that got the lock, or ends early: its EXIT trap)
 build_lock_next_clear() { [[ $(cat "$shared/.scratch/build.lock.next" 2>/dev/null) == "$(build_lock_me)" ]] && rm -f -- "$shared/.scratch/build.lock.next"; return 0; }
+# How many heavy builds at once. One number: build slots and Unity slots both use it.
+FFXU_BUILD_SLOTS=${FFXU_BUILD_SLOTS:-3}
+
+# Try each slot file once. On success, $2 (a variable name) is the open fd holding the lock.
+_slot_try() {
+    local prefix=$1 varname=$2 n i fd
+    n=${FFXU_BUILD_SLOTS:-3}
+    [[ $n =~ ^[0-9]+$ && $n -ge 1 ]] || n=1
+    for ((i=1; i<=n; i++)); do
+        exec {fd}>"$shared/.scratch/${prefix}.${i}"
+        if flock --exclusive --nonblock "$fd"; then
+            printf -v "$varname" '%s' "$fd"
+            return 0
+        fi
+        eval "exec ${fd}>&-"
+    done
+    return 1
+}
+
 take_build_lock() {
     [[ -n ${FFXU_BUILD_LOCKED:-} ]] && return 0
-    local next=$shared/.scratch/build.lock.next said=0 next_pid=""
+    local next=$shared/.scratch/build.lock.next said=0 next_pid="" priority=0
+    [[ ${1:-} == --priority ]] && priority=1
     mkdir -p "$shared/.scratch"
-    exec 8>"$shared/.scratch/build.lock"
-    if [[ ${1:-} == --priority ]]; then
+    if (( priority )); then
         build_lock_me > "$next"
-        if ! flock --exclusive --nonblock 8; then
-            printf 'Waiting for the running FFXU build to end; this release goes next (%s/.scratch/build.lock)...\n' "$shared" >&2
-            flock --exclusive 8
-        fi
-        build_lock_next_clear
-    else
-        while :; do
-            if build_lock_next_alive; then
-                (( said++ == 0 )) && printf 'Waiting: a progress build (PID %s) goes first (%s)...\n' "$next_pid" "$next" >&2
-                sleep 2; continue
-            fi
-            flock --exclusive --nonblock 8 && break
-            (( said++ == 0 )) && printf 'Waiting for another FFXU build (%s/.scratch/build.lock)...\n' "$shared" >&2
-            sleep 2
-        done
     fi
+    while :; do
+        if (( ! priority )) && build_lock_next_alive; then
+            (( said++ == 0 )) && printf 'Waiting: a progress build (PID %s) goes first (%s)...\n' "$next_pid" "$next" >&2
+            sleep 2; continue
+        fi
+        _slot_try build.lock FFXU_BUILD_LOCK_FD && break
+        if (( priority )); then
+            (( said++ == 0 )) && printf 'Waiting for a free FFXU build slot; this release goes next (%s, %s slots)...\n' "$next" "$FFXU_BUILD_SLOTS" >&2
+        else
+            (( said++ == 0 )) && printf 'Waiting for another FFXU build (%s/.scratch/build.lock.*, %s slots)...\n' "$shared" "$FFXU_BUILD_SLOTS" >&2
+        fi
+        sleep 2
+    done
+    (( priority )) && build_lock_next_clear
     export FFXU_BUILD_LOCKED=1
+}
+
+# One Unity editor in this checkout (its mirror), and one machine-wide Unity slot.
+# Call after take_build_lock. The fd stays open for the rest of the script.
+take_unity_lock() {
+    [[ -n ${FFXU_UNITY_LOCKED:-} ]] && return 0
+    local said=0
+    mkdir -p "$root/.scratch" "$shared/.scratch"
+    exec 9>"$root/.scratch/unity.lock"
+    if ! flock --exclusive --nonblock 9; then
+        printf 'Waiting for the other Unity job in this checkout (%s/.scratch/unity.lock)...\n' "$root" >&2
+        flock --exclusive 9
+    fi
+    while ! _slot_try unity.lock FFXU_UNITY_LOCK_FD; do
+        (( said++ == 0 )) && printf 'Waiting for a Unity slot (%s/.scratch/unity.lock.*, %s slots)...\n' "$shared" "$FFXU_BUILD_SLOTS" >&2
+        sleep 2
+    done
+    export FFXU_UNITY_LOCKED=1
 }
 # Give the build lock back before the calling script ends (a release before its smoke checks).
 drop_build_lock() {
     [[ ${FFXU_BUILD_LOCKED:-} == 1 ]] || return 0
-    flock --unlock 8 2>/dev/null || true
-    exec 8>&-
-    unset FFXU_BUILD_LOCKED
+    if [[ -n ${FFXU_BUILD_LOCK_FD:-} ]]; then
+        flock --unlock "$FFXU_BUILD_LOCK_FD" 2>/dev/null || true
+        eval "exec ${FFXU_BUILD_LOCK_FD}>&-"
+    fi
+    unset FFXU_BUILD_LOCKED FFXU_BUILD_LOCK_FD
 }
 
 # Proven results that a progress build may reuse (tools/release.sh), keyed by content, not by commit: a later commit
