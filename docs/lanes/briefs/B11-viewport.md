@@ -8,10 +8,30 @@ Read, in order:
 - `Runtime/UI/Ui.cs` and `ffxu.uss` (the UI root and PanelSettings);
 - `Runtime/Setup/` (the welcome);
 - `Runtime/Effects/` (screen effects);
-- `Runtime/UI/MovieView.cs` (movies);
+- `Runtime/Media/MovieView.cs` (movies);
+- `Runtime/RoomSideFill.cs` and `Runtime/MapLayers.cs` (lane B51 room-aspect, landed 178f763: 2D rooms already);
+- `Runtime/UI/Battle/BattleLayout.cs` (`battle-safe`, the battle's container, made to be sized by a safe area);
 - ffx-rust's `docs/formats/render.md` (the game's projection and its 2D layers).
 
 Write in English.
+
+## State on 2026-12-06 (read this first; the brief below is from 2026-12-03)
+
+Parts of this lane landed elsewhere. Don't redo them; build on them:
+- **2D rooms wider than their painting:** B51 room-aspect (178f763, owner check 43) fills the side strips
+  (`RoomSideFill`) and keeps the 3D projection Hor+ (`MapLayers` notes). Check it still holds at 32:9 and 1:2.
+- **The battle's container:** `BattleLayout.Container` (`battle-safe`) fills the panel today. Size it from the
+  safe area; the battle HUD, status line, CTB bar and results already lay out against its edges.
+- **The UI panel:** `Ui.cs` uses `ScaleWithScreenSize`, reference 1280×720, `Expand`. `MovieView` has its own panel
+  (`ConstantPixelSize`) and sizes its picture through `UpscaleSettings.MovieTargetSize` (B45/B55 upscalers).
+- **The window:** display-saves (9793947) saves a settled resize and handles Wayland's size bounce. Keep that.
+- **Lanes R1, B7, B8, B9 and B10 are closed.** You may edit their screens directly to move roots into the safe
+  area; keep each layout as it is.
+
+Still open: the one aspect policy (`Runtime/Viewport.cs`) for 3D maps, battles and cutscenes (Vert- under 4:3,
+the cutscene cap and its setting), the UI safe area (`Ui.SafeArea`, clamped 4:3..21:9) used by every screen, the
+movie pillarbox fill, and the black frame on a live resize. Pictures and the live resize run on the test boxes via
+`tools/xleft.sh` (x-left windowed, or hidden on x-boss), never on this machine's desktop.
 
 ## Why
 
@@ -72,11 +92,13 @@ The owner, 2026-12-03:
   3D), in a 2D room, in a battle, in a cutscene and during a movie. Put them in `.scratch/b11/`. Each must show
   everything the 4:3 box shows, and no bare black bars where filling was possible.
 - **UI pictures:** the same aspects with the Esc menu, the battle HUD and the welcome.
-- **Resize:** a scripted live resize under xvfb (a window manager in the private desktop, or `Screen.SetResolution`
-  in a loop), capturing every frame. Zero black frames over 100 resizes, with the count logged.
+- **Resize:** a scripted live resize on a test box (`Screen.SetResolution` in a loop from a self-test flag, or the
+  box's window manager), checking every frame. Zero black frames over 100 resizes, with the count logged.
 - **Tests:** EditMode tests for the projection maths at every aspect, and for the safe-area clamp.
-- **Cost:** the frame time at 32:9 on the real GPU (the Agent desktop).
-- **Builds:** Linux and Windows. The privacy check passes.
+- **Sweep:** the 3-save sweep stays exact at 16:9 (the game's camera, default settings change nothing there).
+- **Cost:** main-thread work, render thread and GPU (mean and p95) at 16:9 and 32:9 on x-left with `--exclusive`
+  (at most 300 s), before and after. The policy itself should cost nothing measurable per frame.
+- **Builds:** Linux. The privacy check passes.
 
 ## Files
 
@@ -84,9 +106,12 @@ You own `Runtime/Viewport.cs` and the safe-area container. You may make small, n
 - `StateView3D` (projection only);
 - `ClassicPost` (targets only);
 - `Ui.cs` (the root);
-- `MovieView` (pillarbox).
+- `MovieView` (pillarbox);
+- each screen's root, to move it into the safe area (no layout changes beyond that).
 
-Lane B2b (`world-fixes`) owns the rest of the classic world. Coordinate through the lead.
+Other open lanes touch nearby code: B70 click-to-move (screen-to-world picks; your projection must keep
+`Camera.ScreenPointToRay` right), B72 graph-keys and B73 atel-breaks (dev overlays), B67 live-look (`Look/`). Merge
+`ffxu-dev` before you start each slice and before you report.
 
 Commit in your worktree, `lane(viewport): ...`. When a slice is green, ask the lead to land it. Report at most 400
 words.

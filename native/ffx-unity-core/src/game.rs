@@ -184,6 +184,8 @@ pub(crate) struct Game {
     pub(crate) shatter: Vec<u8>,
     /// Lane B22: `ffxu_hidden_parts`' result (asked for every frame).
     pub(crate) parts: Vec<u8>,
+    /// Lane B68: `ffxu_atel_workers`' held binary buffer (only filled while Atel view is open).
+    pub(crate) atel_workers: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -342,6 +344,7 @@ impl Game {
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
+            atel_workers: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -375,6 +378,7 @@ impl Game {
         };
         let limit = Duration::from_secs_f64(seconds);
         let start = Instant::now();
+        crate::hidden::set_hidden(false);
         self.bridge.close();
         self.boundary.stop();
         self.bridge.audio.stop();
@@ -399,6 +403,7 @@ impl Game {
         crate::abi::name_entry::reset();
         crate::cloister::reset();
         crate::map_jump::reset();
+        crate::hidden::reset();
         true
     }
 
@@ -557,6 +562,11 @@ impl Game {
 
     pub(crate) fn is_paused(&self) -> bool {
         self.running() && self.boundary.state().parked
+    }
+
+    pub(crate) fn is_pause_held(&self) -> bool {
+        let state = self.boundary.state();
+        self.running() && (state.parked || state.requested)
     }
 
     pub(crate) fn step(&mut self, n: u32) -> bool {
@@ -800,9 +810,7 @@ fn run_game(
     crate::movie_eof::register(&mut table);
     crate::fmod_trace::register(&mut table);
     crate::cloth_note::register(&mut table);
-    if crate::abi::diagnostics::atel_stall_enabled() {
-        crate::atel_stall::register(&mut table);
-    }
+    let atel_stall = crate::abi::diagnostics::atel_stall_enabled();
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
     crate::fxglow::register(&mut table);
@@ -811,6 +819,7 @@ fn run_game(
     crate::abi::pickups::register(&mut table);
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
+    crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -837,6 +846,7 @@ fn run_game(
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
     crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
+    crate::atel_stall::observe(s, atel_stall); // lane B68: shared frame-boundary worker sampler + stall check
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
@@ -895,6 +905,7 @@ mod tests {
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
+            atel_workers: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
