@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using FFXU.Api;
 using FFXU.Runtime;
 using NUnit.Framework;
 using UnityEngine;
@@ -92,5 +94,134 @@ namespace FFXU.Tests.EditMode
         [TestCase("{}")]
         [TestCase("not json")]
         public void NoReadingBeforeTheGameRuns(string json) => Assert.That(HostMemoryWatch.Parse(json), Is.Null);
+
+        /// <summary>Row-major 4x4 as the game's element matrix (<see cref="StateView3D"/>'s <c>RowMajor</c>).</summary>
+        private static float[] GameElement(Vector3 position, Quaternion rotation)
+        {
+            // RowMajor maps row-major game matrix into Unity space via Gd.Space.Matrix (negate Z);
+            // build a pure translation + rotation matrix in game space directly.
+            var m = Matrix4x4.TRS(position, rotation, Vector3.one);
+            return new[]
+            {
+                m.m00, m.m10, m.m20, 0f,
+                m.m01, m.m11, m.m21, 0f,
+                m.m02, m.m12, m.m22, 0f,
+                m.m03, m.m13, m.m23, 1f
+            };
+        }
+
+        private static Actor RigidWeaponActor(float[] elementMatrix)
+        {
+            var actor = new Actor
+            {
+                Slot = 4,
+                Id = 0x4001,
+                Kind = 4,
+                Model = "w001",
+                Drawn = true,
+                Alpha = 1f,
+                World = Root(Quaternion.identity, 1f, Vector3.zero),
+                Models = new List<ActorModel>
+                {
+                    new ActorModel { Base = 1, Skinned = false },
+                    new ActorModel { Base = 2, Skinned = false }
+                },
+                Bones = new List<Bone>
+                {
+                    new Bone { Matrix = GameElement(Vector3.zero, Quaternion.identity) },
+                    new Bone { Matrix = elementMatrix },
+                    new Bone { Matrix = elementMatrix }
+                }
+            };
+            return actor;
+        }
+
+        [Test]
+        public void RigidChildPrimitiveInheritsParentTransformOnceNotTwice()
+        {
+            // Lane B46 (sword-tassels): glTFast attaches primitive 0 of a multi-primitive mesh to the
+            // glTF node and primitive 1 (Brotherhood's cloth tassels on w001) as a child GameObject
+            // under it. BoneDriver must drive only primitive 0 so primitive 1 is not transformed twice.
+            var rootGo = new GameObject("w001");
+            var mesh = new Mesh();
+            try
+            {
+                var holder = new GameObject("MeshNode1");
+                holder.transform.SetParent(rootGo.transform, false);
+                var prim0 = new GameObject("MeshNodeShape1");
+                prim0.transform.SetParent(holder.transform, false);
+                var r0 = prim0.AddComponent<MeshRenderer>();
+                var prim1 = new GameObject("MeshNodeShape1_prim1");
+                prim1.transform.SetParent(prim0.transform, false);
+                var r1 = prim1.AddComponent<MeshRenderer>();
+
+                var inst = new ClassicLibrary.Instance(rootGo);
+                var meta = default(MeshExtras);
+                inst.Parts.Add(new ClassicLibrary.Part(r0, mesh, meta, 11, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(r1, mesh, meta, 11, 1));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                var poseA = RigidWeaponActor(GameElement(new Vector3(6f, 10f, -3f), Quaternion.Euler(25f, 70f, -15f)));
+                var poseB = RigidWeaponActor(GameElement(new Vector3(-4f, 14f, 8f), Quaternion.Euler(-40f, 130f, 30f)));
+
+                // Initial pose: both primitives share the exact same world transform; child stays local identity.
+                int posed = driver.Tick(poseA, null, 1, 1f);
+                Assert.That(posed, Is.EqualTo(1));
+                Assert.That(Vector3.Distance(prim1.transform.position, prim0.transform.position), Is.LessThan(1e-4f));
+                Assert.That(Quaternion.Angle(prim1.transform.rotation, prim0.transform.rotation), Is.LessThan(1e-3f));
+                Assert.That(prim1.transform.localPosition.magnitude, Is.LessThan(1e-5f));
+                Assert.That(Quaternion.Angle(prim1.transform.localRotation, Quaternion.identity), Is.LessThan(1e-3f));
+
+                // Blended update: both primitives move together to the midpoint.
+                driver.Tick(poseB, poseA, 2, 0.5f);
+                Assert.That(Vector3.Distance(prim1.transform.position, prim0.transform.position), Is.LessThan(1e-4f));
+                Assert.That(Quaternion.Angle(prim1.transform.rotation, prim0.transform.rotation), Is.LessThan(1e-3f));
+
+                // Cut (prev == null): both snap directly to poseB with no stale blend.
+                var beforeCut = prim0.transform.position;
+                driver.Tick(poseB, null, 3, 1f);
+                Assert.That(Vector3.Distance(prim0.transform.position, beforeCut), Is.GreaterThan(1f));
+                Assert.That(Vector3.Distance(prim1.transform.position, prim0.transform.position), Is.LessThan(1e-4f));
+                Assert.That(Quaternion.Angle(prim1.transform.rotation, prim0.transform.rotation), Is.LessThan(1e-3f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootGo);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void RigidSiblingPrimitiveIsStillDrivenDirectly()
+        {
+            // If an extra primitive (Number > 0) is not parented under a driven primary primitive,
+            // it must still be driven directly so non-child layouts stay posed.
+            var rootGo = new GameObject("rigid-sibling");
+            var mesh = new Mesh();
+            try
+            {
+                var holder = new GameObject("MeshNode0");
+                holder.transform.SetParent(rootGo.transform, false);
+                var prim0 = new GameObject("Prim0");
+                prim0.transform.SetParent(holder.transform, false);
+                var r0 = prim0.AddComponent<MeshRenderer>();
+                var prim1 = new GameObject("Prim1");
+                prim1.transform.SetParent(holder.transform, false);
+                var r1 = prim1.AddComponent<MeshRenderer>();
+
+                var inst = new ClassicLibrary.Instance(rootGo);
+                var meta = default(MeshExtras);
+                inst.Parts.Add(new ClassicLibrary.Part(r0, mesh, meta, 10, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(r1, mesh, meta, 10, 1));
+
+                var driven = StateView3D.BoneDriver.BuildRigid(rootGo.transform, inst.Parts);
+                Assert.That(driven.Length, Is.EqualTo(2));
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootGo);
+                Object.DestroyImmediate(mesh);
+            }
+        }
     }
 }

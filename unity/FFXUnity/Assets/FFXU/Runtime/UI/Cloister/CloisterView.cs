@@ -212,7 +212,7 @@ namespace FFXU.Runtime.UI.Cloister
                 pause.CancelSkip(_game, CutsceneSkip.StopReason.Ui);
 
             _prizeName = null;
-            _confirmer.Reset();
+            _confirmer.ResetAll();
             if (!_game.CloisterStart(takePrize))
             {
                 ShowNotice("Skip unavailable right now", Time.realtimeSinceStartupAsDouble + CloisterRules.ResultNoticeSeconds);
@@ -233,6 +233,8 @@ namespace FFXU.Runtime.UI.Cloister
         internal void CancelSkip(FfxGame? game, GameHost? host)
         {
             game?.CloisterCancel();
+            game?.CloisterClear();
+            _prizeName = null;
             ReleaseSpeed(game, host);
             ShowNotice("Skip cancelled", Time.realtimeSinceStartupAsDouble + CloisterRules.ResultNoticeSeconds);
             LastResult = "Skip cancelled";
@@ -240,7 +242,7 @@ namespace FFXU.Runtime.UI.Cloister
 
         private void ReleaseSpeed(FfxGame? game, GameHost? host)
         {
-            _confirmer.Reset();
+            _confirmer.ResetAll();
             host?.ClearTap(CutsceneSkip.ConfirmScan);
             if (!_speedHeld) return;
             _speedHeld = false;
@@ -334,6 +336,8 @@ namespace FFXU.Runtime.UI.Cloister
                 if (CutsceneSkip.HasChoice(s))
                 {
                     game.CloisterCancel();
+                    game.CloisterClear();
+                    _prizeName = null;
                     ReleaseSpeed(game, host);
                     LastResult = "Skip stopped: a choice opened";
                     ShowNotice(LastResult, now + CloisterRules.ResultNoticeSeconds);
@@ -385,8 +389,22 @@ namespace FFXU.Runtime.UI.Cloister
                 HideNotice();
 
             // Update offer panel visibility (zero-allocation cached setting).
+            // Wait until the trial room's 3D map is loaded and visible so loading directly from the title screen
+            // never flashes the panel over the title screen before the field appears.
             bool ask = CloisterRules.AskEnabled;
-            bool showOffer = _offer.Update(_state, ask, uiBlocked || CutsceneSkip.HasBlockingMenu(s) || CutsceneSkip.HasNameEntry(s), now);
+            bool sceneReady = CloisterRules.IsSceneReady(
+                host.StartupPackPending,
+                s.World.MapChange,
+                s.World.SceneLoading,
+                s.World.Map,
+                _state.Room,
+                s.World.Level,
+                StateView3D.Instance?.MapLevel);
+            bool showOffer = _offer.Update(
+                _state,
+                ask,
+                !sceneReady || uiBlocked || CutsceneSkip.HasBlockingMenu(s) || CutsceneSkip.HasNameEntry(s),
+                now);
             if (!showOffer)
             {
                 HidePanel();

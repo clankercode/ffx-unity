@@ -184,6 +184,9 @@ namespace FFXU.Runtime.UI
             }, "language");
             Choice(3, "Game folder", () => FolderChangeAvailable ? "Change…" : "After the game starts", _ => ChangeFolder());
             Ui.Label(_pages[3], "ui-copy", "Voice follows the game language. Story dialogue keeps its in-game settings.");
+            // lane B39 (first-person-turn): the leader faces where the First person view looks
+            Choice(4, "First person turns the leader", () => OnOff(_prefs.FirstPersonTurnsLeader),
+                _ => _prefs.FirstPersonTurnsLeader = !_prefs.FirstPersonTurnsLeader);
             // The game's default bindings (harness.md, "Input facts"); the pad bits are the PS2 pad word's.
             var keys = new[] { (0xc8, "Up"), (0xd0, "Down"), (0xcb, "Left"), (0xcd, "Right"), (0x2e, "Confirm"), (0x2d, "Cancel"),
                 (0x2c, "Square"), (0x2f, "Field menu"), (0x30, "Start"), (0x31, "Select"), (0x1f, "L1"), (0x20, "R1"), (0xc9, "L2"), (0xd1, "R2") };
