@@ -233,7 +233,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>Whether KO'd fighters fall as ragdolls now: the setting (or the command line), never under the Classic look.</summary>
-        public bool On => !GameSettings.ForceClassic && (Forced ?? _argument ?? UserSettings.Current.Ragdolls);
+        public bool On => !Looks.LiveLook.Classic && (Forced ?? _argument ?? UserSettings.Current.Ragdolls);
 
         private static bool IsKo(Battler b) => b.Dead || b.Index < 32 && (SimulatedKo & 1u << b.Index) != 0;
 

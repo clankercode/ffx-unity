@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -34,6 +35,16 @@ namespace FFXU.Runtime.DebugTools
         private const int MaxSearchResults = 10;
         private const int MaxRoomLabelPool = 72;
         private const int MaxHoverExits = 10;
+        private const double NavRepeatDelay = 0.36;
+        private const double NavRepeatEvery = 0.11;
+        private const double ZoomRepeatDelay = 0.25;
+        private const double ZoomRepeatEvery = 0.08;
+        private const float KeyZoomFactor = 1.20f;
+        private const float TriggerZoomRate = 2.6f;
+        private const float RightStickPanSpeedPx = 680f;
+        private const float StickNavThreshold = 0.55f;
+        private const float StickPanDeadzone = 0.15f;
+        private const float TriggerDeadzone = 0.12f;
 
         // Palette (harmonized with FFXU's dark-teal / cream / gold pc-menu styling).
         private static readonly Color BgColor = new Color32(0x0b, 0x1b, 0x24, 248);
@@ -55,6 +66,10 @@ namespace FFXU.Runtime.DebugTools
         private static readonly Color CurrentGlow = new Color(1.0f, 0.84f, 0.38f, 0.34f);
         private static readonly Color HoverRingColor = new Color(1f, 1f, 1f, 0.95f);
         private static readonly Color SelectRingColor = new Color(1f, 0.86f, 0.52f, 0.95f);
+        private static readonly Color CursorRingColor = new Color(0.55f, 0.98f, 0.92f, 0.98f);
+        private static readonly Color RowFocusBg = new Color32(0x1f, 0x4e, 0x59, 255);
+        private static readonly Color WarpFocusBg = new Color32(0x34, 0x73, 0x7e, 255);
+        private static readonly Color WarpDisabledFocusBg = new Color32(0x20, 0x3b, 0x45, 255);
         private static readonly Color NodeOutlineDark = new Color(0.04f, 0.09f, 0.13f, 0.95f);
         private static readonly Color TextCream = new Color32(0xf1, 0xe9, 0xcd, 255);
         private static readonly Color TextSub = new Color32(0x9c, 0xcb, 0xc0, 255);
@@ -95,6 +110,17 @@ namespace FFXU.Runtime.DebugTools
         private int _currentMap = -1;
         private int _hoveredMap = -1;
         private int _selectedMap = -1;
+        private int _cursorMap = -1;
+        private bool _hoverByMouse;
+        private RoomGraphInputState _inputState = RoomGraphInputState.Graph;
+        private int _navRepeatBucket;
+        private double _navRepeatAt;
+        private int _zoomRepeatDir;
+        private double _zoomRepeatAt;
+        private int _slashFocusFrame = -100;
+        private int _lastGlyphVersion = -1;
+        private PromptDevice _promptDevice = PromptDevice.Keyboard;
+        private string _lastHintText = "";
         private Vector2 _hoverPointer;
         private bool _dragging;
         private bool _dragMoved;
@@ -107,6 +133,7 @@ namespace FFXU.Runtime.DebugTools
 
         // UI Toolkit tree.
         private VisualElement? _layer;
+        private VisualElement? _navRoot;
         private VisualElement? _canvas;
         private VisualElement? _labelLayer;
         private VisualElement? _hoverCard;
@@ -114,9 +141,13 @@ namespace FFXU.Runtime.DebugTools
         private Label? _hoverTitle, _hoverSub, _hoverExitsHeader;
         private VisualElement? _detailsCard;
         private Label? _detailsTitle, _detailsMeta;
-        private VisualElement? _detailsWarpBox, _detailsEntranceRow;
+        private VisualElement? _detailsWarpBox, _detailsEntranceRow, _detailsWarpFocusWrap;
         private Label? _detailsEntranceLabel, _detailsWarpReason, _detailsWarpWarning;
         private Button? _detailsWarpButton;
+        private readonly List<RoomGraphCardRow> _cardRows = new List<RoomGraphCardRow>();
+        private readonly List<VisualElement> _cardRowElements = new List<VisualElement>();
+        private readonly List<string> _cardRowBaseTexts = new List<string>();
+        private int _cardRowIndex = -1;
         private int[] _availableEntrances = Array.Empty<int>();
         private int _selectedEntrance;
         private string? _lastWarpRefusal;
@@ -134,10 +165,14 @@ namespace FFXU.Runtime.DebugTools
         private VisualElement? _loadingBanner;
         private Label? _loadingLabel;
         private Label? _statsLabel;
+        private Label? _hintLabel;
         private TextField? _searchField;
         private VisualElement? _searchDropdown;
         private Button? _closeButton;
         private readonly List<RoomNode> _searchMatches = new List<RoomNode>();
+        private readonly List<Button> _searchRowButtons = new List<Button>();
+        private readonly List<string> _searchRowBaseTexts = new List<string>();
+        private int _searchMatchIndex = -1;
         private readonly List<Label> _regionLabels = new List<Label>();
         private readonly List<Label> _roomLabels = new List<Label>();
         private readonly List<Rect> _occupiedLabelRects = new List<Rect>(96);
@@ -162,6 +197,17 @@ namespace FFXU.Runtime.DebugTools
         internal int CurrentMap => _currentMap;
         internal int HoveredMap => _hoveredMap;
         internal int SelectedMap => _selectedMap;
+        internal int CursorMap => _cursorMap;
+        internal RoomGraphInputState InputState => _inputState;
+        internal int CardRowCount => _cardRows.Count;
+        internal int CardRowIndex => _cardRowIndex;
+        internal RoomGraphCardRowKind? FocusedCardRowKind =>
+            (uint)_cardRowIndex < (uint)_cardRows.Count ? _cardRows[_cardRowIndex].Kind : (RoomGraphCardRowKind?)null;
+        internal int FocusedCardRowTargetMap =>
+            (uint)_cardRowIndex < (uint)_cardRows.Count ? _cardRows[_cardRowIndex].TargetMap : -1;
+        internal int SearchMatchIndex => _searchMatchIndex;
+        internal Label? HintLabel => _hintLabel;
+        internal PromptDevice ActivePromptDevice => _promptDevice;
         internal Vector2 Pan => _pan;
         internal float Zoom => _zoom;
         internal Button? CloseButton => _closeButton;
@@ -212,12 +258,15 @@ namespace FFXU.Runtime.DebugTools
             _loadCts?.Dispose();
             _loadCts = null;
             if (GameHost.Instance is { } host) host.Capture(this, false);
+            UnregisterNavBlocker();
             _layer?.RemoveFromHierarchy();
             _warpBanner?.RemoveFromHierarchy();
             if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
         }
 
         // ---- Open / Close -----------------------------------------------------------------------------------------------
+
+        private bool _searchActive;
 
         internal void Show(GameHost host)
         {
@@ -228,6 +277,16 @@ namespace FFXU.Runtime.DebugTools
             _layer!.BringToFront();
             Ui.Show(_layer, true);
             _hoveredMap = -1;
+            _selectedMap = -1;
+            _cursorMap = -1;
+            _hoverByMouse = false;
+            _navRepeatBucket = 0;
+            _zoomRepeatDir = 0;
+            _inputState = RoomGraphInputState.Graph;
+            _promptDevice = ButtonGlyphs.Current;
+            _lastGlyphVersion = ButtonGlyphs.Version;
+            ClearCardRows();
+            if (_detailsCard != null) Ui.Show(_detailsCard, false);
             UpdateHoverCard();
             ClearSearch();
 
@@ -239,14 +298,17 @@ namespace FFXU.Runtime.DebugTools
             if (_loadTask != null && sameLanguage)
             {
                 // closed and reopened while the first load runs: keep waiting for it (no second archive pass)
+                UpdateHintLabel(force: true);
             }
             else if (_model == null || !sameLanguage)
             {
                 BeginLoad(host, language);
+                UpdateHintLabel(force: true);
             }
             else
             {
                 CenterOnCurrentOrFit();
+                ResetSelectionOnOpen();
                 MarkDirty(labels: true);
             }
             Debug.Log($"ffx room-graph: opened (current map {_currentMap})");
@@ -259,6 +321,8 @@ namespace FFXU.Runtime.DebugTools
             _dragging = false;
             _dragPointerId = -1;
             _hoveredMap = -1;
+            _navRepeatBucket = 0;
+            _zoomRepeatDir = 0;
             UpdateHoverCard();
             ClearSearch();
             if (_layer != null) Ui.Show(_layer, false);
@@ -273,10 +337,27 @@ namespace FFXU.Runtime.DebugTools
             _loadedLanguage = model.Language;
             _currentMap = currentMap;
             _open = true;
+            _promptDevice = ButtonGlyphs.Current;
+            _lastGlyphVersion = ButtonGlyphs.Version;
             if (_layer != null) Ui.Show(_layer, true);
             UpdateStatsLabel();
             CenterOnCurrentOrFit();
+            ResetSelectionOnOpen();
             MarkDirty(labels: true);
+        }
+
+        private void ResetSelectionOnOpen()
+        {
+            _selectedMap = -1;
+            ClearCardRows();
+            if (_detailsCard != null) Ui.Show(_detailsCard, false);
+            _inputState = RoomGraphInputState.Graph;
+            _navRepeatBucket = 0;
+            _zoomRepeatDir = 0;
+            _hoverByMouse = false;
+            _cursorMap = RoomGraphNavigation.InitialSelectionMap(_model, _layout, _currentMap);
+            SyncCursorHoverCard();
+            UpdateHintLabel(force: true);
         }
 
         private void BeginLoad(GameHost host, string language)
@@ -325,7 +406,7 @@ namespace FFXU.Runtime.DebugTools
                 var pad = Gamepad.current;
                 var mouse = Mouse.current;
                 bool held = keys != null && (keys.escapeKey.isPressed || FfxuKeys.Held(keys, FfxuAction.DebugLauncher))
-                    || pad != null && pad.buttonEast.isPressed
+                    || pad != null && (pad.buttonEast.isPressed || pad.selectButton.isPressed)
                     || mouse != null && (mouse.leftButton.isPressed || mouse.backButton.isPressed);
                 if (!held)
                 {
@@ -350,6 +431,7 @@ namespace FFXU.Runtime.DebugTools
                     HideLoading();
                     UpdateStatsLabel();
                     CenterOnCurrentOrFit();
+                    ResetSelectionOnOpen();
                     MarkDirty(labels: true);
                     Debug.Log($"ffx room-graph: ready ({_model.Rooms.Count} rooms, {_model.Edges.Count} edges, {_layout.Regions.Count} regions; cache={res.FromCache}, {res.ElapsedMs:F1} ms)");
                 }
@@ -370,20 +452,11 @@ namespace FFXU.Runtime.DebugTools
             // Refresh the details card's Warp button refusal while open.
             if (_selectedMap >= 0 && DetailsCardVisible) RefreshWarpButtonState();
 
-            // Read hotkeys while open.
+            // Read keyboard & gamepad navigation while open.
             var kb = Keyboard.current;
             var gp = Gamepad.current;
-            bool close = kb != null && kb.escapeKey.wasPressedThisFrame
-                || gp != null && (gp.buttonEast.wasPressedThisFrame || gp.selectButton.wasPressedThisFrame)
-                || PcMenuRouting.MouseBack;
-            if (close) { Close(); return; }
-
-            bool searchFocused = IsSearchFocused();
-            if (!searchFocused && kb != null)
-            {
-                if (kb.fKey.wasPressedThisFrame) FitAll();
-                else if (kb.cKey.wasPressedThisFrame) CenterOnCurrentOrFit();
-            }
+            SyncPromptDevice(kb, gp);
+            if (HandleOpenInput(kb, gp)) return;
 
             // Detect canvas resize (including first layout pass after opening).
             Vector2 size = CanvasSize();
@@ -391,6 +464,7 @@ namespace FFXU.Runtime.DebugTools
             {
                 _lastCanvasSize = size;
                 if (!_hasCamera && _layout != null) CenterOnCurrentOrFit();
+                SyncCursorHoverCard();
                 MarkDirty(labels: true);
             }
 
@@ -406,10 +480,448 @@ namespace FFXU.Runtime.DebugTools
             }
         }
 
-        private bool IsSearchFocused() =>
-            _searchField != null && _searchField.panel != null && _searchField.panel.focusController?.focusedElement != null
-            && (_searchField.panel.focusController.focusedElement == _searchField
-                || (_searchField.panel.focusController.focusedElement is VisualElement ve && _searchField.Contains(ve)));
+        private bool IsSearchFocused()
+        {
+            if (_searchField == null) return false;
+            if (_searchField.panel == null) return _searchActive;
+            var focused = _searchField.panel.focusController?.focusedElement;
+            return focused != null && (focused == _searchField || (focused is VisualElement ve && _searchField.Contains(ve)));
+        }
+
+        private void SyncPromptDevice(Keyboard? kb, Gamepad? gp)
+        {
+            PromptDevice next = _promptDevice;
+            if (ButtonGlyphs.Version != _lastGlyphVersion)
+            {
+                _lastGlyphVersion = ButtonGlyphs.Version;
+                next = ButtonGlyphs.Current;
+            }
+            else if (gp != null && HasPadActivity(gp))
+            {
+                next = gp is UnityEngine.InputSystem.DualShock.DualShockGamepad
+                    ? PromptDevice.PlayStation
+                    : PromptDevice.Xbox;
+            }
+            else if (kb != null && kb.anyKey.wasPressedThisFrame)
+            {
+                next = PromptDevice.Keyboard;
+            }
+
+            if (next != _promptDevice)
+            {
+                _promptDevice = next;
+                UpdateHintLabel();
+            }
+        }
+
+        private static bool HasPadActivity(Gamepad gp)
+        {
+            if (GameInput.PressedPad(gp) != 0) return true;
+            if (gp.leftStick.ReadValue().sqrMagnitude > StickPanDeadzone * StickPanDeadzone) return true;
+            if (gp.rightStick.ReadValue().sqrMagnitude > StickPanDeadzone * StickPanDeadzone) return true;
+            if (gp.leftTrigger.ReadValue() > TriggerDeadzone || gp.rightTrigger.ReadValue() > TriggerDeadzone) return true;
+            return false;
+        }
+
+        private bool HandleOpenInput(Keyboard? kb, Gamepad? gp)
+        {
+            // Sync Search focus state with UI Toolkit focus (mouse clicks in/out of search field).
+            bool searchFocused = IsSearchFocused();
+            if (searchFocused && _inputState != RoomGraphInputState.Search)
+            {
+                _searchActive = true;
+                _inputState = RoomGraphInputState.Search;
+                _navRepeatBucket = 0;
+                UpdateHintLabel();
+            }
+            else if (!searchFocused && _inputState == RoomGraphInputState.Search)
+            {
+                _searchActive = false;
+                _inputState = DetailsCardVisible ? RoomGraphInputState.Card : RoomGraphInputState.Graph;
+                _navRepeatBucket = 0;
+                UpdateHintLabel();
+            }
+
+            // Pad Select closes the graph directly from any state (existing shortcut).
+            if (gp != null && gp.selectButton.wasPressedThisFrame)
+            {
+                Close();
+                return true;
+            }
+
+            double now = Time.realtimeSinceStartupAsDouble;
+            switch (_inputState)
+            {
+                case RoomGraphInputState.Search:
+                    return HandleSearchInput(kb, gp, now);
+                case RoomGraphInputState.Card:
+                    return HandleCardInput(kb, gp, now);
+                default:
+                    return HandleGraphInput(kb, gp, now);
+            }
+        }
+
+        private bool HandleSearchInput(Keyboard? kb, Gamepad? gp, double now)
+        {
+            bool back = kb != null && kb.escapeKey.wasPressedThisFrame
+                || gp != null && gp.buttonEast.wasPressedThisFrame
+                || PcMenuRouting.MouseBack;
+            if (back)
+            {
+                CancelSearch();
+                return false;
+            }
+
+            bool confirm = kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
+                || gp != null && gp.buttonSouth.wasPressedThisFrame;
+            if (confirm)
+            {
+                if (_searchMatches.Count > 0) ConfirmSearchMatch();
+                else CancelSearch();
+                return false;
+            }
+
+            bool up = kb != null && kb.upArrowKey.isPressed
+                || gp != null && (gp.dpad.up.isPressed || gp.leftStick.ReadValue().y > StickNavThreshold);
+            bool down = kb != null && kb.downArrowKey.isPressed
+                || gp != null && (gp.dpad.down.isPressed || gp.leftStick.ReadValue().y < -StickNavThreshold);
+            int dir = up ? 1 : (down ? 2 : 0);
+            if (PollNavRepeat(dir, now) && _searchMatches.Count > 0)
+            {
+                StepSearchMatch(dir == 1 ? -1 : 1);
+            }
+            return false;
+        }
+
+        private bool HandleCardInput(Keyboard? kb, Gamepad? gp, double now)
+        {
+            bool back = kb != null && kb.escapeKey.wasPressedThisFrame
+                || gp != null && gp.buttonEast.wasPressedThisFrame
+                || PcMenuRouting.MouseBack;
+            if (back)
+            {
+                UnpinCard();
+                return false;
+            }
+
+            bool openSearch = kb != null && kb.slashKey.wasPressedThisFrame
+                || gp != null && gp.buttonNorth.wasPressedThisFrame;
+            if (openSearch)
+            {
+                FocusSearch(fromSlash: kb != null && kb.slashKey.wasPressedThisFrame);
+                return false;
+            }
+
+            bool apply = kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
+                || gp != null && gp.buttonSouth.wasPressedThisFrame;
+            if (apply)
+            {
+                ApplyFocusedCardRow();
+                return !_open;
+            }
+
+            bool up = kb != null && (kb.upArrowKey.isPressed || kb.wKey.isPressed)
+                || gp != null && (gp.dpad.up.isPressed || gp.leftStick.ReadValue().y > StickNavThreshold);
+            bool down = kb != null && (kb.downArrowKey.isPressed || kb.sKey.isPressed)
+                || gp != null && (gp.dpad.down.isPressed || gp.leftStick.ReadValue().y < -StickNavThreshold);
+            bool left = kb != null && (kb.leftArrowKey.isPressed || kb.aKey.isPressed)
+                || gp != null && (gp.dpad.left.isPressed || gp.leftStick.ReadValue().x < -StickNavThreshold);
+            bool right = kb != null && (kb.rightArrowKey.isPressed || kb.dKey.isPressed)
+                || gp != null && (gp.dpad.right.isPressed || gp.leftStick.ReadValue().x > StickNavThreshold);
+
+            int dir = up ? 1 : (down ? 2 : (left ? 3 : (right ? 4 : 0)));
+            if (PollNavRepeat(dir, now))
+            {
+                if (dir == 1) StepCardRow(-1);
+                else if (dir == 2) StepCardRow(1);
+                else if (dir == 3 && FocusedCardRowKind == RoomGraphCardRowKind.Entrance) StepEntrance(-1);
+                else if (dir == 4 && FocusedCardRowKind == RoomGraphCardRowKind.Entrance) StepEntrance(1);
+            }
+            return false;
+        }
+
+        private bool HandleGraphInput(Keyboard? kb, Gamepad? gp, double now)
+        {
+            bool close = kb != null && kb.escapeKey.wasPressedThisFrame
+                || gp != null && gp.buttonEast.wasPressedThisFrame
+                || PcMenuRouting.MouseBack;
+            if (close)
+            {
+                Close();
+                return true;
+            }
+
+            bool openSearch = kb != null && kb.slashKey.wasPressedThisFrame
+                || gp != null && gp.buttonNorth.wasPressedThisFrame;
+            if (openSearch)
+            {
+                FocusSearch(fromSlash: kb != null && kb.slashKey.wasPressedThisFrame);
+                return false;
+            }
+
+            bool openCard = kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
+                || gp != null && gp.buttonSouth.wasPressedThisFrame;
+            if (openCard)
+            {
+                OpenCardForCursor();
+                return false;
+            }
+
+            bool fit = kb != null && kb.fKey.wasPressedThisFrame
+                || gp != null && gp.buttonWest.wasPressedThisFrame;
+            if (fit)
+            {
+                FitAll();
+                SyncCursorHoverCard();
+            }
+
+            // RB (R1), not R3: R3 is the room map's toggle (FfxuKeys RoomMap), and the room map reads it without
+            // asking who holds the input, so R3 here also opened the room map under the graph (review B72).
+            bool center = kb != null && kb.cKey.wasPressedThisFrame
+                || gp != null && gp.rightShoulder.wasPressedThisFrame;
+            if (center)
+            {
+                CenterOnCurrentOrFit();
+                if (_layout != null && _currentMap >= 0 && _layout.Positions.ContainsKey(_currentMap))
+                {
+                    _cursorMap = _currentMap;
+                    _hoverByMouse = false;
+                }
+                SyncCursorHoverCard();
+                MarkDirty(labels: true);
+            }
+
+            // Directional room selection (arrows / WASD / d-pad / left stick).
+            Vector2 selDir = ReadSelectionDirection(kb, gp);
+            int bucket = RoomGraphNavigation.DirectionBucket(selDir);
+            if (PollNavRepeat(bucket, now) && bucket != 0)
+            {
+                MoveSelectionInDirection(selDir);
+            }
+
+            // Right stick continuous pan.
+            if (gp != null && _layout != null)
+            {
+                Vector2 rs = gp.rightStick.ReadValue();
+                if (rs.magnitude > StickPanDeadzone)
+                {
+                    float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+                    // Pad right stick +Y is up -> world -Y is up.
+                    _pan += new Vector2(rs.x, -rs.y) * (RightStickPanSpeedPx * dt / Mathf.Max(_zoom, 0.01f));
+                    _hasCamera = true;
+                    SyncCursorHoverCard();
+                    MarkDirty(labels: true);
+                }
+            }
+
+            // Keyboard zoom (-/= and PageUp/PageDown) around selection.
+            int zoomDir = 0;
+            if (kb != null)
+            {
+                // - and = only while FFXU doesn't keep them for an always-on action: - is the FPS display's key by
+                // default, and the HUD reads it whoever holds the input, so - zoomed and flipped the HUD (review B72).
+                bool zoomIn = kb.pageUpKey.isPressed || kb.numpadPlusKey.isPressed
+                    || kb.equalsKey.isPressed && !FfxuKeys.Withheld(Key.Equals);
+                bool zoomOut = kb.pageDownKey.isPressed || kb.numpadMinusKey.isPressed
+                    || kb.minusKey.isPressed && !FfxuKeys.Withheld(Key.Minus);
+                if (zoomIn && !zoomOut) zoomDir = 1;
+                else if (zoomOut && !zoomIn) zoomDir = -1;
+            }
+            if (PollZoomRepeat(zoomDir, now) && zoomDir != 0 && _layout != null)
+            {
+                ZoomAroundSelection(zoomDir > 0 ? KeyZoomFactor : (1f / KeyZoomFactor));
+            }
+
+            // Pad triggers continuous zoom around selection (RT/R2 zoom in, LT/L2 zoom out).
+            if (gp != null && _layout != null)
+            {
+                float rt = gp.rightTrigger.ReadValue();
+                float lt = gp.leftTrigger.ReadValue();
+                float net = (rt > TriggerDeadzone ? rt : 0f) - (lt > TriggerDeadzone ? lt : 0f);
+                if (Mathf.Abs(net) > TriggerDeadzone)
+                {
+                    float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+                    ZoomAroundSelection(Mathf.Pow(TriggerZoomRate, net * dt));
+                }
+            }
+
+            return false;
+        }
+
+        private bool PollNavRepeat(int bucket, double now)
+        {
+            if (bucket != _navRepeatBucket)
+            {
+                _navRepeatBucket = bucket;
+                _navRepeatAt = now + NavRepeatDelay;
+                return bucket != 0;
+            }
+            if (bucket != 0 && now >= _navRepeatAt)
+            {
+                _navRepeatAt = now + NavRepeatEvery;
+                return true;
+            }
+            return false;
+        }
+
+        private bool PollZoomRepeat(int dir, double now)
+        {
+            if (dir != _zoomRepeatDir)
+            {
+                _zoomRepeatDir = dir;
+                _zoomRepeatAt = now + ZoomRepeatDelay;
+                return dir != 0;
+            }
+            if (dir != 0 && now >= _zoomRepeatAt)
+            {
+                _zoomRepeatAt = now + ZoomRepeatEvery;
+                return true;
+            }
+            return false;
+        }
+
+        private static Vector2 ReadSelectionDirection(Keyboard? kb, Gamepad? gp)
+        {
+            float x = 0f, y = 0f;
+            if (kb != null)
+            {
+                if (kb.leftArrowKey.isPressed || kb.aKey.isPressed) x -= 1f;
+                if (kb.rightArrowKey.isPressed || kb.dKey.isPressed) x += 1f;
+                if (kb.upArrowKey.isPressed || kb.wKey.isPressed) y -= 1f;
+                if (kb.downArrowKey.isPressed || kb.sKey.isPressed) y += 1f;
+            }
+            if (gp != null)
+            {
+                if (gp.dpad.left.isPressed) x -= 1f;
+                if (gp.dpad.right.isPressed) x += 1f;
+                if (gp.dpad.up.isPressed) y -= 1f;
+                if (gp.dpad.down.isPressed) y += 1f;
+                if (x == 0f && y == 0f)
+                {
+                    Vector2 stick = gp.leftStick.ReadValue();
+                    if (stick.magnitude >= StickNavThreshold)
+                    {
+                        // Gamepad stick +Y is up; screen/world -Y is up.
+                        x = stick.x;
+                        y = -stick.y;
+                    }
+                }
+            }
+            return new Vector2(x, y);
+        }
+
+        internal bool MoveSelectionInDirection(Vector2 screenDir)
+        {
+            if (_layout == null || _model == null) return false;
+            int from = _cursorMap >= 0 && _layout.Positions.ContainsKey(_cursorMap)
+                ? _cursorMap
+                : RoomGraphNavigation.InitialSelectionMap(_model, _layout, _currentMap);
+            if (from < 0) return false;
+
+            int next = RoomGraphNavigation.PickNearestInDirection(from, _layout.Positions, screenDir);
+            if (next < 0)
+            {
+                // Still show the current cursor ring & hover card if the mouse had hidden hover on empty space.
+                if (_hoverByMouse)
+                {
+                    _cursorMap = from;
+                    _hoverByMouse = false;
+                    SyncCursorHoverCard();
+                    MarkDirty(labels: true);
+                }
+                return false;
+            }
+
+            _cursorMap = next;
+            _hoverByMouse = false;
+            if (_layout.Positions.TryGetValue(next, out Vector2 worldPos))
+            {
+                _pan = RoomGraphNavigation.EnsureVisiblePan(worldPos, _pan, _zoom, CanvasSize());
+                _hasCamera = true;
+            }
+            SyncCursorHoverCard();
+            MarkDirty(labels: true);
+            return true;
+        }
+
+        internal void ZoomAroundSelection(float factor)
+        {
+            Vector2 size = CanvasSize();
+            Vector2 anchor = size * 0.5f;
+            if (_layout != null && _cursorMap >= 0 && _layout.Positions.TryGetValue(_cursorMap, out Vector2 worldPos))
+            {
+                Vector2 sp = WorldToScreen(worldPos, _pan, _zoom, size);
+                if (sp.x >= 0f && sp.x <= size.x && sp.y >= 0f && sp.y <= size.y)
+                    anchor = sp;
+            }
+            ZoomAt(anchor, factor);
+            SyncCursorHoverCard();
+        }
+
+        internal void OpenCardForCursor()
+        {
+            if (_model == null || _layout == null) return;
+            int target = _cursorMap >= 0 && _model.RoomsByMap.ContainsKey(_cursorMap)
+                ? _cursorMap
+                : (_hoveredMap >= 0 && _model.RoomsByMap.ContainsKey(_hoveredMap)
+                    ? _hoveredMap
+                    : RoomGraphNavigation.InitialSelectionMap(_model, _layout, _currentMap));
+            if (target < 0) return;
+
+            _cursorMap = target;
+            _hoverByMouse = false;
+            _hoveredMap = -1;
+            UpdateHoverCard();
+            _navRepeatBucket = 0;
+            SelectRoom(target);
+        }
+
+        internal void UnpinCard()
+        {
+            _navRepeatBucket = 0;
+            SelectRoom(-1);
+        }
+
+        private void SyncCursorHoverCard()
+        {
+            if (_hoverByMouse) return;
+            if (DetailsCardVisible || _cursorMap < 0 || _layout == null || !_layout.Positions.TryGetValue(_cursorMap, out Vector2 worldPos))
+            {
+                if (_hoveredMap >= 0)
+                {
+                    _hoveredMap = -1;
+                    UpdateHoverCard();
+                }
+                return;
+            }
+            _hoverPointer = WorldToScreen(worldPos, _pan, _zoom, CanvasSize());
+            // Same room as shown: only move the card. Stick pan and trigger zoom call this every frame, and a rebuild
+            // makes new labels and strings each time (review B72).
+            if (_hoveredMap == _cursorMap && HoverCardVisible)
+            {
+                PositionHoverCard();
+                return;
+            }
+            _hoveredMap = _cursorMap;
+            UpdateHoverCard();
+        }
+
+        private void UpdateHintLabel(bool force = false)
+        {
+            if (_hintLabel == null) return;
+            bool hasPicker = DetailsCardVisible && _availableEntrances.Length > 1;
+            string text = RoomGraphNavigation.HintText(_inputState, _promptDevice, hasPicker);
+            if (!force && string.Equals(text, _lastHintText, StringComparison.Ordinal)) return;
+            _lastHintText = text;
+            Ui.Text(_hintLabel, text);
+        }
+
+        /// <summary>Updates the hint device for EditMode tests (mirrors <see cref="ButtonGlyphs.UseForTest"/>).</summary>
+        internal void SetPromptDeviceForTest(PromptDevice device)
+        {
+            _promptDevice = device;
+            UpdateHintLabel(force: true);
+        }
 
         private void MarkDirty(bool labels = false)
         {
@@ -445,6 +957,7 @@ namespace FFXU.Runtime.DebugTools
             _zoom = Mathf.Clamp(Mathf.Min(zx, zy), MinZoom, MaxZoom);
             _pan = b.center;
             _hasCamera = true;
+            SyncCursorHoverCard();
             MarkDirty(labels: true);
         }
 
@@ -468,6 +981,7 @@ namespace FFXU.Runtime.DebugTools
             _pan = pos;
             _zoom = Mathf.Clamp(zoom, MinZoom, MaxZoom);
             _hasCamera = true;
+            SyncCursorHoverCard();
             MarkDirty(labels: true);
             return true;
         }
@@ -513,13 +1027,30 @@ namespace FFXU.Runtime.DebugTools
             if (_model == null || !_model.RoomsByMap.ContainsKey(map)) map = -1;
             if (_selectedMap == map && (map < 0 || DetailsCardVisible)) return;
             _selectedMap = map;
+            if (map >= 0) _cursorMap = map;
             UpdateDetailsCard();
+            if (map >= 0)
+            {
+                _inputState = _searchActive ? RoomGraphInputState.Search : RoomGraphInputState.Card;
+                if (!_hoverByMouse && _hoveredMap >= 0)
+                {
+                    _hoveredMap = -1;
+                    UpdateHoverCard();
+                }
+            }
+            else
+            {
+                _inputState = _searchActive ? RoomGraphInputState.Search : RoomGraphInputState.Graph;
+                SyncCursorHoverCard();
+            }
+            UpdateHintLabel();
             MarkDirty(labels: true);
         }
 
         /// <summary>Programmatically hovers a room at its screen position (for self-test hover picture).</summary>
         internal void HoverRoomForTest(int map)
         {
+            _hoverByMouse = true;
             if (_model == null || _layout == null || !_layout.Positions.TryGetValue(map, out Vector2 pos))
             {
                 _hoveredMap = -1;
@@ -528,6 +1059,7 @@ namespace FFXU.Runtime.DebugTools
                 return;
             }
             _hoveredMap = map;
+            _cursorMap = map;
             _hoverPointer = WorldToScreen(pos, _pan, _zoom, CanvasSize());
             UpdateHoverCard();
             MarkDirty(labels: true);
@@ -583,7 +1115,13 @@ namespace FFXU.Runtime.DebugTools
             _layer.style.backgroundColor = BgColor;
             _layer.style.flexDirection = FlexDirection.Column;
             if (Resources.Load<StyleSheet>("pc-menu") is { } style) _layer.styleSheets.Add(style);
+            _layer.RegisterCallback<NavigationMoveEvent>(StopNavEvent, TrickleDown.TrickleDown);
+            _layer.RegisterCallback<NavigationSubmitEvent>(StopNavEvent, TrickleDown.TrickleDown);
+            _layer.RegisterCallback<NavigationCancelEvent>(StopNavEvent, TrickleDown.TrickleDown);
+            _layer.RegisterCallback<AttachToPanelEvent>(e => RegisterNavBlocker(e.destinationPanel?.visualTree));
+            _layer.RegisterCallback<DetachFromPanelEvent>(_ => UnregisterNavBlocker());
             root.Add(_layer);
+            if (_layer.panel != null) RegisterNavBlocker(_layer.panel.visualTree);
 
             BuildTopBar(_layer);
             BuildCanvasArea(_layer);
@@ -649,7 +1187,7 @@ namespace FFXU.Runtime.DebugTools
             _statsLabel.style.marginRight = 14;
             bar.Add(_statsLabel);
 
-            _searchField = new TextField { name = "room-graph-search" };
+            _searchField = new TextField { name = "room-graph-search", focusable = false };
             _searchField.style.width = 240;
             _searchField.style.height = 28;
             _searchField.style.marginRight = 12;
@@ -658,6 +1196,7 @@ namespace FFXU.Runtime.DebugTools
             _searchField.textEdition.placeholder = "Search place, level, or map #…";
             if (_searchField.Q(className: TextField.inputUssClassName) is { } searchInput)
             {
+                searchInput.focusable = false;
                 searchInput.style.backgroundColor = (Color)new Color32(0x16, 0x36, 0x42, 255);
                 searchInput.style.color = TextCream;
                 searchInput.style.borderTopWidth = searchInput.style.borderBottomWidth = searchInput.style.borderLeftWidth = searchInput.style.borderRightWidth = 1;
@@ -668,20 +1207,29 @@ namespace FFXU.Runtime.DebugTools
                 searchInput.style.unityTextAlign = TextAnchor.MiddleLeft;
                 searchInput.style.fontSize = 13;
             }
+            _searchField.RegisterCallback<PointerDownEvent>(_ => FocusSearch(fromSlash: false), TrickleDown.TrickleDown);
+            _searchField.RegisterCallback<FocusOutEvent>(_ =>
+            {
+                if (_searchActive && !IsSearchFocused())
+                {
+                    SetSearchFocusable(false);
+                }
+            });
             _searchField.RegisterValueChangedCallback(e => OnSearchChanged(e.newValue));
             _searchField.RegisterCallback<KeyDownEvent>(e =>
             {
-                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter
+                    || e.keyCode == KeyCode.Escape
+                    || e.keyCode == KeyCode.UpArrow || e.keyCode == KeyCode.DownArrow)
                 {
-                    if (_searchMatches.Count > 0) JumpToSearchMatch(_searchMatches[0]);
+                    // Handled uniformly in Update() for keyboard, virtual keyboard, and pad.
                     e.StopPropagation();
                 }
-                else if (e.keyCode == KeyCode.Escape)
+                else if (e.keyCode == KeyCode.Slash && Time.frameCount <= _slashFocusFrame + 1)
                 {
-                    Close();
                     e.StopPropagation();
                 }
-            });
+            }, TrickleDown.TrickleDown);
             bar.Add(_searchField);
 
             var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -767,7 +1315,7 @@ namespace FFXU.Runtime.DebugTools
             _canvas.RegisterCallback<PointerUpEvent>(OnCanvasPointerUp);
             _canvas.RegisterCallback<PointerLeaveEvent>(_ =>
             {
-                if (_hoveredMap >= 0)
+                if (_hoverByMouse && _hoveredMap >= 0)
                 {
                     _hoveredMap = -1;
                     UpdateHoverCard();
@@ -781,24 +1329,24 @@ namespace FFXU.Runtime.DebugTools
             _labelLayer.style.left = 0; _labelLayer.style.right = 0; _labelLayer.style.top = 0; _labelLayer.style.bottom = 0;
             _canvas.Add(_labelLayer);
 
-            // Hint strip (bottom-left).
-            var hint = new Label("Drag: pan    Wheel: zoom    Click: details    F: fit all    C: current    Esc: close")
+            // Hint strip (bottom-left; updates dynamically per state and last input device).
+            _hintLabel = new Label(RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Keyboard))
             {
                 name = "room-graph-hint",
                 pickingMode = PickingMode.Ignore
             };
-            hint.style.position = Position.Absolute;
-            hint.style.left = 12;
-            hint.style.bottom = 10;
-            hint.style.paddingLeft = 10; hint.style.paddingRight = 10;
-            hint.style.paddingTop = 4; hint.style.paddingBottom = 4;
-            hint.style.fontSize = 11;
-            hint.style.color = TextSub;
-            hint.style.backgroundColor = new Color(0.06f, 0.16f, 0.21f, 0.85f);
-            hint.style.borderTopWidth = hint.style.borderBottomWidth = hint.style.borderLeftWidth = hint.style.borderRightWidth = 1;
-            hint.style.borderTopColor = hint.style.borderBottomColor = hint.style.borderLeftColor = hint.style.borderRightColor = new Color(0.24f, 0.44f, 0.47f, 0.7f);
-            hint.style.borderTopLeftRadius = hint.style.borderTopRightRadius = hint.style.borderBottomLeftRadius = hint.style.borderBottomRightRadius = 4;
-            _canvas.Add(hint);
+            _hintLabel.style.position = Position.Absolute;
+            _hintLabel.style.left = 12;
+            _hintLabel.style.bottom = 10;
+            _hintLabel.style.paddingLeft = 10; _hintLabel.style.paddingRight = 10;
+            _hintLabel.style.paddingTop = 4; _hintLabel.style.paddingBottom = 4;
+            _hintLabel.style.fontSize = 11;
+            _hintLabel.style.color = TextSub;
+            _hintLabel.style.backgroundColor = new Color(0.06f, 0.16f, 0.21f, 0.85f);
+            _hintLabel.style.borderTopWidth = _hintLabel.style.borderBottomWidth = _hintLabel.style.borderLeftWidth = _hintLabel.style.borderRightWidth = 1;
+            _hintLabel.style.borderTopColor = _hintLabel.style.borderBottomColor = _hintLabel.style.borderLeftColor = _hintLabel.style.borderRightColor = new Color(0.24f, 0.44f, 0.47f, 0.7f);
+            _hintLabel.style.borderTopLeftRadius = _hintLabel.style.borderTopRightRadius = _hintLabel.style.borderBottomLeftRadius = _hintLabel.style.borderBottomRightRadius = 4;
+            _canvas.Add(_hintLabel);
 
             // Loading / error banner.
             _loadingBanner = new VisualElement { name = "room-graph-loading", pickingMode = PickingMode.Ignore };
@@ -931,6 +1479,11 @@ namespace FFXU.Runtime.DebugTools
             _detailsEntranceRow.style.flexDirection = FlexDirection.Row;
             _detailsEntranceRow.style.alignItems = Align.Center;
             _detailsEntranceRow.style.marginBottom = 6;
+            _detailsEntranceRow.style.paddingLeft = 5; _detailsEntranceRow.style.paddingRight = 4;
+            _detailsEntranceRow.style.paddingTop = 2; _detailsEntranceRow.style.paddingBottom = 2;
+            _detailsEntranceRow.style.borderTopWidth = _detailsEntranceRow.style.borderBottomWidth = _detailsEntranceRow.style.borderLeftWidth = _detailsEntranceRow.style.borderRightWidth = 1;
+            _detailsEntranceRow.style.borderTopColor = _detailsEntranceRow.style.borderBottomColor = _detailsEntranceRow.style.borderLeftColor = _detailsEntranceRow.style.borderRightColor = Color.clear;
+            _detailsEntranceRow.style.borderTopLeftRadius = _detailsEntranceRow.style.borderTopRightRadius = _detailsEntranceRow.style.borderBottomLeftRadius = _detailsEntranceRow.style.borderBottomRightRadius = 4;
             _detailsEntranceRow.style.flexShrink = 0;
             var entCaption = new Label("Entrance") { pickingMode = PickingMode.Ignore };
             entCaption.style.fontSize = 12;
@@ -951,6 +1504,14 @@ namespace FFXU.Runtime.DebugTools
             Ui.Show(_detailsEntranceRow, false);
             _detailsWarpBox.Add(_detailsEntranceRow);
 
+            // Outer focus ring wrapper stays full-brightness even when _detailsWarpButton is disabled/greyed.
+            _detailsWarpFocusWrap = new VisualElement { name = "room-graph-warp-focus", pickingMode = PickingMode.Ignore };
+            _detailsWarpFocusWrap.style.flexShrink = 0;
+            _detailsWarpFocusWrap.style.paddingLeft = _detailsWarpFocusWrap.style.paddingRight = _detailsWarpFocusWrap.style.paddingTop = _detailsWarpFocusWrap.style.paddingBottom = 1;
+            _detailsWarpFocusWrap.style.borderTopWidth = _detailsWarpFocusWrap.style.borderBottomWidth = _detailsWarpFocusWrap.style.borderLeftWidth = _detailsWarpFocusWrap.style.borderRightWidth = 2;
+            _detailsWarpFocusWrap.style.borderTopColor = _detailsWarpFocusWrap.style.borderBottomColor = _detailsWarpFocusWrap.style.borderLeftColor = _detailsWarpFocusWrap.style.borderRightColor = Color.clear;
+            _detailsWarpFocusWrap.style.borderTopLeftRadius = _detailsWarpFocusWrap.style.borderTopRightRadius = _detailsWarpFocusWrap.style.borderBottomLeftRadius = _detailsWarpFocusWrap.style.borderBottomRightRadius = 5;
+
             _detailsWarpButton = new Button(OnWarpClicked) { name = "room-graph-warp", text = "Warp here", focusable = false };
             _detailsWarpButton.style.height = 28;
             _detailsWarpButton.style.flexShrink = 0;
@@ -962,7 +1523,8 @@ namespace FFXU.Runtime.DebugTools
             _detailsWarpButton.style.borderTopColor = _detailsWarpButton.style.borderBottomColor = _detailsWarpButton.style.borderLeftColor = _detailsWarpButton.style.borderRightColor = WarpAccentBorder;
             _detailsWarpButton.style.borderTopLeftRadius = _detailsWarpButton.style.borderTopRightRadius = _detailsWarpButton.style.borderBottomLeftRadius = _detailsWarpButton.style.borderBottomRightRadius = 4;
             _detailsWarpButton.style.marginLeft = _detailsWarpButton.style.marginRight = _detailsWarpButton.style.marginTop = _detailsWarpButton.style.marginBottom = 0;
-            _detailsWarpBox.Add(_detailsWarpButton);
+            _detailsWarpFocusWrap.Add(_detailsWarpButton);
+            _detailsWarpBox.Add(_detailsWarpFocusWrap);
 
             _detailsWarpReason = new Label("") { name = "room-graph-warp-reason", pickingMode = PickingMode.Ignore };
             _detailsWarpReason.style.fontSize = 11;
@@ -1036,9 +1598,98 @@ namespace FFXU.Runtime.DebugTools
 
         // ---- Search -----------------------------------------------------------------------------------------------------
 
+        private void StopNavEvent(EventBase e)
+        {
+            if (_open) e.StopPropagation();
+        }
+
+        private void RegisterNavBlocker(VisualElement? visualTree)
+        {
+            if (visualTree == _navRoot) return;
+            UnregisterNavBlocker();
+            _navRoot = visualTree;
+            if (_navRoot == null) return;
+            _navRoot.RegisterCallback<NavigationMoveEvent>(StopNavEvent, TrickleDown.TrickleDown);
+            _navRoot.RegisterCallback<NavigationSubmitEvent>(StopNavEvent, TrickleDown.TrickleDown);
+            _navRoot.RegisterCallback<NavigationCancelEvent>(StopNavEvent, TrickleDown.TrickleDown);
+        }
+
+        private void UnregisterNavBlocker()
+        {
+            if (_navRoot == null) return;
+            _navRoot.UnregisterCallback<NavigationMoveEvent>(StopNavEvent, TrickleDown.TrickleDown);
+            _navRoot.UnregisterCallback<NavigationSubmitEvent>(StopNavEvent, TrickleDown.TrickleDown);
+            _navRoot.UnregisterCallback<NavigationCancelEvent>(StopNavEvent, TrickleDown.TrickleDown);
+            _navRoot = null;
+        }
+
+        private void SetSearchFocusable(bool focusable)
+        {
+            if (_searchField == null) return;
+            _searchField.focusable = focusable;
+            if (_searchField.Q(className: TextField.inputUssClassName) is { } searchInput)
+                searchInput.focusable = focusable;
+        }
+
+        internal void FocusSearch(bool fromSlash = false)
+        {
+            if (_searchField == null) return;
+            SetSearchFocusable(true);
+            _searchActive = true;
+            _inputState = RoomGraphInputState.Search;
+            _navRepeatBucket = 0;
+            if (fromSlash) _slashFocusFrame = Time.frameCount;
+            _searchField.Focus();
+            int len = (_searchField.value ?? "").Length;
+            _searchField.SelectRange(0, len);
+            if (_searchMatches.Count > 0 && _searchDropdown != null)
+                Ui.Show(_searchDropdown, true);
+            UpdateHintLabel();
+        }
+
+        internal void CancelSearch()
+        {
+            ClearSearch();
+            _inputState = DetailsCardVisible ? RoomGraphInputState.Card : RoomGraphInputState.Graph;
+            _navRepeatBucket = 0;
+            if (!DetailsCardVisible) SyncCursorHoverCard();
+            UpdateHintLabel();
+        }
+
+        internal void StepSearchMatch(int delta)
+        {
+            if (_searchMatches.Count == 0) return;
+            _searchMatchIndex = RoomGraphNavigation.StepIndex(_searchMatchIndex, delta, _searchMatches.Count);
+            UpdateSearchRowVisuals();
+        }
+
+        internal bool ConfirmSearchMatch()
+        {
+            if (_searchMatches.Count == 0) return false;
+            int idx = Mathf.Clamp(_searchMatchIndex, 0, _searchMatches.Count - 1);
+            JumpToSearchMatch(_searchMatches[idx]);
+            return true;
+        }
+
+        internal void SetSearchQueryForTest(string query)
+        {
+            _searchField?.SetValueWithoutNotify(query);
+            OnSearchChanged(query);
+        }
+
         private void OnSearchChanged(string? query)
         {
+            if (_slashFocusFrame >= 0 && Time.frameCount <= _slashFocusFrame + 1
+                && string.Equals(query, "/", StringComparison.Ordinal))
+            {
+                _searchField?.SetValueWithoutNotify("");
+                return;
+            }
+
             _searchMatches.Clear();
+            _searchRowButtons.Clear();
+            _searchRowBaseTexts.Clear();
+            _searchMatchIndex = -1;
             if (_searchDropdown == null) return;
             _searchDropdown.Clear();
             if (string.IsNullOrWhiteSpace(query) || _model == null)
@@ -1058,12 +1709,15 @@ namespace FFXU.Runtime.DebugTools
             }
             else
             {
+                _searchMatchIndex = 0;
                 for (int i = 0; i < _searchMatches.Count; i++)
                 {
+                    int rowIdx = i;
                     var room = _searchMatches[i];
                     var row = new Button(() => JumpToSearchMatch(room)) { focusable = false };
                     string region = RoomGraphRegions.ByRegionId(room.RegionId).Name;
-                    row.text = $"#{room.Map}  {room.DisplayName}  ({region})";
+                    string baseText = $"#{room.Map}  {room.DisplayName}  ({region})";
+                    row.text = baseText;
                     row.style.unityTextAlign = TextAnchor.MiddleLeft;
                     row.style.fontSize = 12;
                     row.style.color = TextCream;
@@ -1072,8 +1726,19 @@ namespace FFXU.Runtime.DebugTools
                     row.style.paddingLeft = 10; row.style.paddingRight = 10;
                     row.style.paddingTop = 4; row.style.paddingBottom = 4;
                     row.style.marginTop = row.style.marginBottom = row.style.marginLeft = row.style.marginRight = 0;
+                    row.RegisterCallback<PointerEnterEvent>(_ =>
+                    {
+                        if (_searchMatchIndex != rowIdx)
+                        {
+                            _searchMatchIndex = rowIdx;
+                            UpdateSearchRowVisuals();
+                        }
+                    });
                     _searchDropdown.Add(row);
+                    _searchRowButtons.Add(row);
+                    _searchRowBaseTexts.Add(baseText);
                 }
+                UpdateSearchRowVisuals();
             }
             // Align dropdown horizontally under the search field once laid out.
             if (_searchField != null && !float.IsNaN(_searchField.layout.x) && _searchField.layout.x > 0)
@@ -1081,20 +1746,41 @@ namespace FFXU.Runtime.DebugTools
             Ui.Show(_searchDropdown, true);
         }
 
+        private void UpdateSearchRowVisuals()
+        {
+            for (int i = 0; i < _searchRowButtons.Count; i++)
+            {
+                bool focused = i == _searchMatchIndex;
+                var btn = _searchRowButtons[i];
+                btn.text = focused ? ("▸ " + _searchRowBaseTexts[i]) : _searchRowBaseTexts[i];
+                btn.style.backgroundColor = focused ? RowFocusBg : Color.clear;
+                btn.style.color = focused ? TextGold : TextCream;
+            }
+        }
+
         private void JumpToSearchMatch(RoomNode room)
         {
             ClearSearch();
+            _cursorMap = room.Map;
+            _hoverByMouse = false;
+            _hoveredMap = -1;
+            UpdateHoverCard();
             CenterOnRoom(room.Map, Mathf.Max(_zoom, 1.35f));
             SelectRoom(room.Map);
         }
 
         private void ClearSearch()
         {
+            _searchActive = false;
             _searchMatches.Clear();
+            _searchRowButtons.Clear();
+            _searchRowBaseTexts.Clear();
+            _searchMatchIndex = -1;
             if (_searchField != null)
             {
                 _searchField.SetValueWithoutNotify("");
                 _searchField.Blur();
+                SetSearchFocusable(false);
             }
             if (_searchDropdown != null)
             {
@@ -1116,8 +1802,15 @@ namespace FFXU.Runtime.DebugTools
         private void OnCanvasPointerDown(PointerDownEvent e)
         {
             if (e.button != 0 && e.button != 2) return;
+            _searchActive = false;
             _searchField?.Blur();
+            SetSearchFocusable(false);
             if (_searchDropdown != null) Ui.Show(_searchDropdown, false);
+            if (_inputState == RoomGraphInputState.Search)
+            {
+                _inputState = DetailsCardVisible ? RoomGraphInputState.Card : RoomGraphInputState.Graph;
+                UpdateHintLabel();
+            }
             _dragging = true;
             _dragMoved = false;
             _dragStartPointer = e.localPosition;
@@ -1146,11 +1839,21 @@ namespace FFXU.Runtime.DebugTools
                 return;
             }
 
+            // Mouse move hands selection back to hover (ignore zero-delta layout events).
+            if (!_hoverByMouse && e.deltaPosition.sqrMagnitude < 0.01f) return;
+            _hoverByMouse = true;
+            if (_promptDevice != PromptDevice.Keyboard)
+            {
+                _promptDevice = PromptDevice.Keyboard;
+                UpdateHintLabel();
+            }
+
             Vector2 size = CanvasSize();
             Vector2 world = ScreenToWorld(local, _pan, _zoom, size);
             float hitRadiusWorld = Mathf.Max(14f / Mathf.Max(_zoom, 0.1f), 10f);
             int hit = _layout.FindRoomAt(world, hitRadiusWorld);
             _hoverPointer = local;
+            if (hit >= 0) _cursorMap = hit;
             if (hit != _hoveredMap)
             {
                 _hoveredMap = hit;
@@ -1277,6 +1980,7 @@ namespace FFXU.Runtime.DebugTools
                 return;
             if (_selectedMap < 0 || _model == null || !_model.RoomsByMap.TryGetValue(_selectedMap, out var room))
             {
+                ClearCardRows();
                 Ui.Show(_detailsCard, false);
                 return;
             }
@@ -1291,6 +1995,20 @@ namespace FFXU.Runtime.DebugTools
             UpdateEntrancePickerUi();
             _warpRefusalValid = false;
             RefreshWarpButtonState();
+
+            ClearCardRows();
+            if (_availableEntrances.Length > 1 && _detailsEntranceRow != null)
+            {
+                _cardRows.Add(new RoomGraphCardRow(RoomGraphCardRowKind.Entrance));
+                _cardRowElements.Add(_detailsEntranceRow);
+                _cardRowBaseTexts.Add("");
+            }
+            if (_detailsWarpFocusWrap != null)
+            {
+                _cardRows.Add(new RoomGraphCardRow(RoomGraphCardRowKind.Warp));
+                _cardRowElements.Add(_detailsWarpFocusWrap);
+                _cardRowBaseTexts.Add("");
+            }
 
             _detailsLinksBox.Clear();
             AddDetailsSection("Exits", room.Exits, room, outgoing: true);
@@ -1313,7 +2031,99 @@ namespace FFXU.Runtime.DebugTools
                 if (Array.BinarySearch(room.Exits, src) < 0) oneWayIn.Add(src);
             if (oneWayIn.Count > 0) AddDetailsSection("One-way incoming", oneWayIn, room, outgoing: false);
 
+            _cardRowIndex = RoomGraphNavigation.DefaultCardRowIndex(_cardRows);
             Ui.Show(_detailsCard, true);
+            UpdateCardFocusVisuals();
+        }
+
+        private void ClearCardRows()
+        {
+            _cardRows.Clear();
+            _cardRowElements.Clear();
+            _cardRowBaseTexts.Clear();
+            _cardRowIndex = -1;
+        }
+
+        internal void StepCardRow(int delta)
+        {
+            if (_cardRows.Count == 0) return;
+            _cardRowIndex = RoomGraphNavigation.StepIndex(_cardRowIndex, delta, _cardRows.Count);
+            UpdateCardFocusVisuals();
+            if ((uint)_cardRowIndex < (uint)_cardRowElements.Count
+                && _cardRows[_cardRowIndex].Kind == RoomGraphCardRowKind.Link
+                && _detailsScroll?.panel != null)
+            {
+                _detailsScroll.ScrollTo(_cardRowElements[_cardRowIndex]);
+            }
+        }
+
+        internal void ApplyFocusedCardRow()
+        {
+            if ((uint)_cardRowIndex >= (uint)_cardRows.Count) return;
+            var row = _cardRows[_cardRowIndex];
+            switch (row.Kind)
+            {
+                case RoomGraphCardRowKind.Entrance:
+                    StepEntrance(1);
+                    break;
+                case RoomGraphCardRowKind.Warp:
+                    OnWarpClicked();
+                    break;
+                case RoomGraphCardRowKind.Link:
+                    if (row.TargetMap >= 0)
+                    {
+                        _cursorMap = row.TargetMap;
+                        _hoverByMouse = false;
+                        CenterOnRoom(row.TargetMap, Mathf.Max(_zoom, 1.25f));
+                        SelectRoom(row.TargetMap);
+                    }
+                    break;
+            }
+        }
+
+        private void UpdateCardFocusVisuals()
+        {
+            for (int i = 0; i < _cardRows.Count && i < _cardRowElements.Count; i++)
+            {
+                bool focused = i == _cardRowIndex;
+                var row = _cardRows[i];
+                var el = _cardRowElements[i];
+                switch (row.Kind)
+                {
+                    case RoomGraphCardRowKind.Entrance:
+                        el.style.backgroundColor = focused ? RowFocusBg : Color.clear;
+                        el.style.borderTopColor = el.style.borderBottomColor =
+                            el.style.borderLeftColor = el.style.borderRightColor =
+                            focused ? CurrentGold : Color.clear;
+                        break;
+                    case RoomGraphCardRowKind.Warp:
+                        el.style.borderTopColor = el.style.borderBottomColor =
+                            el.style.borderLeftColor = el.style.borderRightColor =
+                            focused ? CurrentGold : Color.clear;
+                        if (_detailsWarpButton != null)
+                        {
+                            bool allowed = _detailsWarpButton.enabledSelf;
+                            _detailsWarpButton.text = focused ? "▸ Warp here" : "Warp here";
+                            _detailsWarpButton.style.backgroundColor = allowed
+                                ? (focused ? WarpFocusBg : WarpAccentBg)
+                                : (focused ? WarpDisabledFocusBg : WarpDisabledBg);
+                        }
+                        break;
+                    case RoomGraphCardRowKind.Link:
+                        if (el is Button btn)
+                        {
+                            string baseText = i < _cardRowBaseTexts.Count ? _cardRowBaseTexts[i] : btn.text;
+                            btn.text = focused ? ("▸ " + baseText) : baseText;
+                            btn.style.backgroundColor = focused
+                                ? RowFocusBg
+                                : new Color(0.11f, 0.25f, 0.30f, 0.65f);
+                            btn.style.borderTopColor = btn.style.borderBottomColor =
+                                btn.style.borderLeftColor = btn.style.borderRightColor =
+                                focused ? CurrentGold : new Color(0.24f, 0.44f, 0.48f, 0.6f);
+                        }
+                        break;
+                }
+            }
         }
 
         // ---- Room Warp controls & follow-up (lane B66) ------------------------------------------------------------------
@@ -1329,12 +2139,11 @@ namespace FFXU.Runtime.DebugTools
             Ui.Text(_detailsEntranceLabel, $"{_selectedEntrance} ({idx + 1}/{_availableEntrances.Length})");
         }
 
-        private void StepEntrance(int delta)
+        internal void StepEntrance(int delta)
         {
             if (_availableEntrances.Length <= 1) return;
             int idx = Array.IndexOf(_availableEntrances, _selectedEntrance);
-            if (idx < 0) idx = 0;
-            idx = (idx + delta % _availableEntrances.Length + _availableEntrances.Length) % _availableEntrances.Length;
+            idx = RoomGraphNavigation.StepIndex(idx, delta, _availableEntrances.Length);
             _selectedEntrance = _availableEntrances[idx];
             UpdateEntrancePickerUi();
             _warpRefusalValid = false;
@@ -1388,6 +2197,7 @@ namespace FFXU.Runtime.DebugTools
                 Ui.Text(_detailsWarpReason, checking ? "Checking the game's state…" : refusal ?? "Warp unavailable");
                 Ui.Show(_detailsWarpReason, true);
             }
+            UpdateCardFocusVisuals();
         }
 
         internal bool TriggerWarpForTest()
@@ -1578,9 +2388,10 @@ namespace FFXU.Runtime.DebugTools
                     ? $" [{RoomGraphRegions.ByRegionId(other.RegionId).Name}]"
                     : "";
                 int jumpMap = targetMap;
-                var btn = new Button(() => { CenterOnRoom(jumpMap, Mathf.Max(_zoom, 1.25f)); SelectRoom(jumpMap); })
+                string baseText = $"{glyph} #{targetMap}  {other.DisplayName}{cross}";
+                var btn = new Button(() => { _cursorMap = jumpMap; CenterOnRoom(jumpMap, Mathf.Max(_zoom, 1.25f)); SelectRoom(jumpMap); })
                 {
-                    text = $"{glyph} #{targetMap}  {other.DisplayName}{cross}",
+                    text = baseText,
                     focusable = false
                 };
                 btn.style.unityTextAlign = TextAnchor.MiddleLeft;
@@ -1596,6 +2407,9 @@ namespace FFXU.Runtime.DebugTools
                 btn.style.marginLeft = btn.style.marginRight = 0;
                 btn.style.whiteSpace = WhiteSpace.Normal;
                 _detailsLinksBox.Add(btn);
+                _cardRows.Add(new RoomGraphCardRow(RoomGraphCardRowKind.Link, jumpMap));
+                _cardRowElements.Add(btn);
+                _cardRowBaseTexts.Add(baseText);
             }
         }
 
@@ -1615,7 +2429,7 @@ namespace FFXU.Runtime.DebugTools
             DrawGrid(painter, viewSize);
 
             // 2. Region boxes (fills, header strips, borders).
-            int focusMap = _hoveredMap >= 0 ? _hoveredMap : _selectedMap;
+            int focusMap = _hoveredMap >= 0 ? _hoveredMap : (_selectedMap >= 0 ? _selectedMap : _cursorMap);
             string focusRegion = focusMap >= 0 && _model.RoomsByMap.TryGetValue(focusMap, out var fr) ? fr.RegionId : "";
             string currentRegion = _currentMap >= 0 && _model.RoomsByMap.TryGetValue(_currentMap, out var cr) ? cr.RegionId : "";
             DrawRegions(painter, viewSize, focusRegion, currentRegion);
@@ -1905,14 +2719,15 @@ namespace FFXU.Runtime.DebugTools
                 bool isCurrent = room.Map == _currentMap;
                 bool isHovered = room.Map == _hoveredMap;
                 bool isSelected = room.Map == _selectedMap;
+                bool isCursor = room.Map == _cursorMap;
                 bool isNeighbor = dimmed && _highlightNeighbors.Contains(room.Map);
 
                 Color c = RoomGraphRegions.ByRegionId(room.RegionId).Color;
                 if (isCurrent) c = CurrentGold;
-                else if (dimmed && !isHovered && !isSelected && !isNeighbor) c = new Color(c.r * 0.45f, c.g * 0.45f, c.b * 0.45f, 0.72f);
-                else if (isNeighbor || isHovered || isSelected) c = Color.Lerp(c, Color.white, 0.25f);
+                else if (dimmed && !isHovered && !isSelected && !isCursor && !isNeighbor) c = new Color(c.r * 0.45f, c.g * 0.45f, c.b * 0.45f, 0.72f);
+                else if (isNeighbor || isHovered || isSelected || isCursor) c = Color.Lerp(c, Color.white, 0.25f);
 
-                float r = isCurrent ? radius + 1.8f : (isHovered || isSelected ? radius + 1.5f : (isNeighbor ? radius + 0.8f : radius));
+                float r = isCurrent ? radius + 1.8f : (isHovered || isSelected || isCursor ? radius + 1.5f : (isNeighbor ? radius + 0.8f : radius));
 
                 if (isCurrent)
                 {
@@ -1946,15 +2761,23 @@ namespace FFXU.Runtime.DebugTools
                     painter.lineWidth = 2.0f;
                     painter.strokeColor = SelectRingColor;
                     painter.BeginPath();
-                    painter.Arc(p, r + 3.5f, 0f, 360f);
+                    painter.Arc(p, isCurrent ? r + 7.2f : r + 3.5f, 0f, 360f);
                     painter.Stroke();
                 }
-                if (isHovered)
+                if (isCursor && !isSelected)
+                {
+                    painter.lineWidth = 2.2f;
+                    painter.strokeColor = CursorRingColor;
+                    painter.BeginPath();
+                    painter.Arc(p, isCurrent ? r + 7.5f : r + 4.6f, 0f, 360f);
+                    painter.Stroke();
+                }
+                if (isHovered && (!isCursor || _hoverByMouse))
                 {
                     painter.lineWidth = 2.0f;
                     painter.strokeColor = HoverRingColor;
                     painter.BeginPath();
-                    painter.Arc(p, r + 4.2f, 0f, 360f);
+                    painter.Arc(p, isCurrent ? r + 7.5f : r + 4.2f, 0f, 360f);
                     painter.Stroke();
                 }
             }
@@ -2014,12 +2837,13 @@ namespace FFXU.Runtime.DebugTools
                 _occupiedLabelRects.Add(new Rect(tl.x, tl.y, w, headerH + 2f));
             }
 
-            // 2. Room short-name labels (always consider current/selected/hovered; show all visible when zoomed in).
+            // 2. Room short-name labels (always consider current/selected/cursor/hovered; show all visible when zoomed in).
             _visibleRoomCandidates.Clear();
-            int focusMap = _hoveredMap >= 0 ? _hoveredMap : _selectedMap;
+            int focusMap = _hoveredMap >= 0 ? _hoveredMap : (_selectedMap >= 0 ? _selectedMap : _cursorMap);
             if (_currentMap >= 0 && _layout.Positions.ContainsKey(_currentMap)) _visibleRoomCandidates.Add(_currentMap);
-            if (_selectedMap >= 0 && _selectedMap != _currentMap && _layout.Positions.ContainsKey(_selectedMap)) _visibleRoomCandidates.Add(_selectedMap);
-            if (_hoveredMap >= 0 && _hoveredMap != _currentMap && _hoveredMap != _selectedMap && _layout.Positions.ContainsKey(_hoveredMap)) _visibleRoomCandidates.Add(_hoveredMap);
+            if (_selectedMap >= 0 && !_visibleRoomCandidates.Contains(_selectedMap) && _layout.Positions.ContainsKey(_selectedMap)) _visibleRoomCandidates.Add(_selectedMap);
+            if (_cursorMap >= 0 && !_visibleRoomCandidates.Contains(_cursorMap) && _layout.Positions.ContainsKey(_cursorMap)) _visibleRoomCandidates.Add(_cursorMap);
+            if (_hoveredMap >= 0 && !_visibleRoomCandidates.Contains(_hoveredMap) && _layout.Positions.ContainsKey(_hoveredMap)) _visibleRoomCandidates.Add(_hoveredMap);
 
             if (_zoom >= RoomLabelZoomThreshold)
             {
@@ -2052,7 +2876,7 @@ namespace FFXU.Runtime.DebugTools
                 Vector2 sp = WorldToScreen(_layout.Positions[map], _pan, _zoom, viewSize);
                 if (sp.x < 8f || sp.x > viewSize.x - 8f || sp.y < 8f || sp.y > viewSize.y - 22f) continue;
 
-                bool priority = map == _currentMap || map == _selectedMap || map == _hoveredMap;
+                bool priority = map == _currentMap || map == _selectedMap || map == _cursorMap || map == _hoveredMap;
                 string shortText = map == _currentMap
                     ? $"★ {room.ShortName} (#{map})"
                     : (room.ShortName.Length > 24 ? room.ShortName.Substring(0, 23) + "…" : room.ShortName);

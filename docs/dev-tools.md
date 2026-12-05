@@ -15,8 +15,9 @@
   - **How a warp works.** First choice, a save pack: one given to the run (`--cloister-warp-pack=name:PATH[,name:PATH]`, read only) or one kept in FFXU's data folder (`debug/cloister-warps/<name>.pack`), loaded through the native save load (as the Saves page loads; the game takes it from free control in the field). It lands exactly where the pack was made, in a state the game itself saved. Otherwise the nearest developer save and a walk over the room's walk mesh (lane B38's routes and walker, confirming dialogs on the way): Kilika from save 18, Djose 46, Macalania 58, Bevelle 71, Zanarkand 98. On arrival the warp keeps a pack of the room, so the next warp there is a load. Besaid has no developer save on the way (saves 8 and 9 are at story 134 and 200; the cloister needs 154-163): stand in its first room once from your own save and choose Keep this cloister. Not the native map jump: `ffxu_request_map_jump` (used by the Room Graph) sets no story flag itself (only the target room's own event runs), so a cloister warp still uses a save pack or a walk to reach a state the game made itself. The kept packs are made by the player's own game in their data folder and are never shipped.
   - **The skips** are the cloister skip's own (`CloisterView.PickChoice`, the offer panel's choices 1 and 2), and the job checks the game after: the room left, the story at or past the trial's done value, the speed back at 1×, and the Anima bit set with the sphere (no other bit changed) or the bits unchanged without it. A trial already done in the save, or "with sphere" where the panel greys it, fails at once with the reason.
   - `--selftest-debug-launcher --devsave=7 --language=en --assume-focus [--launcher-cloisters=besaid,macalania] [--cloister-warp-pack=besaid:PATH] [--launcher-shots=DIR]` presses `~` on a virtual keyboard (the launcher must open and hold the input, list its six entries, close on a second `~` and give the input back, and open again on a third), chooses Test helper, shows the Cloisters tab, and runs Warp + skip (with Destruction Sphere, or no Destruction Sphere when suffixed with `:no-sphere`, e.g. `kilika:no-sphere`) for each cloister listed, checking the bits as above (the next warp starts from wherever the game then stands: Besaid's skip ends in the Valefor scene and movie). Pictures with `--launcher-shots`: `launcher.png`, `helper-cloisters.png`, `after-<name>.png`. Each step fails after 5 s without progress; the run after `--selftest-timeout` (420 s). Besaid needs a pack (`--cloister-warp-pack`, a copy in the run's own folder, used through that run's data folder and deleted after); without one its warp must refuse at once with a red line, and the check expects that.
-- **Room graph and room warp** (lane B66; `~` › **Room graph**, dev builds only, `Runtime/Debug/RoomGraph/README.md`): full-screen graph of Spira's field rooms linked by script exits. Clicking a room pins a details card with a **Warp here** button (plus an entrance picker only when script exits know more than one entrance for that room; otherwise entrance 0) and a notice that the room's own event runs as if you walked in and can change story progress (the jump sets no story flag itself, but save 7 to Kilika port, 139, runs its arrival scene and moves story progress from 118 to 292; the only undo is a save from before the warp, since the game rewrites its autosave on arrival). `ffxu_map_jump_check` greys the button with the refusal reason whenever a jump is unsafe (paused, title/main menu, battle, movie, game menu, dialog/message window, room change in flight, no player field control, or an out-of-range/crash/hang/soft-reset room id). Pressing **Warp here** closes the graph, releases input at once, queues `ffxu_request_map_jump` (`AtelSetEventJump2` on the game thread at the frame boundary), and tracks arrival (room change within 10 s and leader control regained, or a red banner if stalled for 5 s).
-  - `--selftest-room-warp --devsave=7 --assume-focus [--room-warp-shots=DIR]` opens the Room Graph on Besaid beach, checks that refused room 3 fails both pre-check and `RequestMapJump` with its native reason, warps to Besaid village (`bsvr00`, map 17) and then to Luca Square (`luca01`, map 104; override with `--room-warp-second=MAP`), verifying arrival, picture capture, and leader movement control after each warp. `--room-warp-list=M1,M2,...` runs a matrix sweep of each listed map id from the chosen `--devsave=N` (reloading the save before each jump) and logs arrival, control, and any anomalies.
+- **Room graph and room warp** (lanes B64/B66/B72; `~` › **Room graph**, dev builds only, `Runtime/Debug/RoomGraph/README.md`): full-screen graph of Spira's field rooms linked by script exits, usable with mouse, keyboard, or gamepad. Opening the graph selects the current room (ring + hover card); arrows/WASD/D-pad/left stick pick the nearest room within ±45° across regions while following near the edge, right stick pans, triggers or PageUp/PageDown (numpad `+`/`-`) zoom around the selection (`-` stays the FPS display's key), `F`/pad West fits all, `C`/pad RB centres on the current room (R3 stays the room map's), and `/` or pad North focuses search (`↓`/`↑` walk matches, Enter/pad South jumps, Esc/pad East cancels). Enter/Space/pad South (or a click) pins the details card with a **Warp here** button (plus an entrance picker only when script exits know more than one entrance for that room; otherwise entrance 0) and a notice that the room's own event runs as if you walked in and can change story progress (the jump sets no story flag itself, but save 7 to Kilika port, 139, runs its arrival scene and moves story progress from 118 to 292; the only undo is a save from before the warp, since the game rewrites its autosave on arrival). On the card, `↑`/`↓` walk the entrance picker (`←`/`→` cycles), **Warp here**, and exit links (Enter/pad South applies); Esc/pad East unpins the card and a second Esc/pad East closes the graph. The bottom hint strip updates for the current state (graph / card / search) and last input device (`ButtonGlyphs`). Moving the mouse hands selection back to hover. `ffxu_map_jump_check` greys the button with the refusal reason whenever a jump is unsafe (paused, title/main menu, battle, movie, game menu, dialog/message window, room change in flight, no player field control, or an out-of-range/crash/hang/soft-reset room id). Pressing **Warp here** closes the graph, releases input at once, queues `ffxu_request_map_jump` (`AtelSetEventJump2` on the game thread at the frame boundary), and tracks arrival (room change within 10 s and leader control regained, or a red banner if stalled for 5 s).
+  - `--selftest-room-graph --devsave=7 --assume-focus [--room-graph-shots=DIR] [--graph-keys|--graph-pad]` checks the graph load/layout/cache/pan cost (default), keyboard-only selection/card/Warp/Esc×2 (`--graph-keys`), or virtual gamepad navigation, right-stick pan, trigger zoom, pad glyphs, card/Warp, and B×2 close (`--graph-pad`).
+  - `--selftest-room-warp --devsave=7 --assume-focus [--room-warp-shots=DIR] [--warp-keys|--warp-pad]` opens the Room Graph on Besaid beach, checks that refused room 3 fails both pre-check and `RequestMapJump` with its native reason, warps to Besaid village (`bsvr00`, map 17) and then to Luca Square (`luca01`, map 104; override with `--room-warp-second=MAP`), verifying arrival, picture capture, and leader movement control after each warp. `--warp-keys` runs a keyboard-only warp (`/` search → `↓` walk matches → `Enter` jump → `Enter` warp); `--warp-pad` runs a virtual gamepad warp (pad North search + East cancel, D-pad + South walk along card exits to map 17, South warp, arrival with leader control). `--room-warp-list=M1,M2,...` runs a matrix sweep of each listed map id from the chosen `--devsave=N` (reloading the save before each jump) and logs arrival, control, and any anomalies.
 - **Camera modes** (the operations menu's first row; kept for the session only, so a launch starts in Game):
   - **Game**: the game's camera, as always.
   - **Free**: the game is held at its frame boundary and gets no input; WASD move, Q/E go down/up, the mouse looks, the wheel narrows or widens the field of view (20° to 100°, eased; lane B41; also the menu's "Free camera field of view" row; entering Free starts from the game's), Shift is ×4; on a pad the left stick moves, the right stick looks, the triggers go down/up and L3 is fast. Leaving Free lets the game go on from the update it was held at, with its own camera.
@@ -125,6 +126,45 @@ render thread and the GPU (mean/p95/p99), as `ffxu intro-fire bench` log lines a
 measures the fire on once per firelight reach (lane B65; 56 is the old pass, 30 the default). `--fire-light-reach=N`
 sets the campfire's reach for a whole run.
 
+## Live look check
+
+F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing
+(lane B67, `unity/FFXUnity/Assets/FFXU/Runtime/Look/README.md`, "Live look"). `--look=classic` or `--look=remastered`
+pins the look for a run; the sweep runs with `--look=classic`, so F7 can't switch it.
+
+`--selftest-live-look=DIR` (dev builds) proves the switch against the pinned looks. With the sweep's own hold
+(`--devsave=N --shot=FILE --hold-shot --hold-update=U --hide-actors`), at the held update it takes `start.png`, presses
+F7 on a virtual keyboard and takes the press frame (`press.png`) and the second frame after it (`after2.png`), then
+F7 again (`back-press.png`, `back2.png`). It fails when the press frame and the second frame differ (the switch took
+more than one frame), when the start and the way back differ (something wasn't restored), or when F7 changed a pinned
+run's picture. Run it three times per save, unpinned, `--look=classic` and `--look=remastered`, and compare the
+unpinned run's `press.png` with the Classic run's `start.png` (and `back2.png` with the Remastered one's) using
+`tools/compare-refs.py`.
+
+`--live-look-cost=N` (with `--selftest-live-look=DIR`, no hold) waits for the field (`--live-look-campfire`: the
+opening's campfire from a New Game), runs uncapped and presses F7 N times a second apart. `DIR/cost.txt` and
+`ffxu look cost:` lines give, per look and for the press frames, the player loop's work (the profiler's "Main
+Thread"), the main thread's frame time minus its named waits, the render thread and the GPU (mean, p95, p99, max; the
+GPU's worst of the press frame and the three after it, its timings arriving late), then every frame over 16 ms with
+its distance to the nearest press. Use an `--exclusive` GPU run. `--live-look-markers` (diagnosis, off by default)
+also logs the biggest main-thread profiler markers on the slow frames after a press.
+`--live-look-steady=S` instead holds the start look S seconds with no press and adds the memory in use at the end
+(process resident, Unity's own, the graphics driver's, managed); with `--look=classic` (nothing Remastered built) and
+unpinned with `--live-look-start=classic` (everything resident, switched off) it gives what keeping the Remastered
+parts loaded costs in Classic.
+
+### The wipe view (designed, not built)
+
+A dev-menu "Look wipe" that splits the screen at a draggable line, Classic left, Remastered right, needs both looks in
+one frame. The look is global state today: the `FFXU_SHADOWS` keyword, the foliage's shared-material swap, the
+effect capture's skip list and the pipeline asset's shadow and MSAA fields are per frame, not per camera. The design:
+a second camera that renders the world into a half-width target only while the wipe is open, with
+`RenderPipelineManager.beginCameraRendering` putting the Classic state in place for that camera (keyword off, the
+game's materials through a per-renderer `MaterialPropertyBlock`-free swap list, the classic effect mesh) and
+`endCameraRendering` putting the Remastered state back; a final pass composites the two at the line. Its cost is a
+second world render (about the Classic frame's GPU time again) and two material swaps per frame, which is why it
+waits for its own lane.
+
 ## Benchmarks
 
 Build a Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`) and set `FFXU_GUI_ISOLATION` to the directory of the `isolating-gui-runs` skill. Then:
@@ -136,7 +176,25 @@ tools/bench.sh besaid-walk luca battle
 
 The runner uses a private 1920×1080 KWin session, Vulkan and a private data directory. It refuses software-rendered and wrong-resolution results. On a machine with a dedicated Agent desktop, `FFXU_BENCH_AGENT=1` permits fallback to that desktop. Do not run it on a desktop that lacks the dedicated Agent desktop. Set `FFXU_PLAYER_DIR` to use a different build root.
 
-Standalone options: `--bench=besaid|besaid-walk|luca|battle` and optionally `--bench-json=PATH`. A ready scene settles for 4 seconds, then records a 10-second VSync-off, uncapped window. JSON under `.scratch/b5/bench/` contains wall frame timing, budget misses, GC counts and available Unity counters. `-1` means the counter was unavailable, not that its cost was zero.
+Standalone options: `--bench=besaid|besaid-walk|luca|battle|field|summon` and optionally `--bench-json=PATH`. A ready scene settles for 4 seconds, then records a 10-second VSync-off, uncapped window. JSON under `.scratch/b5/bench/` contains wall frame timing, budget misses, GC counts and available Unity counters. `-1` means the counter was unavailable, not that its cost was zero.
+
+Lane B71 added:
+- **Scenes.** `field` measures whatever room `--devsave=N` opens (52 is kami01, a pre-rendered 2D room), with
+  `--bench-map=M` to wait for another map. `summon` needs `--devsave=N --battle=F,G,N`: it drives Yuna's Summon row and
+  starts the window once an aeon is drawn (B71 used `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, Valefor).
+  `--bench-seconds=S` (at most 60) changes the window.
+- **The work, not the gap.** `main_work` runs from the end of `TimeUpdate.WaitForLastPresentationAndUpdateTime`
+  (Unity's frame-limit sleep and present wait) to the end of `PostLateUpdate`. `main_work_minus_present_wait` also
+  drops the main thread's `Gfx.WaitForPresentOnGfxThread`; cite that one. Each is
+  `{samples, mean, p50, p95, p99, max}` in ms, as are `render_thread`, `gpu_frame` and `frame_gap` (the time between
+  frames, only beside them).
+- **Update frames.** `work_update_frames` and `work_between_frames` split the work by whether the frame took a new
+  game update (30 a second).
+- **Other fields.** `gc_per_second` and `gc_alloc_kb_per_frame`. `slowest_frames` lists the 8 slowest frames with
+  every loop system and probe of at least 0.25 ms in them. Each `main_thread_costs` entry has its own `p99_ms`.
+- **BenchProbe.** `BenchProbe.Begin()`/`End(name, t)` (`Runtime/Debug/BenchSamples.cs`) times a named main-thread
+  span during a bench (reported as `probe/NAME`). The release player has no per-script profiler markers, so a
+  diagnosis wraps the suspects in probes in a scratch build and removes them after.
 
 ## Developer-save sweep
 
