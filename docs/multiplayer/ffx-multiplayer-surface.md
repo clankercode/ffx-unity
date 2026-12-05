@@ -428,6 +428,18 @@ yet; those runs are next.
     the viewer's own room are drawn.
   - **For a future FFXU client:** if FFXU draws fiend markers, honour `minimap_fiends` and the same fairness rule.
     Details come at merge; nothing changes now.
+- **Fiend blips and the Hunt heartbeat merged (2026-12-05, mod main `a5f4a31`); no wire change.**
+  - **Settings:** the room rule `minimap_fiends` (default true) is live, with an F9 host box; local settings
+    `minimap.fiends` and `minimap.heartbeat`.
+  - **Glyphs** (the mod's `design.md` §3.12): idle, a Crimson ✕; chasing, an EyeRed ✕ with a pulse ring and a tether
+    to the local player or a visible friend; stunned, Ash; emerging, a fade-in; in contact, a size-8 ✕ at the
+    arrow's edge along the bearing.
+  - **Fairness:** the viewer's own room only; a hidden fiend only above Reveal 0.5; the hunter sees all, with no
+    tether.
+  - **Heartbeat (Hunt prey only):** four Crimson L brackets in the corners when the hunter or a fiend chasing the
+    player is within 120 units, pulsing from 1 to 2.5 Hz as the gap closes, with no direction shown.
+  - **For a future FFXU client:** mirror these rules if FFXU draws fiend markers (lane B12's minimap). Nothing changes
+    now.
 
 ## 2026-12-04: the browser's minimap conformance merged (ffx-wasm `merge-perf1` `ae304d8`)
 
@@ -684,3 +696,27 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   applies the same presets inside the client (spec §2.2 and A4). It's opt-in and developer-only; the code is
   `runtime/web/games/ffx-mp/netlab*.mjs`. PROMO60 also detaches a running shared battle on a fallback settle, as the
   handover note above says. An FFXU client could add the same lab later; it's optional.
+
+## 2026-12-05: Possess, walking as an NPC in your room (design; implementation started, not merged)
+
+- **What:** a player can take over an NPC in their own room and walk as it.
+- **Spec:** ff33's `notes/mp-possess/brief.md`.
+- **Wire:** a Pose tail, sent only while possessing: byte 36 is the slot (`u8`, `0xFF` = none) and bytes 37-38 are the
+  key (`u16` LE), 39 bytes in all. A possessing sender always writes the capabilities byte 35, even when it is 0.
+- **For a future FFXU client, now:** keep ignoring every byte after the capabilities byte, and never reject a Pose
+  for having extra bytes.
+- **Optional later:** drive the same room slot (the key must match) from the sender's Pose instead of drawing their
+  avatar; in Hunt, hide a disguised prey's ring, tag and minimap dot from the hunter.
+- ffx-multiplayer will send the final offsets and the `protocol.md` diff at merge.
+
+## 2026-12-05: Rally call, a rallying cry from afar (design; implementation started, not merged)
+
+- **What:** in Co-op with Rally on, a player whose characters are still on the way gets one cry per battle, and every
+  party actor present gains Cheer +1 (`Chr+0x65E`, at most 5). It is a host room rule.
+- **Spec:** ff33's `notes/mp-rallycall/brief.md`.
+- **Wire (gated):** Pose capability **bit 3 (`8`)** = `RALLY_CALL`; BattleStart rules **bit 2 (`4`)** = RallyCall, set
+  only when every non-spectator advertises the capability; only then may a Cmd carry a trailing caller `u8` after its
+  gil `i32` (`0xFF` = none).
+- **Lockstep:** each game applies the cheer just before it injects that Cmd. Cheer is inside `battle_hash`.
+- **For a future FFXU client, now:** ignore unknown capability and rules bits. A client that doesn't advertise the
+  capability never receives the longer Cmd. ffx-multiplayer will send the final values at merge.
