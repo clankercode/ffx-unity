@@ -44,17 +44,20 @@
 //!   frame (its kept rectangles are the next frame's clear), and the next
 //!   shown frame recomputes it. Returns 0, as the original always does.
 //!
-//! **Lost while hidden, back by itself:** the effect capture
-//! (`ffx_host::vfx`, read at `PhyreScene_DrawMostVFX`'s entry, which still
-//! runs) reads the effects' vertices the fill would have written, so a
-//! hidden update's effect frame is stale; nobody reads it (one picture a
-//! second, and the views key their frames by update). The first frame after
-//! the flag clears runs whole, so the next update's captures are fresh.
+//! **Effect capture while hidden and on restore:** while a frame is hidden
+//! (unless `FFXU_HIDDEN_KEEP_DRAW=1`), `ffx_host::vfx` is disabled at the
+//! boundary so `PhyreScene_DrawMostVFX` does not waste CPU reading cleared
+//! dynamic vertex buffers or push empty particle draws into `vfx`. When
+//! `ffxu_set_hidden(g, 0)` clears the flag on restore, it waits briefly (at
+//! most 50 ms) for the first shown frame to run `FILL_KICK` and publish its
+//! fresh `DrawMostVFX` capture so the first restored picture never draws
+//! missing effects.
 //!
 //! `FFXU_HIDDEN_KEEP_DRAW=1` (Unity's `--hidden-keep-draw`) keeps every
 //! skipped call while hidden (an A/B).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Link, Ret, Table};
@@ -67,6 +70,11 @@ pub const FILL_KICK: u32 = 0x0071_edb0;
 pub const RENDER_MESH_INSTANCE: u32 = crate::world_skip::RENDER_MESH_INSTANCE;
 /// `PhyreScene_RenderShadow(scene)` (thiscall) -> 0.
 pub const RENDER_SHADOW: u32 = 0x0065_3600;
+/// `PhyreScene_DrawMostVFX(scene)` (thiscall): counts fresh shown captures.
+pub const DRAW_MOST_VFX: u32 = crate::world_skip::DRAW_MOST_VFX;
+
+/// Maximum time a restore waits for one shown frame to publish fresh effects.
+const RESTORE_WAIT: Duration = Duration::from_millis(50);
 
 /// What Unity asked for (`ffxu_set_hidden`), at any time.
 static ASKED: AtomicBool = AtomicBool::new(false);
@@ -74,10 +82,14 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 static FRAME_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// Whether a hidden frame keeps its draw (`FFXU_HIDDEN_KEEP_DRAW=1`).
 static KEEP_DRAW: AtomicBool = AtomicBool::new(false);
+/// Whether `ffx_host::vfx` is enabled in this run (false with `FFX_NO_VFX`).
+static VFX_ALLOWED: AtomicBool = AtomicBool::new(true);
 static HIDDEN_FRAMES: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_FILLS: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_MESHES: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_SHADOWS: AtomicU64 = AtomicU64::new(0);
+static FRESH_VFX_FRAMES: AtomicU64 = AtomicU64::new(0);
+static SHOWN_BOUNDARIES: AtomicU64 = AtomicU64::new(0);
 
 /// Hooks the boundary and the skipped calls (before the boot).
 pub fn register(table: &mut Table) {
@@ -85,10 +97,18 @@ pub fn register(table: &mut Table) {
         keeps_draw(std::env::var_os("FFXU_HIDDEN_KEEP_DRAW").as_deref()),
         Ordering::Relaxed,
     );
+    VFX_ALLOWED.store(std::env::var_os("FFX_NO_VFX").is_none(), Ordering::Relaxed);
     assert!(table.chain(ANIMATE, Link::Rust(boundary)));
     assert!(table.chain(FILL_KICK, Link::Rust(fill_kick)));
     assert!(table.chain(RENDER_MESH_INSTANCE, Link::Rust(render_mesh_instance)));
     assert!(table.chain(RENDER_SHADOW, Link::Rust(render_shadow)));
+    assert!(table.chain(DRAW_MOST_VFX, Link::Rust(draw_most_vfx)));
+}
+
+/// Whether `ffx_host::vfx` capture should be enabled on this frame.
+#[must_use]
+pub(crate) fn vfx_enabled_for(allowed: bool, frame_hidden: bool, keep_draw: bool) -> bool {
+    allowed && !(frame_hidden && !keep_draw)
 }
 
 /// `FFXU_HIDDEN_KEEP_DRAW`: `1` keeps the game's draw while hidden.
@@ -101,6 +121,29 @@ pub fn keeps_draw(v: Option<&std::ffi::OsStr>) -> bool {
 /// Takes effect at the next frame boundary.
 pub fn set_hidden(on: bool) {
     ASKED.store(on, Ordering::Release);
+}
+
+/// Sets the hidden flag; when restoring from a hidden frame while the game is
+/// running and unpaused, waits up to [`RESTORE_WAIT`] for the first shown
+/// frame to publish its effect capture so the first restored picture never
+/// draws missing particle effects.
+pub fn set_hidden_wait(on: bool, can_wait: bool) {
+    let vfx0 = FRESH_VFX_FRAMES.load(Ordering::Acquire);
+    let shown0 = SHOWN_BOUNDARIES.load(Ordering::Acquire);
+    let was_frame = FRAME_HIDDEN.load(Ordering::Acquire);
+    let was = ASKED.swap(on, Ordering::AcqRel);
+    if on || !was || !was_frame || !can_wait || KEEP_DRAW.load(Ordering::Relaxed) {
+        return;
+    }
+    let deadline = Instant::now() + RESTORE_WAIT;
+    while Instant::now() < deadline {
+        if FRESH_VFX_FRAMES.load(Ordering::Acquire) > vfx0
+            || SHOWN_BOUNDARIES.load(Ordering::Acquire) >= shown0.saturating_add(2)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// What Unity last asked for.
@@ -143,18 +186,27 @@ pub fn counts() -> Counts {
 /// the update and the draw after it follow the same answer.
 fn boundary(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if e.is_main() {
-        latch();
+        let hidden = latch();
+        let vfx_on = vfx_enabled_for(
+            VFX_ALLOWED.load(Ordering::Relaxed),
+            hidden,
+            KEEP_DRAW.load(Ordering::Relaxed),
+        );
+        e.shared().vfx.set_enabled(vfx_on);
     }
     next.call(e, args)
 }
 
 /// Copies the asked state to the frame's (the boundary's step).
-fn latch() {
+fn latch() -> bool {
     let hidden = ASKED.load(Ordering::Acquire);
     FRAME_HIDDEN.store(hidden, Ordering::Release);
     if hidden {
         HIDDEN_FRAMES.fetch_add(1, Ordering::Relaxed);
+    } else {
+        SHOWN_BOUNDARIES.fetch_add(1, Ordering::Release);
     }
+    hidden
 }
 
 /// Whether a skippable call is skipped now: a hidden frame, on the main
@@ -188,6 +240,14 @@ fn render_shadow(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return Ret::eax(0);
     }
     next.call(e, args)
+}
+
+fn draw_most_vfx(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let r = next.call(e, args);
+    if e.is_main() && !FRAME_HIDDEN.load(Ordering::Acquire) {
+        FRESH_VFX_FRAMES.fetch_add(1, Ordering::Release);
+    }
+    r
 }
 
 #[cfg(test)]
@@ -239,9 +299,24 @@ mod tests {
     }
 
     #[test]
+    fn vfx_capture_pauses_only_on_skipped_hidden_frames() {
+        assert!(vfx_enabled_for(true, false, false));
+        assert!(!vfx_enabled_for(true, true, false));
+        assert!(vfx_enabled_for(true, true, true));
+        assert!(!vfx_enabled_for(false, false, false));
+        assert!(!vfx_enabled_for(false, true, true));
+    }
+
+    #[test]
     fn the_hooks_go_on_ported_entries() {
         let mut table = ffx_host::ports::table();
-        let hooked = [ANIMATE, FILL_KICK, RENDER_MESH_INSTANCE, RENDER_SHADOW];
+        let hooked = [
+            ANIMATE,
+            FILL_KICK,
+            RENDER_MESH_INSTANCE,
+            RENDER_SHADOW,
+            DRAW_MOST_VFX,
+        ];
         for addr in hooked {
             assert!(table.get(addr).is_some(), "{addr:#x} is in ffx-host's table");
         }
