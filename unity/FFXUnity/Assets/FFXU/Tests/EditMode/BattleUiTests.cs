@@ -570,6 +570,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AGreyedRowUnderTheCursorIsDrawnGreyNotSelected()
+        {
+            // the owner (2026-12-05): a locked row with the cursor or the pointer on it showed the gold edge, the warm
+            // text and the arrow. The row carries both classes; the theme greys that pair.
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "test", false);
+            list.Present(new[] { "Attack", "Steal", "Item" }, 1, 0, null, (_, _) => { }, null, new[] { false, true, false });
+            var row = UnityEngine.UIElements.UQueryExtensions.Q(root, "row-1");
+            Assert.That(row.ClassListContains("ui-row-selected") && row.ClassListContains("ui-row-disabled"), Is.True);
+            string theme = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/ffxu.uss");
+            foreach (string rule in new[] { ".ui-row-disabled:hover", ".ui-row-disabled.ui-row-selected {", ".ui-row-disabled.ui-row-selected > Label" })
+                Assert.That(theme, Does.Contain(rule.TrimEnd('{', ' ')), rule);
+        }
+
+        [Test]
         public void InAShortLastLineTheRowGoesFirst()
         {
             // 11 entries in two columns: entry 10 is alone on its line, so Right there would be clamped
