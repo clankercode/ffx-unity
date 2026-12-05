@@ -8,7 +8,7 @@ behind), and the frames in between never exist to draw. This page is how that co
 ## How to measure
 
 `--selftest-host-cost=PLAN` (`Runtime/SelfTests/HostCostTest.cs`) runs one measurement per entry of PLAN, each
-`save[b]@speed`: a developer save, `b` for a fresh battle there (`--host-cost-battle=F,G,N`, default `3,0,0`, fought by
+`save[b]@speed`: a developer save, `b` for a fresh battle there (`--host-cost-battle=FIELD,GROUP,FORMATION`, default `3,0,0`, fought by
 the game's auto-battle), at a game speed, for `--host-cost-seconds` (default 6). It implies `--host-cost`, which sets
 `FFXU_HOST_COST=1` before the boot:
 
@@ -73,7 +73,9 @@ makes it long again, until `Sg_CanSpeedUp` refuses (370 of 388 updates). A cheap
 `native/ffx-unity-core/src/world_skip.rs` chains `renderWorldCulledSorted` (`0x009f3c30`) and returns its only result,
 0, without drawing. `PhyreScene_Draw3DWorld` around it still runs, so the camera's view matrices update as before. The
 call writes only the renderer's state (its preprocess ring, taken and given back within the call; the visibility jobs,
-freed within the call; command buffers; each drawn instance's skin buffers and `+0x80`). Nothing FFXU reads comes from
+freed within the call; command buffers; each drawn instance's skin buffers and `+0x80`; and, for a cloth character,
+`ClothInstancingDynamicMesh`'s submit into the renderer's staging copy, which only the render thread's stage reads: the
+simulation and the cloth capture read the live buffer). Nothing FFXU reads comes from
 it: the snapshot's bones are the game's element records (`ffx_state`), the effect capture runs in
 `PhyreScene_DrawMostVFX`, and the cloth capture in `graphicCharacterInstanceSetClothVertexBuffers`, both outside it.
 `--game-world-render` (`FFXU_GAME_WORLD_RENDER=1`) keeps the game's draw, for an A/B.
@@ -89,10 +91,15 @@ clock 800 MHz; box CPU busy 23% on average, 28% at most.
 | Battle ×1 | 31.2 → 21.4 | 16.7 → 5.7 | 14.1 / 18.7 → 15.1 / 20.6 | 29.5 → 30.0 | 30.3 → 30.1 | 1.03 → 1.01 |
 | Battle ×4 | 15.7 → 14.7 | 6.8 → 6.4 | 8.2 / 21.1 → 7.8 / 9.2 | 64.6 → 68.9 | 90.5 → 92.9 | 1.40 → 1.35 |
 
-`update_ms` here is the host's (`FFXApplication_animate`, which includes the boundary); it is the game's own update and
-did not change, as expected. What changed is the frame around it: Kilika's woods now run at full game speed, one tick
-an update, and every field and battle frame at ×1 leaves room in the 33 ms. Baaj still folds ticks (1.73 an update):
-its frame is still 58.6 ms, mostly the effects (next section) and its update.
+`update_ms` here is the host's (`FFXApplication_animate`, which includes the boundary); it is the game's own update,
+which the skip does not touch. Per tick it did not fall: at ×1 it rose 5-15% (Baaj 12.2 → 13.1 ms a tick, Besaid 11.5
+→ 13.3, the battle 13.6 → 15.0; one 6 s window each, not investigated). What changed is the frame around it: Kilika's
+woods now run at full game speed, one tick an update, and every field and battle frame at ×1 leaves room in the 33 ms.
+Baaj still folds ticks (1.73 an update): its frame is still 58.6 ms, mostly the effects (next section) and its update.
+
+The battle at ×4 did **not** improve: its p95 fell (21.1 → 9.2 ms) only because the slow run fell differently in the
+6 s window. Both runs have one run of slow updates in the game's own update (before: updates 776-811, 24 over 60 ms;
+after: 850-874, 24 over 60 ms; `update_max` 97.9 → 99.7 ms). The skip saves about 0.4 ms of render a frame there.
 
 The 3-save sweep (`tools/xleft.sh sweep 7 15 27`) passes with every checkpoint exact (7: 9.282, 15: 6.904, 27: 6.668
 mean difference, within the 12/255 tolerance and within the ranges earlier lanes measured for the same saves).

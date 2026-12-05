@@ -94,8 +94,14 @@ namespace FFXU.Runtime
                 if (battle && host.View.Current is { World: { Battle: false } })
                 {
                     var b = (GameSettings.Arg("host-cost-battle") ?? "3,0,0").Split(',');
-                    if (b.Length != 3 || !game.RequestBattle(int.Parse(b[0], CultureInfo.InvariantCulture), int.Parse(b[1], CultureInfo.InvariantCulture),
-                        int.Parse(b[2], CultureInfo.InvariantCulture))) { Finish(false, "the battle was refused: " + game.LastError); yield break; }
+                    if (b.Length != 3 || !int.TryParse(b[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int field)
+                        || !int.TryParse(b[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int group)
+                        || !int.TryParse(b[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int formation))
+                    {
+                        Finish(false, "--host-cost-battle: '" + string.Join(",", b) + "' is not FIELD,GROUP,FORMATION");
+                        yield break;
+                    }
+                    if (!game.RequestBattle(field, group, formation)) { Finish(false, "the battle was refused: " + game.LastError); yield break; }
                     while (!Late() && !(host.View.Current is { } w && w.World.Battle && StateView3D.Instance?.MapLevel == w.World.Level
                         && StateView3D.Instance.ModelsPending == 0)) yield return null;
                     if (Late()) { Finish(false, "the battle never started"); yield break; }
