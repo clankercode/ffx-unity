@@ -295,6 +295,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Result: 2026-12-06, gallery: none picked ("I mostly cant see a difference"). The game below 100% measures clearly
     sharper with FSR 1; movies (1280×720, ×1.5) barely change, NIS looks broken and the gallery shrank its pictures.
     Lane B55 `upscale-check` verifies each upscaler, fixes NIS, and rebuilds the gallery with pixel-exact crops.
+    2026-12-06 01:50, rebuilt gallery: FSR 1 for all three. B55 landed ecedb1f: NIS's half-texel shift fixed, Anime4K
+    resamples with Lanczos-2, and a windowed movie is now drawn 1:1 (it was stretched 1820 to 1821 px). Default stays FSR 1.
 45. **Mouse aim follows each battle's target keys** (lane B49; landed b6ae6dc; in the first build after 044). Each
     battle's camera sets which arrow keys walk the target cursor along a side and which swap sides. The mouse now
     matches it: hovering walks the cursor along the side you point at and never swaps sides, and clicking a body on
@@ -336,9 +338,45 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 51. **Battle tutorials sit where the game puts them** (lane B47; landed c68347f; in the first build after 046).
     A battle tutorial window now sits bottom-centre, as the game places it, not in the top left. A known Al Bhed
-    Primer letter shows in pink. On a number entry the digit you're on is marked. Fight a tutorial (the one on
-    Besaid) and check the window sits at the bottom and stays readable. At 1280×720 its right edge overlaps the
-    party panel by about 25 px; say if that gets in the way.
+    Primer letter shows in pink: on a Primer pickup line, say if that pink matches the game's. On a number entry
+    the digit you're on is marked. Fight a tutorial (the one on Besaid) and check the window sits at the bottom
+    and stays readable. At 16:9 a bottom subtitle now moves left to clear the party panel by 12 px (lane
+    ui-small, landed 72d16f9; it was 27 px over); at wider shapes it stays where the game puts it.
+    Result:
+
+52. **Underwater look in Remastered** (lane R8; landed 2e032c8; in the first build after 047). In Remastered the
+    game's underwater overlay is gone in the Besaid fight and at Baaj, replaced by our water. The first 6 m stays
+    clear. Classic, and Underwater Off, keep the game's overlay. Settings › Graphics › Underwater. Fight the Besaid
+    underwater fight and walk your save 30 at Baaj. Say if the water is too dark, and if any scene still shows the
+    old overlay.
+    Result:
+
+53. **Skip FMV button** (lane B60; landed 06c3704; in the first build after 047). While a movie plays, move the
+    mouse: a "Skip FMV" button shows in the lower left, in both looks, and hides again after 2.5 s without a
+    move. Click it and the movie ends where the game lets it be skipped. `--skip-fmv=off` turns it off, and so
+    does Settings › Graphics › Movies › "Skip FMV button" (lane ui-small, landed 72d16f9; it shows "(command line)"
+    when `--skip-fmv` overrides it). Try the opening movie or the Luca one (dev save 22).
+    Result:
+
+54. **Soft ground shadows under characters** (lane B57; landed 9f9c9ce; in the first build after 048). In
+    Classic, and in Remastered with Shadows Off, every character near the camera now has a soft shadow on the
+    ground, long and pointing away from the room's light, that bends over slopes and splits under striding legs.
+    Remastered Low and High keep only the real-time shadows. Walk Besaid's beach (dev save 7) in Classic. Say if
+    the shadow is too dark or too light, or wrong in any room. Rooms with a flat painted background get none yet.
+    Result:
+
+55. **Opened chests look opened on the map** (lane B58; landed 8752f06; in the first build after 048). On the
+    minimap and the room map (M), a chest you've opened is drawn dimmer and hollow, and no longer pinned to the
+    minimap's edge; a closed one stays solid gold. It's read from the chest itself, so it stays right after a
+    reload. Open a chest on Besaid (dev save 6 has two), then save and load. A chest with rewards left (the Kilika
+    temple one) stays closed until it's empty.
+    Result:
+
+56. **The sphere grid screen, and a skippable sphere grid tutorial** (lane B32; landed 6fec6c8; in the first build
+    after 049). Open the sphere grid from the field menu: FFXU draws the grid around the cursor and follows it,
+    zooms in three steps, and shows the game's own panels and node help. On the Al Bhed ship, Rikku's sphere grid
+    tutorial now skips with Ctrl+Shift+Right like any other cutscene, ending with you in control. Try your saves 33
+    and 34 (the ship), and the grid on any save. Say if a panel shows a raw `#id` instead of a name.
     Result:
 
 ## Done

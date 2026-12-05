@@ -248,6 +248,15 @@ namespace FFXU.Runtime.Looks.Upscale
         }
 
         /// <summary>
+        /// Returns true when Anime4K's native 2x Depth-to-Space output (<c>2*src</c>) does not match
+        /// (<paramref name="dstWidth"/>, <paramref name="dstHeight"/>) and needs a sharp Lanczos-2 resample pass.
+        /// </summary>
+        public static bool Anime4kNeedsResample(int srcWidth, int srcHeight, int dstWidth, int dstHeight)
+        {
+            return dstWidth != srcWidth * 2 || dstHeight != srcHeight * 2;
+        }
+
+        /// <summary>
         /// Computes the pixel size of a 16:9 movie rectangle fitted inside a display of size
         /// (<paramref name="displayWidth"/>, <paramref name="displayHeight"/>), matching MovieView.Resize.
         /// </summary>

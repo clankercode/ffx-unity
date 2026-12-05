@@ -65,7 +65,7 @@ Shader "Hidden/FFXU/Map/Markers"
             {
                 // a chest: a box, its lid's line and clasp; opened, only its outline
                 sd = Box(p, float2(1.02, .8), .2);
-                if (variant > .5) sd = abs(sd + .2) - .13;
+                if (variant > .5) sd = abs(sd + .14) - .15;
                 else detail = -saturate(max(1 - abs(p.y - .14) / .09, 1 - Box(p - float2(0, .06), float2(.17, .22), .04) / .07)) * step(sd, -.12);
             }
             else if (shape == 4)

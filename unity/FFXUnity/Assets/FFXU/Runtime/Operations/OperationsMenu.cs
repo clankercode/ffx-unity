@@ -96,7 +96,7 @@ namespace FFXU.Runtime.Operations
             var pad = Gamepad.current;
             // a focus flap (a window manager handing the focus away) forgets a half tap; an open menu stays open
             if (!host.Focused) _tap.Reset();
-            else if (keys != null && keys.backslashKey.wasPressedThisFrame)
+            else if (FfxuKeys.Pressed(keys, FfxuAction.OperationsMenu))
             {
                 // another screen owns the input (name entry, the Esc menu, the save screens, the room map, a captor): its
                 // \ is its own (a \ typed into a name still types), so no tap counts and the menu does not open over it
@@ -117,7 +117,7 @@ namespace FFXU.Runtime.Operations
                 // the closing keys are still held: keep them (and Escape's PC menu) from the game until they are let go
                 // (the X's click included: its button stays the menu's until it is let go)
                 var mouse = Mouse.current;
-                bool held = keys != null && (keys.escapeKey.isPressed || keys.backslashKey.isPressed || keys.enterKey.isPressed || keys.backspaceKey.isPressed)
+                bool held = keys != null && (keys.escapeKey.isPressed || FfxuKeys.Held(keys, FfxuAction.OperationsMenu) || keys.enterKey.isPressed || keys.backspaceKey.isPressed)
                     || pad != null && (pad.buttonEast.isPressed || pad.buttonSouth.isPressed)
                     || mouse != null && mouse.leftButton.isPressed;
                 if (!held) { _captured = false; host.Capture(this, false); GameInput.BlockHeldInput(); }

@@ -5,6 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **Far less CPU and GPU while minimized or in the background** (owner, 2026-12-06 02:20: "i have a minimized
+  version of FFXU atm and it is using 75% of a core and i think still rendering at 90fps. When minimized, the game
+  client should use significantly fewer resources. It can lower fps, render at lower resolution, etc."). Cause:
+  `runInBackground` is on and nothing lowers `Application.targetFrameRate` when the window is hidden. Lane B61
+  `background-power` (Opus high, brief `docs/lanes/briefs/B61-background-power.md`, started 02:22): a window-state
+  signal (minimized/hidden vs unfocused vs focused), a throttle that keeps the game's clock and sound running,
+  Settings › Display › "In the background" (Save power by default), and before/after CPU and GPU numbers.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
@@ -17,6 +24,11 @@ entry, move it into that lane's brief and delete it here.
   reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
   number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
   or on first use, cached in the data folder; nothing of the game shipped). After B44.
+
+- **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
+  like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
+  `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
+  (state, events, overlay panel, toasts, speed/pause/quick save), reload on save, a Mods page, two sample mods.
 
 ## Battle UI
 
@@ -123,6 +135,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 - **Battle subtitle overlaps the party panel** (review of B47, 2026-12-06). At 1280×720 the bottom-centre
   battle subtitle's right edge overlaps FFXU's party panel by about 25 px. It is drawn on top and stays readable.
   Not a placement bug. A battle-HUD follow-up: shorten or inset the subtitle so it clears the panel at 16:9.
+  **Done** (lane ui-small, landed 72d16f9): a battle window that would reach the party panel shifts left and wraps
+  to end 12 px before it; at 21:9 and above it stays at the game's place.
 - **Battle status lines are not shown** (owner, 2026-12-04: "Stole Grenade" never appears). The game shows a
   one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
   Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
@@ -170,6 +184,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   animate, zoom in, show any menus, etc). We should only worry about the simplest impl yet"). Brief B32
   (`docs/lanes/briefs/B32-sphere-grid.md`), a Kiro job. The owner's saves on the Al Bhed ship:
   `.scratch/owner-2026-12-05/sphere-grid/` (read-only). A polish lane comes later.
+  **Landed 6fec6c8** (Kiro lane B32; Opus-high review fixed per-update decodes and the cost seam; owner check 56).
+  Left: re-measure the cost with `--exclusive` now that it counts the drawing (0.040/0.088 ms was the update only);
+  panels 9 and 10 were never reached in a test; panel 1 can show a raw `#id`; `CutsceneSkip.cs:355` presses
+  Confirm every 24 updates when the tutorial shows no message (safe only because a choice stops the skip).
 - **The operations menu needs an X at its top right to close it** (owner, 2026-12-05 late). A click closes the menu
   as a second `\` tap or Esc does; hover shows it's a button. Both looks. Small: lead fix or a Kiro job
   (`Runtime/Operations/`).
@@ -180,10 +198,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
 - **The field menu's backdrop may flash for one frame when it closes** (review of B50 results-glass, 2026-12-05).
-  `FieldMenuBackdrop.cs:47` gives its layer the `.ui-dimmer` class; when the fade ends, `PcMenuBackdrop.SetDim(-1)`
-  clears the inline colour and the stylesheet's 0.68 dim shows for a frame before the layer goes. B50 fixed the same
-  flash on the results (3d27499: the layer positioned inline, no class dim). Check with a 60 fps clip of the game's
-  menu (V) closing; fix the same way if it flashes. Small.
+  Checked by B56 `menu-flash` (2026-12-06): it does not. The layer goes off screen in the same update the menu
+  closes, before the fade ends, so the class dim never shows. Glass, Blur and Dim, 60 fps, no flash. No code change.
 - **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
   Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
   - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
@@ -357,10 +373,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
   `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
   counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:49); the
-  Skip FMV button below waits for sphere-grid, which edits `CutsceneSkip.cs`.
+  Skip FMV button is lane B60 (a new file; it does not edit `CutsceneSkip.cs`).
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
+  **Landed 06c3704** (lane B60, `Runtime/UI/SkipFmvButton.cs`, `--skip-fmv=on|off`, owner check 53). Left: the
+  Settings › Graphics row: **done** (lane ui-small, landed 72d16f9: Graphics › Movies › "Skip FMV button",
+  "(command line)" when `--skip-fmv` overrides it).
 - **Always 1×: flickering lights and other animations that look wrong sped up** (owner, 2026-12-05 evening: "light
   flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it
   at 1x. We'll group some animations into this 'always 1x' bucket, too, as we find them"). One list in the code of
@@ -412,6 +431,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   (find the flag the chest's script checks; B16's pickup work knows the grant path) or the chest model's opened
   motion, whichever the game itself uses, so an opened chest stays opened after a reload. A test with one opened
   and one closed chest. **Group with:** the next map round (below).
+  **Landed 8752f06** (lane B58 `map-chests`, owner check 55): opened is read from the chest actor's motion
+  (0x50021002/0x50021000/0x50021003 opened, 0x50021001 closed), which every one of the 264 chest workers sets on
+  open and on room load; culled chests still update. Review: land, no fixes.
 - **Dragging the room map in a large room is close to its GPU budget** (B12's bench, 2026-12-04). In Besaid
   Village (79 parts, 53 blended layers) the room map costs 0.96 ms of GPU time while the room is redrawn every
   frame, against a 1 ms budget; a larger room may go over. The minimap there also costs 0.33 ms on the main
@@ -501,11 +523,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## Effects
 
-- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). The texture the
-  game lays over the whole screen underwater (in battles and some cutscenes, Baaj with the Sahagin) goes, replaced by
-  a modern underwater look of our own: caustics on the world, depth fog and colour falling off with distance, light
-  shafts, particles drifting, a gentle refraction wobble. Both looks keep the game's (Classic keeps the overlay).
-  Supersedes "The underwater battle overlay stutters at high fps" below. Test with the owner's save 30
+- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
+  2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
+  draws our water (fog starts at 6 m). Classic and Off keep the game's. Owner check 52. Left: cost self-test recorded
+  the frame gap, not main-thread work; other scenes' overlay ids (S.S. Liki, Moonflow, Via Purifico, Gagazet); a
+  lighter Besaid fight; gate `--underwater-debug` on a dev build. Test with the owner's save 30
   (`.scratch/owner-2026-12-05/baaj-underwater/`).
 - **Every 3D animation smooth, never stepping at the game's 30 Hz** (owner, 2026-12-05: "ALL 3d animations like
   that should be converted / handled in a proper modern way"). Example: the rocks that fall in Baaj before the
@@ -650,6 +672,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
   its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
   Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
+  **Landed 9f9c9ce** (lane B57 `blob-shadows`, owner check 54): a soft directional shadow from each character's
+  feet, pelvis, torso and head, projected on the floor's depth (not the game's quad, which FFXU's null GPU never
+  fills on solution-4 maps). Classic and Remastered Shadows Off only; GPU +0.036 ms. Left from its review:
+  2D prerendered rooms with no 3D floor depth get no shadow (add a flat ground-plane fallback); non-humanoid
+  bosses and fiends use bone-spread capsules (refine if a big boss looks wrong); a dead check at
+  `GroundShadowRule.cs:147-148` (test the raw height before the clamp).
 - **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034) — fixed on lane `rikku-goggles` (B40). Not
   hidden parts: B22's read is right (the renderer's segment hide bytes match the model flags in save 32 and
   developer saves 3, 4, 5 and 7; parts 2 and 3 are two hood pieces sharing one geometry). The goggle lens (c041
@@ -692,6 +720,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Anti-aliasing rows because neither worked: StateView3D turns camera post-processing off, which URP's FXAA, SMAA,
   TAA, FSR and STP all need. Make them real in the Remastered look (R2), with proof that the Classic picture at
   scale 1.0 with AA off is unchanged (one sweep save under 0.5/255), then show the rows again.
+  Upscaling done by B45 (`GameUpscalePass`, landed 996217b). Anti-aliasing: lane B63 `anti-aliasing` (agy, brief
+  `docs/lanes/briefs/B63-anti-aliasing.md`, 2026-12-06 02:44): MSAA, our own SMAA/FXAA pass, Remastered only.
 
 - **Caustic glass: what R3 left** (R3 landed 2026-12-04 as ea06d35; `Runtime/Look/README.md`). The masked blur costs
   0.43 ms GPU per application on x-left against the brief's 0.35 ms goal. The brief's "blur over a captured still"
@@ -722,3 +752,22 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     "Hpbars" section of its `docs/control/control-mod.md`, and the owner's galleries with their picks
     (`ff33/epic-bossbar/`, `multiboss/`, `bosshelpers/`, `bossodbar/`, `fiendbars/`, `killfloat/` on the served
     pages), including Yunalesca's three forms and the form transition clips. Port ideas and look, not ImGui code.
+
+## Multiplayer (notes from ffx-multiplayer, not started here)
+
+- **PvP opponent record v2** (ffx-multiplayer, 2026-12-06, branch `pvp-duel` 9f87979): challenge flag bit 0 marks v2;
+  decline reason 8 = UpdateNeeded; each record carries the owner's synced grid sums and owned gear (at most 16 weapons
+  and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
+  before a duel). Vectors: `docs/pvp-vectors.json` on `pvp-duel` (sha256 5ed4ee64c4fa3224). Nothing to do until FFXU
+  builds a multiplayer client; read their step-3 notes then.
+- **Shared display rules, UX fix batch B** (ffx-multiplayer, 2026-12-06, mod main d49184e; no wire change; their
+  `docs/design.md` §5). Player colours: in join order, a later member whose pick is already shown takes the next free
+  colour after it (Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral; all taken keeps the pick); earlier members
+  never change; resolved once, drawn everywhere. Who-commands-whom lists name only characters in the party now
+  (`ply_save` +0x2c bit 0, `MsGetSavePlyJoin` 0x00785380; bit 4 means "has ever joined" and is never cleared; mod main
+  11af273); a Co-op Party guest sees the 7 main characters, Seymour only if he joined that guest's save; a player
+  holding only unjoined characters reads "not in the party yet", never "Spectating". A remapped player gets one
+  toast naming their new colour (the browser client: merge-perf1 919ea45).
+- **Pose capability bit 7** (ffx-multiplayer, 2026-12-06, PvP step 3, not merged yet): 0x80 = "not taking duels right
+  now", meaningful only with 0x40 (PvP). It fills the capability byte, so a later capability needs a new Pose byte:
+  keep FFXU's Pose length check lenient when we build one.
