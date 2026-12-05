@@ -111,7 +111,7 @@ namespace FFXU.Runtime.SelfTests
             var power = BackgroundPower.Instance;
             if (power == null) { Finish(false, "BackgroundPower is not running in this run"); yield break; }
             bool save = !BackgroundPower.FullSpeed;
-            Debug.Log($"ffx background: {BackgroundPolicy.Label(!save)}; player pace {BackgroundPower.Player}; window watch {power.WatchKind ?? "none"}; "
+            Debug.Log($"ffx background: pid {System.Diagnostics.Process.GetCurrentProcess().Id}; {BackgroundPolicy.Label(!save)}; player pace {BackgroundPower.Player}; window watch {power.WatchKind ?? "none"}; "
                 + $"{SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}); audio {(gameHost.TryGetComponent<GameAudio>(out _) ? "pulled" : "not attached")}");
             yield return new WaitForSecondsRealtime((float)Settle);
 
