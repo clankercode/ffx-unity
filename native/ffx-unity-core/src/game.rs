@@ -165,6 +165,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         }
         crate::cloister::observe(exec);
         crate::heading::observe(exec);
+        crate::battle_cameras::observe(exec); // lane B52
     }
     next.call(exec, args)
 }
