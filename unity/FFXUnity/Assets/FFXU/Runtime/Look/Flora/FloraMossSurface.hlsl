@@ -93,10 +93,17 @@ float4 MossFrag(Varyings v) : SV_Target
     float damp = saturate(wetness * .72 + nearWater * .45 + under * .55);
 
     // suppress moss on bright dry warm sand (beach sand & sandy shore banks above water)
+    // and strongly coloured cloth, painted signs and banners (blue/cyan/purple or vivid red/orange)
     float luma = dot(colour.rgb, float3(.299, .587, .114));
     float warmSand = saturate((colour.r - colour.b) * 3.8) * smoothstep(.30, .54, luma) * smoothstep(.42, .82, up) * (1.0 - under);
     float lowBeachSand = _FoliageWater.y > .5 ? smoothstep(.45, .85, up) * (1.0 - smoothstep(4.0, 22.0, v.world.y - _FoliageWater.x)) * (1.0 - under) * smoothstep(.28, .48, luma) : 0.0;
-    float sandKeep = 1.0 - saturate(max(warmSand, lowBeachSand));
+    float cMax = max(colour.r, max(colour.g, colour.b));
+    float cMin = min(colour.r, min(colour.g, colour.b));
+    float cSat = (cMax - cMin) / max(cMax, 1e-4);
+    float blueSign = smoothstep(.06, .16, colour.b - colour.g) * smoothstep(.20, .38, cSat);
+    float vividRed = smoothstep(.14, .28, colour.r - colour.g) * smoothstep(.42, .62, cSat);
+    float paintKeep = 1.0 - saturate(max(blueSign, vividRed)) * (1.0 - under);
+    float sandKeep = (1.0 - saturate(max(warmSand, lowBeachSand))) * paintKeep;
 
     // shade factor: faces turned away from the main light gather damper moss and lichen
     float shade = saturate(.55 - dot(n, _FoliageLight.xyz) * .55);

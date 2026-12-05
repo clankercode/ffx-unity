@@ -149,5 +149,18 @@ namespace FFXU.Tests.EditMode
             Assert.That(detail.Total, Is.EqualTo(0));
             Assert.That(moss.MaterialCount, Is.EqualTo(0));
         }
+
+        [Test]
+        public void MossWetnessGatesOnNaturalVegetationNotWaterAlone()
+        {
+            // Luca harbor (water + 2 potted plant parts / 598 tris) and Luca stadium lobby (8 potted parts / 636 tris) stay clean
+            Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 2, plantTriangles: 598, groundParts: 0), Is.EqualTo(0f));
+            Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 8, plantTriangles: 636, groundParts: 0), Is.EqualTo(0f));
+            Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 0, plantTriangles: 0, groundParts: 0), Is.EqualTo(0f));
+            // Besaid & Kilika outdoor vegetated rooms keep moss
+            Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 15, plantTriangles: 7471, groundParts: 1), Is.EqualTo(1f));
+            Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 8, plantTriangles: 3756, groundParts: 9), Is.GreaterThan(.7f));
+            Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 17, plantTriangles: 14223, groundParts: 1), Is.EqualTo(1f));
+        }
     }
 }
