@@ -195,6 +195,10 @@ namespace FFXU.Runtime.Cameras
             return at;
         }
 
+        /// <summary>Whether element <paramref name="i"/> counts for the leader's size: every element while the skin is not
+        /// known (<paramref name="used"/> null), otherwise only those the drawn skin follows (lane B41).</summary>
+        public static bool Counts(bool[]? used, int i) => used == null || i < used.Length && used[i];
+
         // ---- the third-person camera ------------------------------------------------------------------------------------
 
         /// <summary>Where a camera at <paramref name="yaw"/> and <paramref name="pitch"/> (degrees; pitch above the

@@ -123,6 +123,16 @@ namespace FFXU.Tests
             Assert.That(CameraMath.CursorLocked(false, true, false), Is.False, "another screen has the input");
         }
 
+        [Test]
+        public void TheLeadersSizeCountsOnlyTheSkinnedElementsOnceKnown()
+        {
+            var used = new[] { true, false, true };
+            Assert.That(CameraMath.Counts(used, 0), Is.True);
+            Assert.That(CameraMath.Counts(used, 1), Is.False, "an attach point no skin follows");
+            Assert.That(CameraMath.Counts(used, 3), Is.False, "past the known elements");
+            Assert.That(CameraMath.Counts(null, 1), Is.True, "every element while the skin is not known");
+        }
+
         // ---- E, Q, R and Tab ----
 
         [Test]
