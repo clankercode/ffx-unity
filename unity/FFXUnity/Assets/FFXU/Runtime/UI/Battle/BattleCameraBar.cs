@@ -231,9 +231,9 @@ namespace FFXU.Runtime.UI.Battle
         internal void Place(GameHost? host)
         {
             if (_open && !_pinned && _leftAt >= 0 && Time.realtimeSinceStartupAsDouble - _leftAt >= LeaveSeconds) SetOpen(false);
-            if (!_drawn || host == null || !host.Focused || host.Captured || !_cameras.HasList) return;
-            bool pad = Gamepad.current is { } stick && stick.leftStickButton.wasPressedThisFrame;
-            if (pad || FfxuKeys.Pressed(FfxuAction.CameraNext)) Step(host.Game, 1);
+            if (!_drawn || host == null || !_cameras.HasList || !FfxuKeys.HotkeysFree(host)) return;
+            bool pad = FfxuKeys.PadPressedFree(host, Gamepad.current, FfxuKeys.PadLeftStick);
+            if (pad || FfxuKeys.PressedFree(host, FfxuAction.CameraNext)) Step(host.Game, 1);
         }
 
         /// <summary>For the checks and the pictures: the bar open, as a click on the indicator leaves it, or closed.</summary>

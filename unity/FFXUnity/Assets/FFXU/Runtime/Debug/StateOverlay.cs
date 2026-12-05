@@ -55,7 +55,7 @@ namespace FFXU.Runtime
             var host = GameHost.Instance;
             if (host == null || host.Game is not { } game) return;
             var keys = Keyboard.current;
-            if (FfxuKeys.Pressed(keys, FfxuAction.DeveloperPanel))
+            if (host.Focused && FfxuKeys.Pressed(keys, FfxuAction.DeveloperPanel))
             {
                 bool shift = keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed;
                 SetMode(host, shift && !_compact, !shift && !_full);
@@ -152,7 +152,9 @@ namespace FFXU.Runtime
             _layer = new GameObject("Developer panel");
             _layer.SetActive(false);
             _layer.transform.SetParent(transform, false);
-            _layer.AddComponent<UIDocument>().panelSettings = _panel;
+            var doc = _layer.AddComponent<UIDocument>();
+            doc.panelSettings = _panel;
+            FfxuKeys.WatchTextFocus(doc);
         }
 
         private void CreateContent(VisualElement root)

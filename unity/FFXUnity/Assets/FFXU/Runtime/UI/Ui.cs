@@ -196,6 +196,7 @@ namespace FFXU.Runtime.UI
             _settings.sortingOrder = 10;
             var doc = gameObject.AddComponent<UIDocument>();
             doc.panelSettings = _settings;
+            FfxuKeys.WatchTextFocus(doc);
             var root = doc.rootVisualElement;
             root.style.flexGrow = 1;
             root.pickingMode = PickingMode.Ignore;
@@ -437,8 +438,7 @@ namespace FFXU.Runtime.UI
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
                 if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking, now);
                 if (_menuSaves) UpdateSavesPage(game);
-                else if (!SelfEnding && host.Focused && !host.Captured && !PcMenuRouting.Claimed
-                    && FfxuKeys.Pressed(FfxuAction.QuickSave))
+                else if (!SelfEnding && !PcMenuRouting.Claimed && FfxuKeys.PressedFree(host, FfxuAction.QuickSave))
                     QuickSaveKey(game, s.Menus.MainMask != 0 || s.Menus.EscMenu);
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;

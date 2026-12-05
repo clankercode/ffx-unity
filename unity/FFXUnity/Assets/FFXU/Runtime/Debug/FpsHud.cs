@@ -117,10 +117,11 @@ namespace FFXU.Runtime
 
         private void Update()
         {
-            bool started = GameHost.Instance is { Started: true };
+            var host = GameHost.Instance;
+            bool started = host is { Started: true };
             // The wish itself is flipped (Visible reads false in an automated run, which never shows the card, so
             // flipping that would only ever switch it on; lane B54's controls check reads the wish).
-            if (started && FfxuKeys.Pressed(FfxuAction.FpsHud)) _requested = !_requested;
+            if (started && FfxuKeys.PressedFree(host, FfxuAction.FpsHud)) _requested = !_requested;
             bool show = Visible && started && !_overlay.IsShowing;
             if (show != IsShowing)
             {

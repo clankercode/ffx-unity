@@ -104,7 +104,8 @@ namespace FFXU.Runtime.Operations
                 // another screen owns the input (name entry, the Esc menu, the save screens, the room map, a captor): its
                 // \ is its own (a \ typed into a name still types), so no tap counts and the menu does not open over it
                 if (!TapCounts(_open || _captured, host.Captured, Ui.Instance?.NameEntry?.Open == true, PcMenuRouting.Claimed,
-                    Ui.Instance?.Pause?.Blocking == true, RoomMap.MapView.Active)) _tap.Reset();
+                    Ui.Instance?.Pause?.Blocking == true, RoomMap.MapView.Active)
+                    || (!(_open || _captured) && !FfxuKeys.PressedFree(host, keys, FfxuAction.OperationsMenu))) _tap.Reset();
                 else if (_tap.Press(Time.realtimeSinceStartupAsDouble))
                 {
                     // the press that makes the double tap is the menu's; the first one went to the game as a single tap would
