@@ -942,6 +942,8 @@ namespace FFXU.Runtime.UI
             Looks.AntiAliasing.AntiAliasingRuntime.SetOverride(mode, ApplyGraphics);
         }
 
+        private static readonly int OnLookChangedSlot = Looks.LiveLookProfile.Register("FFXU.LiveLook.Options");
+
         /// <summary>
         /// Lane B67: a look switch (F7 or the row) re-applies the pipeline fields the look decides (shadows, MSAA) on the
         /// frame of the press. The runtime copy of the pipeline asset already exists in a run that can switch, so no
@@ -949,8 +951,11 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private static void OnLookChanged(bool classic)
         {
-            ApplyGraphics(UserSettings.Effective());
-            if (Ui.Instance?.Pause?.Options is { } options) options.LookChanged(classic);
+            using (Looks.LiveLookProfile.Enter(OnLookChangedSlot))
+            {
+                ApplyGraphics(UserSettings.Effective());
+                if (Ui.Instance?.Pause?.Options is { } options) options.LookChanged(classic);
+            }
         }
 
         /// <summary>The setting follows the switch (saved when it settles, as a speed step is); the row shows it.</summary>

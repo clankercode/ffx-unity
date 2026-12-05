@@ -123,7 +123,14 @@ namespace FFXU.Runtime.Looks
                 _registered = want;
             }
 
+            private static readonly int LateUpdateSlot = LiveLookProfile.Register("FFXU.LiveLook.GroundShadows");
+
             private void LateUpdate()
+            {
+                using (LiveLookProfile.Enter(LateUpdateSlot)) LateUpdateBody();
+            }
+
+            private void LateUpdateBody()
             {
                 if (_material == null || _box == null || _pass == null) { Active = false; CasterCount = 0; return; }
 
