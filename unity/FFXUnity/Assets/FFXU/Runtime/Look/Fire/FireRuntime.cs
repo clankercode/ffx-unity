@@ -99,27 +99,46 @@ namespace FFXU.Runtime.Looks.Fire
 
             if (Fire != null)
             {
-                string? level = GameHost.Instance?.View?.Current?.World.Level;
-                bool sameRoom = level == _detectLevel;
-                if (!FireLook.On || !EffectReplacements.Master || !sameRoom)
+                var host = GameHost.Instance;
+                StepDetection(host?.View?.Current?.World.Level, world.MapLevel, host?.Game != null,
+                    effects.Draw.Capture, effects.Draw.IdOf, effects.Draw.Revision);
+            }
+        }
+
+        internal void StepDetection(string? level, string? mapLevel, bool gameRunning,
+            EffectDrawView.Frame capture, Func<int, string?> idOf, int revision)
+        {
+            if (Fire == null) return;
+            // EffectsRuntime skips ticking EffectDrawView while world.MapLevel != s.World.Level (map loading), so the
+            // capture still holds the previous room's draws until MapLevel catches up and Revision advances.
+            bool mapReady = gameRunning && !string.IsNullOrEmpty(level) && mapLevel == level;
+            bool sameRoom = mapReady && level == _detectLevel;
+            if (!FireLook.On || !EffectReplacements.Master || !sameRoom)
+            {
+                // Classic, --fire=off, the effects switched to Classic, or another room: every card is the game's
+                if (_detected.Count > 0)
                 {
-                    // Classic, --fire=off, the effects switched to Classic, or another room: every card is the game's
-                    if (_detected.Count > 0)
-                    {
-                        _detected.Clear();
-                        Fire.SetExtraFires(_detected);
-                    }
-                    ReleaseAll();
-                    _detectLevel = level;
-                    _lastDetectRevision = -1;
-                }
-                if (FireLook.On && EffectReplacements.Master && sameRoom && _lastDetectRevision != effects.Draw.Revision)
-                {
-                    _lastDetectRevision = effects.Draw.Revision;
-                    FireDetector.DetectExtraFires(effects.Draw.Capture, effects.Draw.IdOf, _detected, _detectedIds, _isOwnCard);
+                    _detected.Clear();
                     Fire.SetExtraFires(_detected);
-                    HideCards(_detectedIds, effects.Draw.Revision);
                 }
+                ReleaseAll();
+                if (!mapReady)
+                {
+                    _detectLevel = null;
+                    _lastDetectRevision = revision;
+                }
+                else
+                {
+                    _detectLevel = level;
+                    if (!FireLook.On || !EffectReplacements.Master) _lastDetectRevision = -1;
+                }
+            }
+            if (FireLook.On && EffectReplacements.Master && mapReady && _detectLevel == level && _lastDetectRevision != revision)
+            {
+                _lastDetectRevision = revision;
+                FireDetector.DetectExtraFires(capture, idOf, _detected, _detectedIds, _isOwnCard);
+                Fire.SetExtraFires(_detected);
+                HideCards(_detectedIds, revision);
             }
         }
 
@@ -167,6 +186,19 @@ namespace FFXU.Runtime.Looks.Fire
 
         /// <summary>Hidden-card count, for the checks.</summary>
         internal int HiddenCards => _hidden.Count;
+
+        internal void InitForTest()
+        {
+            _isOwnCard = IsOwnCard;
+            Fire ??= new FireReplacement();
+        }
+
+        internal void DisposeForTest()
+        {
+            ReleaseAll();
+            Fire?.Dispose();
+            Fire = null;
+        }
 
         /// <summary>
         /// What a detected fire's id is registered with: nothing of its own to draw (the flames are
