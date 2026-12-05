@@ -101,7 +101,7 @@ The battle at ×4 did **not** improve: its p95 fell (21.1 → 9.2 ms) only becau
 6 s window. Both runs have one run of slow updates in the game's own update (before: updates 776-811, 24 over 60 ms;
 after: 850-874, 24 over 60 ms; `update_max` 97.9 → 99.7 ms). The skip saves about 0.4 ms of render a frame there.
 
-**Repeated** (test-box, exclusive, one hour later; the same 6 s windows): after again on all five (stamp
+**Repeated** (test-box, exclusive, about 90 minutes later; the same 6 s windows): after again on all five (stamp
 `20261205-120949-1326597`; GPU during the run: others 3.1% on average, 3.7% at most, shader clock 800 MHz; box CPU busy
 23% on average, 28% at most), then before and after once more on Besaid and the battle (stamps
 `20261205-121415-1450371` and `20261205-122023-1628158`; GPU: others 3.0% on average, 3.8% at most in both; box CPU busy
@@ -116,15 +116,15 @@ after: 850-874, 24 over 60 ms; `update_max` 97.9 → 99.7 ms). The skip saves ab
 | Battle ×4, before → after | 15.7 → 14.3 | 6.6 → 6.2 | 8.6 / 40.9 → 7.6 / 8.6 | 64.4 → 69.8 | 1.40 → 1.35 | 18/369 → 17/402 |
 
 The first pair holds: Kilika's woods at 30 updates and 30 ticks a second (`Sg_CanSpeedUp` still says no there, and no
-longer has to), Besaid's and the battle's frames 9-13 ms shorter, the game's update per tick a little slower with the
-skip in every pair (not explained; the update itself is unchanged, see the proof below). At ×4 the battle's
-`update_max` is 106.9 → 102.8 ms: its slow run of updates is the game's own update in both, and the p95 again only
-says where in the window it fell.
+longer has to), Besaid's and the battle's frames 9-13 ms shorter. The game's update per tick is a little slower with
+the skip at ×1 (Besaid 11.6 → 13.3 ms a tick, the battle 13.5 → 15.2; not explained; the update itself is unchanged, see
+the proof below) and a little faster at ×4 (6.1 → 5.6 ms). At ×4 the battle's `update_max` is 106.9 → 102.8 ms: its
+slow run of updates is the game's own update in both, and the p95 again only says where in the window it fell.
 
 The 3-save sweep (`tools/test-box.sh (not published) sweep 7 15 27`) passes with every checkpoint exact (7: 9.282, 15: 6.904, 27: 6.668
 mean difference, within the 12/255 tolerance and within the ranges earlier lanes measured for the same saves). The wider
 set passes too, every checkpoint exact: 1: 6.49, 18: 7.61, 22: 10.15, 45: 9.19, 53: 14.81 (53 is one of the sweep's
-noisy saves, inside the 15.5-17.9 earlier lanes measured on it).
+noisy saves, below the 15.5-17.9 earlier lanes measured on it).
 
 ## The proof that the skip changes nothing the game or FFXU reads
 
@@ -138,7 +138,8 @@ face elements, the effect capture, the cloth capture, the texture animations, th
 the battle shatter, the effect owners, the battle view) and of every mapped arena region but the threads' stacks,
 1 MB at a time. Three runs per scene: the draw kept (twice, for the noise) and the draw skipped from update 400
 (`FFXU_AUDIT_SKIP_FROM`, so both have the same heap layout until the window). Built on this machine
-(`cargo test --no-run`), run on test-box against its read-only game folder, one process per run, 460 MB of memory each.
+(`cargo test --no-run`), run on test-box against its read-only game folder, one process per run, 410-565 MB of memory
+each.
 
 | Scene | Updates | What happens | Published, skip vs kept | Ticks |
 |---|---|---|---|---|
@@ -148,7 +149,7 @@ the battle shatter, the effect owners, the battle view) and of every mapped aren
 | Save 7, battle 3,0,0 (cdsp00_a) | 400-699 | auto-battle, attacks, Overkill | identical, all 300 | identical |
 | Save 24, Luca (lchb13), talking | 400-699 | a message window 251 of 300 | identical, all 300 | identical |
 
-**The noise.** Without ffx-rust's lockstep two identical runs already differ, in the cloth capture and about 100 MB of
+**The noise.** Without ffx-rust's lockstep two identical runs already differ, in the cloth capture and about 120 MB of
 the arena: the cloth race (ffx-rust `docs/host.md`, "The cloth race") and the job threads' unseeded `rand`. With it,
 everything published is identical between two runs of the draw kept, and 107-209 megabytes of arena still differ
 between them (the job threads' scheduling: which worker took which job, its scratch and the render thread's rings).
@@ -205,7 +206,7 @@ busy 23% on average, 32% at most):
 | Battle ×4 | 14.9 → 14.9 | 6.4 → 6.4 | 8.1 / 10.4 → 8.0 / 9.0 | 67.1 → 68.0 | 1.36 → 1.36 | 127,064 |
 
 Baaj, where the effects are most of the picture, runs at full speed with it: one tick an update, a 31 ms frame.
-Elsewhere it saves 0.5-2.5 ms of render. (The count is cumulative over the run's scenes.)
+Elsewhere it saves up to 2.5 ms of render (none in the ×4 battle). (The count is cumulative over the run's scenes.)
 
 **Its audit** (as above, but both runs chain the hooks and keep the world draw; one never skips, the other skips the
 effects' meshes from update 400, `FFXU_AUDIT_VFX_FROM`; the log carries the battle effect's magic ID, `0x00c64ca0`):
@@ -218,11 +219,13 @@ effects' meshes from update 400, `FFXU_AUDIT_VFX_FROM`; the log carries the batt
 | Save 15, battle 10,0,1: a spell (magic `0x4e`) from update 586 | 17,544 | the effect capture identical, all 300; snapshot and cloth differ |
 
 In the spell battle the difference is not the skip's: three more runs of it (two kept, one skipped) differ from each
-other the same way, kept against kept included (snapshot on 77 updates, cloth on 109). All five runs part at update
-586-591, where the spell starts, and only in one actor (slot 2, model `c002`): its bone matrices by at most 2e-5 and
-its cloth. The skipped run's snapshot matched the first kept run's exactly at updates 640, 659 and 699. So ffx-rust's
-lockstep does not hold this spell's character jobs (or its cloth) fixed (`docs/upstream/ffx-host-null-render-cost.md`),
-and the audit cannot show the skip byte-identical there; it shows it within the noise two kept runs already have.
+other the same way, kept against kept included (snapshot on 77 updates, cloth on 109). The first pair parts at update
+659; every other pair of the five runs parts at 586 or 591, where the spell starts. Only one actor differs (slot 2,
+model `c002`): its bone matrices, by up to 4e-4 in the dumped updates, and its cloth. The skipped run's snapshot matched
+the first kept run's exactly at updates 640, 658, 659 and 699, and the two kept runs' snapshots differed at all but 699.
+So ffx-rust's lockstep does not hold this spell's character jobs (or its cloth) fixed
+(`docs/upstream/ffx-host-null-render-cost.md`), and the audit cannot show the skip byte-identical there; it shows it
+within the noise two kept runs already have.
 
 The flag stays off by default until that noise is gone and the spell battle audits identical, or the lead accepts the
 result as it stands.
