@@ -164,10 +164,12 @@ namespace FFXU.Runtime
                 _camera.farClipPlane = CameraFarClip(c.Far);
                 _camera.fieldOfView = c.FovY * Mathf.Rad2Deg;
                 float squeeze = c.Squeezed ? 4f / 3 : 1;
-                float n = _camera.nearClipPlane;
-                float h = n * Mathf.Tan(c.FovY / 2) / squeeze, w = h * _camera.aspect;
-                float dx = -c.Shift.x * w, dy = -(c.Shift.y * squeeze + (c.Squeezed ? c.OffsetY : 0)) * h;
-                _camera.projectionMatrix = Matrix4x4.Frustum(-w + dx, w + dx, -h + dy, h + dy, n, _camera.farClipPlane);
+                // lane B11: the one aspect policy (Viewport): the game's Hor+ from 4:3 up (unchanged), Vert- below
+                // (2D rooms are capped at their painting's width by their own side fill, lane B51: no cutscene cap there)
+                var frame = Viewport.Update(_camera.aspect, !c.Squeezed && Viewport.IsCutscene(s.World.PlayerControl,
+                    s.World.Battle, s.World.MapChange, s.World.SceneLoading || MapLevel != s.World.Level));
+                _camera.projectionMatrix = Viewport.Projection(frame, c.FovY, squeeze, c.Shift, c.Squeezed ? c.OffsetY : 0,
+                    _camera.nearClipPlane, _camera.farClipPlane);
                 _layers.Tick(s, _camera.farClipPlane, c);
                 // lane B22, checks only (--pose-closeup): look at one character's part from close by instead
                 if (CloseUp is { } look)
