@@ -610,8 +610,13 @@ impl Game {
     }
 
     /// Cheap main-thread pre-check for `ffxu_map_jump_check`: returns `None` when a jump to
-    /// `(map, entrance)` would be allowed right now, else the refusal text.
+    /// `(map, entrance)` would be allowed right now, else the refusal text. Until the game thread has read the gate
+    /// since the last ask (the read runs only while asked), the text is "checking the game's state".
     pub(crate) fn check_map_jump(&self, map: i32, entrance: i32) -> Option<String> {
+        self.check_map_jump_with(map, entrance, true)
+    }
+
+    fn check_map_jump_with(&self, map: i32, entrance: i32, cold_refuses: bool) -> Option<String> {
         if let Err(err) = crate::map_jump::check_target(map, entrance) {
             return Some(err);
         }
@@ -621,14 +626,18 @@ impl Game {
         if self.is_paused() {
             return Some("cannot warp while the game is paused".into());
         }
-        let gate = crate::map_jump::cached_gate();
+        crate::map_jump::want();
+        let Some(gate) = crate::map_jump::cached_gate() else {
+            return cold_refuses.then(|| "checking the game's state".into());
+        };
         crate::map_jump::check_gate(&gate).err().map(str::to_owned)
     }
 
     /// Validates and queues `AtelSetEventJump2(map, entrance, 0)` on the game thread at the next
-    /// frame boundary (lane B66). Returns `true` when queued; sets `self.error` when refused.
+    /// frame boundary (lane B66). Returns `true` when queued; sets `self.error` when refused. A gate not read yet
+    /// doesn't refuse here: the job reads it live on the game thread before it jumps.
     pub(crate) fn request_map_jump(&mut self, map: i32, entrance: i32) -> bool {
-        if let Some(reason) = self.check_map_jump(map, entrance) {
+        if let Some(reason) = self.check_map_jump_with(map, entrance, false) {
             return self.fail(&reason);
         }
         let (target_map, target_entrance) = match crate::map_jump::check_target(map, entrance) {

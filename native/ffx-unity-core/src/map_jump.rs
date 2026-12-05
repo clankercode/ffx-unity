@@ -12,6 +12,7 @@
 //! (documented in ff33's `2026-11-22-devtools-shortcuts.md` section 5 and verified against FFXU's
 //! archive). All memory addresses match `upstream/ffx-rust/symbols/ffx.sym`.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use ffx_bridge::Mem as _;
@@ -102,19 +103,39 @@ pub struct GateState {
     pub paused_or_movie: bool,
 }
 
-static CACHED_GATE: Mutex<GateState> = Mutex::new(GateState {
-    observed: false,
-    current_map: 0,
-    in_battle: false,
-    has_script_context: false,
-    field_control: false,
-    menu_open: false,
-    dialog_open: false,
-    effect_active: false,
-    room_change: false,
-    fade_active: false,
-    paused_or_movie: false,
-});
+/// The gate last read on the game thread; `None` while nobody has asked lately (see [`WANT_UPDATES`]).
+static CACHED_GATE: Mutex<Option<GateState>> = Mutex::new(None);
+
+/// Game updates the gate is still read for after the last ask (`ffxu_map_jump_check`): about 3 s at 30 updates a
+/// second. Lane B66's review measured a read at about 2 µs, so `observe` reads only while the room graph's card (or a
+/// self-test) keeps asking, and costs one atomic load per update otherwise.
+pub const WANT_UPDATES: u32 = 90;
+static WANTED: AtomicU32 = AtomicU32::new(0);
+
+/// What `observe` does this update: nothing (nobody asked), forget the gate (the last wanted update has passed, so a
+/// later ask never sees a stale one), or read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turn {
+    Cold,
+    Forget,
+    Read,
+}
+
+/// Game thread only (the one decrement); an ask racing it can lose one update of the countdown, never the read.
+fn take_turn() -> Turn {
+    match WANTED.load(Ordering::Relaxed) {
+        0 => Turn::Cold,
+        n => {
+            WANTED.store(n - 1, Ordering::Relaxed);
+            if n == 1 { Turn::Forget } else { Turn::Read }
+        }
+    }
+}
+
+/// Asks `observe` to read the gate for the next [`WANT_UPDATES`] game updates.
+pub(crate) fn want() {
+    WANTED.store(WANT_UPDATES, Ordering::Relaxed);
+}
 
 fn read_u8(src: &impl Source, at: u32) -> Option<u8> {
     let mut b = [0u8; 1];
@@ -288,9 +309,13 @@ pub fn check_all(map: i32, entrance: i32, gate: &GateState) -> Result<(u16, u8),
     Ok(target)
 }
 
-/// Samples the live gate on the game's main thread (`crate::game::run_frame_jobs`).
+/// Samples the live gate on the game's main thread (`crate::game::run_frame_jobs`), only while it is wanted.
 pub(crate) fn observe(exec: &Exec) {
-    let gate = read_gate(exec.arena());
+    let gate = match take_turn() {
+        Turn::Cold => return,
+        Turn::Forget => None,
+        Turn::Read => Some(read_gate(exec.arena())),
+    };
     *CACHED_GATE
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = gate;
@@ -298,14 +323,15 @@ pub(crate) fn observe(exec: &Exec) {
 
 /// Clears the cached gate when the game stops (`crate::game::Game::stop`).
 pub(crate) fn reset() {
+    WANTED.store(0, Ordering::Relaxed);
     *CACHED_GATE
         .lock()
-        .unwrap_or_else(PoisonError::into_inner) = GateState::default();
+        .unwrap_or_else(PoisonError::into_inner) = None;
 }
 
-/// Latest gate observed on the game thread.
+/// Latest gate observed on the game thread, `None` until `observe` has read one since the last [`want`].
 #[must_use]
-pub(crate) fn cached_gate() -> GateState {
+pub(crate) fn cached_gate() -> Option<GateState> {
     *CACHED_GATE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -533,6 +559,22 @@ mod tests {
         assert!(check_gate(&read_gate(&m)).is_ok());
         m.write_u32(FADE_ACTIVE, FADE_SLOT_MASK);
         assert!(check_gate(&read_gate(&m)).unwrap_err().contains("fade"));
+    }
+
+    #[test]
+    fn the_gate_is_read_only_while_asked_and_forgotten_after() {
+        WANTED.store(0, Ordering::Relaxed);
+        assert_eq!(take_turn(), Turn::Cold, "nobody asked: nothing per update");
+        assert_eq!(take_turn(), Turn::Cold);
+        want();
+        for _ in 1..WANT_UPDATES {
+            assert_eq!(take_turn(), Turn::Read);
+        }
+        assert_eq!(take_turn(), Turn::Forget, "the last wanted update drops the cached gate");
+        assert_eq!(take_turn(), Turn::Cold);
+        want();
+        assert_eq!(take_turn(), Turn::Read, "a new ask reads again at once");
+        WANTED.store(0, Ordering::Relaxed);
     }
 
     #[test]

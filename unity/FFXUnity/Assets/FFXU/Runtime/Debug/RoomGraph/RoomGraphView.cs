@@ -1380,7 +1380,10 @@ namespace FFXU.Runtime.DebugTools
             }
             else
             {
-                Ui.Text(_detailsWarpReason, refusal ?? "Warp unavailable");
+                // The first ask after a while answers "checking" (the native gate is read only while asked): grey, not red.
+                bool checking = refusal == FFXU.Interop.FfxGame.MapJumpChecking;
+                _detailsWarpReason.style.color = checking ? TextSub : WarpErrorRed;
+                Ui.Text(_detailsWarpReason, checking ? "Checking the game's state…" : refusal ?? "Warp unavailable");
                 Ui.Show(_detailsWarpReason, true);
             }
         }
