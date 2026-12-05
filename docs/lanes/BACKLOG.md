@@ -607,6 +607,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Remaster look
 
+- **Recreated trees and bushes on Besaid (foliage approach C)** (owner's pick in the foliage gallery, 2026-12-05
+  evening: approach A+B for now, and "Yes, as a later lane" for C). New tree and bush models placed where the game's
+  plants stand, in Remastered only. Lane R6 `foliage` writes the scope and risks in its report; brief after R6 lands.
+
 - **Shadows** (owner, 2026-12-05: "add support for shadows"). Real-time shadows in the Remastered look: the sun or the
   room's key light casting from characters, fiends and props onto the room and each other, soft and stable (no
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
