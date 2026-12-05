@@ -391,6 +391,16 @@ public sealed class IntroFireTests
     private sealed class NothingReplacement : EffectReplacement { }
 
     [Test]
+    public void FirelightPassStopsShortOfItsFalloff()
+    {
+        // lane B65: the light pass's cube used to be as wide as the falloff (56): the camera, about 22 units from the
+        // campfire, sat inside it and every pixel paid. The pass now reaches less far; the falloff is unchanged.
+        Assert.That(FireReplacement.CampfireLightReach, Is.LessThan(FireReplacement.CampfireLightRadius));
+        Assert.That(FireReplacement.CampfireLightReach, Is.LessThanOrEqualTo(32f));
+        Assert.That(FireReplacement.DetectedLightReachMax, Is.LessThanOrEqualTo(32f));
+    }
+
+    [Test]
     public void FireReplacementBuildsVolumetricMeshWithZeroPerFrameAllocations()
     {
         var camGo = new GameObject("fire test cam");

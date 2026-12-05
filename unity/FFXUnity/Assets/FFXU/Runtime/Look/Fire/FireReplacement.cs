@@ -39,8 +39,27 @@ namespace FFXU.Runtime.Looks.Fire
         private static readonly int LightPosRadiusId = Shader.PropertyToID("_FireLightPosRadius");
         private static readonly int LightColorPowerId = Shader.PropertyToID("_FireLightColorPower");
         private static readonly int LightSeedId = Shader.PropertyToID("_FireLightSeed");
+        private static readonly int LightReachId = Shader.PropertyToID("_FireLightReach");
 
         private static readonly Vector4 WarmLightColor = new Vector4(0.92f, 0.42f, 0.09f, 1f);
+
+        /// <summary>
+        /// The firelight's falloff radius: the light fades from the fire to nothing at this distance (unchanged).
+        /// </summary>
+        internal const float CampfireLightRadius = 56f;
+        /// <summary>
+        /// Lane B65: how far the light pass reaches. The pass is a cube twice this wide, and every pixel it covers
+        /// loads the depth and rebuilds its position. At the old reach (the falloff radius, 56) the camera, about 22
+        /// units from the campfire, sat inside the cube and the pass covered the whole screen (GPU +0.557 ms with the
+        /// flames). The pass now stops at <see cref="CampfireLightReach"/>, fading out over its last fifth; inside
+        /// that the light is what it was, and beyond it the falloff left little (at 30 of 56: a tenth of the fire's
+        /// light).
+        /// </summary>
+        internal const float CampfireLightReach = 30f;
+        /// <summary>A detected fire's reach: at most this (lane B65; its falloff radius was up to 56 too).</summary>
+        internal const float DetectedLightReachMax = 24f;
+        /// <summary>Bench only (lane B65): the reach the campfire's light pass uses instead, 0 for the default.</summary>
+        internal static float BenchLightReach = BuildFlavor.IsDev ? GameSettings.Int("fire-light-reach", 0) : 0f;
 
         private readonly Vertex[] _vertices = new Vertex[MaxVertices];
         private readonly ushort[] _indices = new ushort[MaxIndices];
@@ -180,7 +199,8 @@ namespace FFXU.Runtime.Looks.Fire
                     Base = basePos,
                     Radius = radius,
                     Height = height,
-                    LightRadius = 56f,
+                    LightRadius = CampfireLightRadius,
+                    LightReach = CampfireLightReach,
                     Intensity = 0.92f,
                     LightPower = 0.85f,
                     Seed = 0x5A4E4B44u
@@ -296,11 +316,15 @@ namespace FFXU.Runtime.Looks.Fire
 
                 // 4. Warm local firelight volume matrix + property block.
                 Vector3 lightCenter = s.Base + Vector3.up * (s.Height * 0.38f);
-                float diam = s.LightRadius * 2f;
+                float lightRadius = s.LightRadius;
+                float reach = s.LightReach > 0f ? Mathf.Min(s.LightReach, lightRadius) : lightRadius;
+                if (BenchLightReach > 0f && f == 0 && _campfireActive) reach = Mathf.Min(BenchLightReach, lightRadius);
+                float diam = reach * 2f;
                 _lightMatrices[f] = Matrix4x4.TRS(lightCenter, Quaternion.identity, new Vector3(diam, diam, diam));
                 var block = _lightBlocks[f];
-                block.SetVector(LightPosRadiusId, new Vector4(lightCenter.x, lightCenter.y, lightCenter.z, s.LightRadius));
+                block.SetVector(LightPosRadiusId, new Vector4(lightCenter.x, lightCenter.y, lightCenter.z, lightRadius));
                 block.SetVector(LightColorPowerId, new Vector4(WarmLightColor.x, WarmLightColor.y, WarmLightColor.z, s.LightPower));
+                block.SetFloat(LightReachId, reach);
                 block.SetFloat(LightSeedId, seedF * 31.4f);
             }
 
