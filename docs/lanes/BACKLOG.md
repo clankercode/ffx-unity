@@ -422,6 +422,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   props, effects and any other animated mesh must be too (at every speed, ×1 included), with real cuts and warps
   still cutting. Find every path that draws a game-animated mesh at its newest pose only, and blend it like the
   characters'. Group with "3D objects animate in steps too" (World and movies) and the game-frames work (53bca66).
+  **Done** (B36 smooth-3d, landed f37d6e6 after an Opus review; owner check 32): effects blend between updates at ×1
+  too (B27 did only above ×1); map objects, characters, cloth, ragdolls and pyreflies already did. A respawned
+  particle is drawn where the game has it, per particle; UVs and flipbook frames step on purpose. Save 30's rocks: still
+  on 66% of moving frames before, 16% after; the rest is the host's own slow updates (the Baaj cadence entry).
+  `--no-smooth-3d` for comparison. Cost +0.72 ms a frame in an effect-heavy room (Kilika, ~9.5k effect vertices), small
+  in Besaid; a cheaper upload is the follow-up line the review added. Map-object blending wasn't seen moving in a
+  room yet (none moved in the rooms tried).
   - Lane B36 (smooth-3d) blends the effects at ×1 too. Its cost in heavy rooms: Kilika (developer save 15, about
     9.5k effect vertices) +0.72 ms a frame on minus off, exclusive, after the review's fix (+1.18 before it). What
     is left is two copies of every vertex per new capture (the blend's kept copy and the GPU starts) plus the second
