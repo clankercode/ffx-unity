@@ -830,3 +830,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   the game's per-tick character calculation, so frame-interpolation mods record the swapped pose. On frames with no
   game tick it re-applies the last tick's swap. For FFXU: when it draws a stand-in for the local player, set the
   pose before FFXU's own between-update blending (B36 smooth-3d) samples it, and keep it on frames with no update.
+- **Shared display rules, UX fix batch A** (ffx-multiplayer, 2026-12-06, mod main ffaa4e0; no wire change; their
+  `src/Xertrov.Multiplayer/Render/KeepOut.Pure.cs`). Chat bubbles and name plates keep their top edge through a sway
+  of up to 1 px, then snap to the nearest whole pixel (state per speaker and message id, name plates on a reserved id,
+  cleared on a room change). The turn-order strip indents rows by delay against one right edge, text on whole pixels.
+  A full party: a load-time extra whose place is taken stays in reserve and is no longer pending.
