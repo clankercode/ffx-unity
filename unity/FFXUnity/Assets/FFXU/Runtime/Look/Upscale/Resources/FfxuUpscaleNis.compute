@@ -1,0 +1,430 @@
+// Ported from NVIDIA Image Scaling SDK v1.0.3 (NIS_Scaler.h) for Unity ComputeShader.
+//
+// The MIT License(MIT)
+// Copyright(c) 2022 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of
+// this software and associated documentation files(the "Software"), to deal in
+// the Software without restriction, including without limitation the rights to
+// use, copy, modify, merge, publish, distribute, sublicense, and / or sell copies of
+// the Software, and to permit persons to whom the Software is furnished to do so,
+// subject to the following conditions :
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+// FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.IN NO EVENT SHALL THE AUTHORS OR
+// COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+// IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+// CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+#pragma kernel NVScaler
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+
+#define NIS_BLOCK_WIDTH 32
+#define NIS_BLOCK_HEIGHT 24
+#define NIS_THREAD_GROUP_SIZE 256
+#define kPhaseCount 64
+#define kFilterSize 6
+#define kSupportSize 6
+#define kPadSize kSupportSize
+#define kTilePitch (NIS_BLOCK_WIDTH + kPadSize)
+#define kTileSize (kTilePitch * (NIS_BLOCK_HEIGHT + kPadSize))
+#define kEdgeMapPitch (NIS_BLOCK_WIDTH + 2)
+#define kEdgeMapSize (kEdgeMapPitch * (NIS_BLOCK_HEIGHT + 2))
+
+Texture2D<float4> _NisInput;
+SamplerState sampler_LinearClamp;
+Texture2D<float4> _NisCoefScaler;
+Texture2D<float4> _NisCoefUsm;
+RWTexture2D<float4> _NisOutput;
+
+float _kDetectRatio;
+float _kDetectThres;
+float _kMinContrastRatio;
+float _kRatioNorm;
+float _kContrastBoost;
+float _kEps;
+float _kSharpStartY;
+float _kSharpScaleY;
+float _kSharpStrengthMin;
+float _kSharpStrengthScale;
+float _kSharpLimitMin;
+float _kSharpLimitScale;
+float _kScaleX;
+float _kScaleY;
+float _kSrcNormX;
+float _kSrcNormY;
+uint _OutputWidth;
+uint _OutputHeight;
+float _InputIsLinear;
+float _OutputIsLinear;
+
+groupshared float shPixelsY[kTileSize];
+groupshared float shCoefScaler[kPhaseCount][kFilterSize];
+groupshared float shCoefUSM[kPhaseCount][kFilterSize];
+groupshared float4 shEdgeMap[kEdgeMapSize];
+
+float3 SamplePerceptual(float2 uv)
+{
+    float3 c = _NisInput.SampleLevel(sampler_LinearClamp, uv, 0).rgb;
+    if (_InputIsLinear > 0.5)
+        c = LinearToSRGB(max(c, 0.0));
+    return saturate(c);
+}
+
+float GetLuma(float3 rgb)
+{
+    return 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z;
+}
+
+float4 GetEdgeMap(float p[4][4], int i, int j)
+{
+    const float g_0 = abs(p[0 + i][0 + j] + p[0 + i][1 + j] + p[0 + i][2 + j] - p[2 + i][0 + j] - p[2 + i][1 + j] - p[2 + i][2 + j]);
+    const float g_45 = abs(p[1 + i][0 + j] + p[0 + i][0 + j] + p[0 + i][1 + j] - p[2 + i][1 + j] - p[2 + i][2 + j] - p[1 + i][2 + j]);
+    const float g_90 = abs(p[0 + i][0 + j] + p[1 + i][0 + j] + p[2 + i][0 + j] - p[0 + i][2 + j] - p[1 + i][2 + j] - p[2 + i][2 + j]);
+    const float g_135 = abs(p[1 + i][0 + j] + p[2 + i][0 + j] + p[2 + i][1 + j] - p[0 + i][1 + j] - p[0 + i][2 + j] - p[1 + i][2 + j]);
+
+    const float g_0_90_max = max(g_0, g_90);
+    const float g_0_90_min = min(g_0, g_90);
+    const float g_45_135_max = max(g_45, g_135);
+    const float g_45_135_min = min(g_45, g_135);
+
+    if (g_0_90_max + g_45_135_max == 0.0)
+        return float4(0.0, 0.0, 0.0, 0.0);
+
+    float e_0_90 = min(g_0_90_max / (g_0_90_max + g_45_135_max), 1.0);
+    float e_45_135 = 1.0 - e_0_90;
+
+    bool c_0_90 = (g_0_90_max > (g_0_90_min * _kDetectRatio)) && (g_0_90_max > _kDetectThres) && (g_0_90_max > g_45_135_min);
+    bool c_45_135 = (g_45_135_max > (g_45_135_min * _kDetectRatio)) && (g_45_135_max > _kDetectThres) && (g_45_135_max > g_0_90_min);
+    bool c_g_0_90 = g_0_90_max == g_0;
+    bool c_g_45_135 = g_45_135_max == g_45;
+
+    float f_e_0_90 = (c_0_90 && c_45_135) ? e_0_90 : 1.0;
+    float f_e_45_135 = (c_0_90 && c_45_135) ? e_45_135 : 1.0;
+
+    float weight_0 = (c_0_90 && c_g_0_90) ? f_e_0_90 : 0.0;
+    float weight_90 = (c_0_90 && !c_g_0_90) ? f_e_0_90 : 0.0;
+    float weight_45 = (c_45_135 && c_g_45_135) ? f_e_45_135 : 0.0;
+    float weight_135 = (c_45_135 && !c_g_45_135) ? f_e_45_135 : 0.0;
+
+    return float4(weight_0, weight_90, weight_45, weight_135);
+}
+
+void LoadFilterBanksSh(int i0)
+{
+    if (i0 < kPhaseCount * 2)
+    {
+        int phase = i0 >> 1;
+        int vIdx = i0 & 1;
+        int filterOffset = vIdx * 4;
+
+        float4 v = _NisCoefScaler[int2(vIdx, phase)];
+        shCoefScaler[phase][filterOffset + 0] = v.x;
+        shCoefScaler[phase][filterOffset + 1] = v.y;
+        if (vIdx == 0)
+        {
+            shCoefScaler[phase][2] = v.z;
+            shCoefScaler[phase][3] = v.w;
+        }
+
+        v = _NisCoefUsm[int2(vIdx, phase)];
+        shCoefUSM[phase][filterOffset + 0] = v.x;
+        shCoefUSM[phase][filterOffset + 1] = v.y;
+        if (vIdx == 0)
+        {
+            shCoefUSM[phase][2] = v.z;
+            shCoefUSM[phase][3] = v.w;
+        }
+    }
+}
+
+float CalcLTI(float p0, float p1, float p2, float p3, float p4, float p5, int phase_index)
+{
+    const bool selector = (phase_index <= kPhaseCount / 2);
+    float sel = selector ? p0 : p3;
+    const float a_min = min(min(p1, p2), sel);
+    const float a_max = max(max(p1, p2), sel);
+    sel = selector ? p2 : p5;
+    const float b_min = min(min(p3, p4), sel);
+    const float b_max = max(max(p3, p4), sel);
+
+    const float a_cont = a_max - a_min;
+    const float b_cont = b_max - b_min;
+
+    const float cont_ratio = max(a_cont, b_cont) / (min(a_cont, b_cont) + _kEps);
+    return (1.0 - saturate((cont_ratio - _kMinContrastRatio) * _kRatioNorm)) * _kContrastBoost;
+}
+
+float4 GetInterpEdgeMap(const float4 edge[2][2], float phase_frac_x, float phase_frac_y)
+{
+    float4 h0 = lerp(edge[0][0], edge[0][1], phase_frac_x);
+    float4 h1 = lerp(edge[1][0], edge[1][1], phase_frac_x);
+    return lerp(h0, h1, phase_frac_y);
+}
+
+float EvalPoly6(const float pxl[6], int phase_int)
+{
+    phase_int = clamp(phase_int, 0, kPhaseCount - 1);
+    float y = 0.0;
+    [unroll]
+    for (int i = 0; i < 6; ++i)
+        y += shCoefScaler[phase_int][i] * pxl[i];
+
+    float y_usm = 0.0;
+    [unroll]
+    for (int j = 0; j < 6; ++j)
+        y_usm += shCoefUSM[phase_int][j] * pxl[j];
+
+    const float y_scale = 1.0 - saturate((y - _kSharpStartY) * _kSharpScaleY);
+    const float y_sharpness = y_scale * _kSharpStrengthScale + _kSharpStrengthMin;
+    y_usm *= y_sharpness;
+
+    const float y_sharpness_limit = (y_scale * _kSharpLimitScale + _kSharpLimitMin) * y;
+    y_usm = min(y_sharpness_limit, max(-y_sharpness_limit, y_usm));
+    y_usm *= CalcLTI(pxl[0], pxl[1], pxl[2], pxl[3], pxl[4], pxl[5], phase_int);
+
+    return y + y_usm;
+}
+
+float FilterNormal(const float p[6][6], int phase_x_frac_int, int phase_y_frac_int)
+{
+    phase_x_frac_int = clamp(phase_x_frac_int, 0, kPhaseCount - 1);
+    phase_y_frac_int = clamp(phase_y_frac_int, 0, kPhaseCount - 1);
+    float h_acc = 0.0;
+    [unroll]
+    for (int j = 0; j < 6; ++j)
+    {
+        float v_acc = 0.0;
+        [unroll]
+        for (int i = 0; i < 6; ++i)
+            v_acc += p[i][j] * shCoefScaler[phase_y_frac_int][i];
+        h_acc += v_acc * shCoefScaler[phase_x_frac_int][j];
+    }
+    return h_acc;
+}
+
+float AddDirFilters(float p[6][6], float phase_x_frac, float phase_y_frac, int phase_x_frac_int, int phase_y_frac_int, float4 w)
+{
+    float f = 0.0;
+    if (w.x > 0.0)
+    {
+        float interp0Deg[6];
+        [unroll]
+        for (int i = 0; i < 6; ++i)
+            interp0Deg[i] = lerp(p[i][2], p[i][3], phase_x_frac);
+        f += EvalPoly6(interp0Deg, phase_y_frac_int) * w.x;
+    }
+    if (w.y > 0.0)
+    {
+        float interp90Deg[6];
+        [unroll]
+        for (int i = 0; i < 6; ++i)
+            interp90Deg[i] = lerp(p[2][i], p[3][i], phase_y_frac);
+        f += EvalPoly6(interp90Deg, phase_x_frac_int) * w.y;
+    }
+    if (w.z > 0.0)
+    {
+        float pphase_b45 = 0.5 + 0.5 * (phase_x_frac - phase_y_frac);
+        float temp_interp45Deg[7];
+        temp_interp45Deg[1] = lerp(p[2][1], p[1][2], pphase_b45);
+        temp_interp45Deg[3] = lerp(p[3][2], p[2][3], pphase_b45);
+        temp_interp45Deg[5] = lerp(p[4][3], p[3][4], pphase_b45);
+        {
+            pphase_b45 = pphase_b45 - 0.5;
+            float a = (pphase_b45 >= 0.0) ? p[0][2] : p[2][0];
+            float b = (pphase_b45 >= 0.0) ? p[1][3] : p[3][1];
+            float c = (pphase_b45 >= 0.0) ? p[2][4] : p[4][2];
+            float d = (pphase_b45 >= 0.0) ? p[3][5] : p[5][3];
+            temp_interp45Deg[0] = lerp(p[1][1], a, abs(pphase_b45));
+            temp_interp45Deg[2] = lerp(p[2][2], b, abs(pphase_b45));
+            temp_interp45Deg[4] = lerp(p[3][3], c, abs(pphase_b45));
+            temp_interp45Deg[6] = lerp(p[4][4], d, abs(pphase_b45));
+        }
+
+        float interp45Deg[6];
+        float pphase_p45 = phase_x_frac + phase_y_frac;
+        if (pphase_p45 >= 1.0)
+        {
+            [unroll]
+            for (int i = 0; i < 6; ++i) interp45Deg[i] = temp_interp45Deg[i + 1];
+            pphase_p45 -= 1.0;
+        }
+        else
+        {
+            [unroll]
+            for (int i = 0; i < 6; ++i) interp45Deg[i] = temp_interp45Deg[i];
+        }
+        f += EvalPoly6(interp45Deg, int(pphase_p45 * 64.0)) * w.z;
+    }
+    if (w.w > 0.0)
+    {
+        float pphase_b135 = 0.5 * (phase_x_frac + phase_y_frac);
+        float temp_interp135Deg[7];
+        temp_interp135Deg[1] = lerp(p[3][1], p[4][2], pphase_b135);
+        temp_interp135Deg[3] = lerp(p[2][2], p[3][3], pphase_b135);
+        temp_interp135Deg[5] = lerp(p[1][3], p[2][4], pphase_b135);
+        {
+            pphase_b135 = pphase_b135 - 0.5;
+            float a = (pphase_b135 >= 0.0) ? p[5][2] : p[3][0];
+            float b = (pphase_b135 >= 0.0) ? p[4][3] : p[2][1];
+            float c = (pphase_b135 >= 0.0) ? p[3][4] : p[1][2];
+            float d = (pphase_b135 >= 0.0) ? p[2][5] : p[0][3];
+            temp_interp135Deg[0] = lerp(p[4][1], a, abs(pphase_b135));
+            temp_interp135Deg[2] = lerp(p[3][2], b, abs(pphase_b135));
+            temp_interp135Deg[4] = lerp(p[2][3], c, abs(pphase_b135));
+            temp_interp135Deg[6] = lerp(p[1][4], d, abs(pphase_b135));
+        }
+
+        float interp135Deg[6];
+        float pphase_p135 = 1.0 + (phase_x_frac - phase_y_frac);
+        if (pphase_p135 >= 1.0)
+        {
+            [unroll]
+            for (int i = 0; i < 6; ++i) interp135Deg[i] = temp_interp135Deg[i + 1];
+            pphase_p135 -= 1.0;
+        }
+        else
+        {
+            [unroll]
+            for (int i = 0; i < 6; ++i) interp135Deg[i] = temp_interp135Deg[i];
+        }
+        f += EvalPoly6(interp135Deg, int(pphase_p135 * 64.0)) * w.w;
+    }
+    return f;
+}
+
+[numthreads(NIS_THREAD_GROUP_SIZE, 1, 1)]
+void NVScaler(uint3 groupID : SV_GroupID, uint groupIndex : SV_GroupIndex)
+{
+    int dstBlockX = int(NIS_BLOCK_WIDTH * groupID.x);
+    int dstBlockY = int(NIS_BLOCK_HEIGHT * groupID.y);
+
+    const int srcBlockStartX = int(floor((dstBlockX + 0.5) * _kScaleX - 0.5));
+    const int srcBlockStartY = int(floor((dstBlockY + 0.5) * _kScaleY - 0.5));
+    const int srcBlockEndX = int(ceil((dstBlockX + NIS_BLOCK_WIDTH + 0.5) * _kScaleX - 0.5));
+    const int srcBlockEndY = int(ceil((dstBlockY + NIS_BLOCK_HEIGHT + 0.5) * _kScaleY - 0.5));
+
+    int numTilePixelsX = srcBlockEndX - srcBlockStartX + kSupportSize - 1;
+    int numTilePixelsY = srcBlockEndY - srcBlockStartY + kSupportSize - 1;
+    numTilePixelsX += numTilePixelsX & 1;
+    numTilePixelsY += numTilePixelsY & 1;
+    numTilePixelsX = min(numTilePixelsX, kTilePitch);
+    numTilePixelsY = min(numTilePixelsY, NIS_BLOCK_HEIGHT + kPadSize);
+    const int numTilePixels = numTilePixelsX * numTilePixelsY;
+
+    const int numEdgeMapPixelsX = max(0, numTilePixelsX - kSupportSize + 2);
+    const int numEdgeMapPixelsY = max(0, numTilePixelsY - kSupportSize + 2);
+    const int numEdgeMapPixels = numEdgeMapPixelsX * numEdgeMapPixelsY;
+
+    {
+        for (uint i = groupIndex * 2; i < uint(numTilePixels) >> 1; i += NIS_THREAD_GROUP_SIZE * 2)
+        {
+            uint py = (i / uint(numTilePixelsX)) * 2;
+            uint px = i % uint(numTilePixelsX);
+            float kShift = 0.5 - (kSupportSize - 1) * 0.5;
+            const float tx = (srcBlockStartX + int(px) + kShift) * _kSrcNormX;
+            const float ty = (srcBlockStartY + int(py) + kShift) * _kSrcNormY;
+
+            float p[2][2];
+            [unroll]
+            for (int j = 0; j < 2; ++j)
+            {
+                [unroll]
+                for (int k = 0; k < 2; ++k)
+                {
+                    float3 rgb = SamplePerceptual(float2(tx + k * _kSrcNormX, ty + j * _kSrcNormY));
+                    p[j][k] = GetLuma(rgb);
+                }
+            }
+
+            const uint idx = py * kTilePitch + px;
+            shPixelsY[idx] = p[0][0];
+            shPixelsY[idx + 1] = p[0][1];
+            shPixelsY[idx + kTilePitch] = p[1][0];
+            shPixelsY[idx + kTilePitch + 1] = p[1][1];
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    {
+        for (uint i = groupIndex * 2; i < uint(numEdgeMapPixels) >> 1; i += NIS_THREAD_GROUP_SIZE * 2)
+        {
+            uint py = (i / uint(numEdgeMapPixelsX)) * 2;
+            uint px = i % uint(numEdgeMapPixelsX);
+            const uint edgeMapIdx = py * kEdgeMapPitch + px;
+            const uint tileCornerIdx = (py + 1) * kTilePitch + px + 1;
+
+            float p[4][4];
+            [unroll]
+            for (int j = 0; j < 4; ++j)
+            {
+                [unroll]
+                for (int k = 0; k < 4; ++k)
+                    p[j][k] = shPixelsY[tileCornerIdx + j * kTilePitch + k];
+            }
+
+            shEdgeMap[edgeMapIdx] = GetEdgeMap(p, 0, 0);
+            shEdgeMap[edgeMapIdx + 1] = GetEdgeMap(p, 0, 1);
+            shEdgeMap[edgeMapIdx + kEdgeMapPitch] = GetEdgeMap(p, 1, 0);
+            shEdgeMap[edgeMapIdx + kEdgeMapPitch + 1] = GetEdgeMap(p, 1, 1);
+        }
+    }
+    LoadFilterBanksSh(int(groupIndex));
+    GroupMemoryBarrierWithGroupSync();
+
+    const int2 pos = int2(int(groupIndex % NIS_BLOCK_WIDTH), int(groupIndex / NIS_BLOCK_WIDTH));
+    const int dstX = dstBlockX + pos.x;
+    if (uint(dstX) >= _OutputWidth) return;
+
+    const float srcX = (0.5 + dstX) * _kScaleX - 0.5;
+    const int px = clamp(int(floor(srcX) - srcBlockStartX), 0, kEdgeMapPitch - 2);
+    const float fx = srcX - floor(srcX);
+    const int fx_int = clamp(int(fx * kPhaseCount), 0, kPhaseCount - 1);
+
+    for (int k = 0; k < NIS_BLOCK_WIDTH * NIS_BLOCK_HEIGHT / NIS_THREAD_GROUP_SIZE; ++k)
+    {
+        const int dstY = dstBlockY + pos.y + k * (NIS_THREAD_GROUP_SIZE / NIS_BLOCK_WIDTH);
+        if (uint(dstY) >= _OutputHeight) continue;
+
+        const float srcY = (0.5 + dstY) * _kScaleY - 0.5;
+        const int py = clamp(int(floor(srcY) - srcBlockStartY), 0, (NIS_BLOCK_HEIGHT + 2) - 2);
+        const float fy = srcY - floor(srcY);
+        const int fy_int = clamp(int(fy * kPhaseCount), 0, kPhaseCount - 1);
+
+        const int startEdgeMapIdx = py * kEdgeMapPitch + px;
+        float4 edge[2][2];
+        [unroll]
+        for (int ei = 0; ei < 2; ++ei)
+            [unroll]
+            for (int ej = 0; ej < 2; ++ej)
+                edge[ei][ej] = shEdgeMap[startEdgeMapIdx + ei * kEdgeMapPitch + ej];
+
+        const float4 w = GetInterpEdgeMap(edge, fx, fy);
+
+        const int startTileIdx = py * kTilePitch + px;
+        float p[6][6];
+        [unroll]
+        for (int ti = 0; ti < 6; ++ti)
+            [unroll]
+            for (int tj = 0; tj < 6; ++tj)
+                p[ti][tj] = shPixelsY[startTileIdx + ti * kTilePitch + tj];
+
+        const float baseWeight = 1.0 - w.x - w.y - w.z - w.w;
+        float opY = FilterNormal(p, fx_int, fy_int) * baseWeight;
+        opY += AddDirFilters(p, fx, fy, fx_int, fy_int, w);
+
+        float2 coord = float2((srcX + 0.5) * _kSrcNormX, (srcY + 0.5) * _kSrcNormY);
+        float3 op = SamplePerceptual(coord);
+        float y = GetLuma(op);
+
+        const float corr = opY - y;
+        op = saturate(op + corr);
+        if (_OutputIsLinear > 0.5)
+            op = SRGBToLinear(op);
+
+        _NisOutput[uint2(dstX, dstY)] = float4(op, 1.0);
+    }
+}
