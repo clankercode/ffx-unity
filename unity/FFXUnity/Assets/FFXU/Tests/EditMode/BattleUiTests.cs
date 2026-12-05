@@ -168,6 +168,28 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AFiendsBackdropIsDarkAndTurnedAwayFromItsColours()
+        {
+            // Klikk's mean colour as read on test-box (display values), a pale fiend, a grey one, and a saturated green one
+            var fiends = new[] { new UnityEngine.Color(.27f, .20f, .20f), new UnityEngine.Color(.80f, .75f, .60f), new UnityEngine.Color(.40f, .40f, .40f), new UnityEngine.Color(.15f, .50f, .10f) };
+            foreach (var fiend in fiends)
+            {
+                var back = BattlePortraits.Contrast(fiend.linear).gamma;
+                UnityEngine.Color.RGBToHSV(fiend, out float fh, out float fs, out float fv);
+                UnityEngine.Color.RGBToHSV(back, out float bh, out float bs, out float bv);
+                Assert.That(back.a, Is.EqualTo(1).Within(1e-5f));
+                Assert.That(bv, Is.LessThanOrEqualTo(.31f), $"{fiend}: the backdrop is dark ({back})");
+                if (fs >= .12f)
+                {
+                    float apart = UnityEngine.Mathf.Abs(UnityEngine.Mathf.DeltaAngle(fh * 360, bh * 360));
+                    Assert.That(apart, Is.GreaterThan(150), $"{fiend}: the backdrop's hue is turned away ({back})");
+                }
+                // a pale fiend has the darkest ground; a dark one a lighter one, still darker than the fiend's middle tones
+                if (fv > .7f) Assert.That(bv, Is.LessThanOrEqualTo(.13f));
+            }
+        }
+
+        [Test]
         public void AFiendIsFramedOnThePartItsHeadPointsBoneMoves()
         {
             // a wolf (Dingo's sizes, its bind pose): 7.5 wide, 11.4 high, 20.8 long; its head 3.1 by 4.3 by 3.0 at the front

@@ -16,6 +16,8 @@ namespace FFXU.Runtime.UI.Battle
     /// a picture of the screen. It logs each avatar's framing (<see cref="BattlePortraits.Describe"/>) and how much of
     /// its disc the model fills. No command is given: the battle is left as it starts. Fails within 5 s once the battle
     /// stops progressing towards its first command window, and when any shown battler has no picture.
+    /// <c>--portrait-large</c> draws every slot at the large size (the bar shows them so).
+    /// <c>--battle=here</c> takes the battle the save starts in (a <c>--loadpack</c> save made just before one).
     /// <c>--portrait-summon[=N]</c> (with <c>--party=HEX</c> putting Yuna in the battle) first has her summon her first
     /// aeon (or the list's Nth, from 0), as the pose check does, and saves the pictures once the aeon's command window is open.
     /// <c>--portrait-clip=DIR</c> keeps every drawn frame (capped at 60 fps) from the battle's start to 2 s after the
@@ -56,6 +58,8 @@ namespace FFXU.Runtime.UI.Battle
             _summon = GameSettings.Flag("portrait-summon") || GameSettings.Arg("portrait-summon") != null;
             _aeon = int.TryParse(GameSettings.Arg("portrait-summon"), out int aeon) ? Math.Max(0, aeon) : 0;
             _started = Time.realtimeSinceStartupAsDouble;
+            BattlePortraits.ToneLog = Debug.Log;
+            BattlePortraits.AllLarge = GameSettings.Flag("portrait-large");
             if (GameSettings.Arg("portrait-clip") is { } clip)
             {
                 _clipDir = Path.IsPathRooted(clip) ? clip : Path.Combine(Paths.Data, clip);
@@ -124,7 +128,10 @@ namespace FFXU.Runtime.UI.Battle
             var data = BattleData.Shared;
             switch (_phase)
             {
-                case 0 when FieldReady(s, now) && _frame > 30:
+                // a save that starts in a battle (the owner's save before Klikk): that battle, as it is
+                case 0 when s.World.Battle && GameSettings.Arg("battle") == "here" && _frame > 30:
+                    _phase = 1; _entered = now; break;
+                case 0 when FieldReady(s, now) && _frame > 30 && GameSettings.Arg("battle") != "here":
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
@@ -138,7 +145,7 @@ namespace FFXU.Runtime.UI.Battle
                     _phase = 1; _entered = now; break;
                 // the first command window, the bar settled, every avatar drawn (or 20 s for the slow ones)
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
-                    && now - _entered > 2.5 && (hud.Portraits.Pending == 0 || now - _entered > 20)
+                    && now - _entered > 2.5 && (hud.Portraits.Pending == 0 && hud.Portraits.Toning == 0 || now - _entered > 20)
                     && (!_summon || Aeon(s, data) is int aeon && aeon >= 0 && hud.Portraits.Ready(hud.Portraits.CellOf(aeon))):
                     _phase = 2; _entered = now;
                     StartCoroutine(Save(s, hud, data));

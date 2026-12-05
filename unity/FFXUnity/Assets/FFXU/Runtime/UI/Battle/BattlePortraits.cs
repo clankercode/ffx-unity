@@ -45,6 +45,13 @@ namespace FFXU.Runtime.UI.Battle
             public float Radius;
             /// <summary>Framed on a face part, how far it reaches from the centre (0: not): what stands between it and the camera (a raised arm) is not drawn.</summary>
             public float Close;
+            /// <summary>
+            /// A fiend's backdrop (linear): <see cref="Back"/> eases to <see cref="BackTo"/>, the fiend's own colour turned
+            /// round and darkened once its picture has been read (<see cref="Tone"/>: 0 not yet, 1 being read, 2 read).
+            /// </summary>
+            public Color Back, BackTo;
+            public int Tone;
+            public double ToneAt;
         }
         private struct Draw
         {
@@ -80,8 +87,11 @@ namespace FFXU.Runtime.UI.Battle
         private static readonly Vector4[] StudioColours = { new(.72f, .70f, .64f, 0), new(.22f, .26f, .32f, 0), Vector4.zero };
         private readonly Vector4[] _studioDirs = new Vector4[3];
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
-        /// <summary>What stands behind a party member and behind a fiend (linear values).</summary>
-        private static readonly Color PartyBack = new(.016f, .060f, .078f, 1), FoeBack = new(.070f, .022f, .060f, 1);
+        /// <summary>
+        /// What stands behind a party member, and behind a fiend until its own colours are known (linear values). A
+        /// fiend's backdrop then turns away from its colours (<see cref="Contrast"/>): a purple one on purple is lost.
+        /// </summary>
+        private static readonly Color PartyBack = new(.016f, .060f, .078f, 1), FoeBack = new(.012f, .011f, .014f, 1);
         private readonly Cell[] _cells = new Cell[Cells];
         private readonly List<DrawList> _lists = new();
         private readonly List<Material> _materials = new();
@@ -183,6 +193,9 @@ namespace FFXU.Runtime.UI.Battle
         private void Release()
         {
             if (Texture != null) { Texture.Release(); Object.Destroy(Texture); Texture = null; }
+            if (_probe != null) { _probe.Release(); Object.Destroy(_probe); _probe = null; }
+            _probeCell = -1;
+            for (int i = 0; i < Cells; i++) if (_cells[i].Tone == 1) _cells[i].Tone = 0;
             _commands?.Release(); _commands = null;
         }
 
@@ -198,7 +211,18 @@ namespace FFXU.Runtime.UI.Battle
         internal double DrawnAt(int cell) => _cells[cell].Drawn;
         internal RectInt Slot(int cell) => new RectInt(_cells[cell].At.x, _cells[cell].At.y, _big, _big);
         /// <summary>For the checks: what stands behind a slot's battler (linear).</summary>
-        internal Color Backdrop(int cell) => _cells[cell].Battler >= BattleHudView.FirstMonster ? FoeBack : PartyBack;
+        internal Color Backdrop(int cell) => _cells[cell].Battler >= BattleHudView.FirstMonster ? _cells[cell].Back : PartyBack;
+        /// <summary>For the checks: fiends' slots in use whose backdrop has not yet settled on its contrast.</summary>
+        internal int Toning
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < Cells; i++)
+                    if (InUse(_cells[i]) && _cells[i].Ready && _cells[i].Battler >= BattleHudView.FirstMonster && (_cells[i].Tone != 2 || _cells[i].Back != _cells[i].BackTo)) n++;
+                return n;
+            }
+        }
         /// <summary>Slots in use that have no picture yet.</summary>
         internal int Pending
         {
@@ -342,7 +366,7 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         internal int Assign(int battler)
         {
-            int size = battler == _focus || battler == _target ? _big : _small, free = -1, oldest = -1;
+            int size = AllLarge || battler == _focus || battler == _target ? _big : _small, free = -1, oldest = -1;
             for (int i = 0; i < Cells; i++)
             {
                 ref var c = ref _cells[i];
@@ -359,6 +383,7 @@ namespace FFXU.Runtime.UI.Battle
             ref var taken = ref _cells[cell];
             if (taken.Ready) Version++;
             taken.Battler = battler; taken.Size = size; taken.Ready = taken.Framed = false; taken.Used = _pass;
+            taken.Back = taken.BackTo = FoeBack; taken.Tone = 0;
             return cell;
         }
 
@@ -402,6 +427,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < Cells; i++)
                 if (InUse(_cells[i]) && DrawCell(cmd, world, i, s, v, now)) DrawnLast++;
             cmd.DisableScissorRect();
+            Probe(cmd);
             cmd.SetGlobalFloat(LinearOut, 0);
             cmd.SetGlobalVector(FogId, fog);
             cmd.SetGlobalVector(AmbientId, ambient);
@@ -485,7 +511,8 @@ namespace FFXU.Runtime.UI.Battle
             var slot = new Rect(c.At.x, c.At.y, _big, _big);
             cmd.SetViewport(slot);
             cmd.EnableScissorRect(slot);
-            cmd.ClearRenderTarget(true, true, b.Monster ? FoeBack : PartyBack);
+            if (b.Monster) Tone(cmd, ref c, cell, now);
+            cmd.ClearRenderTarget(true, true, b.Monster ? c.Back : PartyBack);
             cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
             cmd.SetViewProjectionMatrices(view, projection);
             // the lights go with the camera (a direction points from the surface to its light)
@@ -503,8 +530,96 @@ namespace FFXU.Runtime.UI.Battle
             }
             c.Drawn = now; c.Shown = c.Size;
             Drawn++;
-            if (!c.Ready) { c.Ready = true; Version++; }
+            if (!c.Ready) { c.Ready = true; Version++; c.ToneAt = now; }
+            // once its picture has settled, a fiend's slot is read back once for its colours (after the frame's draws)
+            else if (b.Monster && c.Tone == 0 && now - c.ToneAt > ToneDelay && _probeCell < 0) _probeCell = cell;
             return true;
+        }
+
+        /// <summary>
+        /// The slot <see cref="_probeCell"/> copied (resolved, scaled) into a small texture after the frame's draws, and that
+        /// read back without waiting: the portraits' texture is multisampled, which a read-back does not take.
+        /// </summary>
+        private void Probe(CommandBuffer cmd)
+        {
+            int cell = _probeCell;
+            _probeCell = -1;
+            if (cell < 0 || Texture == null) return;
+            ref var c = ref _cells[cell];
+            if (_probe == null)
+            {
+                _probe = new RenderTexture(ProbeSize, ProbeSize, 0, GraphicsFormat.R16G16B16A16_SFloat)
+                { name = "FFXU portrait colours", filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+                _probe.Create();
+            }
+            c.Tone = 1;
+            int battler = c.Battler;
+            var back = c.Back;
+            var uv = Uv(cell);
+            cmd.Blit(Texture, _probe, new Vector2(uv.width, uv.height), new Vector2(uv.x, uv.y));
+            cmd.RequestAsyncReadback(_probe, 0, GraphicsFormat.R32G32B32A32_SFloat, r => Read(r, cell, battler, back));
+        }
+        private const int ProbeSize = 32;
+        private RenderTexture? _probe;
+        private int _probeCell = -1;
+
+        /// <summary>How long a fiend's picture is drawn before its colours are read (its first frames may still be settling).</summary>
+        private const float ToneDelay = .5f;
+        /// <summary>How fast a fiend's backdrop turns to its contrast (seconds, to about two thirds).</summary>
+        private const float ToneEase = .25f;
+
+        /// <summary>Eases a fiend's backdrop towards its contrast.</summary>
+        private static void Tone(CommandBuffer cmd, ref Cell c, int cell, double now)
+        {
+            if (c.Tone != 2 || c.Back == c.BackTo) return;
+            float k = 1 - Mathf.Exp(-(float)(now - c.Drawn) / ToneEase);
+            c.Back = Color.Lerp(c.Back, c.BackTo, Mathf.Clamp01(k));
+            if (Mathf.Abs(c.Back.r - c.BackTo.r) + Mathf.Abs(c.Back.g - c.BackTo.g) + Mathf.Abs(c.Back.b - c.BackTo.b) < 1e-3f) c.Back = c.BackTo;
+        }
+
+        /// <summary>A fiend's slot read back: the mean of its disc's pixels that are not the backdrop gives its contrast.</summary>
+        private void Read(AsyncGPUReadbackRequest r, int cell, int battler, Color back)
+        {
+            ref var c = ref _cells[cell];
+            if (c.Battler != battler || c.Tone != 1) return;
+            const int size = ProbeSize;
+            if (r.hasError || r.width != size) { c.Tone = 0; c.ToneAt = _now; return; }
+            var pixels = r.GetData<Color>();
+            float half = size * .5f;
+            Color sum = default;
+            int n = 0;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x + .5f - half, dy = y + .5f - half;
+                    if (dx * dx + dy * dy > half * half) continue;
+                    var p = pixels[y * size + x];
+                    if (Mathf.Abs(p.r - back.r) + Mathf.Abs(p.g - back.g) + Mathf.Abs(p.b - back.b) < .02f) continue;
+                    sum += p; n++;
+                }
+            c.Tone = 2;
+            c.BackTo = n == 0 ? FoeBack : Contrast(sum / n);
+            ToneLog?.Invoke($"ffx portraits: battler {battler}'s colours {(n == 0 ? "none" : (sum / n).gamma.ToString("F2"))} over {n} px, backdrop {c.BackTo.gamma:F2}");
+        }
+
+        /// <summary>For the checks: every slot drawn at the large size (<c>--portrait-large</c>), to judge a small one's framing.</summary>
+        internal static bool AllLarge;
+        /// <summary>For the checks: a line when a fiend's backdrop is chosen.</summary>
+        internal static System.Action<string>? ToneLog;
+
+        /// <summary>
+        /// A dark backdrop that stands apart from a fiend whose mean colour is <paramref name="fiend"/> (linear): its hue
+        /// turned half round, a little saturated, and darker the darker the fiend is not (a pale fiend on near black, a
+        /// dark one on a dim but lighter ground). A grey fiend keeps a dim blue-grey.
+        /// </summary>
+        internal static Color Contrast(Color fiend)
+        {
+            Color.RGBToHSV(fiend.gamma, out float h, out float s, out float v);
+            float value = Mathf.Lerp(.30f, .12f, Mathf.InverseLerp(.20f, .55f, v));
+            var shown = s < .12f ? Color.HSVToRGB(.60f, .18f, value) : Color.HSVToRGB(Mathf.Repeat(h + .5f, 1), Mathf.Clamp(s, .30f, .55f), value);
+            var linear = shown.linear;
+            linear.a = 1;
+            return linear;
         }
 
         private DrawList ListOf(ClassicLibrary.Instance model, double now)
