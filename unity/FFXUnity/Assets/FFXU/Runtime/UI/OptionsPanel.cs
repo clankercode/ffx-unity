@@ -146,6 +146,9 @@ namespace FFXU.Runtime.UI
             Choice(0, "In the background", () => BackgroundPolicy.Label(BackgroundPower.FullSpeed),
                 _ => { if (BackgroundPower.CommandLineFullSpeed != null) return; _prefs.BackgroundFullSpeed = !_prefs.BackgroundFullSpeed; },
                 commandLine: BackgroundPower.CommandLineFullSpeed != null);
+            // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
+            Choice(0, "Cutscene width", () => Viewport.CutsceneWidthNames[Mathf.Clamp(Run().CutsceneWidth, 0, 2)], d =>
+            { _prefs.CutsceneWidth = Cycle(_prefs.CutsceneWidth, d, 3); ApplyGraphics(Run()); }, "cutscene-width");
             // Below 100%: uses the active upscaler when Apply to == Movies and the game, otherwise plain bilinear stretch.
             Choice(1, "Render scale", RenderScaleText, d =>
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
@@ -939,6 +942,7 @@ namespace FFXU.Runtime.UI
 
         private static void ApplyGraphics(UserSettings s)
         {
+            Viewport.CutsceneSetting = (CutsceneWidth)Mathf.Clamp(s.CutsceneWidth, 0, 2);
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.
