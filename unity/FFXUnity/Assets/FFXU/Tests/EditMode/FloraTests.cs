@@ -134,5 +134,20 @@ namespace FFXU.Tests.EditMode
             Assert.That(fernsA.Count, Is.EqualTo(fernsB.Count));
             Assert.That(cloversA.Count, Is.EqualTo(cloversB.Count));
         }
+
+        [Test]
+        public void FloraLayersConstructAndDisposeSafelyWithoutGraphicsDevice()
+        {
+            using var cover = new FloraGroundCover();
+            using var bushes = new FloraBushes();
+            using var underwater = new FloraUnderwater();
+            using var detail = new FloraDetail();
+            using var moss = new FloraMoss();
+            Assert.That(cover.Total, Is.EqualTo(0));
+            Assert.That(bushes.Total, Is.EqualTo(0));
+            Assert.That(underwater.Total, Is.EqualTo(0));
+            Assert.That(detail.Total, Is.EqualTo(0));
+            Assert.That(moss.MaterialCount, Is.EqualTo(0));
+        }
     }
 }
