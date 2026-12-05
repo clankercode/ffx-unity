@@ -265,6 +265,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     down, and rise into place from below instead of sliding in from the left. Open any chest (Besaid beach has two).
     A message window opened at the same moment draws over them.
     Result:
+41. **Temple flames and the Besaid falls at normal speed, at any game speed** (your reports; lane B43; landed a12a0f1;
+    in the first build after 042). At ×1.5, ×2 or ×4 the lamp flames in the Besaid temple's Monks' Chamber and the
+    Besaid falls (in the Garuda battle and on the path above the beach) no longer flicker or flash; they play at the
+    game's normal pace while everything else runs fast. At ×1 nothing changes. Settings › Game, "Flickering lights at
+    normal speed", turns it off. Your save 51 (Valefor and Garuda) at ×2 shows the falls.
+    Result:
 
 ## Done
 
