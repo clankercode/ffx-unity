@@ -140,6 +140,8 @@ namespace FFXU.Runtime.UI
             Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
             // lane R1b: read every frame by the effects, so a change shows at the next death
             Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies, "pyreflies");
+            // lane R6: read every frame by the foliage runtime, so a change shows at once
+            Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3), "foliage");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
@@ -162,6 +164,9 @@ namespace FFXU.Runtime.UI
                 _game?.SetSpeed(Run().Speed);
             }, "speed");
             // lane R5: read every game update, so it takes effect at once (bodies lying about are handed back)
+            // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
+            Choice(3, "Flickering lights at normal speed", () => OnOff(AlwaysAtOne.On) + (GameSettings.Arg("always-1x") != null ? " (this run)" : ""),
+                _ => _prefs.AlwaysAtOne = !_prefs.AlwaysAtOne, "always-1x");
             Choice(3, "KO'd fighters", () => _prefs.Ragdolls ? "Ragdoll" : "Classic", _ => _prefs.Ragdolls = !_prefs.Ragdolls, "ragdolls");
             Choice(3, "Item pickups", () => PickupToasts.Forced is { } forced ? (forced ? "Toast" : "Classic message") + " (this run)"
                 : _prefs.ClassicPickups ? "Classic message" : "Toast", _ => _prefs.ClassicPickups = !_prefs.ClassicPickups, "pickups");
