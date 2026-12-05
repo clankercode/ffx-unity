@@ -42,6 +42,22 @@ One commit each; stop after any step if the next turns out large, and say so in 
    messages, the title and chest windows must not move. An EditMode test for the placement rule.
 4. **Check.** Pictures before and after of each window from step 1, and a field scene with subtitles (developer save
    7 or the owner's save 44's cutscene) unchanged.
+5. **Al Bhed letters coloured as the game does** (added 2026-12-05 20:43; the owner: "text coloration for al bhed
+   translated/untranslated, like in the base game"). In an Al Bhed window (`+0x10` 0x4000) the game colours each
+   letter by `TOConvAlbhedWord`'s result: 1 translated to Al Bhed, 2 a letter the player knows, left in the player's
+   language (ffx-rust `docs/formats/system.md`, `TOConvAlbhedWord`). FFXU's `albhed_text`
+   (`native/ffx-unity-core/src/message_text.rs` about line 171) throws that result away, so every letter is drawn
+   in the window's one colour.
+   - Find the game's colours: where its draw path (`TODrawAMES_EVJIMAKU_ALBHED`, the message draw for windows with
+     0x4000; `upstream/ffx-rust/crates/ffx-system/src/tolib.rs`, read-only) picks a colour from that result.
+   - Carry it through: mark the known letters in the converted text (a colour run in the markup `MessageView`
+     already parses, e.g. the game's own colour code), so `MessageView` draws them in the game's colour, in both
+     looks, in messages, subtitles and battle lines.
+   - Native tests: no letters known (all one colour), some known (runs), all known.
+   - Live: the owner's save 32 is just before the Klikk fight (`.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`, read-only, the
+     same copy rules as save 47); Rikku's Al Bhed lines after it. A picture with some letters known, if a developer
+     save has primers found (say which), or a run with `0x018763e0` forced by a test flag.
+   This step is separate from steps 1-4: commit it on its own.
 
 ## Checks
 
@@ -52,7 +68,8 @@ One commit each; stop after any step if the next turns out large, and say so in 
 
 ## Files you own
 
-- `Runtime/UI/MessageView.cs`'s placement (`Anchor`, `Place`, how `X`/`Y` are chosen) and the message capture's
+- `Runtime/UI/MessageView.cs`'s placement (`Anchor`, `Place`, how `X`/`Y` are chosen) and its Al Bhed colour runs;
+  `albhed_text` in `native/ffx-unity-core/src/message_text.rs`; the message capture's
   position fields (native and interop), and their tests.
 - Other lanes now: always-1x (`Runtime/Effects/EffectDrawView*`, `AlwaysAtOne.cs`), third-person-view
   (`Runtime/Cameras/`), resume-control (`MovieView.cs`, the load path), sword-tassels (`StateView3D.cs`,
