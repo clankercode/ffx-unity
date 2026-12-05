@@ -92,6 +92,22 @@ namespace FFXU.Tests
             Assert.That(PcMenuRouting.Route(s, false), NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
         }
 
+        /// <summary>
+        /// The Al Bhed compilation sphere's merge ends in save state 0x14 (<c>save_done</c>), which has no screen
+        /// (<see cref="SaveLoadView.MachineShowsScreen"/>): back in play, Esc opens FFXU's menu and the cutscene skip
+        /// isn't blocked. Before, any state but 0 and 0xa counted as an open save screen here.
+        /// </summary>
+        [Test]
+        public void TheSphereMergesEndStateIsPlay()
+        {
+            var s = Field(); s.Menus.SaveState = 0x14;
+            Assert.That(PcMenuRouting.Route(s, false), NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
+            Assert.That(CutsceneSkip.HasBlockingMenu(s), NUnit.Framework.Is.False);
+            s.Menus.SaveState = 0x15;
+            Assert.That(PcMenuRouting.Route(s, false), NUnit.Framework.Is.EqualTo(EscapeRoute.GameBack));
+            Assert.That(CutsceneSkip.HasBlockingMenu(s), NUnit.Framework.Is.True);
+        }
+
         [Test]
         public void PadViewOpensOnlyDuringPlay()
         {

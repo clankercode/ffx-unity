@@ -233,7 +233,7 @@ namespace FFXU.Runtime.Cameras
         private static bool MenuUp(Api.Snapshot s)
         {
             var m = s.Menus;
-            if (m.MainMask != 0 || s.SphereGrid.Open || m.EscMenu || m.SaveState != 0 && m.SaveState != 0xa) return true;
+            if (m.MainMask != 0 || s.SphereGrid.Open || m.EscMenu || UI.SaveLoadView.MachineShowsScreen(m.SaveState)) return true;
             if (UI.Ui.Instance is { } ui && (ui.Pause.Blocking || ui.OwnedSaveKind != 0 || ui.SavesPageOpen)) return true;
             return MapView.Active;
         }
