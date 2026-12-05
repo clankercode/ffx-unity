@@ -73,6 +73,10 @@ namespace FFXU.Runtime.UI
             internal string Name, Value, Text, Override;
             internal int Source;
             internal bool Pad, Enabled = true, IsVisible = true;
+            // lane B54: a Controls page binding row: its column (0 Gameplay, 1 FFXU; -1 not a binding) and, for FFXU's,
+            // the table's action
+            internal int Column = -1;
+            internal FfxuAction Ffxu;
         }
         private static bool RowAvailable(Row r) => r.Enabled && r.IsVisible;
 
@@ -147,6 +151,8 @@ namespace FFXU.Runtime.UI
             // lane R7: real-time shadows (Remastered); applied at once
             Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, GameSettings.ForceClassic, GameSettings.Arg("shadows") != null), d =>
             { if (GameSettings.ForceClassic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
+            // lane R8: read every frame by the underwater look, so a change shows at once
+            Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (GameSettings.ForceClassic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
@@ -219,14 +225,7 @@ namespace FFXU.Runtime.UI
             // lane B39 (first-person-turn): the leader faces where the First person view looks
             Choice(4, "First person turns the leader", () => OnOff(_prefs.FirstPersonTurnsLeader),
                 _ => _prefs.FirstPersonTurnsLeader = !_prefs.FirstPersonTurnsLeader);
-            // The game's default bindings (harness.md, "Input facts"); the pad bits are the PS2 pad word's.
-            var keys = new[] { (0xc8, "Up"), (0xd0, "Down"), (0xcb, "Left"), (0xcd, "Right"), (0x2e, "Confirm"), (0x2d, "Cancel"),
-                (0x2c, "Square"), (0x2f, "Field menu"), (0x30, "Start"), (0x31, "Select"), (0x1f, "L1"), (0x20, "R1"), (0xc9, "L2"), (0xd1, "R2") };
-            foreach (var (scan, name) in keys) Binding(scan, false, "Keyboard: " + name);
-            var pad = new[] { (1, "Up"), (2, "Down"), (4, "Left"), (8, "Right"), (0x10, "Start"), (0x20, "Select"), (0x100, "L1"), (0x200, "R1"),
-                (0x1000, "South"), (0x2000, "East"), (0x4000, "West"), (0x8000, "North") };
-            foreach (var (bit, name) in pad) Binding(bit, true, "Pad: " + name);
-            Choice(4, "Reset bindings", () => "Restore defaults", _ => GameInput.ResetBindings());
+            BuildControlColumns();
             Choice(5, "Interface scale", () => Mathf.RoundToInt(_prefs.UiScale * 100) + "%", d =>
             { _prefs.UiScale = Mathf.Clamp(Mathf.Round((_prefs.UiScale + d * 0.05f) * 20) / 20, 0.8f, 1.3f); _ui.SetScale(_prefs.UiScale); });
             Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => _prefs.AutoHideCursor = !_prefs.AutoHideCursor);
@@ -333,28 +332,140 @@ namespace FFXU.Runtime.UI
                 if (row.Name == name) { row.Enabled = available; row.Audio.SetAvailable(available, reason); }
         }
 
-        private void Binding(int source, bool pad, string title)
+        // ---- lane B54 (controls-extra): the Controls page's two columns, Gameplay (the game's actions) and FFXU ----
+
+        /// <summary>The Controls page's columns: Gameplay (the game's actions, keyboard then pad) and FFXU (its own keys,
+        /// <see cref="FfxuKeys.Table"/>), side by side, each with its own Reset to defaults. Up and down walk the rows,
+        /// left and right move to the other column, Enter or a click takes the next key.</summary>
+        private void BuildControlColumns()
         {
-            var row = new Row { Name = title, Source = source, Pad = pad };
-            row.Read = () => _binding == row ? "Press a control…" : GameInput.BindingName(source, pad);
-            row.Change = _ => _binding = row;
-            row.Element = row.Button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
-            row.Button.RegisterCallback<ClickEvent>(e => { FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
-            row.Element.AddToClassList("pc-setting");
-            _rows[ControlsPage].Add(row); _pages[ControlsPage].Add(row.Element);
+            var columns = new VisualElement { pickingMode = PickingMode.Ignore };
+            columns.AddToClassList("pc-columns");
+            _pages[ControlsPage].Add(columns);
+            var gameplay = Column(columns, "Gameplay");
+            var ffxu = Column(columns, "FFXU");
+            ColumnHeader(gameplay, "Keyboard");
+            foreach (var (scan, name) in GameInput.KeyActions) Binding(gameplay, 0, name, r => { r.Source = scan; });
+            ColumnHeader(gameplay, "Pad");
+            foreach (var (bit, name) in GameInput.PadActions) Binding(gameplay, 0, name, r => { r.Source = bit; r.Pad = true; });
+            ColumnButton(gameplay, 0, "Reset to defaults", () => { GameInput.ResetBindings(); FfxuKeys.DropConflicts(_prefs); });
+            foreach (var info in FfxuKeys.Table)
+                Binding(ffxu, 1, info.Label, r => { r.Ffxu = info.Action; r.Enabled = info.Rebindable; });
+            ColumnButton(ffxu, 1, "Reset to defaults", () => FfxuKeys.Reset(_prefs));
+            Ui.Label(ffxu, "ui-copy", "Grey keys are fixed. Camera keys count only in Third, First person or Free.").AddToClassList("pc-binding-note");
         }
 
-        internal bool CaptureBinding(bool cancel, int scan, int pad)
+        private static VisualElement Column(VisualElement parent, string title)
+        {
+            var column = new VisualElement { pickingMode = PickingMode.Ignore };
+            column.AddToClassList("pc-column");
+            parent.Add(column);
+            var header = new Label(title) { pickingMode = PickingMode.Ignore };
+            header.AddToClassList("pc-column-title");
+            column.Add(header);
+            return column;
+        }
+
+        private static void ColumnHeader(VisualElement column, string title)
+        {
+            var header = new Label(title) { pickingMode = PickingMode.Ignore };
+            header.AddToClassList("pc-column-section");
+            column.Add(header);
+        }
+
+        private void Binding(VisualElement column, int index, string title, Action<Row> set)
+        {
+            var row = new Row { Name = title, Column = index };
+            set(row);
+            row.Read = () => _binding == row ? (_bindingNote ?? (row.Pad ? "Press a button…" : "Press a key…"))
+                : row.Column == 1 ? FfxuKeys.Shown(_prefs, row.Ffxu) : GameInput.BindingName(row.Source, row.Pad);
+            row.Change = _ => { _binding = row; _bindingNote = null; };
+            row.Element = row.Button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
+            row.Button.RegisterCallback<ClickEvent>(e => { if (!RowAvailable(row)) return; FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
+            row.Element.AddToClassList("pc-setting");
+            row.Element.AddToClassList("pc-binding");
+            if (!row.Enabled) row.Element.AddToClassList("pc-binding-fixed");
+            _rows[ControlsPage].Add(row); column.Add(row.Element);
+        }
+
+        private void ColumnButton(VisualElement column, int index, string title, Action reset)
+        {
+            var row = new Row { Name = title, Column = index, Read = () => "", Change = _ => { _binding = null; _bindingNote = null; reset(); Refresh(ControlsPage, true); } };
+            row.Element = row.Button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
+            row.Button.RegisterCallback<ClickEvent>(e => { if (!RowAvailable(row)) return; FocusRow(ControlsPage, row); Change(row, 1); e.StopPropagation(); });
+            row.Element.AddToClassList("pc-setting");
+            row.Element.AddToClassList("pc-binding");
+            row.Element.AddToClassList("pc-binding-reset");
+            _rows[ControlsPage].Add(row); column.Add(row.Element);
+        }
+
+        /// <summary>Why the last key pressed for the row being bound was refused (held by another action), or null.</summary>
+        private string _bindingNote;
+        /// <summary>The conflict that refused the last capture (the self-check and the tests read it).</summary>
+        internal string BindingNote => _bindingNote;
+
+        /// <summary>
+        /// The row being bound takes <paramref name="key"/> (a key row) or <paramref name="pad"/> (a pad row). A key held
+        /// by the other column (a game action on a key FFXU keeps from the game, or an FFXU key on a game action's) is
+        /// refused, the row says which action holds it, and the capture goes on until another key or Esc.
+        /// </summary>
+        internal bool CaptureBinding(bool cancel, UnityEngine.InputSystem.Key key, int pad)
         {
             if (_binding == null) return false;
-            if (cancel) _binding = null;
-            else if ((_binding.Pad ? pad : scan) is int control && control > 0)
+            var row = _binding;
+            if (cancel) { _binding = null; _bindingNote = null; Refresh(ControlsPage, true); return true; }
+            if (row.Pad)
             {
-                GameInput.Bind(_binding.Source, control, _binding.Pad);
-                _binding = null; Persist(true);
+                if (pad <= 0) return true;
+                GameInput.Bind(row.Source, pad, true);
             }
-            else return true;
+            else
+            {
+                if (key == UnityEngine.InputSystem.Key.None) return true;
+                string conflict;
+                if (row.Column == 1) FfxuKeys.Bind(_prefs, row.Ffxu, key, out conflict);
+                else conflict = ScanCode.Of(key) is int scan ? FfxuKeys.GameConflict(_prefs, scan) ?? Bound(row.Source, scan)
+                    : "not a key the game knows";
+                if (conflict != null)
+                {
+                    _bindingNote = $"{FfxuKeys.KeyName(key)}: held by {conflict}. Press another, Esc to stop";
+                    Debug.Log($"ffx controls: {row.Name} not bound to {key}: held by {conflict}");
+                    Refresh(ControlsPage, false);
+                    return true;
+                }
+                Debug.Log($"ffx controls: {(row.Column == 1 ? "FFXU" : "Gameplay")} {row.Name} bound to {key}");
+            }
+            _binding = null; _bindingNote = null; Persist(true);
             Refresh(ControlsPage, true); return true;
+        }
+        private static string Bound(int action, int scan) { GameInput.Bind(action, scan, false); return null; }
+
+        /// <summary>The self-check's way in: starts binding the FFXU row of <paramref name="action"/> as Enter would.</summary>
+        internal void BeginFfxuBindingForTest(FfxuAction action)
+        {
+            foreach (var row in _rows[ControlsPage])
+                if (row.Column == 1 && row.Ffxu == action && RowAvailable(row)) { FocusRow(ControlsPage, row); Change(row, 1); return; }
+        }
+
+        internal int ControlRowsForTest(int column) { int n = 0; foreach (var r in _rows[ControlsPage]) if (r.Column == column) n++; return n; }
+        internal int SelectedColumnForTest => _inRows && _row < _rows[_page].Count ? _rows[_page][_row].Column : -2;
+
+        /// <summary>Left or right on a binding row: the row at the same height in the other column.</summary>
+        private bool SwitchColumn(int step)
+        {
+            var rows = _rows[_page];
+            var from = rows[_row];
+            if (from.Column < 0) return false;
+            int target = 1 - from.Column, ordinal = 0;
+            for (int i = 0; i < _row; i++) if (rows[i].Column == from.Column && RowAvailable(rows[i])) ordinal++;
+            int best = -1, seen = 0;
+            for (int i = 0; i < rows.Count && seen <= ordinal; i++)
+                if (rows[i].Column == target && RowAvailable(rows[i])) { best = i; seen++; }
+            if (best < 0) return true;
+            _row = best;
+            if (_pages[_page].panel != null) _pages[_page].ScrollTo(rows[_row].Element);
+            Highlight();
+            return true;
         }
 
         /// <summary>Asks B8's setup flow to pick a new game folder, then closes the menu so its screen shows.</summary>
@@ -429,7 +540,8 @@ namespace FFXU.Runtime.UI
                 Highlight();
             }
             var row = rows[_row];
-            if (left || right) Change(row, left ? -1 : 1);
+            if ((left || right) && row.Column >= 0) SwitchColumn(left ? -1 : 1);
+            else if (left || right) Change(row, left ? -1 : 1);
             else if (confirm) Change(row, row.Audio != null ? 0 : 1);
         }
         internal bool Back()
@@ -468,7 +580,8 @@ namespace FFXU.Runtime.UI
                 if (row.Text == null || value != row.Value || all)
                 {
                     row.Value = value;
-                    row.Text = row.Enabled ? $"{row.Name}{row.Override}    ‹  {value}  ›" : $"{row.Name}    {value}";
+                    row.Text = row.Column >= 0 ? (value.Length == 0 ? row.Name : $"{row.Name}   {value}")
+                        : row.Enabled ? $"{row.Name}{row.Override}    ‹  {value}  ›" : $"{row.Name}    {value}";
                 }
                 if (!ReferenceEquals(row.Button.text, row.Text)) row.Button.text = row.Text;
             }
