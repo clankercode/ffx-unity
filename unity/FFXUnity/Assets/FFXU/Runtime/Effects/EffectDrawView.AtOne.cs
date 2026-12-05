@@ -57,7 +57,7 @@ namespace FFXU.Runtime.Effects
         private const int AtKept = 160;
         private readonly List<(Frame Frame, double Ticks, uint Update)> _atStates = new(AtKept);
         private readonly Stack<Frame> _atPool = new();
-        private Frame _atLatest = new(), _atMix = new();
+        private Frame _atLatest = new(), _atMix = new(), _atSpare = new(0, 0);
         private double _atLatestTicks = double.NaN;
         private uint _atLatestUpdate;
         private AtOnePlayhead _atHead;
@@ -122,6 +122,9 @@ namespace FFXU.Runtime.Effects
                 if (active != _atActive) _pending = true;
                 _atActive = active;
                 AtOneReset();
+                // switched on in the same room: the capture shown is the first state, so the listed effects, which
+                // Build now leaves out, are drawn this very frame (not from the next capture on)
+                if (_atActive && !levelChanged) AtOneTake(state);
             }
             if (!_atActive)
             {
@@ -144,8 +147,8 @@ namespace FFXU.Runtime.Effects
 
         private void AtOneReset()
         {
-            foreach (var s in _atStates) _atPool.Push(s.Frame);
-            _atStates.Clear(); _atLatest.Clear(); _atMix.Clear(); _atParts.Clear();
+            // the kept states go with the room, the stopped effect or the switch: nothing is held for later
+            _atStates.Clear(); _atPool.Clear(); _atLatest.Clear(); _atMix.Clear(); _atParts.Clear();
             _atLatestTicks = double.NaN; _atHead.Stop(); _lastShownTicks = double.NaN;
         }
 
@@ -161,9 +164,23 @@ namespace FFXU.Runtime.Effects
                 if (AlwaysAtOne.Effect(_owners.IdAt(i, _level))) CopyDraw(Capture, Capture.Draws[i], _atLatest);
             double ticks = TicksOf(Capture.Update, state);
             if (_atLatest.Draws.Count == 0) { AtOneReset(); return; }
+            // the game's clock went back in the same room (a load, a script's pin): start again from this state, or
+            // every newer capture would be refused and the effect would stand still
+            if (!double.IsNaN(_atLatestTicks) && ticks < _atLatestTicks)
+            {
+                var latest = _atLatest; _atLatest = _atSpare; _atSpare = latest;
+                AtOneReset();
+                CopyFrame(_atSpare, _atLatest);
+            }
             if (!double.IsNaN(_atLatestTicks) && ticks <= _atLatestTicks) return;
             _atLatestTicks = ticks; _atLatestUpdate = Capture.Update;
-            if (!_atHead.Running) { _atHead.Start(ticks); Keep(_atLatest, ticks, Capture.Update); return; }
+            if (!_atHead.Running)
+            {
+                _atHead.Start(ticks); Keep(_atLatest, ticks, Capture.Update);
+                // drawn from this frame on (AtOneFrame has already run this frame)
+                AtOneDraw(Capture.Update);
+                return;
+            }
             if (ticks <= Math.Max(_atHead.Head, _atHead.SegStart + AtOnePlayhead.SegmentTicks) + 2 * AtOnePlayhead.JumpMin)
                 Keep(_atLatest, ticks, Capture.Update);
         }
@@ -172,7 +189,8 @@ namespace FFXU.Runtime.Effects
         {
             if (_atStates.Count > 0 && _atStates[_atStates.Count - 1].Ticks >= ticks) return;
             if (_atStates.Count >= AtKept) { _atPool.Push(_atStates[0].Frame); _atStates.RemoveAt(0); }
-            var f = _atPool.Count > 0 ? _atPool.Pop() : new Frame();
+            // sized for the listed draws (a few thousand vertices), not a whole capture's 8192
+            var f = _atPool.Count > 0 ? _atPool.Pop() : new Frame(from.VertexCount, from.IndexCount);
             CopyFrame(from, f);
             _atStates.Add((f, ticks, update));
         }

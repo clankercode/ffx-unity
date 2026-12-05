@@ -93,3 +93,21 @@ SOFTWARE.
 The `ffxu doctor` cache space probe uses `rustix` (Apache-2.0 WITH
 LLVM-exception OR Apache-2.0 OR MIT) on Unix and `windows-sys` (MIT OR
 Apache-2.0) on Windows.
+
+## GPU upscalers
+
+`unity/FFXUnity/Assets/FFXU/Runtime/Look/Upscale/` integrates three MIT-licensed
+GPU upscalers (each keeping its copyright and permission notice in its shader
+and config source files):
+
+- **AMD FidelityFX Super Resolution 1 (FSR 1, v1.20210629)** — EASU and RCAS via
+  `ffx_a.hlsl` and `ffx_fsr1.hlsl` bundled in Unity's `com.unity.render-pipelines.core`,
+  copyright (c) 2021 Advanced Micro Devices, Inc., MIT License.
+- **NVIDIA Image Scaling SDK (NIS, v1.0.3)** — `FfxuUpscaleNis.compute` and
+  `NisConfig.cs` ported from `NIS_Scaler.h` and `NIS_Config.h`
+  ([NVIDIAGameWorks/NVIDIAImageScaling](https://github.com/NVIDIAGameWorks/NVIDIAImageScaling)),
+  copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES, MIT License.
+- **Anime4K (v3.2)** — `FfxuUpscaleAnime4k.shader` ported from
+  `Anime4K_Upscale_CNN_x2_S.glsl` and `Anime4K_Upscale_CNN_x2_M.glsl`
+  ([bloc97/Anime4K](https://github.com/bloc97/Anime4K)),
+  copyright (c) 2019-2021 bloc97, MIT License.
