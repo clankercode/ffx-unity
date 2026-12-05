@@ -13,6 +13,9 @@ namespace MoonSharp.Interpreter
 #endif
 	public class ScriptRuntimeException : InterpreterException
 	{
+		// FFXU patch (lane B62): exceptions that Lua pcall/xpcall must not swallow (budget timeout, re-entry depth limit).
+		public bool Uncatchable { get; set; }
+
 		/// <summary>
 		/// Initializes a new instance of the <see cref="ScriptRuntimeException"/> class.
 		/// </summary>
@@ -31,6 +34,7 @@ namespace MoonSharp.Interpreter
 		{
 			this.DecoratedMessage = Message;
 			this.DoNotDecorateMessage = true;
+			this.Uncatchable = ex.Uncatchable;
 		}
 
 
