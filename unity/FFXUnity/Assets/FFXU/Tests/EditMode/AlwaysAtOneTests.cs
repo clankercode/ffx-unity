@@ -19,6 +19,17 @@ public sealed class AlwaysAtOneTests
     }
 
     [Test]
+    public void TheBesaidFallsAreOnTheListByRoomAndProgram()
+    {
+        Assert.That(AlwaysAtOne.Effect("bsil05_a-fp0"), Is.True);
+        Assert.That(AlwaysAtOne.Effect("bsil05-fp16"), Is.True);
+        // keyed by room and program: the same program number of another room is not on it
+        Assert.That(AlwaysAtOne.Effect("bsil05_a-fp7"), Is.False);
+        Assert.That(AlwaysAtOne.Effect("bsil00-fp16"), Is.False);
+        Assert.That(AlwaysAtOne.Effect("bsil05-fp17"), Is.False, "the frame-buffer distortion stays with the game");
+    }
+
+    [Test]
     public void EveryEntryHasANameAndTheOwnersReason()
     {
         foreach (var e in AlwaysAtOne.Entries)

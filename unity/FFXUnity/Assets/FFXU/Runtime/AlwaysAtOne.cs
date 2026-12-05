@@ -32,7 +32,10 @@ namespace FFXU.Runtime
 
         private const string Flicker = "the owner, 2026-12-05: \"light flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it at 1x\"";
 
-        /// <summary>The list. Lane B43 measured what flickers in the Besaid temple (docs/lanes/briefs/B43-always-1x.md).</summary>
+        private const string Waterfall = "the owner, 2026-12-05: \"waterfall flashing from animation at 1.5x, 2x game speed (also 4x to lesser extent). valefor fight with garuda\"";
+
+        /// <summary>The list. Lane B43 measured what flickers in the Besaid temple and what the Besaid falls are made of
+        /// (docs/lanes/briefs/B43-always-1x.md).</summary>
         internal static readonly Entry[] Entries =
         {
             // Besaid temple, the Monks' Chamber (room 146, bsyt03): the five lamps' and candles' flames and glows
@@ -41,6 +44,29 @@ namespace FFXU.Runtime
             new Entry(Kind.Effect, "bsyt03-fp2", Flicker),
             new Entry(Kind.Effect, "bsyt03-fp3", Flicker),
             new Entry(Kind.Effect, "bsyt03-fp4", Flicker),
+            // the Besaid falls in battle (bsil05_a, Valefor against Garuda): the battle map's falling-water strips and spray
+            new Entry(Kind.Effect, "bsil05_a-fp0", Waterfall),
+            new Entry(Kind.Effect, "bsil05_a-fp1", Waterfall),
+            new Entry(Kind.Effect, "bsil05_a-fp2", Waterfall),
+            new Entry(Kind.Effect, "bsil05_a-fp3", Waterfall),
+            new Entry(Kind.Effect, "bsil05_a-fp4", Waterfall),
+            new Entry(Kind.Effect, "bsil05_a-fp5", Waterfall),
+            new Entry(Kind.Effect, "bsil05_a-fp6", Waterfall),
+            new Entry(Kind.Effect, "bsil05_a-fp8", Waterfall),
+            // the same falls from the field (bsil05): the main fall, and the strips of the falls on the right
+            new Entry(Kind.Effect, "bsil05-fp16", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp10", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp14", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp15", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp18", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp19", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp20", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp21", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp22", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp23", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp24", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp25", Waterfall),
+            new Entry(Kind.Effect, "bsil05-fp26", Waterfall),
         };
 
         private static HashSet<string>? _effects;

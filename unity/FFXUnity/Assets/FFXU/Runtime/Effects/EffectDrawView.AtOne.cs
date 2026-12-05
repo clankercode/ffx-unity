@@ -77,6 +77,8 @@ namespace FFXU.Runtime.Effects
         internal double AtOneTicks => _atActive ? _atHead.Advanced : _atBypassTicks;
         /// <summary>For the checks: the update of the state shown, and the jumps to the newest.</summary>
         internal long AtOneSource { get; private set; }
+        /// <summary>For the checks: the game ticks of the state shown (at 1×, the capture's).</summary>
+        internal double AtOneSourceTicks { get; private set; } = double.NaN;
         internal int AtOneJumps => _atHead.Jumps;
         internal bool AtOneActive => _atActive;
 
@@ -126,6 +128,7 @@ namespace FFXU.Runtime.Effects
                 // at 1× the listed effects are the game's own: their clock is the captures'
                 AtOneSource = Capture.Update;
                 double t = TicksOf(Capture.Update, state);
+                AtOneSourceTicks = t;
                 if (!double.IsNaN(_lastShownTicks) && t > _lastShownTicks && t - _lastShownTicks <= 9) _atBypassTicks += t - _lastShownTicks;
                 _lastShownTicks = t;
                 return;
@@ -216,6 +219,7 @@ namespace FFXU.Runtime.Effects
             int i = 0;
             while (i + 1 < _atStates.Count && _atStates[i + 1].Ticks <= at) i++;
             var (a, ta, update) = _atStates[i];
+            if (share >= .5f) AtOneSourceTicks = ta;
             if (i + 1 >= _atStates.Count || at <= ta) { AppendBlend(a, a, 1, 1, share); return update; }
             var (b, tb, _) = _atStates[i + 1];
             AppendBlend(a, b, (float)((at - ta) / (tb - ta)), tb - ta, share);
