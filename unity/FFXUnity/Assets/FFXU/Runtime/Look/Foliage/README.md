@@ -66,26 +66,29 @@ Proposed and built: A and B together, behind one setting. C is a later lane if t
 - Under water means below the room's water surface and within its extent over the ground, so a pond above the
   village floor leaves the village's plants in the wind.
 
+## Lane R9 `flora` additions (2026-12-06)
+
+Built on R6 under `Runtime/Look/Flora/` (all generic original procedural meshes, shaders, and a 512×512 procedural botanical atlas synthesized in code; Remastered look only, Classic untouched):
+
+- **R6 fixes**: `ProbeSize` raised 32 → 64 and shape accumulated across all parts per material (fixes missed `bsil03` ground-grass); `FoliageKind.SeaPlant` catches one-sided non-green underwater coral/anemones/sea fans (`+166` tris in `bsil00`, `+1082` tris in `bsil03`); `GrassMaxHeight` lowered 25 m → 4.5 m so tall trees no longer classify as grass; thin-leaf subsurface wrap transmission fixes translucency that previously returned zero when not staring into the sun.
+- **Size-matched wind**: `TEXCOORD7.w` packs `kind + stiffness` (0.01 small grass .. 0.98 tall tree) and `Foliage.hlsl` blends two seamless harmonic bands (exact multiples of `2π / 1024 s`) so tall trees sway slowly with small crown amplitude while grass and ferns flutter briskly; warped travelling gusts roll visibly across grass fields with subtle tip sheen.
+- **Ground cover + edge boost** (`FloraGroundCover`, `FloraEdgeMap`, `FoliageGrass`): denser, taller grass along walk-mesh path borders and against rock walls, plus alpha-cut small pinnate woodland ferns and 3-lobed clover clusters mixed into grassy ground.
+- **Moss and lichen** (`FloraMoss`, `FFXU/Flora/MossMap`): procedural velvety emerald/olive moss and pale crustose lichen on opaque rocks, cliffs, stone ruins, tree trunks and roofs, wrapping `ClassicSurface.hlsl` untouched. Uses the room's walk-mesh distance field (`_FloraWalkField`) so walkable paths and floors never grow moss, and suppresses bright dry beach sand.
+- **Fuller bushes and ferns** (`FloraBushes`): volumetric alpha-cut leaf-sprig clusters and full 3D pinnate ferns with darker inner cores anchored around ground-level game bush/fern cards (walk-mesh filtered so none float in tree/palm crowns); enables `_AlphaToMask` on `FFXU/Foliage/Map` when MSAA is active.
+- **Underwater plants** (`FloraUnderwater`): swaying sea-grass meadows, tall undulating kelp ribbons, lacy alpha-cut branching corals/sea fans, and drifting organic plant motes generated on any up-facing seabed below `WaterLevel`.
+- **Near-camera detail** (`FloraDetail`, High only): delicate wildflowers, slender wheat-tan grass seed panicles, and fallen leaves resting on ground/paths beneath tall tree canopies.
+
 ## Settings and flags
 
-- "Foliage: Off / Low / High" on the Graphics page (`UserSettings.Foliage`, default High). Low: less translucency,
-  fewer blades, a shorter grass distance.
+- "Foliage: Off / Low / High" on the Graphics page (`UserSettings.Foliage`, default High). Low drops near-camera detail and drifting underwater motes, and reduces grass, ground-cover, bush and seabed density.
 - `--foliage=off|low|high|on` for a run (before and after pictures).
-- `--foliage-grass=off`: the game's plants upgraded (A) without the generated grass (B).
+- `--foliage-grass=off`, `--flora-cover=off`, `--flora-moss=off`, `--flora-bushes=off`, `--flora-underwater=off`, `--flora-detail=off`, `--flora-r6-only`: isolate individual layers for visual checks and per-kind cost benchmarks.
 - `--look=classic` forces Off.
 
 ## Checks
 
-- `tools/unity.sh test`: `FoliageRulesTests`, `FoliageGrassTests`, `LevelImportGuardTests`.
-- `--selftest-foliage=DIR --devsave=7` on the test box: per room, the same held frame in the classic look and the
-  foliage look without and with the generated grass (`NN-room-classic.png`, `NN-room-plants.png`,
-  `NN-room-foliage.png`), with `--foliage-walk=20,41` to walk on to more rooms (`--devsave=8 --foliage-walk=17/83`
-  for the village: the story picks the map), `--foliage-clip=S` for S seconds of every frame at 60 fps while the leader walks, `--foliage-cost=S` for
-  the cost (on against off, by turns, uncapped). In each room with plants it also frames, by rule, the densest
-  plants above the water, the densest under it (the eye under the surface) and the densest generated grass
-  (`FoliageViews`; `NN-room-plants|underwater|grass-{classic,plants,foliage}.png`), because the game's camera often
-  looks past them; `--foliage-view-clip=S` adds S seconds of each view at 60 fps with the game running.
-  `--foliage-no-views` skips them. Writes `report.txt`; fails when a Besaid room has no plant.
+- `tools/unity.sh test`: `FoliageRulesTests`, `FoliageGrassTests`, `FloraTests`, `LevelImportGuardTests`.
+- `--selftest-foliage=DIR --devsave=7 --foliage-walk=20,41` (and `--devsave=10 --foliage-walk=69,17/83` for Besaid village): captures `classic`, `r6`, and full `foliage` stills per view (`FoliageViews`), verifies each flora kind is present and drawn in Remastered only; `--foliage-audit` adds per-class material counts and isolated feature diff×8 pictures; `--foliage-view-clip=S` records S seconds at 60 fps per view; `--foliage-cost=S` measures step-by-step per-frame work (main work, render thread, GPU Frame Time, mean and p95) for `off`, `r6`, `+cover`, `+moss`, `+bushes`, `+underwater`, `+detail`.
 
 ## Applying it everywhere
 

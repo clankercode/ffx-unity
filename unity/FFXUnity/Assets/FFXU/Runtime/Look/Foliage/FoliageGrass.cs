@@ -40,7 +40,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public float Seed;
             public Vector2 Uv;
             public uint Material;
-            public uint Pad;
+            /// <summary>Path-edge and wall/rock proximity boost (0 open lawn .. 1 lush taller border; lane R9).</summary>
+            public float Edge;
             public Vector4 Colour;
         }
 
@@ -114,6 +115,9 @@ namespace FFXU.Runtime.Looks.Foliage
         /// not a green roof or a tree's flat canopy over it.
         /// </summary>
         public void Build(IReadOnlyList<Ground> ground, float density, Func<Vector3, bool>? onGround)
+            => Build(ground, density, onGround, null);
+
+        public void Build(IReadOnlyList<Ground> ground, float density, Func<Vector3, bool>? onGround, Func<Vector3, float>? edgeBoost)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Clear();
@@ -164,15 +168,30 @@ namespace FFXU.Runtime.Looks.Foliage
                 var list = lists[index];
                 int before = list.Count;
                 Scatter(s.Data.Vertices, s.Uvs, s.Data.Colours, s.Data.Normals, s.Triangles, s.LocalToWorld, density,
-                    (uint)index, list);
+                    (uint)index, list, edgeBoost);
                 if (onGround != null)
                 {
                     int kept = before;
+                    float onMinY = float.PositiveInfinity, onMaxY = float.NegativeInfinity;
+                    float offMinY = float.PositiveInfinity, offMaxY = float.NegativeInfinity;
                     for (int i = before; i < list.Count; i++)
-                        if (onGround(list[i].Position)) list[kept++] = list[i];
+                    {
+                        float by = list[i].Position.y;
+                        if (onGround(list[i].Position))
+                        {
+                            if (by < onMinY) onMinY = by; if (by > onMaxY) onMaxY = by;
+                            list[kept++] = list[i];
+                        }
+                        else { if (by < offMinY) offMinY = by; if (by > offMaxY) offMaxY = by; }
+                    }
                     // a part that is mostly off the ground (a canopy, a roof) grows nothing, not a fringe at its edge
                     int scattered = list.Count - before;
-                    if (scattered > 0) Parts.Add($"{s.Ground.Renderer.name}#{s.Ground.Submesh} {kept - before}/{scattered}");
+                    if (scattered > 0)
+                    {
+                        string onY = float.IsInfinity(onMinY) ? "-" : $"[{onMinY:F0},{onMaxY:F0}]";
+                        string offY = float.IsInfinity(offMinY) ? "-" : $"[{offMinY:F0},{offMaxY:F0}]";
+                        Parts.Add($"{s.Ground.Renderer.name}#{s.Ground.Submesh} {kept - before}/{scattered} onY={onY} offY={offY}");
+                    }
                     if (kept - before < scattered * .4f) kept = before;
                     Lifted += list.Count - kept;
                     list.RemoveRange(kept, list.Count - kept);
@@ -213,6 +232,8 @@ namespace FFXU.Runtime.Looks.Foliage
             _buffer = null;
             _groups.Clear();
             Samples.Clear();
+            Parts.Clear();
+            Lifted = 0;
             Blades = 0;
         }
 
@@ -356,6 +377,10 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <param name="colours">The vertex colours (or null/empty: white).</param>
         internal static void Scatter(Vector3[] vertices, Vector2[] uvs, Color[] colours, Vector3[] normals, int[] triangles,
             Matrix4x4 localToWorld, float density, uint material, List<Blade> output)
+            => Scatter(vertices, uvs, colours, normals, triangles, localToWorld, density, material, output, null);
+
+        internal static void Scatter(Vector3[] vertices, Vector2[] uvs, Color[] colours, Vector3[] normals, int[] triangles,
+            Matrix4x4 localToWorld, float density, uint material, List<Blade> output, Func<Vector3, float>? edgeBoost)
         {
             if (density <= 0 || vertices == null || triangles == null) return;
             bool hasUv = uvs != null && uvs.Length == vertices.Length;
@@ -371,7 +396,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 uint state = Hash(Hash(Hash((uint)Mathf.FloorToInt(centre.x * 8)) + (uint)Mathf.FloorToInt(centre.y * 8))
                     + (uint)Mathf.FloorToInt(centre.z * 8) + (uint)t);
                 if (state == 0) state = 0x9E3779B9u;
-                float expected = area * density;
+                float triEdge = edgeBoost != null ? edgeBoost(centre) : 0f;
+                float expected = area * density * (1f + triEdge * .55f);
                 int count = (int)expected;
                 if (Next(ref state) < expected - count) count++;
                 int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
@@ -380,12 +406,14 @@ namespace FFXU.Runtime.Looks.Foliage
                     // a uniform point of the triangle
                     float r1 = Mathf.Sqrt(Next(ref state)), r2 = Next(ref state);
                     float wa = 1 - r1, wb = r1 * (1 - r2), wc = r1 * r2;
+                    var pos = a * wa + b * wb + c * wc;
                     var blade = new Blade
                     {
-                        Position = a * wa + b * wb + c * wc,
+                        Position = pos,
                         Seed = Next(ref state),
                         Uv = hasUv ? uvs[i0] * wa + uvs[i1] * wb + uvs[i2] * wc : Vector2.zero,
                         Material = material,
+                        Edge = edgeBoost != null ? edgeBoost(pos) : 0f,
                         Colour = hasColour ? (Vector4)(colours[i0] * wa + colours[i1] * wb + colours[i2] * wc) : Vector4.one,
                     };
                     output.Add(blade);
