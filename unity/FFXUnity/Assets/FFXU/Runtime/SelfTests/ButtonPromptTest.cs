@@ -50,7 +50,7 @@ namespace FFXU.Runtime.SelfTests
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _progress > StallSeconds) { Finish(false, $"stuck {StallSeconds:F0} s"); return; }
             if (now - _started > LimitSeconds) { Finish(false, $"no button prompt in {LimitSeconds:F0} s"); return; }
-            if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
+            if (GameHost.Instance is not { Started: true, Game: not null } host || Ui.Instance is not { } ui) return;
             if (host.View.Current is not { } s) return;
             if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progress = now; }
             if (_shot >= 0) { Shoot(ui, now); return; }
@@ -86,7 +86,7 @@ namespace FFXU.Runtime.SelfTests
             foreach (var m in s.Messages)
             {
                 if (m.State != 2) continue;
-                string raw = game.MessageText(s.Update, m.Window, "us") ?? "";
+                string raw = ui.GameText.Message(s, m);
                 if (!raw.Contains("{0b:")) continue;
                 _line = raw;
                 _shot = 0; _wait = 0;

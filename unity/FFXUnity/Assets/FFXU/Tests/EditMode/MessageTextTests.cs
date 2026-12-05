@@ -291,5 +291,23 @@ namespace FFXU.Tests
             }
             finally { ButtonGlyphs.UseForTest(before); }
         }
-    }
+
+        [Test]
+        public void TheUisGameTextIsTheOneTheViewsDrawWith()
+        {
+            // Ui.GameText (the owner's test seam, 2026-12-05): the views' own text cache, before Awake and before any
+            // game is bound, so a check reads a line as the views draw it instead of through the game's API.
+            var host = new UnityEngine.GameObject("Ui text test");
+            try
+            {
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                var text = ui.GameText;
+                Assert.That(text, Is.Not.Null);
+                Assert.That(ui.GameText, Is.SameAs(text), "one cache for every read");
+                Assert.That(text.Game, Is.Null, "nothing bound until the first snapshot");
+                Assert.That(text.Raw(Array.Empty<byte>()), Is.EqualTo(""), "no text reads as blank without a game");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(host); }
+        }
+}
 }
