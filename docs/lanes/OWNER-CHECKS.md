@@ -224,7 +224,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Result:
 34. **You can walk after starting or loading, in the game's camera** (your save 41; landed 0c56e9a; in the first build
     after 040). Load save 41 (or start fresh) and walk at once, without touching the operations menu. Before, the
-    leader stood still until a camera mode had been changed once. This was likely also the "couldn't walk" in save 33.
+    leader stood still until a camera mode had been changed once. This was likely also the "couldn't walk" in save 33: the zero turn came in with the camera modes (37280ec), so builds 033 and 034 both had it until a camera mode was changed once.
     Result:
 35. **All six Cloisters of Trials can be skipped, Destruction Sphere included** (lane B38; landed c142782; in the first
     build after 040). Extends 28 to Kilika, Djose, Macalania, Bevelle and Zanarkand: entering any unfinished cloister
@@ -233,6 +233,26 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the test boxes in each cloister, all three choices. The panel no longer flashes over the title when a save loads
     straight into a cloister. With the game in English the "Prize taken" line names the item in English. A save of
     yours inside any of the five (or the B44 debug launcher's Cloisters tab when it lands) is the way to try it.
+    Result:
+36. **No black screen after the Wakka and Lulu movie (ILL_us)** (your save 44; lane B42; landed 3b8d11d; in the first
+    build after 041). The movie view now lets go within 1 s whenever the game's movie is gone, however it ended. Your
+    black screen didn't happen on the test boxes, where the game keeps running unfocused (yours stood still about
+    13 minutes), so this fix targets the likely cause rather than a reproduced one. Load save 44 at ×4, let the movie
+    play (try clicking away from the window during it), and see that the village comes back. If it stays black, send
+    the log: it now says "no longer the game's movie", "before its picture showed" or "closed".
+    Result:
+37. **Fiends' turn-order pictures framed by body shape; Kimahri as a foe head and shoulders** (lane B37; landed
+    f1919aa; in the first build after 041). Each fiend and aeon is framed one of four ways: head and shoulders for
+    upright bodies, head and front for four-legged ones (Dingo, Condor), the middle for round ones (flans, the Larva),
+    or all of it (the elementals). Kimahri as a foe in Besaid, and Biran and Yenke on Mt. Gagazet, now show head and
+    shoulders like his party picture, not a body with the top third empty. Look at the turn bar in any battle, the
+    Kimahri fight especially.
+    Result:
+38. **First person turns Tidus, at his eye height** (lane B39; landed 108406d; in the first build after 041). In the
+    operations menu's First person, turning the view with the mouse or stick turns Tidus too, so he walks where you
+    look; standing, a quarter turn takes about 0.3 s. Nothing turns him during a scene or a battle. The eye sits at his
+    head, not about a foot above it (your report). Settings › Controls, "First person turns the leader", turns it off.
+    Try it on Besaid beach: turn, walk, talk to someone in front of you.
     Result:
 
 ## Done
