@@ -145,13 +145,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Result:
 22. **Battle UI fixes from your list** (landed f1ad255; in the first build after 035).
     - Klikk's turn-order picture (your save 32): its backdrop is now a dark teal, turned away from Klikk's own colours,
-      instead of purple on purple. Other fiends get their own contrasting colour. (The outline inside the icon you
-      also asked for is still to come.)
+      instead of purple on purple. Other fiends get their own contrasting colour. Each fiend now also has a thin light
+      outline inside its icon (landed with the build after 035, d96eaa0).
     - Greyed-out commands: with the cursor or the mouse on one, its highlight is grey (no gold edge, warm text or gold
       arrow).
     - A whole-side target (an item on all allies, or Grenade on all enemies): click any marker, any battler's row or
       the "All enemies"/"All allies" heading to confirm. Grenade itself wasn't reachable by the check; try it.
     - Auron's Bushido shows your keys (for example ↓←↑→ S D X C) or your pad's buttons.
+    Result:
+23. **Klikk's subtitle when Rikku arrives** (landed 2cca0e7; in the first build after 035). Your save 32: in the
+    Klikk fight, when Rikku arrives, the window should show her line ("Gimme a break!!!"), not Tidus's earlier "Just
+    hold on. I'll get more wood!". Checked live on save 32 up to the grenade tutorial.
+    Result:
+24. **Weapon and armour names in battle** (landed 1bc0fa9; in the first build after 036). In a battle, open the
+    Weapon and Armor lists (Right on the command menu, to the page with Weapon/Armor/Escape). Each row should name the
+    piece ("Longsword", "Metal Shield"), never `0x5000` or a blank. Checked on developer save 51 in both looks.
     Result:
 
 ## Done
