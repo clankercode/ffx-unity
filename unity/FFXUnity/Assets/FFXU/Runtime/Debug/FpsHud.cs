@@ -26,6 +26,9 @@ namespace FFXU.Runtime
         internal static bool IsShowing { get; private set; }
 
         // This is the player's preference; F9 and the welcome screen only suppress the display.
+        /// <summary>What the player asked for (- and Settings), even in an automated run, which never shows it
+        /// (lane B54's controls check reads it).</summary>
+        internal static bool Requested => _requested;
         public static bool Visible
         {
             get => !_automated && _requested;
@@ -55,6 +58,10 @@ namespace FFXU.Runtime
             _requested = !_automated && InitialVisibility(BuildFlavor.IsDev, args);
             IsShowing = false;
         }
+
+        /// <summary>The controls check (lane B54): in an automated run the HUD isn't installed, and with it nothing
+        /// would read its key; this installs the key reader without the card (Visible stays false, Requested moves).</summary>
+        internal static void InstallForTest(FpsOverlay overlay) => overlay.gameObject.AddComponent<FpsHud>()._overlay = overlay;
 
         internal static void Install(FpsOverlay overlay)
         {
@@ -111,7 +118,9 @@ namespace FFXU.Runtime
         private void Update()
         {
             bool started = GameHost.Instance is { Started: true };
-            if (started && Keyboard.current?.minusKey.wasPressedThisFrame == true) Visible = !Visible;
+            // The wish itself is flipped (Visible reads false in an automated run, which never shows the card, so
+            // flipping that would only ever switch it on; lane B54's controls check reads the wish).
+            if (started && FfxuKeys.Pressed(FfxuAction.FpsHud)) _requested = !_requested;
             bool show = Visible && started && !_overlay.IsShowing;
             if (show != IsShowing)
             {
