@@ -42,6 +42,37 @@ A chosen resolution, window mode and monitor are kept in `settings.json` (`Width
 
 **Goggle lenses** (lane B40). A character material of the game's blended glass variant (`ALPHA_ENABLED` with `SPECULAR_SUGIMOTO`: Rikku's goggle lenses, c041 material 1, and eleven more across the cached models) is drawn as the game's `Transparent` pass draws it: blended (SRC_ALPHA, INV_SRC_ALPHA) with depth write, after the opaque character parts, and still cut at its `AlphaThreshold` (`ClassicMaterials.IsCharacterGlass`, the `FFX_CHAR_GLASS` variant of the character shader). The lens texture's alpha runs 0.51 to 1, so the eyes show through tinted glass; before, the lenses were drawn solid. Every other character material, the other 86 `ALPHA_ENABLED` ones (hair cards among them) included, stays opaque with the alpha test, as gd-ffx draws them; blending those as the game does is a separate backlog item.
 
+## Turn-bar avatars
+
+Each battler in the turn-order bar is its own model drawn live into a disc (`BattlePortraits`). The party are framed on
+their head bones. Every fiend and aeon gets one of four framing modes (lane B37, `PortraitFraming`), decided once per
+model and logged as `ffx portraits: chr mNNN framed MODE (by shape|by model; ...)`:
+
+- **humanoid**: head and shoulders, for a body taller than it is long with its head on top (Qactuar, Sinspawn Echuilles).
+- **quadruped**: the head and the front of the body, seen from the side and a little in front, for a long body with its
+  head towards one end (Dingo, Melusine, Kusariqqu, Condor).
+- **midpoint**: the middle 80% of the body each way, for round or odd bodies (Larva, flans, Aerouge, Buer, Lord Ochu,
+  Geosgaeno, Sinspawn Geneaux); a head point on the body (a flan's face) stays in the picture.
+- **frame-all**: all of it, for bodies whose drawn parts fill little of their box (the elementals' orbs), and for a tall
+  curve whose head point is its tip (Geneaux's tentacles).
+
+Shape decides from about 190 of the model's own vertices, posed each frame: height against length, where the game's head
+point lies along the body and up it, and how much of the body's box its parts fill. A short table by model id
+(`PortraitFraming.ByModel`) names the owner's two: the Larva (m209, midpoint) and the Gold Element (m080, frame-all). The
+picture is then fit to the mode's part of the posed body as the portrait camera sees it, so it is centred on it. Every
+avatar, the party's and the aeons' included, has a light outline against its flat backdrop.
+
+`--selftest-portraits --devsave=N --battle=F,G,N [--portrait-large] [--portrait-shots=DIR]` starts that battle, waits for
+every avatar, and saves each one as the bar shows it (`DIR/F-G-N-INDEX-NAME.png`), the avatar texture and the screen.
+It logs each slot's framing (`framed MODE`, the body's box and where the head point is in it) and how the model fills
+its disc: the share, by quarter, where the filled pixels' middle is (in radii from the centre) and how far they span.
+Developer save 51 with `--battle=34,0,0` is the owner's Thunder Plains picture (the Larva and the Gold Element); `34,0,1`
+to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
+
+- `--portrait-mode=humanoid|quadruped|midpoint|frame-all` frames every fiend and aeon in one mode;
+- `--portrait-mode=legacy` keeps lane B28's framing (face part, else head point);
+- `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody.
+
 ## Ragdoll check
 
 KO'd fighters fall as ragdolls in the Remastered look (lane R5, `Runtime/Battle/Ragdolls/README.md`). The setting is "KO'd fighters: Ragdoll / Classic" on the Game page; `--ragdolls=on|off` overrides it for a run, and `--look=classic` always keeps the game's own behaviour.
