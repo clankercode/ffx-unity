@@ -113,8 +113,14 @@ int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
  * writes fails as an open that emptied the file and gave no FILE does (the
  * game goes on; the event's kind is "kept" or "failed"). */
 int32_t ffxu_saves_test_hook(ffxu_game *g, int32_t action);
-/* Unsupported: always returns 0 and sets last_error (native/README.md). */
+/* Queues AtelSetEventJump2(map, entrance, 0) on the game thread at the next
+ * frame boundary after validating the target room/entrance and live field
+ * state (lane B66). Returns 1 when queued; 0 with last_error set when refused. */
 int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
+/* Cheap pre-check for ffxu_request_map_jump (lane B66): returns 0 (empty text)
+ * when a jump to (map, entrance) is allowed now, the UTF-8 byte length of the
+ * refusal reason when refused, or -1 on error. */
+int32_t ffxu_map_jump_check(ffxu_game *g, int32_t map, int32_t entrance, char *buf, uint32_t cap);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
  * probe/undersized buffer does not consume results. */
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);

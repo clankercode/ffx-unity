@@ -22,6 +22,7 @@ mod game;
 mod heading; // lane B39 (first-person-turn)
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod keys;
+mod map_jump; // lane B66 (room-warp)
 mod media;
 mod message_text;
 mod movie_eof;

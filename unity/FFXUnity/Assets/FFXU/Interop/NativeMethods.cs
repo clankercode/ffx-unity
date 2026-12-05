@@ -115,6 +115,10 @@ namespace FFXU.Interop
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_request_map_jump(IntPtr g, int map, int entrance);
 
+        /// <summary>Lane B66: cheap pre-check for ffxu_request_map_jump (0 when allowed, else refusal text length).</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_map_jump_check(IntPtr g, int map, int entrance, [Out] byte[] buf, uint cap);
+
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_request_results(IntPtr g, [Out] byte[] buf, uint cap);
 
