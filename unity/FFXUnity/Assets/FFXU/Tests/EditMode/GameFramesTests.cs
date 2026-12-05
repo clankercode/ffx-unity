@@ -424,4 +424,50 @@ public sealed class GameFramesTests
         for (int i = 0; i < 20; i++) standing.Add(Vector3.one);
         Assert.AreEqual(0, GameFramesTest.StillShare(standing, 1e-4f).Moving);
     }
+
+    // ---- lane B36: ×1 included, jumps not smeared -------------------------------------------------------------------
+
+    [Test]
+    public void EffectsBlendAtOneTimesUnlessNoSmooth3d()
+    {
+        bool noBlend = EffectDrawView.NoBlend, noSmooth = EffectDrawView.NoSmooth;
+        try
+        {
+            EffectDrawView.NoBlend = false; EffectDrawView.NoSmooth = false;
+            Assert.IsTrue(EffectDrawView.Blends(1), "1×: blended (lane B36)");
+            Assert.IsTrue(EffectDrawView.Blends(.5), "below 1× too");
+            Assert.IsTrue(EffectDrawView.Blends(4));
+            EffectDrawView.NoSmooth = true;
+            Assert.IsFalse(EffectDrawView.Blends(1), "--no-smooth-3d: 1× as lane B27 left it");
+            Assert.IsTrue(EffectDrawView.Blends(2), "--no-smooth-3d keeps B27's blend above 1×");
+            EffectDrawView.NoBlend = true;
+            Assert.IsFalse(EffectDrawView.Blends(4), "--no-fx-blend: never");
+        }
+        finally { EffectDrawView.NoBlend = noBlend; EffectDrawView.NoSmooth = noSmooth; }
+    }
+
+    [Test]
+    public void ADrawThatJumpsFurtherThanTheWarpLimitIsNotBlended()
+    {
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t"), (8, 100f, "t")), true, 50f);
+        // key 7 moves 10 (motion), key 8 jumps 400 (a reused particle slot, a teleport)
+        var now = Capture(11, (7, 10f, "t"), (8, 500f, "t"));
+        blend.Begin(now, true, 50f);
+        Assert.IsTrue(blend.Blending);
+        Assert.AreEqual(1, blend.Matched, "only the draw that moved less than the limit");
+        blend.Blend(now, .5f);
+        Assert.AreEqual(5f, blend.Positions[0].x, 1e-4f, "the moving draw halfway");
+        Assert.AreEqual(500f, blend.Positions[4].x, 1e-4f, "the jumping draw as the game has it, no smear");
+    }
+
+    [Test]
+    public void EveryDrawJumpingMeansNoBlend()
+    {
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t")), true, 50f);
+        blend.Begin(Capture(11, (7, 1000f, "t")), true, 50f);
+        Assert.IsFalse(blend.Blending);
+        Assert.AreEqual(0, blend.Matched);
+    }
 }
