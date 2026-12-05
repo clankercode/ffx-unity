@@ -492,7 +492,7 @@ namespace FFXU.Runtime.Looks.Fire
                 gpuMeans[p] = gMean;
 
                 sb.Append(string.Format(CultureInfo.InvariantCulture,
-                    "    {{\"phase\": \"{0}\", \"frames\": {1}, \"main_work_ms\": {{\"mean\": {2:F4}, \"p95\": {3:F4}, \"p99\": {4:F4}}}, \"render_ms\": {{\"mean\": {5:F4}, \"p95\": {6:F4}, \"p99\": {7:F4}}}, \"gpu_ms\": {{\"mean\": {8:F4}, \"p95\": {9:F4}, \"p99\": {10:F4}}}}}{11}\n",
+                    "    {{\"phase\": \"{0}\", \"frames\": {1}, \"main_work_ms\": {{\"mean\": {2:F4}, \"p95\": {3:F4}, \"p99\": {4:F4} }}, \"render_ms\": {{\"mean\": {5:F4}, \"p95\": {6:F4}, \"p99\": {7:F4} }}, \"gpu_ms\": {{\"mean\": {8:F4}, \"p95\": {9:F4}, \"p99\": {10:F4} }} }}{11}\n",
                     phases[p].Name, frames, mMean, mP95, mP99, rMean, rP95, rP99, gMean, gP95, gP99, p + 1 < phases.Length ? "," : ""));
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
                     "ffxu intro-fire bench {0}: frames={1} mainWork={2:F3}/{3:F3}/{4:F3}ms render={5:F3}/{6:F3}/{7:F3}ms gpu={8:F3}/{9:F3}/{10:F3}ms (mean/p95/p99)",
