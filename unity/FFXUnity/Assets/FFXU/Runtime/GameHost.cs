@@ -385,6 +385,16 @@ namespace FFXU.Runtime
         /// </summary>
         private static bool KeyPressedHere() => UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true;
 
+        /// <summary>For the self-checks (lane B42): the window's focus lost or regained as a window manager would, even
+        /// under <c>--assume-focus</c> (which otherwise keeps every run focused).</summary>
+        internal void ForceFocusForTest(bool focused)
+        {
+            bool assumed = _assumeFocus;
+            _assumeFocus = false;
+            try { SetFocused(focused, "a self-check"); }
+            finally { _assumeFocus = assumed; }
+        }
+
         private void SetFocused(bool focused, string why)
         {
             Debug.Log($"ffx: focus {(focused ? "gained" : "lost")} at frame {Time.frameCount} ({why})");
@@ -417,6 +427,14 @@ namespace FFXU.Runtime
         }
         /// <summary>A view other than the PC menu holds the player's input (the setup flow, a dialog).</summary>
         internal bool Captured => _captors.Count != 0;
+        /// <summary>The input's state for a log line (lane B42): focus, captors, pause holds and <see cref="GameInput"/>'s holds.</summary>
+        internal string InputState()
+        {
+            var captors = new System.Text.StringBuilder();
+            foreach (var c in _captors) { if (captors.Length > 0) captors.Append(", "); captors.Append(c.GetType().Name); }
+            return $"focused {_focused}, captors [{captors}], pause held {_pausers.Held} ({_pausers.Others(null)}), native paused {Game?.IsPaused}, " +
+                $"startup pack pending {StartupPackPending}, {_input.Describe()}";
+        }
 
         private readonly PauseHolds _pausers = new();
         /// <summary>Who holds the game (F12's status line: "still held by ...").</summary>

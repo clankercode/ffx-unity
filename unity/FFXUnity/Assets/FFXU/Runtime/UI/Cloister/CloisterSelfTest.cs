@@ -1,27 +1,52 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.RoomMap;
+using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using UnityEngine;
 
 namespace FFXU.Runtime.UI.Cloister
 {
     /// <summary>
-    /// Lane B33 live self-check on x-left:
-    /// <c>--selftest-cloister=prize|skip|manual|none|probe</c>, optional
+    /// Lane B33/B38 live self-check on x-left:
+    /// <c>--selftest-cloister=prize|skip|manual|none|probe|reach</c>, optional
+    /// <c>--cloister-walk=MAP[,MAP...]</c> (walk through exits before running),
+    /// <c>--cloister-savepack=PATH</c> (save a 0x6900-byte pack once in the room),
     /// <c>--cloister-shots=DIR</c> (panel.png, end.png) and <c>--cloister-clip=DIR</c> (60 fps frames).
     /// Fails promptly if progress stalls (no game updates for 5 s).
     /// </summary>
     internal sealed class CloisterSelfTest : MonoBehaviour
     {
         private const double StallSeconds = 5.0;
+        private static readonly int[] ArrowScans = { 0xc8, 0xd0, 0xcb, 0xcd }; // Up, Down, Left, Right
         private enum Phase { WaitOffer, CapturePanel, WaitSkip, WaitManual, SettleEnd, Done }
+
+        private readonly struct WalkStep
+        {
+            public readonly int TargetMap;
+            public readonly int TalkActorId;
+            public readonly bool HasPoint;
+            public readonly bool IsTalk;
+            public readonly Vector3 Point;
+            public WalkStep(int map) { TargetMap = map; TalkActorId = -1; HasPoint = false; IsTalk = false; Point = Vector3.zero; }
+            public WalkStep(Vector3 pt) { TargetMap = -1; TalkActorId = -1; HasPoint = true; IsTalk = false; Point = pt; }
+            public static WalkStep Talk(int actorId) => new WalkStep(actorId, true);
+            private WalkStep(int actorId, bool talk) { TargetMap = -1; TalkActorId = actorId; HasPoint = false; IsTalk = talk; Point = Vector3.zero; }
+            public override string ToString() => IsTalk ? $"talk:{TalkActorId}" : HasPoint ? $"pt:{Point.x:F0};{Point.y:F0};{Point.z:F0}" : TargetMap.ToString(CultureInfo.InvariantCulture);
+        }
 
         private string _mode = "";
         private string? _shotsDir;
+        private string? _savePackPath;
+        private readonly List<WalkStep> _walkTargets = new();
+        private bool _walkStarted, _walkDone;
+        private readonly bool[] _arrows = new bool[4];
         private FrameClip? _clip;
         private int _clipTail = -1;
         private Phase _phase;
@@ -30,7 +55,8 @@ namespace FFXU.Runtime.UI.Cloister
         private ushort _startRoom, _startStory;
         private byte _startChestBits;
         private int _startItems;
-        private bool _sawOffer, _sawChestOpenInTrial, _shotPending;
+        private bool _sawOffer, _sawChestOpenInTrial, _sawRoomFlagOpenInTrial, _sawFallback, _shotPending, _endPackRequested, _endPackDone;
+        private byte[]? _endPackBuf, _endPackText;
         private int _settleFrames;
         private bool _finished;
         private CutsceneSkip.PlainMessageConfirmer _introConfirmer;
@@ -48,6 +74,42 @@ namespace FFXU.Runtime.UI.Cloister
             _mode = (GameSettings.Arg("selftest-cloister") ?? "probe").ToLowerInvariant();
             _tapConfirm = (scan, updates) => GameHost.Instance?.TapUpdates(scan, updates);
             _started = _phaseAt = _lastUpdateAt = Time.realtimeSinceStartupAsDouble;
+            if (GameSettings.Arg("cloister-walk") is { Length: > 0 } walkArg)
+            {
+                foreach (var raw in walkArg.Split(','))
+                {
+                    var part = raw.Trim();
+                    if (part.Length == 0) continue;
+                    if (part.StartsWith("talk:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (int.TryParse(part.Substring(5), NumberStyles.Integer, CultureInfo.InvariantCulture, out int tid))
+                            _walkTargets.Add(WalkStep.Talk(tid));
+                        continue;
+                    }
+                    if (part.StartsWith("pt:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var coords = part.Substring(3).Split(';');
+                        if (coords.Length == 3
+                            && float.TryParse(coords[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float px)
+                            && float.TryParse(coords[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float py)
+                            && float.TryParse(coords[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float pz))
+                        {
+                            _walkTargets.Add(new WalkStep(new Vector3(px, py, pz)));
+                        }
+                        continue;
+                    }
+                    bool ok = part.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                        ? int.TryParse(part.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int m)
+                        : int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out m);
+                    if (ok) _walkTargets.Add(new WalkStep(m));
+                }
+            }
+            if (GameSettings.Arg("cloister-savepack") is { Length: > 0 } packArg)
+            {
+                _savePackPath = Path.IsPathRooted(packArg) ? packArg : Path.Combine(Paths.Data, packArg);
+                string? dir = Path.GetDirectoryName(_savePackPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            }
             if (GameSettings.Arg("cloister-shots") is { Length: > 0 } sdir)
             {
                 _shotsDir = Path.IsPathRooted(sdir) ? sdir : Path.Combine(Paths.Data, sdir);
@@ -61,7 +123,7 @@ namespace FFXU.Runtime.UI.Cloister
                 Application.targetFrameRate = 60;
                 StartCoroutine(RecordClip());
             }
-            Debug.Log($"ffx selftest-cloister: mode={_mode}");
+            Debug.Log($"ffx selftest-cloister: mode={_mode} walk=[{string.Join(",", _walkTargets)}] savepack={_savePackPath ?? "-"}");
         }
 
         private IEnumerator RecordClip()
@@ -79,12 +141,15 @@ namespace FFXU.Runtime.UI.Cloister
             }
         }
 
+        private int TimeoutSeconds() =>
+            GameSettings.Int("selftest-timeout", _mode == "reach" || _walkTargets.Count > 0 ? 150 : 90);
+
         private void LateUpdate()
         {
             if (_finished || GameHost.Instance is not { } host || Ui.Instance is not { } ui) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _started > GameSettings.Int("selftest-timeout", 90))
+            if (now - _started > TimeoutSeconds())
             {
                 Finish(false, $"timed out in phase {_phase}");
                 return;
@@ -104,6 +169,16 @@ namespace FFXU.Runtime.UI.Cloister
             var cl = ui.Cloister;
             var st = cl.State;
 
+            if (_mode == "reach" || (_walkTargets.Count > 0 && !_walkDone))
+            {
+                if (!_walkStarted)
+                {
+                    _walkStarted = true;
+                    StartCoroutine(ReachAndSave(host, ui));
+                }
+                return;
+            }
+
             if (_mode == "probe")
             {
                 if (_phase == Phase.SettleEnd)
@@ -114,11 +189,12 @@ namespace FFXU.Runtime.UI.Cloister
                 if (now - _phaseAt >= 3.0)
                 {
                     var pos = s.Actors.Count > 0 ? s.Actors[0].Position : Vector3.zero;
+                    string exits = DescribeExits(game, s);
                     Debug.Log($"ffx selftest-cloister probe: room={st.Room} map={st.Map} story={st.Story} "
-                        + $"event={s.World.Event} pos=({pos.x:F1},{pos.y:F1},{pos.z:F1}) trial={st.TrialId}({st.TrialName}) "
+                        + $"event={s.World.Event} level={s.World.Level} pos=({pos.x:F1},{pos.y:F1},{pos.z:F1}) trial={st.TrialId}({st.TrialName}) "
                         + $"unfinished={st.Unfinished} hasChest={st.HasChest} chestOpen={st.ChestOpen} chestBits=0x{st.ChestBits:x2} "
                         + $"safe={st.SafeNow} ctrl={st.PlayerControl} offer={cl.OfferVisible} grey1={cl.Choice1Greyed} "
-                        + $"items={s.Save.Items.Count}");
+                        + $"items={s.Save.Items.Count} exits=[{exits}]");
                     if (_shotsDir != null)
                         ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "probe.png"));
                     _phase = Phase.SettleEnd;
@@ -199,16 +275,13 @@ namespace FFXU.Runtime.UI.Cloister
 
                 case Phase.WaitSkip:
                     if (st.Room == _startRoom && st.ChestOpen) _sawChestOpenInTrial = true;
+                    if (st.Room == _startRoom && st.RoomFlagOpen) _sawRoomFlagOpenInTrial = true;
+                    if (st.UsedFallback) _sawFallback = true;
                     if (st.Room != _startRoom && !cl.SkipActive)
                     {
                         Debug.Log($"ffx selftest-cloister: skip ended room {_startRoom}->{st.Room} story {_startStory}->{st.Story} "
                             + $"chestBits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} sawChestOpen={_sawChestOpenInTrial} "
-                            + $"result='{cl.LastResult}' speed={game.Speed:F2} items {_startItems}->{s.Save.Items.Count}");
-                        if (_shotsDir != null && !_shotPending)
-                        {
-                            ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "end.png"));
-                            _shotPending = true;
-                        }
+                            + $"sawRoomFlag={_sawRoomFlagOpenInTrial} result='{cl.LastResult}' speed={game.Speed:F2} items {_startItems}->{s.Save.Items.Count}");
                         if (_clip != null && _clipTail < 0) _clipTail = 60;
                         _phase = Phase.SettleEnd;
                         _settleFrames = 6;
@@ -227,6 +300,59 @@ namespace FFXU.Runtime.UI.Cloister
                     break;
 
                 case Phase.SettleEnd:
+                    if (_mode != "manual" && _mode != "probe")
+                    {
+                        if (!st.PlayerControl && !CutsceneSkip.HasChoice(s))
+                        {
+                            uint hidden = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+                            _introConfirmer.Tick(s, hidden, _tapConfirm);
+                        }
+                        int wantStory = GameSettings.Int("cloister-expect-story", 0);
+                        if (wantStory > 0 && st.Story < wantStory && now - _phaseAt < 15.0)
+                            return;
+                        if (wantStory == 0 && now - _phaseAt < 1.5)
+                            return;
+                        if (_shotsDir != null && !_shotPending)
+                        {
+                            ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "end.png"));
+                            _shotPending = true;
+                            _settleFrames = 6;
+                            return;
+                        }
+                        if (_savePackPath != null && !_endPackDone)
+                        {
+                            if (!_endPackRequested)
+                            {
+                                _endPackRequested = true;
+                                if (game.RequestSavePack())
+                                {
+                                    _endPackBuf = new byte[SaveLibrary.SaveSize];
+                                    _endPackText = new byte[512];
+                                }
+                                else
+                                {
+                                    Debug.LogWarning($"ffx selftest-cloister: end RequestSavePack failed: {game.LastError}");
+                                    _endPackDone = true;
+                                }
+                                return;
+                            }
+                            if (_endPackBuf != null && _endPackText != null)
+                            {
+                                int code = game.TakeSavePack(_endPackBuf, _endPackText);
+                                if (code == 0 && now - _phaseAt < 20.0) return;
+                                if (code == 1)
+                                {
+                                    File.WriteAllBytes(_savePackPath, _endPackBuf);
+                                    Debug.Log($"ffx selftest-cloister: saved end pack ({_endPackBuf.Length} bytes) to {_savePackPath}");
+                                }
+                                else
+                                {
+                                    Debug.LogWarning($"ffx selftest-cloister: end TakeSavePack code={code}");
+                                }
+                                _endPackDone = true;
+                            }
+                        }
+                    }
                     if (_clip != null && (_clipTail > 0 || _clip.Pending > 0)) return;
                     if (--_settleFrames > 0) return;
                     VerifyAndFinish(game, cl, st, s);
@@ -246,12 +372,18 @@ namespace FFXU.Runtime.UI.Cloister
                 Finish(false, $"speed not restored: {game.Speed:F2}");
                 return;
             }
+            int wantStory = GameSettings.Int("cloister-expect-story", 0);
+            if (wantStory > 0 && st.Story < wantStory)
+            {
+                Finish(false, $"expected story >= {wantStory}, got {st.Story}");
+                return;
+            }
             if (_mode == "prize")
             {
                 bool bitChanged = st.ChestBits != _startChestBits && (st.ChestBits & ~_startChestBits) != 0;
-                if (!bitChanged && !_sawChestOpenInTrial)
+                if (!bitChanged || !_sawChestOpenInTrial || !_sawRoomFlagOpenInTrial)
                 {
-                    Finish(false, $"choice 1 did not set chest bit (bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2})");
+                    Finish(false, $"choice 1 did not set both Anima bit and room flag (bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2}, chestOpen={_sawChestOpenInTrial}, roomFlag={_sawRoomFlagOpenInTrial})");
                     return;
                 }
                 if (string.IsNullOrEmpty(cl.LastResult) || !cl.LastResult.Contains("Prize taken", StringComparison.Ordinal))
@@ -259,7 +391,7 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 1 result missing prize text: '{cl.LastResult}'");
                     return;
                 }
-                Finish(true, $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} result='{cl.LastResult}' speed={game.Speed:F2}");
+                Finish(true, $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} roomFlag={_sawRoomFlagOpenInTrial} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}");
             }
             else if (_mode == "skip")
             {
@@ -273,7 +405,391 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 2 unexpected result: '{cl.LastResult}'");
                     return;
                 }
-                Finish(true, $"skip ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{st.ChestBits:x2} result='{cl.LastResult}' speed={game.Speed:F2}");
+                Finish(true, $"skip ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{st.ChestBits:x2} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}");
+            }
+        }
+
+        private static string DescribeExits(FfxGame game, Snapshot s)
+        {
+            var data = MapData.Parse(game.ClassicMapGameData(s.World.Level), s.World.Map);
+            if (data == null || data.Exits.Length == 0) return "";
+            var parts = new List<string>(data.Exits.Length);
+            foreach (var e in data.Exits)
+                parts.Add($"{string.Join("/", e.Maps)}@{e.Middle:F0}");
+            return string.Join(", ", parts);
+        }
+
+        private static bool PlayerFieldPoint(Snapshot s, out Vector3 at)
+        {
+            foreach (var a in s.Actors)
+                if (a.Player) { at = GameStateView.FieldPoint(a.Position); return true; }
+            if (s.Actors.Count > 0) { at = GameStateView.FieldPoint(s.Actors[0].Position); return true; }
+            at = default;
+            return false;
+        }
+
+        private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        private void Steer(GameHost host, Vector3 direction, float side)
+        {
+            float ahead = 0f, across = 0f;
+            if (direction.sqrMagnitude > 1e-6f && StateView3D.ClassicCamera is { } camera)
+            {
+                direction.Normalize();
+                var fwd = Flat(camera.transform.forward);
+                var right = Flat(camera.transform.right);
+                if (fwd.sqrMagnitude > 1e-6f && right.sqrMagnitude > 1e-6f)
+                {
+                    ahead = Vector3.Dot(direction, fwd.normalized);
+                    across = Vector3.Dot(direction, right.normalized) * side;
+                }
+            }
+            Hold(host, 0, ahead > .38f);
+            Hold(host, 1, ahead < -.38f);
+            Hold(host, 2, across < -.38f);
+            Hold(host, 3, across > .38f);
+        }
+
+        private void Hold(GameHost host, int arrow, bool down)
+        {
+            if (_arrows[arrow] == down) return;
+            _arrows[arrow] = down;
+            host.Game?.ScanInput(ArrowScans[arrow], down);
+        }
+
+        private IEnumerator ReachAndSave(GameHost host, Ui ui)
+        {
+            double deadline = _started + TimeoutSeconds();
+            bool Late() => _finished || Time.realtimeSinceStartupAsDouble > deadline;
+
+            // Wait for initial field room and player control (confirming opening dialogue lines if any).
+            while (!Late())
+            {
+                if (host.View.Current is { } s && host.Game is { } g && !s.World.MapChange && s.World.Level.StartsWith("/map/", StringComparison.Ordinal))
+                {
+                    if (s.World.PlayerControl) break;
+                    if (!CutsceneSkip.HasChoice(s))
+                    {
+                        uint hidden = PickupToasts.Active ? g.PickupHidden(s.Update) : 0u;
+                        _introConfirmer.Tick(s, hidden, _tapConfirm);
+                    }
+                }
+                yield return null;
+            }
+            if (Late()) yield break;
+
+            bool pickChoice = GameSettings.Flag("cloister-pick-choice");
+            int finalTarget = _walkTargets.Count > 0
+                && !_walkTargets[_walkTargets.Count - 1].HasPoint
+                && !_walkTargets[_walkTargets.Count - 1].IsTalk
+                ? _walkTargets[_walkTargets.Count - 1].TargetMap : -1;
+            for (int step = 0; step < _walkTargets.Count && !Late(); step++)
+            {
+                var wstep = _walkTargets[step];
+                int target = wstep.TargetMap;
+                bool isMapTarget = !wstep.HasPoint && !wstep.IsTalk;
+                if (isMapTarget && host.View.Current is { } cur && cur.World.Map == target) continue;
+                if (host.View.Current is { } curFinal && finalTarget > 0 && curFinal.World.Map == finalTarget) break;
+
+                // Wait until PlayerControl in the current room (clearing any scene dialogue first).
+                double ctrlWait0 = Time.realtimeSinceStartupAsDouble;
+                while (!Late())
+                {
+                    if (host.View.Current is { } s && host.Game is { } g && !s.World.MapChange)
+                    {
+                        if ((isMapTarget && s.World.Map == target) || (finalTarget > 0 && s.World.Map == finalTarget)) break;
+                        if (s.World.PlayerControl) break;
+                        if (CutsceneSkip.HasChoice(s))
+                        {
+                            Finish(false, $"unexpected choice while waiting for control in map {s.World.Map} (story {s.World.Story})");
+                            yield break;
+                        }
+                        uint hidden = PickupToasts.Active ? g.PickupHidden(s.Update) : 0u;
+                        _introConfirmer.Tick(s, hidden, _tapConfirm);
+                    }
+                    if (Time.realtimeSinceStartupAsDouble - ctrlWait0 > 60.0)
+                    {
+                        var w = host.View.Current?.World;
+                        Finish(false, $"no control before walk to {wstep} (map={w?.Map} level={w?.Level})");
+                        yield break;
+                    }
+                    yield return null;
+                }
+                if (Late()) yield break;
+                if (host.View.Current is { } afterWait && ((isMapTarget && afterWait.World.Map == target) || (finalTarget > 0 && afterWait.World.Map == finalTarget))) continue;
+
+                var s0 = host.View.Current!;
+                var game = host.Game!;
+                string fromLevel = s0.World.Level;
+                int fromMap = s0.World.Map;
+                int startStepStory = s0.World.Story;
+                var data = MapData.Parse(game.ClassicMapGameData(fromLevel), fromMap);
+                Vector3 goal;
+                if (wstep.IsTalk)
+                {
+                    Vector3? foundNpc = null;
+                    foreach (var a in s0.Actors)
+                    {
+                        if (a.Id == wstep.TalkActorId) { foundNpc = GameStateView.FieldPoint(a.Position); break; }
+                    }
+                    if (data?.Walk == null || foundNpc is not { } npcPos)
+                    {
+                        var ids = new List<string>();
+                        foreach (var a in s0.Actors) ids.Add($"{a.Id}@{GameStateView.FieldPoint(a.Position):F0}");
+                        Finish(false, $"map {fromMap} has no actor id {wstep.TalkActorId} (actors: [{string.Join(", ", ids)}])");
+                        yield break;
+                    }
+                    goal = npcPos;
+                }
+                else if (wstep.HasPoint)
+                {
+                    if (data?.Walk == null || !PlayerFieldPoint(s0, out _))
+                    {
+                        Finish(false, $"map {fromMap} ({fromLevel}) has no walk mesh for point {wstep}");
+                        yield break;
+                    }
+                    goal = wstep.Point;
+                }
+                else
+                {
+                    MapExit? found = null;
+                    if (data != null)
+                    {
+                        foreach (var e in data.Exits)
+                            if (Array.IndexOf(e.Maps, target) >= 0) { found = e; break; }
+                    }
+                    if (data?.Walk == null || found is not { } door)
+                    {
+                        Finish(false, $"map {fromMap} ({fromLevel}) has no walk exit to {target} (exits: [{DescribeExits(game, s0)}])");
+                        yield break;
+                    }
+                    goal = door.Middle;
+                }
+                if (!PlayerFieldPoint(s0, out var startPos))
+                {
+                    Finish(false, $"no player actor in map {fromMap} ({fromLevel})");
+                    yield break;
+                }
+                var way = MapRoute.Find(data.Walk, startPos, goal);
+                if (way.Count == 0)
+                {
+                    Finish(false, $"no walk route in map {fromMap} ({fromLevel}) from {startPos:F0} to {wstep} at {goal:F0}");
+                    yield break;
+                }
+                var before = way.Count > 1 ? way[way.Count - 2] : startPos;
+                var through = Flat(goal - before);
+                if (!wstep.HasPoint && !wstep.IsTalk)
+                    way.Add(goal + (through.sqrMagnitude > 1e-4f ? through.normalized : Vector3.forward) * 40f);
+                Debug.Log($"ffx selftest-cloister reach: walking {way.Count} step(s) map {fromMap} ({fromLevel}) {startPos:F0} -> {wstep} at {goal:F0}");
+
+                host.Capture(this, true);
+                float side = 1f, best = float.MaxValue, dodge = 0f;
+                double now0 = Time.realtimeSinceStartupAsDouble;
+                double progressed = now0, moved = now0, dodgeUntil = 0, lastTap = 0;
+                Vector3 lastPos = startPos;
+                int flips = 0, dodges = 0;
+                string? walkErr = null;
+
+                double lastSceneLog = now0, lastChoiceTap = 0;
+                bool talkTriggered = false;
+
+                while (!Late() && host.View.Current is { } s && s.World.Map == fromMap && !s.World.MapChange)
+                {
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (wstep.IsTalk && talkTriggered && s.World.PlayerControl && s.World.Story != startStepStory)
+                    {
+                        game.SetSpeed(1.0);
+                        Debug.Log($"ffx selftest-cloister reach: talk:{wstep.TalkActorId} advanced story {startStepStory}->{s.World.Story}");
+                        break;
+                    }
+                    if (!s.World.PlayerControl || !PlayerFieldPoint(s, out var p))
+                    {
+                        if (wstep.IsTalk) talkTriggered = true;
+                        Steer(host, Vector3.zero, side);
+                        if (Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) game.SetSpeed(CutsceneSkip.SkipSpeed);
+                        bool hasChoice = CutsceneSkip.HasChoice(s);
+                        if (!hasChoice)
+                        {
+                            uint hidden = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+                            _introConfirmer.Tick(s, hidden, _tapConfirm);
+                        }
+                        else if (pickChoice && now - lastChoiceTap > 0.5)
+                        {
+                            _tapConfirm?.Invoke(0x1c, 2);
+                            lastChoiceTap = now;
+                        }
+                        if (now - lastSceneLog > 4.0)
+                        {
+                            lastSceneLog = now;
+                            Debug.Log($"ffx selftest-cloister reach: scene in map {s.World.Map} story={s.World.Story} hasChoice={hasChoice} msgs={s.Messages.Count}");
+                        }
+                        progressed = moved = now;
+                        yield return null;
+                        continue;
+                    }
+                    if (Math.Abs(game.Speed - 1.0) > 1e-4) game.SetSpeed(1.0);
+                    int near = 0;
+                    float nearest = float.MaxValue;
+                    for (int i = 0; i < way.Count; i++)
+                    {
+                        float d = Flat(way[i] - p).sqrMagnitude;
+                        if (d < nearest) { nearest = d; near = i; }
+                    }
+                    int aim = Mathf.Min(near + 1, way.Count - 1);
+                    while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36f) aim++;
+                    var towards = Flat(way[aim] - p);
+                    float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
+                    if ((wstep.HasPoint || wstep.IsTalk) && Flat(goal - p).magnitude < 28f && now - lastTap > 0.35)
+                    {
+                        _tapConfirm?.Invoke(0x1c, 2);
+                        lastTap = now;
+                    }
+                    if (left < best - 1f) { best = left; progressed = now; flips = 0; }
+                    if (Flat(p - lastPos).sqrMagnitude > 1f) { lastPos = p; moved = now; }
+                    if (now >= dodgeUntil && now - moved > 0.7)
+                    {
+                        dodges++;
+                        dodge = (dodges % 2 == 1 ? 1f : -1f) * Mathf.Min(55f + 10f * (dodges / 2), 110f);
+                        dodgeUntil = now + 0.5 + 0.15 * (dodges / 2);
+                        moved = now;
+                    }
+                    if (now - progressed > 5.0)
+                    {
+                        if (++flips > 2) { walkErr = $"stuck walking map {fromMap} -> {wstep} at {p:F0} (step {aim}/{way.Count})"; break; }
+                        side = -side; best = float.MaxValue; progressed = now;
+                        Debug.Log($"ffx selftest-cloister reach: mirroring steering ({side}) at {p:F0}");
+                    }
+                    Steer(host, now < dodgeUntil ? Quaternion.Euler(0f, dodge, 0f) * towards : towards, side);
+                    yield return null;
+                }
+                Steer(host, Vector3.zero, side);
+                host.Capture(this, false);
+                if (walkErr != null) { game.SetSpeed(1.0); Finish(false, walkErr); yield break; }
+
+                if (wstep.IsTalk && host.View.Current is { } afterTalk && afterTalk.World.Map == fromMap)
+                {
+                    game.SetSpeed(1.0);
+                    continue;
+                }
+
+                // Wait for the transition to settle into the new room.
+                double settle0 = Time.realtimeSinceStartupAsDouble;
+                double settleLog = settle0;
+                double settleChoiceTap = 0;
+                while (!Late())
+                {
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (host.View.Current is { } s && s.World.Map != fromMap && !s.World.MapChange)
+                    {
+                        if (s.World.PlayerControl) { game.SetSpeed(1.0); break; }
+                        if (Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) game.SetSpeed(CutsceneSkip.SkipSpeed);
+                        bool hasChoice = CutsceneSkip.HasChoice(s);
+                        if (!hasChoice)
+                        {
+                            uint hidden = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+                            _introConfirmer.Tick(s, hidden, _tapConfirm);
+                        }
+                        else if (pickChoice && now - settleChoiceTap > 0.5)
+                        {
+                            _tapConfirm?.Invoke(0x1c, 2);
+                            settleChoiceTap = now;
+                        }
+                        if (now - settleLog > 4.0)
+                        {
+                            settleLog = now;
+                            Debug.Log($"ffx selftest-cloister reach: settling map {s.World.Map} story={s.World.Story} hasChoice={hasChoice} msgs={s.Messages.Count}");
+                        }
+                    }
+                    if (now - settle0 > 60.0)
+                    {
+                        game.SetSpeed(1.0);
+                        var w = host.View.Current?.World;
+                        Finish(false, $"transition from map {fromMap} to {target} did not settle (now map={w?.Map} level={w?.Level} ctrl={w?.PlayerControl})");
+                        yield break;
+                    }
+                    yield return null;
+                }
+                game.SetSpeed(1.0);
+                if (Late()) yield break;
+                var arrived = host.View.Current!;
+                Debug.Log($"ffx selftest-cloister reach: arrived map={arrived.World.Map} ({arrived.World.Level}) story={arrived.World.Story} ctrl={arrived.World.PlayerControl}");
+            }
+
+            if (Late()) yield break;
+
+            // Wait for CloisterState to reflect the arrived room with safe control.
+            double ready0 = Time.realtimeSinceStartupAsDouble;
+            while (!Late())
+            {
+                var st = ui.Cloister.State;
+                if (host.View.Current is { } s && st.Room == s.World.Map && st.PlayerControl && st.SafeNow && !s.World.MapChange)
+                    break;
+                if (Time.realtimeSinceStartupAsDouble - ready0 > 10.0)
+                {
+                    var st2 = ui.Cloister.State;
+                    Finish(false, $"arrived room did not become safe (room={st2.Room} map={st2.Map} ctrl={st2.PlayerControl} safe={st2.SafeNow})");
+                    yield break;
+                }
+                yield return null;
+            }
+            if (Late()) yield break;
+
+            var snap = host.View.Current!;
+            var cl = ui.Cloister;
+            var cst = cl.State;
+            var rawPos = snap.Actors.Count > 0 ? snap.Actors[0].Position : Vector3.zero;
+            Debug.Log($"ffx selftest-cloister reach: ready in room={cst.Room} map={cst.Map} story={cst.Story} "
+                + $"trial={cst.TrialId}({cst.TrialName}) unfinished={cst.Unfinished} chestBits=0x{cst.ChestBits:x2} "
+                + $"rawPos=({rawPos.x:F1},{rawPos.y:F1},{rawPos.z:F1}) hasChest={cst.HasChest} chestOpen={cst.ChestOpen}");
+
+            if (_savePackPath != null && host.Game is { } saveGame)
+            {
+                if (!saveGame.RequestSavePack())
+                {
+                    Finish(false, $"RequestSavePack failed: {saveGame.LastError}");
+                    yield break;
+                }
+                var packed = new byte[SaveLibrary.SaveSize];
+                var text = new byte[512];
+                int code = 0;
+                double save0 = Time.realtimeSinceStartupAsDouble;
+                while (!Late())
+                {
+                    code = saveGame.TakeSavePack(packed, text);
+                    if (code != 0) break;
+                    if (Time.realtimeSinceStartupAsDouble - save0 > 10.0)
+                    {
+                        Finish(false, "TakeSavePack timed out");
+                        yield break;
+                    }
+                    yield return null;
+                }
+                if (Late()) yield break;
+                if (code != 1)
+                {
+                    Finish(false, $"TakeSavePack failed (code={code}): {FfxGame.SaveResponseText(text)}");
+                    yield break;
+                }
+                File.WriteAllBytes(_savePackPath, packed);
+                Debug.Log($"ffx selftest-cloister reach: saved pack ({packed.Length} bytes) to {_savePackPath}");
+            }
+
+            if (_shotsDir != null)
+            {
+                ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "reach.png"));
+                for (int i = 0; i < 4; i++) yield return null;
+            }
+
+            _walkDone = true;
+            _phaseAt = Time.realtimeSinceStartupAsDouble;
+            if (_mode == "reach")
+            {
+                if (!cst.Unfinished)
+                {
+                    Finish(false, $"reached room {cst.Room} ({cst.TrialName}) story={cst.Story} but unfinished=false");
+                    yield break;
+                }
+                Finish(true, $"reached unfinished {cst.TrialName} room={cst.Room} story={cst.Story} rawPos=({rawPos.x:F1},{rawPos.y:F1},{rawPos.z:F1}) chestBits=0x{cst.ChestBits:x2}");
             }
         }
 
@@ -281,6 +797,8 @@ namespace FFXU.Runtime.UI.Cloister
         {
             if (_finished) return;
             _finished = true;
+            if ((_mode == "reach" || _walkTargets.Count > 0) && GameHost.Instance?.Game is { } game)
+                game.SetSpeed(1.0);
             _clip?.Close();
             if (_clip != null)
                 Debug.Log($"ffx selftest-cloister clip: frames={_clip.Frames} skipped={_clip.Skipped}");
