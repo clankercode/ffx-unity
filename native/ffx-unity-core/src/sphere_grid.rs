@@ -5,8 +5,9 @@
 //! FFXU to draw it (`docs/formats/pc-ui.md`, "Sphere grid helpers",
 //! "panels"): the zoom level (`g_Abmap + 0x115cc`), the open list panel of
 //! `g_AbmapPad` (its index, rows, cursor, first shown, count and the locked
-//! rows), the current character's node, and the help line of the node under
-//! the cursor (`AbmapSetHelpMessage`).
+//! rows) or the shown help page's panel when no list is open, the current
+//! character's node, and the help line of the node under the cursor
+//! (`AbmapSetHelpMessage`).
 //!
 //! The game reads the pad, moves the cursor, opens its panels and spends the
 //! spheres itself; FFXU only draws. So this is a plain read of the game's own
@@ -50,11 +51,39 @@ const PANEL_ENTRY: u32 = 12;
 /// and the command (ability) lists. Panel indices, `open_menu_pad`.
 pub const PANEL_COMMAND: i16 = 7;
 pub const PANEL_CONFIRM: i16 = 0xb;
-/// `g_Abmap + ...`: the zoom level, current character and each character's
-/// node (`+0x110cc + 0x50 * chr`, as `AbmapInitChoosingMoveTarget` reads).
+/// The panels whose rows are named by menu text 9 (Move/Use, the quit and
+/// use confirmations, the help/status pages): `MsMenuGetText(9, id)`. The
+/// item list (8) names rows by item id `B`, the ability lists (2..=5) by
+/// command id `A`.
+pub const MENU_TEXT_PANELS: [i16; 5] = [6, PANEL_COMMAND, 9, 10, PANEL_CONFIRM];
+
+#[must_use]
+pub fn menu_text_panel(panel: i16) -> bool {
+    MENU_TEXT_PANELS.contains(&panel)
+}
+
+/// The help page's panel (`g_Abmap + 0x115c8`, `AbmapState_Help`): page 0
+/// shows panel 6, page 1 panel 1, pages 2..=5 panels 3, 2, 4, 5.
+#[must_use]
+pub fn help_panel(page: u8) -> i16 {
+    match page {
+        0 => 6,
+        1 => 1,
+        2 => 3,
+        3 => 2,
+        4 => 4,
+        5 => 5,
+        _ => -1,
+    }
+}
+/// `g_Abmap + ...`: the zoom level, current character, each character's
+/// node (`+0x110cc + 0x50 * chr`, as `AbmapInitChoosingMoveTarget` reads),
+/// and the help page (`+0x115c8`, 0..=5) whose shown panel is 6, 1, 3, 2,
+/// 4 or 5 when no panel is open.
 const ABMAP_ZOOM: u32 = 0x115cc;
 const ABMAP_CURRENT: u32 = 0x115bc;
 const ABMAP_CHR_NODE: u32 = 0x110cc;
+const ABMAP_HELP_PAGE: u32 = 0x115c8;
 /// The node under the cursor and the node records.
 const ABMAP_CURSOR: u32 = 0x112fc;
 const ABMAP_NODES: u32 = 0x808;
@@ -83,7 +112,9 @@ pub const BYTES: usize = 4096;
 pub const ENTRIES_AT: usize = 176;
 
 /// One list row: the game's two words (`+0` and `+8`), the locked byte
-/// (`+4`) and, for menu-text panels, its name as the game stores it.
+/// (`+4`) and, on the menu-text panels (6, 7, 9, 10, 11), its name as the
+/// game stores it. The item panel (8) names its rows by `b`, the ability
+/// lists (2..=5) by `a`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Entry {
     pub a: u32,
@@ -101,9 +132,10 @@ pub struct Window {
     pub open: bool,
     /// The zoom level (`g_Abmap + 0x115cc`, 0..3; `AbmapZoomScale`).
     pub zoom: u8,
-    /// The open panel's index, -1 for none.
+    /// The panel drawn: the open panel's index, or the shown help page's
+    /// panel (6, 1, 3, 2, 4, 5) when no list is open; -1 for none.
     pub panel: i16,
-    /// Its handler's address without the image base (0 for none).
+    /// Its handler's address without the image base (0 for a shown help page).
     pub handler: u32,
     pub shown: u8,
     pub flags: u8,
@@ -231,13 +263,32 @@ pub fn read<S: Source>(source: &S, update: u32) -> Window {
     if pad == 0 {
         return w;
     }
-    let panel = mem.read::<i16>(pad.wrapping_add(PAD_OPEN));
+    let open = mem.read::<i16>(pad.wrapping_add(PAD_OPEN));
+    let mut panel = open;
+    let mut handler = 0;
+    if (0..12).contains(&open) {
+        let h = mem.read::<u32>(pad.wrapping_add(PAD_HANDLER));
+        handler = if h == 0 { 0 } else { h.wrapping_sub(IMAGE_BASE) };
+    } else {
+        // The help pages are shown panels, not the interactive open panel:
+        // their index stays -1. Report the page's panel once it is shown.
+        let candidate = help_panel(mem.read::<u8>(g.wrapping_add(ABMAP_HELP_PAGE)));
+        if (0..12).contains(&candidate)
+            && mem.read::<u8>(
+                pad.wrapping_add(u32::try_from(candidate).unwrap_or(0).wrapping_mul(PANEL_SIZE))
+                    .wrapping_add(PANEL_SHOWN),
+            ) != 0
+        {
+            panel = candidate;
+        } else {
+            panel = -1;
+        }
+    }
     w.panel = panel;
+    w.handler = handler;
     if !(0..12).contains(&panel) {
         return w;
     }
-    let handler = mem.read::<u32>(pad.wrapping_add(PAD_HANDLER));
-    w.handler = if handler == 0 { 0 } else { handler.wrapping_sub(IMAGE_BASE) };
     let p = pad.wrapping_add(u32::try_from(panel).unwrap_or(0).wrapping_mul(PANEL_SIZE));
     w.shown = mem.read::<u8>(p.wrapping_add(PANEL_SHOWN));
     w.flags = mem.read::<u8>(p.wrapping_add(PANEL_FLAGS));
@@ -249,7 +300,7 @@ pub fn read<S: Source>(source: &S, update: u32) -> Window {
     w.scroll = mem.read::<u16>(p.wrapping_add(PANEL_SCROLL));
     let count = usize::try_from(w.count.clamp(0, MAX_ENTRIES as i16)).unwrap_or(0);
     w.entry_count = u16::try_from(count).unwrap_or(0);
-    let named = panel == PANEL_COMMAND || panel == PANEL_CONFIRM;
+    let named = menu_text_panel(panel);
     for (k, entry) in w.entries.iter_mut().enumerate().take(count) {
         let Ok(k) = u32::try_from(k) else { break };
         let at = p.wrapping_add(PANEL_ENTRIES).wrapping_add(k.wrapping_mul(PANEL_ENTRY));
@@ -455,8 +506,22 @@ mod tests {
         assert_eq!(read(&f, 6).entry_count, 0, "a negative count is none");
     }
 
+    /// A panel's geometry and two rows at its own `g_AbmapPad` slot.
+    fn fill_panel(f: &Fake, panel: i16) {
+        let p = PAD + PANEL_SIZE * u32::try_from(panel).unwrap();
+        f.put(p + PANEL_ROWS, &2i16.to_le_bytes());
+        f.put(p + PANEL_COUNT, &2i16.to_le_bytes());
+        f.put(p + PANEL_COLUMNS, &[1]);
+        f.put(p + PANEL_SHOWN, &[1]);
+        for (k, (a, b)) in [(0x11u32, 0x1fu32), (0x22, 0x1e)].into_iter().enumerate() {
+            let at = p + PANEL_ENTRIES + PANEL_ENTRY * u32::try_from(k).unwrap();
+            f.put(at, &a.to_le_bytes());
+            f.put(at + 8, &b.to_le_bytes());
+        }
+    }
+
     #[test]
-    fn menu_names_come_from_the_games_menu_text() {
+    fn menu_names_come_from_the_games_menu_text_on_panels_6_7_9_10_11() {
         let f = grid();
         // menu text row 9's table: one record with names "Move" / "Use".
         f.put(MENU_TEXT + 9 * MENU_TEXT_ROW, &[0]);
@@ -469,16 +534,54 @@ mod tests {
         f.put(TABLE + 16, &0x40u32.to_le_bytes());
         f.put(TABLE + 0x40, &0u16.to_le_bytes());
         f.put(TABLE + 0x40 + 0x20, b"Move\0Use\0");
-        let w = read(&f, 7);
-        assert_eq!(&w.entries[0].name[..usize::from(w.entries[0].name_len)], b"Move");
-        // the second entry's id is 0x1e: record 0's second name (offset 0
-        // in this fake), so both read the same string; a real table has
-        // one record per id
-        assert_eq!(&w.entries[1].name[..usize::from(w.entries[1].name_len)], b"Move");
-        // the item panel's rows are not named from menu text
-        f.put(PAD + PAD_OPEN, &8i16.to_le_bytes());
-        let w = read(&f, 8);
-        assert_eq!(w.entries[0].name_len, 0);
+        for panel in MENU_TEXT_PANELS {
+            f.put(PAD + PAD_OPEN, &panel.to_le_bytes());
+            fill_panel(&f, panel);
+            let w = read(&f, 7);
+            assert_eq!(w.entries[0].name_len, 4, "panel {panel}");
+            assert_eq!(&w.entries[0].name[..4], b"Move", "panel {panel}");
+            // the second entry's id is 0x1e: record 0's second name
+            // (offset 0 in this fake), so both read the same string
+            assert_eq!(&w.entries[1].name[..4], b"Move", "panel {panel}");
+        }
+        // The item list's rows are item id B, the ability lists' command
+        // id A: neither is named from menu text.
+        for panel in [2i16, 3, 4, 5, 8] {
+            f.put(PAD + PAD_OPEN, &panel.to_le_bytes());
+            fill_panel(&f, panel);
+            let w = read(&f, 8);
+            assert_eq!(w.entry_count, 2);
+            assert_eq!(w.entries[0].name_len, 0, "panel {panel}");
+            assert_eq!(w.entries[1].name_len, 0, "panel {panel}");
+        }
+    }
+
+    #[test]
+    fn the_menu_text_panels_are_six_seven_nine_ten_and_eleven() {
+        assert_eq!(MENU_TEXT_PANELS, [6, 7, 9, 10, 11]);
+        for panel in 0..12 {
+            assert_eq!(menu_text_panel(panel), MENU_TEXT_PANELS.contains(&panel), "panel {panel}");
+        }
+    }
+
+    #[test]
+    fn shown_help_pages_are_read_when_no_panel_is_open() {
+        for (page, panel) in [(0u8, 6i16), (1, 1), (2, 3), (3, 2), (4, 4), (5, 5)] {
+            let f = grid();
+            f.put(PAD + PAD_OPEN, &(-1i16).to_le_bytes());
+            f.put(G + ABMAP_HELP_PAGE, &[page]);
+            fill_panel(&f, panel);
+            let w = read(&f, 9);
+            assert_eq!(w.panel, panel, "page {page}");
+            assert_eq!(w.handler, 0, "a shown help page is not interactive");
+            assert_eq!(w.entry_count, 2);
+        }
+        // a page whose panel is not shown is no panel at all
+        let f = grid();
+        f.put(PAD + PAD_OPEN, &(-1i16).to_le_bytes());
+        f.put(G + ABMAP_HELP_PAGE, &[2u8]);
+        let w = read(&f, 10);
+        assert_eq!((w.panel, w.entry_count), (-1, 0));
     }
 
     #[test]

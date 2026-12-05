@@ -21,7 +21,9 @@ typedef struct ffxu_game ffxu_game;
  *    0 u32 magic "FXSG"        4 u16 version (1)        6 u16 bytes (4096)
  *    8 u32 update              12 u8 open (g_AbmapRunning)
  *   13 u8 zoom level (0..3: AbmapZoomScale 1, 0.5, 0.25, 0.125)
- *   14 i16 open panel index (-1 none, negative)        16 u32 handler RVA
+ *   14 i16 panel index (-1 none: the open panel, else the shown help
+ *      page's panel)                   16 u32 handler RVA (0 for a shown
+ *      help page, which is not interactive)
  *   20 u8 shown (+0x23)        21 u8 flags (+0x24)      22 u8 columns (+0x22)
  *   24 i16 rows a page (+0x16) 26 i16 cursor (+0x18)
  *   28 i16 first shown (+0x1a) 30 i16 count (+0x1e)
@@ -30,11 +32,12 @@ typedef struct ffxu_game ffxu_game;
  *   40 u8[128] the help line of the node under the cursor (game encoding,
  *      AbmapSetHelpMessage), then 0 to 176
  *  176 entries, 32 bytes each, at most 64 (the count above):
- *      0 u32 the entry's +0 (a command id on the ability lists)
- *      4 u32 the entry's +8 (a menu-text id on panels 7 and 11, an item id
- *         on panel 8)
+ *      0 u32 the entry's +0 (a command id on the ability lists 2..5)
+ *      4 u32 the entry's +8 (a menu-text id on panels 6, 7, 9, 10, 11,
+ *         an item id on panel 8)
  *      8 u8 locked (+4)        9 u8 name bytes (at most 22)
- *     10 u8[22] the name in the game's encoding (panels 7 and 11 only)
+ *     10 u8[22] the name in the game's encoding (panels 6, 7, 9, 10, 11
+ *         only, MsMenuGetText(9, id))
  *  the rest 0.
  * Writes 4096 bytes to out (cap at least 4096); returns 4096, 0 without a
  * game. */

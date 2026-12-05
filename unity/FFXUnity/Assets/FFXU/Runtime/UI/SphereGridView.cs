@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime;
 using FFXU.Runtime.UI.SphereGrid;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -8,8 +9,9 @@ namespace FFXU.Runtime.UI
 {
     /// <summary>
     /// The sphere grid screen: the game runs it (its PS2 screen), FFXU draws it. The grid is drawn around the node
-    /// under the game's cursor at the game's zoom level, eased between the game's updates. Plain and readable first;
-    /// a polish lane adds the game's art.
+    /// under the game's cursor at the game's zoom level, eased between the game's updates; the open list panel and
+    /// the node's help line come from the native panel record (lane B32). Plain and readable first; a polish lane
+    /// adds the game's art.
     /// </summary>
     internal sealed class SphereGridView
     {
@@ -17,9 +19,12 @@ namespace FFXU.Runtime.UI
         internal const float BaseScale = 1f;
         /// <summary>Seconds of the view's ease toward the cursor and the zoom level (about 0.25 s to settle).</summary>
         internal const float EaseTime = 0.075f;
+        private const int MaxRows = 16;
 
         private readonly VisualElement _surface;
-        private readonly Label _title;
+        private readonly Label _title, _help;
+        private readonly VisualElement _panelBox;
+        private readonly List<Label> _rows = new();
         private readonly SphereGridPanel _panel = new();
         private readonly byte[] _record = new byte[SphereGridPanel.Bytes];
         private readonly List<Vector2> _xy = new();
@@ -31,6 +36,17 @@ namespace FFXU.Runtime.UI
         private bool _viewValid;
         private Vector2 _center;
         private float _scale = BaseScale;
+        private int _panelKey = int.MinValue;
+        private int _helpKey = int.MinValue;
+        private int _shownRows;
+        private int _firstRow;
+        private int _rowCursor = int.MinValue;
+        private readonly List<string> _rowNames = new();
+        private string _panelHelp = "";
+        private readonly bool _cost;
+        private long _costTicks;
+        private int _costFrames;
+        private double _costMs;
 
         internal SphereGridView(VisualElement root)
         {
@@ -41,7 +57,14 @@ namespace FFXU.Runtime.UI
             var box = Ui.Panel(_surface, "sphere-title", 760);
             box.style.left = 30; box.style.top = 24;
             _title = Ui.Label(box, "ui-title");
+            _help = Ui.Label(box);
+            _help.style.fontSize = 18;
+            _help.style.whiteSpace = WhiteSpace.Normal;
+            _panelBox = Ui.Panel(_surface, "sphere-panel", 380);
+            _panelBox.style.right = 24; _panelBox.style.top = 110; _panelBox.style.maxHeight = 560;
+            Ui.Show(_panelBox, false);
             Ui.Show(_surface, false);
+            _cost = GameSettings.Flag("sphere-grid-cost");
         }
 
         /// <summary>For the checks: the panel record read (the view's own copy).</summary>
@@ -49,8 +72,24 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: the drawn centre in game coordinates and the pixels per game unit.</summary>
         internal Vector2 ViewCenter => _center;
         internal float ViewScale => _scale;
+        /// <summary>For the checks: whether the opt-in render-cost measurement is on (zero overhead when off).</summary>
+        internal bool CostMeasuring => _cost;
+        internal double LastCostMs => _costMs;
 
         internal void Render(Snapshot s, UiText text, bool open)
+        {
+            if (!_cost) { RenderInner(s, text, open); return; }
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            RenderInner(s, text, open);
+            _costTicks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            if (++_costFrames < 300) return;
+            _costMs = _costTicks * 1000.0 / (System.Diagnostics.Stopwatch.Frequency * _costFrames);
+            Debug.Log($"ffx sphere grid: render cost mean {_costMs:F3} ms over {_costFrames} frames");
+            _costTicks = 0;
+            _costFrames = 0;
+        }
+
+        private void RenderInner(Snapshot s, UiText text, bool open)
         {
             var g = s.SphereGrid;
             bool show = open && g.Open;
@@ -58,23 +97,32 @@ namespace FFXU.Runtime.UI
             if (!show)
             {
                 _viewValid = false;
+                _panelKey = int.MinValue;
+                _helpKey = int.MinValue;
+                Ui.Show(_panelBox, false);
                 return;
             }
 
             var game = text.Game;
             int bytes = game == null ? 0 : game.SphereGridPanel(_record);
-            bool stateRead = bytes >= SphereGridPanel.Bytes && _panel.Parse(_record, bytes);
-            _chrNode = stateRead ? _panel.ChrNode : -1;
+            bool panelRead = bytes >= SphereGridPanel.Bytes && _panel.Parse(_record, bytes);
+            if (!panelRead || !_panel.Open)
+            {
+                _panel.Close();
+                Ui.Show(_panelBox, false);
+            }
 
             CopyGeometry(s);
             _cursor = g.Cursor;
             _member = g.Current;
+            _chrNode = panelRead ? _panel.ChrNode : -1;
+
             var node = g.Cursor < g.Nodes.Count ? g.Nodes[g.Cursor] : null;
             var named = node == null || node.Kind == 0xffff ? "" : text.Grid(node.Kind);
             Ui.Text(_title, $"Sphere Grid / {text.Member(s, g.Current)}" + (named.Length == 0 ? "" : $"   ▸ {named}"));
 
             Vector2 target = _cursor >= 0 && _cursor < _xy.Count ? _xy[_cursor] : _center;
-            float zoom = stateRead && _panel.Open ? SphereGridPanel.ZoomScale(_panel.Zoom) : 1f;
+            float zoom = panelRead && _panel.Open ? SphereGridPanel.ZoomScale(_panel.Zoom) : 1f;
             float targetScale = BaseScale * zoom;
             float dt = Time.unscaledDeltaTime;
             if (!_viewValid)
@@ -89,7 +137,100 @@ namespace FFXU.Runtime.UI
                 _center = Vector2.Lerp(_center, target, k);
                 _scale = Mathf.Lerp(_scale, targetScale, k);
             }
+
+            if (panelRead)
+            {
+                if (_panel.Open) RenderPanel(text);
+                int helpKey = unchecked((int)(_panel.Update * 397u) ^ _panel.Cursor);
+                if (_panel.HelpLength > 0)
+                {
+                    if (helpKey != _helpKey) { _helpKey = helpKey; _panelHelp = Decode(text, _panel.Help, _panel.HelpLength); }
+                    Ui.Text(_help, _panelHelp);
+                }
+                else { _helpKey = helpKey; _panelHelp = ""; Ui.Text(_help, ""); }
+            }
+            else Ui.Text(_help, "");
+
             _surface.MarkDirtyRepaint();
+        }
+
+        private static string Decode(UiText text, byte[] bytes, int length)
+        {
+            var copy = new byte[length];
+            System.Array.Copy(bytes, copy, length);
+            return text.Raw(copy);
+        }
+
+        private int PanelKey() =>
+            unchecked((int)(_panel.Update * 397u) ^ (_panel.Panel << 24) ^ (_panel.First << 16)
+                ^ (_panel.EntryCount << 8) ^ _panel.Count ^ ((int)_panel.Rows << 20) ^ ((int)_panel.Columns << 12));
+
+        /// <summary>
+        /// A panel row's name from the source the game uses for that panel: menu text 9 on panels 6/7/9/10/11, the
+        /// item id B on panel 8 and the command id A on panels 2..5. No name is guessed: a missing one reads as the
+        /// row's id, blank for the game's empty ids.
+        /// </summary>
+        internal static string RowName(int panel, uint a, uint b, string nativeName, string abilityName, string itemName)
+        {
+            string name;
+            uint id;
+            if (SphereGridPanel.MenuTextPanel(panel)) { name = nativeName; id = b; }
+            else if (panel == SphereGridPanel.ItemsPanel) { name = itemName; id = b; }
+            else if (SphereGridPanel.AbilityPanel(panel)) { name = abilityName; id = a; }
+            else { name = ""; id = b; }
+            if (name.Length > 0) return name;
+            return id == 0 || UiText.Empty((int)id) ? "" : $"#{id}";
+        }
+
+        private void RenderPanel(UiText text)
+        {
+            int key = PanelKey();
+            if (key != _panelKey)
+            {
+                _panelKey = key;
+                _rowCursor = int.MinValue;
+                int page = Mathf.Max(1, (int)_panel.Rows) * Mathf.Max(1, (int)_panel.Columns);
+                _firstRow = Mathf.Clamp(_panel.First, 0, Mathf.Max(0, _panel.EntryCount - 1));
+                _shownRows = Mathf.Clamp(Mathf.Min(page, _panel.EntryCount - _firstRow), 0, MaxRows);
+                while (_rows.Count < _shownRows) _rows.Add(Ui.Label(_panelBox));
+                _rowNames.Clear();
+                for (int i = 0; i < _shownRows; i++)
+                {
+                    int index = _firstRow + i;
+                    var entry = _panel.Entries[index];
+                    string nativeName = entry.NameLength > 0 ? Decode(text, entry.Name, entry.NameLength) : "";
+                    string abilityName = SphereGridPanel.AbilityPanel(_panel.Panel) && entry.A != 0
+                        ? text.Kernel((int)entry.A) : "";
+                    string itemName = _panel.Panel == SphereGridPanel.ItemsPanel && entry.B != 0
+                        ? text.Kernel((int)entry.B) : "";
+                    _rowNames.Add(RowName(_panel.Panel, entry.A, entry.B, nativeName, abilityName, itemName));
+                }
+                for (int i = 0; i < _rows.Count; i++)
+                {
+                    var label = _rows[i];
+                    Ui.Show(label, i < _shownRows);
+                    if (i >= _shownRows) continue;
+                    label.style.marginTop = 0; label.style.marginBottom = 0;
+                    label.style.paddingTop = 3; label.style.paddingBottom = 3;
+                    label.style.paddingLeft = 8; label.style.paddingRight = 8;
+                    label.style.whiteSpace = WhiteSpace.Normal;
+                }
+            }
+            if (_rowCursor != _panel.Cursor)
+            {
+                _rowCursor = _panel.Cursor;
+                for (int i = 0; i < _shownRows; i++)
+                {
+                    int index = _firstRow + i;
+                    var entry = _panel.Entries[index];
+                    bool cursor = index == _panel.Cursor;
+                    var label = _rows[i];
+                    label.text = (cursor ? "▸ " : "   ") + _rowNames[i];
+                    label.style.backgroundColor = cursor ? new Color(0.18f, 0.35f, 0.38f) : new Color(0, 0, 0, 0);
+                    label.style.color = entry.Locked ? new Color(0.55f, 0.6f, 0.6f) : new Color(0.95f, 0.96f, 0.92f);
+                }
+            }
+            Ui.Show(_panelBox, _panel.Shown && _panel.EntryCount > 0);
         }
 
         private void CopyGeometry(Snapshot s)
