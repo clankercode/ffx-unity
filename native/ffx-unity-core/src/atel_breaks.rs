@@ -89,6 +89,8 @@ pub struct Breakpoint {
     pub pc: u32,
     pub orig_byte: u8,
     pub applied: bool,
+    /// The `ctrl + 0x64` entry as it was before FFXU wrote it, put back byte for byte on clear.
+    pub saved_entry: [u8; CTRL_BP_ENTRY_SIZE as usize],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -462,6 +464,13 @@ pub fn apply_bp_mem<M: Mem>(
     let e = c
         .wrapping_add(CTRL_BP_TABLE)
         .wrapping_add(u32::from(bp.slot).wrapping_mul(CTRL_BP_ENTRY_SIZE));
+    let mut saved = [0_u8; CTRL_BP_ENTRY_SIZE as usize];
+    mem.read_bytes(e, &mut saved);
+    // `+0` >= 0 is a set entry: one FFXU didn't write is the game's own, so leave it alone.
+    if i32::from_le_bytes([saved[0], saved[1], saved[2], saved[3]]) >= 0 {
+        return Err(format!("breakpoint slot {} is in use by the game", bp.slot));
+    }
+    bp.saved_entry = saved;
     mem.write(e, i32::from(bp.slot));
     mem.write(e + 4, 0_u32);
     mem.write(e + 8, pc);
@@ -499,10 +508,7 @@ pub fn restore_bp_mem<M: Mem>(
             .wrapping_add(CTRL_BP_TABLE)
             .wrapping_add(u32::from(bp.slot).wrapping_mul(CTRL_BP_ENTRY_SIZE));
         if mem.read::<u32>(e + 8) == bp.pc {
-            mem.write(e, -1_i32);
-            mem.write(e + 8, 0_u32);
-            mem.write(e + 0xe, 0_u8);
-            mem.write(e + 0xf, 0_u8);
+            mem.write_bytes(e, &bp.saved_entry);
         }
         if mem.read::<u8>(c + CTRL_DEBUG_STATE) == 3 {
             mem.write(c + CTRL_DEBUG_STATE, 0_u8);
@@ -530,10 +536,9 @@ fn restore_bp_mem_access(mem: &mut dyn MemAccess, c: u32, bp: &mut Breakpoint) {
         .wrapping_add(CTRL_BP_TABLE)
         .wrapping_add(u32::from(bp.slot).wrapping_mul(CTRL_BP_ENTRY_SIZE));
     if mem.read_u32(e + 8) == bp.pc {
-        mem.write_u32(e, (-1_i32).cast_unsigned());
-        mem.write_u32(e + 8, 0);
-        mem.write_u8(e + 0xe, 0);
-        mem.write_u8(e + 0xf, 0);
+        for (k, &b) in (0_u32..).zip(bp.saved_entry.iter()) {
+            mem.write_u8(e + k, b);
+        }
     }
     if mem.read_u8(c + CTRL_DEBUG_STATE) == 3 {
         mem.write_u8(c + CTRL_DEBUG_STATE, 0);
@@ -918,6 +923,7 @@ pub(crate) fn set_breakpoint(
             pc,
             orig_byte,
             applied: false,
+            saved_entry: [0; CTRL_BP_ENTRY_SIZE as usize],
         };
         let mut m = ArenaMem {
             arena: Arc::clone(s.arena()),
@@ -953,6 +959,7 @@ pub(crate) fn set_breakpoint(
         pc,
         orig_byte,
         applied: false,
+        saved_entry: [0; CTRL_BP_ENTRY_SIZE as usize],
     };
     queue_breakpoint(&mut st, bp, read_room_key(arena));
     debug_hook::clear_stepped_poll();
@@ -1342,6 +1349,7 @@ mod tests {
             pc: blk + 0x100,
             orig_byte: 0,
             applied: false,
+            saved_entry: [0; CTRL_BP_ENTRY_SIZE as usize],
         };
         let mut bp1 = Breakpoint {
             controller: 0,
@@ -1351,6 +1359,7 @@ mod tests {
             pc: blk + 0x103,
             orig_byte: 0,
             applied: false,
+            saved_entry: [0; CTRL_BP_ENTRY_SIZE as usize],
         };
         apply_bp_mem(&mut h, mapped, &mut bp0).unwrap();
         apply_bp_mem(&mut h, mapped, &mut bp1).unwrap();
@@ -1400,6 +1409,80 @@ mod tests {
         reset(None);
     }
 
+    /// Review fix: the whole ctrl work (its `+0x64` table included) and the block are byte-exact after four
+    /// breakpoints are set and cleared, whatever the table held before; a fifth gets no slot; a slot the game
+    /// set itself (`+0` >= 0) is refused, not taken over.
+    #[test]
+    fn the_ctrl_work_and_block_are_byte_exact_after_four_breakpoints_and_the_games_slot_is_kept() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        reset(None);
+        let code = [0xae, 1, 0, 0xa0, 1, 0, 0xae, 2, 0, 0xa0, 1, 0, 0x3c];
+        let (mut h, c, blk, _w, _s0) = setup_ctrl_and_block(&code);
+        // what an earlier user of the table may have left in the unused bytes of an empty entry
+        for s in 0..4_u32 {
+            let e = c + CTRL_BP_TABLE + s * CTRL_BP_ENTRY_SIZE;
+            h.write(e + 4, 0x1111_0000_u32 | s);
+            h.write(e + 8, 0x2222_0000_u32 | s);
+            h.write(e + 0xc, 0x3333_u16);
+            h.write(e + 0xe, 0x44_u8);
+            h.write(e + 0xf, 0x55_u8);
+        }
+        let mapped = |a: u32, l: usize| {
+            let end = a.wrapping_add(l as u32);
+            (a >= c && end <= c + ctrl::SIZE) || (a >= blk && end <= blk + 0x200) || (a >= 0x0500_0000 && end <= 0x0500_05b8)
+        };
+        let ctrl_before = h.snapshot_range(c, ctrl::SIZE as usize);
+        let block_before = h.snapshot_range(blk, 0x200);
+
+        let offsets = [0_u32, 3, 6, 9];
+        let mut bps = Vec::new();
+        for (slot, &off) in offsets.iter().enumerate() {
+            let in_use: Vec<Breakpoint> = bps.clone();
+            let slot_now = free_slot_for(&in_use, 0).expect("a free slot");
+            assert_eq!(usize::from(slot_now), slot);
+            let mut bp = Breakpoint {
+                controller: 0,
+                slot: slot_now,
+                block: blk,
+                code_offset: off,
+                pc: 0,
+                orig_byte: 0,
+                applied: false,
+                saved_entry: [0; CTRL_BP_ENTRY_SIZE as usize],
+            };
+            apply_bp_mem(&mut h, mapped, &mut bp).unwrap();
+            assert_eq!(h.read::<u8>(blk + 0x100 + off), BP_OPCODE);
+            bps.push(bp);
+        }
+        assert_eq!(free_slot_for(&bps, 0), None, "a fifth breakpoint on controller 0 gets no slot");
+        assert!(free_slot_for(&bps, 1).is_some(), "another controller still has its four");
+        for bp in bps.iter_mut().rev() {
+            assert!(restore_bp_mem(&mut h, mapped, bp));
+        }
+        assert_eq!(h.snapshot_range(blk, 0x200), block_before, "block byte-exact");
+        assert_eq!(h.snapshot_range(c, ctrl::SIZE as usize), ctrl_before, "ctrl work byte-exact");
+
+        // the game's own entry in slot 2: FFXU refuses the slot and leaves the entry as it was
+        let e2 = c + CTRL_BP_TABLE + 2 * CTRL_BP_ENTRY_SIZE;
+        h.write(e2, 7_i32);
+        let ctrl_game = h.snapshot_range(c, ctrl::SIZE as usize);
+        let mut bp = Breakpoint {
+            controller: 0,
+            slot: 2,
+            block: blk,
+            code_offset: 6,
+            pc: 0,
+            orig_byte: 0,
+            applied: false,
+            saved_entry: [0; CTRL_BP_ENTRY_SIZE as usize],
+        };
+        assert!(apply_bp_mem(&mut h, mapped, &mut bp).is_err());
+        assert!(!bp.applied);
+        assert_eq!(h.snapshot_range(c, ctrl::SIZE as usize), ctrl_game);
+        assert_eq!(h.snapshot_range(blk, 0x200), block_before);
+        reset(None);
+    }
+
     /// Review fix: a breakpoint queued while the game runs, after an earlier session left `last_room` from
     /// another room (it is refreshed only while something is armed), is applied at the next boundary,
     /// not dropped as a "room change"; and the real interpreter then stops on it.
@@ -1427,6 +1510,7 @@ mod tests {
             pc: blk + 0x103,
             orig_byte: 0xa0,
             applied: false,
+            saved_entry: [0; CTRL_BP_ENTRY_SIZE as usize],
         };
         {
             let mut st = lock_state();
