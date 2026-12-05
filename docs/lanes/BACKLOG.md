@@ -3,6 +3,21 @@
 The lead keeps this list. Each entry gives the owner's request, its date, and where it goes. When a lane takes an
 entry, move it into that lane's brief and delete it here.
 
+## Dev tools
+
+- **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
+  launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
+  different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
+  (with destruction sphere)"). Brief B44 (`docs/lanes/briefs/B44-debug-launcher.md`), the next Kiro job after
+  sphere-grid (dev tooling first). Waits on B38 cloister-all landing (its walker and save packs).
+- **Debug launcher › Room graph** (owner, 2026-12-05 evening: "shows all the rooms on a graph, roughly corresponding
+  to a world map; each region should be grouped together. The rooms are visually linked by edges indicating
+  doors/loading zones between the rooms (like what the minimap shows)"). Every room a node, grouped by region (Besaid,
+  Kilika, Luca, ...), laid out roughly as the world map; edges are the rooms' exits, the same exits the room map
+  reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
+  number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
+  or on first use, cached in the data folder; nothing of the game shipped). After B44.
+
 ## Battle UI
 
 Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
@@ -169,6 +184,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   operations menu back to the game's camera fixes it. The owner's save, read-only:
   `.scratch/owner-2026-12-05/control-41/ffx_041-no-control`. Compare owner bug 74 (cb3f812, the focus flag on
   save 33). Lane B42 `resume-control`.
+- **A black screen after the Wakka and Lulu movie (`ILL_us`) at ×4** (owner, 2026-12-05 evening). The movie view's
+  black backdrop stayed up and the camera kept saying "movie" after a long unfocused pause during the movie. The owner's
+  save 44 and log: `.scratch/owner-2026-12-05/movie-black-44/` (read-only). Given to lane B42 `resume-control` as its
+  second bug.
+- **First person's eye about 12 inches too high** (owner, 2026-12-05 evening: "the 1st person camera is like 12 inches
+  above where it should be based on tidus's character model"). `CameraModes.First` puts the eye at the highest bone
+  (likely a hair spike), less 6% of his height. Fix: the head bone's eye level. Given to B39's reviewer
+  (review-first-person-turn) as part of that review.
 - **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
   wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
   message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:

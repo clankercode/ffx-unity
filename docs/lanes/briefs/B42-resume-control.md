@@ -51,6 +51,33 @@ One commit each; stop after any step if the next turns out large, and say so in 
    game's camera, and fail if the leader didn't move (about 5 s when stuck, RULES). Run it on the owner's save and
    on developer saves 7 and 33-like cases (`--list-devsaves`).
 
+## Second bug: a black screen after the Wakka and Lulu movie (added 2026-12-05 evening)
+
+The owner: "after watching FMV with wakka and lulu in besaid (at >1x) it is just giving me a black screen. if i toggle
+esc menu it shows me something briefly under the black overlay ... game camera shows as 'movie'. my save 44 is the
+closest i have. from that save, one needs to go talk to wakka, yuna (cutscene) then, wakka and choose sleep, then FMV
+plays."
+
+- **The owner's save (read-only):** the main tree's `.scratch/owner-2026-12-05/movie-black-44/ffx_044-before-wakka-fmv`,
+  and their player log of that run, `Player-owner.log` beside it (read-only; quote only what you need).
+- **What the lead read in the log:** the movie is `ILL_us.webm` ("opened ILL_us.webm (open 1)", scenario flag 194).
+  The window lost focus right after it opened, and the game's update stood still for about 13 minutes while the owner
+  was away (two "slow: update ... has run for" runs of 400 s and 760 s; the game pauses itself when unfocused). After
+  focus came back, "plays at most at ×2 (asked ×4)" shows the movie running again. There's no later movie line, and
+  the operations menu kept saying "movie": `MovieView.PictureVisible` stayed true. So FFXU's movie view most likely
+  never closed. Its black backdrop (`_back`) stayed up over the game, and Esc showed the world for a moment.
+- **Where to look:** `Runtime/Media/MovieView.cs` `LateUpdate`: the close event (`!e.opened && e.player ==
+  _active.player`), the early return when the state's player or open count no longer matches the active movie (about
+  line 185, which leaves the view up for good), the end tail (`_tailUntil`), and what a long unfocused pause or ×4 does
+  to them. The native movie events (`game.MovieEvents()`, `MovieState()`) may drop or reorder a close.
+- **Reproduce** with the save (owner, later: "it loads into the cutscene and there's a short 3d sequence before the
+  FMV plays"; so load it and wait) at ×4, once straight through
+  and once with the window unfocused for a minute during the movie (`--assume-focus` off, or the focus hold the
+  self-tests use). Then fix the cause: the view closes whenever the game's movie is gone, whatever happened to the
+  events.
+- **A self-check** that fails loudly when a movie's view outlives the game's movie by more than a few seconds.
+- One commit per bug; say in the report which commit is which.
+
 ## Checks
 
 - The 3-save sweep (7, 15, 27) stays exact at ×1.
@@ -79,7 +106,7 @@ restore them before committing (RULES).
 ## When done
 
 Commit on `lane/resume-control`, then message the lead "ready resume-control <sha>" with:
-- the cause, in one or two sentences, and how the load reached it;
+- for each bug: the cause in one or two sentences, and how the game reached it;
 - the fix;
 - the self-check's result on the owner's save and the developer saves;
 - the checks with their numbers.
