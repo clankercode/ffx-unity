@@ -30,7 +30,7 @@ namespace FFXU.Runtime
             // Boot adds its own copy for no-game; the host's copy takes over when the game starts.
             if (_live != (GameHost.Instance?.Started == true)) return;
             _history.Add(Time.unscaledDeltaTime);
-            if (Keyboard.current?.f9Key.wasPressedThisFrame == true)
+            if (FfxuKeys.Pressed(FfxuAction.FrameTimes))
             {
                 _visible = !_visible;
                 if (_visible && _card == null) CreatePanel();

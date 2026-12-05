@@ -58,6 +58,8 @@ namespace FFXU.Runtime
         public double Speed = 1;
         public string TextLanguage = "", VoiceLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
+        // lane B54 (controls-extra): FFXU's own keys rebound on Settings › Controls (FfxuKeys); only the changed ones
+        public FfxuKeyBinding[] FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
 
         // Lane R1 (fx-remaster): recreated effects. "Effects: Classic / Remastered" (false: every effect the classic
         // way), then one switch per recreated effect. Read every frame, so a menu can flip them while playing.
@@ -168,6 +170,7 @@ namespace FFXU.Runtime
             var run = (UserSettings)MemberwiseClone();
             run.Keys = (int[])Keys.Clone();
             run.PadButtons = (int[])PadButtons.Clone();
+            run.FfxuKeyBindings = (FfxuKeyBinding[])FfxuKeyBindings.Clone();
             run.Speed = Number(arg("speed"), Speed);
             run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
             run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);
@@ -229,6 +232,7 @@ namespace FFXU.Runtime
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();
             PadButtons ??= Array.Empty<int>();
+            FfxuKeyBindings ??= Array.Empty<FfxuKeyBinding>();
             Minimap ??= new RoomMap.MapSettings();
             Minimap.Clamp();
             MenuBackground ??= new Looks.MenuBackgroundSettings();
