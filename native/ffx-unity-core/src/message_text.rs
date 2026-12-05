@@ -31,6 +31,9 @@ struct Overlay<'a> {
     reader: &'a dyn Reader,
     writes: BTreeMap<u32, u8>,
     language: u8,
+    /// The text being resolved is an Al Bhed window's (lane B29): its glyphs
+    /// are translated as the game draws them before the macros are expanded.
+    albhed: bool,
     reads: RefCell<ReadDependencies>,
     tracking: bool,
 }
@@ -99,6 +102,9 @@ fn call(mem: &mut Overlay<'_>, address: u32, args: &[u32]) -> u32 {
         (0x0078_4fb0, &[id]) => menu::bridge::ms_get_save_chr_name(mem, id),
         (0x0079_af10, &[id]) => actor::bridge::ms_get_ram_chr_name(mem, id),
         (0x008a_c2f0, []) => u32::from(mem.language),
+        (0x0090_66f0, &[id]) => {
+            ffx_system::msg::bridge::shift_listed_id(&*mem, id.cast_signed()).cast_unsigned()
+        }
         (0x0078_51d0, []) => getmem::bridge::ms_get_save_config_english(),
         (0x00a4_4650, &[p]) => ffx_system::stub::ptr32(p),
         (0x0079_09f0, &[id, strings]) => kernel::rom(mem, kernel::ITEM, id, strings),
@@ -147,6 +153,51 @@ fn read_game_text(mem: &Overlay<'_>, at: u32, limit: u32) -> Option<Vec<u8>> {
         offset += len;
     }
     Some(out)
+}
+
+/// Where [`albhed_text`] has `TOConvAlbhedWord` write a character.
+const ALBHED_OUT: u32 = SCRATCH + 0x40;
+/// Where it hands the port the character to translate.
+const ALBHED_IN: u32 = SCRATCH + 0x60;
+
+/// An Al Bhed window's text as the game draws it (lane B29): each character
+/// (a group-4 code: one byte, or the two- and three-byte `4` and kana forms)
+/// through `TOConvAlbhedWord` (ffx-rust's `tolib::to_conv_albhed_word`, the
+/// game's tables and the known letters read live), as `TOGetMessageWH`, the
+/// choice layout and `TODrawMovieMessageWaitNamesp` do for a window whose
+/// `+0x10` is 0x4000. Control codes and macros (names, numbers) stay as they
+/// are: the game draws a macro's text through `TODrawChangeMacro2`, which
+/// does not translate.
+fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let n = msg::skip_code(|j| bytes.get(i + j as usize).copied().unwrap_or(0)) as usize;
+        if n == 0 || i + n > bytes.len() {
+            break;
+        }
+        let code = &bytes[i..i + n];
+        i += n;
+        if msg::group(u32::from(code[0])) != 4 || matches!(code[0], 5 | 6 | 0x0c | 0x0f | 0x11 | 0x24..=0x2b) {
+            out.extend_from_slice(code);
+            continue;
+        }
+        // the port reads past the character (a kana's second byte), so a terminator follows it
+        let mut input = [0u8; 4];
+        input[..n.min(3)].copy_from_slice(&code[..n.min(3)]);
+        mem.write_bytes(ALBHED_IN, &input);
+        mem.write_bytes(ALBHED_OUT, &[0; 4]);
+        to::to_conv_albhed_word(mem, ALBHED_IN, ALBHED_OUT, call);
+        let mut converted = [0u8; 4];
+        mem.read_overlay(ALBHED_OUT, &mut converted);
+        let len = converted.iter().position(|&b| b == 0).unwrap_or(4);
+        if len == 0 {
+            out.extend_from_slice(code);
+        } else {
+            out.extend_from_slice(&converted[..len]);
+        }
+    }
+    out
 }
 
 fn expand(
@@ -216,6 +267,7 @@ pub(crate) struct TextCache {
 
 struct Cached {
     language: u8,
+    albhed: bool,
     at: u32,
     reads: Vec<Dependency>,
     expanded: Arc<[u8]>,
@@ -291,6 +343,7 @@ impl TextCache {
         if let Some(old) = entry.as_ref()
             && old.at == at
             && old.language == mem.language
+            && old.albhed == mem.albhed
             && old.reads.iter().all(|dep| {
                 let actual = &mut scratch[..dep.len];
                 let mapped = mem.reader.read_bytes(dep.addr, actual);
@@ -305,7 +358,10 @@ impl TextCache {
         mem.writes.clear();
         mem.tracking = true;
         let mut out = Vec::new();
-        if let Some(raw) = read_game_text(mem, at, limit) {
+        if let Some(mut raw) = read_game_text(mem, at, limit) {
+            if mem.albhed {
+                raw = albhed_text(mem, &raw);
+            }
             out.reserve(raw.len());
             let mut budget = MAX_MACROS;
             expand(mem, window, &raw, 0, &mut budget, &mut out);
@@ -329,6 +385,7 @@ impl TextCache {
         let expanded: Arc<[u8]> = out.into();
         *entry = Some(Cached {
             language: mem.language,
+            albhed: mem.albhed,
             at,
             reads,
             expanded: Arc::clone(&expanded),
@@ -337,8 +394,103 @@ impl TextCache {
     }
 }
 
+/// `TOGetWindowStructAdrs`' table (`0x01876da8`, ffx-rust's
+/// `ffx-system/src/window.rs`): one pointer per TO window; message window `i`
+/// is TO window `i` (`AtelUpdateWindowStatus` copies `TOGetWindowStatus(i)`
+/// into the script's window).
+const TO_WINDOWS: u32 = 0x0187_6da8;
+/// `g_MsgWindows` (`0x018676f0`): the message windows' records; `+0x10` is
+/// 0x4000 for an Al Bhed window (`TOSetMessageType`, from type bit 0x4000).
+const TO_MSG_WINDOWS: u32 = 0x0186_76f0;
+/// The Al Bhed letters the player knows (26 bits, set by the primers) and the
+/// switch that forces none (-1) or all (1) (`TOConvAlbhedWord`, system.md).
+const ALBHED_KNOWN: u32 = 0x0113_07a0;
+const ALBHED_SWITCH: u32 = 0x0187_63e0;
+const ALL_LETTERS: u32 = 0x03ff_ffff;
+
+/// A message window's frame as the game animates it, read at the update's
+/// boundary from its TO window (ffx-rust's `ffx-field/src/yi.rs`, the
+/// `yiWindow*` handlers; `docs/formats/field.md`, "Window handlers"): `+0`
+/// active, `+4` kind (0 grows from the left edge 0x2aa/4096 a frame, so six
+/// frames; 1 and 2 pop; 3..=9 slide over six frames), `+8` state (1
+/// opening, 2 open, 3 closing, 4 closed), `+0x28..=+0x34` the rectangle and
+/// `+0x48..=+0x54` the rectangle drawn this frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct WindowFrame {
+    /// The window has a TO record that is in use.
+    pub(crate) known: bool,
+    pub(crate) kind: i16,
+    pub(crate) state: u16,
+    /// How much of the window the game draws: the drawn rectangle's area
+    /// over the rectangle's (0..=1).
+    pub(crate) openness: f32,
+    /// An Al Bhed window (`g_MsgWindows[i] +0x10` is 0x4000).
+    pub(crate) albhed: bool,
+}
+
+/// The Al Bhed letters in effect: bit `n` the `n`th letter of the alphabet
+/// known, as `TOConvAlbhedWord` decides (the switch first, then the bits).
+#[must_use]
+pub(crate) fn albhed_letters(switch: i32, known: u32) -> u32 {
+    match switch {
+        -1 => 0,
+        1 => ALL_LETTERS,
+        _ => known & ALL_LETTERS,
+    }
+}
+
+/// How much of the rectangle `(x0, y0, x1, y1)` the drawn one covers.
+fn drawn_share(rect: [f32; 4], drawn: [f32; 4]) -> Option<f32> {
+    if !rect.iter().chain(&drawn).all(|v| v.is_finite()) {
+        return None;
+    }
+    let area = |r: [f32; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+    let full = area(rect);
+    if full <= 0.0 {
+        return None;
+    }
+    let share = area(drawn) / full;
+    share.is_finite().then(|| share.clamp(0.0, 1.0))
+}
+
+fn window_frame(mem: &Overlay<'_>, window: u32) -> WindowFrame {
+    let mapped = |at: u32, len: usize| {
+        let mut b = [0u8; 0x58];
+        mem.reader.read_bytes(at, &mut b[..len])
+    };
+    let mut frame = WindowFrame::default();
+    let message: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
+    if message != 0 && mapped(message, 0x12) {
+        frame.albhed = mem.read::<u16>(message + 0x10) == 0x4000;
+    }
+    let w: u32 = mem.read(TO_WINDOWS + window * 4);
+    if w == 0 || !mapped(w, 0x58) || mem.read::<u16>(w) == 0 {
+        return frame;
+    }
+    frame.kind = mem.read(w + 4);
+    frame.state = mem.read(w + 8);
+    let rect: [f32; 4] = mem.read(w + 0x28);
+    let drawn: [f32; 4] = mem.read(w + 0x48);
+    let Some(share) = drawn_share(rect, drawn) else {
+        return frame;
+    };
+    frame.known = true;
+    frame.openness = match frame.state {
+        2 => 1.0,
+        1 | 3 => share,
+        _ => 0.0,
+    };
+    frame
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FrameText {
+    /// The message windows' frames (lane B29: fades by the game's own
+    /// opening and closing, Al Bhed windows).
+    pub(crate) frames: [WindowFrame; 8],
+    /// [`albhed_letters`] at this update, and whether the switch forced them.
+    pub(crate) albhed_letters: u32,
+    pub(crate) albhed_forced: bool,
     pub(crate) windows: [Option<Arc<[u8]>>; 8],
     pub(crate) battle_help: Option<Arc<[u8]>>,
     /// The battle's one-line status window ("Stole Grenade!", items used,
@@ -384,10 +536,19 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
         reader,
         writes: BTreeMap::new(),
         language: snapshot.world.language,
+        albhed: false,
         reads: RefCell::default(),
         tracking: false,
     };
     let mut text = FrameText::default();
+    for m in &snapshot.messages {
+        if let Some(frame) = text.frames.get_mut(usize::from(m.window)) {
+            *frame = window_frame(&mem, u32::from(m.window));
+        }
+    }
+    let switch: i32 = mem.read(ALBHED_SWITCH);
+    text.albhed_letters = albhed_letters(switch, mem.read(ALBHED_KNOWN));
+    text.albhed_forced = matches!(switch, -1 | 1);
     if !snapshot.messages.is_empty() {
         let bank = u32::from(mem.read::<i8>(MSG_BANK).clamp(0, 1) as u8);
         for m in &snapshot.messages {
@@ -396,6 +557,7 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
             if let Some(slot) = slot {
                 let at = mem.read::<u32>(MSG_WINDOWS + (bank * 8 + window) * 0x2c + 8);
                 if at != 0 && at != MSG_NONE {
+                    mem.albhed = text.frames[window as usize].albhed;
                     *slot = cache.resolve_guarded(
                         &mut mem,
                         (bank * 8 + window) as usize,
@@ -407,6 +569,7 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
             }
         }
     }
+    mem.albhed = false;
     mem.writes.clear();
     if snapshot.world.battle
         && mem.read::<u8>(0x0133_c93c) == 1
