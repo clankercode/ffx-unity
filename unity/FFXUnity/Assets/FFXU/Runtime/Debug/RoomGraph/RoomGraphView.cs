@@ -191,7 +191,12 @@ namespace FFXU.Runtime.DebugTools
             _currentMap = snap != null ? snap.World.Map : -1;
             string language = snap != null ? MessageView.LanguageCode(snap.World.Language) : "us";
 
-            if (_model == null || !string.Equals(_loadedLanguage, language, StringComparison.Ordinal))
+            bool sameLanguage = string.Equals(_loadedLanguage, language, StringComparison.Ordinal);
+            if (_loadTask != null && sameLanguage)
+            {
+                // closed and reopened while the first load runs: keep waiting for it (no second archive pass)
+            }
+            else if (_model == null || !sameLanguage)
             {
                 BeginLoad(host, language);
             }
