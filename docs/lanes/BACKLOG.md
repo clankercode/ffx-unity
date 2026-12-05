@@ -26,7 +26,12 @@ entry, move it into that lane's brief and delete it here.
   reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
   number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
   or on first use, cached in the data folder; nothing of the game shipped). Lane B64 `room-graph` (agy, brief
-  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25).
+  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25). **Landed a0d029e** (owner check 61; Opus-high review
+  fixed 3: opaque hover/details cards, a reopen during the first load started a second archive pass, the self-test
+  retakes an all-black read-back). Left: `ReadText` starts at 1 KB, so the batch export runs twice on a cold load
+  (cache the string in `Classic` or pass a size hint); place names sit in the data-folder cache (keep or drop?); the
+  region test lists codes by hand (read the live catalogue); a Warp button on the details card; dynamic map jumps
+  (airship destinations) aren't edges.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
@@ -820,3 +825,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     goes out per (battle, turn, actor);
   - counts a seat move after the owner's confirm but before the turn is counted as a lost menu.
   Otherwise a late confirm sends a second command and the battle desyncs.
+- **Walk as another player: pose the stand-in before interpolation** (ffx-multiplayer, 2026-12-06, mod main 0dc9474;
+  no wire change; their `docs/design.md`, "Walk as on your own game"). The desktop mod poses the local double inside
+  the game's per-tick character calculation, so frame-interpolation mods record the swapped pose. On frames with no
+  game tick it re-applies the last tick's swap. For FFXU: when it draws a stand-in for the local player, set the
+  pose before FFXU's own between-update blending (B36 smooth-3d) samples it, and keep it on frames with no update.

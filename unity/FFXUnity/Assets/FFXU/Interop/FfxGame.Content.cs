@@ -62,6 +62,12 @@ namespace FFXU.Interop
             var r = Parse<MapExitResult>(ReadText((b, n) => ffxu_map_exits(_game, map, b, n)));
             return r.ready ? (r.level, r.maps, r.levels) : null;
         }
+        /// <summary>Lane B64: every catalogue room's script exits in one pass (null on an older native library).</summary>
+        public string? ClassicAllMapExits()
+        {
+            try { return ReadText((b, n) => ffxu_classic_all_map_exits(_game, b, n)); }
+            catch (EntryPointNotFoundException) { return null; }
+        }
         public (int Map, (int Map, int Rate, string Level)[] Groups)? EncounterMaps()
         {
             var r = Parse<EncounterResult>(ReadText((b, n) => ffxu_encounter_maps(_game, b, n)));
