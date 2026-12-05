@@ -87,6 +87,11 @@ namespace FFXU.Runtime
         // draws none whatever this says). Command line: --shadows=off|low|high.
         public int Shadows = 2;
 
+        // Lane R8 (underwater): "Underwater: Off / On" on the Graphics page. On (the default): under water the Remastered
+        // look leaves out the game's full-screen underwater overlay and draws FFXU's own (Looks.Underwater); Off keeps the
+        // game's overlay. --look=classic keeps the game's overlay whatever this says. Command line: --underwater=off|on.
+        public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.On;
+
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
         public bool AnywhereSaves = true;

@@ -17,6 +17,10 @@
  *     48 u8 window rows W     49 u8 (lane B49) 0x80 | the target window's keys, g_BtlPadOrientation
  *        (MsBattleCursorType): 0 Up/Down walk the side (Up back), 1 Down back, 2 Left/Right walk it
  *        (Right back), 3 Left back; the other pair swaps the side. 0 from an older library: not known
+ *     50 u8 under water (lane R8; 0 from an older library): 0x80 | bits, read in and out of
+ *        battles: 1 the battle is under water (MsBattleWater), 2 the field's flag
+ *        (g_AtelInWater: the map's, or the camera below the water level), 4 the save event's
+ *        "in water" byte (+0x28), 8 the save event's map flag (+0x29)
  *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
  *     52 u8 list open           53 i8 level             54 u8 kind (1 target)  55 u8 window kind
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
