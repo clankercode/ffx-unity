@@ -132,14 +132,17 @@ namespace FFXU.Runtime
         internal void Tick(FfxGame game, long decoded, long update, bool held, TextureFetcher? fetch)
         {
             if (_loading && fetch != null) Pump(fetch);
-            if (decoded != _decoded && !held)
+            // lane B27: the update drawn (not only a new decode) picks the frame: above 1× the frontend steps through
+            // the updates one a drawn frame (UpdateCursor), so one decode can be drawn as two updates in turn
+            long key = decoded * 1_000_003L + update;
+            if (key != _decoded && !held)
             {
-                _decoded = decoded;
+                _decoded = key;
                 // once per game update for every instance (a room's layers and its 3D map)
-                if (decoded != _stateDecoded || !ReferenceEquals(game, _stateGame))
+                if (key != _stateDecoded || !ReferenceEquals(game, _stateGame))
                 {
                     _stateLength = game.TextureAnimationsInto(update, ref _state);
-                    _stateDecoded = decoded; _stateGame = game;
+                    _stateDecoded = key; _stateGame = game;
                 }
                 Apply(_state, _stateLength);
             }

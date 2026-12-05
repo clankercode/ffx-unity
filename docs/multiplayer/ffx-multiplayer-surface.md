@@ -428,6 +428,18 @@ yet; those runs are next.
     the viewer's own room are drawn.
   - **For a future FFXU client:** if FFXU draws fiend markers, honour `minimap_fiends` and the same fairness rule.
     Details come at merge; nothing changes now.
+- **Fiend blips and the Hunt heartbeat merged (2026-12-05, mod main `a5f4a31`); no wire change.**
+  - **Settings:** the room rule `minimap_fiends` (default true) is live, with an F9 host box; local settings
+    `minimap.fiends` and `minimap.heartbeat`.
+  - **Glyphs** (the mod's `design.md` §3.12): idle, a Crimson ✕; chasing, an EyeRed ✕ with a pulse ring and a tether
+    to the local player or a visible friend; stunned, Ash; emerging, a fade-in; in contact, a size-8 ✕ at the
+    arrow's edge along the bearing.
+  - **Fairness:** the viewer's own room only; a hidden fiend only above Reveal 0.5; the hunter sees all, with no
+    tether.
+  - **Heartbeat (Hunt prey only):** four Crimson L brackets in the corners when the hunter or a fiend chasing the
+    player is within 120 units, pulsing from 1 to 2.5 Hz as the gap closes, with no direction shown.
+  - **For a future FFXU client:** mirror these rules if FFXU draws fiend markers (lane B12's minimap). Nothing changes
+    now.
 
 ## 2026-12-04: the browser's minimap conformance merged (ffx-wasm `merge-perf1` `ae304d8`)
 
@@ -685,8 +697,17 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   `runtime/web/games/ffx-mp/netlab*.mjs`. PROMO60 also detaches a running shared battle on a fallback settle, as the
   handover note above says. An FFXU client could add the same lab later; it's optional.
 
-## 2026-12-05: Possess, walking as an NPC in your room (design; implementation started, not merged)
+## 2026-12-05: Possess, walking as an NPC in your room (merged: mod main `cbb2865`, relay main `37675d1`)
 
+- **Merged** (2026-12-05). The spec is now relay `docs/protocol.md` §3 "The Pose and its tails" and mod
+  `docs/design.md` §3.14. The offsets are final as below. The change is Pose (channel 1) only, additive: no new
+  capability bit, no new BattleRules bit, no battle-channel change.
+- **Receiver rules:**
+  - read the tail only when the payload is at least 39 bytes;
+  - a slot over 127 or a key of 0 means none;
+  - never reject a Pose because of a tail, and ignore any bytes after it.
+- **Defined fallback:** a client without the room's NPCs keeps drawing the avatar or ring.
+- **Test helper:** `ffxmp-bot --presence-sim --possess <slot>:<key>` sends 39-byte Poses.
 - **What:** a player can take over an NPC in their own room and walk as it.
 - **Spec:** ff33's `notes/mp-possess/brief.md`.
 - **Wire:** a Pose tail, sent only while possessing: byte 36 is the slot (`u8`, `0xFF` = none) and bytes 37-38 are the
@@ -696,3 +717,31 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **Optional later:** drive the same room slot (the key must match) from the sender's Pose instead of drawing their
   avatar; in Hunt, hide a disguised prey's ring, tag and minimap dot from the hunter.
 - ffx-multiplayer will send the final offsets and the `protocol.md` diff at merge.
+
+## 2026-12-05: Rally call, a rallying cry from afar (design; implementation started, not merged)
+
+- **What:** in Co-op with Rally on, a player whose characters are still on the way gets one cry per battle, and every
+  party actor present gains Cheer +1 (`Chr+0x65E`, at most 5). It is a host room rule.
+- **Spec:** ff33's `notes/mp-rallycall/brief.md`.
+- **Wire (gated):** Pose capability **bit 3 (`8`)** = `RALLY_CALL`; BattleStart rules **bit 2 (`4`)** = RallyCall, set
+  only when every non-spectator advertises the capability; only then may a Cmd carry a trailing caller `u8` after its
+  gil `i32` (`0xFF` = none).
+- **Lockstep:** each game applies the cheer just before it injects that Cmd. Cheer is inside `battle_hash`.
+- **For a future FFXU client, now:** ignore unknown capability and rules bits. A client that doesn't advertise the
+  capability never receives the longer Cmd. ffx-multiplayer will send the final values at merge.
+
+## 2026-12-05: Pursuers, fiends that follow a Rally latecomer (design; build started, not merged)
+
+- **What:** when a Rally latecomer walks in, 1-3 fiends from their own area appear with them. A host room option,
+  off by default.
+- **Spec (once written):** mod `docs/design.md` §3.15.
+- **Planned wire (gated):**
+  - a new channel 8, `Pursuit`, sticky to Others: kind `u8` = 1, zone `u16`, group `u8`, n `u8`, then n ×
+    {formation `u8`, weight `u8`, id0 `u16`, id1 `u16`, id2 `u16`}, n ≤ 16. Drop it if unhandled;
+  - Pose capability **bit 4 (`0x10`)** = PURSUERS (Rally call takes bit 3);
+  - BattleRules **bit 3 (`8`)** = Pursuers (Rally call takes `4`);
+  - BattleStart: when the rules byte has bit 3, a pursuer block follows it: n `u8` (0..3), n × {slot `u8`, id `u16`,
+    chr `u8`};
+  - the host sets the bit only when every member, spectators included, advertises capability bit 4.
+- **For a future FFXU client, now:** nothing, as long as it doesn't advertise capability bit 4: drop channel 8 and
+  ignore unknown rules bits. ffx-multiplayer will send the final values at merge.

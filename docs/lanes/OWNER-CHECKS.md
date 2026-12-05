@@ -72,6 +72,32 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     with the mouse beside the bushes at Besaid's beach entrance: the camera should stop in front of the leaves and
     rock, never inside them (532af16).
     Result:
+12. **The new pyreflies (Smoke)** (landed 6922937; in the first build after 032). Settings › Graphics › "Pyreflies" is
+    Smoke by default, or Classic. It needs the Remastered look; under `--look=classic` the row reads "Classic (this
+    run)". Kill fiends near the camera and far from it; devsave 7's underwater fight is the one in the pyreflies
+    gallery (status page › fx/pyreflies). Look for:
+    - a soft flash at the body, with no hard ring;
+    - about a dozen lights leaving unevenly, in twos and threes, each trailing iridescent smoke with fine laser-thin
+      threads (blue, violet, rose and gold, never grey) that swirls, rises and lingers, with the last two lights
+      drifting up alone;
+    - smooth motion at ×1, ×2 and ×4, and with the fps cap off;
+    - a pause mid-burst holds it still;
+    - flipping the setting mid-fight removes what's showing at once, and the next kill uses the new choice.
+    Known: at the fight's farthest camera the lights are small points, though each keeps its trail. Is it beautiful
+    and mysterious enough? Is anything too bright, too busy or too faint?
+    Result:
+13. **Smooth picture at game speed** (landed 53bca66; in the first build after 033). Start a battle with plenty of
+    effects (spells, summons, Overdrives) and switch to ×2, then ×4. Look for:
+    - effects (magic, flames, sparkles) that move smoothly instead of jumping a step every few frames;
+    - people and the camera moving without jerks, while a real camera cut still cuts rather than swinging across;
+    - at ×1, the picture exactly as before (nothing is blended at ×1).
+    Known: at ×4 a few effect texture frames still go missing, because the game folds several of its frames into one
+    update (lane N3 is on it), and Kilika's woods (developer save 15) stays slow at speed for the same reason.
+    Before/after clip: `.scratch/landed/game-frames/clips/battle-x4-gpu-before-after.mp4`.
+    **Question:** which of your saves shows the underwater scene with the fish-men in Baaj Temple? Developer save 1
+    starts above the water (bjyt02), and the lane couldn't reach the scene from there. A save just before it lets us
+    check its texture animations at speed.
+    Result:
 
 ## Done
 
