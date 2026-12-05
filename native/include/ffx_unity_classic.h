@@ -84,6 +84,8 @@ int32_t ffxu_classic_texture_uses(ffxu_game *g, const char *level, char *buf, ui
  * vertices (flat xyz in field space), triangles (seven words per triangle:
  * three vertex indices, three neighbour indices, flags). */
 int32_t ffxu_classic_map_game_data(ffxu_game *g, const char *level, char *buf, uint32_t cap);
+/* Lane B64: every catalogue field map's script exits in one pass: {"maps":{"70":[...],...}}. */
+int32_t ffxu_classic_all_map_exits(ffxu_game *g, char *buf, uint32_t cap);
 int32_t ffxu_classic_texture_is_cube(ffxu_game *g, const char *path);
 /* [name,...], selected switches. */
 int32_t ffxu_classic_effect_switches(ffxu_game *g, const char *effect, const char *const *names, uint32_t count, char *buf, uint32_t cap);
