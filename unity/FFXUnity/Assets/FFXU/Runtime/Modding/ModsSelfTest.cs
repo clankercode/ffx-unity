@@ -12,11 +12,11 @@ using Debug = UnityEngine.Debug;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-mods=SAMPLES --devsave=7 [--battle=8,0,4] [--mods-cost=S]</c>: copies the sample mods of SAMPLES
+    /// <c>--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-cost=S]</c>: copies the sample mods of SAMPLES
     /// (the repo's <c>samples/mods</c>) into the run's own mods folder (<c>&lt;data&gt;/selftest-mods</c>) and checks,
     /// in order: both load and run; <c>hello-ffxu</c>'s panel shows the map and the party and changes across two game
     /// updates; an edit of its <c>main.lua</c> on disk shows in the panel within a second, without reloading
-    /// <c>battle-log</c>; a battle (<c>--battle</c>, default 8,0,4) gives <c>battle-log</c>'s start toast, and its end (the
+    /// <c>battle-log</c>; a battle (<c>--battle</c>, default 3,0,0; 8,0,4, Yuna's summon tutorial, never ends under the boosters) gives <c>battle-log</c>'s start toast, and its end (the
     /// game's own boosters fight it) the end toast with the battle's length. <c>--mods-cost=S</c> then measures S seconds
     /// each of mods off, on, off, on in the field: the mods' own main-thread time and allocations per frame, and the
     /// frame's main-thread work minus waits, render thread and GPU (mean, p95, p99). Every step fails after 5 s without
@@ -138,7 +138,7 @@ namespace FFXU.Modding
             Debug.Log($"ffx selftest mods: check ok: the edit showed in the panel after {seconds:F2} s; battle-log not reloaded");
 
             // 4. a battle: battle-log's start and end toasts
-            var b = (GameSettings.Arg("battle") ?? "8,0,4").Split(',');
+            var b = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
             if (b.Length != 3 || !int.TryParse(b[0], out int field) || !int.TryParse(b[1], out int group) || !int.TryParse(b[2], out int formation))
             { Finish(false, "--battle is not FIELD,GROUP,FORMATION"); yield break; }
             int toasts = mods.Toasts.Count;
@@ -227,6 +227,9 @@ namespace FFXU.Modding
             var gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
             var render = Recorder("CPU Render Thread Frame Time");
             var gpu = Recorder("GPU Frame Time");
+            ProfilerRecorder gc = default;
+            try { gc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame"); }
+            catch (ArgumentException) { }
             var timings = new FrameTiming[1];
             var mods = ModRuntime.Instance;
             try
@@ -239,7 +242,7 @@ namespace FFXU.Modding
                     if (on && (!mods.On || mods.Host.Find(Hello) is not { Running: true }))
                     { Finish(false, $"cost {name}: the mods are not running"); yield break; }
                     var gap = new List<double>(8192); var work = new List<double>(8192); var renderMs = new List<double>(8192);
-                    var gpuMs = new List<double>(8192); var modMs = new List<double>(8192); var modBytes = new List<double>(8192);
+                    var gpuMs = new List<double>(8192); var modMs = new List<double>(8192); var modBytes = new List<double>(8192); var gcBytes = new List<double>(8192);
                     long firstUpdate = GameHost.Instance.View.Current is { } c0 ? (long)c0.Update : 0;
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
                     while (Time.realtimeSinceStartupAsDouble < end)
@@ -259,10 +262,11 @@ namespace FFXU.Modding
                         if (g > 0) gpuMs.Add(g);
                         modMs.Add(mods.LastFrameTicks * 1000.0 / Stopwatch.Frequency);
                         if (mods.LastFrameBytes >= 0) modBytes.Add(mods.LastFrameBytes);
+                        if (gc.Valid && gc.Count > 0) gcBytes.Add(gc.LastValue);
                     }
                     long gameUpdates = (GameHost.Instance.View.Current is { } c1 ? (long)c1.Update : 0) - firstUpdate;
                     string line = FormattableString.Invariant(
-                        $"{name} (frames {gap.Count}, game updates {gameUpdates}): mods {Stat(modMs, "ms")}, mods alloc {Stat(modBytes, "B")}, mainWork {Stat(work, "ms")}, render {Stat(renderMs, "ms")}, gpu {Stat(gpuMs, "ms")}; gap {Stat(gap, "ms")} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
+                        $"{name} (frames {gap.Count}, game updates {gameUpdates}): mods {Stat(modMs, "ms")}, mods alloc {Stat(modBytes, "B")} (thread counter), frame GC alloc {Stat(gcBytes, "B")}, mainWork {Stat(work, "ms")}, render {Stat(renderMs, "ms")}, gpu {Stat(gpuMs, "ms")}; gap {Stat(gap, "ms")} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
                     lines.Add(line);
                     Debug.Log("ffx selftest mods: cost " + line);
                 }
@@ -275,6 +279,7 @@ namespace FFXU.Modding
                 if (gfxWait.Valid) gfxWait.Dispose();
                 if (render.Valid) render.Dispose();
                 if (gpu.Valid) gpu.Dispose();
+                if (gc.Valid) gc.Dispose();
                 Application.targetFrameRate = 60;
             }
         }
