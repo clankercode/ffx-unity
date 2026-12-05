@@ -708,12 +708,31 @@ namespace FFXU.Runtime.DebugTools
             if (string.IsNullOrEmpty(query)) return false;
             if (line.Text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             if (line.NativeName != null && line.NativeName.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            if (query.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-            {
-                string hex = "0x" + line.Offset.ToString("x4");
-                if (hex.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            }
+            if (query.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                && OffsetHexStartsWith(line.Offset, query)) return true;
             return false;
+        }
+
+        /// <summary>
+        /// Whether the offset as the view shows it (<c>0x</c> and at least four lower-case hex digits) contains
+        /// <paramref name="query"/> (<c>0x...</c>). Hex digits never contain an <c>x</c>, so the query can only match
+        /// at the start. Compares in place: a search runs this for every line (48,593 in a battle), and building the
+        /// offset's text per line took 26 ms (review B68).
+        /// </summary>
+        private static bool OffsetHexStartsWith(uint offset, string query)
+        {
+            int digits = 4;
+            while (digits < 8 && (offset >> (digits * 4)) != 0) digits++;
+            int want = query.Length - 2;
+            if (want > digits) return false;
+            for (int i = 0; i < want; i++)
+            {
+                int nibble = (int)((offset >> ((digits - 1 - i) * 4)) & 0xf);
+                char c = char.ToLowerInvariant(query[2 + i]);
+                char d = (char)(nibble < 10 ? '0' + nibble : 'a' + nibble - 10);
+                if (c != d) return false;
+            }
+            return true;
         }
     }
 }
