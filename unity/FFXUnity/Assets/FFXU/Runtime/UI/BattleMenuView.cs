@@ -551,6 +551,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void WalkAim()
         {
+            if (!_targeting || _shown?.Menus.BattleTarget == null) _aim.PickClosed();
             if (_aim.Want < 0) return;
             var host = GameHost.Instance;
             if (host == null) return;
