@@ -202,6 +202,41 @@ namespace FFXU.Runtime
             if (!FfxuKeys.TextFieldFocused())
             { Finish(false, "FfxuKeys.TextFieldFocused() was false while search TextField had focus"); yield break; }
 
+            // Review probe: the gate's cost with a text field focused in a watched panel (the walk it does every frame),
+            // and the real InputSystem path alone (state + text events, no UI Toolkit event sent by hand).
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                int free = 0;
+                for (int i = 0; i < 10000; i++)
+                {
+                    if (FfxuKeys.HotkeysFree(host)) free++;
+                    if (FfxuKeys.PressedFree(host, FfxuAction.RoomMap)) free++;
+                }
+                sw.Stop();
+                long alloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+                Say($"cost: 10000 x (HotkeysFree + PressedFree) with search focused = {sw.Elapsed.TotalMilliseconds:F3} ms " +
+                    $"({sw.Elapsed.TotalMilliseconds * 1000 / 20000:F3} us per call), {alloc} bytes allocated, free={free}");
+            }
+            if (GameSettings.Flag("hotkey-real-text"))
+            {
+                EnsureKeyboard();
+                _keys!.MakeCurrent();
+                foreach (var (key, ch) in new[] { (Key.M, 'm'), (Key.Minus, '-') })
+                {
+                    InputSystem.QueueStateEvent(_keys, new KeyboardState(key));
+                    InputSystem.QueueTextEvent(_keys, ch);
+                    for (int i = 0; i < 3; i++) yield return null;
+                    InputSystem.QueueStateEvent(_keys, new KeyboardState());
+                    for (int i = 0; i < 3; i++) yield return null;
+                }
+                for (int i = 0; i < 4; i++) yield return null;
+                Say($"real path: search holds '{graph.SearchField?.value}' after InputSystem state+text events only; " +
+                    $"room map open={roomMap.State.HoldsGame || MapView.Active}, FPS wish={FpsHud.Requested}, " +
+                    $"input={UnityEngine.InputSystem.InputSystem.settings.updateMode}");
+                graph.SearchField?.SetValueWithoutNotify("");
+            }
+
             bool fpsBefore = FpsHud.Requested;
             bool frameTimesBefore = overlay.IsShowing;
             bool audioBefore = AudioReplacements.Enabled;
