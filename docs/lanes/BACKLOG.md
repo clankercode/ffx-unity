@@ -499,11 +499,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## Effects
 
-- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). The texture the
-  game lays over the whole screen underwater (in battles and some cutscenes, Baaj with the Sahagin) goes, replaced by
-  a modern underwater look of our own: caustics on the world, depth fog and colour falling off with distance, light
-  shafts, particles drifting, a gentle refraction wobble. Both looks keep the game's (Classic keeps the overlay).
-  Supersedes "The underwater battle overlay stutters at high fps" below. Test with the owner's save 30
+- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
+  2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
+  draws our water (fog starts at 6 m). Classic and Off keep the game's. Owner check 52. Left: cost self-test recorded
+  the frame gap, not main-thread work; other scenes' overlay ids (S.S. Liki, Moonflow, Via Purifico, Gagazet); a
+  lighter Besaid fight; gate `--underwater-debug` on a dev build. Test with the owner's save 30
   (`.scratch/owner-2026-12-05/baaj-underwater/`).
 - **Every 3D animation smooth, never stepping at the game's 30 Hz** (owner, 2026-12-05: "ALL 3d animations like
   that should be converted / handled in a proper modern way"). Example: the rocks that fall in Baaj before the

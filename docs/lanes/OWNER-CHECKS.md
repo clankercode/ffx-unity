@@ -342,6 +342,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the way.
     Result:
 
+52. **Underwater look in Remastered** (lane R8; landed 2e032c8; in the first build after 047). In Remastered the
+    game's underwater overlay is gone in the Besaid fight and at Baaj, replaced by our water. The first 6 m stays
+    clear. Classic, and Underwater Off, keep the game's overlay. Settings › Graphics › Underwater. Fight the Besaid
+    underwater fight and walk your save 30 at Baaj. Say if the water is too dark, and if any scene still shows the
+    old overlay.
+    Result:
+
 ## Done
 
 (None yet.)
