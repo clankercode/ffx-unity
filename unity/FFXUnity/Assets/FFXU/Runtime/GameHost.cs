@@ -418,17 +418,23 @@ namespace FFXU.Runtime
         /// <summary>A view other than the PC menu holds the player's input (the setup flow, a dialog).</summary>
         internal bool Captured => _captors.Count != 0;
 
-        private readonly HashSet<object> _pausers = new();
+        private readonly PauseHolds _pausers = new();
+        /// <summary>Who holds the game (F12's status line: "still held by ...").</summary>
+        internal PauseHolds PauseHolds => _pausers;
         /// <summary>
         /// Holds the game at its frame boundary for <paramref name="owner"/> (the native pause is one shared flag): it
-        /// resumes only when every owner has let go, so one view never unpauses another's hold.
+        /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the set of
+        /// owners changed. Every view that pauses goes through this (lane B31: F12's "Pause updates" and the room map too);
+        /// only the self-tests and benchmarks, which run alone, call <see cref="FfxGame.SetPaused"/> directly.
         /// </summary>
-        internal bool HoldPause(object owner, bool on)
+        internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
+        /// <param name="refused">The game refused to change its native pause (<see cref="FfxGame.LastError"/> says why).</param>
+        internal bool HoldPause(object owner, bool on, out bool refused)
         {
-            bool changed = on ? _pausers.Add(owner) : _pausers.Remove(owner);
-            if (!changed || Game == null || !Started) return changed;
-            if (on ? _pausers.Count == 1 : _pausers.Count == 0) Game.SetPaused(on);
-            return true;
+            refused = false;
+            bool changed = _pausers.Set(owner, on, out bool flip);
+            if (flip && Game != null && Started) refused = !Game.SetPaused(on);
+            return changed;
         }
         /// <summary>Raised when the window gains or loses focus (after <c>--assume-focus</c> is applied).</summary>
         internal static event Action<bool>? FocusChanged;

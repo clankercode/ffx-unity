@@ -43,6 +43,8 @@ namespace FFXU.Runtime.RoomMap
 
         private readonly MapOpenState _state = new();
         private MapPauseClaim _claim;
+        /// <summary>The map's own hold on the game (lane B31): releasing it never unpauses another owner's hold.</summary>
+        private static readonly PauseHolds.Owner PauseOwner = new PauseHolds.Owner("the room map");
         private MapRenderer? _renderer;
         private MapSettings? _run;
         private bool _automated, _holding, _captured, _pauseRefused, _wasActive;
@@ -591,16 +593,24 @@ namespace FFXU.Runtime.RoomMap
         {
             bool want = _state.HoldsGame;
             if (!want && !_claim.Mine && !menu) { _claim.Update(false, false, false); return; }
+            var host = GameHost.Instance;
             switch (_claim.Update(want, menu, want && game.IsPaused))
             {
                 case MapPauseClaim.Action.Pause:
-                    if (!game.SetPaused(true) && !_pauseRefused)
+                    bool refused = true;
+                    if (host != null)
+                    {
+                        host.HoldPause(PauseOwner, true, out refused);
+                        // a hold the game did not take is let go, so the map asks again next time it opens
+                        if (refused) host.HoldPause(PauseOwner, false);
+                    }
+                    if (refused && !_pauseRefused)
                     {
                         _pauseRefused = true;
                         Debug.LogWarning($"ffx: map: the game did not take the pause ({game.LastError})");
                     }
                     break;
-                case MapPauseClaim.Action.Resume: game.SetPaused(false); break;
+                case MapPauseClaim.Action.Resume: host?.HoldPause(PauseOwner, false); break;
             }
         }
 
@@ -1086,8 +1096,8 @@ namespace FFXU.Runtime.RoomMap
 
         private void OnDestroy()
         {
-            var game = GameHost.Instance?.Game;
-            if (_claim.Mine && game != null) game.SetPaused(false);
+            // let go of the map's own hold (another owner's stays)
+            GameHost.Instance?.HoldPause(PauseOwner, false);
             if (_captured) GameHost.Instance?.Capture(this, false);
             _root?.RemoveFromHierarchy();
             if (_icons != null) { _icons.Release(); Destroy(_icons); }
