@@ -734,7 +734,8 @@ fn run_game(
             no_record: true,
             ..Default::default()
         },
-        real_clock: true,
+        // lane N3: the audit's runs step game time by the updates alone
+        real_clock: !crate::world_audit::enabled(),
         skip_opening: !native_opening,
         ..Default::default()
     };
@@ -791,6 +792,10 @@ fn run_game(
         }
     }));
     install_dispatcher(s, dispatcher.0, dispatcher.1);
+    // lane N3: last, so it hashes what every other observer published for the update
+    if let Some(bridge) = BRIDGE.get() {
+        crate::world_audit::observe(s, Arc::clone(bridge));
+    }
     {
         let speed = boot_speed
             .lock()
