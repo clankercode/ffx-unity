@@ -16,8 +16,8 @@ namespace FFXU.Runtime.UI.Battle
     /// a picture of the screen. It logs each avatar's framing (<see cref="BattlePortraits.Describe"/>) and how much of
     /// its disc the model fills. No command is given: the battle is left as it starts. Fails within 5 s once the battle
     /// stops progressing towards its first command window, and when any shown battler has no picture.
-    /// <c>--portrait-summon</c> (with <c>--party=HEX</c> putting Yuna in the battle) first has her summon her first
-    /// aeon, as the pose check does, and saves the pictures once the aeon's command window is open.
+    /// <c>--portrait-summon[=N]</c> (with <c>--party=HEX</c> putting Yuna in the battle) first has her summon her first
+    /// aeon (or the list's Nth, from 0), as the pose check does, and saves the pictures once the aeon's command window is open.
     /// <c>--portrait-clip=DIR</c> keeps every drawn frame (capped at 60 fps) from the battle's start to 2 s after the
     /// pictures as JPEGs, with each frame's update and real time in <c>DIR/frames.csv</c> (encode with
     /// <c>ffmpeg -framerate 60</c>; flip the rows when its first line says they are read bottom first).
@@ -29,6 +29,7 @@ namespace FFXU.Runtime.UI.Battle
         private uint _lastUpdate;
         private string _dir = "", _label = "";
         private bool _finish, _summon;
+        private int _aeon;
         private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0;
         private string _menuSeen = "";
         private double _nextTap;
@@ -52,7 +53,8 @@ namespace FFXU.Runtime.UI.Battle
             _dir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
             Directory.CreateDirectory(_dir);
             _label = (GameSettings.Arg("battle") ?? "3,0,0").Replace(',', '-');
-            _summon = GameSettings.Flag("portrait-summon");
+            _summon = GameSettings.Flag("portrait-summon") || GameSettings.Arg("portrait-summon") != null;
+            _aeon = int.TryParse(GameSettings.Arg("portrait-summon"), out int aeon) ? Math.Max(0, aeon) : 0;
             _started = Time.realtimeSinceStartupAsDouble;
             if (GameSettings.Arg("portrait-clip") is { } clip)
             {
@@ -149,7 +151,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (m.BattleTarget.Open) press = Confirm;
                     else if (m.BattleWindow != 0 && m.BattleIds.Length >= 2 && data.View.ActingActor == BattleView.NoActor)
                     {
-                        int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, data, "Summon")) : 0;
+                        int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, data, "Summon")) : Math.Min(_aeon, m.BattleIds.Length / 2 - 1);
                         press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
                     }
                     if (press == 0) break;

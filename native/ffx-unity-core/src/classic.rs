@@ -604,6 +604,23 @@ impl Classic {
         Some(serde_json::Value::Array(list).to_string())
     }
 
+    /// Lane B28: model `name`'s attachment points as JSON
+    /// (`ffx_import::Importer::character_points`: `[{"id", "kind", "element",
+    /// "offset"}]`, the `.chr`'s table that `Ch_OptposCalc` reads). Point 1 is
+    /// the head the game aims at; `element` is the bone it hangs on. `None`
+    /// without the archive.
+    #[must_use]
+    pub fn character_points(&self, name: &str) -> Option<String> {
+        let o = lock(&self.open).clone()?;
+        let list: Vec<serde_json::Value> = o
+            .importer
+            .character_points(name)
+            .iter()
+            .map(|p| serde_json::json!({"id": p.id, "kind": p.kind, "element": p.element, "offset": p.offset}))
+            .collect();
+        Some(serde_json::Value::Array(list).to_string())
+    }
+
     /// The developers' saves (`ffx_import::Importer::dev_saves`); empty
     /// without the archive.
     #[must_use]
