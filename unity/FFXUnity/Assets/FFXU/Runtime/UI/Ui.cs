@@ -27,6 +27,8 @@ namespace FFXU.Runtime.UI
         internal Cloister.CloisterView Cloister { get; private set; }
         internal NameEntryView NameEntry { get; private set; }
         internal FieldMenuView Field => _field;
+        /// <summary>For the checks: the field menu's backdrop is up.</summary>
+        internal bool FieldBackdropOpen => _fieldBackdrop != null && _fieldBackdrop.Open;
         internal AnywhereLoadView OwnedSaves => _saves;
         internal int OwnedSaveKind => _saveScreen;
         internal int DamageNumbers => _hud.VisibleNumbers;
@@ -35,6 +37,7 @@ namespace FFXU.Runtime.UI
         private bool _cjkLoaded;
         private readonly List<FontAsset> _fontFallbacks = new();
         private BattleHudView _hud;
+        private FieldMenuBackdrop _fieldBackdrop;
         private FieldMenuView _field;
         private SaveLoadView _legacySaves;
         private AnywhereLoadView _saves;
@@ -202,6 +205,8 @@ namespace FFXU.Runtime.UI
             InstallFonts(root);
             Flash = new FlashScreens();
             _hud = new BattleHudView(root);
+            // lane B30: under the field menu's windows, over the world (FieldMenuView adds its panels after this)
+            _fieldBackdrop = new FieldMenuBackdrop(root);
             _field = new FieldMenuView(root, this);
             Battle = new BattleMenuView(root, this);
             _legacySaves = new SaveLoadView(root, this);
@@ -355,7 +360,11 @@ namespace FFXU.Runtime.UI
                 Show(_saveNoticeBox, false);
                 ClearNoticePicture();
             }
-            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0)
+            {
+                _fieldBackdrop?.Tick(false);
+                return;
+            }
             // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
             TickPickups(host, game);
             try
@@ -374,7 +383,11 @@ namespace FFXU.Runtime.UI
                     _opening.Tick(host, game, Flash, now);
                 }
                 Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
-                if (host.StartupPackPending || host.View.Current is not { } s) return;
+                if (host.StartupPackPending || host.View.Current is not { } s)
+                {
+                    _fieldBackdrop.Tick(false);
+                    return;
+                }
                 if (_heldNotice != null && PictureUp)
                 {
                     ShowSaveNotice(_heldNotice, _heldSeconds);
@@ -440,6 +453,11 @@ namespace FFXU.Runtime.UI
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
+                // lane B30: the field menu's backdrop, under its windows. It waits for the Esc menu's warm-up (the
+                // two share the one capture) and steps aside while the Esc menu, a save screen or name entry is up.
+                bool fieldMenuOverlay = Pause.Blocking || _saveScreen != 0 || NameEntry.Open;
+                _fieldBackdrop.Tick(Pause.Warm && FieldMenuBackdrop.Shows(s, GameSettings.ForceClassic, fieldMenuOverlay),
+                    fieldMenuOverlay);
                 // Game message windows are added to the root as they appear, so they would paint over the menu.
                 // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
                 // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
@@ -805,6 +823,7 @@ namespace FFXU.Runtime.UI
             if (_saveNoticePicture?.image is Texture2D picture) Destroy(picture);
             if (Instance == this) Instance = null;
             Cloister?.Dispose();
+            _fieldBackdrop?.Dispose();
             Pause?.Dispose();
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);

@@ -19,7 +19,9 @@
  *     52 u8 list open           53 i8 level             54 u8 kind (1 target)  55 u8 window kind
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
  *     58 u8 rows shown          59 u8 number part (2 item count, 4 MP, 5 HP, 6 MP; 0 none)
- *     60 i16 first entry shown  62 i16 cursor           64 u16 cells L         66 u8 cell bytes (8)
+ *     60 i16 first entry shown  62 i16 cursor           64 u16 cells L         66 u8 cell bytes (12)
+ *     67 u8 the page the list is under (lane B28): level 1's window kind (0xc the left page,
+ *        0xd the right one, another a main page command's list), 0 at the main page
  *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
@@ -28,7 +30,8 @@
  *      8 u8 CTB                  9 u8 name bytes        10 u8 ticks per action rank
  *     12 u8[40] name, the game's encoding (ffxu_decode_text)
  *     52 u8 Overdrive gauge      53 u8 the gauge's full mark
- *     54 u8 MsCheckLeftWindow (party): 1 a Trigger Command on offer, 2 an Overdrive it can pay
+ *     54 u8 MsCheckLeftWindow (party): 1 a Trigger Command on offer, 2 an Overdrive it can pay;
+ *        4 its right page lists a command (Right on the main page opens it; lane B28)
  *     55 u8 1: the head point below is set (lane B28)
  *     56 f32[3] its model's head: optional position 1 (Ch_OptposGet(chr, 1), as
  *        MsGetChrHeadPos reads it), field space (y down)
@@ -45,9 +48,11 @@
  *      0 u16 id (0x5000 + slot)  2 u16 name record      4 u8 in use (0: a free slot)
  *      5 u8 flags                6 u8 owner             7 u8 worn by (0xff nobody)
  *   A row's name: ffxu_weapon_name(name record | owner << 16 | kana << 24).
- *   L cells of the open list (8 bytes), last:
+ *   L cells of the open list (12 bytes; a reader takes byte 66's size, 8 before lane B28), last:
  *      0 u16 id (0xff an empty cell)  2 i8 TOCheckBtlCommandUse (below 0 greyed, -4 not drawn)
  *      3 u8 1 has a number, 2 costs Overdrive gauge  4 u32 the number the game draws at the cell's right
+ *      8 u32 a piece of gear's name record (the Weapon and Armor lists' 0x5000 + slot): name record |
+ *        owner << 16 | kana << 24 | 1 << 31, for ffxu_weapon_name without bit 31; 0 for any other cell
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
