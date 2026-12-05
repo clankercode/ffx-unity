@@ -74,7 +74,7 @@ namespace FFXU.Runtime.DebugTools
     {
         public const float HeaderHeight = 28f;
         private const float PadX = 26f;
-        private const float PadTop = 44f;
+        private const float PadTop = 58f;
         private const float PadBottom = 24f;
         private const float NodeSpacing = 54f;
         private const float MinBoxWidth = 176f;
@@ -144,7 +144,7 @@ namespace FFXU.Runtime.DebugTools
             int n = Math.Max(1, roomCount);
             int cols = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(n * 1.35)));
             int rows = Math.Max(1, (int)Math.Ceiling((double)n / cols));
-            float titleMinW = Math.Max(MinBoxWidth, title.Length * 13.5f + 48f);
+            float titleMinW = Math.Max(MinBoxWidth, title.Length * 18.0f + 56f);
             float w = Math.Max(titleMinW, cols * NodeSpacing + PadX * 2f);
             float h = Math.Max(MinBoxHeight, rows * NodeSpacing + PadTop + PadBottom);
             return new Vector2(w, h);
