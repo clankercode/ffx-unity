@@ -1,0 +1,751 @@
+// FFXU (lane B62, lua-mods): loads Lua mods into sandboxes and runs their handlers.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using MoonSharp.Interpreter;
+
+namespace FFXU.Modding
+{
+    /// <summary>The events a mod can handle (<c>ffxu.on(name, fn)</c>), in the API's names.</summary>
+    public enum ModEvent { Update, Frame, MapLoaded, BattleStart, BattleEnd, MenuOpened }
+
+    /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
+    public interface IModServices
+    {
+        /// <summary>A line for the player log, from the mod (or about it when <paramref name="error"/>).</summary>
+        void Log(string modId, string text, bool error);
+        /// <summary>A toast over the game.</summary>
+        void Toast(string modId, string text, bool error);
+        /// <summary>The mod's overlay panel; a null title removes it.</summary>
+        void SetPanel(string modId, string title, IReadOnlyList<string> lines);
+        /// <summary>The game speed (×0.25 to ×8). Null when done, else why not.</summary>
+        string RequestSpeed(double speed);
+        /// <summary>Holds (or lets go of) the game for <paramref name="owner"/>. Null when done, else why not.</summary>
+        string RequestPause(object owner, bool on);
+        /// <summary>A quick save. Null when it started, else why not.</summary>
+        string RequestQuickSave();
+    }
+
+    /// <summary>
+    /// The Lua mods of one folder (docs/modding.md): each mod in its own MoonSharp <see cref="Script"/> with the sandboxed
+    /// API version 1 (<c>ffxu.*</c>), its handlers called in load order (by id) and within a mod in the order registered,
+    /// each call under a time budget (<see cref="ModBudget"/>). A mod that fails (a bad mod.toml, a script error, a call
+    /// over its budget) is stopped and keeps its error; the others run on. Main thread only; no Unity types, so the
+    /// EditMode tests drive it directly.
+    /// </summary>
+    public sealed class ModHost
+    {
+        /// <summary>Budgets in milliseconds: loading a mod (its main chunk), a frame handler, any other handler.</summary>
+        public static double LoadBudgetMs = 100, FrameBudgetMs = 2, EventBudgetMs = 4;
+        /// <summary>Log lines a mod may write per second (the rest are dropped, with one line saying so).</summary>
+        public const int LogLinesPerSecond = 50;
+        public const int PanelLines = 16, PanelLineLength = 120, TitleLength = 64, ToastLength = 120;
+        public const int MaxStringLength = 1 << 20, MaxUnpack = 8192, MaxCallDepth = 32, MaxSortDepth = 4;
+        public const string SettingsFile = "settings.toml";
+
+        internal static readonly string[] EventNames = { "update", "frame", "map_loaded", "battle_start", "battle_end", "menu_opened" };
+        private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
+            | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
+            | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
+        private static readonly Regex ModuleName = new Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$", RegexOptions.CultureInvariant);
+
+        // Read-only views: an empty table whose metatable reads through to the data (and is locked).
+        private const string Prelude = @"
+local setmetatable, error, next, ipairs = setmetatable, error, next, ipairs
+return function(t, what)
+  return setmetatable({}, {
+    __index = t,
+    __newindex = function() error(what .. ' is read-only', 2) end,
+    __len = function() return #t end,
+    __pairs = function() return next, t, nil end,
+    __ipairs = function() return ipairs(t) end,
+    __metatable = false,
+  })
+end";
+
+        public sealed class Mod
+        {
+            public string Id = "", Folder = "", Name = "", Version = "";
+            public ModManifest Manifest;
+            /// <summary>The player's choice (or the manifest's default): run it or not.</summary>
+            public bool Enabled;
+            /// <summary>Loaded and running (enabled and not failed).</summary>
+            public bool Running;
+            /// <summary>Why it stopped, or "" (cleared by a reload).</summary>
+            public string Error = "";
+            internal Script Script;
+            internal readonly ModBudget Budget = new ModBudget();
+            internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
+            internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
+            internal Table State, Leader, PartyData;
+            internal readonly List<Table> Members = new List<Table>();
+            internal readonly ModState Pushed = new ModState();
+            internal bool PushedOnce, PauseHeld, HandlersDirty;
+            internal DynValue ReadOnly;
+            internal int LogSecond = -1, LogLines, SortDepth;
+            internal readonly DynValue[] Args0 = new DynValue[0], Args1 = new DynValue[1], Args2 = new DynValue[2];
+            /// <summary>The number of handlers registered now, all events (for the tests).</summary>
+            public int HandlerCount { get { int n = 0; foreach (var h in Handlers) if (h != null) foreach (var f in h) if (f != null) n++; return n; } }
+        }
+
+        private readonly IModServices _services;
+        private readonly ModState _state;
+        private readonly List<Mod> _mods = new List<Mod>();
+        private readonly Func<string, bool?> _choice;
+        private Func<double> _clock;
+
+        /// <summary>Goes up whenever a mod is loaded, unloaded, stopped or toggled (the Mods page rebuilds).</summary>
+        public int Version { get; private set; }
+        public IReadOnlyList<Mod> Mods => _mods;
+        public string Folder { get; private set; } = "";
+        public ModState State => _state;
+
+        /// <param name="choice">The player's choice for a mod id: true on, false off, null for its mod.toml's own.</param>
+        /// <param name="clock">Seconds, for the log's rate limit (the realtime clock in the game).</param>
+        public ModHost(IModServices services, ModState state, Func<string, bool?> choice = null, Func<double> clock = null)
+        {
+            _services = services;
+            _state = state ?? new ModState();
+            _choice = choice ?? (_ => null);
+            _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
+        }
+
+        public Mod Find(string id)
+        {
+            foreach (var m in _mods) if (m.Id == id) return m;
+            return null;
+        }
+
+        /// <summary>Unloads everything, then loads every mod folder of <paramref name="folder"/> in id order.</summary>
+        public void LoadAll(string folder)
+        {
+            UnloadAll();
+            Folder = folder ?? "";
+            if (Folder.Length == 0 || !Directory.Exists(Folder)) { Version++; return; }
+            var ids = new List<string>();
+            foreach (var dir in Directory.GetDirectories(Folder))
+            {
+                string id = Path.GetFileName(dir);
+                if (id.StartsWith(".", StringComparison.Ordinal)) continue;
+                ids.Add(id);
+            }
+            ids.Sort(StringComparer.Ordinal);
+            foreach (var id in ids) Load(id);
+            Version++;
+        }
+
+        public void UnloadAll()
+        {
+            foreach (var m in _mods) Stop(m);
+            _mods.Clear();
+            Version++;
+        }
+
+        /// <summary>Reads (again) the mod in folder <paramref name="id"/>: the old one is stopped first (its handlers, panel
+        /// and pause go), and a folder that is gone takes the mod off the list.</summary>
+        public Mod Reload(string id)
+        {
+            var old = Find(id);
+            if (old != null) { Stop(old); _mods.Remove(old); }
+            Version++;
+            return Directory.Exists(Path.Combine(Folder, id)) ? Load(id) : null;
+        }
+
+        /// <summary>The player switched a mod on or off (the choice is already where <c>choice</c> reads it): it is loaded
+        /// again or stopped at once.</summary>
+        public void SetEnabled(string id, bool on)
+        {
+            var m = Find(id);
+            if (m == null) return;
+            if (on) { Reload(id); return; }
+            Stop(m);
+            m.Enabled = false;
+            m.Error = "";
+            Version++;
+        }
+
+        private Mod Load(string id)
+        {
+            var m = new Mod { Id = id, Name = id, Folder = Path.Combine(Folder, id) };
+            int at = 0;
+            while (at < _mods.Count && string.CompareOrdinal(_mods[at].Id, id) < 0) at++;
+            _mods.Insert(at, m);
+            Version++;
+            string manifestPath = Path.Combine(m.Folder, ModManifest.FileName);
+            if (!File.Exists(manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "no mod.toml in the folder"); }
+            if (!IsInsideFolder(m.Folder, manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml points outside the mod's folder"); }
+            string text;
+            try { text = File.ReadAllText(manifestPath); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml: " + e.Message); }
+            m.Manifest = ModManifest.Parse(text, id, out string error);
+            if (m.Manifest == null) { m.Enabled = _choice(id) ?? true; return Fail(m, error); }
+            m.Name = m.Manifest.Name;
+            m.Version = m.Manifest.Version;
+            m.Enabled = _choice(id) ?? m.Manifest.Enabled;
+            if (!m.Enabled) return m;
+            if (!ReadScript(m, m.Manifest.Entry, out string source, out error)) return Fail(m, error);
+            Dictionary<string, object> settings;
+            try { settings = Settings(m); }
+            catch (MiniToml.ParseError e) { return Fail(m, SettingsFile + " " + e.Message); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return Fail(m, SettingsFile + ": " + e.Message); }
+            try { Sandbox(m, settings); }
+            catch (InterpreterException e) { return Fail(m, "sandbox: " + Message(e)); }
+            m.Running = true;
+            PushState(m);
+            DynValue chunk;
+            try { chunk = m.Script.LoadString(source, null, id + "/" + m.Manifest.Entry); }
+            catch (InterpreterException e) { return Fail(m, Message(e)); }
+            Invoke(m, chunk, m.Args0, LoadBudgetMs, "loading");
+            if (m.Running) _services.Log(id, $"loaded {m.Name} {m.Version} (mod API {m.Manifest.Api})", false);
+            return m;
+        }
+
+        private static Dictionary<string, object> Settings(Mod m)
+        {
+            var merged = new Dictionary<string, object>(m.Manifest.Settings, StringComparer.Ordinal);
+            string path = Path.Combine(m.Folder, SettingsFile);
+            if (File.Exists(path))
+            {
+                if (!IsInsideFolder(m.Folder, path)) throw new IOException("points outside the mod's folder");
+                foreach (var kv in MiniToml.Parse(File.ReadAllText(path))) merged[kv.Key] = kv.Value;
+            }
+            return merged;
+        }
+
+        private static bool ReadScript(Mod m, string relative, out string source, out string error)
+        {
+            source = null;
+            if (!ModManifest.SafeScriptPath(relative)) { error = $"'{relative}' is not a .lua file inside the mod's folder"; return false; }
+            string path = Path.Combine(m.Folder, relative.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(path)) { error = $"{relative} is missing"; return false; }
+            if (!IsInsideFolder(m.Folder, path)) { error = $"{relative}: points outside the mod's folder"; return false; }
+            try { source = File.ReadAllText(path); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { error = relative + ": " + e.Message; return false; }
+            // text only: never a precompiled chunk (Lua's own or MoonSharp's dump)
+            if (source.StartsWith("\u001bLua", StringComparison.Ordinal) || source.StartsWith(MoonSharp.Interpreter.CoreLib.StringModule.BASE64_DUMP_HEADER, StringComparison.Ordinal))
+            { error = relative + ": compiled chunks are not loaded, only Lua source"; return false; }
+            error = null;
+            return true;
+        }
+
+        /// <summary>True only when <paramref name="filePath"/> resolves to a real path strictly inside <paramref name="folder"/>,
+        /// refusing file or directory symlinks that escape the mod's folder.</summary>
+        public static bool IsInsideFolder(string folder, string filePath)
+        {
+            if (string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(filePath)) return false;
+            if (Path.DirectorySeparatorChar == '/')
+            {
+                try
+                {
+                    string realFolder = RealPathUnix(folder);
+                    string realFile = RealPathUnix(filePath);
+                    if (realFolder == null || realFile == null) return false;
+                    if (realFolder.Length > 1 && realFolder[realFolder.Length - 1] == '/')
+                        realFolder = realFolder.TrimEnd('/');
+                    if (realFolder == "/") return realFile.Length > 1 && realFile[0] == '/';
+                    return realFile.Length > realFolder.Length
+                        && realFile.StartsWith(realFolder, StringComparison.Ordinal)
+                        && realFile[realFolder.Length] == '/';
+                }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
+                {
+                    return NoReparseEscape(folder, filePath);
+                }
+            }
+            return NoReparseEscape(folder, filePath);
+        }
+
+        private static bool NoReparseEscape(string folder, string filePath)
+        {
+            try
+            {
+                string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string full = Path.GetFullPath(filePath);
+                var cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (full.Length <= root.Length || !full.StartsWith(root, cmp) || full[root.Length] != Path.DirectorySeparatorChar)
+                    return false;
+                string cur = full;
+                while (cur.Length > root.Length)
+                {
+                    if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0) return false;
+                    string parent = Path.GetDirectoryName(cur);
+                    if (string.IsNullOrEmpty(parent) || parent.Length >= cur.Length) break;
+                    cur = parent;
+                }
+                return true;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        private static string RealPathUnix(string path)
+        {
+            IntPtr real = realpath(path, IntPtr.Zero);
+            if (real == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStringUTF8(real); }
+            finally { free(real); }
+        }
+
+        [DllImport("libc", EntryPoint = "realpath", CharSet = CharSet.Ansi, ExactSpelling = true)]
+        private static extern IntPtr realpath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr resolved);
+        [DllImport("libc", EntryPoint = "free", ExactSpelling = true)]
+        private static extern void free(IntPtr pointer);
+
+        // ---- the sandbox and API version 1 -------------------------------------------------------------------------
+
+        private void Sandbox(Mod m, Dictionary<string, object> settings)
+        {
+            var script = new Script(Modules);
+            script.Options.DebugPrint = s => ModLog(m, s);
+            script.Options.MaxStringLength = MaxStringLength;
+            script.Options.NativeStepCheck = m.Budget.Check;
+            script.Options.MaxCallDepth = MaxCallDepth;
+            script.AttachDebugger(m.Budget);
+            m.Script = script;
+            var g = script.Globals;
+            // no garbage collection on demand (a forced full GC is a long frame), no byte-code dumps, no file loading
+            g.Remove("collectgarbage");
+            if (g.Get("string").Table is Table str)
+            {
+                str.Remove("dump");
+                str.Set("rep", DynValue.NewCallback(StringRep, "rep"));
+            }
+            // rawset and mutating table.* helpers would write past a read-only view's __newindex: refused on protected tables
+            var rawset = g.Get("rawset");
+            g.Set("rawset", DynValue.NewCallback((c, a) =>
+            {
+                DenyReadOnly(a[0], "rawset");
+                return c.GetScript().Call(rawset, a.GetArray());
+            }, "rawset"));
+            if (g.Get("table").Table is Table tbl)
+            {
+                GuardTableMutator(tbl, "insert");
+                GuardTableMutator(tbl, "remove");
+                var origSort = tbl.Get("sort");
+                if (!origSort.IsNil())
+                {
+                    tbl.Set("sort", DynValue.NewCallback((c, a) =>
+                    {
+                        DenyReadOnly(a[0], "table.sort");
+                        if (m.SortDepth >= MaxSortDepth)
+                            throw new ScriptRuntimeException("table.sort: too deeply nested");
+                        m.SortDepth++;
+                        try { return c.GetScript().Call(origSort, a.GetArray()); }
+                        finally { m.SortDepth--; }
+                    }, "sort"));
+                }
+                tbl.Set("concat", DynValue.NewCallback((c, a) => TableConcat(m, c, a), "concat"));
+                var origUnpack = tbl.Get("unpack");
+                if (!origUnpack.IsNil())
+                {
+                    var safeUnpack = DynValue.NewCallback((c, a) => TableUnpack(origUnpack, c, a), "unpack");
+                    tbl.Set("unpack", safeUnpack);
+                    if (!g.Get("unpack").IsNil()) g.Set("unpack", safeUnpack);
+                }
+            }
+            g.Set("print", DynValue.NewCallback((c, a) => { ModLog(m, Join(a)); return DynValue.Nil; }, "print"));
+            g.Set("require", DynValue.NewCallback((c, a) => Require(m, a), "require"));
+            m.Budget.Begin(LoadBudgetMs);
+            try { m.ReadOnly = script.Call(script.LoadString(Prelude, null, "ffxu/prelude")); }
+            finally { m.Budget.End(); }
+
+            var ffxu = new Table(script);
+            ffxu.Set("api", DynValue.NewNumber(ModManifest.CurrentApi));
+            ffxu.Set("id", DynValue.NewString(m.Id));
+            ffxu.Set("name", DynValue.NewString(m.Name));
+            ffxu.Set("version", DynValue.NewString(m.Version));
+            ffxu.Set("log", DynValue.NewCallback((c, a) => { ModLog(m, Join(a)); return DynValue.Nil; }, "log"));
+            ffxu.Set("on", DynValue.NewCallback((c, a) => On(m, a), "on"));
+            ffxu.Set("off", DynValue.NewCallback((c, a) => Off(m, a), "off"));
+
+            m.State = new Table(script);
+            m.Leader = new Table(script);
+            m.PartyData = new Table(script);
+            m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
+            m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
+            ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
+
+            var ui = new Table(script);
+            ui.Set("panel", DynValue.NewCallback((c, a) => Panel(m, a), "panel"));
+            ui.Set("hide_panel", DynValue.NewCallback((c, a) => { _services.SetPanel(m.Id, null, null); return DynValue.Nil; }, "hide_panel"));
+            ui.Set("toast", DynValue.NewCallback((c, a) => { _services.Toast(m.Id, Clip(a.AsType(0, "toast", DataType.String).String, ToastLength), false); return DynValue.Nil; }, "toast"));
+            ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
+
+            var request = new Table(script);
+            request.Set("speed", DynValue.NewCallback((c, a) => Answer(_services.RequestSpeed(a.AsType(0, "speed", DataType.Number).Number)), "speed"));
+            request.Set("pause", DynValue.NewCallback((c, a) => Pause(m, a.AsType(0, "pause", DataType.Boolean).Boolean), "pause"));
+            request.Set("quick_save", DynValue.NewCallback((c, a) => Answer(_services.RequestQuickSave()), "quick_save"));
+            ffxu.Set("request", ReadOnly(m, request, "ffxu.request"));
+
+            ffxu.Set("settings", ToLuaReadOnly(m, settings, "ffxu.settings"));
+            g.Set("ffxu", ReadOnly(m, ffxu, "ffxu"));
+        }
+
+        private static void DenyReadOnly(DynValue v, string what)
+        {
+            if (v.Type == DataType.Table && v.Table.MetaTable is Table meta && meta.RawGet("__metatable") != null)
+                throw new ScriptRuntimeException($"{what}: the table is read-only");
+        }
+
+        private static void GuardTableMutator(Table tbl, string name)
+        {
+            var original = tbl.Get(name);
+            if (original.IsNil()) return;
+            tbl.Set(name, DynValue.NewCallback((c, a) =>
+            {
+                DenyReadOnly(a[0], "table." + name);
+                return c.GetScript().Call(original, a.GetArray());
+            }, name));
+        }
+
+        private DynValue ReadOnly(Mod m, Table data, string what)
+        {
+            m.Budget.Begin(LoadBudgetMs);
+            try { return m.Script.Call(m.ReadOnly, DynValue.NewTable(data), DynValue.NewString(what)); }
+            finally { m.Budget.End(); }
+        }
+
+        private DynValue ToLuaReadOnly(Mod m, object value, string what)
+        {
+            switch (value)
+            {
+                case string s: return DynValue.NewString(s);
+                case long l: return DynValue.NewNumber(l);
+                case double d: return DynValue.NewNumber(d);
+                case bool b: return DynValue.NewBoolean(b);
+                case List<object> list:
+                {
+                    var t = new Table(m.Script);
+                    for (int i = 0; i < list.Count; i++) t.Set(i + 1, ToLuaReadOnly(m, list[i], what));
+                    return ReadOnly(m, t, what);
+                }
+                case Dictionary<string, object> dict:
+                {
+                    var t = new Table(m.Script);
+                    foreach (var kv in dict) t.Set(kv.Key, ToLuaReadOnly(m, kv.Value, what + "." + kv.Key));
+                    return ReadOnly(m, t, what);
+                }
+                default: return DynValue.Nil;
+            }
+        }
+
+        private static DynValue StringRep(ScriptExecutionContext c, CallbackArguments a)
+        {
+            string s = a.AsType(0, "rep", DataType.String).String;
+            double n = a.AsType(1, "rep", DataType.Number).Number;
+            var sepValue = a.AsType(2, "rep", DataType.String, true);
+            string sep = sepValue.IsNil() ? "" : sepValue.String;
+            if (double.IsNaN(n)) throw new ScriptRuntimeException("string.rep: count must be a number");
+            if (s.Length == 0 && sep.Length == 0 || n < 1) return DynValue.NewString("");
+            if (double.IsPositiveInfinity(n)) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
+            double size = n * s.Length + (n - 1) * sep.Length;
+            if (!(size <= MaxStringLength)) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
+            int count = (int)n;
+            var b = new StringBuilder((int)size);
+            for (int i = 0; i < count; i++) { if (i != 0) b.Append(sep); b.Append(s); }
+            return DynValue.NewString(b.ToString());
+        }
+
+        private static int TableLength(ScriptExecutionContext c, DynValue vlist)
+        {
+            DynValue meta = c.GetMetamethod(vlist, "__len");
+            if (meta == null) return vlist.Table.Length;
+            double? len = c.GetScript().Call(meta, vlist).CastToNumber();
+            if (len == null) throw new ScriptRuntimeException("object length is not a number");
+            return (int)len.Value;
+        }
+
+        private static DynValue TableConcat(Mod m, ScriptExecutionContext c, CallbackArguments a)
+        {
+            DynValue vlist = a.AsType(0, "concat", DataType.Table, false);
+            DynValue vsep = a.AsType(1, "concat", DataType.String, true);
+            DynValue vstart = a.AsType(2, "concat", DataType.Number, true);
+            DynValue vend = a.AsType(3, "concat", DataType.Number, true);
+            Table list = vlist.Table;
+            string sep = vsep.IsNil() ? "" : vsep.String;
+            int start = vstart.IsNilOrNan() ? 1 : (int)vstart.Number;
+            int end = vend.IsNilOrNan() ? TableLength(c, vlist) : (int)vend.Number;
+            if (end < start) return DynValue.NewString("");
+            var sb = new StringBuilder();
+            int steps = 0;
+            for (int i = start; i <= end; i++)
+            {
+                if ((++steps & 255) == 0) m.Budget.Check();
+                DynValue v = list.Get(i);
+                if (v.Type != DataType.Number && v.Type != DataType.String)
+                    throw new ScriptRuntimeException("invalid value ({1}) at index {0} in table for 'concat'", i, v.Type.ToLuaTypeString());
+                string s = v.ToPrintString();
+                long add = (i != start ? (long)sep.Length : 0) + s.Length;
+                if ((long)sb.Length + add > MaxStringLength)
+                    throw new ScriptRuntimeException("table.concat: the result would be over 1 MiB");
+                if (i != start) sb.Append(sep);
+                sb.Append(s);
+            }
+            return DynValue.NewString(sb.ToString());
+        }
+
+        private static DynValue TableUnpack(DynValue original, ScriptExecutionContext c, CallbackArguments a)
+        {
+            DynValue vlist = a.AsType(0, "unpack", DataType.Table, false);
+            DynValue vi = a.AsType(1, "unpack", DataType.Number, true);
+            DynValue vj = a.AsType(2, "unpack", DataType.Number, true);
+            if (!vi.IsNil() && (double.IsNaN(vi.Number) || double.IsInfinity(vi.Number))
+                || !vj.IsNil() && (double.IsNaN(vj.Number) || double.IsInfinity(vj.Number)))
+                throw new ScriptRuntimeException("table.unpack: index out of range");
+            long ii = vi.IsNil() ? 1 : (long)vi.Number;
+            long ij = vj.IsNil() ? TableLength(c, vlist) : (long)vj.Number;
+            if (ij >= ii && ij - ii + 1 > MaxUnpack)
+                throw new ScriptRuntimeException($"table.unpack: too many results to unpack (max {MaxUnpack})");
+            return c.GetScript().Call(original, a.GetArray());
+        }
+
+        private DynValue Require(Mod m, CallbackArguments a)
+        {
+            string name = a.AsType(0, "require", DataType.String).String;
+            if (!ModuleName.IsMatch(name)) throw new ScriptRuntimeException($"require: '{name}' is not a module name (letters, digits, _ and dots)");
+            if (m.Required.TryGetValue(name, out var done))
+                return done ?? throw new ScriptRuntimeException($"require: '{name}' requires itself (a loop)");
+            string relative = name.Replace('.', '/') + ".lua";
+            if (!ReadScript(m, relative, out string source, out string error)) throw new ScriptRuntimeException("require: " + error);
+            var chunk = m.Script.LoadString(source, null, m.Id + "/" + relative);
+            m.Required[name] = null; // loading: a require of it from inside is a loop
+            DynValue result;
+            try { result = m.Script.Call(chunk).ToScalar(); }
+            catch { m.Required.Remove(name); throw; }
+            if (result.IsNil()) result = DynValue.True;
+            m.Required[name] = result;
+            return result;
+        }
+
+        private static int EventIndex(string name)
+        {
+            for (int i = 0; i < EventNames.Length; i++) if (EventNames[i] == name) return i;
+            return -1;
+        }
+
+        private DynValue On(Mod m, CallbackArguments a)
+        {
+            string name = a.AsType(0, "on", DataType.String).String;
+            var fn = a[1];
+            if (fn.Type != DataType.Function && fn.Type != DataType.ClrFunction) throw new ScriptRuntimeException("ffxu.on: the handler must be a function");
+            int e = EventIndex(name);
+            if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
+            (m.Handlers[e] ??= new List<DynValue>()).Add(fn);
+            return DynValue.Nil;
+        }
+
+        private DynValue Off(Mod m, CallbackArguments a)
+        {
+            string name = a.AsType(0, "off", DataType.String).String;
+            var fn = a[1];
+            if (fn.Type != DataType.Function && fn.Type != DataType.ClrFunction) throw new ScriptRuntimeException("ffxu.off: the handler must be a function");
+            int e = EventIndex(name);
+            if (e < 0) throw new ScriptRuntimeException($"ffxu.off: no event '{name}'");
+            var list = m.Handlers[e];
+            if (list == null) return DynValue.False;
+            for (int i = 0; i < list.Count; i++)
+                if (list[i] != null && list[i].Equals(fn)) { list[i] = null; m.HandlersDirty = true; return DynValue.True; }
+            return DynValue.False;
+        }
+
+        private readonly List<string> _lines = new List<string>();
+
+        private DynValue Panel(Mod m, CallbackArguments a)
+        {
+            string title = Clip(a.AsType(0, "panel", DataType.String).String, TitleLength);
+            var body = a[1];
+            _lines.Clear();
+            if (body.Type == DataType.String) foreach (var line in body.String.Split('\n')) Add(line);
+            else if (body.Type == DataType.Table)
+                for (int i = 1; i <= body.Table.Length && _lines.Count < PanelLines; i++) Add(body.Table.Get(i).ToPrintString());
+            else if (!body.IsNil()) throw new ScriptRuntimeException("ffxu.ui.panel: the lines must be a table of strings or one string");
+            _services.SetPanel(m.Id, title, _lines);
+            return DynValue.Nil;
+
+            void Add(string line) { if (_lines.Count < PanelLines) _lines.Add(Clip(line, PanelLineLength)); }
+        }
+
+        private DynValue Pause(Mod m, bool on)
+        {
+            string refused = _services.RequestPause(m, on);
+            if (refused == null) m.PauseHeld = on;
+            return Answer(refused);
+        }
+
+        private static DynValue Answer(string refused) =>
+            refused == null ? DynValue.True : DynValue.NewTuple(DynValue.False, DynValue.NewString(refused));
+
+        private static string Clip(string s, int most) => s == null ? "" : s.Length <= most ? s : s.Substring(0, most - 1) + "…";
+
+        private static string Join(CallbackArguments a)
+        {
+            if (a.Count == 1) return a[0].ToPrintString();
+            var b = new StringBuilder();
+            for (int i = 0; i < a.Count; i++) { if (i > 0) b.Append('\t'); b.Append(a[i].ToPrintString()); }
+            return b.ToString();
+        }
+
+        private void ModLog(Mod m, string text)
+        {
+            int second = (int)_clock();
+            if (second != m.LogSecond) { m.LogSecond = second; m.LogLines = 0; }
+            if (++m.LogLines > LogLinesPerSecond)
+            {
+                if (m.LogLines == LogLinesPerSecond + 1) _services.Log(m.Id, $"more than {LogLinesPerSecond} lines this second: the rest are dropped", true);
+                return;
+            }
+            _services.Log(m.Id, Clip(text, 2000), false);
+        }
+
+        // ---- running ------------------------------------------------------------------------------------------------
+
+        /// <summary>Whether any running mod handles <paramref name="e"/> (a frame event costs nothing without one).</summary>
+        public bool Handles(ModEvent e)
+        {
+            foreach (var m in _mods) if (m.Running && m.Handlers[(int)e] is { Count: > 0 }) return true;
+            return false;
+        }
+
+        public void Fire(ModEvent e) => Fire(e, DynValue.Nil, DynValue.Nil, 0);
+        public void Fire(ModEvent e, double a) => Fire(e, DynValue.NewNumber(a), DynValue.Nil, 1);
+        public void Fire(ModEvent e, double a, string b) => Fire(e, DynValue.NewNumber(a), DynValue.NewString(b ?? ""), 2);
+        public void Fire(ModEvent e, string a) => Fire(e, DynValue.NewString(a ?? ""), DynValue.Nil, 1);
+
+        private void Fire(ModEvent e, DynValue a, DynValue b, int count)
+        {
+            int index = (int)e;
+            double budget = e == ModEvent.Frame ? FrameBudgetMs : EventBudgetMs;
+            string what = EventNames[index];
+            for (int i = 0; i < _mods.Count; i++)
+            {
+                var m = _mods[i];
+                var list = m.Handlers[index];
+                if (!m.Running || list == null || list.Count == 0) continue;
+                PushState(m);
+                var args = count == 0 ? m.Args0 : count == 1 ? m.Args1 : m.Args2;
+                if (count > 0) args[0] = a;
+                if (count > 1) args[1] = b;
+                int n = list.Count; // handlers added during the dispatch run from the next one
+                for (int h = 0; h < n && m.Running; h++)
+                    if (list[h] is { } fn) Invoke(m, fn, args, budget, what);
+                if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+            }
+        }
+
+        private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)
+        {
+            m.Budget.Begin(budgetMs);
+            try
+            {
+                m.Script.Call(fn, args);
+                if (m.Budget.Tripped) Fail(m, Describe(m, null, what));
+            }
+            catch (InterpreterException e) { Fail(m, Describe(m, e, what)); }
+            catch (Exception e) { Fail(m, $"{what}: {e.GetType().Name}: {e.Message}"); }
+            finally { m.Budget.End(); }
+        }
+
+        private static string Describe(Mod m, InterpreterException e, string what) =>
+            m.Budget.Tripped ? $"{what}: stopped after {m.Budget.BudgetMs:0.#} ms (its budget): an endless loop?" : $"{what}: {Message(e)}";
+
+        private static string Message(InterpreterException e) => string.IsNullOrEmpty(e.DecoratedMessage) ? e.Message : e.DecoratedMessage;
+
+        private Mod Fail(Mod m, string error)
+        {
+            Stop(m);
+            m.Error = error ?? "failed";
+            Version++;
+            _services.Log(m.Id, m.Error, true);
+            _services.Toast(m.Id, $"Mod {m.Name} stopped: {Clip(m.Error, ToastLength)}", true);
+            return m;
+        }
+
+        /// <summary>Stops a mod: its handlers, panel and pause go, and its Lua state with them.</summary>
+        private void Stop(Mod m)
+        {
+            bool was = m.Running || m.Script != null;
+            m.Running = false;
+            for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
+            m.Required.Clear();
+            m.Members.Clear();
+            m.State = m.Leader = m.PartyData = null;
+            m.ReadOnly = null;
+            m.Script = null;
+            m.PushedOnce = false;
+            if (m.PauseHeld) { _services.RequestPause(m, false); m.PauseHeld = false; }
+            if (was) _services.SetPanel(m.Id, null, null);
+        }
+
+        // ---- ffxu.state ---------------------------------------------------------------------------------------------
+
+        /// <summary>Copies the fields of <see cref="State"/> that changed since the mod last saw them into its tables.</summary>
+        private void PushState(Mod m)
+        {
+            if (!m.Running || m.State == null) return;
+            var s = _state;
+            var p = m.Pushed;
+            bool all = !m.PushedOnce;
+            m.PushedOnce = true;
+            if (all || p.Map != s.Map) { p.Map = s.Map; m.State.Set("map", DynValue.NewNumber(s.Map)); }
+            if (all || !ReferenceEquals(p.MapName, s.MapName)) { p.MapName = s.MapName; m.State.Set("map_name", DynValue.NewString(s.MapName ?? "")); }
+            if (all || p.Update != s.Update) { p.Update = s.Update; m.State.Set("update", DynValue.NewNumber(s.Update)); }
+            if (all || p.GameTime != s.GameTime) { p.GameTime = s.GameTime; m.State.Set("game_time", DynValue.NewNumber(s.GameTime)); }
+            if (all || p.Speed != s.Speed) { p.Speed = s.Speed; m.State.Set("speed", DynValue.NewNumber(s.Speed)); }
+            Flag(m, all, ref p.Paused, s.Paused, "paused");
+            Flag(m, all, ref p.Battle, s.Battle, "battle");
+            Flag(m, all, ref p.Movie, s.Movie, "movie");
+            Flag(m, all, ref p.Menu, s.Menu, "menu");
+            Flag(m, all, ref p.Control, s.Control, "control");
+            if (all || p.HasLeader != s.HasLeader || p.LeaderX != s.LeaderX || p.LeaderY != s.LeaderY || p.LeaderZ != s.LeaderZ)
+            {
+                p.HasLeader = s.HasLeader; p.LeaderX = s.LeaderX; p.LeaderY = s.LeaderY; p.LeaderZ = s.LeaderZ;
+                m.Leader.Set("x", s.HasLeader ? DynValue.NewNumber(s.LeaderX) : DynValue.Nil);
+                m.Leader.Set("y", s.HasLeader ? DynValue.NewNumber(s.LeaderY) : DynValue.Nil);
+                m.Leader.Set("z", s.HasLeader ? DynValue.NewNumber(s.LeaderZ) : DynValue.Nil);
+            }
+            for (int i = 0; i < s.Party.Count; i++)
+            {
+                var now = s.Party[i];
+                if (i >= p.Party.Count)
+                {
+                    var data = new Table(m.Script);
+                    m.Members.Add(data);
+                    p.Party.Add(default);
+                    m.PartyData.Set(i + 1, ReadOnly(m, data, "ffxu.state.party[" + (i + 1) + "]"));
+                    Member(m.Members[i], now, default, true);
+                }
+                else Member(m.Members[i], now, p.Party[i], all);
+                p.Party[i] = now;
+            }
+            while (p.Party.Count > s.Party.Count)
+            {
+                int last = p.Party.Count - 1;
+                m.PartyData.Remove(last + 1);
+                m.Members.RemoveAt(last);
+                p.Party.RemoveAt(last);
+            }
+        }
+
+        private static void Member(Table t, ModPartyMember now, ModPartyMember was, bool all)
+        {
+            if (all || now.Index != was.Index) t.Set("index", DynValue.NewNumber(now.Index));
+            if (all || !ReferenceEquals(now.Name, was.Name)) t.Set("name", DynValue.NewString(now.Name ?? ""));
+            if (all || now.Hp != was.Hp) t.Set("hp", DynValue.NewNumber(now.Hp));
+            if (all || now.MaxHp != was.MaxHp) t.Set("max_hp", DynValue.NewNumber(now.MaxHp));
+            if (all || now.Mp != was.Mp) t.Set("mp", DynValue.NewNumber(now.Mp));
+            if (all || now.MaxMp != was.MaxMp) t.Set("max_mp", DynValue.NewNumber(now.MaxMp));
+        }
+
+        private static void Flag(Mod m, bool all, ref bool was, bool now, string key)
+        {
+            if (!all && was == now) return;
+            was = now;
+            m.State.Set(key, now ? DynValue.True : DynValue.False);
+        }
+    }
+}
