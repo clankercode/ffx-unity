@@ -176,7 +176,10 @@ case ${1:-} in
         fi
         if [[ $status == 0 && -n $stamp_key ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
             counts=$(grep -o '<test-run [^>]*' -- "$results" | grep -oE '(total|passed|failed|skipped)="[0-9]+"' | tr '\n' ' ')
-            if [[ $counts == *'failed="0"'* ]]; then
+            # the same inputs after the run as before it: HEAD didn't move (a landing), the plug-in wasn't replaced and,
+            # for a working-tree run, nothing under unity/FFXUnity changed meanwhile
+            if [[ $counts == *'failed="0"'* && $counts != *'total="0"'* && $(editmode_key) == "$stamp_key" ]] \
+                && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
                 mkdir -p "$proven"
                 printf '%s %s %s\n' "$(git -C "$root" rev-parse --short HEAD)" "$results" "$counts" > "$proven/editmode-$stamp_key"
                 printf 'EditMode passed at HEAD: stamp %s\n' "$proven/editmode-$stamp_key"
