@@ -340,8 +340,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     A battle tutorial window now sits bottom-centre, as the game places it, not in the top left. A known Al Bhed
     Primer letter shows in pink: on a Primer pickup line, say if that pink matches the game's. On a number entry
     the digit you're on is marked. Fight a tutorial (the one on Besaid) and check the window sits at the bottom
-    and stays readable. At 1280×720 its right edge overlaps the party panel by about 25 px; say if that gets in
-    the way.
+    and stays readable. At 16:9 a bottom subtitle now moves left to clear the party panel by 12 px (lane
+    ui-small, landed 72d16f9; it was 27 px over); at wider shapes it stays where the game puts it.
     Result:
 
 52. **Underwater look in Remastered** (lane R8; landed 2e032c8; in the first build after 047). In Remastered the
@@ -353,8 +353,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 53. **Skip FMV button** (lane B60; landed 06c3704; in the first build after 047). While a movie plays, move the
     mouse: a "Skip FMV" button shows in the lower left, in both looks, and hides again after 2.5 s without a
-    move. Click it and the movie ends where the game lets it be skipped. `--skip-fmv=off` turns it off; the
-    Settings row comes later. Try the opening movie or the Luca one (dev save 22).
+    move. Click it and the movie ends where the game lets it be skipped. `--skip-fmv=off` turns it off, and so
+    does Settings › Graphics › Movies › "Skip FMV button" (lane ui-small, landed 72d16f9; it shows "(command line)"
+    when `--skip-fmv` overrides it). Try the opening movie or the Luca one (dev save 22).
     Result:
 
 54. **Soft ground shadows under characters** (lane B57; landed 9f9c9ce; in the first build after 048). In

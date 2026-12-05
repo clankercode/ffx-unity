@@ -135,6 +135,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 - **Battle subtitle overlaps the party panel** (review of B47, 2026-12-06). At 1280×720 the bottom-centre
   battle subtitle's right edge overlaps FFXU's party panel by about 25 px. It is drawn on top and stays readable.
   Not a placement bug. A battle-HUD follow-up: shorten or inset the subtitle so it clears the panel at 16:9.
+  **Done** (lane ui-small, landed 72d16f9): a battle window that would reach the party panel shifts left and wraps
+  to end 12 px before it; at 21:9 and above it stays at the game's place.
 - **Battle status lines are not shown** (owner, 2026-12-04: "Stole Grenade" never appears). The game shows a
   one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
   Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
@@ -376,9 +378,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
   **Landed 06c3704** (lane B60, `Runtime/UI/SkipFmvButton.cs`, `--skip-fmv=on|off`, owner check 53). Left: the
-  Settings › Graphics row, once controls-extra (B54) has landed its `OptionsPanel.cs` changes:
-  `Choice(GraphicsPage, "Skip FMV button", () => OnOff(Run().SkipFmvButton), _ => _prefs.SkipFmvButton =
-  !_prefs.SkipFmvButton, "skip-fmv");`
+  Settings › Graphics row: **done** (lane ui-small, landed 72d16f9: Graphics › Movies › "Skip FMV button",
+  "(command line)" when `--skip-fmv` overrides it).
 - **Always 1×: flickering lights and other animations that look wrong sped up** (owner, 2026-12-05 evening: "light
   flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it
   at 1x. We'll group some animations into this 'always 1x' bucket, too, as we find them"). One list in the code of
