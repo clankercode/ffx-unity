@@ -248,21 +248,28 @@ namespace FFXU.Tests
 
                 host.CapturePcMenu(true);
                 Assert.That(host.HotkeysFree, Is.False, "PC menu captured");
+                Assert.That(FfxuKeys.HotkeysFree(host, allowPcMenu: true), Is.True, "F7 allowed in PC menu when not binding");
+                FfxuKeys.BindingOverrideForTest = () => true;
+                Assert.That(FfxuKeys.HotkeysFree(host, allowPcMenu: true), Is.False, "F7 blocked while Settings > Controls waits for a key bind");
+                FfxuKeys.BindingOverrideForTest = null;
                 host.CapturePcMenu(false);
                 Assert.That(host.HotkeysFree, Is.True, "PC menu released");
 
                 host.ForceFocusForTest(false);
                 Assert.That(host.HotkeysFree, Is.False, "window unfocused");
+                Assert.That(FfxuKeys.HotkeysFree(host, allowPcMenu: true), Is.False, "F7 blocked while unfocused");
                 host.ForceFocusForTest(true);
 
                 FfxuKeys.TextFocusOverrideForTest = () => true;
                 Assert.That(host.HotkeysFree, Is.False, "text field focused");
+                Assert.That(FfxuKeys.HotkeysFree(host, allowPcMenu: true), Is.False, "F7 blocked while text field focused");
                 FfxuKeys.TextFocusOverrideForTest = null;
                 Assert.That(host.HotkeysFree, Is.True);
             }
             finally
             {
                 FfxuKeys.TextFocusOverrideForTest = null;
+                FfxuKeys.BindingOverrideForTest = null;
                 FfxuKeys.ClearBlocked();
                 UnityEngine.Object.DestroyImmediate(go);
             }

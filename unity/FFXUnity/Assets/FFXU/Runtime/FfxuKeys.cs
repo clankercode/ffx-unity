@@ -386,6 +386,7 @@ namespace FFXU.Runtime
         private static bool _assumeFocusCached;
         private static bool _assumeFocus;
         internal static Func<bool>? TextFocusOverrideForTest;
+        internal static Func<bool>? BindingOverrideForTest;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetCaptureState()
@@ -396,6 +397,7 @@ namespace FFXU.Runtime
             _assumeFocusCached = false;
             _assumeFocus = false;
             TextFocusOverrideForTest = null;
+            BindingOverrideForTest = null;
         }
 
         private static bool AssumeFocus()
@@ -447,12 +449,18 @@ namespace FFXU.Runtime
         internal static bool HotkeysFree(bool focused, bool captured, bool textFocused) =>
             focused && !captured && !textFocused;
 
-        /// <summary>True while the window is focused, no view captures input (including the PC menu and game name entry),
-        /// and no UI Toolkit text field has keyboard focus.</summary>
-        internal static bool HotkeysFree(GameHost? host)
+        /// <summary>True while Settings › Controls is waiting for a key bind.</summary>
+        internal static bool BindingKey() =>
+            BindingOverrideForTest != null ? BindingOverrideForTest() : UI.Ui.Instance?.Pause?.Options?.Editing == true;
+
+        /// <summary>True while the window is focused, no view captures input (including the PC menu unless
+        /// <paramref name="allowPcMenu"/> is true and Settings › Controls is not waiting for a key bind, plus game
+        /// name entry), and no UI Toolkit text field has keyboard focus.</summary>
+        internal static bool HotkeysFree(GameHost? host, bool allowPcMenu = false)
         {
             bool focused = host != null ? host.Focused : (Application.isFocused || AssumeFocus());
-            bool captured = host != null && (host.Captured || host.PcCaptured
+            bool pcBlocked = host != null && host.PcCaptured && (!allowPcMenu || BindingKey());
+            bool captured = host != null && (host.Captured || pcBlocked
                 || (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0));
             return HotkeysFree(focused, captured, TextFieldFocused());
         }
@@ -567,10 +575,11 @@ namespace FFXU.Runtime
         }
 
         /// <summary>The action's key went down this frame while hotkeys are free and not withheld from a release.</summary>
-        internal static bool PressedFree(GameHost? host, FfxuAction a) => PressedFree(host, Keyboard.current, a);
-        internal static bool PressedFree(GameHost? host, Keyboard? k, FfxuAction a)
+        internal static bool PressedFree(GameHost? host, FfxuAction a, bool allowPcMenu = false) =>
+            PressedFree(host, Keyboard.current, a, allowPcMenu);
+        internal static bool PressedFree(GameHost? host, Keyboard? k, FfxuAction a, bool allowPcMenu = false)
         {
-            if (k == null || !HotkeysFree(host)) return false;
+            if (k == null || !HotkeysFree(host, allowPcMenu)) return false;
             var key = KeyOf(a);
             return key != Key.None && k[key].wasPressedThisFrame && !IsKeyBlocked(k, key);
         }

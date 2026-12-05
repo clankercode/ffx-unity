@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using FFXU.Runtime.DebugTools;
+using FFXU.Runtime.Looks;
 using FFXU.Runtime.Media;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
@@ -189,12 +190,14 @@ namespace FFXU.Runtime
             bool fpsBefore = FpsHud.Requested;
             bool frameTimesBefore = overlay.IsShowing;
             bool audioBefore = AudioReplacements.Enabled;
+            bool lookBefore = LiveLook.Classic;
             if (roomMap.State.HoldsGame || MapView.Active)
             { Finish(false, "room map was unexpectedly open before typing"); yield break; }
 
             yield return TypeKey(Key.M, 'm');
             yield return TypeKey(Key.Minus, '-');
             yield return TapPad(GamepadButton.RightStick);
+            yield return Tap(Key.F7);
             yield return Tap(Key.F8);
             yield return Tap(Key.F9);
             for (int i = 0; i < 4; i++) yield return null;
@@ -206,11 +209,13 @@ namespace FFXU.Runtime
             { Finish(false, "m or R3 opened the room map while room graph search held input"); yield break; }
             if (FpsHud.Requested != fpsBefore)
             { Finish(false, $"'-' flipped FPS display wish ({fpsBefore} -> {FpsHud.Requested}) while room graph search held input"); yield break; }
+            if (LiveLook.Classic != lookBefore)
+            { Finish(false, $"F7 flipped Classic/Remastered look ({lookBefore} -> {LiveLook.Classic}) while room graph search held input"); yield break; }
             if (overlay.IsShowing != frameTimesBefore)
             { Finish(false, "F9 toggled frame times while room graph held input"); yield break; }
             if (AudioReplacements.Enabled != audioBefore)
             { Finish(false, "F8 toggled sound replacements while room graph held input"); yield break; }
-            Say($"ok   search holds '{typed}'; room map shut, FPS wish={FpsHud.Requested}, F8/F9 stayed quiet");
+            Say($"ok   search holds '{typed}'; room map shut, FPS wish={FpsHud.Requested}, F7/F8/F9 stayed quiet");
 
             // 3. First Esc exits search; second Esc closes graph while holding M (verifies held-key release block).
             yield return Tap(Key.Escape);
@@ -249,7 +254,7 @@ namespace FFXU.Runtime
             }
             Say("ok   fresh M opened room map");
 
-            // Cleanly close room map before exiting.
+            // Cleanly close room map before checking Settings > Controls key binding.
             yield return Tap(Key.Escape);
             began = Time.realtimeSinceStartupAsDouble;
             while (roomMap.State.HoldsGame || host.Captured)
@@ -258,7 +263,61 @@ namespace FFXU.Runtime
                 yield return null;
             }
 
-            Finish(true, "room graph search kept 'm-' with room map/FPS/F8/F9 quiet, held M blocked at release, fresh M opened room map");
+            // 5. Open Settings with F10, walk to Controls and start a key bind via keyboard: F7 must stay quiet.
+            var ui = Ui.Instance!;
+            yield return Tap(Key.F10);
+            began = Time.realtimeSinceStartupAsDouble;
+            while (ui.Pause.Screen != "Options")
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, $"F10 did not open Settings (screen '{ui.Pause.Screen}')"); yield break; }
+                yield return null;
+            }
+            for (int step = 0; step < 10 && ui.Pause.Options.Category != OptionsPanel.ControlsPage; step++)
+                yield return Tap(Key.DownArrow);
+            if (ui.Pause.Options.Category != OptionsPanel.ControlsPage)
+            { Finish(false, $"could not navigate Settings to Controls (category={ui.Pause.Options.Category})"); yield break; }
+            yield return Tap(Key.RightArrow); // into the Controls rows
+            yield return Tap(Key.DownArrow);  // first Gameplay action row (Up)
+            yield return Tap(Key.Enter);      // start waiting for a key bind
+            began = Time.realtimeSinceStartupAsDouble;
+            while (!ui.Pause.Options.Editing)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Enter on Controls row did not start key-bind capture"); yield break; }
+                yield return null;
+            }
+
+            bool lookBeforeBind = LiveLook.Classic;
+            yield return Tap(Key.F7);
+            for (int i = 0; i < 4; i++) yield return null;
+            if (LiveLook.Classic != lookBeforeBind)
+            { Finish(false, $"F7 flipped look ({lookBeforeBind} -> {LiveLook.Classic}) while Settings > Controls was waiting for a key bind"); yield break; }
+            Say("ok   F7 stayed quiet while Settings > Controls waited for a key bind");
+
+            // Cancel bind and close Settings via Escape.
+            for (int step = 0; step < 6 && ui.Pause.Blocking; step++)
+                yield return Tap(Key.Escape);
+            began = Time.realtimeSinceStartupAsDouble;
+            while (ui.Pause.Blocking)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Esc did not close Settings"); yield break; }
+                yield return null;
+            }
+
+            if (!LiveLook.Pinned)
+            {
+                bool lookBeforeLive = LiveLook.Classic;
+                yield return Tap(Key.F7);
+                for (int i = 0; i < 3; i++) yield return null;
+                if (LiveLook.Classic == lookBeforeLive)
+                { Finish(false, "F7 did not switch look after closing Settings"); yield break; }
+                yield return Tap(Key.F7);
+                for (int i = 0; i < 3; i++) yield return null;
+                if (LiveLook.Classic != lookBeforeLive)
+                { Finish(false, "second F7 did not switch look back"); yield break; }
+                Say("ok   F7 switched look and switched back once Settings closed");
+            }
+
+            Finish(true, "room graph search kept 'm-' with room map/FPS/F7/F8/F9 quiet, held M blocked at release, fresh M opened room map, F7 quiet during Controls key bind");
         }
 
         private void Finish(bool pass, string why)
