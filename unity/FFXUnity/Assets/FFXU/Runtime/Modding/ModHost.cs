@@ -240,14 +240,19 @@ end";
                 str.Remove("dump");
                 str.Set("rep", DynValue.NewCallback(StringRep, "rep"));
             }
-            // rawset would write past a read-only view's __newindex: refused on a protected (locked) table
+            // rawset and mutating table.* helpers would write past a read-only view's __newindex: refused on protected tables
             var rawset = g.Get("rawset");
             g.Set("rawset", DynValue.NewCallback((c, a) =>
             {
-                if (a[0].Type == DataType.Table && a[0].Table.MetaTable is Table meta && meta.RawGet("__metatable") != null)
-                    throw new ScriptRuntimeException("rawset: the table is read-only");
+                DenyReadOnly(a[0], "rawset");
                 return c.GetScript().Call(rawset, a.GetArray());
             }, "rawset"));
+            if (g.Get("table").Table is Table tbl)
+            {
+                GuardTableMutator(tbl, "insert");
+                GuardTableMutator(tbl, "remove");
+                GuardTableMutator(tbl, "sort");
+            }
             g.Set("print", DynValue.NewCallback((c, a) => { ModLog(m, Join(a)); return DynValue.Nil; }, "print"));
             g.Set("require", DynValue.NewCallback((c, a) => Require(m, a), "require"));
             m.Budget.Begin(LoadBudgetMs);
@@ -282,8 +287,25 @@ end";
             request.Set("quick_save", DynValue.NewCallback((c, a) => Answer(_services.RequestQuickSave()), "quick_save"));
             ffxu.Set("request", ReadOnly(m, request, "ffxu.request"));
 
-            ffxu.Set("settings", ReadOnly(m, ToLua(script, settings).Table, "ffxu.settings"));
+            ffxu.Set("settings", ToLuaReadOnly(m, settings, "ffxu.settings"));
             g.Set("ffxu", ReadOnly(m, ffxu, "ffxu"));
+        }
+
+        private static void DenyReadOnly(DynValue v, string what)
+        {
+            if (v.Type == DataType.Table && v.Table.MetaTable is Table meta && meta.RawGet("__metatable") != null)
+                throw new ScriptRuntimeException($"{what}: the table is read-only");
+        }
+
+        private static void GuardTableMutator(Table tbl, string name)
+        {
+            var original = tbl.Get(name);
+            if (original.IsNil()) return;
+            tbl.Set(name, DynValue.NewCallback((c, a) =>
+            {
+                DenyReadOnly(a[0], "table." + name);
+                return c.GetScript().Call(original, a.GetArray());
+            }, name));
         }
 
         private DynValue ReadOnly(Mod m, Table data, string what)
@@ -293,7 +315,7 @@ end";
             finally { m.Budget.End(); }
         }
 
-        private static DynValue ToLua(Script script, object value)
+        private DynValue ToLuaReadOnly(Mod m, object value, string what)
         {
             switch (value)
             {
@@ -303,15 +325,15 @@ end";
                 case bool b: return DynValue.NewBoolean(b);
                 case List<object> list:
                 {
-                    var t = new Table(script);
-                    for (int i = 0; i < list.Count; i++) t.Set(i + 1, ToLua(script, list[i]));
-                    return DynValue.NewTable(t);
+                    var t = new Table(m.Script);
+                    for (int i = 0; i < list.Count; i++) t.Set(i + 1, ToLuaReadOnly(m, list[i], what));
+                    return ReadOnly(m, t, what);
                 }
                 case Dictionary<string, object> dict:
                 {
-                    var t = new Table(script);
-                    foreach (var kv in dict) t.Set(kv.Key, ToLua(script, kv.Value));
-                    return DynValue.NewTable(t);
+                    var t = new Table(m.Script);
+                    foreach (var kv in dict) t.Set(kv.Key, ToLuaReadOnly(m, kv.Value, what + "." + kv.Key));
+                    return ReadOnly(m, t, what);
                 }
                 default: return DynValue.Nil;
             }
@@ -323,9 +345,11 @@ end";
             double n = a.AsType(1, "rep", DataType.Number).Number;
             var sepValue = a.AsType(2, "rep", DataType.String, true);
             string sep = sepValue.IsNil() ? "" : sepValue.String;
+            if (double.IsNaN(n)) throw new ScriptRuntimeException("string.rep: count must be a number");
             if (s.Length == 0 && sep.Length == 0 || n < 1) return DynValue.NewString("");
+            if (double.IsPositiveInfinity(n)) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
             double size = n * s.Length + (n - 1) * sep.Length;
-            if (size > 1 << 20) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
+            if (!(size <= (1 << 20))) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
             int count = (int)n;
             var b = new StringBuilder((int)size);
             for (int i = 0; i < count; i++) { if (i != 0) b.Append(sep); b.Append(s); }
