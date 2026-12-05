@@ -379,6 +379,35 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     and 34 (the ship), and the grid on any save. Say if a panel shows a raw `#id` instead of a name.
     Result:
 
+57. **More plant life in Remastered: ground cover, moss, bushes, sea grass, detail** (lane R9 `flora`; landed
+    559f8bf; in the first build after 050). The checks after your foliage feedback (item 42): the wind now scales
+    with a plant's size (tall trees sway less than grass), light comes through leaves from any side, and five new
+    layers grow by rules: ferns and clover on grassy ground and path edges; moss and lichen on damp stone and cliffs
+    (never on paths, sand, towns or indoors); fuller bushes and fern crowns; sea grass, kelp and coral under water;
+    wildflowers and fallen leaves near the camera. Walk Besaid's beach, the crossroads, the valley (under water) and
+    the village, then Kilika's woods (developer save 15). Settings › Graphics, "Foliage": Low halves the density and
+    drops the near detail. Your gallery picks (keep / change / drop per layer) are still open at
+    `http://x-boss:10435/ffxu/flora/index.html`. GPU +0.34 ms at the crossroads with everything on.
+    Result:
+
+58. **The opening's black and credits, a Remastered campfire, smooth fires at speed** (lane B59 `intro-fire`;
+    landed 1f23496; in the first build after 050). Start a new game with "Skip intro" off. The opening now starts on
+    black with the game's title-card credits, then fades in. In Remastered the campfire is a soft layered flame with
+    embers and firelight on the ground, and Kilika's braziers (developer save 18, the temple) get the same flame; the
+    S.S. Liki's lamps stay the game's. The pyreflies there are FFXU's own (the ones from build 033). At ×2 and up,
+    animated textures blend between frames instead of flashing. `--fire=off` on the command line brings back the
+    game's fire (no Settings row yet). Say if the pyreflies are too many: ours are far denser than the game's (compare
+    `http://x-boss:10435/ffxu/intro-pyreflies/index.html`); toning them down is a one-line change.
+    Result:
+
+59. **A debug launcher on `~`, and a test helper with a Cloisters tab** (lane B44 `debug-launcher`; landed b25e548;
+    in the first build after 050). Press `~` anywhere (developer builds only): a launcher opens with the debug tools,
+    and "Test helper" opens a window whose first tab is Cloisters. Pick a cloister: "Warp to it" puts you at its
+    door; "Warp + skip" solves it with or without the Destruction Sphere. Try Kilika and Djose (both pass on the
+    test box); Bevelle and Zanarkand weren't run live yet. Besaid needs "Keep" from a run of your own save (no
+    developer save walks there). Esc closes it; the game sees no keys while it is open.
+    Result:
+
 ## Done
 
 (None yet.)
