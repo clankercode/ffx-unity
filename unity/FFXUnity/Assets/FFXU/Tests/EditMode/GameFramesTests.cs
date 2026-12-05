@@ -424,4 +424,159 @@ public sealed class GameFramesTests
         for (int i = 0; i < 20; i++) standing.Add(Vector3.one);
         Assert.AreEqual(0, GameFramesTest.StillShare(standing, 1e-4f).Moving);
     }
+
+    // ---- lane B36: ×1 included, jumps not smeared -------------------------------------------------------------------
+
+    [Test]
+    public void EffectsBlendAtOneTimesUnlessNoSmooth3d()
+    {
+        bool noBlend = EffectDrawView.NoBlend, noSmooth = EffectDrawView.NoSmooth;
+        try
+        {
+            EffectDrawView.NoBlend = false; EffectDrawView.NoSmooth = false;
+            Assert.IsTrue(EffectDrawView.Blends(1), "1×: blended (lane B36)");
+            Assert.IsTrue(EffectDrawView.Blends(.5), "below 1× too");
+            Assert.IsTrue(EffectDrawView.Blends(4));
+            EffectDrawView.NoSmooth = true;
+            Assert.IsFalse(EffectDrawView.Blends(1), "--no-smooth-3d: 1× as lane B27 left it");
+            Assert.IsTrue(EffectDrawView.Blends(2), "--no-smooth-3d keeps B27's blend above 1×");
+            EffectDrawView.NoBlend = true;
+            Assert.IsFalse(EffectDrawView.Blends(4), "--no-fx-blend: never");
+        }
+        finally { EffectDrawView.NoBlend = noBlend; EffectDrawView.NoSmooth = noSmooth; }
+    }
+
+    [Test]
+    public void ADrawThatJumpsFurtherThanTheWarpLimitIsNotBlended()
+    {
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t"), (8, 100f, "t")), true, 50f);
+        // key 7 moves 10 (motion), key 8 jumps 400 (a reused particle slot, a teleport)
+        var now = Capture(11, (7, 10f, "t"), (8, 500f, "t"));
+        blend.Begin(now, true, 50f);
+        Assert.IsTrue(blend.Blending);
+        blend.Blend(now, .5f);
+        Assert.AreEqual(5f, blend.Positions[0].x, 1e-4f, "the moving draw halfway");
+        Assert.AreEqual(500f, blend.Positions[4].x, 1e-4f, "the jumping draw as the game has it, no smear");
+        blend.Starts(now);
+        Assert.AreEqual(0f, blend.StartPositions[0].x, 1e-4f, "the GPU's start: the moving draw from where it was");
+        Assert.AreEqual(500f, blend.StartPositions[4].x, 1e-4f, "the GPU's start: the jumping draw where it is");
+    }
+
+    [Test]
+    public void EveryDrawJumpingDrawsTheCaptureAsItIs()
+    {
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t")), true, 50f);
+        var now = Capture(11, (7, 1000f, "t"));
+        blend.Begin(now, true, 50f);
+        blend.Starts(now);
+        for (int i = 0; i < now.VertexCount; i++) Assert.AreEqual(now.Positions[i], blend.StartPositions[i]);
+    }
+
+    /// <summary>One draw of <paramref name="quads"/> particles (four vertices each), the i-th at x = i * 10 + shift.</summary>
+    private static EffectDrawView.Frame Batch(uint update, int quads, float shift, int respawned = -1, float to = 0)
+    {
+        var f = new EffectDrawView.Frame();
+        SetUpdate(f, update);
+        int n = quads * 4;
+        EffectDrawView.Grow(ref f.Positions, n); EffectDrawView.Grow(ref f.Colours, n); EffectDrawView.Grow(ref f.Uvs, n);
+        for (int v = 0; v < n; v++)
+        {
+            float x = v / 4 == respawned ? to : v / 4 * 10 + shift;
+            f.Positions[v] = new Vector3(x + (v & 1), (v >> 1) & 1, 0);
+            f.Colours[v] = Color.white;
+        }
+        f.Draws.Add(new EffectDrawView.Draw { Key = 7, First = 0, Vertices = n, Texture = "t" });
+        f.VertexCount = n;
+        return f;
+    }
+
+    [Test]
+    public void AParticleRespawnedInABatchIsNotSmearedWhileTheOthersMove()
+    {
+        // review (B36): the warp check took a draw's middle, so one respawned particle of a ten-particle batch moved it
+        // by a tenth of its jump (170 → 17, under the 50 limit) and was drawn sliding across the screen
+        var blend = new EffectBlend();
+        blend.Begin(Batch(10, 10, 0), true, 50f);
+        var now = Batch(11, 10, 2, respawned: 3, to: 200);
+        blend.Begin(now, true, 50f);
+        blend.Starts(now);
+        blend.Blend(now, .5f);
+        for (int v = 0; v < now.VertexCount; v++)
+        {
+            if (v / 4 == 3)
+            {
+                Assert.AreEqual(now.Positions[v], blend.StartPositions[v], "the respawned particle starts where it is");
+                Assert.AreEqual(now.Positions[v].x, blend.Positions[v].x, 1e-4f);
+            }
+            else
+            {
+                Assert.AreEqual(now.Positions[v].x - 2, blend.StartPositions[v].x, 1e-4f, $"vertex {v} moves from where it was");
+                Assert.AreEqual(now.Positions[v].x - 1, blend.Positions[v].x, 1e-4f, $"vertex {v} halfway");
+            }
+        }
+    }
+
+    [Test]
+    public void AParticleIsBlendedWholeOrNotAtAll()
+    {
+        // one vertex of a quad over the limit: the whole quad is drawn as the game has it, never torn
+        var blend = new EffectBlend();
+        blend.Begin(Batch(10, 2, 0), true, 50f);
+        var now = Batch(11, 2, 1);
+        now.Positions[1] += new Vector3(60, 0, 0);
+        blend.Begin(now, true, 50f);
+        blend.Starts(now);
+        for (int v = 0; v < 4; v++) Assert.AreEqual(now.Positions[v], blend.StartPositions[v], $"vertex {v}");
+        for (int v = 4; v < 8; v++) Assert.AreEqual(now.Positions[v].x - 1, blend.StartPositions[v].x, 1e-4f, $"vertex {v}");
+    }
+
+    [Test]
+    public void AMeshThatIsNotQuadsBlendsWholeOrNotAtAll()
+    {
+        // a 3-vertex draw (a mesh, not a particle batch) with one vertex over the limit: the whole draw as it is
+        var blend = new EffectBlend();
+        var before = Tri(10, 0, 0);
+        blend.Begin(before, true, 50f);
+        var now = Tri(11, 1, 60);
+        blend.Begin(now, true, 50f);
+        blend.Starts(now);
+        for (int v = 0; v < 3; v++) Assert.AreEqual(now.Positions[v], blend.StartPositions[v], $"vertex {v}");
+        blend.Begin(Tri(12, 2, 1), true, 50f);
+        Assert.IsTrue(blend.Blending, "a small move still blends");
+    }
+
+    private static EffectDrawView.Frame Tri(uint update, float shift, float lastExtra)
+    {
+        var f = new EffectDrawView.Frame();
+        SetUpdate(f, update);
+        for (int v = 0; v < 3; v++) { f.Positions[v] = new Vector3(v + shift + (v == 2 ? lastExtra : 0), 0, 0); f.Colours[v] = Color.white; }
+        f.Draws.Add(new EffectDrawView.Draw { Key = 9, First = 0, Vertices = 3, Texture = "t" });
+        f.VertexCount = 3;
+        return f;
+    }
+
+    [Test]
+    public void WithoutAWarpLimitEveryMatchedVertexBlends()
+    {
+        // above 1× with no limit given (the B27 call): a far move still blends
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t")), true);
+        var now = Capture(11, (7, 1000f, "t"));
+        blend.Begin(now, true);
+        blend.Starts(now);
+        Assert.AreEqual(0f, blend.StartPositions[0].x, 1e-4f);
+    }
+
+    [Test]
+    public void TheStartColoursAreTheCapturesColoursWhereNothingBlends()
+    {
+        var blend = new EffectBlend();
+        var first = Capture(10, (7, 5f, "t"), (8, 30f, "t"));
+        first.Colours[5] = new Color(.1f, .2f, .3f, .4f);
+        blend.Begin(first, true);
+        blend.Starts(first);
+        for (int i = 0; i < first.VertexCount; i++) Assert.AreEqual((Vector4)first.Colours[i], blend.StartColours[i], $"colour {i}");
+    }
 }

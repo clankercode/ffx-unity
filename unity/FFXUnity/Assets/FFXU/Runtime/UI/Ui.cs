@@ -825,6 +825,7 @@ namespace FFXU.Runtime.UI
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();
+            Battle?.Dispose(); // lane B28: the target outline's render hook and material
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
             foreach (var font in _fontFallbacks) Destroy(font);
