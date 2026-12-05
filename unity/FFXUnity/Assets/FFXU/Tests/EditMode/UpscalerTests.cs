@@ -89,6 +89,31 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void SelectionRulesGateMoviesAndGame()
+        {
+            var off = new UpscaleSettings { Kind = UpscalerKind.Off, Scope = UpscaleScope.MoviesAndGame };
+            Assert.That(off.AppliesToMovies, Is.False);
+            Assert.That(off.AppliesToGame, Is.False);
+
+            var moviesOnly = new UpscaleSettings();
+            Assert.That(moviesOnly.Kind, Is.EqualTo(UpscalerKind.Fsr1));
+            Assert.That(moviesOnly.AppliesToMovies, Is.True);
+            Assert.That(moviesOnly.AppliesToGame, Is.False, "the default leaves the game untouched");
+
+            foreach (UpscalerKind kind in Enum.GetValues(typeof(UpscalerKind)))
+            {
+                var both = new UpscaleSettings { Kind = kind, Scope = UpscaleScope.MoviesAndGame };
+                Assert.That(both.AppliesToGame, Is.EqualTo(kind != UpscalerKind.Off), kind.ToString());
+            }
+
+            // The game pass only runs below 100% render scale: same size or a downscale is a passthrough.
+            Assert.That(UpscaleSettings.ShouldUpscale(1920, 1080, 1920, 1080), Is.False);
+            Assert.That(UpscaleSettings.ShouldUpscale(960, 540, 1920, 1080), Is.True);
+            Assert.That(UpscaleSettings.ShouldUpscale(1920, 1079, 1920, 1080), Is.True);
+            Assert.That(UpscaleSettings.ShouldUpscale(0, 0, 1920, 1080), Is.False);
+        }
+
+        [Test]
         public void OptionVisibilityMatchesEachUpscaler()
         {
             Assert.That(UpscaleSettings.UsesSharpness(UpscalerKind.Off), Is.False);

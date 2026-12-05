@@ -33,6 +33,8 @@ namespace FFXU.Runtime.Looks.Upscale
         public RenderTexture Output => _output;
         /// <summary>How many movie frames have been upscaled by this instance (for self-tests and cost checks).</summary>
         public int UpscaledFrames { get; private set; }
+        /// <summary>The decoded movie frame the last upscale was made from (self-tests).</summary>
+        internal long LastVideoFrame => _lastFrame;
         /// <summary>The upscaler kind actually executed for the last frame.</summary>
         public UpscalerKind LastAppliedKind { get; private set; } = UpscalerKind.Off;
 
@@ -131,6 +133,19 @@ namespace FFXU.Runtime.Looks.Upscale
             bool outputLinear = UpscalerResources.IsLinearSampled(outFmt);
 
             EnsureRt(ref _output, dstW, dstH, outFmt, needsUav, "FFXU Movie Upscaled");
+            // Drop the working targets the chosen upscaler doesn't use (left over from an earlier setting).
+            if (settings.Kind != UpscalerKind.Fsr1) ReleaseRt(ref _fsrIntermediate);
+            if (settings.Kind != UpscalerKind.Anime4k)
+            {
+                ReleaseRt(ref _anime2x);
+                for (int i = 0; i < _animeFeats.Length; i++) ReleaseRt(ref _animeFeats[i]);
+            }
+            else
+            {
+                if (dstW == srcW * 2 && dstH == srcH * 2) ReleaseRt(ref _anime2x);
+                if (settings.Anime4kQuality == Anime4kVariant.Fast)
+                    for (int i = 2; i < _animeFeats.Length; i++) ReleaseRt(ref _animeFeats[i]);
+            }
 
             _cmd.Clear();
             switch (settings.Kind)
@@ -254,7 +269,7 @@ namespace FFXU.Runtime.Looks.Upscale
             else
             {
                 for (int i = 0; i < 8; i++)
-                    EnsureRt(ref _animeFeats[i], srcW, srcH, GraphicsFormat.R16G16B16A16_SFloat, false, $"FFXU A4K M{i}");
+                    EnsureRt(ref _animeFeats[i], srcW, srcH, GraphicsFormat.R16G16B16A16_SFloat, false, AnimeMNames[i]);
 
                 // Pass 4: M_Conv0 (source -> feat[0])
                 DrawAnimeConv(cmd, mat, 4, source, null, _animeFeats[0], srcSize, inputLinear);
@@ -298,6 +313,12 @@ namespace FFXU.Runtime.Looks.Upscale
                 cmd.DrawProcedural(Matrix4x4.identity, mat, 13, MeshTopology.Triangles, 3, 1, _block);
             }
         }
+
+        private static readonly string[] AnimeMNames =
+        {
+            "FFXU A4K M0", "FFXU A4K M1", "FFXU A4K M2", "FFXU A4K M3",
+            "FFXU A4K M4", "FFXU A4K M5", "FFXU A4K M6", "FFXU A4K M7",
+        };
 
         private void DrawAnimeConv(CommandBuffer cmd, Material mat, int pass, Texture srcRgb, RenderTexture featIn,
             RenderTexture featOut, Vector4 srcSize, bool inputLinear)

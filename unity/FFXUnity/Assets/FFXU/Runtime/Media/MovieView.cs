@@ -641,6 +641,7 @@ namespace FFXU.Runtime.Media
             _video.Stop();
             _prepareDeadline = 0;
             _image.image = null;
+            _upscaler?.ReleaseWorkingRts(); // the upscaled frame's targets go with the movie (made again at the next one)
             _back.style.display = DisplayStyle.Flex;
             _fade.style.backgroundColor = Color.clear;
             _visible = false;
