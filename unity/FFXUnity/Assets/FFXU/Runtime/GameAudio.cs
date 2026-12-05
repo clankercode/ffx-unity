@@ -58,6 +58,9 @@ namespace FFXU.Runtime
             _source.loop = true;
             _source.spatialBlend = 0;
             _source.priority = 0;
+            // Gain is the only volume on the game's mix: the listener volume (Master × Background for the clip sources)
+            // must never reach it as well, whatever order a platform's Unity applies it in.
+            _source.ignoreListenerVolume = true;
             AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
             AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
             Volatile.Write(ref _pull, game.AudioPull);
