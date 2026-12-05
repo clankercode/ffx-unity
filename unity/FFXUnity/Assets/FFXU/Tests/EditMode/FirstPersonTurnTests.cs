@@ -1,0 +1,46 @@
+using FFXU.Runtime.Cameras;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    /// <summary>Lane B39: the game's direction for a first-person view's yaw, and back.</summary>
+    public sealed class FirstPersonTurnTests
+    {
+        private static Vector2 ViewForward(float yaw) => new Vector2(Mathf.Sin(yaw * Mathf.Deg2Rad), Mathf.Cos(yaw * Mathf.Deg2Rad));
+
+        [Test]
+        public void TheHeadingFacesWhereTheViewLooks([Values(0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f, 359f)] float yaw)
+        {
+            // the view looks along (sin ψ, cos ψ); the game's direction θ walks along (cos θ, sin θ) on Unity's x, z
+            float heading = CameraMath.HeadingForViewYaw(yaw);
+            var walk = CameraMath.HeadingDirection(heading);
+            Assert.That(Vector2.Angle(walk, ViewForward(yaw)), Is.LessThan(.01f), $"yaw {yaw}: heading {heading}");
+            Assert.That(heading, Is.InRange(-Mathf.PI, Mathf.PI));
+        }
+
+        [Test]
+        public void TheViewYawComesBackFromTheHeading([Values(-3f, -1.5f, 0f, .7f, 3.1f)] float heading)
+        {
+            float yaw = CameraMath.ViewYawForHeading(heading);
+            Assert.That(CameraMath.HeadingGap(CameraMath.HeadingForViewYaw(yaw), heading), Is.LessThan(.01f));
+        }
+
+        [Test]
+        public void AnglesWrapIntoOneTurn()
+        {
+            Assert.That(CameraMath.WrapRadians(3 * Mathf.PI - .5f), Is.EqualTo(Mathf.PI - .5f).Within(1e-4));
+            Assert.That(CameraMath.WrapRadians(-Mathf.PI), Is.EqualTo(Mathf.PI).Within(1e-5));
+            Assert.That(CameraMath.WrapRadians(float.NaN), Is.EqualTo(0));
+            Assert.That(CameraMath.HeadingGap(3.1f, -3.1f), Is.EqualTo((2 * Mathf.PI - 6.2f) * Mathf.Rad2Deg).Within(1e-3));
+        }
+
+        [Test]
+        public void TurningTheViewAQuarterTurnsTheHeadingAQuarter()
+        {
+            // the mouse to the right raises the yaw (CameraModes.Look); the heading follows a quarter turn too
+            float a = CameraMath.HeadingForViewYaw(10), b = CameraMath.HeadingForViewYaw(100);
+            Assert.That(CameraMath.HeadingGap(a, b), Is.EqualTo(90).Within(.01f));
+        }
+    }
+}
