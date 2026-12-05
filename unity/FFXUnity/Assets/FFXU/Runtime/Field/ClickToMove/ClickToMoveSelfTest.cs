@@ -114,6 +114,9 @@ namespace FFXU.Runtime.Field.ClickToMove
             // Load room exits so our chosen test targets never walk out of the room.
             var mapData = MapData.Parse(host.Game!.ClassicMapGameData(snap.World.Level), snap.World.Map);
             _exits = mapData?.Exits ?? Array.Empty<MapExit>();
+            FindRoomWater();
+            if (_waterLevel is { } wl0)
+                Debug.Log(FormattableString.Invariant($"ffx click-move test: room water at y={wl0:F1} over x=[{_waterArea.xMin:F0},{_waterArea.xMax:F0}] z=[{_waterArea.yMin:F0},{_waterArea.yMax:F0}]; targets keep their paths dry"));
 
             // Warm up walk mesh & talk targets before measuring idle cost.
             ctrl.WarmUpNow();
@@ -825,6 +828,62 @@ namespace FFXU.Runtime.Field.ClickToMove
             return false;
         }
 
+        // The room's water surface (FoliageRuntime's rule: the highest level surface drawn with the Classic water
+        // shader) and its extent. The walk mesh doesn't mark swim areas (the game's water level is script state,
+        // Sg_SetSuimen), so a target whose path dips under it would make Tidus swim and the game take control.
+        private float? _waterLevel;
+        private Rect _waterArea;
+
+        private void FindRoomWater()
+        {
+            _waterLevel = null;
+            var world = StateView3D.Instance;
+            if (world == null) return;
+            var levels = new List<Bounds>();
+            foreach (var part in world.MapParts)
+            {
+                if (part.Renderer == null) continue;
+                foreach (var m in part.Renderer.sharedMaterials)
+                {
+                    if (m == null || m.shader == null || m.shader.name != "FFXU/Classic/Water") continue;
+                    var b = part.Renderer.bounds;
+                    if (b.size.y >= .05f * Mathf.Max(b.size.x, b.size.z)) continue;
+                    levels.Add(b);
+                    if (_waterLevel == null || b.max.y > _waterLevel) _waterLevel = b.max.y;
+                }
+            }
+            if (_waterLevel is not { } top) return;
+            bool first = true;
+            foreach (var b in levels)
+            {
+                if (Mathf.Abs(b.max.y - top) > 5f) continue;
+                var r = Rect.MinMaxRect(b.min.x, b.min.z, b.max.x, b.max.z);
+                if (first) { _waterArea = r; first = false; }
+                else _waterArea = Rect.MinMaxRect(Mathf.Min(_waterArea.xMin, r.xMin), Mathf.Min(_waterArea.yMin, r.yMin),
+                    Mathf.Max(_waterArea.xMax, r.xMax), Mathf.Max(_waterArea.yMax, r.yMax));
+            }
+        }
+
+        /// <summary>True when the floor under any point of the path (sampled every 2 u) lies below the room's water.</summary>
+        private bool PathThroughWater(WalkMeshNav nav, Vector3 start, List<Vector3> waypoints)
+        {
+            if (_waterLevel is not { } wl) return false;
+            Vector3 prev = start;
+            for (int i = 0; i < waypoints.Count; i++)
+            {
+                Vector3 next = waypoints[i];
+                int steps = Mathf.Max(1, Mathf.CeilToInt(HorizontalDist(prev, next) / 2f));
+                for (int k = 0; k <= steps; k++)
+                {
+                    Vector3 q = Vector3.Lerp(prev, next, k / (float)steps);
+                    if (!_waterArea.Contains(new Vector2(q.x, q.z))) continue;
+                    if (nav.NearestOpenPoint(q, 4f, out Vector3 floor, out _) && floor.y < wl) return true;
+                }
+                prev = next;
+            }
+            return false;
+        }
+
         private static bool PathNearAnyActor(GameHost host, Vector3 start, List<Vector3> waypoints, float margin = 12f)
         {
             float mSq = margin * margin;
@@ -884,7 +943,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             bestWayCount = 0;
             float bestScore = float.NegativeInfinity;
             float w = Screen.width, h = Screen.height;
-            Span<int> why = stackalloc int[8];
+            Span<int> why = stackalloc int[9];
 
             for (int t = 0; t < nav.TriangleCount; t++)
             {
@@ -907,6 +966,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 if (HorizontalDist(hit.Point, mid) > 8f) { why[5]++; continue; }
                 if (!nav.FindPath(playerPos, hit.Point, _scratchWay, -1, hit.Triangle)) { why[6]++; continue; }
                 if (!_relaxActors && PathNearAnyActor(host, playerPos, _scratchWay, 12f)) { why[7]++; continue; }
+                if (PathThroughWater(nav, playerPos, _scratchWay)) { why[8]++; continue; }
 
                 float interiorBonus = nav.IsInteriorOpen(t) ? 35f : 0f;
                 if (requireDetour)
@@ -949,7 +1009,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 if (again) return true;
             }
             if (bestScore == float.NegativeInfinity && !_relaxActors)
-                Debug.Log($"ffx click-move test: no floor point (dY {why[0]}, dist {why[1]}, exit/actor {why[2]}, off screen {why[3]}, talk {why[4]}, ray {why[5]}, path {why[6]}, path near actor {why[7]}; talkTargets={ctrl.TalkTargetCount}, cam={cam.transform.position:F1})");
+                Debug.Log($"ffx click-move test: no floor point (dY {why[0]}, dist {why[1]}, exit/actor {why[2]}, off screen {why[3]}, talk {why[4]}, ray {why[5]}, path {why[6]}, path near actor {why[7]}, wet path {why[8]}; talkTargets={ctrl.TalkTargetCount}, cam={cam.transform.position:F1})");
             return bestScore > float.NegativeInfinity;
         }
 
