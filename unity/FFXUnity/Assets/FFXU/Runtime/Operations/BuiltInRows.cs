@@ -8,8 +8,8 @@ namespace FFXU.Runtime.Operations
     /// <summary>
     /// The operations every build has (the camera mode's rows are <see cref="Cameras.CameraModes"/>'): the game speed,
     /// pause and step one update (the native frame-boundary seams), Save now and Load, and the FPS HUD and state overlay.
-    /// No map-jump row: the native jump is switched off (<c>ffxu_request_map_jump</c> refuses: nothing checks that a jump
-    /// is safe from the current field, battle or event state).
+    /// No map-jump row here: room warping lives on the dev-only Room Graph (<c>~</c> › Room graph), backed by the
+    /// safety-checked <c>ffxu_request_map_jump</c>.
     /// </summary>
     internal static class BuiltInRows
     {

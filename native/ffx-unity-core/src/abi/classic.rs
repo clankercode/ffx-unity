@@ -676,13 +676,17 @@ mod tests {
             ffxu_classic_map_catalogue(null_mut(), std::ptr::null(), 0, b, cap)
         });
         assert!(catalogue.to_string().contains("bsil00"));
-        // lane B64: batch map exits matches per-map exits for Besaid beach (0x46 = 70)
+        // lane B64/B66: batch map exits matches per-map exits for Besaid beach (0x46 = 70) and includes entrances
         let all_exits = read_json(|b, cap| unsafe { ffxu_classic_all_map_exits(null_mut(), b, cap) });
         let batch_besaid = all_exits["maps"]["70"]
             .as_array()
             .expect("batch exits for map 70");
         assert_eq!(batch_besaid, exits["maps"].as_array().unwrap());
         assert!(all_exits["maps"].as_object().unwrap().len() > 200);
+        let besaid_entrances = all_exits["entrances"]["70"]
+            .as_array()
+            .expect("entrances for map 70");
+        assert!(!besaid_entrances.is_empty(), "expected entrances targeting map 70");
         // lane B28: a fiend's head point (Dingo's point 1 hangs on its element 76, the head)
         let points = read_json(|b, cap| unsafe {
             ffxu_classic_character_points(null_mut(), c"m009".as_ptr(), b, cap)
@@ -716,7 +720,7 @@ mod tests {
         assert!(n >= 0, "unexpected error return: {n}");
         if n > 0 {
             let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
-            assert!(text.starts_with("{\"maps\":"), "unexpected payload prefix: {text}");
+            assert!(text.starts_with('{'), "unexpected payload prefix: {text}");
         }
     }
 }
