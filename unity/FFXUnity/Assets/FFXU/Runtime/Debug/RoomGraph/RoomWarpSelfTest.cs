@@ -526,14 +526,30 @@ namespace FFXU.Runtime.DebugTools
             yield return WaitForWarpButton(graph);
             if (!graph.TriggerWarpForTest()) { Finish(false, $"warp to Kilika port refused from the beach: {graph.WarpReasonLabel?.text}"); yield break; }
             began = Time.realtimeSinceStartupAsDouble;
-            bool dialog = false;
-            while (Time.realtimeSinceStartupAsDouble - began < 25.0)
+            // past the place-name banners of the fade-in (open at once on arrival): wait for them to go, then for the
+            // next open window (state 2) of the arrival scene: a talk box
+            bool dialog = false, bannersGone = false;
+            string seen = "";
+            while (Time.realtimeSinceStartupAsDouble - began < 40.0)
             {
                 var s = host.View.Current;
-                if (s != null && s.World.Map == 139 && s.Messages.Count > 0 && !s.World.MapChange) { dialog = true; break; }
+                if (s != null && s.World.Map == 139 && !s.World.MapChange)
+                {
+                    var shown = new List<string>();
+                    bool open = false;
+                    foreach (var msg in s.Messages)
+                    {
+                        shown.Add($"w{msg.Window}:s{msg.State}:m{msg.Mode:x}");
+                        open |= msg.State == 2;
+                    }
+                    string now = string.Join(",", shown);
+                    if (now != seen) { seen = now; Say($"kilika messages [{now}] update {s.Update}"); }
+                    if (s.Messages.Count == 0) bannersGone = true;
+                    else if (bannersGone && open) { dialog = true; break; }
+                }
                 yield return null;
             }
-            if (!dialog) { Finish(false, "Kilika port's arrival scene showed no dialog within 25 s"); yield break; }
+            if (!dialog) { Finish(false, $"Kilika port's arrival scene showed no talk box after its banners within 40 s (last [{seen}])"); yield break; }
             for (int f = 0; f < 10; f++) yield return null;
             yield return TryRefused(host, graph, "dialog", "", lines, shots);
             if (_finished) yield break;
