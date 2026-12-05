@@ -1,0 +1,249 @@
+using System;
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace FFXU.Tests
+{
+    /// <summary>
+    /// Lane B52: the battle's idle cameras as the native library encodes them ("FXBC",
+    /// native/include/ffx_unity_battle_cameras.h): Besaid's shape, read as the header says.
+    /// </summary>
+    public sealed class BattleCamerasTests
+    {
+        /// <summary>An "FXBC" record of `shots` cameras (the default last), the game's own shot showing.</summary>
+        private static byte[] Record(int shots = 3, byte version = 1, byte showing = 2)
+        {
+            var b = new byte[BattleCameras.Header + BattleCameras.ShotBytes * shots];
+            b[0] = (byte)'F'; b[1] = (byte)'X'; b[2] = (byte)'B'; b[3] = (byte)'C';
+            BitConverter.GetBytes((ushort)version).CopyTo(b, 4);
+            b[6] = 1; b[7] = 0; b[8] = (byte)shots; b[9] = (byte)(shots - 1); b[10] = 0xff; b[11] = 0;
+            b[12] = 2; b[13] = 0;
+            BitConverter.GetBytes((ushort)4).CopyTo(b, 14);
+            BitConverter.GetBytes(2u).CopyTo(b, 16);
+            BitConverter.GetBytes(1u).CopyTo(b, 20);
+            BitConverter.GetBytes(5u).CopyTo(b, 24);
+            BitConverter.GetBytes(0x05050200u).CopyTo(b, 28);
+            BitConverter.GetBytes(-38.17f).CopyTo(b, 32);
+            BitConverter.GetBytes(-22.49f).CopyTo(b, 36);
+            BitConverter.GetBytes(-73.07f).CopyTo(b, 40);
+            BitConverter.GetBytes(2.72f).CopyTo(b, 44);
+            BitConverter.GetBytes(-7.84f).CopyTo(b, 48);
+            BitConverter.GetBytes(2.75f).CopyTo(b, 52);
+            Encoding.ASCII.GetBytes("bsil07_00").CopyTo(b, 56);
+            BitConverter.GetBytes(3u).CopyTo(b, 68);
+            BitConverter.GetBytes(133u).CopyTo(b, 72);
+            b[76] = showing; b[77] = 0; b[78] = 0;
+            for (int k = 0; k < shots; k++)
+            {
+                int o = BattleCameras.Header + BattleCameras.ShotBytes * k;
+                short id = k == shots - 1 ? short.MinValue : (short)(8 + k);
+                BitConverter.GetBytes(id).CopyTo(b, o);
+                b[o + 2] = (byte)(k == 0 ? 1 : 0);
+                // only the game's own shot's place is known so far
+                b[o + 3] = (byte)(k == shots - 1 ? 1 : 0);
+                BitConverter.GetBytes(0x671u + 0x2d * (uint)k).CopyTo(b, o + 4);
+                BitConverter.GetBytes(-38.17f).CopyTo(b, o + 8);
+                BitConverter.GetBytes(-22.49f).CopyTo(b, o + 12);
+                BitConverter.GetBytes(-73.07f).CopyTo(b, o + 16);
+            }
+            return b;
+        }
+
+        [Test]
+        public void TheRecordIsReadAsTheHeaderSays()
+        {
+            var c = new BattleCameras();
+            byte[] record = Record();
+            Assert.IsTrue(c.Parse(record, record.Length));
+            Assert.IsTrue(c.Valid && c.InBattle && c.HasList && c.Auto);
+            Assert.AreEqual((BattleCameras.None.List, 2, -1, 2), (c.NoShots, c.GameShot, c.Pick, c.Showing));
+            Assert.AreEqual((false, false, false), (c.Written, c.Pending, c.Moving));
+            Assert.AreEqual((2, 4), (c.Worker, c.Entry));
+            Assert.AreEqual((2u, 1u, 5u, 0u, 0x05050200u, 3u, 133u), (c.Writes, c.Restores, c.Requests, c.Refused, c.Slot, c.Serial, c.Age));
+            Assert.AreEqual(new Vector3(-38.17f, -22.49f, -73.07f), c.Eye);
+            Assert.AreEqual(new Vector3(2.72f, -7.84f, 2.75f), c.LookAt);
+            Assert.AreEqual("bsil07_00", c.Name);
+            Assert.AreEqual(3, c.Shots.Count);
+            Assert.AreEqual("Valefor", c.Shots[0].Name);
+            Assert.AreEqual(((short?)8, 1, 0x671u, (Vector3?)null), (c.Shots[0].Id, c.Shots[0].Ids, c.Shots[0].Label, c.Shots[0].Place));
+            Assert.AreEqual("Ifrit", c.Shots[1].Name);
+            Assert.AreEqual((0x6cbu, (short?)null, 0), (c.Shots[2].Label, c.Shots[2].Id, c.Shots[2].Ids));
+            Assert.AreEqual("Party", c.Shots[2].Name);
+            Assert.AreEqual(new Vector3(-38.17f, -22.49f, -73.07f), c.Shots[2].Place);
+        }
+
+        [Test]
+        public void OtherRecordsAreRefused()
+        {
+            var c = new BattleCameras();
+            byte[] good = Record();
+            byte[] other = (byte[])good.Clone();
+            other[3] = (byte)'D';
+            Assert.IsFalse(c.Parse(other, other.Length), "another record's magic");
+            Assert.IsFalse(c.Valid);
+            Assert.IsFalse(c.Parse(Record(version: 2), BattleCameras.Bytes), "another version");
+            Assert.IsFalse(c.Parse(good, BattleCameras.Header), "no shots where the count says three");
+            byte[] lying = (byte[])good.Clone();
+            lying[8] = 17;
+            Assert.IsFalse(c.Parse(lying, lying.Length), "more shots than the form allows");
+            Assert.IsFalse(c.Parse(new byte[16], 16), "no camera outside a battle");
+        }
+
+        [Test]
+        public void ARecordWithoutABattleOrWithOneShotHasNothingToPick()
+        {
+            var c = new BattleCameras();
+            byte[] outside = Record();
+            outside[6] = 0; outside[7] = (byte)BattleCameras.None.NoBattle; outside[8] = 0; outside[76] = 0xff;
+            Assert.IsTrue(c.Parse(outside, BattleCameras.Header));
+            Assert.IsFalse(c.HasList && c.InBattle, "outside a battle");
+            byte[] one = Record(shots: 1);
+            one[7] = (byte)BattleCameras.None.OneShot;
+            Assert.IsTrue(c.Parse(one, one.Length));
+            Assert.IsFalse(c.HasList, "a switch with one shot");
+            // a pick is written and showing
+            byte[] pick = Record(showing: 0);
+            pick[10] = 0; pick[11] = 1;
+            Assert.IsTrue(c.Parse(pick, pick.Length));
+            Assert.IsFalse(c.Auto);
+            Assert.IsTrue(c.HasList && c.Written);
+            Assert.AreEqual(0, c.Pick);
+        }
+
+        [Test]
+        public void ShotsAreNamedByTheirCase()
+        {
+            Assert.AreEqual("Party", BattleCameras.NameOf(null));
+            Assert.AreEqual("Valefor", BattleCameras.NameOf(8));
+            Assert.AreEqual("Ifrit", BattleCameras.NameOf(9));
+            Assert.AreEqual("Anima", BattleCameras.NameOf(13));
+            Assert.AreEqual("Yojimbo", BattleCameras.NameOf(14));
+            Assert.AreEqual("Magus Sisters", BattleCameras.NameOf(15));
+            Assert.AreEqual("Magus Sisters", BattleCameras.NameOf(17));
+            Assert.AreEqual("Actor 3", BattleCameras.NameOf(3));
+        }
+
+        /// <summary>
+        /// The read runs once an update while the toolbar's setting is on: it makes nothing (its objects are kept and
+        /// read again in place). That it allocates no bytes is measured in the player, where the editor's and the
+        /// players' allocation counter reads 0: <c>--camera-cost</c> counts with Boehm's total.
+        /// </summary>
+        [Test]
+        public void AReadOfTheSameBattleMakesNothing()
+        {
+            var c = new BattleCameras();
+            byte[] record = Record();
+            Assert.IsTrue(c.Parse(record, record.Length));
+            var first = c.Shots[0];
+            string name = c.Name;
+            // a list that shrank to one shot and grew back keeps the first shot's object
+            byte[] one = Record(shots: 1);
+            one[7] = (byte)BattleCameras.None.OneShot;
+            Assert.IsTrue(c.Parse(one, one.Length));
+            Assert.AreEqual(1, c.Shots.Count);
+            Assert.IsTrue(c.Parse(record, record.Length));
+            Assert.AreEqual(3, c.Shots.Count);
+            Assert.AreEqual(((short?)8, 0x671u), (c.Shots[0].Id, c.Shots[0].Label), "read again in place");
+            Assert.AreSame(first, c.Shots[0], "the shots keep their objects");
+            Assert.AreSame(name, c.Name, "the battle's name is decoded once");
+            Assert.AreSame(BattleCameras.NameOf(3), BattleCameras.NameOf(3), "an id's name is made once");
+            // the other fields are read again in place: a shot's place is learned while the game waits
+            c.Shots[0].Place = new Vector3(1f, 2f, 3f);
+            Assert.IsTrue(c.Parse(record, record.Length));
+            Assert.IsNull(c.Shots[0].Place, "the record's, not the one left over");
+            Assert.IsTrue(c.HasList);
+        }
+
+        [Test]
+        public void NothingIsAskedWithoutAGame()
+        {
+            var c = new BattleCameras();
+            Assert.IsFalse(c.PickShot(null, 0));
+            Assert.IsFalse(c.PickShot(null, -1), "nor auto");
+        }
+
+        [Test]
+        public void AStepWalksTheListAndBackToAuto()
+        {
+            Assert.AreEqual(-1, BattleCameraBar.Auto);
+            // next: auto, the first, ..., the last, auto again
+            Assert.AreEqual(0, BattleCameraBar.Stepped(BattleCameraBar.Auto, 3, 1));
+            Assert.AreEqual(1, BattleCameraBar.Stepped(0, 3, 1));
+            Assert.AreEqual(2, BattleCameraBar.Stepped(1, 3, 1));
+            Assert.AreEqual(-1, BattleCameraBar.Stepped(2, 3, 1), "past the last camera: auto");
+            // previous: auto, the last, ..., the first, auto again
+            Assert.AreEqual(2, BattleCameraBar.Stepped(-1, 3, -1));
+            Assert.AreEqual(1, BattleCameraBar.Stepped(2, 3, -1));
+            Assert.AreEqual(0, BattleCameraBar.Stepped(1, 3, -1));
+            Assert.AreEqual(-1, BattleCameraBar.Stepped(0, 3, -1), "before the first camera: auto");
+            // no step, no list, a pick the list no longer has
+            Assert.AreEqual(1, BattleCameraBar.Stepped(1, 3, 0));
+            Assert.AreEqual(-1, BattleCameraBar.Stepped(1, 0, 1), "no cameras: auto");
+            Assert.AreEqual(0, BattleCameraBar.Stepped(5, 3, 1));
+            Assert.AreEqual(2, BattleCameraBar.Stepped(5, 3, -1));
+        }
+
+        [Test]
+        public void TheToolbarIsDrawnOnlyWhileACameraShowsOrOneIsPicked()
+        {
+            var s = new Snapshot();
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, -1, false, false), "outside a battle");
+            s.World.Battle = true;
+            Assert.IsFalse(BattleCameraBar.Shown(false, s, true, 0, -1, false, false), "the setting is off");
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, false, 0, -1, false, false), "this battle has no list");
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, -1, -1, false, false), "an action's own camera");
+            Assert.IsTrue(BattleCameraBar.Shown(true, s, true, 0, -1, false, false), "the game's own camera shows");
+            Assert.IsTrue(BattleCameraBar.Shown(true, s, true, -1, 1, false, false), "a pick is held through an action");
+            Assert.IsTrue(BattleCameraBar.Shown(true, s, true, -1, -1, true, false), "a pick waits for the game to be idle");
+            // message windows, the status line, the game's menus, the battle's end and the PC menu hide it
+            s.Messages.Add(new Message());
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "a message window");
+            s.Messages.Clear();
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, true), "the status line");
+            s.Menus.EscMenu = true;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the PC menu");
+            s.Menus.EscMenu = false;
+            s.Menus.MainMask = 0x2;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the field menu");
+            s.Menus.MainMask = 0x4000;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "name entry");
+            s.Menus.MainMask = 0x80000;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the sphere grid");
+            s.Menus.MainMask = 0;
+            s.Menus.BattleEnd.Open = true;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the battle's end");
+        }
+
+        [Test]
+        public void TheCommandLineTurnsItOnForARunOnly()
+        {
+            Assert.IsNull(BattleCameraBar.ForcedSetting(null, false));
+            Assert.IsTrue(BattleCameraBar.ForcedSetting("on", false));
+            Assert.IsFalse(BattleCameraBar.ForcedSetting("off", true), "off is off, even for the self-test");
+            Assert.IsTrue(BattleCameraBar.ForcedSetting(null, true), "the self-test turns it on");
+            // the default is off; a run's override is not the saved setting
+            var saved = new UserSettings();
+            Assert.IsFalse(saved.BattleCameras);
+            Assert.IsTrue(saved.WithOverrides(name => name == "battle-cameras" ? "on" : null, _ => false).BattleCameras);
+            Assert.IsFalse(new UserSettings { BattleCameras = true }.WithOverrides(name => name == "battle-cameras" ? "off" : null, _ => false).BattleCameras);
+            Assert.IsTrue(new UserSettings { BattleCameras = true }.WithOverrides(_ => null, _ => false).BattleCameras);
+        }
+
+        [Test]
+        public void TheStepKeyIsFfxuSOwn()
+        {
+            var prefs = new UserSettings();
+            Assert.AreEqual(Key.Period, FfxuKeys.KeyOf(prefs, FfxuAction.CameraNext));
+            // the game never gets it, and no game action may be bound to it: the command window keeps its keys
+            Assert.IsTrue(GameInput.OwnKey(Key.Period));
+            Assert.AreEqual("FFXU: Battle camera: next", FfxuKeys.GameConflict(prefs, 0x34), "period, DIK 0x34");
+            // the Controls page lists it with the pad's button, as the room map's
+            Assert.AreEqual(".  ·  L3", FfxuKeys.Shown(prefs, FfxuAction.CameraNext));
+        }
+    }
+}

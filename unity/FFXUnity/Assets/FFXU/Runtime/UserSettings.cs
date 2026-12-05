@@ -150,6 +150,10 @@ namespace FFXU.Runtime
         internal static bool ModsForRun(bool saved, Func<string, string> arg, Func<string, bool> flag, bool automated) =>
             !flag("no-mods") && (flag("mods") || flag("selftest-mods") || arg("selftest-mods") != null || !automated && saved);
 
+        // lane B52 (battle-cameras): "Battle camera controls" on the Game page. False (the default): no toolbar in a
+        // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
+        public bool BattleCameras;
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -222,6 +226,7 @@ namespace FFXU.Runtime
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
             run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
+            run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();
