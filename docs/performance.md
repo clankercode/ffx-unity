@@ -244,8 +244,11 @@ that feed the null device (`native/ffx-unity-core/src/hidden.rs`, with each skip
 | `PhyreScene_RenderShadow` (`0x00653600`) | The shadow manager's state feeds only the shadow draw. The next shown frame recomputes it. Returns 0 as the original does. |
 
 Everything around these keeps running: `PhyreScene_render`'s bookkeeping, the Iggy menus, the loading screen, the menu
-capture's state, the cameras and the effect capture's read. The effect capture of a hidden update is stale, and nothing
-reads it (Unity draws one picture a second). The first frame after the restore runs whole. `--hidden-keep-draw` (`FFXU_HIDDEN_KEEP_DRAW=1`)
+capture's state and the cameras. While a frame is hidden (without `--hidden-keep-draw`), `ffx_host::vfx`'s effect
+capture pauses at the boundary too so `PhyreScene_DrawMostVFX` doesn't read cleared dynamic vertex buffers or push
+empty particle draws; on restore, `ffxu_set_hidden(g, 0)` waits briefly (at most 50 ms) for the first shown frame to
+run `FILL_KICK` and publish its fresh effect capture, so the first restored picture never shows missing effects.
+`--hidden-keep-draw` (`FFXU_HIDDEN_KEEP_DRAW=1`)
 keeps the draw while hidden, for an A/B. `ffxu_hidden_state` gives the counters, and `--selftest-background` checks
 them (docs/dev-tools.md).
 

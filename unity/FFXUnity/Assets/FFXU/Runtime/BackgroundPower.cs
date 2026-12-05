@@ -242,11 +242,13 @@ namespace FFXU.Runtime
             bool test = TestUnityFocus != null;
             var state = BackgroundPolicy.Classify(unityFocused, probe, _unfocusedSince < 0 ? 0 : now - _unfocusedSince,
                 test ? double.PositiveInfinity : now - _lastInput, test ? double.PositiveInfinity : now - _lastGained);
+            bool leavingHidden = State == WindowState.Hidden && state != WindowState.Hidden;
+            if (leavingHidden) TellGame(BackgroundPolicy.GameHidden(state, !FullSpeed));
             if (state != State)
             {
                 State = state;
                 ChangedFrame = Time.frameCount;
-                ChangedAt = now;
+                ChangedAt = leavingHidden ? Time.realtimeSinceStartupAsDouble : now;
                 var pace = BackgroundPolicy.Plan(state, !FullSpeed, _player, MovieOpen);
                 Debug.Log($"ffx: background: {state} at frame {Time.frameCount} (focus {unityFocused}, window {probe}) -> {pace}");
             }
