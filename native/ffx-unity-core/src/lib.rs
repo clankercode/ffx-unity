@@ -3,6 +3,7 @@ mod atel_stall;
 mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
 mod audio;
 mod battle;
+mod battle_cameras; // lane B52 (battle-cameras)
 mod buses; // lane B24 (audio-buses)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)

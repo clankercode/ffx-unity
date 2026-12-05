@@ -440,6 +440,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     game's own threads, which a native follow-up will quiet. Wayland sessions can't see a minimize (30 fps only).
     Result:
 
+64. **Lua mods with live reload** (lane B62 `lua-mods`; landed 2e5c761; in the first build after 053). Settings ›
+    Mods › "Mods folder" opens `<data>/mods/`. Copy `samples/mods/hello-ffxu` (a panel with the party's HP) and
+    `samples/mods/battle-log` (toasts at each battle's start and end) from the repository into it; they appear on the
+    Mods page at once. Edit `hello-ffxu/main.lua` while playing and save: the panel changes within a second, with no
+    restart. Break it (a syntax error) and save: only that mod stops, its error shows on the Mods page, and the game
+    plays on; fix it and it comes back. Guide: `docs/modding.md`. The panel and toasts look as you'd like?
+    Result:
+
+65. **Battle camera picker** (lane B52 `battle-cameras`; landed bd923a3; in the first build after 053). Settings ›
+    Game › "Battle camera controls" (off by default). In a battle, press `.` or the pad's L3, or hover the small tab
+    at the top middle: a slim toolbar steps through the shots the game picks from while no one acts (7-9 a
+    formation), with Auto to give the camera back. An attack or a spell still plays its own camera, then returns to
+    your shot. Try a real pad's L3, and switch the setting off mid-battle (the game's camera should come back at once).
+    Result:
+
 ## Done
 
 (None yet.)

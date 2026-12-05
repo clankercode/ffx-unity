@@ -49,6 +49,13 @@ entry, move it into that lane's brief and delete it here.
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
   `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
   (state, events, overlay panel, toasts, speed/pause/quick save), reload on save, a Mods page, two sample mods.
+  **Landed 2e5c761** (owner check 64; agy review fixed 8 in two rounds: read-only tables, native-call budgets and
+  1 MiB caps, reload stamp, pause rollback, re-entry depth, symlink containment, errors pcall can't catch; 30 + 12
+  live attack mods refused). Left:
+  - Each panel redraw allocates about 32 KB (KopiLua `str_format` scratch buffers, a fresh table per tick in
+    `hello-ffxu`): pool the buffers or cut the sample's per-update formatting.
+  - `ffxu.state.party` reads the save's front line: during a summon or a swap, read the active battlers instead (as
+    `BattleHudView` does).
 
 ## Battle UI
 
@@ -108,6 +115,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
   camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
   Both looks. Lane B52 `battle-cameras` (`docs/lanes/briefs/B52-battle-cameras.md`), 2026-12-05 23:47.
+  **Landed bd923a3** (owner check 65; Opus-high review fixed 2: a pick writes only over the game's own bytes or
+  FFXU's own pick, a battle known by its block address and scene name, so a new battle in the same block is never
+  written with the old offset; the setting off gives the camera back at once). Toolbar 1.14 µs and 0 B an update.
+  Left: a self-check step that switches the setting off mid-battle; each formation's shots reviewed one by one.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu

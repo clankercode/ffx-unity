@@ -23,10 +23,12 @@ dev builds only via `~` › **Atel scripts**).
   `Script::decode`), native handler addresses resolved from the player's `FFX.exe` via `ffx_script::Natives`,
   and names looked up from `symbols/ffx.sym` (filtered to `.text` functions at build time). Built once per script
   and cached natively; room changes automatically drop the cache.
-- **Live worker state (`ffxu_atel_workers`):** shares the `Atel_ExecCtrlWorks` (`0x008688f0`) worker reader
-  with `atel_stall.rs`, reading every active controller's workers using `ffx_script::vm::worker_offset` and
-  encoding into a compact binary `"ATLW"` buffer (24 bytes/worker). When the viewer is closed, no native calls or
-  allocations occur on the Unity main thread and the script-thread hook exits after a single relaxed atomic load.
+- **Live worker state (`ffxu_atel_workers`):** shares the frame-boundary worker sampler (`Shared::observers`)
+  with `atel_stall.rs` (moved off `0x008688f0` because Rust-ported `AtelExec` bypassed the guest table chain),
+  reading every active controller's workers via `ffx_script::vm::worker_offset` (including both `level::STATE`
+  request waits and `level + 0x1e` native-poll waits) and encoding into a compact binary `"ATLW"` buffer
+  (24 bytes/worker). When the viewer is closed, no native calls or allocations occur on the Unity main thread
+  and the frame-boundary observer exits after two relaxed atomic loads.
 - **Pause and single-step:** uses `GameHost.HoldPause(owner, on)` and `FfxGame.Step(1)` so releasing the viewer's
   pause hold never unpauses another tool's hold, and closing the viewer always releases its hold.
 

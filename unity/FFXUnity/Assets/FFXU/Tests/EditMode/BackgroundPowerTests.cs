@@ -94,6 +94,7 @@ namespace FFXU.Tests
         [TestCase("--fx-sandbox", true)]
         [TestCase("--selftest-background", true)]
         [TestCase("--bench=7", true)]
+        [TestCase("--camera-cost=8", true)]
         [TestCase("--devsave=7", false)]
         [TestCase("--frame-limit=90", false)]
         public void BenchesAndPictureChecksCountAsCheckRuns(string arg, bool check)

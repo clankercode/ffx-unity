@@ -156,3 +156,72 @@ FXAA 3.11's licence (compiled into the shipped FXAA shader):
 > OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 > NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
 > EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## Lua mods (MoonSharp)
+
+`unity/FFXUnity/Assets/Plugins/MoonSharp/` vendors the interpreter of
+[MoonSharp](https://github.com/moonsharp-devs/moonsharp) 2.0.0.0 (tag
+`v2.0.0.0`, `src/MoonSharp.Interpreter`), the Lua engine that runs FFXU's Lua
+mods (lane B62, `docs/modding.md`). Copyright (c) 2014-2016 Marco Mastropaolo;
+parts of its string library come from KopiLua, copyright (c) 2012 LoDC. BSD
+3-Clause License (full text below, also in `Plugins/MoonSharp/LICENSE.txt`).
+Only the interpreter is vendored (no debugger, REPL or icon). FFXU's three small
+changes, each marked `FFXU patch (lane B62)` in the source:
+
+1. `Platforms/PlatformAutoDetector.cs`: Unity 6 is detected as Unity
+   (`UNITY_5_3_OR_NEWER`), and the default script loader refuses files (mods load
+   scripts only through FFXU's sandboxed `require`).
+2. `Script.cs`: a debugger without the byte-code capability is not sent the byte
+   code as text on each load (FFXU's per-call time budget is a debugger hook).
+3. `ScriptOptions.cs`, `Script.cs`, `Errors/ScriptRuntimeException.cs`,
+   `CoreLib/ErrorHandlingModule.cs`, `Execution/VM/Processor/Processor.cs`,
+   `Execution/VM/Processor/Processor_InstructionLoop.cs`,
+   `Interop/LuaStateInterop/LuaBase.cs`, `CoreLib/StringLib/KopiLua_StrLib.cs`:
+   optional `MaxStringLength` cap (for `..`, `string.gsub` and `string.format`),
+   `NativeStepCheck` hook inside pattern-matching loops, `MaxCallDepth` cap on
+   CLR-to-Lua re-entry, and `Uncatchable` propagation past `pcall`/`xpcall`
+   (including stopping nested `xpcall` message decoration at the catching frame)
+   so a mod cannot bypass its memory or time budget or overflow the CLR stack.
+
+MoonSharp's licence (compiled into the shipped player):
+
+```
+Copyright (c) 2014-2016, Marco Mastropaolo
+All rights reserved.
+
+Parts of the string library are based on the KopiLua project (https://github.com/NLua/KopiLua)
+Copyright (c) 2012 LoDC
+
+Visual Studio Code debugger code is based on code from Microsoft vscode-mono-debug project (https://github.com/Microsoft/vscode-mono-debug).
+Copyright (c) Microsoft Corporation - released under MIT license.
+
+Remote Debugger icons are from the Eclipse project (https://www.eclipse.org/).
+Copyright of The Eclipse Foundation
+
+The MoonSharp icon is (c) Isaac, 2014-2015
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the {organization} nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
