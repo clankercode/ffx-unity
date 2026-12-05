@@ -55,7 +55,7 @@ namespace FFXU.Runtime.UI.Cloister
         private ushort _startRoom, _startStory;
         private byte _startChestBits;
         private int _startItems;
-        private bool _sawOffer, _sawChestOpenInTrial, _sawFallback, _shotPending, _endPackRequested, _endPackDone;
+        private bool _sawOffer, _sawChestOpenInTrial, _sawRoomFlagOpenInTrial, _sawFallback, _shotPending, _endPackRequested, _endPackDone;
         private byte[]? _endPackBuf, _endPackText;
         private int _settleFrames;
         private bool _finished;
@@ -272,12 +272,13 @@ namespace FFXU.Runtime.UI.Cloister
 
                 case Phase.WaitSkip:
                     if (st.Room == _startRoom && st.ChestOpen) _sawChestOpenInTrial = true;
+                    if (st.Room == _startRoom && st.RoomFlagOpen) _sawRoomFlagOpenInTrial = true;
                     if (st.UsedFallback) _sawFallback = true;
                     if (st.Room != _startRoom && !cl.SkipActive)
                     {
                         Debug.Log($"ffx selftest-cloister: skip ended room {_startRoom}->{st.Room} story {_startStory}->{st.Story} "
                             + $"chestBits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} sawChestOpen={_sawChestOpenInTrial} "
-                            + $"result='{cl.LastResult}' speed={game.Speed:F2} items {_startItems}->{s.Save.Items.Count}");
+                            + $"sawRoomFlag={_sawRoomFlagOpenInTrial} result='{cl.LastResult}' speed={game.Speed:F2} items {_startItems}->{s.Save.Items.Count}");
                         if (_clip != null && _clipTail < 0) _clipTail = 60;
                         _phase = Phase.SettleEnd;
                         _settleFrames = 6;
@@ -371,9 +372,9 @@ namespace FFXU.Runtime.UI.Cloister
             if (_mode == "prize")
             {
                 bool bitChanged = st.ChestBits != _startChestBits && (st.ChestBits & ~_startChestBits) != 0;
-                if (!bitChanged && !_sawChestOpenInTrial)
+                if (!bitChanged || !_sawChestOpenInTrial || !_sawRoomFlagOpenInTrial)
                 {
-                    Finish(false, $"choice 1 did not set chest bit (bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2})");
+                    Finish(false, $"choice 1 did not set both Anima bit and room flag (bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2}, chestOpen={_sawChestOpenInTrial}, roomFlag={_sawRoomFlagOpenInTrial})");
                     return;
                 }
                 if (string.IsNullOrEmpty(cl.LastResult) || !cl.LastResult.Contains("Prize taken", StringComparison.Ordinal))
@@ -381,7 +382,7 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 1 result missing prize text: '{cl.LastResult}'");
                     return;
                 }
-                Finish(true, $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}");
+                Finish(true, $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} roomFlag={_sawRoomFlagOpenInTrial} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}");
             }
             else if (_mode == "skip")
             {

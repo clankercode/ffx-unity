@@ -111,17 +111,17 @@ namespace FFXU.Tests
         [Test]
         public void Choice1IsGreyedWithReasonWhenPrizeUnavailableOrTimedOut()
         {
-            // Besaid / Bevelle / Zanarkand have chests: choice 1 enabled, initial cursor 0.
+            // All six cloisters have chests: choice 1 enabled, initial cursor 0.
             var besaid = TrialState(CloisterState.TrialBesaid, 122, hasChest: true);
             Assert.That(CloisterRules.Choice1Greyed(besaid, out string reason), Is.False);
             Assert.That(reason, Is.Empty);
             Assert.That(CloisterRules.InitialCursor(besaid), Is.EqualTo(0));
 
-            // Kilika / Djose / Macalania have no chest yet: choice 1 greyed with reason, initial cursor 1 ("Skip it").
-            var kilika = TrialState(CloisterState.TrialKilika, 108, story: 333, hasChest: false);
-            Assert.That(CloisterRules.Choice1Greyed(kilika, out reason), Is.True);
+            // A trial reporting hasChest=false greys choice 1 with reason and starts cursor on 1 ("Skip it").
+            var unavailable = TrialState(CloisterState.TrialKilika, 108, story: 333, hasChest: false);
+            Assert.That(CloisterRules.Choice1Greyed(unavailable, out reason), Is.True);
             Assert.That(reason, Is.EqualTo(CloisterRules.PrizeUnavailableReason));
-            Assert.That(CloisterRules.InitialCursor(kilika), Is.EqualTo(1));
+            Assert.That(CloisterRules.InitialCursor(unavailable), Is.EqualTo(1));
 
             // Timed-out chest in flight: choice 1 greyed with timeout reason.
             var timedOut = TrialState(CloisterState.TrialBesaid, 122, hasChest: true, chestOpen: false, chestTimedOut: true);
@@ -185,7 +185,7 @@ namespace FFXU.Tests
             buf[13] = 1; buf[14] = 1; buf[15] = 0; buf[16] = 1;
             buf[17] = CloisterState.StateOpeningChest;
             buf[18] = CloisterState.StopNone;
-            buf[19] = CloisterState.FlagPlayerControl | CloisterState.FlagPrizeTaken;
+            buf[19] = CloisterState.FlagPlayerControl | CloisterState.FlagPrizeTaken | CloisterState.FlagRoomFlagOpen;
             buf[20] = 122; buf[22] = 122; buf[24] = 160;
             buf[28] = 0; buf[29] = 1;
             buf[32] = 3;
@@ -201,6 +201,7 @@ namespace FFXU.Tests
             Assert.That(decoded.Active, Is.True);
             Assert.That(decoded.PlayerControl, Is.True);
             Assert.That(decoded.PrizeTaken, Is.True);
+            Assert.That(decoded.RoomFlagOpen, Is.True);
             Assert.That(decoded.Room, Is.EqualTo(122));
             Assert.That(decoded.Story, Is.EqualTo(160));
             Assert.That(decoded.Visit, Is.EqualTo(3u));
