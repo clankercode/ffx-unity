@@ -17,9 +17,12 @@ namespace FFXU.Runtime.Cameras
         private static bool _hooked, _on;
         private static Vector4 _from, _to;
         private static Camera? _camera;
+        private static int _logged;
 
         /// <summary>Whether the fade was on for the last frame (for the self-check and the cost).</summary>
         internal static bool On => _on;
+        /// <summary>For the self-check: the fade held off for the renders in between (its before-and-after).</summary>
+        internal static bool Suppressed;
 
         /// <summary>The cone for this frame: from <paramref name="eye"/> to <paramref name="chest"/>.</summary>
         internal static void Set(Camera camera, Vector3 eye, Vector3 chest, float leaderHeight)
@@ -29,6 +32,7 @@ namespace FFXU.Runtime.Cameras
             _from = new Vector4(eye.x, eye.y, eye.z, leaderHeight * ThirdPersonView.SeeRadiusHeights);
             _to = new Vector4(chest.x, chest.y, chest.z, leaderHeight * ThirdPersonView.SeeMarginHeights);
             _on = true;
+            Shader.SetGlobalVector(To, _to);
         }
 
         internal static void Off() { _on = false; Shader.SetGlobalVector(From, Vector4.zero); }
@@ -39,7 +43,15 @@ namespace FFXU.Runtime.Cameras
             _hooked = true;
             Shader.SetGlobalVector(Params, new Vector4(ThirdPersonView.SeeKeep, ThirdPersonView.SeeEdge, 0, 0));
             RenderPipelineManager.beginCameraRendering += (_, camera) =>
-                Shader.SetGlobalVector(From, _on && camera == _camera ? _from : Vector4.zero);
+            {
+                bool mine = _on && !Suppressed && camera == _camera;
+                Shader.SetGlobalVector(From, mine ? _from : Vector4.zero);
+                if (mine && _logged < 3)
+                {
+                    _logged++;
+                    Debug.Log($"ffx cameras: see-through for {camera.name}: from {_from}, to {_to}");
+                }
+            };
             RenderPipelineManager.beginContextRendering += (_, _) => { if (!_on) Shader.SetGlobalVector(From, Vector4.zero); };
         }
     }

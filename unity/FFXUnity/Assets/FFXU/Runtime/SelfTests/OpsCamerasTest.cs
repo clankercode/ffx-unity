@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Operations;
@@ -58,6 +59,8 @@ namespace FFXU.Runtime
 
         private void Start()
         {
+            // lane B41: the virtual mouse is there from the start, as a real one is
+            _mouse = InputSystem.AddDevice<Mouse>();
             _clipDir = GameSettings.Arg("ops-clip") is { } dir ? (Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir)) : null;
             _costSeconds = GameSettings.Int("ops-cost", 0);
             // lane B41: --ops-pull-in checks the old way ("Scenery in the way: pull the camera in")
@@ -147,7 +150,7 @@ namespace FFXU.Runtime
             while (!_finish)
             {
                 var s = State;
-                bool ready = s != null && s.World.Level.Contains("bsil") && s.World.PlayerControl && !s.World.Battle && Leader(s) != null
+                bool ready = s != null && (s.World.Level.Contains("bsil") || GameSettings.Flag("ops-see-through")) && s.World.PlayerControl && !s.World.Battle && Leader(s) != null
                     && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0 && OperationsMenu.Instance != null
                     && UI.Ui.Instance?.Pause.Warm == true;
                 if (ready && settleFrom < 0) settleFrom = Time.realtimeSinceStartupAsDouble;
@@ -160,6 +163,17 @@ namespace FFXU.Runtime
             var menu = OperationsMenu.Instance!;
             Progress("in the field");
             Debug.Log($"ffx selftest ops-cameras: in the field at {State!.World.Level} map {State.World.Map}, update {State.Update}");
+            // lane B41: --ops-see-through runs the see-through stage alone (any save: the village is developer save 8),
+            // then a walk in Third person with every frame kept (--ops-clip) and its cost (--ops-cost)
+            if (GameSettings.Flag("ops-see-through"))
+            {
+                yield return SeeThrough(modes);
+                if (_finish) yield break;
+                yield return Walk(modes, CameraMode.Third, "third");
+                if (_finish) yield break;
+                Finish(true, "lane B41's see-through and a Third person walk");
+                yield break;
+            }
 
             // ---- 1. one tap reaches the game ----
             int before = GameInput.PressesSent[OperationsMenu.BackslashScan];
@@ -410,6 +424,7 @@ namespace FFXU.Runtime
         // ---- lane B41 ---------------------------------------------------------------------------------------------------
 
         private Mouse? _mouse;
+        // (added in Start)
 
         /// <summary>
         /// Lane B41's keys and the camera lock, at the save sphere developer save 7 starts beside (a plain line, then a
@@ -479,7 +494,7 @@ namespace FFXU.Runtime
                 if (talked && modes.Drawn != CameraMode.Third && !st.World.Battle && !MenuOver(st)) held = false;
                 if (UI.Ui.Instance?.Messages?.Choices != null) break;
                 // the plain line before the choice: confirm it with E, as a player would
-                if (talked && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && Time.frameCount % 20 == 0) yield return Tap(Key.E, 3);
+                if (talked && !UI.CutsceneSkip.HasChoice(st) && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && Time.frameCount % 20 == 0) yield return Tap(Key.E, 3);
                 yield return null;
             }
             bool choiceUp = UI.Ui.Instance?.Messages?.Choices != null;
@@ -489,7 +504,17 @@ namespace FFXU.Runtime
             Verdict(held && modes.Drawn == CameraMode.Third, $"b41 lock on: Third person held through the talk ({modes.Drawn}, waiting on: {modes.Suspended})");
             Verdict(Cursor.lockState == CursorLockMode.Locked && !modes.CursorFreed, $"b41 lock on: the cursor stays locked at the choice ({Cursor.lockState})");
             Shot("b41-lock-on-choice");
-            // answer with Q (cancel: the save sphere's "no" path) and wait for the control
+            // answer with E on the last row (the save sphere's way out without saving), then wait for the control
+            var onChoices = UI.Ui.Instance!.Messages!.Choices!;
+            int last = Math.Max(0, onChoices.ShownRows - 1);
+            Debug.Log($"ffx selftest ops-cameras: b41 lock on: the choice's rows: {string.Join(" | ", Enumerable.Range(0, onChoices.ShownRows).Select(onChoices.RowText))}; the cursor at {onChoices.Cursor}");
+            // the arrows keep their own sense at a choice (no input turn while the player has no control)
+            Verdict(GameInput.Turn == GameInput.TurnIdentity, $"b41 lock on: no input turn at the choice ({GameInput.Turn})");
+            double moveBy = Time.realtimeSinceStartupAsDouble + 4;
+            while (!_finish && UI.Ui.Instance?.Messages?.Choices is { } c && c.Cursor != last && Time.realtimeSinceStartupAsDouble < moveBy)
+            { Progress("b41 lock on: moving to the last row"); yield return Tap(Key.DownArrow, 3); yield return Seconds(.3, "b41 lock on: moving to the last row"); }
+            Verdict(UI.Ui.Instance?.Messages?.Choices?.Cursor == last, $"b41 lock on: Down moved the choice's cursor to its last row ({UI.Ui.Instance?.Messages?.Choices?.Cursor})");
+            yield return Tap(Key.E, 3);
             yield return AnswerAndWait(Key.Q, "b41 lock on");
             if (_finish) yield break;
 
@@ -508,7 +533,7 @@ namespace FFXU.Runtime
                 if (!st.World.PlayerControl) talked = true;
                 if (talked && modes.Drawn == CameraMode.Game) gaveWay = true;
                 if (UI.Ui.Instance?.Messages?.Choices != null) break;
-                if (talked && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && Time.frameCount % 20 == 0) yield return Tap(Key.E, 3);
+                if (talked && !UI.CutsceneSkip.HasChoice(st) && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && Time.frameCount % 20 == 0) yield return Tap(Key.E, 3);
                 yield return null;
             }
             var choices = UI.Ui.Instance?.Messages?.Choices;
@@ -524,13 +549,16 @@ namespace FFXU.Runtime
             var bound = choices.RowBound(target);
             var root = choices.Root.panel.visualTree.worldBound;
             var at = new Vector2(bound.center.x * Screen.width / root.width, Screen.height - bound.center.y * Screen.height / root.height);
-            _mouse ??= InputSystem.AddDevice<Mouse>();
-            _mouse.MakeCurrent();
-            InputSystem.QueueStateEvent(_mouse, new MouseState { position = at });
-            yield return Frames(4);
+            _mouse!.MakeCurrent();
+            // the pointer comes in from the side over a few frames (a hover then picks the row), then a click
+            for (int k = 4; k >= 0; k--) { InputSystem.QueueStateEvent(_mouse, new MouseState { position = at + new Vector2(k * 12, 0) }); yield return Frames(2); }
+            yield return Seconds(.4, "b41 lock off: the pointer over the row");
+            Debug.Log($"ffx selftest ops-cameras: b41: hovered: the choice's cursor {choices.Cursor}, pending {choices.Pending}");
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = at, buttons = 1 });
-            yield return Frames(3);
+            yield return Frames(6);
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = at });
+            yield return Frames(2);
+            Debug.Log($"ffx selftest ops-cameras: b41: clicked: the choice's cursor {choices.Cursor}, pending {choices.Pending}");
             Debug.Log($"ffx selftest ops-cameras: b41: clicked row {target} of {rows} (\"{choices.RowText(target)}\") at {at:F0}");
             bool answered = false;
             until = Time.realtimeSinceStartupAsDouble + 8;
@@ -563,8 +591,13 @@ namespace FFXU.Runtime
                 Progress($"{tag}: leaving the talk");
                 if (st.World.PlayerControl && st.Messages.Count == 0) break;
                 if (st.World.PlayerControl && !UI.CutsceneSkip.HasChoice(st) && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) < 0) break;
-                if (Time.realtimeSinceStartupAsDouble > until) { Finish(false, $"{tag}: the talk did not end in 15 s"); yield break; }
-                yield return Tap(UI.CutsceneSkip.HasChoice(st) ? key : Key.E, 3);
+                if (Time.realtimeSinceStartupAsDouble > until)
+                {
+                    var m = st.Messages.Count > 0 ? st.Messages[0] : default;
+                    Finish(false, $"{tag}: the talk did not end in 15 s (control {st.World.PlayerControl}, messages {st.Messages.Count}, first state {m?.State} mode 0x{m?.Mode:x} choice {m?.Choice}, menus 0x{st.Menus.MainMask:x}, save state {st.Menus.SaveState}, own save screen {UI.Ui.Instance?.OwnedSaveKind})");
+                    yield break;
+                }
+                yield return Tap(UI.Ui.Instance?.OwnedSaveKind != 0 ? Key.Escape : UI.CutsceneSkip.HasChoice(st) ? key : Key.E, 3);
                 yield return Seconds(.4, $"{tag}: leaving the talk");
             }
         }
@@ -594,14 +627,21 @@ namespace FFXU.Runtime
                 yield return Seconds(.5, $"b41 see-through: around at {i * 22.5f:F0}°");
                 mostIn = Mathf.Max(mostIn, modes.BoomPulledIn);
                 if (!modes.SceneryHit(cam, out var hit)) continue;
+                // judged only where the room stands in the faded span (the margin before the chest stays solid)
+                float span = (modes.Chest - cam.transform.position).magnitude - modes.LeaderHeight * ThirdPersonView.SeeMarginHeights;
+                if ((hit - cam.transform.position).magnitude > span)
+                {
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through: at {0:F0}°: the room at {1:F0} units, within the margin before the chest ({2:F0}): not judged", i * 22.5f, (hit - cam.transform.position).magnitude, span));
+                    continue;
+                }
                 blocked++;
                 // the chest on the screen, against the same frame with the fade off
                 var chest = cam.WorldToScreenPoint(modes.Chest);
                 if (chest.z <= 0) continue;
                 var on = Grab(cam, chest);
-                CameraModes.SeeThroughForTest = false;
+                SeeThroughFade.Suppressed = true;
                 var off = Grab(cam, chest);
-                CameraModes.SeeThroughForTest = true;
+                SeeThroughFade.Suppressed = false;
                 float diff = 0;
                 for (int k = 0; k < on.Length; k++) diff += Mathf.Abs(on[k].r - off[k].r) + Mathf.Abs(on[k].g - off[k].g) + Mathf.Abs(on[k].b - off[k].b);
                 diff /= on.Length;
@@ -609,7 +649,7 @@ namespace FFXU.Runtime
                 if (through) seen++;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through: at {0:F0}°: the room at {1:F0} units from the camera, boom pulled in {2:F1}, fade {3}, chest pixels differ by {4:F3} with the fade off",
                     i * 22.5f, (hit - cam.transform.position).magnitude, modes.BoomPulledIn, SeeThroughFade.On, diff));
-                if (blocked <= 3) { Shot($"b41-see-through-{i * 22.5f:000}"); yield return Frames(2); CameraModes.SeeThroughForTest = false; yield return Frames(1); Shot($"b41-see-through-{i * 22.5f:000}-off"); yield return Frames(2); CameraModes.SeeThroughForTest = true; }
+                if (blocked <= 3) { Shot($"b41-see-through-{i * 22.5f:000}"); yield return Frames(2); SeeThroughFade.Suppressed = true; yield return Frames(1); Shot($"b41-see-through-{i * 22.5f:000}-off"); yield return Frames(2); SeeThroughFade.Suppressed = false; }
             }
             modes.Zoom = zoom;
             Verdict(mostIn < .01f, $"b41 see-through: the boom was never pulled in at scenery (at most {mostIn:F2} units)");
