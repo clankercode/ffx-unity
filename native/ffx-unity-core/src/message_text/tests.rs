@@ -794,7 +794,7 @@ fn an_albhed_line_in_korean_shifts_the_kana_ids() {
     let none = albhed_resolve(&albhed_memory(0, &[], 0, 0, &text), 9);
     let shifted = id + 0x255;
     let page = shifted / 0xd0;
-    assert!(page >= 1 && page <= 4, "page {page}");
+    assert!((1..=4).contains(&page), "page {page}");
     assert_eq!(none, vec![(page + 0x2b) as u8, ((page + 1) * 0x30 + shifted) as u8]);
     let known = albhed_resolve(&albhed_memory(0, &[], 1 << 2, 0, &text), 9);
     assert_eq!(known, text[..1].to_vec(), "a known letter stays");
