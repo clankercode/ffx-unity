@@ -161,6 +161,11 @@ namespace FFXU.Runtime.UI.Battle
         public int WindowCount;
         public readonly TurnInfo[] Window = new TurnInfo[MaxWindow];
         public bool GearKana;
+        /// <summary>
+        /// Lane B49: the game's target window keys (<c>g_BtlPadOrientation</c>, 0..3; -1 from a library that doesn't
+        /// say): 0 and 1 walk the side with Up/Down and swap it with Left/Right, 2 and 3 the other way (<see cref="AimWalk"/>).
+        /// </summary>
+        public int CursorType = -1;
         public readonly GearInfo[] Gear = new GearInfo[MaxGear];
         public readonly BattlerInfo[] Battlers = new BattlerInfo[MaxBattlers];
         public readonly TurnInfo[] Order = new TurnInfo[MaxTurns], Preview = new TurnInfo[MaxTurns];
@@ -180,6 +185,7 @@ namespace FFXU.Runtime.UI.Battle
             PreviewCommand = ActingCommand = 0xffff;
             BattlerCount = TurnCount = Overkills = GearCount = WindowCount = 0;
             GearKana = false;
+            CursorType = -1;
             PreviewTargets = ActingTargets = WindowTargets = OverkillAp = 0;
             List.Clear();
         }
@@ -220,6 +226,7 @@ namespace FFXU.Runtime.UI.Battle
             PreviewTargets = U32(b, 16); PreviewCommand = U16(b, 20); ActingActor = b[22]; CtbHidden = b[23] != 0;
             ActingTargets = U32(b, 24); ActingCommand = U16(b, 28); Overkills = U16(b, 32); OverkillAp = U32(b, 36);
             WindowTargets = U32(b, 44);
+            CursorType = header >= 50 && (b[49] & 0x80) != 0 ? b[49] & 3 : -1;
             BattlerCount = Math.Min(battlers, MaxBattlers);
             for (int i = 0; i < BattlerCount; i++)
             {

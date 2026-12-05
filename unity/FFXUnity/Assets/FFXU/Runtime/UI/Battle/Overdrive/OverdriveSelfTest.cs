@@ -362,11 +362,12 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                         if (now - _tabReadyAt < 1.2) return;
                         bool foe = m.BattleTarget.Side == 1;
                         // the game's pick opens where its memory says (this battle's Attack opened on the party): the
-                        // other side is the game's own Down, as a player would press it
+                        // other side is the game's own swap key, as a player would press it (lane B49: the battle's
+                        // layout names it; Down where it isn't known)
                         if (foe != (_name == "Target") && _sideSwaps < 3)
                         {
                             if (now < _nextTap) return;
-                            host.TapUpdates(CommandList.Down, 2); _sideSwaps++; _nextTap = now + 0.8; _tabSettled = 0;
+                            host.TapUpdates(AimWalk.Keys(BattleData.Shared.View.CursorType).Swap, 2); _sideSwaps++; _nextTap = now + 0.8; _tabSettled = 0;
                             _trace.Append($" swap side from {m.BattleTarget.Side}");
                             return;
                         }
