@@ -293,6 +293,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   pass can serve the game's render scale below 100% (the "Upscaling and anti-aliasing" item). Measure the cost
   per frame at 1080p and 4K on x-left; check licences before copying any shader code (MIT is fine, no GPL).
   **Group with:** the AV1 movie swap below, then the upscaling item.
+  **Next lane when a slot frees** (owner asked again, 2026-12-05 evening: "FSR upscaling for FMVs"). First check
+  which movie files the player plays now and at what size, so the pass works on them as they are, whatever the AV1
+  swap decides.
 - **Name entry: type past the limit, shown in red, Confirm disabled** (owner, 2026-12-05 evening: "text input should
   let you type more than 8 chars but after 8 they go red and confirm button disabled"). FFXU's name entry
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
