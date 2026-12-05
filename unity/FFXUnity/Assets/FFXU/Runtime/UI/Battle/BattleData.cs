@@ -15,6 +15,7 @@ namespace FFXU.Runtime.UI.Battle
         internal static BattleData Shared { get; } = new();
 
         internal readonly BattleView View = new();
+        internal readonly SensorState Sensor = new();
         internal readonly ResultsModel Results = new();
         internal readonly FiendLetters Letters = new();
         /// <summary>Counts up when any shown name changed (a view's cue to set its labels again).</summary>
@@ -27,6 +28,7 @@ namespace FFXU.Runtime.UI.Battle
         internal Action<int, bool>? PickTarget;
 
         private byte[] _bytes = new byte[4096];
+        private byte[] _sensorBytes = new byte[1024];
         private readonly byte[]?[] _raw = new byte[]?[BattleView.MaxBattlers];
         private readonly string?[] _plain = new string?[BattleView.MaxBattlers];
         private readonly string?[] _shown = new string?[BattleView.MaxBattlers];
@@ -39,6 +41,8 @@ namespace FFXU.Runtime.UI.Battle
             int length = game == null ? 0 : game.BattleView(ref _bytes);
             Available = length > 0 && View.Parse(_bytes, length);
             if (!Available) View.Clear();
+            int sensorLen = game == null ? 0 : game.BattleSensor(ref _sensorBytes);
+            if (sensorLen <= 0 || !Sensor.Parse(_sensorBytes, sensorLen)) Sensor.Clear();
             if (!ReferenceEquals(_language, text.Language)) { _language = text.Language; Forget(); }
             if (View.InBattle)
             {
