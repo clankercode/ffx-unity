@@ -114,6 +114,8 @@ namespace FFXU.Runtime.UI
         internal float GlassTarget => _fadeTarget;
         /// <summary>True when using a pre-captured source frame (lane B50: battle results).</summary>
         internal bool HasSource => _source != null && _source.rt != null;
+        /// <summary>For cost measurements (lane B50): the caustic glass's blur pass (null until created).</summary>
+        internal MaskedBlurPass GlassPass => _glass?.Pass;
         /// <summary>True when a requested blur capture timed out without a render target to read.</summary>
         private bool CaptureTimedOut => WantsCapture && _capturedAt < 0 && Time.frameCount - _wantedAt > 5;
         /// <summary>Whether this backdrop has a visual (glass, still or dimmed picture) ready to show behind its screen.</summary>

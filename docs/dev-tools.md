@@ -229,6 +229,14 @@ The game's message windows fade by the game's own opening and closing: the drawn
 - `--selftest-albhed --devsave=N --language=en --assume-focus [--albhed-lines=K] [--albhed-seconds=S] [--albhed-watch] [--albhed-shots=DIR]` logs every window the game marks Al Bhed with the letters known, the drawn text and the stored text. It passes after K Al Bhed lines (2 by default), with a picture of each. It fails when a line is drawn as stored while letters are unknown. `--albhed-watch` only watches, for when another check drives the scene.
 - `--selftest-button-prompt --language=en --assume-focus [--prompt-line=TEXT] [--prompt-shots=DIR]` takes pictures of a button prompt for the keyboard, an Xbox pad and a PlayStation pad, and fails when a label is missing. Use `--prompt-line='{09:30}{0b:32}: Go down.'`, which draws that line in the check's own window at the title. Without it, the check plays from New Game until a prompt appears, which the opening does not reach within its time limit.
 
+## Battle results backdrop check
+
+`--selftest-results-glass --devsave=7 --battle=6,0,0 --language=en --assume-focus` (lane B50) fights a battle to the results screen and checks the Esc-style backdrop (`PcMenuBackdrop` over `ResultsBackdropCapture`'s pre-fade overworld or battle-end frame):
+
+- `--results-glass-shots=DIR` saves screenshots for Glass, Blur and Dim on the real results screen (plus a staged gear exchange in Remastered, and verifies Classic keeps the sea-glass gradient with `--look=classic`).
+- `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`).
+- `--results-glass-cost` measures 3 rounds × 4 s of gradient baseline (`off`), `glass-x1` and `glass-x9` uncapped on the live results screen (run on test-box with `--exclusive` for GPU times).
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.

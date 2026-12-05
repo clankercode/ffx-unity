@@ -55,13 +55,18 @@ namespace FFXU.Tests
         public void FallsBackToBattleEndFrameWhenBattleDidNotStartFromField()
         {
             using var cap = new ResultsBackdropCapture();
-            // Cutscene or save straight into battle: no clean field seen beforehand.
+            // Entry fade into battle is ignored until a clean battle frame has drawn.
+            var entryFade = Battle("/btlmap/bsil/bsil07_a/", filterMode: 3);
+            Assert.That(cap.Observe(entryFade, "/btlmap/bsil/bsil07_a/", overlayBlocking: false, screenFadeVisible: false, now: 4.0),
+                Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
+
+            // Cutscene or save straight into battle: clean battle frame runs.
             var mid = Battle("/btlmap/bsil/bsil07_a/");
             Assert.That(cap.Observe(mid, "/btlmap/bsil/bsil07_a/", overlayBlocking: false, screenFadeVisible: false, now: 5.0),
                 Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
             Assert.That(cap.Kind, Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
 
-            // First frame of Sg_FadeOut (mode 3) captures the unfaded battle frame once.
+            // First frame of Sg_FadeOut (mode 3) at battle end captures the unfaded battle frame once.
             var fade = Battle("/btlmap/bsil/bsil07_a/", filterMode: 3);
             Assert.That(cap.Observe(fade, "/btlmap/bsil/bsil07_a/", overlayBlocking: false, screenFadeVisible: false, now: 20.0),
                 Is.EqualTo(ResultsBackdropCapture.CaptureKind.Battle));
@@ -84,6 +89,10 @@ namespace FFXU.Tests
             Assert.That(cap.Observe(start, fieldLevel, false, false, 10.0 + ResultsBackdropCapture.OverworldGraceSeconds + 1.0),
                 Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
             Assert.That(cap.Kind, Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
+
+            // Clean battle frame runs before the battle-end fade.
+            Assert.That(cap.Observe(start, "/btlmap/bsil/bsil07_a/", false, false, 20.0),
+                Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
 
             // Battle-end fade captures fallback (a).
             var fade = Battle("/btlmap/bsil/bsil07_a/", filterMode: 5);

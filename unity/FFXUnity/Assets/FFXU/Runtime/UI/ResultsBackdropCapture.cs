@@ -57,7 +57,7 @@ namespace FFXU.Runtime.UI
 
         private readonly CapturePass _pass;
         private RTHandle _frame;
-        private bool _passAdded, _pending, _hasCapture, _inBattle, _battleEndRequested, _disposed;
+        private bool _passAdded, _pending, _hasCapture, _inBattle, _sawCleanBattle, _battleEndRequested, _disposed;
         private int _requestedFrame = -1;
         private CaptureKind _capturedKind;
         private string _lastFieldLevel = "", _capturedLevel = "";
@@ -119,6 +119,7 @@ namespace FFXU.Runtime.UI
             if (battle && !_inBattle)
             {
                 _inBattle = true;
+                _sawCleanBattle = false;
                 _battleEndRequested = false;
                 ClearState();
                 if (!overlayBlocking && !string.IsNullOrEmpty(mapLevel) && !IsBattleMap(mapLevel)
@@ -132,15 +133,20 @@ namespace FFXU.Runtime.UI
             else if (!battle)
             {
                 _inBattle = false;
+                _sawCleanBattle = false;
                 _battleEndRequested = false;
             }
-            else if (_capturedKind == CaptureKind.None && !_battleEndRequested && !overlayBlocking
-                && !string.IsNullOrEmpty(mapLevel) && mapLevel == s.World.Level && HasFadeOut(s, screenFadeVisible))
+            else if (!string.IsNullOrEmpty(mapLevel) && mapLevel == s.World.Level)
             {
-                _battleEndRequested = true;
-                _capturedKind = CaptureKind.Battle;
-                _capturedLevel = mapLevel;
-                return CaptureKind.Battle;
+                bool fadeOut = HasFadeOut(s, screenFadeVisible);
+                if (!fadeOut) _sawCleanBattle = true;
+                else if (_sawCleanBattle && _capturedKind == CaptureKind.None && !_battleEndRequested && !overlayBlocking)
+                {
+                    _battleEndRequested = true;
+                    _capturedKind = CaptureKind.Battle;
+                    _capturedLevel = mapLevel;
+                    return CaptureKind.Battle;
+                }
             }
             return CaptureKind.None;
         }
