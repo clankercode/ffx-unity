@@ -241,6 +241,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     play (try clicking away from the window during it), and see that the village comes back. If it stays black, send
     the log: it now says "no longer the game's movie", "before its picture showed" or "closed".
     Result:
+37. **Fiends' turn-order pictures framed by body shape; Kimahri as a foe head and shoulders** (lane B37; landed
+    f1919aa; in the first build after 041). Each fiend and aeon is framed one of four ways: head and shoulders for
+    upright bodies, head and front for four-legged ones (Dingo, Condor), the middle for round ones (flans, the Larva),
+    or all of it (the elementals). Kimahri as a foe in Besaid, and Biran and Yenke on Mt. Gagazet, now show head and
+    shoulders like his party picture, not a body with the top third empty. Look at the turn bar in any battle, the
+    Kimahri fight especially.
+    Result:
 
 ## Done
 
