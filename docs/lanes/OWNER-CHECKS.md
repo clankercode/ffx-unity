@@ -204,6 +204,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     round. With the game's camera nothing changes. Known: a villager the game's camera can't see has its hair and
     cloth hanging still (not swaying) until the game's camera sees them again (BACKLOG).
     Result:
+31. **Battle targets outlined, and bodies picked with the mouse** (your request; landed 5c23cd7; in the first build
+    after 039). In any battle (developer save 7 has Besaid's), choose Attack: the fiend the game aims at gets a soft
+    warm ring; choose a Potion: your party member gets a cool ring. Move the mouse over a fiend's or a party member's
+    body: the game's own cursor walks to it; click: that target is confirmed. Check that a still mouse never moves
+    the cursor while you use the keyboard or a pad, and that a key press stops a walk that's under way. The ring goes
+    when the pick closes and under the Esc menu. `--no-target-outline` turns the ring off for comparison.
+    Result:
 
 ## Done
 

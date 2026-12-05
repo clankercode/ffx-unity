@@ -28,6 +28,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   support (cool, green or teal). Hovering over a fiend's or ally's body (not only the diamond marker) moves the
   selection to it, and a click confirms it. Both looks. Needs the models' screen bounds or a picking pass; check the
   cost against 0.3 ms.
+  **Done** (B28 battle-polish item 4, landed 5c23cd7 after an Opus review; owner check 31): a soft ring on the battlers
+  the game aims at (warm on fiends, cool on the party), only during a pick (+0.37 ms GPU then); hovering a body walks
+  the game's own cursor to it (`AimWalk`: each tap settles, a key press cancels, a still mouse never aims) and a
+  click confirms. Left: the 60 fps clip predates the review's fixes; the Mega-Potion whole-side click wasn't re-run
+  (unchanged path).
 - **The mouse's back button (button 4) goes back a menu** (owner). In FFXU's menus and in the game's menus, as Esc or X
   do. Lead fix (small), 2026-12-05.
 - **Equipment names show as `0x5000` when changing weapons or armour in battle** (owner, 2026-12-05 late: "i see
