@@ -190,6 +190,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     stops the offer. Checked live at Besaid only (all three choices); the other five cloisters need a save inside
     them. The "Prize taken" line may name the item in Japanese (BACKLOG, UI polish).
     Result:
+29. **Background volume** (your report; landed def3493; in the first build after 037). Settings › Audio: set
+    Background well below Master, then click another window while the game plays: the game's sound (music, voices,
+    effects) should drop to Background × Master within about a tenth of a second, and come back when you click the
+    game again. Try it during a movie too, and with Mute Background. Measured on the test box with your levels
+    (Master 0.406, Background 0.135): the game's mix 0.406 focused, 0.055 unfocused. Not yet listened to by ear, and
+    no real movie was measured (a test tone stood in).
+    Result:
 
 ## Done
 
