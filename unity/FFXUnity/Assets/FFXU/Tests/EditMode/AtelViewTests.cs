@@ -272,5 +272,24 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(hostGo);
             }
         }
+
+        [Test]
+        public void OffsetSearchMatchesTheShownHexWithoutBuildingIt()
+        {
+            static AtelDisasmLine L(uint off) => new AtelDisasmLine(AtelLineKind.Instruction, off, -1, "nop", null, -1);
+            // What the view shows: "0x" + offset.ToString("x4"); the in-place compare must agree with it.
+            uint[] offsets = { 0x0, 0x6, 0x1a, 0x1234, 0xabcd, 0x1_0000, 0x12_3456 };
+            string[] queries = { "0x", "0x0", "0x00", "0x0006", "0x1", "0x12", "0x1234", "0xAB", "0xabcd", "0xabcde",
+                "0x10000", "0x123456", "0x2", "0x00006" };
+            foreach (uint off in offsets)
+            {
+                string shown = "0x" + off.ToString("x4");
+                foreach (string q in queries)
+                {
+                    bool expected = shown.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                    Assert.AreEqual(expected, AtelViewState.LineMatches(L(off), q), $"offset {shown}, query {q}");
+                }
+            }
+        }
     }
 }
