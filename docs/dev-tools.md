@@ -332,8 +332,8 @@ them and how a pick is made.
   the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).
   With the setting off nothing of the battle's cameras is read, written or drawn.
 - `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (the flag turns the toolbar on) steps through every camera
-  twice: the second time each is checked against where it was learned, by the module, by the state API's camera and by
-  the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
+  twice, the first two steps through the key and the pad's L3 pressed on devices the check adds: the second time each is
+  checked against where it was learned, by the module, by the state API's camera and by the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
   and checks the game's own camera returns, then that a step works again. `--camera-shots=DIR` saves a picture of each
   camera and of the toolbar open (their names take `--camera-tag=NAME`); `--camera-clip=DIR` records every frame at
   60 fps (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`). Fails in about 5 s when a step or a window stalls
