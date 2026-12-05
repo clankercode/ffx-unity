@@ -380,6 +380,7 @@ namespace FFXU.Runtime.UI
                     Battle.Render(s, _text);
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                 }
+                Messages.Tick(Time.unscaledDeltaTime);
                 if (!Pause.Blocking)
                 {
                     _hud.Place();

@@ -1,0 +1,232 @@
+// FFXU (lane B29, message-text).
+using System;
+using FFXU.Interop;
+using FFXU.Runtime.UI.Text;
+using NUnit.Framework;
+
+namespace FFXU.Tests
+{
+    public sealed class MessageTextTests
+    {
+        private const double Update = 1.0 / 30;
+        private const float Frame = 1f / 60;
+
+        /// <summary>Plays updates of the game (state, openness) at 30 a second, drawn at 60 fps; the opacities drawn.</summary>
+        private static float[] Play(WindowFade fade, params (int State, float Open)[] updates)
+        {
+            var drawn = new float[updates.Length * 2];
+            for (int i = 0; i < updates.Length; i++)
+            {
+                fade.Update(updates[i].State, updates[i].Open, Update);
+                for (int k = 0; k < 2; k++)
+                {
+                    fade.Advance(Frame);
+                    drawn[i * 2 + k] = fade.Opacity;
+                }
+            }
+            return drawn;
+        }
+
+        private static float LargestStep(float[] drawn, float from = 0)
+        {
+            float worst = 0, last = from;
+            foreach (float o in drawn) { worst = Math.Max(worst, Math.Abs(o - last)); last = o; }
+            return worst;
+        }
+
+        [Test]
+        public void AWindowTheGameGrowsFadesInStepByStepWithIt()
+        {
+            // kind 0: 0x2aa/4096 a frame, six updates from nothing to the whole window
+            var fade = new WindowFade();
+            var updates = new (int, float)[8];
+            for (int i = 0; i < 6; i++) updates[i] = (1, Math.Min(1f, (i + 1) * 0x2aa / 4096f));
+            updates[6] = (2, 1); updates[7] = (2, 1);
+            var drawn = Play(fade, updates);
+            Assert.That(drawn[^1], Is.EqualTo(1).Within(1e-6));
+            // every 60 fps frame moves, and none jumps: the old view went 0.65 then 1 (a third of the range at once)
+            Assert.That(LargestStep(drawn), Is.LessThan(0.2f));
+            for (int i = 1; i < 10; i++) Assert.That(drawn[i], Is.GreaterThan(drawn[i - 1]), $"frame {i} stood still");
+        }
+
+        [Test]
+        public void AWindowTheGamePopsStillFadesIn()
+        {
+            // kinds 1 and 2: the whole window drawn from the first frame of its opening
+            var fade = new WindowFade();
+            var drawn = Play(fade, (1, 1), (2, 1), (2, 1), (2, 1), (2, 1), (2, 1));
+            Assert.That(drawn[0], Is.GreaterThan(0).And.LessThan(0.5f));
+            Assert.That(LargestStep(drawn), Is.LessThan(0.25f));
+            Assert.That(drawn[^1], Is.EqualTo(1).Within(1e-6));
+            // a fifth of a second at the latest (12 frames)
+            Assert.That(drawn[11], Is.EqualTo(1).Within(1e-6));
+        }
+
+        [Test]
+        public void AClosingWindowFadesOutAndThenIsGone()
+        {
+            var fade = new WindowFade();
+            Play(fade, (2, 1), (2, 1));
+            Assert.That(fade.Opacity, Is.EqualTo(1));
+            var updates = new (int, float)[8];
+            for (int i = 0; i < 6; i++) updates[i] = (3, Math.Max(0f, 1 - (i + 1) * 0x2aa / 4096f));
+            updates[6] = (0, -1); updates[7] = (0, -1);
+            var drawn = Play(fade, updates);
+            Assert.That(LargestStep(drawn, 1), Is.LessThan(0.2f));
+            Assert.That(drawn[^1], Is.EqualTo(0));
+            Assert.That(fade.Visible, Is.False);
+        }
+
+        [Test]
+        public void WithoutTheGamesProgressItFadesInAFifthOfASecond()
+        {
+            var fade = new WindowFade();
+            var drawn = Play(fade, (1, -1), (1, -1), (2, -1), (2, -1), (2, -1), (2, -1));
+            Assert.That(LargestStep(drawn), Is.LessThan(0.25f));
+            Assert.That(drawn[^1], Is.EqualTo(1));
+            // gone from the game (the view stops seeing it): out in the same time
+            drawn = Play(fade, (0, -1), (0, -1), (0, -1), (0, -1), (0, -1), (0, -1));
+            Assert.That(LargestStep(drawn, 1), Is.LessThan(0.25f));
+            Assert.That(drawn[^1], Is.EqualTo(0));
+            Assert.That(fade.Visible, Is.False);
+        }
+
+        [Test]
+        public void AWindowFirstSeenOpenShowsAtOnce()
+        {
+            var fade = new WindowFade();
+            fade.Update(2, 1, Update);
+            Assert.That(fade.Opacity, Is.EqualTo(1));
+            Assert.That(fade.Visible, Is.True);
+        }
+
+        [Test]
+        public void TheEaseIsSoftAtBothEnds()
+        {
+            Assert.That(WindowFade.Ease(0), Is.EqualTo(0));
+            Assert.That(WindowFade.Ease(1), Is.EqualTo(1));
+            Assert.That(WindowFade.Ease(0.5f), Is.EqualTo(0.5f).Within(1e-6));
+            Assert.That(WindowFade.Ease(0.05f), Is.LessThan(0.05f));
+            Assert.That(WindowFade.Ease(0.95f), Is.GreaterThan(0.95f));
+            Assert.That(WindowFade.Ease(float.NaN), Is.EqualTo(0).Or.NaN);
+        }
+
+        [Test]
+        public void TheWindowsAnswerIsReadAsTheHeaderSays()
+        {
+            var bytes = new byte[MessageWindows.Length];
+            BitConverter.GetBytes(77u).CopyTo(bytes, 0);
+            BitConverter.GetBytes(0x0102_0304u).CopyTo(bytes, 4);
+            bytes[8] = 1;
+            int w = 12 + 3 * 12;
+            bytes[w] = 1; bytes[w + 1] = 1;
+            BitConverter.GetBytes((short)2).CopyTo(bytes, w + 2);
+            BitConverter.GetBytes((ushort)3).CopyTo(bytes, w + 4);
+            BitConverter.GetBytes(0.25f).CopyTo(bytes, w + 8);
+            var windows = new MessageWindows();
+            Assert.That(windows.Parse(bytes), Is.True);
+            Assert.That(windows.Update, Is.EqualTo(77));
+            Assert.That(windows.AlBhedLetters, Is.EqualTo(0x0102_0304u));
+            Assert.That(windows.AlBhedForced, Is.True);
+            var f = windows.Frames[3];
+            Assert.That((f.Known, f.AlBhed, f.Kind, f.State, f.Openness), Is.EqualTo((true, true, (short)2, (ushort)3, 0.25f)));
+            Assert.That(windows.Frames[2].Known, Is.False);
+            Assert.That(windows.Parse(new byte[10]), Is.False);
+        }
+
+        [Test]
+        public void OnlyTheSaveMachinesScreenStatesKeepTheSaveListUp()
+        {
+            // ffx-rust m5a_savedata.rs: handlers for 1..6 (save), 0xb..0x11 (load), 0x15..0x1b (the Al Bhed
+            // compilation sphere's merge); 0 and 0xa are idle, and the merge ends in 0x14 (save_done), which has none
+            foreach (uint state in new uint[] { 1, 2, 3, 4, 5, 6, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b })
+                Assert.That(FFXU.Runtime.UI.SaveLoadView.MachineShowsScreen(state), Is.True, $"state 0x{state:x}");
+            foreach (uint state in new uint[] { 0, 7, 8, 9, 0xa, 0x12, 0x13, 0x14, 0x1c, 0xffffffff })
+                Assert.That(FFXU.Runtime.UI.SaveLoadView.MachineShowsScreen(state), Is.False, $"state 0x{state:x}");
+        }
+
+        [Test]
+        public void AListSendsNoTapOnceTheGamesMenuIsClosed()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "slots", false);
+            bool open = true;
+            list.GameMenuOpen = () => open;
+            list.Present(new[] { "Save 1", "Save 2", "Save 3" }, 0, 0);
+            list.Select(2, false);
+            Assert.That(list.Pending, Is.EqualTo(2), "the game's menu is up: a hover walks its cursor");
+            // the game closes its menu while the list is still drawn (the compilation sphere's save list, 2026-12-04)
+            open = false;
+            list.Present(new[] { "Save 1", "Save 2", "Save 3" }, 0, 0);
+            list.Select(1, false);
+            Assert.That(list.Drives, Is.False);
+            Assert.That(list.Pending, Is.EqualTo(2), "the new hover planned nothing");
+            // the pump drops what was planned and sends nothing (no host is needed: it returns before any tap)
+            list.Pump(null, UnityEngine.Time.realtimeSinceStartupAsDouble, false);
+            Assert.That(list.Pending, Is.EqualTo(-1));
+            list.Select(0, true);
+            Assert.That(list.Pending, Is.EqualTo(-1), "a click plans nothing either");
+        }
+
+        [Test]
+        public void AListWithoutAGameMenuStillDrivesLocally()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "local", false);
+            int picked = -1;
+            list.Present(new[] { "A", "B" }, 0, 0, null, (row, click) => { if (click) picked = row; });
+            Assert.That(list.Drives, Is.True);
+            list.Select(1, true);
+            Assert.That(picked, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TheEscMenusStillIsBehindTheGamesWindowsAndTheDimOverThem()
+        {
+            // the root as Ui builds it: a game window, then the menu's layer (its dim)
+            var root = new UnityEngine.UIElements.VisualElement();
+            var window = new UnityEngine.UIElements.VisualElement { name = "message-1" };
+            root.Add(window);
+            var layer = new UnityEngine.UIElements.VisualElement { name = "pause-layer" };
+            root.Add(layer);
+            var backdrop = new FFXU.Runtime.UI.PcMenuBackdrop(layer);
+            try
+            {
+                Assert.That(root.IndexOf(backdrop.Still), Is.EqualTo(0), "the still is behind every game window");
+                Assert.That(root.IndexOf(window), Is.LessThan(root.IndexOf(layer)), "the dim is over the windows");
+                Assert.That(backdrop.Still.parent, Is.Not.SameAs(layer), "the still no longer covers the windows");
+                // a screen put at the back later (the map's) goes in front of the still when the menu opens
+                var map = new UnityEngine.UIElements.VisualElement { name = "map" };
+                root.Insert(0, map);
+                backdrop.Start();
+                Assert.That(root.IndexOf(backdrop.Still), Is.EqualTo(0));
+                backdrop.Stop();
+            }
+            finally { backdrop.Dispose(); }
+            Assert.That(backdrop.Still.parent, Is.Null);
+        }
+
+        [Test]
+        public void TheWorldUnderTheMenuIsAsBrightAsBeforeAndTheWindowsDimWithIt()
+        {
+            // what the dim lets through of what is under it: the world through the glass (its tint lifted), a game
+            // window (nothing lifted). The world's share stays what it was under the old 0.2 dim.
+            float eased = 1;
+            float overlay = FFXU.Runtime.UI.PcMenuBackdrop.GlassOverlay(eased);
+            float lift = FFXU.Runtime.UI.PcMenuBackdrop.GlassLift(eased);
+            Assert.That(overlay, Is.EqualTo(FFXU.Runtime.UI.PcMenuBackdrop.GlassDim));
+            Assert.That(lift * (1 - overlay), Is.EqualTo(1 - 0.2f).Within(1e-5), "the world through the glass");
+            Assert.That(1 - overlay, Is.LessThan(0.5f), "a game window dims by more than half, as the world does");
+            // at the start of the glass's fade: the plain dim, nothing lifted
+            Assert.That(FFXU.Runtime.UI.PcMenuBackdrop.GlassOverlay(0), Is.EqualTo(FFXU.Runtime.UI.PcMenuBackdrop.PlainDim));
+            Assert.That(FFXU.Runtime.UI.PcMenuBackdrop.GlassLift(0), Is.EqualTo(1).Within(1e-6));
+            // the still under the plain dim: as dark as it was with nothing over it (linear light, the dim's colour aside)
+            var old = new UnityEngine.Color(0.48f, 0.56f, 0.57f).linear;
+            var tint = FFXU.Runtime.UI.PcMenuBackdrop.StillTint(FFXU.Runtime.UI.PcMenuBackdrop.PlainDim).linear;
+            float through = 1 - FFXU.Runtime.UI.PcMenuBackdrop.PlainDim;
+            Assert.That(tint.r * through, Is.EqualTo(old.r).Within(2e-3));
+            Assert.That(tint.g * through, Is.EqualTo(old.g).Within(2e-3));
+            Assert.That(tint.b * through, Is.EqualTo(old.b).Within(2e-3));
+        }
+    }
+}

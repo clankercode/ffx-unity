@@ -1,0 +1,105 @@
+// FFXU (lane B29, message-text): Al Bhed lines as the game draws them, on a developer save.
+#nullable enable
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Interop;
+using FFXU.Runtime.UI;
+using UnityEngine;
+
+namespace FFXU.Runtime.SelfTests
+{
+    /// <summary>
+    /// <c>--selftest-albhed --devsave=N --language=en --assume-focus [--albhed-shots=DIR] [--albhed-lines=K]</c>: plays
+    /// the save's scene, confirming each message the game waits on, and logs every window the game marks Al Bhed
+    /// (<c>ffxu_message_windows</c>) with the letters known, the text FFXU draws and the text as stored (English). It
+    /// passes after K Al Bhed lines (default 2) whose drawn text differs from the stored one where letters are unknown,
+    /// with a picture of each; it fails when a line is drawn as stored with letters unknown, and when nothing moves for
+    /// 5 s (no update, no new window).
+    /// </summary>
+    internal sealed class AlBhedTest : MonoBehaviour
+    {
+        private const double StallSeconds = 5;
+        private readonly MessageWindows _windows = new();
+        private readonly HashSet<string> _seen = new();
+        private double _progress, _nextTap;
+        private uint _lastUpdate;
+        private int _lines, _want;
+        private string _dir = "";
+        private bool _done;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-albhed")) new GameObject("Al Bhed check").AddComponent<AlBhedTest>();
+        }
+
+        private void Start()
+        {
+            _want = GameSettings.Int("albhed-lines", 2);
+            string arg = GameSettings.Arg("albhed-shots") ?? "albhed";
+            _dir = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(Paths.Data, arg));
+            Directory.CreateDirectory(_dir);
+            _progress = Time.realtimeSinceStartupAsDouble + 150; // the boot and the developer save
+        }
+
+        private void LateUpdate()
+        {
+            if (_done) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _progress > StallSeconds) { Finish(false, $"stuck {StallSeconds:F0} s after {_lines} Al Bhed line(s)"); return; }
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
+            if (host.StartupPackPending || host.View.Current is not { } s) return;
+            if (s.World.MapLoading || s.Messages.Count == 0 && s.World.PlayerControl)
+            {
+                if (s.Update != _lastUpdate && !s.World.PlayerControl) { _lastUpdate = s.Update; _progress = now; }
+                return;
+            }
+            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progress = now; }
+            if (!game.ReadMessageWindows(s.Update, _windows)) return;
+            foreach (var m in s.Messages)
+            {
+                if (m.Window >= MessageWindows.Count || m.State != 2) continue;
+                var frame = _windows.Frames[m.Window];
+                string drawn = MessageView.Clean(game.MessageText(s.Update, m.Window, "us") ?? "");
+                string stored = MessageView.Clean(game.DecodeText(m.Text, "us"));
+                string key = $"{m.Window}:{stored}";
+                if (!_seen.Add(key)) continue;
+                Debug.Log($"ffx: albhed: window {m.Window} al-bhed {frame.AlBhed} letters 0x{_windows.AlBhedLetters:x7}"
+                    + $"{(_windows.AlBhedForced ? " (forced)" : "")}: drawn \"{drawn.Replace('\n', ' ')}\" stored \"{stored.Replace('\n', ' ')}\"");
+                if (!frame.AlBhed) continue;
+                bool allKnown = _windows.AlBhedLetters == 0x03ff_ffff;
+                if (!allKnown && drawn == stored && HasLetters(stored))
+                { Finish(false, $"an Al Bhed line is drawn as stored with letters unknown: \"{stored}\""); return; }
+                _lines++;
+                ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"albhed-{_lines}.png"));
+                if (_lines >= _want) { Finish(true, $"{_lines} Al Bhed line(s) translated as the game draws them"); return; }
+            }
+            // confirm a waiting message, as a player does, so the scene goes on
+            if (now >= _nextTap && s.Messages.Exists(m => m.State == 2 && (m.Mode & 0x10) != 0))
+            {
+                host.TapUpdates(0x1c);
+                _nextTap = now + 0.8;
+            }
+        }
+
+        private static bool HasLetters(string text)
+        {
+            foreach (char c in text) if (char.IsLetter(c)) return true;
+            return false;
+        }
+
+        private void Finish(bool ok, string detail)
+        {
+            _done = true;
+            string line = $"ffx selftest: albhed {(ok ? "PASS" : "FAIL")}: {detail} (pictures in {_dir})";
+            if (ok) Debug.Log(line); else Debug.LogError(line);
+            StartCoroutine(Quit(ok));
+        }
+
+        private static System.Collections.IEnumerator Quit(bool ok)
+        {
+            yield return new WaitForSecondsRealtime(1f); // the last picture is written at the frame's end
+            Application.Quit(ok ? 0 : 1);
+        }
+    }
+}
