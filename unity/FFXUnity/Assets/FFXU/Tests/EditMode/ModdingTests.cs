@@ -398,6 +398,55 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         }
 
         [Test]
+        public void TwentyReloadsHalfWritesAndRenamedManifestDoNotLeak()
+        {
+            Write("cycle", "ffxu.on('update', function() ffxu.log('v0') end) ffxu.ui.panel('P', {'0'})");
+            Write("steady", "ffxu.on('update', function() ffxu.log('steady') end) ffxu.ui.panel('S', {'ok'})");
+            var host = Load();
+            string main = Path.Combine(_dir, "cycle", "main.lua");
+            string manifest = Path.Combine(_dir, "cycle", "mod.toml");
+            string renamed = Path.Combine(_dir, "cycle", "mod.toml.bak");
+            for (int i = 1; i <= 20; i++)
+            {
+                File.WriteAllText(main, $"ffxu.on('update', function() ffxu.log('v{i}') end) ffxu.ui.panel('P', {{'{i}'}})");
+                host.Reload("cycle");
+            }
+            Assert.That(host.Find("cycle").HandlerCount, Is.EqualTo(1));
+            Assert.That(_services.Panels.Count, Is.EqualTo(2));
+            Assert.That(_services.Panels["cycle"], Is.EqualTo("P|20"));
+            _services.Calls.Clear();
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Calls, Is.EqualTo(new[] { "log cycle: v20", "log steady: steady" }));
+
+            // Half-written file stops the mod with an error and removes its panel; finishing the write restores it.
+            File.WriteAllText(main, "ffxu.on('update', function(");
+            host.Reload("cycle");
+            Assert.That(host.Find("cycle").Running, Is.False);
+            Assert.That(host.Find("cycle").Error, Is.Not.Empty);
+            Assert.That(_services.Panels.ContainsKey("cycle"), Is.False);
+            File.WriteAllText(main, "ffxu.on('update', function() ffxu.log('back') end)");
+            host.Reload("cycle");
+            Assert.That(host.Find("cycle").Running, Is.True);
+
+            // Poll stamp detects renamed mod.toml and same-timestamp size changes.
+            long beforeRename = ModRuntime.FolderStamp(Path.Combine(_dir, "cycle"));
+            File.Move(manifest, renamed);
+            long afterRename = ModRuntime.FolderStamp(Path.Combine(_dir, "cycle"));
+            Assert.That(afterRename, Is.Not.EqualTo(beforeRename), "poll stamp must catch renamed mod.toml");
+            host.Reload("cycle");
+            Assert.That(host.Find("cycle").Running, Is.False);
+            Assert.That(host.Find("cycle").Error, Does.Contain("mod.toml"));
+            File.Move(renamed, manifest);
+            var stampTime = File.GetLastWriteTimeUtc(main);
+            long beforeEdit = ModRuntime.FolderStamp(Path.Combine(_dir, "cycle"));
+            File.WriteAllText(main, "ffxu.on('update', function() ffxu.log('same-tick-longer') end)");
+            File.SetLastWriteTimeUtc(main, stampTime);
+            Assert.That(ModRuntime.FolderStamp(Path.Combine(_dir, "cycle")), Is.Not.EqualTo(beforeEdit), "poll stamp must catch same-tick size change");
+            host.Reload("cycle");
+            Assert.That(host.Find("cycle").Running, Is.True);
+        }
+
+        [Test]
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
