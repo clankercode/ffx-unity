@@ -241,7 +241,7 @@ namespace FFXU.Runtime.Cameras
             // lane B41: Tab and E/Q/R are FFXU's while Third or First is asked (drawn or waiting on a scene)
             GameInput.OwnModeKeys = Asked is CameraMode.Third or CameraMode.First;
             // (not while another screen has the keys: the Esc menu, name entry, the room map; as LateUpdate's input)
-            if (GameInput.OwnModeKeys && HasInput(host) && FfxuKeys.Pressed(FfxuAction.CameraLock))
+            if (GameInput.OwnModeKeys && HasInput(host) && FfxuKeys.PressedFree(host, FfxuAction.CameraLock))
                 SetLock(!CameraLocked);
             if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { CostMs = 0; return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -271,7 +271,7 @@ namespace FFXU.Runtime.Cameras
         }
 
         /// <summary>The mouse, keys and sticks are the modes' (no other screen holds them).</summary>
-        private static bool HasInput(GameHost host) => host.Focused && !host.Captured && !OperationsMenu.Open
+        private static bool HasInput(GameHost host) => FfxuKeys.HotkeysFree(host) && !OperationsMenu.Open
             && UI.Ui.Instance?.Pause.Blocking != true && UI.Ui.Instance?.NameEntry?.Open != true && !MapView.Active;
 
         private void LateUpdate()
@@ -298,7 +298,7 @@ namespace FFXU.Runtime.Cameras
             Lock(own && !CursorFreed);
             switch (effective)
             {
-                case CameraMode.Free: Free(camera, dt, input); break;
+                case CameraMode.Free: Free(host, camera, dt, input); break;
                 case CameraMode.Third: Third(camera, dt, input, s); break;
                 case CameraMode.First: EnsureWalk(s); First(camera, dt, input, view); break;
             }
@@ -497,7 +497,7 @@ namespace FFXU.Runtime.Cameras
             _pitch = Mathf.Clamp(_pitch, MinPitch, MaxPitch);
         }
 
-        private void Free(Camera camera, float dt, bool input)
+        private void Free(GameHost host, Camera camera, float dt, bool input)
         {
             if (input)
             {
@@ -507,9 +507,9 @@ namespace FFXU.Runtime.Cameras
                 bool fast = false;
                 if (k != null)
                 {
-                    move.z += (FfxuKeys.Held(k, FfxuAction.MoveForward) ? 1 : 0) - (FfxuKeys.Held(k, FfxuAction.MoveBack) ? 1 : 0);
-                    move.x += (FfxuKeys.Held(k, FfxuAction.MoveRight) ? 1 : 0) - (FfxuKeys.Held(k, FfxuAction.MoveLeft) ? 1 : 0);
-                    move.y += (FfxuKeys.Held(k, FfxuAction.FreeUp) ? 1 : 0) - (FfxuKeys.Held(k, FfxuAction.FreeDown) ? 1 : 0);
+                    move.z += (FfxuKeys.HeldFree(host, k, FfxuAction.MoveForward) ? 1 : 0) - (FfxuKeys.HeldFree(host, k, FfxuAction.MoveBack) ? 1 : 0);
+                    move.x += (FfxuKeys.HeldFree(host, k, FfxuAction.MoveRight) ? 1 : 0) - (FfxuKeys.HeldFree(host, k, FfxuAction.MoveLeft) ? 1 : 0);
+                    move.y += (FfxuKeys.HeldFree(host, k, FfxuAction.FreeUp) ? 1 : 0) - (FfxuKeys.HeldFree(host, k, FfxuAction.FreeDown) ? 1 : 0);
                     fast = k.shiftKey.isPressed;
                 }
                 // lane B41: the wheel narrows or widens the view (owner, 2026-12-05: "in freecam, scrolling should change FoV")
@@ -519,7 +519,7 @@ namespace FFXU.Runtime.Cameras
                     var l = pad.leftStick.ReadValue();
                     if (l.sqrMagnitude > .04f) { move.x += l.x; move.z += l.y; }
                     move.y += pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
-                    fast |= pad.leftStickButton.isPressed;
+                    fast |= FfxuKeys.PadHeldFree(host, pad, FfxuKeys.PadLeftStick);
                 }
                 var rotation = Quaternion.Euler(_pitch, _yaw, 0);
                 var flat = Quaternion.Euler(0, _yaw, 0);

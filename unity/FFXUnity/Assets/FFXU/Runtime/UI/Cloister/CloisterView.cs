@@ -120,7 +120,7 @@ namespace FFXU.Runtime.UI.Cloister
         {
             _host = host;
             _game = game;
-            if (!host.Focused) return false;
+            if (!FfxuKeys.HotkeysFree(host) || PcMenuRouting.Claimed) return false;
 
             var k = Keyboard.current;
             var p = Gamepad.current;
@@ -146,7 +146,7 @@ namespace FFXU.Runtime.UI.Cloister
 
             bool padBack = p?.buttonEast.wasPressedThisFrame == true;
             // lane B41: in Third and First person E and Q are the game's confirm and cancel, so they answer this offer too
-            bool ownCancel = GameInput.OwnModeKeys && FfxuKeys.Pressed(k, FfxuAction.OwnCancel);
+            bool ownCancel = GameInput.OwnModeKeys && FfxuKeys.PressedFree(host, k, FfxuAction.OwnCancel);
             if (escape || mouseBack || padBack || ownCancel)
             {
                 // the pad's Cancel would also reach the game (the field menu's button on some layouts)
@@ -172,7 +172,7 @@ namespace FFXU.Runtime.UI.Cloister
             bool confirmKey = k?.cKey.wasPressedThisFrame == true;
             bool space = k?.spaceKey.wasPressedThisFrame == true;
             bool padConfirm = p?.buttonSouth.wasPressedThisFrame == true;
-            bool ownConfirm = GameInput.OwnModeKeys && FfxuKeys.Pressed(k, FfxuAction.OwnConfirm);
+            bool ownConfirm = GameInput.OwnModeKeys && FfxuKeys.PressedFree(host, k, FfxuAction.OwnConfirm);
             if (enter || confirmKey || space || padConfirm || ownConfirm)
             {
                 if (ownConfirm) GameInput.WithholdUntilReleased(FfxuKeys.ScanOf(FfxuAction.OwnConfirm));
