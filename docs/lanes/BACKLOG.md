@@ -97,6 +97,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Key labels ignore the game's confirm-button swap** (message-text's review, 2026-12-05). `ButtonGlyphs` names the
+  key bound in `GameInput`, but if the player swapped Confirm and Cancel in the game's own config, a prompt for
+  Circle/Cross may name the other key. Read the game's swap setting and label to match. Small; with the next
+  input or settings change.
 - **The sphere grid screen, and skippable tutorials** (owner, 2026-12-05 late: "skippable tutorials, like the sphere
   grid. you talk to rikku on al bhed ship and she takes you through the sphere grid tutorial. The tutorial / sphere grid
   itself needs to implemented too (currently it just shows the dialog msgs and which node is selected, but it doesn't
