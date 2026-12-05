@@ -268,8 +268,9 @@ fn a_battles_names_order_and_preview() {
         }
     }
     assert_eq!(unsafe { ffxu_battler_name(g, 30, std::ptr::null_mut(), 0) }, 0);
-    // lane B28: every shown fiend has its model's head point, above its feet (y down)
-    for b in v.battlers.iter().filter(|b| b.index >= 20 && b.flags & 0x10 != 0) {
+    // lane B28: every shown fiend standing on the field (a slot: its field character, so a model) has its
+    // model's head point, above its feet (y down); one still coming on (slot -1) has no model yet
+    for b in v.battlers.iter().filter(|b| b.index >= 20 && b.flags & 0x10 != 0 && b.slot >= 0) {
         let (head, feet) = b.head.unwrap_or_else(|| panic!("fiend {} has no head point", b.index));
         eprintln!("battler {:2}: head {head:?} feet {feet}", b.index);
         assert!(feet > head[1], "the head is above the feet: {head:?} {feet}");
