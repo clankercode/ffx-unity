@@ -55,6 +55,7 @@ impl Watch {
     pub(crate) fn step(
         &mut self,
         now: Instant,
+        frame: u32,
         stall: bool,
         live: bool,
         fill: impl FnOnce(&mut Vec<LiveWorker>),
@@ -62,7 +63,7 @@ impl Watch {
         self.current.clear();
         fill(&mut self.current);
         if live {
-            publish_live(&self.previous, &self.current);
+            publish_live(frame, &self.current);
         }
         let stalled = stall
             && self.progress.sample(
@@ -85,7 +86,7 @@ pub fn observe(shared: &Arc<Shared>, stall_enabled: bool) {
     }
     let weak = Arc::downgrade(shared);
     let watch = Arc::new(Mutex::new(Watch::default()));
-    shared.observers.add(Arc::new(move |_| {
+    shared.observers.add(Arc::new(move |snap| {
         let stall = STALL_ENABLED.load(Ordering::Relaxed);
         let live = live_wanted();
         if !stall && !live {
@@ -95,7 +96,7 @@ pub fn observe(shared: &Arc<Shared>, stall_enabled: bool) {
             return;
         };
         let mut w = watch.lock().unwrap_or_else(PoisonError::into_inner);
-        let stalled = w.step(Instant::now(), stall, live, |out| {
+        let stalled = w.step(Instant::now(), snap.update, stall, live, |out| {
             read_workers_arena(s.arena(), out);
         });
         if stalled {

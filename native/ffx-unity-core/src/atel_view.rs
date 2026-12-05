@@ -44,7 +44,7 @@ const EVENT_NAME: u32 = 0x023c_bc60;
 const BTL_STATUS: u32 = 0x0112_a8e0;
 /// Hard cap when reading a script block directly from game memory (4 MiB).
 const MAX_BLOCK_BYTES: usize = 4 * 1024 * 1024;
-/// How long `Atel_ExecCtrlWorks` keeps publishing after the last `ffxu_atel_workers` poll (ms).
+/// How long the frame-boundary sampler keeps publishing after the last `ffxu_atel_workers` poll (ms).
 const LIVE_KEEPALIVE_MS: u64 = 1000;
 
 /// One sampled worker from an active Atel controller, shared by [`crate::atel_stall`] and `ffxu_atel_workers`.
@@ -97,8 +97,37 @@ pub(crate) fn live_wanted() -> bool {
 #[derive(Default)]
 struct PublishedLive {
     seq: u64,
-    published_ms: u64,
+    /// The frame boundary (`Snapshot::update`, `Clock::frame`) `rows` were read at.
+    frame: u32,
     rows: Vec<(LiveWorker, bool)>,
+}
+
+impl PublishedLive {
+    /// Whether `rows` were read at the boundary of `clock_frame` or the one before it (the
+    /// update between them may be running): older rows are from before the view last closed,
+    /// perhaps another room, and must not be shown.
+    fn fresh(&self, clock_frame: u32) -> bool {
+        self.seq > 0 && clock_frame.wrapping_sub(self.frame) <= 1
+    }
+
+    /// Publishes `current`, read at boundary `frame`. A worker's PC counts as moved only against
+    /// rows read at the boundary just before (`frame - 1`), never against an older sample.
+    fn publish(&mut self, frame: u32, current: &[LiveWorker]) {
+        let adjacent = self.seq > 0 && self.frame.wrapping_add(1) == frame;
+        let mut rows = Vec::with_capacity(current.len());
+        for w in current {
+            let moved = adjacent
+                && self
+                    .rows
+                    .iter()
+                    .find(|(p, _)| p.controller == w.controller && p.index == w.index)
+                    .is_some_and(|(p, _)| p.pc != w.pc && w.pc != 0);
+            rows.push((w.clone(), moved));
+        }
+        self.rows = rows;
+        self.frame = frame;
+        self.seq = self.seq.wrapping_add(1);
+    }
 }
 
 fn published_live() -> &'static Mutex<PublishedLive> {
@@ -106,24 +135,13 @@ fn published_live() -> &'static Mutex<PublishedLive> {
     LIVE.get_or_init(|| Mutex::new(PublishedLive::default()))
 }
 
-/// Publishes the latest `Atel_ExecCtrlWorks` worker sample along with per-worker PC-movement flags
-/// computed against `previous`.
-pub(crate) fn publish_live(previous: &[LiveWorker], current: &[LiveWorker]) {
-    let mut state = lock(published_live());
-    state.seq = state.seq.wrapping_add(1);
-    state.published_ms = now_ms();
-    state.rows.clear();
-    state.rows.reserve(current.len());
-    for w in current {
-        let prev = previous
-            .iter()
-            .find(|p| p.controller == w.controller && p.index == w.index);
-        let moved = prev.is_some_and(|p| p.pc != w.pc && w.pc != 0);
-        state.rows.push((w.clone(), moved));
-    }
+/// Publishes the worker sample read at frame boundary `frame` (the observer's
+/// `Snapshot::update`), with per-worker PC-movement flags against the previous boundary's sample.
+pub(crate) fn publish_live(frame: u32, current: &[LiveWorker]) {
+    lock(published_live()).publish(frame, current);
 }
 
-/// Shared worker reader used by both [`crate::atel_stall`] (on `Atel_ExecCtrlWorks`) and
+/// Shared worker reader used by both [`crate::atel_stall`] (at the frame boundary) and
 /// `ffxu_atel_workers`. Uses `ffx_script::vm::worker_offset` for worker layout.
 pub fn read_workers<M: Mem>(
     mem: &M,
@@ -275,22 +293,30 @@ pub fn encode_workers(seq: u64, rows: &[(LiveWorker, bool)], out: &mut Vec<u8>) 
 
 /// Copies the live worker snapshot for `ffxu_atel_workers` into `out` (reusing its allocation).
 pub(crate) fn copy_workers_into(shared: &Shared, out: &mut Vec<u8>) {
-    let now = now_ms();
-    LAST_POLL_MS.store(now, Ordering::Relaxed);
-    let state = lock(published_live());
-    // Use the script-thread snapshot when it is populated (including while parked at a pause
-    // boundary, so Step 1 preserves the exact `moved` flags and monotonic `seq`).
-    if state.seq > 0 && (!state.rows.is_empty() || crate::game::parked()) {
-        encode_workers(state.seq, &state.rows, out);
-        return;
+    LAST_POLL_MS.store(now_ms(), Ordering::Relaxed);
+    {
+        let state = lock(published_live());
+        // The boundary sampler's rows when they are this boundary's or the last one's (also while
+        // parked, so Step 1 keeps exact `moved` flags and a monotonic `seq`).
+        if state.fresh(shared.clock.frame()) {
+            encode_workers(state.seq, &state.rows, out);
+            return;
+        }
     }
-    let seq = state.seq;
-    drop(state);
-    // Fallback before the first `Atel_ExecCtrlWorks` fires (or if opened while already paused).
+    // No fresh sample: the view just opened (the sampler idles while nobody polls), maybe while
+    // something else holds the game paused. Read the workers now and publish them as this
+    // boundary's, so the next boundary's `moved` flags compare against them.
     let mut workers = Vec::new();
     read_workers_arena(shared.arena(), &mut workers);
-    let rows: Vec<(LiveWorker, bool)> = workers.into_iter().map(|w| (w, false)).collect();
-    encode_workers(seq, &rows, out);
+    let frame = shared.clock.frame();
+    let mut state = lock(published_live());
+    if !state.fresh(frame) {
+        state.publish(frame, &workers);
+        for row in &mut state.rows {
+            row.1 = false;
+        }
+    }
+    encode_workers(state.seq, &state.rows, out);
 }
 
 // ---- Disassembly & caching ----------------------------------------------------------------------
@@ -1201,7 +1227,7 @@ mod tests {
 
         let seq0 = lock(published_live()).seq;
         // Update 1: initial sample (worker 0 at 0x10, worker 1 waiting at 0x20).
-        let stalled1 = watch.step(base_t, true, true, |out| {
+        let stalled1 = watch.step(base_t, 100, true, true, |out| {
             out.push(w(0, 0x0600_0090, 0x10, 0));
             out.push(w(1, 0x0600_00a0, 0x20, 2));
         });
@@ -1212,6 +1238,7 @@ mod tests {
         // Update 2: worker 0's PC moves to 0x13; worker 1 stays waiting at 0x20.
         let stalled2 = watch.step(
             base_t + std::time::Duration::from_secs(1),
+            101,
             true,
             true,
             |out| {
@@ -1228,5 +1255,41 @@ mod tests {
         assert!(state.rows[0].1, "worker 0 PC moved across updates");
         assert_eq!(state.rows[1].0.wait, 2);
         assert!(!state.rows[1].1, "worker 1 PC did not move");
+    }
+
+    #[test]
+    fn published_rows_go_stale_and_never_move_against_an_old_sample() {
+        let w = |pc: u32| LiveWorker {
+            controller: 0,
+            index: 0,
+            address: 0x0500_0000,
+            entry: 0,
+            level: 0,
+            pc,
+            pc_offset: Some(pc & 0xff),
+            instruction: None,
+            wait: 0,
+            native_wait: false,
+            is_actor: true,
+        };
+        let mut live = PublishedLive::default();
+        assert!(!live.fresh(0), "nothing published yet");
+
+        live.publish(10, &[w(0x0600_0010)]);
+        assert!(!live.rows[0].1, "the first sample has nothing to move against");
+        assert!(live.fresh(10), "parked at the boundary it was read at");
+        assert!(live.fresh(11), "the update after it ran; the next boundary has not yet");
+        assert!(!live.fresh(12), "a boundary went by unsampled (view closed)");
+
+        live.publish(11, &[w(0x0600_0013)]);
+        assert!(live.rows[0].1, "PC moved across adjacent boundaries");
+
+        // The view closed for a while, the game ran on (maybe another room), the view reopened.
+        live.publish(500, &[w(0x0600_0040)]);
+        assert!(
+            !live.rows[0].1,
+            "a PC compared against a sample from before the view closed is not a move"
+        );
+        assert_eq!(live.frame, 500);
     }
 }
