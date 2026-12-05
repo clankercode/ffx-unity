@@ -12,10 +12,25 @@ namespace FFXU.Runtime.Saves
     internal sealed class SaveThumbnail : IDisposable
     {
         internal const int Width = 320, Height = 180;
+        internal readonly struct SceneStamp
+        {
+            public readonly bool Valid;
+            public readonly ushort Map, Story;
+            public readonly byte Entrance;
+            public readonly string Level, Event;
+            public readonly uint EventFrame;
+            public SceneStamp(ushort map, ushort story, byte entrance, string level, string ev, uint eventFrame)
+            {
+                Valid = true; Map = map; Story = story; Entrance = entrance;
+                Level = level ?? ""; Event = ev ?? ""; EventFrame = eventFrame;
+            }
+        }
+
         private RenderTexture? _small;
         private RTHandle? _target;
         private readonly CapturePass _pass;
         private int _frame = -2, _pending, _trackedFrom = int.MaxValue;
+        private SceneStamp _capturedScene;
         private bool _disposed;
         private byte[] _pixels = Array.Empty<byte>();
         internal bool Tracking { get; private set; }
@@ -28,13 +43,25 @@ namespace FFXU.Runtime.Saves
             Tracking = tracking && SystemInfo.supportsAsyncGPUReadback;
             // the frame this stretch of field play began: a picture held while minimized must be from it (lane B69)
             if (Tracking && !was) _trackedFrom = Time.frameCount;
+            else if (!Tracking) { _trackedFrom = int.MaxValue; _frame = -2; _capturedScene = default; }
         }
 
         /// <summary>Whether the picture taken at <paramref name="captured"/> may be frozen at <paramref name="now"/>: the
-        /// frame just before (the field's last frame), or, while the window is minimized (Unity draws one frame in 10,
-        /// lane B61), the last one drawn in the same stretch of field play, at most a second old (lane B69).</summary>
+        /// frame just before (the field's last frame), or, while the window is minimized and throttled (Unity draws one
+        /// frame in 10, lane B61), the last one drawn in the same stretch of field play, up to two pictures (about 2 s)
+        /// old (lane B69).</summary>
         internal static bool Freezable(int captured, int now, int trackedFrom, bool hidden) =>
             captured == now - 1 || (hidden && captured >= 0 && captured >= trackedFrom && now - captured <= HiddenHold);
+
+        /// <summary>Whether the scene now is the same room and continuous stretch of play as when the picture was drawn:
+        /// guards a minimized save against reusing a picture from another room or from before a load.</summary>
+        internal static bool SameStretch(SceneStamp captured, ushort map, ushort story, byte entrance, string level,
+            string ev, uint eventFrame, bool loading) =>
+            captured.Valid && !loading
+            && captured.Map == map && captured.Story == story && captured.Entrance == entrance
+            && string.Equals(captured.Level, level ?? "", StringComparison.Ordinal)
+            && string.Equals(captured.Event, ev ?? "", StringComparison.Ordinal)
+            && eventFrame >= captured.EventFrame;
 
         /// <summary>Frames a minimized window's last drawn picture stays good for a thumbnail: two of its pictures (one
         /// frame in <see cref="BackgroundPolicy.HiddenLoopRate"/> is drawn), and two frames' slack.</summary>
@@ -71,13 +98,23 @@ namespace FFXU.Runtime.Saves
                 graph.AddBlitPass(resources.activeColorTexture, destination, Vector2.one, Vector2.zero,
                     passName: "Pre-menu save thumbnail");
                 _owner._frame = Time.frameCount;
+                var w = GameHost.Instance?.View.Current?.World;
+                _owner._capturedScene = w != null
+                    ? new SceneStamp(w.Map, w.Story, w.Entrance, w.Level, w.Event, w.EventFrame)
+                    : default;
             }
         }
 
         internal Task<byte[]?>? Freeze()
         {
-            if (_small == null || _pending != 0) return null;
-            if (!Freezable(_frame, Time.frameCount, _trackedFrom, BackgroundPower.State == WindowState.Hidden)) return null;
+            if (!Tracking || _small == null || _pending != 0) return null;
+            bool throttled = OnDemandRendering.renderFrameInterval > 1
+                && BackgroundPolicy.GameHidden(BackgroundPower.State, !BackgroundPower.FullSpeed);
+            if (!Freezable(_frame, Time.frameCount, _trackedFrom, throttled)) return null;
+            if (GameHost.Instance?.View.Current?.World is { } w
+                && !SameStretch(_capturedScene, w.Map, w.Story, w.Entrance, w.Level, w.Event, w.EventFrame,
+                    w.MapChange || w.SceneLoading || w.MapLoading))
+                return null;
             var completion = new TaskCompletionSource<byte[]?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             ++_pending;
