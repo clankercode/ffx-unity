@@ -5,6 +5,31 @@ entry, move it into that lane's brief and delete it here.
 
 ## Battle UI
 
+Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
+Kimahri/Yuna/Rikku checks; the rest need a lane.
+
+- **Spiral Cut didn't work in 033/034:** expected, since the Overdrive screens (Swordplay, Bushido, Fury) landed after
+  034 (13a6d0e). Recheck Spiral Cut in the first build after 034; if the timing bar doesn't show or a press does
+  nothing, that's a B28 bug.
+- **Monster portraits: a darker background that contrasts with the fiend** (owner: "Klikk is quite hard to see in
+  the preview images, probably because of its tail, but also the bg colour kinda blends in"). Pick each enemy
+  portrait's background darker, and away from the fiend's own colours (for example, from the portrait's average hue,
+  turned opposite and darkened). Klikk's tail also fills the frame: check its head framing with the owner's save 32
+  (`.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`, read-only).
+- **Greyed-out commands: the hover shows no change** (owner: the highlight, the yellow left border, the colour change
+  and the arrow look the same on a greyed-out row as on a live one, so it's hard to tell you're on one). Grey and
+  wash out those indicators too on a locked row.
+- **Mouse: click to confirm a whole-team target** (owner: "when using grenade, it targets all enemies", and there's
+  nothing to click to confirm). A click on any enemy, or on the target area, while a whole-team target is shown,
+  confirms it; the same for "all allies".
+- **Targets outlined, and the bodies themselves hoverable and clickable** (owner). While choosing a target, draw an
+  outline around each targeted enemy or party member, coloured by intent: attack (warm, red or orange) and healing or
+  support (cool, green or teal). Hovering over a fiend's or ally's body (not only the diamond marker) moves the
+  selection to it, and a click confirms it. Both looks. Needs the models' screen bounds or a picking pass; check the
+  cost against 0.3 ms.
+- **The mouse's back button (button 4) goes back a menu** (owner). In FFXU's menus and in the game's menus, as Esc or X
+  do. Lead fix (small), 2026-12-05.
+
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
   bugs and status lines below, which touch the same files.
@@ -55,6 +80,16 @@ entry, move it into that lane's brief and delete it here.
 
 ## UI polish
 
+- **First person: the mouse turns Tidus too** (owner, 2026-12-05: "moving the camera with the mouse doesn't rotate the
+  character; we should lock the character's rotation to the mouse/camera view"). In First person, the leader faces
+  where the view looks, while standing and walking. The game owns his heading, so either steer the game (turn input,
+  as the walk turn does) or draw him turned and hand the game a matching heading. Hidden in First person anyway, so
+  what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
+  (`Runtime/Cameras/`).
+- **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
+  wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
+  message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
+  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk` (read-only). Give to: message-text (B29) as a follow-up.
 - **The pause menu's blur behind the game's field menu too** (owner, 2026-12-05). Opening the Triangle menu (the
   game's own field menu: items, abilities, equipment, the sphere grid) should blur the field behind it, as the Esc
   menu's backdrop (`PcMenuBackdrop`, R3's caustic glass) does. The game draws that menu itself, so the blur goes
@@ -297,6 +332,20 @@ entry, move it into that lane's brief and delete it here.
 
 ## Effects
 
+- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). The texture the
+  game lays over the whole screen underwater (in battles and some cutscenes, Baaj with the Sahagin) goes, replaced by
+  a modern underwater look of our own: caustics on the world, depth fog and colour falling off with distance, light
+  shafts, particles drifting, a gentle refraction wobble. Both looks keep the game's (Classic keeps the overlay).
+  Supersedes "The underwater battle overlay stutters at high fps" below. Test with the owner's save 30
+  (`.scratch/owner-2026-12-05/baaj-underwater/`).
+- **Every 3D animation smooth, never stepping at the game's 30 Hz** (owner, 2026-12-05: "ALL 3d animations like
+  that should be converted / handled in a proper modern way"). Example: the rocks that fall in Baaj before the
+  Sahagin (save 30) move in 30 fps steps. Characters are already interpolated between updates; map objects, falling
+  props, effects and any other animated mesh must be too (at every speed, ×1 included), with real cuts and warps
+  still cutting. Find every path that draws a game-animated mesh at its newest pose only, and blend it like the
+  characters'. Group with "3D objects animate in steps too" (World and movies) and the game-frames work (53bca66).
+- **Baaj's fish-men are the Sahagin** (owner, 2026-12-05): name them so in notes and checks.
+
 - **Baaj's underwater scene at speed** (owner check 13's question, answered 2026-12-05). The owner's save 30 reaches
   the fish-men scene underwater in Baaj Temple after a short walk forward. A read-only copy is in
   `.scratch/owner-2026-12-05/baaj-underwater/ffx_030-baaj-underwater` (hand it to a run with `--loadpack`, never edit
@@ -353,7 +402,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   takes the same voice read as Luca's, so the N2 fix covers it, but no developer save reaches the prologue: save 22
   stands in. Check it on the first real run through the prologue (a New Game test, or a save made there).
 - **The underwater battle overlay stutters at high fps** (owner, 2026-12-03): given to lane R1 (fx-remaster), as a
-  cheap correct fix now. Recreating it waits for the underwater remaster.
+  cheap correct fix now. Recreating it waits for the underwater remaster. Superseded 2026-12-05: the owner wants
+  the overlay stripped and replaced (Effects, "Strip the underwater screen texture").
 - **Close the sweep to at least 100/110** (owner, 2026-12-03): lane B15 (classic-fidelity), 2026-12-04.
 
 ## Found while landing B7 (2026-12-04)
@@ -387,6 +437,16 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Remaster look
 
+- **Shadows** (owner, 2026-12-05: "add support for shadows"). Real-time shadows in the Remastered look: the sun or the
+  room's key light casting from characters, fiends and props onto the room and each other, soft and stable (no
+  shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
+  no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
+  keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
+- **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034: "rikku's goggles are still broken I think, at
+  least visually"). B22 (e03b7dd) hides the goggles part where the game hides it, proven on developer save 3 only.
+  Check her model in the owner's save 32 (just before Klikk, when the Al Bhed arrive:
+  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`), and on the Al Bhed boat later: the goggles on her head
+  or in her hand, their texture, and any part drawn when it shouldn't be.
 - **Switch between the original and new graphics while playing** (owner, 2026-12-04: "some remakes have a toggle
   where you can switch between old and new graphics. That would be cool for us to do, too, and it would allow you
   to preserve a vanilla look for comparison to the baselines").
