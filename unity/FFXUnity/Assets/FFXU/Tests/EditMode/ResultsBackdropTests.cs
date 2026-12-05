@@ -117,6 +117,99 @@ namespace FFXU.Tests
             Assert.That(cap.Kind, Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
         }
 
+        [Test]
+        public void MidBattleFadeIsReplacedByTheBattleEndFade()
+        {
+            using var cap = new ResultsBackdropCapture();
+            const string arena = "/btlmap/bsil/bsil07_a/";
+            cap.Observe(Battle(arena), arena, false, false, 1.0);
+            cap.Observe(Battle(arena), arena, false, false, 1.5);
+            // a summon's or a script's fade in the battle: captured (there may be no other)
+            Assert.That(cap.Observe(Battle(arena, filterMode: 5), arena, false, false, 2.0),
+                Is.EqualTo(ResultsBackdropCapture.CaptureKind.Battle));
+            Assert.That(cap.Observe(Battle(arena, filterMode: 5), arena, false, false, 2.1),
+                Is.EqualTo(ResultsBackdropCapture.CaptureKind.None), "one capture per fade, on its first frame");
+            // the battle goes on, then ends with its own fade: that frame replaces the earlier one
+            cap.Observe(Battle(arena), arena, false, false, 3.0);
+            Assert.That(cap.Observe(Battle(arena, filterMode: 3), arena, false, false, 9.0),
+                Is.EqualTo(ResultsBackdropCapture.CaptureKind.Battle));
+            Assert.That(cap.Observe(Battle(arena, filterMode: 3), arena, false, false, 9.1),
+                Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
+        }
+
+        [Test]
+        public void OverworldCaptureIsNeverReplacedByABattleFade()
+        {
+            using var cap = new ResultsBackdropCapture();
+            const string field = "/map/bsil/bsil00/", arena = "/btlmap/bsil/bsil07_a/";
+            cap.Observe(Field(field), field, false, false, 1.0);
+            Assert.That(cap.Observe(Battle(arena), field, false, false, 1.1), Is.EqualTo(ResultsBackdropCapture.CaptureKind.Overworld));
+            cap.Observe(Battle(arena), arena, false, false, 2.0);
+            Assert.That(cap.Observe(Battle(arena, filterMode: 5), arena, false, false, 3.0), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
+            cap.Observe(Battle(arena), arena, false, false, 4.0);
+            Assert.That(cap.Observe(Battle(arena, filterMode: 3), arena, false, false, 9.0), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
+            Assert.That(cap.Kind, Is.EqualTo(ResultsBackdropCapture.CaptureKind.Overworld));
+        }
+
+        [Test]
+        public void NoOverworldCaptureWhenTheArenaIsAlreadyDrawnOrAMenuCoversTheField()
+        {
+            const string field = "/map/bsil/bsil00/", arena = "/btlmap/bsil/bsil07_a/";
+            using (var cap = new ResultsBackdropCapture())
+            {
+                cap.Observe(Field(field), field, false, false, 1.0);
+                Assert.That(cap.Observe(Battle(arena), arena, false, false, 1.1), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None),
+                    "the world view already holds the arena: that frame is not the overworld");
+            }
+            using (var cap = new ResultsBackdropCapture())
+            {
+                cap.Observe(Field(field), field, false, false, 1.0);
+                Assert.That(cap.Observe(Battle(arena), field, true, false, 1.1), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None),
+                    "the Esc menu or a save screen covers the frame");
+            }
+            using (var cap = new ResultsBackdropCapture())
+            {
+                var busy = Field(field);
+                busy.World.PlayerControl = false; // a cutscene in the same room, no control
+                cap.Observe(busy, field, false, false, 1.0);
+                Assert.That(cap.Observe(Battle(arena), field, false, false, 1.1), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None),
+                    "no clean field frame was seen in this room");
+            }
+        }
+
+        [Test]
+        public void AChainedBattleDropsThePreviousBattlesCapture()
+        {
+            using var cap = new ResultsBackdropCapture();
+            const string field = "/map/bsil/bsil00/", arena = "/btlmap/bsil/bsil07_a/", next = "/btlmap/bsil/bsil08_a/";
+            cap.Observe(Field(field), field, false, false, 1.0);
+            cap.Observe(Battle(arena), field, false, false, 1.1);
+            Assert.That(cap.Kind, Is.EqualTo(ResultsBackdropCapture.CaptureKind.Overworld));
+            // the battle ends and the next one starts without a clean field frame between (a boss chain)
+            var between = Field(field);
+            between.World.PlayerControl = false;
+            cap.Observe(between, arena, false, false, 30.0);
+            Assert.That(cap.Observe(Battle(next), next, false, false, 30.5), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
+            Assert.That(cap.Kind, Is.EqualTo(ResultsBackdropCapture.CaptureKind.None), "the first battle's frame must not show for the second");
+        }
+
+        [Test]
+        public void NoBattleCaptureOnceTheResultsAreOpenOrOffTheArena()
+        {
+            using var cap = new ResultsBackdropCapture();
+            const string arena = "/btlmap/bsil/bsil07_a/", field = "/map/bsil/bsil00/";
+            cap.Observe(Battle(arena), arena, false, false, 1.0);
+            cap.Observe(Battle(arena), arena, false, false, 1.5);
+            var results = Battle(arena, filterMode: 3);
+            results.Menus.BattleEnd.Open = true;
+            Assert.That(cap.Observe(results, arena, false, false, 2.0), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None),
+                "a fade under the open results is not the battle");
+            // the field reloading behind the results (StateView3D on the field, battle flag still up)
+            var reload = Battle(field);
+            cap.Observe(reload, field, false, false, 3.0);
+            Assert.That(cap.Observe(Battle(field, filterMode: 3), field, false, false, 3.5), Is.EqualTo(ResultsBackdropCapture.CaptureKind.None));
+        }
+
         [TestCase(0x1bu, true, TestName = "normal fade-out")]
         [TestCase(0x2bu, true, TestName = "exchange fade-out")]
         [TestCase(6u, true, TestName = "end step 6")]
