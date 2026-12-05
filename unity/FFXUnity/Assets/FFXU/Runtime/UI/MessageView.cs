@@ -106,8 +106,10 @@ namespace FFXU.Runtime.UI
             byte.TryParse(s, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
 
         // Low nibble of the TO pen (1 is default); use the corresponding FFXU theme colors.
+        // Index 6 (low nibble 7, pen 0x56) is the game's pink/magenta (0x00b5f890[6]: #dc3db1..#ff8be0) used for
+        // known/translated letters and macros in Al Bhed windows (lane B47).
         private static readonly string[] Palette = {
-            null, "#8bb8ff", "#ff7777", "#85e7a6", "#ffe085", "#bd9aff", "#85e2ef", "#b6bdc9",
+            null, "#8bb8ff", "#ff7777", "#85e7a6", "#ffe085", "#bd9aff", "#ff8be0", "#b6bdc9",
             "#95a5ff", "#ffc081", "#fba4d9", "#d9e8ff", "#ff9e83", "#c2eba4", "#ffffff"
         };
 #if UNITY_EDITOR || DEVELOPMENT_BUILD

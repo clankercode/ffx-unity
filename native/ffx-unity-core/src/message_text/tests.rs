@@ -784,22 +784,41 @@ fn western_albhed() -> Vec<(u8, u8, u8)> {
 #[test]
 fn an_albhed_line_in_english_translates_the_letters_not_known() {
     let table = 0x0187_62a8;
-    // "Hi! {VAR}" : H i ! then a name macro, which the game draws untranslated
+    // "Hi! {VAR}" : H i ! then a name macro, which the game draws untranslated in colour 0x56
     let text = [0x57, 0x78, 0x02, 0x12, 0x30, 0];
-    // no letter known: every letter changes, the punctuation and the macro code stay
+    // no letter known: every letter changes (all default colour), the macro gets colour 0x56 ({0a:97})
     let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
-    assert_eq!(&none[..3], &[0x58, 0x79, 0x02]);
-    // H (bit 7) known: it stays, i (bit 8) still changes
+    assert_eq!(none, vec![0x58, 0x79, 0x02, 0x0a, 0x97, 0x12, 0x30]);
+    // H (bit 7) known: {0a:97}H{0a:a1}j! then macro {0a:97}{12:30}
     let some = albhed_resolve(&albhed_memory(table, &western_albhed(), 1 << 7, 0, &text), 1);
-    assert_eq!(&some[..3], &[0x57, 0x79, 0x02]);
-    // all known: the English line as stored
+    assert_eq!(some, vec![0x0a, 0x97, 0x57, 0x0a, 0xa1, 0x79, 0x02, 0x0a, 0x97, 0x12, 0x30]);
+    // all known: one {0a:97} run across the whole English line
     let all = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, 0, &text), 1);
-    assert_eq!(&all[..3], &[0x57, 0x78, 0x02]);
+    assert_eq!(all, vec![0x0a, 0x97, 0x57, 0x78, 0x02, 0x12, 0x30]);
     // the switch forces all (1) or none (-1) whatever was collected
     let forced = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 1, &text), 1);
-    assert_eq!(&forced[..3], &[0x57, 0x78, 0x02]);
+    assert_eq!(forced, vec![0x0a, 0x97, 0x57, 0x78, 0x02, 0x12, 0x30]);
     let forced = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, -1, &text), 1);
-    assert_eq!(&forced[..3], &[0x58, 0x79, 0x02]);
+    assert_eq!(forced, vec![0x58, 0x79, 0x02, 0x0a, 0x97, 0x12, 0x30]);
+}
+
+#[test]
+fn albhed_colour_runs_cover_none_some_and_all_known_letters() {
+    let table = 0x0187_62a8;
+    // "Ab cD" (A=0x50 bit 0, b=0x71 bit 1, space=0x3a, c=0x72 bit 2, D=0x53 bit 3)
+    let text = [0x50, 0x71, 0x3a, 0x72, 0x53, 0];
+    // none known: all untranslated, zero colour codes emitted
+    let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
+    assert_eq!(none, vec![0x51, 0x72, 0x3a, 0x73, 0x54]);
+    // some known (A and D: bits 0 and 3): known runs wrapped in {0a:97}..{0a:a1}
+    let some = albhed_resolve(&albhed_memory(table, &western_albhed(), (1 << 0) | (1 << 3), 0, &text), 1);
+    assert_eq!(some, vec![0x0a, 0x97, 0x50, 0x0a, 0xa1, 0x72, 0x3a, 0x73, 0x0a, 0x97, 0x53]);
+    // adjacent known letters across a space (b and c: bits 1 and 2) stay one colour run
+    let span = albhed_resolve(&albhed_memory(table, &western_albhed(), (1 << 1) | (1 << 2), 0, &text), 1);
+    assert_eq!(span, vec![0x51, 0x0a, 0x97, 0x71, 0x3a, 0x72, 0x0a, 0xa1, 0x54]);
+    // all known: single leading {0a:97}
+    let all = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, 0, &text), 1);
+    assert_eq!(all, vec![0x0a, 0x97, 0x50, 0x71, 0x3a, 0x72, 0x53]);
 }
 
 #[test]
@@ -820,9 +839,9 @@ fn an_albhed_line_in_japanese_uses_the_kana_table() {
     let none = albhed_resolve(&albhed_memory(table, &entries, 0, 0, &text), 0);
     assert_eq!(none, vec![0x61, 0x71, 0xb0]);
     let some = albhed_resolve(&albhed_memory(table, &entries, 1 << 4, 0, &text), 0);
-    assert_eq!(some, vec![0x61, 0x70, 0xb0]);
+    assert_eq!(some, vec![0x61, 0x0a, 0x97, 0x70, 0x0a, 0xa1, 0xb0]);
     let all = albhed_resolve(&albhed_memory(table, &entries, 0x03ff_ffff, 0, &text), 0);
-    assert_eq!(all, vec![0x60, 0x70, 0xb0]);
+    assert_eq!(all, vec![0x0a, 0x97, 0x60, 0x70, 0x0a, 0xa1, 0xb0]);
 }
 
 #[test]
@@ -837,9 +856,9 @@ fn an_albhed_line_in_korean_shifts_the_kana_ids() {
     assert!((1..=4).contains(&page), "page {page}");
     assert_eq!(none, vec![(page + 0x2b) as u8, ((page + 1) * 0x30 + shifted) as u8]);
     let known = albhed_resolve(&albhed_memory(0, &[], 1 << 2, 0, &text), 9);
-    assert_eq!(known, text[..1].to_vec(), "a known letter stays");
+    assert_eq!(known, vec![0x0a, 0x97, text[0]], "a known letter stays in the known colour");
     let all = albhed_resolve(&albhed_memory(0, &[], 0, 1, &text), 9);
-    assert_eq!(all, text[..1].to_vec());
+    assert_eq!(all, vec![0x0a, 0x97, text[0]]);
 }
 
 #[test]
@@ -894,9 +913,9 @@ fn learning_a_letter_changes_the_cached_line() {
     };
     let mut cache = super::TextCache::default();
     assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x58, 0x79]);
-    // a primer found: H is known now
+    // a primer found: H is known now (pink), i still untranslated (default white)
     known.set(1 << 7);
-    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x57, 0x79]);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x0a, 0x97, 0x57, 0x0a, 0xa1, 0x79]);
 }
 
 /// The owner's stale line in the Klikk fight (lane B29, save 32): in battle the game reopens window 0 for a line of

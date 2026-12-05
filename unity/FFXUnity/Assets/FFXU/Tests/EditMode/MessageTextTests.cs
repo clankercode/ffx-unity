@@ -185,6 +185,18 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AlBhedKnownLettersRenderInPinkAndUntranslatedInDefaultColour()
+        {
+            // {0a:97} sets pen+0x1b = 0x56 (known Al Bhed -> pink #ff8be0); {0a:a1} sets 0x60 (default white)
+            var mixed = FFXU.Runtime.UI.MessageView.Layout("{0a:97}H{0a:a1}i {0a:97}Tidus", 0, -1).Body;
+            Assert.That(mixed, Is.EqualTo("<color=#ff8be0>H</color>i <color=#ff8be0>Tidus</color>"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean("{0a:97}H{0a:a1}i {0a:97}Tidus"), Is.EqualTo("Hi Tidus"));
+            // All untranslated: no colour tag
+            var plain = FFXU.Runtime.UI.MessageView.Layout("Fayth", 0, -1).Body;
+            Assert.That(plain, Is.EqualTo("Fayth"));
+        }
+
+        [Test]
         public void OnlyTheSaveMachinesScreenStatesKeepTheSaveListUp()
         {
             // ffx-rust m5a_savedata.rs: handlers for 1..6 (save), 0xb..0x11 (load), 0x15..0x1b (the Al Bhed
