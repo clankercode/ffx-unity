@@ -185,7 +185,8 @@ that never both scale one sound. The listener volume (`AudioListener.volume`) sc
 replacement tracks. `GameAudio.Gain` scales the game's own mix, inside GameAudio's filter, eased over 0.1 s
 (`GainRamp`). Unity applies the listener volume to a source before its filters run, so it never reaches the mix
 GameAudio writes in `OnAudioFilterRead` (lane B34, measured on test-box: the same output level at listener volume 0.406
-and 0.055, which is why Background did nothing).
+and 0.055, which is why Background did nothing). GameAudio's source also sets `ignoreListenerVolume`, so the mix is
+scaled once even where Unity applies the listener volume after the filters.
 
 `--selftest-focus-audio --audio --devsave=7 --language=en` (a GPU run on test-box, sound on, no `--assume-focus`)
 sets Master 0.406 with Background 0.135, then 1, for the run only. It sends the window's focus events and measures
