@@ -663,8 +663,8 @@ namespace FFXU.Runtime
                 lastBlockedYaw = modes.OrbitYaw;
                 bool through = diff > .02f;
                 if (through) seen++;
-                Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through: at {0:F0}°: the room at {1:F0} units from the camera, boom pulled in {2:F1}, fade {3}, chest pixels differ by {4:F3} with the fade off",
-                    i * 22.5f, (hit - cam.transform.position).magnitude, modes.BoomPulledIn, SeeThroughFade.On, diff));
+                Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through: at {0:F0}°: the room at {1:F0} units from the camera, boom pulled in {2:F1}, fade {3}, chest pixels differ by {4:F3} with the fade off (leader: {5} renderers, {6:F3} without them; chest at {7:F0},{8:F0})",
+                    i * 22.5f, (hit - cam.transform.position).magnitude, modes.BoomPulledIn, SeeThroughFade.On, diff, leader.Count, shows, chest.x, chest.y));
                 if (blocked <= 3) { Shot($"b41-see-through-{i * 22.5f:000}"); yield return Frames(2); SeeThroughFade.Suppressed = true; yield return Frames(1); Shot($"b41-see-through-{i * 22.5f:000}-off"); yield return Frames(2); SeeThroughFade.Suppressed = false; }
             }
             // the fade's cost: frame times uncapped in the last blocked view, the fade on against suppressed, alternated
