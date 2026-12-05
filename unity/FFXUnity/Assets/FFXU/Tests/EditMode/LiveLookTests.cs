@@ -9,11 +9,14 @@ using FFXU.Runtime.Looks.Fire;
 using FFXU.Runtime.Looks.Foliage;
 using FFXU.Runtime.Looks.Underwater;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.Battle.Overdrive;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -305,6 +308,153 @@ namespace FFXU.Tests
             Assert.That(Runtime.Looks.ScreenPasses.ScreenPassesRuntime.ClassicLook(null, true), Is.True);
             Assert.That(Runtime.Looks.ScreenPasses.ScreenPassesRuntime.ClassicLook(null, false), Is.False);
             Assert.That(Runtime.Looks.ScreenPasses.ScreenPassesRuntime.ClassicLook("remastered", true), Is.False, "--screen-look wins");
+        }
+
+        [Test]
+        public void SavedClassicLookAppliesOnStartupUnlessPinned()
+        {
+            Assume.That(LiveLook.Parse(GameSettings.Arg("look")), Is.Null, "no --look= in the EditMode runner");
+            bool savedBefore = UserSettings.Current.ClassicLook;
+            try
+            {
+                UserSettings.Current.ClassicLook = true;
+                LiveLook.ForgetForTest();
+                Assert.That(LiveLook.Classic, Is.True);
+                Assert.That(LiveLook.Pinned, Is.False);
+                Assert.That(LiveLook.ClassicOnly, Is.False);
+                UserSettings.Current.ClassicLook = false;
+                LiveLook.ForgetForTest();
+                Assert.That(LiveLook.Classic, Is.False);
+            }
+            finally
+            {
+                UserSettings.Current.ClassicLook = savedBefore;
+            }
+        }
+
+        [Test]
+        public void ThePinnedLookRowShowsCommandLineAndClassicBlocksRemasterRows()
+        {
+            var prefs = UserSettings.Current;
+            bool savedLook = prefs.ClassicLook, savedPyre = prefs.ClassicPyreflies;
+            var savedFoliage = prefs.Foliage;
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                LiveLook.ResetForTest(classic: true, pinned: true);
+                prefs.ClassicLook = false;
+                prefs.ClassicPyreflies = false;
+                prefs.Foliage = FoliageQuality.High;
+                host = new GameObject("Live look pinned options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GraphicsPage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Look", out string lookText), Is.True);
+                Assert.That(lookText, Does.Contain("(command line)"));
+                Assert.That(lookText, Does.Contain("Classic"));
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Look", 1), Is.True);
+                Assert.That(LiveLook.Classic, Is.True, "pinned row cannot switch");
+                Assert.That(prefs.ClassicLook, Is.False, "pinned row does not overwrite saved setting");
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Pyreflies", 1), Is.True);
+                Assert.That(prefs.ClassicPyreflies, Is.False, "Classic blocks Pyreflies mutation");
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Foliage", 1), Is.True);
+                Assert.That(prefs.Foliage, Is.EqualTo(FoliageQuality.High), "Classic blocks Foliage mutation");
+            }
+            finally
+            {
+                prefs.ClassicLook = savedLook;
+                prefs.ClassicPyreflies = savedPyre;
+                prefs.Foliage = savedFoliage;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void RepeatedTogglesDoNotLeakPassesOrDriftShadowFields()
+        {
+            var urp = ScriptableObject.CreateInstance<UniversalRenderPipelineAsset>();
+            int passesBefore = LookPasses.Count;
+            try
+            {
+                urp.mainLightShadowmapResolution = 512; urp.shadowCascadeCount = 1; urp.shadowDistance = 77;
+                urp.cascade2Split = .3f; urp.cascade4Split = new Vector3(.1f, .3f, .6f); urp.cascadeBorder = .05f;
+                urp.shadowDepthBias = .4f; urp.shadowNormalBias = .6f;
+                var s = new UserSettings { Shadows = 2, AntiAliasing = (int)AntiAliasingMode.Smaa };
+                LiveLook.ResetForTest(classic: true, pinned: false);
+                ShadowSettings.Apply(s, urp);
+                AntiAliasingRuntime.Apply(s, urp);
+                int classicPasses = LookPasses.Count;
+
+                for (int i = 0; i < 10; i++)
+                {
+                    LiveLook.Toggle("test"); // -> Remastered
+                    ShadowSettings.Apply(s, urp);
+                    AntiAliasingRuntime.Apply(s, urp);
+                    Assert.That(LookPasses.Count, Is.EqualTo(classicPasses + 1), $"iter {i}: exactly one AA pass added");
+                    Assert.That(urp.mainLightShadowmapResolution, Is.EqualTo(2048));
+
+                    LiveLook.Toggle("test"); // -> Classic
+                    ShadowSettings.Apply(s, urp);
+                    AntiAliasingRuntime.Apply(s, urp);
+                    Assert.That(LookPasses.Count, Is.EqualTo(classicPasses), $"iter {i}: AA pass removed cleanly");
+                    Assert.That(urp.mainLightShadowmapResolution, Is.EqualTo(512));
+                    Assert.That(urp.shadowDistance, Is.EqualTo(77));
+                }
+            }
+            finally
+            {
+                LiveLook.ResetForTest(classic: true, pinned: true);
+                ShadowSettings.Apply(new UserSettings(), null);
+                AntiAliasingRuntime.Apply(new UserSettings(), null);
+                Assert.That(LookPasses.Count, Is.EqualTo(passesBefore));
+                UnityEngine.Object.DestroyImmediate(urp);
+            }
+        }
+
+        [Test]
+        public void BattleUiLookClassesFollowRepeatedSwitches()
+        {
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var safe = new VisualElement();
+            var helpBox = new VisualElement();
+            var helpLabel = new Label();
+            safe.Add(helpBox);
+            helpBox.Add(helpLabel);
+            var sensor = new SensorView(safe, helpBox, helpLabel, false);
+            var overdrive = new OverdriveScreens(safe);
+            var camBar = new BattleCameraBar(safe, new BattleCameras());
+
+            for (int i = 0; i < 5; i++)
+            {
+                LiveLook.Toggle("test"); // -> Classic
+                sensor.SetClassic(true);
+                overdrive.Render(null, new Api.Snapshot());
+                camBar.Render(new Api.Snapshot(), null, false);
+                Assert.That(helpBox.ClassListContains("sensor-classic"), Is.True);
+                Assert.That(sensor.ScanPanel.ClassListContains("scan-classic"), Is.True);
+                Assert.That(overdrive.Swordplay.Root.ClassListContains("od-classic"), Is.True);
+                Assert.That(overdrive.Bushido.Root.ClassListContains("od-classic"), Is.True);
+                Assert.That(overdrive.Fury.Root.ClassListContains("od-classic"), Is.True);
+                Assert.That(camBar.Tool.ClassListContains("cam-classic"), Is.True);
+
+                LiveLook.Toggle("test"); // -> Remastered
+                sensor.SetClassic(false);
+                overdrive.Render(null, new Api.Snapshot());
+                camBar.Render(new Api.Snapshot(), null, false);
+                Assert.That(helpBox.ClassListContains("sensor-classic"), Is.False);
+                Assert.That(sensor.ScanPanel.ClassListContains("scan-classic"), Is.False);
+                Assert.That(overdrive.Swordplay.Root.ClassListContains("od-classic"), Is.False);
+                Assert.That(overdrive.Bushido.Root.ClassListContains("od-classic"), Is.False);
+                Assert.That(overdrive.Fury.Root.ClassListContains("od-classic"), Is.False);
+                Assert.That(camBar.Tool.ClassListContains("cam-classic"), Is.False);
+            }
         }
     }
 }
