@@ -140,9 +140,11 @@ unpinned run's `press.png` with the Classic run's `start.png` (and `back2.png` w
 
 `--live-look-cost=N` (with `--selftest-live-look=DIR`, no hold) waits for the field (`--live-look-campfire`: the
 opening's campfire from a New Game), runs uncapped and presses F7 N times a second apart. `DIR/cost.txt` and
-`ffxu look cost:` lines give, per look and for the press frames, the main thread's work minus its waits, the render
-thread and the GPU (mean, p95, p99, max; the GPU's worst of the press frame and the three after it, its timings
-arriving late). Use an `--exclusive` GPU run.
+`ffxu look cost:` lines give, per look and for the press frames, the player loop's work (the profiler's "Main
+Thread"), the main thread's frame time minus its named waits, the render thread and the GPU (mean, p95, p99, max; the
+GPU's worst of the press frame and the three after it, its timings arriving late), then every frame over 16 ms with
+its distance to the nearest press. Use an `--exclusive` GPU run. `--live-look-markers` (diagnosis, off by default)
+also logs the biggest main-thread profiler markers on the slow frames after a press.
 `--live-look-steady=S` instead holds the start look S seconds with no press and adds the memory in use at the end
 (process resident, Unity's own, the graphics driver's, managed); with `--look=classic` (nothing Remastered built) and
 unpinned with `--live-look-start=classic` (everything resident, switched off) it gives what keeping the Remastered
