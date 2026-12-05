@@ -1,8 +1,11 @@
 // FFXU (lane B54, controls-extra): FFXU's own keys, their rebinds and the conflict rule with the game's bindings.
 using System;
 using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -112,6 +115,62 @@ namespace FFXU.Tests
             var binds = FfxuKeys.ParseBinds("fps:K, quick-save=F5,nope:K,menu:F1");
             Assert.That(binds, Is.EqualTo(new[] { ("fps", Key.K), ("quick-save", Key.F5) }), "unknown and fixed actions are dropped");
             Assert.That(FfxuKeys.ParseBinds(null), Is.Empty);
+        }
+        // ---- the Controls page (step 3) ----
+
+        private GameObject _host;
+        private PauseView _view;
+
+        [TearDown]
+        public void TearDown()
+        {
+            _view?.Dispose(); _view = null;
+            if (_host != null) UnityEngine.Object.DestroyImmediate(_host);
+        }
+
+        private OptionsPanel Controls()
+        {
+            _host = new GameObject("Controls page test");
+            var ui = _host.AddComponent<Ui>();
+            _view = new PauseView(new VisualElement(), ui);
+            _view.OpenForTest();
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ControlsPage);
+            return options;
+        }
+
+        [Test]
+        public void TheControlsPageHasBothColumnsAndRefusesAKeyTheOtherColumnHolds()
+        {
+            var options = Controls();
+            Assert.That(options.ControlRowsForTest(0), Is.EqualTo(GameInput.KeyActions.Length + GameInput.PadActions.Length + 1),
+                "Gameplay: the game's keys and pad buttons, and its reset");
+            Assert.That(options.ControlRowsForTest(1), Is.EqualTo(FfxuKeys.Table.Length + 1), "FFXU: the table, and its reset");
+            // the FPS display's row takes C: the game's Confirm holds it, so it is refused and the row says who holds it
+            options.BeginFfxuBindingForTest(FfxuAction.FpsHud);
+            Assert.That(options.Editing, Is.True);
+            Assert.That(options.CaptureBinding(false, Key.C, 0), Is.True);
+            Assert.That(options.Editing, Is.True, "the capture goes on after a refused key");
+            Assert.That(options.BindingNote, Does.Contain("Gameplay: Confirm"));
+            Assert.That(FfxuKeys.KeyOf(UserSettings.Current, FfxuAction.FpsHud), Is.Not.EqualTo(Key.C), "nothing bound");
+            Assert.That(options.CaptureBinding(true, Key.None, 0), Is.True, "Esc stops");
+            Assert.That(options.Editing, Is.False);
+        }
+
+        [Test]
+        public void LeftAndRightMoveBetweenTheColumns()
+        {
+            var options = Controls();
+            options.Navigate(false, false, false, true, false);          // into the rows
+            int first = options.SelectedColumnForTest;
+            Assert.That(first, Is.EqualTo(-1), "the first row is First person turns the leader, over both columns");
+            options.Navigate(false, true, false, false, false);          // down to Gameplay's first row
+            Assert.That(options.SelectedColumnForTest, Is.EqualTo(0));
+            options.Navigate(false, false, false, true, false);          // right
+            Assert.That(options.SelectedColumnForTest, Is.EqualTo(1));
+            options.Navigate(false, false, true, false, false);          // left
+            Assert.That(options.SelectedColumnForTest, Is.EqualTo(0));
         }
     }
 }

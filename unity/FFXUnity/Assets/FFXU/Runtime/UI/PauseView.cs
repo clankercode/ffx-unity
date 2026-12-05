@@ -362,12 +362,13 @@ namespace FFXU.Runtime.UI
             if (_openedAt == Time.frameCount) return;
             if (_options.Editing)
             {
-                int scan = 0;
-                if (k != null)
+                // lane B54: any key but Esc (which stops) goes to the row; the Controls page refuses one another
+                // column holds and says which
+                var pressed = Key.None;
+                if (k != null && !escape)
                     foreach (var key in k.allKeys)
-                        if (key.wasPressedThisFrame && !GameInput.OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int code)
-                        { scan = code; break; }
-                _options.CaptureBinding(escape || view, scan, GameInput.PressedPad(p));
+                        if (key.wasPressedThisFrame && ScanCode.Of(key.keyCode) != null) { pressed = key.keyCode; break; }
+                _options.CaptureBinding(escape || view, pressed, GameInput.PressedPad(p));
                 return;
             }
             int pad = GameInput.PressedPad(p);
