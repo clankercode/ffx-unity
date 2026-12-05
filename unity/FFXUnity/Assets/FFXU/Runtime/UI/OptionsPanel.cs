@@ -161,10 +161,10 @@ namespace FFXU.Runtime.UI
                 _prefs.Speed = speeds[Cycle(UserSettings.SpeedIndex(_prefs.Speed), d, speeds.Length)];
                 _game?.SetSpeed(Run().Speed);
             }, "speed");
-            // lane R5: read every game update, so it takes effect at once (bodies lying about are handed back)
             // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
             Choice(3, "Flickering lights at normal speed", () => OnOff(AlwaysAtOne.On) + (GameSettings.Arg("always-1x") != null ? " (this run)" : ""),
                 _ => _prefs.AlwaysAtOne = !_prefs.AlwaysAtOne, "always-1x");
+            // lane R5: read every game update, so it takes effect at once (bodies lying about are handed back)
             Choice(3, "KO'd fighters", () => _prefs.Ragdolls ? "Ragdoll" : "Classic", _ => _prefs.Ragdolls = !_prefs.Ragdolls, "ragdolls");
             Choice(3, "Item pickups", () => PickupToasts.Forced is { } forced ? (forced ? "Toast" : "Classic message") + " (this run)"
                 : _prefs.ClassicPickups ? "Classic message" : "Toast", _ => _prefs.ClassicPickups = !_prefs.ClassicPickups, "pickups");
