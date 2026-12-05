@@ -11,7 +11,10 @@ namespace FFXU.Tests
         [Test]
         public void TheBoomIsAThirdOfWhatItWas()
         {
-            Assert.That(CameraModes.ThirdBoomHeights, Is.EqualTo(3.2f).Within(1e-5f));
+            // a third of the distance the owner saw: 9.6 heights of every element (Tidus 28 units) before, the leader's
+            // height now counted on the skinned elements only (Tidus about 16.8)
+            const float before = 9.6f * 28f, tidusSkinned = 16.8f;
+            Assert.That(CameraModes.ThirdBoomHeights * tidusSkinned, Is.EqualTo(before / 3).Within(before / 3 * .05f));
         }
 
         [Test]

@@ -94,8 +94,10 @@ namespace FFXU.Runtime.Cameras
         private const float MinPitch = -35, MaxPitch = 75;
         /// <summary>The third-person boom at zoom 1, in leader heights (3.2 at first; the owner asked for 3× that, then
         /// a third of that again, 2026-12-05 evening: "it's very far away a lot of the time"). The distance row and the
-        /// wheel take it from 0.45× to 10×.</summary>
-        internal const float ThirdBoomHeights = 3.2f;
+        /// wheel take it from 0.45× to 10×. A third of the distance, not of the factor: the 9.6 was in heights of every
+        /// element (Tidus 28 units), and the leader's height now counts only the skinned ones (about 16.8), so
+        /// 9.6 × 28 / 3 ≈ 90 units is 5.3 of these heights (3.2 would have been a fifth).</summary>
+        internal const float ThirdBoomHeights = 5.3f;
         /// <summary>
         /// The third-person boom also stops at the walkable floor's edge (the walk mesh), not only at the room's own
         /// scenery. Off by default (owner, 2026-12-05: "yes, we'll correct issues later if they arise"): on narrow paths
