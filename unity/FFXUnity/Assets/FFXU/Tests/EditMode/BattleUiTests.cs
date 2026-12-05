@@ -205,6 +205,19 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ASummonListsRowsAreBattlersNotKernelIds()
+        {
+            // Yuna's Summon and Grand Summon lists hold battler indices: 8 Valefor, 9 Ifrit, 10 Ixion
+            Assert.That(FFXU.Runtime.UI.BattleMenuView.IsBattler(8), Is.True);
+            Assert.That(FFXU.Runtime.UI.BattleMenuView.IsBattler(0x0a), Is.True);
+            // items (0x2xxx), commands (0x3xxx), monster abilities, the empty cell: kernel ids
+            Assert.That(FFXU.Runtime.UI.BattleMenuView.IsBattler(0x2000), Is.False);
+            Assert.That(FFXU.Runtime.UI.BattleMenuView.IsBattler(0x3118), Is.False);
+            Assert.That(FFXU.Runtime.UI.BattleMenuView.IsBattler(0xff), Is.False);
+            Assert.That(FFXU.Runtime.UI.BattleMenuView.IsBattler(20), Is.False, "a monster is never in a list");
+        }
+
+        [Test]
         public void TheViewDecodesBattlersNamesAndTurns()
         {
             var v = Parse(Battle());
