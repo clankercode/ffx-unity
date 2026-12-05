@@ -53,7 +53,7 @@ namespace FFXU.Runtime.UI.Battle
         /// A click at <paramref name="at"/> (panel points) with the check's mouse: moved there, pressed and released over
         /// the next frames, as a hand would.
         /// </summary>
-        internal void Click(BattleMenuView view, Vector2 at)
+        internal void Click(BattleMenuView? view, Vector2 at)
         {
             if (_mouse == null)
             {
@@ -61,7 +61,8 @@ namespace FFXU.Runtime.UI.Battle
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 _mouse = InputSystem.AddDevice<Mouse>();
             }
-            if (view.Panel.panel == null) return;
+            // no view: only the mouse, added ahead of the first click (events queued on a device added that frame are lost)
+            if (view?.Panel.panel == null) return;
             var root = view.Panel.panel.visualTree.worldBound;
             var screen = new Vector2(at.x * Screen.width / root.width, Screen.height - at.y * Screen.height / root.height);
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });

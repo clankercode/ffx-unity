@@ -157,22 +157,52 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Klikk fight, when Rikku arrives, the window should show her line ("Gimme a break!!!"), not Tidus's earlier "Just
     hold on. I'll get more wood!". Checked live on save 32 up to the grenade tutorial.
     Result:
-24. **Weapon and armour names in battle** (landed 1bc0fa9; in the first build after 036). In a battle, open the
+24. **Weapon and armour names in battle** (landed 1bc0fa9; in build 037). In a battle, open the
     Weapon and Armor lists (Right on the command menu, to the page with Weapon/Armor/Escape). Each row should name the
     piece ("Longsword", "Metal Shield"), never `0x5000` or a blank. Checked on developer save 51 in both looks.
     Result:
-25. **The operations menu's X, and pauses that don't undo each other** (landed with ops-close; in the first build
-    after 036). Open the operations menu (`\` twice): an X at its top right closes it with a click, and the click
+25. **The operations menu's X, and pauses that don't undo each other** (landed with ops-close; in build
+    037). Open the operations menu (`\` twice): an X at its top right closes it with a click, and the click
     doesn't reach the game. Then: set Camera › Mode to Free (the game holds), open F12, press "Pause updates", then
     "Resume updates": the game should stay held (F12 says who still holds it) until you leave Free. The same with the
     room map (M) opened and closed while Free holds. No run clicked the X with a real mouse yet.
     Result:
-26. **The blur behind the game's own menu** (landed 95d94bd; in the first build after 037). Press V in the field:
+26. **The blur behind the game's own menu** (landed 95d94bd; in build 038). Press V in the field:
     the world behind the game's menu should blur under glass, as it does behind the Esc menu, with the game's windows
     and text still sharp. Try Items, Abilities, Config and Help; then Esc over the open game menu (only one blur,
     no flash when it closes back); then Settings › Menu background set to Blur and Dim. The sphere grid board, shops,
     name entry and save screens keep the plain look. The very first V press may stutter once (the glass is made
     then). Checked on developer save 7 headless; the game's own save and load menus weren't reached.
+    Result:
+27. **Tabs over the battle command window** (landed 2531590; in build 038). In any battle, three
+    short tabs sit on the command window's top edge: "◂ Overdrive/Trigger", "Commands", "Equip ▸". The lit one follows
+    the game's own page (Left and Right on the d-pad), and the Weapon list under Equip keeps Equip lit. Click a tab
+    to switch where one press would (from Commands to either side, or back); the far side and deeper lists do nothing.
+    The Overdrive tab turns gold when an Overdrive is ready. Both looks. Checked by a self-check clicking all 5 moves
+    on Tidus's turn; not yet by hand with a real mouse.
+    Result:
+28. **Skipping a Cloister of Trials** (landed e130387; in build 038). Your save
+    `ffx_008-in-cloister` (Besaid's cloister, unfinished): about half a second after you have control, a panel
+    "Cloister of Trials" offers "Skip it + Destruction Sphere", "Skip it" and "Play it myself". Try each from a fresh
+    load: the first ends in the next room with the Rod of Wisdom in your items; the second ends there with the
+    hidden chest still closed; the third closes the panel and changes nothing. Esc or the mouse's back button
+    dismisses it like the third; the game doesn't pause meanwhile. Settings › Game › "Cloister of Trials" set to Off
+    stops the offer. Checked live at Besaid only (all three choices); the other five cloisters need a save inside
+    them. The "Prize taken" line may name the item in Japanese (BACKLOG, UI polish).
+    Result:
+29. **Background volume** (your report; landed def3493; in build 038). Settings › Audio: set
+    Background well below Master, then click another window while the game plays: the game's sound (music, voices,
+    effects) should drop to Background × Master within about a tenth of a second, and come back when you click the
+    game again. Try it during a movie too, and with Mute Background. Measured on the test box with your levels
+    (Master 0.406, Background 0.135): the game's mix 0.406 focused, 0.055 unfocused. Not yet listened to by ear, and
+    no real movie was measured (a test tone stood in).
+    Result:
+30. **People and props stay put in Third person, First person and Free** (your report; landed 40a0d01; in the
+    first build after 038). Besaid village (developer save 8, or walk there): in Third person, turn the camera away
+    from where the game's own camera looks, and walk past the tents and the villagers. Nobody should pop in or out
+    while they're in view; the shopkeeper and the NPCs at the back of the tent now show. The same in Free, flying
+    round. With the game's camera nothing changes. Known: a villager the game's camera can't see has its hair and
+    cloth hanging still (not swaying) until the game's camera sees them again (BACKLOG).
     Result:
 
 ## Done

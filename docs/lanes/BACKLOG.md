@@ -97,6 +97,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **An item's name came out in Japanese on an English run** (review-cloister, 2026-12-05). The cloister skip's
+  "Prize taken" line showed "ワイズロッド" (Rod of Wisdom) on an x-left run whose system language was en_US. The name
+  comes from `Ui.PickupName` (`_text.Raw(c.Name)`), the same lookup the pickup toasts use, so the toasts may do it
+  too. Find which text table `_text` reads on that run (the game's language setting, `--language`, or the system
+  language) and why it isn't English. Check a pickup toast and the cloister line on an English run.
+- **The cloister skip in the other five cloisters** (B33, landed e130387). Checked live only at Besaid (the owner's
+  saves 7 and 8). Kilika, Djose, Macalania, Bevelle and Zanarkand use the same rules and steps from ffx-wasm, unseen
+  live: a save inside each unfinished cloister would check them. Their chests (Kilika, Djose, Macalania) aren't
+  found yet, so choice 1 is greyed there; finding them is B33's stretch step 4.
 - **Third/First person and Free camera: things pop in and out by the game's camera, not ours** (owner, 2026-12-05
   late: "some items and npcs are culled based on where the game *thinks* the camera should be, rather than based on
   what the camera is actually seeing directly"). Cause: FFXU shows a character only when the game drew it
@@ -109,6 +118,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `Ch_DrawMain`'s decision; ffx-rust documents the inputs), and the same for scene meshes. With the game's camera
   nothing changes (the sweep stays exact). Check: Besaid village in Third person, walking past NPCs and props from
   behind; none should vanish while in view. A Kiro job (dev-camera tooling, owner priority).
+  **Done** (B35, landed 40a0d01; owner check 30): own modes show characters the game hid only for its camera (hide
+  bits 0x08/0x20), no native change; scene meshes needed none. Left:
+  - **Cloth on those characters isn't simulated.** `Ch_DrawMain`'s cloth walk skips any character whose hide byte
+    isn't 0, and `Ch_UpdateClothHideFlag` copies the 0x08 bit into the cloth record, so an NPC the game's camera
+    culls shows its hair and cloth skinned, not swaying, until the game's camera sees it. A fix needs a native or
+    upstream change: run the cloth job for culled characters (docs/upstream/ write-up first; the owner decides).
+  - **A script's short clip distance** (`ChrSetClipZ`, native 0x503a, sets +0x174) hides a character on purpose via
+    0x20; own modes now show it. Rare; watch for a script-hidden NPC appearing in Third person.
+  - Characters past the game's clip distance always draw in own modes (no pop-in, by design).
 - **Key labels ignore the game's confirm-button swap** (message-text's review, 2026-12-05). `ButtonGlyphs` names the
   key bound in `GameInput`, but if the player swapped Confirm and Cancel in the game's own config, a prompt for
   Circle/Cross may name the other key. Read the game's swap setting and label to match. Small; with the next

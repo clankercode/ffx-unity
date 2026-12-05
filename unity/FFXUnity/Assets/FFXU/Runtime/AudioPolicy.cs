@@ -34,7 +34,10 @@ namespace FFXU.Runtime
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Apply()
         {
-            AudioListener.volume = Muted ? 0 : 1;
+            // Only a muted run writes the listener volume here: OptionsPanel.ApplyAudio sets Master × Background at
+            // BeforeSceneLoad too, in no fixed order with this, and a 1 written after it would undo Master until the game
+            // starts (ApplyAudio keeps a muted run's listener at 0 itself).
+            if (Muted) AudioListener.volume = 0;
             Debug.Log($"FFXU audio: {(Muted ? "muted" : "on")} ({Reason})");
         }
 

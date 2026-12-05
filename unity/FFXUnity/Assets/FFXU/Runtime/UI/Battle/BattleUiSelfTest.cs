@@ -599,7 +599,8 @@ namespace FFXU.Runtime.UI.Battle
                 parts.Append(rows++ == 0 ? "" : ", ").Append($"actor {actor} {b.Limit}/{b.LimitMax}{(glows ? " glowing" : "")}{(b.Left != 0 ? $" left {b.Left}" : "")}");
             }
             var chooser = data.View.Find(GameHost.Instance?.View.Current?.Menus.BattleCharacter ?? -1);
-            int left = chooser?.Left ?? 0;
+            // bits 0 and 1 (MsCheckLeftWindow); bit 2 is the right page (lane B28)
+            int left = (chooser?.Left ?? 0) & 3;
             bool tab = ui.Battle.Specials.Length > 0;
             if (tab != (left != 0)) { why = $"the left page's tab is {(tab ? "shown" : "hidden")} with MsCheckLeftWindow {left}"; return false; }
             why = $"Overdrive gauges: {(rows == 0 ? "none" : parts.ToString())}; left tab \"{ui.Battle.Specials}\"";
