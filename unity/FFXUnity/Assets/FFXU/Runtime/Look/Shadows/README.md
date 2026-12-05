@@ -40,7 +40,10 @@ so Classic draws exactly what it drew before.
 ### Casters
 
 - **Yes:** characters, fiends and aeons (with their cloth and weapons: the same `chr` models), and the map's
-  objects (map parts with an object id: doors, chests, carts, the ones the game moves).
+  prop-sized parts. Every map part carries an object id (cliffs and walls too), so a map part casts only when its
+  placed bounds are under 45 game units across (`ShadowSettings.PropSize`, about 2.5 body heights): palms, fronds,
+  crates, pots, the save sphere. The trim runs about 30 frames after a room's parts are placed
+  (`ShadowSettings.TrimMapCasters`). On the beach that keeps 22 parts and drops 27.
 - **No:** effects and UI (they are not `ClassicLibrary` renderers); water and 2D layers (no `ShadowCaster`
   pass); blended or additive map materials (glows, shafts, the baked shadow films).
 - **Not the map's own fixed geometry, at first** (trees, walls, roofs). Its shading is already baked into the
@@ -70,6 +73,9 @@ so Classic draws exactly what it drew before.
 - Soft shadows (URP's soft filtering at the asset's quality) and depth/normal biases are set for game units.
 - The clip (step 3) checks it: the walk on the beach and in the village with the camera moving.
 
+- **Strength table** (`ShadowRule.Table`): Besaid's huts and lodge (`bsvr01`..`bsvr06`) at 0.3. Their key light is
+  as bright as the beach's, so the rule alone gave them full outdoor shade.
+
 ### Blob shadows
 
 FFXU draws none (above), so nothing is hidden. If a later lane draws the game's blobs, they belong to Classic. In
@@ -84,5 +90,23 @@ Remastered with shadows on they should be faded out under the real shadow (by th
 | High | 2048 | 4 | 900 | soft, high |
 
 They are applied to the runtime copy of the pipeline asset (`OptionsPanel.ApplyGraphics` makes that copy; the
-tracked asset is never changed). Only the world camera renders shadows. The costs, measured on x-left, are in the
-table below once step 3 has run.
+tracked asset is never changed). Only the world camera renders shadows (`renderShadows` on its URP data follows the
+setting).
+
+Measured on x-left (Radeon RX 5700 XT, Vulkan, 1920 x 1080 fullscreen, `--exclusive`, 2026-12-05), the beach
+(developer save 7) held, 20 s each, uncapped (`--shadow-cost=20`). GPU during the run: others 2.0% on average,
+box CPU 23%; shader clock 800-1025 MHz.
+
+| Level | Frames | Mean | p95 |
+| --- | --- | --- | --- |
+| Off | 7054 | 2.836 ms | 3.269 ms |
+| Low | 6550 | 3.054 ms (+0.22) | 3.555 ms |
+| High | 6473 | 3.090 ms (+0.25) | 3.478 ms |
+| Off again | 7043 | 2.840 ms | 3.309 ms |
+
+High costs a quarter of a millisecond over Off and stays above 320 frames a second, so High is the default.
+
+## Checks
+
+- `--selftest-shadows` (docs/dev-tools.md, "Shadows check"): pictures with Off, Low and High at one held update.
+- The sweep (`tools/xleft.sh sweep 7 15 27`) runs `--look=classic`: nothing casts, the keyword is off.

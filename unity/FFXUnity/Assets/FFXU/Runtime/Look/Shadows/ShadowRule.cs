@@ -47,6 +47,8 @@ namespace FFXU.Runtime.Looks
             // Besaid: the huts and the lodge are lit by the same bright key as the beach; indoors the shade is softer
             { "bsvr01", new Entry(strength: .3f) }, { "bsvr02", new Entry(strength: .3f) }, { "bsvr03", new Entry(strength: .3f) },
             { "bsvr04", new Entry(strength: .3f) }, { "bsvr05", new Entry(strength: .3f) }, { "bsvr06", new Entry(strength: .3f) },
+            // night: Zanarkand's ruins under the stars (the key light from below the horizon)
+            { "zkrn00", new Entry(strength: .25f) },
         };
 
         /// <summary>The level's short name: <c>/map/bsil/bsil00/</c> is <c>bsil00</c>.</summary>
