@@ -71,6 +71,12 @@ namespace FFXU.Interop
         public string ClassicMapCatalogue(params string[] languages) => WithUtf8List(languages, p => ReadText((b, n) => ffxu_classic_map_catalogue(_game, p, (uint)p.Length, b, n)));
         public string ClassicCharacters(params string[] languages) => WithUtf8List(languages, p => ReadText((b, n) => ffxu_classic_characters(_game, p, (uint)p.Length, b, n)));
         public string ClassicCharacterSkeleton(string name) => ReadText((b, n) => ffxu_classic_character_skeleton(_game, name, b, n));
+        /// <summary>Lane B28: model <paramref name="name"/>'s attachment points (empty without the archive or an older library).</summary>
+        public CharacterPoint[] ClassicCharacterPoints(string name)
+        {
+            try { return ParseArray<CharacterPoint>(ReadText((b, n) => ffxu_classic_character_points(_game, name, b, n))); }
+            catch (EntryPointNotFoundException) { return Array.Empty<CharacterPoint>(); }
+        }
         public string ClassicTextureUses(string level) => ReadText((b, n) => ffxu_classic_texture_uses(_game, level, b, n));
         public string ClassicMapGameData(string level) => ReadText((b, n) => ffxu_classic_map_game_data(_game, level, b, n));
         public string[] ClassicEffectSwitches(string effect, string[] names) => WithUtf8List(names, p => ParseArray<string>(ReadText((b, n) => ffxu_classic_effect_switches(_game, effect, p, (uint)p.Length, b, n))));

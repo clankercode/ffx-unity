@@ -342,6 +342,14 @@ namespace FFXU.Interop
         [Serializable] private sealed class ArrayPayload<T> { public T[]? items = null; }
     }
 
+    /// <summary>Lane B28: one of a model's attachment points (its <c>.chr</c> table): point 1 is the head the game aims at.</summary>
+    [Serializable]
+    public sealed class CharacterPoint
+    {
+        public int id, kind, element;
+        public float[] offset = Array.Empty<float>();
+    }
+
     [Serializable]
     public sealed class LibraryVersion
     {
