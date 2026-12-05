@@ -414,6 +414,9 @@ namespace FFXU.Runtime.Field.ClickToMove
             float remainDetour = HorizontalDist(PlayerPos(host), ctrl.Destination);
             if (ctrl.LastStopReason != WalkCancelReason.Arrived || remainDetour > 10f)
             {
+                var w2 = host.View.Current;
+                Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 2 stop state: player={PlayerPos(host):F1}, level={w2?.World.Level}, ctrl={w2?.World.PlayerControl}, battle={w2?.World.Battle}, paused={w2?.World.Paused}, mapChange={w2?.World.MapChange}, loading={w2?.World.SceneLoading}, messages={w2?.Messages.Count}"));
+                yield return CaptureShot("03b-detour-stopped.png");
                 Finish(false, $"stage 2: detour did not arrive (reason={ctrl.LastStopReason}, rem={remainDetour:F1})");
                 yield break;
             }
