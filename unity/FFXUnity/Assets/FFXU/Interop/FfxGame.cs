@@ -175,6 +175,9 @@ namespace FFXU.Interop
         /// Lane B66: cheap pre-check for <see cref="RequestMapJump"/>. Returns <c>null</c> when a jump to
         /// (<paramref name="map"/>, <paramref name="entrance"/>) is allowed right now, or the native refusal reason.
         /// </summary>
+        /// <summary>The pre-check's answer until the game thread has read the field state for it (it reads only while
+        /// asked, lane B66's review): not a refusal, just "ask again next frame".</summary>
+        public const string MapJumpChecking = "checking the game's state";
         public string? MapJumpRefusal(int map, int entrance)
         {
             if (_game == IntPtr.Zero) return "game is not running";

@@ -187,6 +187,17 @@ namespace FFXU.Runtime.DebugTools
             }
         }
 
+        /// <summary>The card's first answer can be "checking" (the native gate is read only while asked): give it a few
+        /// game updates to settle, at most <see cref="StepLimit"/>.</summary>
+        private static IEnumerator WaitForWarpButton(RoomGraphView graph)
+        {
+            double began = Time.realtimeSinceStartupAsDouble;
+            yield return null;
+            while (graph.WarpReasonLabel != null && graph.WarpReasonLabel.text.StartsWith("Checking", StringComparison.Ordinal)
+                && Time.realtimeSinceStartupAsDouble - began < StepLimit)
+                yield return null;
+        }
+
         private static Vector3? LeaderOrigin(GameHost host)
         {
             foreach (var f in host.View.Actors())
@@ -249,7 +260,7 @@ namespace FFXU.Runtime.DebugTools
 
             graph.CenterOnRoom(BesaidVillageMap, 1.45f);
             graph.SelectRoom(BesaidVillageMap);
-            yield return null;
+            yield return WaitForWarpButton(graph);
             if (!graph.DetailsCardVisible) { Finish(false, "details card did not open for map 17"); yield break; }
             if (graph.WarpButton == null || !graph.WarpButton.enabledSelf)
             { Finish(false, $"Warp button unexpectedly disabled for map 17: {graph.WarpReasonLabel?.text}"); yield break; }
@@ -288,7 +299,7 @@ namespace FFXU.Runtime.DebugTools
             if (_finished) yield break;
             graph.CenterOnRoom(secondMap, 1.45f);
             graph.SelectRoom(secondMap);
-            yield return null;
+            yield return WaitForWarpButton(graph);
             if (graph.WarpButton == null || !graph.WarpButton.enabledSelf)
             { Finish(false, $"Warp button unexpectedly disabled for map {secondMap}: {graph.WarpReasonLabel?.text}"); yield break; }
 

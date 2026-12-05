@@ -900,7 +900,12 @@ fn headless_real_clock_and_besaid_devsave() {
         assert!(why186.contains("hangs"), "room 186 refusal: {why186}");
         let why399 = check_jump(399, 0);
         assert!(why399.contains("soft reset"), "room 399 refusal: {why399}");
-        let ok17 = check_jump(17, 0);
+        // The gate is read only while asked (lane B66 review): the first ask may answer "checking".
+        let mut ok17 = check_jump(17, 0);
+        wait_for(g, || {
+            ok17 = check_jump(17, 0);
+            ok17.is_empty()
+        });
         assert!(ok17.is_empty(), "expected room 17 allowed from Besaid beach, got: {ok17}");
         let _ = text(g, ffxu_request_results);
         assert_eq!(unsafe { ffxu_request_map_jump(g, 17, 0) }, 1);
