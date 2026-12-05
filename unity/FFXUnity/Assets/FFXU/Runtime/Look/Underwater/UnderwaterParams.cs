@@ -41,7 +41,7 @@ namespace FFXU.Runtime.Looks.Underwater
             FogStart = 14f,
             LightColour = new Color(0.55f, 0.85f, 0.95f), LightDirection = new Vector3(0.25f, -1f, 0.15f).normalized, DepthFade = 0.004f,
             CausticScale = 0.012f, CausticStrength = 0.9f, CausticTint = 0.6f, CausticFacing = 1.5f,
-            ShaftStrength = 0.10f, ShaftScale = 0.045f, ShaftLength = 260f, ShaftSamples = 10,
+            ShaftStrength = 0.10f, ShaftScale = 0.045f, ShaftLength = 260f, ShaftSamples = 6,
             WobbleAmplitude = 0.0018f, WobbleWaves = 2.2f, WobbleSpeed = 1.1f,
             Motes = 320, MoteBox = 120f, MoteSize = 0.22f, MoteBrightness = 0.55f, MoteDrift = 1f, MoteColour = new Color(0.65f, 0.85f, 0.9f),
             SkyFog = 1f,
