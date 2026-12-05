@@ -349,7 +349,8 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
 Player check: `--selftest-battle-ui --devsave=7 [--battle=F,G,N]` fights a
 battle to its end and checks the bar, the names and the results;
 `--battle-ui-shots=DIR` saves a picture of each stage, and `--battle-ui-cost`
-measures what the bar costs per frame (run it on a real GPU). The exchange
+measures what the bar costs per frame (run it on a real GPU;
+`--battle-ui-stop-after-cost` ends the run with its result once measured). The exchange
 opens only with 200 pieces of gear held, which no developer save has: with
 pictures asked for, the check lays it out from a made-up state
 (`BattleEndView.Staged`) and names those pictures `staged-`. The same goes for
