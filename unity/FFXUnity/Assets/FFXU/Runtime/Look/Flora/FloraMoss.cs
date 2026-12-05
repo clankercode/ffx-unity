@@ -26,6 +26,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         public int MaterialCount { get; private set; }
         public int TriangleCount { get; private set; }
+        public double WalkFieldUploadMs { get; private set; }
 
         public FloraMoss() => _shader = Resources.Load<Shader>("FloraMossMap");
 
@@ -86,8 +87,10 @@ namespace FFXU.Runtime.Looks.Flora
         {
             if (_walkTex != null) { CoreUtils.Destroy(_walkTex); _walkTex = null; }
             _hasWalk = false;
+            WalkFieldUploadMs = 0;
             if (floor == null || floor.Field == null || floor.FieldSize <= 0 || floor.Field.Length < floor.FieldSize * floor.FieldSize * 2)
                 return;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             int n = floor.FieldSize;
             _walkTex = new Texture2D(n, n, GraphicsFormat.R32G32_SFloat, TextureCreationFlags.None)
             {
@@ -103,6 +106,7 @@ namespace FFXU.Runtime.Looks.Flora
             _walkTex.Apply(false, true);
             _walkRect = floor.FieldRect;
             _hasWalk = true;
+            WalkFieldUploadMs = sw.Elapsed.TotalMilliseconds;
         }
 
         public void UpdateGlobals(bool enabled, FoliageQuality quality)
