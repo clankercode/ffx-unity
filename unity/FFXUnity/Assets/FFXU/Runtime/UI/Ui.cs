@@ -117,6 +117,7 @@ namespace FFXU.Runtime.UI
         internal PickupFeed Pickups => _pickups;
         private bool? _pickupToasts;
         private long _decoded = -1;
+        private int _lookRevision = Looks.LiveLook.Revision;
         private bool _reportedFailure, _startup;
         private readonly List<MenuList> _menus = new();
         private readonly UiText _text = new();
@@ -363,7 +364,7 @@ namespace FFXU.Runtime.UI
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0)
             {
                 _fieldBackdrop?.Tick(false);
-                Battle?.End?.TickBackdrop(null, false, GameSettings.ForceClassic, true);
+                Battle?.End?.TickBackdrop(null, false, Looks.LiveLook.Classic, true);
                 return;
             }
             // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
@@ -387,7 +388,7 @@ namespace FFXU.Runtime.UI
                 if (host.StartupPackPending || host.View.Current is not { } s)
                 {
                     _fieldBackdrop.Tick(false);
-                    Battle?.End?.TickBackdrop(null, false, GameSettings.ForceClassic, true);
+                    Battle?.End?.TickBackdrop(null, false, Looks.LiveLook.Classic, true);
                     return;
                 }
                 if (_heldNotice != null && PictureUp)
@@ -405,12 +406,20 @@ namespace FFXU.Runtime.UI
                 if (_decoded != host.View.Decoded)
                 {
                     _decoded = host.View.Decoded;
+                    _lookRevision = Looks.LiveLook.Revision;
                     _hud.Render(s, _text);
                     _field.Render(s, _text);
                     Battle.Render(s, _text);
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                     if (MessageCost != null) messageCost = System.Diagnostics.Stopwatch.GetTimestamp() - renderBegan;
+                }
+                else if (_lookRevision != Looks.LiveLook.Revision)
+                {
+                    // lane B67: F7 while paused/held updates battle UI look classes on the press frame
+                    _lookRevision = Looks.LiveLook.Revision;
+                    _hud.Render(s, _text);
+                    Battle.Render(s, _text);
                 }
                 long tickBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Messages.Tick(Time.unscaledDeltaTime);
@@ -458,10 +467,10 @@ namespace FFXU.Runtime.UI
                 // lane B30: the field menu's backdrop, under its windows. It waits for the Esc menu's warm-up (the
                 // two share the one capture) and steps aside while the Esc menu, a save screen or name entry is up.
                 bool fieldMenuOverlay = Pause.Blocking || _saveScreen != 0 || NameEntry.Open;
-                _fieldBackdrop.Tick(Pause.Warm && FieldMenuBackdrop.Shows(s, GameSettings.ForceClassic, fieldMenuOverlay),
-                    fieldMenuOverlay);
+                _fieldBackdrop.Tick(Pause.Warm && FieldMenuBackdrop.Shows(s, Looks.LiveLook.Classic, fieldMenuOverlay),
+                    fieldMenuOverlay || Looks.LiveLook.Classic);
                 // lane B50: the battle results' glass/blur/dim backdrop, over its pre-fade overworld/battle capture.
-                Battle.End.TickBackdrop(s, Pause.Warm, GameSettings.ForceClassic, fieldMenuOverlay);
+                Battle.End.TickBackdrop(s, Pause.Warm, Looks.LiveLook.Classic, fieldMenuOverlay);
                 // Game message windows are added to the root as they appear, so they would paint over the menu.
                 // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
                 // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because

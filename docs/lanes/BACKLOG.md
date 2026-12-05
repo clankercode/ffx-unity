@@ -88,6 +88,9 @@ entry, move it into that lane's brief and delete it here.
     `hello-ffxu`): pool the buffers or cut the sample's per-update formatting.
   - `ffxu.state.party` reads the save's front line: during a summon or a swap, read the active battlers instead (as
     `BattleHudView` does).
+  - A `ModdingTests` case with a 100 ms wall-clock budget (`Stopwatch`, ModdingTests.cs:311/355) failed once under
+    machine load during B74's EditMode run (2026-12-06), then passed. Count steps or instructions instead of time, or
+    widen the budget.
 
 ## Battle UI
 
@@ -812,6 +815,19 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
   Goes to the Remastered-look lane (R2), or sooner as a small lane once R1 lands, since R1's footprints are the first
   remaster feature that needs it.
+  **Landed f2ef9bb** (lane B67 `live-look`, Opus; owner check 69; agy review fixed 5: pending effect events leaked
+  into Classic, skipped-effect centres piled up on a rebuild, braziers lagged a frame on Classic → Remastered,
+  Pyreflies/Foliage rows changed settings while Classic, the field backdrop eased instead of snapping). Proof: the
+  press picture matches `--look=classic` within 0.02-0.17/255 on saves 7/15/27; 20 presses at Kilika leak nothing.
+  Resident in Classic: +0.06 ms player loop, +25 MB. Left:
+  - **The first switch to Classic** does 23.6 ms of main-thread work on the press frame at Kilika (once; later
+    presses stay under 16 ms; render thread and GPU show no spike). The lane's own diagnosis blamed an unnamed wait;
+    the review showed the profiler counter it used runs 4 frames late. Profile the press frame (`--live-look-markers`
+    on the player loop, not the lagged counter) and warm or spread what it builds.
+  - The wipe view: designed in `docs/dev-tools.md`, not built.
+  - Settings › Game rows for remaster parts (KO'd fighters, Item pickups) should say "(Classic look)" in Classic.
+  - F7 while Settings › Controls waits for a key bind (B74 hotkey-capture).
+  - R10 falling water must follow F7 (`LiveLook.Classic` / `Changed`) when it lands.
 - **Upscaling and anti-aliasing that work** (from B7's review, 2026-12-04). B7 hid its Upscaling and
   Anti-aliasing rows because neither worked: StateView3D turns camera post-processing off, which URP's FXAA, SMAA,
   TAA, FSR and STP all need. Make them real in the Remastered look (R2), with proof that the Classic picture at

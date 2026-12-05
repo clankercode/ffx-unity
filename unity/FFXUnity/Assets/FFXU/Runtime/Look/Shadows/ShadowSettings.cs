@@ -10,7 +10,9 @@ namespace FFXU.Runtime.Looks
 {
     /// <summary>
     /// Settings › Graphics › Shadows (<see cref="UserSettings.Shadows"/>, <c>--shadows=off|low|high</c>). Never on in the
-    /// Classic look (<c>--look=classic</c>): there the light casts nothing, no renderer is a caster, the keyword is off.
+    /// Classic look (<see cref="LiveLook"/>): there the light casts nothing, the keyword is off and the pipeline's shadow
+    /// fields are the shipped ones. Lane B67: in a run that can switch look, the casters and receivers are set up as for
+    /// Remastered whatever the look (with the keyword off they change nothing drawn), so F7 needs no room rebuild.
     /// </summary>
     public static class ShadowSettings
     {
@@ -42,7 +44,7 @@ namespace FFXU.Runtime.Looks
             : new Level(1024, 2, 500, SoftShadowQuality.Low);
 
         /// <summary>Whether a level needs the pipeline asset changed (a runtime copy; Off changes nothing).</summary>
-        public static bool ChangesPipeline(UserSettings s) => Effective(s.Shadows, GameSettings.ForceClassic) != ShadowLevel.Off;
+        public static bool ChangesPipeline(UserSettings s) => Effective(s.Shadows, LiveLook.Classic) != ShadowLevel.Off;
 
         /// <summary>The shipped URP asset's shadow fields, restored when switching back to Off.</summary>
         private readonly struct PipelineShadows
@@ -83,7 +85,7 @@ namespace FFXU.Runtime.Looks
         /// </summary>
         public static void Apply(UserSettings s, UniversalRenderPipelineAsset? urp)
         {
-            Quality = Effective(s.Shadows, GameSettings.ForceClassic);
+            Quality = Effective(s.Shadows, LiveLook.Classic);
             if (urp != null && !ReferenceEquals(_shippedAsset, urp)) { _shippedAsset = urp; _shipped = new PipelineShadows(urp); }
             if (Quality == ShadowLevel.Off)
             {
@@ -119,7 +121,7 @@ namespace FFXU.Runtime.Looks
         {
             bool solid = Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.One)
                 && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.Zero);
-            bool used = !GameSettings.ForceClassic && solid && (kind == "chr" || kind == "map");
+            bool used = !LiveLook.ClassicOnly && solid && (kind == "chr" || kind == "map");
             if (m.HasProperty(Receive)) m.SetFloat(Receive, used ? 1 : 0);
             m.SetShaderPassEnabled("ShadowCaster", used);
         }
@@ -131,7 +133,7 @@ namespace FFXU.Runtime.Looks
         /// </summary>
         public static void Renderer(Renderer r, string kind, long? objectId)
         {
-            bool casts = !GameSettings.ForceClassic && kind == "chr";
+            bool casts = !LiveLook.ClassicOnly && kind == "chr";
             r.shadowCastingMode = casts ? ShadowCastingMode.On : ShadowCastingMode.Off;
             r.receiveShadows = false;
         }
@@ -186,7 +188,7 @@ namespace FFXU.Runtime.Looks
         {
             dropped = 0;
             int kept = 0;
-            bool allow = !GameSettings.ForceClassic;
+            bool allow = !LiveLook.ClassicOnly;
             for (int i = 0; i < parts.Count; i++)
             {
                 var part = parts[i];
