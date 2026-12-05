@@ -40,7 +40,7 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             var u = UserSettings.Current;
             // --look=classic wins over the settings: Classic stays the yardstick (design 7.1)
-            bool master = Effective(u.RemasteredEffects, GameSettings.ForceClassic), pyreflies = Effective(u.RemasteredPyreflies, GameSettings.ForceClassic),
+            bool master = Effective(u.RemasteredEffects, GameSettings.ForceClassic), pyreflies = Effective(u.RemasteredPyreflies && PyreflyLook.Smoke(u), GameSettings.ForceClassic),
                 footsteps = Effective(u.RemasteredFootsteps, GameSettings.ForceClassic);
             if (_applied && master == _master && pyreflies == _pyreflies && footsteps == _footsteps) return;
             _applied = true; _master = master; _pyreflies = pyreflies; _footsteps = footsteps;
@@ -66,7 +66,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 Seen++;
                 _test?.Saw(e, s);
-                if (EffectReplacements.Take(e, s.World.Level) is not EffectReplacement handler) continue;
+                if (EffectReplacements.Take(e, s.World.Level) is not EffectReplacement handler) { _test?.Left(e, s); continue; }
                 Taken++;
                 if (_pending.Count < 256) _pending.Add(new Pending { Event = e, Handler = handler });
             }
@@ -105,5 +105,34 @@ namespace FFXU.Runtime.Effects.Remaster
         }
 
         public void Dispose() => EffectReplacements.Reset();
+    }
+
+    /// <summary>
+    /// Lane R1b: "Pyreflies: Smoke / Classic" (<see cref="UserSettings.ClassicPyreflies"/>, default Smoke) as it takes
+    /// effect. <c>--pyreflies=smoke|classic</c> sets it for the run; under <c>--look=classic</c> it is Classic unless
+    /// the run asks otherwise (and the Classic look then switches every recreated effect off anyway).
+    /// </summary>
+    public static class PyreflyLook
+    {
+        /// <summary>This run's override, or null (read once: nothing is parsed per frame).</summary>
+        public static readonly bool? Forced = Override(GameSettings.Arg("pyreflies"), GameSettings.ForceClassic);
+
+        public static bool? Override(string arg, bool forceClassic) => arg switch
+        {
+            "smoke" or "on" => true,
+            "classic" or "off" => false,
+            _ => forceClassic ? false : (bool?)null,
+        };
+
+        /// <summary>Whether a fiend's death draws the Smoke pyreflies, by <paramref name="settings"/> and the run's override.</summary>
+        public static bool Smoke(UserSettings settings) => Smoke(settings, Forced);
+        public static bool Smoke(UserSettings settings, bool? forced) => forced ?? !settings.ClassicPyreflies;
+        /// <summary>The setting's name for the menu.</summary>
+        public static string Label(UserSettings settings) => Label(settings, Forced, GameSettings.ForceClassic);
+        /// <summary>The label for a given override and look: under <c>--look=classic</c> the game's own are drawn whatever the rest says.</summary>
+        public static string Label(UserSettings settings, bool? forced, bool forceClassic) =>
+            forceClassic ? "Classic (this run)"
+            : forced is bool f ? (f ? "Smoke" : "Classic") + " (this run)"
+            : settings.ClassicPyreflies ? "Classic" : "Smoke";
     }
 }

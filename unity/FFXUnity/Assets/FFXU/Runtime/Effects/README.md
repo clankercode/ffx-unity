@@ -46,13 +46,33 @@ last 600 updates. The events are polled again once the capture is chosen, so eve
 been offered to its replacement. The foot-fall check fails if a capture is shown without owners or a draw is shown
 of an event not yet offered (`EffectDrawView.FxOwnerMisses`, `FxEarlyDraws`).
 
-Not proven yet: the death event and the death effect's draw owners have only been seen in the native real-game test,
-not in a kill watched in Unity; the walk effect's owners are proven on Besaid's beach only.
+The death event and its draw owners are proven in a kill watched in Unity (`--selftest-fx-pyreflies --devsave=7`:
+both deaths taken, every classic draw of them skipped, none shown without an owner). A particle draw keeps its death's
+owner for a moment after the death's unit has ended (`fxevents::Kept`). The walk effect's owners are proven on Besaid's
+beach only.
 
 **Switches.** `UserSettings.RemasteredEffects` is "Effects: Classic / Remastered"; `RemasteredPyreflies` and
 `RemasteredFootsteps` switch one effect each. They are read every frame, so a menu can flip them while playing; what
 is showing is killed at once. On the command line: `--fx-remaster=false`, `--fx-pyreflies=false`,
-`--fx-footsteps=false`.
+`--fx-footsteps=false`. The Graphics page's "Pyreflies: Smoke / Classic" (`UserSettings.ClassicPyreflies`, Smoke by
+default; Classic under `--look=classic`) picks which pyreflies the Remastered look draws; `--pyreflies=smoke|classic`
+overrides it for a run (`PyreflyLook`).
+
+**The Smoke pyreflies** (`PyreSmoke`, `PyreFlight`, shader `FFXU/Remaster/PyreSmoke`) take a fiend's death (battle
+actor 0x14 on): a flash, then twelve lights leave points of the fiend's body (`BodySampler`) one after another and
+spiral up and away, each trailing smoke that stays where it was left. The smoke is a slice through swirling smoke
+lit by a laser: braided strands of light that meet at the light and unwind as the smoke ages, faint caustic lines
+and twinkling motes, all in thin-film colours; everything is computed in the shader, no texture. Every place is a
+function of game time alone (trail points are made at exact multiples of `PyreFlight.Step`), so the picture is the
+same at any frame rate and still while the game is paused. All of it is one mesh rebuilt on the CPU each frame
+(ribbons facing the camera, a quad per light and per flash; nothing allocated) and drawn by `PyreSmoke`'s own pass
+just after the Main effects. Sizes come from the camera's projection matrix, not its field of view (the game sets the
+projection by hand), and a far fiend's lights fly at least a share of the view's height. Two things the ribbons
+need: the half-width is capped by the turn as seen on the screen (wider, the inner edge folds into a fan), and
+"across" reaches the shader times the half-width, divided there (a ribbon piece is a trapezoid; "across"
+interpolated alone kinks at the triangles' diagonal, a saw-tooth at every trail point). The developer's sandbox,
+`--no-game --fx-sandbox --fx-sandbox-smoke` (`FxSandbox`), replays a death with no game, with
+`--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and `--fx-sandbox-follow=K`.
 
 **A mod's replacement**, in short:
 
@@ -78,6 +98,7 @@ dropped: that pass follows URP's own schedule and depth texture, not the classic
 assets are shared with the classic path.)
 
 Checks: `EffectReplacementTests` (EditMode: the registry, the skip, the switches, event decoding, the clock, no
-allocation per frame); `--selftest-fx-footsteps --devsave=7` and `--selftest-fx-pyreflies --devsave=7` on the real
+allocation per frame); `PyreSmokeTests` (EditMode: the flight, the same trail at 30, 60 and 144 fps, the hook's
+fiend-only take, no allocation per frame, the setting and its override); `--selftest-fx-footsteps --devsave=7` and `--selftest-fx-pyreflies --devsave=7` on the real
 game, with `--shot-dir=`, `--fx-fps=N`, `--fx-expect-classic` (under `--look=classic`: nothing taken, nothing
 skipped, no footprint pool) and `--fx-list-quads` (where each small classic draw falls in the pictures).
