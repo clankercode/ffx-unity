@@ -1,0 +1,116 @@
+#nullable enable
+// FFXU (lane R9, flora): procedural moss and lichen layer on rocks, walls, cliffs, tree trunks and roofs.
+// Swaps candidate opaque Classic/Map materials to FFXU/Flora/MossMap (which wraps ClassicSurface.hlsl untouched)
+// and uploads the room's walk-mesh distance field so walkable paths and floors never grow moss.
+using System;
+using System.Collections.Generic;
+using FFXU.Runtime.Looks.Foliage;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+
+namespace FFXU.Runtime.Looks.Flora
+{
+    internal sealed class FloraMoss : IDisposable
+    {
+        private static readonly int WalkFieldId = Shader.PropertyToID("_FloraWalkField");
+        private static readonly int WalkRectId = Shader.PropertyToID("_FloraWalkRect");
+        private static readonly int MossParamsId = Shader.PropertyToID("_FloraMossParams");
+
+        private readonly Shader? _shader;
+        private Texture2D? _walkTex;
+        private Vector4 _walkRect;
+        private bool _hasWalk;
+        private float _wetness = .5f;
+        private readonly List<Material> _created = new List<Material>();
+
+        public int MaterialCount { get; private set; }
+        public int TriangleCount { get; private set; }
+
+        public FloraMoss() => _shader = Resources.Load<Shader>("FloraMossMap");
+
+        public bool Supported => _shader != null && _shader.isSupported;
+
+        /// <summary>
+        /// Whether an opaque Classic/Map material should carry the moss &amp; lichen shader layer: rocks, cliffs, walls,
+        /// stone ruins, tree trunks and roofs — never cut cards, blended decals, water, sky domes, emissive lights,
+        /// or already-grassy ground.
+        /// </summary>
+        public static bool IsCandidate(in FoliageMeasures m, Material mat, float heightWorld)
+        {
+            if (m.Water || m.Cut || m.Triangles == 0) return false;
+            if (mat.GetFloat("_DstBlend") > .5f || mat.GetFloat("_ZWrite") < .5f) return false;
+            // skip sky domes and huge backdrop cylinders
+            if (heightWorld > 700f) return false;
+            if (mat.HasProperty("_Emissiveness"))
+            {
+                var e = mat.GetVector("_Emissiveness");
+                if (Mathf.Max(e.x, Mathf.Max(e.y, e.z)) > .25f) return false;
+            }
+            return true;
+        }
+
+        public Material? CreateCopy(Material classic, int triangles)
+        {
+            if (_shader == null) return null;
+            var copy = new Material(_shader) { name = classic.name + " (moss)", hideFlags = HideFlags.DontSave };
+            copy.CopyPropertiesFromMaterial(classic);
+            copy.shaderKeywords = classic.shaderKeywords;
+            copy.renderQueue = classic.renderQueue;
+            _created.Add(copy);
+            MaterialCount++;
+            TriangleCount += triangles;
+            return copy;
+        }
+
+        public void SetRoomWetness(bool hasWater, int plantParts)
+        {
+            // rooms with water or dense lush plants get richer moss wetness; dry interiors stay subtle
+            _wetness = hasWater ? 1.0f : (plantParts >= 8 ? .78f : .35f);
+        }
+
+        /// <summary>Uploads the room's walk-mesh distance/height field to a tiny RGFloat texture for shader path exclusion.</summary>
+        public void SetWalkField(RoomMap.WalkGeometry? floor)
+        {
+            if (_walkTex != null) { UnityEngine.Object.Destroy(_walkTex); _walkTex = null; }
+            _hasWalk = false;
+            if (floor == null || floor.Field == null || floor.FieldSize <= 0 || floor.Field.Length < floor.FieldSize * floor.FieldSize * 2)
+                return;
+            int n = floor.FieldSize;
+            _walkTex = new Texture2D(n, n, GraphicsFormat.R32G32_SFloat, TextureCreationFlags.None)
+            {
+                name = "FloraWalkField",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave,
+            };
+            var pixels = new Color[n * n];
+            for (int i = 0; i < n * n; i++)
+                pixels[i] = new Color(floor.Field[i * 2], floor.Field[i * 2 + 1], 0f, 1f);
+            _walkTex.SetPixels(pixels);
+            _walkTex.Apply(false, true);
+            _walkRect = floor.FieldRect;
+            _hasWalk = true;
+        }
+
+        public void UpdateGlobals(bool enabled, FoliageQuality quality)
+        {
+            float strength = !enabled || quality == FoliageQuality.Off ? 0f : (quality == FoliageQuality.High ? 1f : .72f);
+            Shader.SetGlobalTexture(WalkFieldId, _walkTex != null ? (Texture)_walkTex : Texture2D.blackTexture);
+            Shader.SetGlobalVector(WalkRectId, _walkRect);
+            Shader.SetGlobalVector(MossParamsId, new Vector4(_wetness, strength, _hasWalk ? 1f : 0f, 0f));
+        }
+
+        public void Clear()
+        {
+            for (int i = 0; i < _created.Count; i++)
+                if (_created[i] != null) UnityEngine.Object.Destroy(_created[i]);
+            _created.Clear();
+            if (_walkTex != null) { UnityEngine.Object.Destroy(_walkTex); _walkTex = null; }
+            _hasWalk = false;
+            MaterialCount = 0;
+            TriangleCount = 0;
+        }
+
+        public void Dispose() => Clear();
+    }
+}

@@ -33,8 +33,8 @@ namespace FFXU.Runtime.Looks.Foliage
         public float Ragged;
         /// <summary>The share of kept texels that are green (hue 70-170°), and green or yellow-green (45-170°).</summary>
         public float GreenShare, YellowGreenShare;
-        /// <summary>The kept texels' mean colour's saturation (0..1).</summary>
-        public float Saturation;
+        /// <summary>The kept texels' mean colour's saturation (0..1) and mean sRGB channels (0..1).</summary>
+        public float Saturation, MeanR, MeanG, MeanB;
         /// <summary>The area-weighted share of the material's faces that stand upright (a level normal).</summary>
         public float UprightShare;
         /// <summary>The height of the material's geometry, metres (the game's map units).</summary>
@@ -105,7 +105,8 @@ namespace FFXU.Runtime.Looks.Foliage
             int k = Mathf.Max(1, kept);
             m.GreenShare = green / (float)k;
             m.YellowGreenShare = (green + yellow) / (float)k;
-            Color.RGBToHSV(new Color(r / k / 255, g / k / 255, b / k / 255), out _, out float sat, out _);
+            m.MeanR = r / k / 255f; m.MeanG = g / k / 255f; m.MeanB = b / k / 255f;
+            Color.RGBToHSV(new Color(m.MeanR, m.MeanG, m.MeanB), out _, out float sat, out _);
             m.Saturation = sat;
         }
 
@@ -151,7 +152,23 @@ namespace FFXU.Runtime.Looks.Foliage
         /// island taller than 0.3 of its width is anchored at its lowest point (a tuft, a bush, a tree); a flat one
         /// (a palm frond, a lily pad) at its middle. <paramref name="scale"/> is world units per mesh unit.
         /// </summary>
+        /// <summary>One welded plant island in world space, used by lane R9's fuller bushes and fallen leaves.</summary>
+        public struct PlantIsland
+        {
+            public Vector3 Anchor, Middle;
+            public float WidthWorld, HeightWorld, Seed;
+            public int Triangles;
+            public FoliageKind Kind;
+            public bool UnderWater;
+            public Vector4 Colour;
+        }
+
         public static void Weights(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, FoliageKind kind, float scale, Vector4[] into)
+            => Weights(positions, indices, kind, scale, into, null, Matrix4x4.identity, null, Vector4.one, null, default);
+
+        public static void Weights(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, FoliageKind kind, float scale, Vector4[] into,
+            List<PlantIsland>? outIslands, Matrix4x4 localToWorld, IReadOnlyList<Color>? vertexColours, Vector4 texMeanColour,
+            float? waterLevel, Rect waterArea)
         {
             int count = positions.Count;
             var parent = new int[count];
@@ -171,13 +188,43 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             for (int t = 0; t + 2 < indices.Count; t += 3) { Join(indices[t], indices[t + 1]); Join(indices[t + 1], indices[t + 2]); }
             var islands = new Dictionary<int, Island>();
+            bool hasVc = vertexColours != null && vertexColours.Count == count;
             for (int i = 0; i < count; i++)
             {
                 if (!used[i]) continue;
                 int root = Find(i);
                 islands.TryGetValue(root, out var s);
-                s.Add(positions[i]);
+                s.Add(positions[i], hasVc ? vertexColours![i] : Color.white);
                 islands[root] = s;
+            }
+            if (outIslands != null)
+            {
+                var triCounts = new Dictionary<int, int>();
+                for (int t = 0; t + 2 < indices.Count; t += 3)
+                {
+                    int root = Find(indices[t]);
+                    triCounts[root] = triCounts.TryGetValue(root, out int n) ? n + 1 : 1;
+                }
+                foreach (var kv in islands)
+                {
+                    var s = kv.Value;
+                    var mid = s.Middle;
+                    var anchorLocal = new Vector3(mid.x, s.Min.y, mid.z);
+                    var anchorWorld = localToWorld.MultiplyPoint3x4(anchorLocal);
+                    var midWorld = localToWorld.MultiplyPoint3x4(mid);
+                    float hW = (s.Max.y - s.Min.y) * scale;
+                    float wW = Mathf.Max(s.Max.x - s.Min.x, s.Max.z - s.Min.z) * scale;
+                    float seed = Frac(Mathf.Sin(mid.x * 12.9898f + mid.y * 78.233f + mid.z * 37.719f) * 43758.5453f);
+                    var vc = s.MeanColour;
+                    var col = new Vector4(vc.r * texMeanColour.x, vc.g * texMeanColour.y, vc.b * texMeanColour.z, 1f);
+                    bool uw = waterLevel is { } wl && midWorld.y < wl - 2f && waterArea.Contains(new Vector2(midWorld.x, midWorld.z));
+                    outIslands.Add(new PlantIsland
+                    {
+                        Anchor = anchorWorld, Middle = midWorld, WidthWorld = wW, HeightWorld = hW, Seed = seed,
+                        Triangles = triCounts.TryGetValue(kv.Key, out int tc) ? tc : 0,
+                        Kind = kind, UnderWater = uw, Colour = col,
+                    });
+                }
             }
             for (int i = 0; i < count; i++)
             {
@@ -240,13 +287,15 @@ namespace FFXU.Runtime.Looks.Foliage
         private struct Island
         {
             public Vector3 Min, Max, Sum;
+            public Vector3 ColSum;
             public int Count;
             public Vector3 Middle => Count > 0 ? Sum / Count : Vector3.zero;
-            public void Add(Vector3 p)
+            public Color MeanColour => Count > 0 ? new Color(ColSum.x / Count, ColSum.y / Count, ColSum.z / Count, 1f) : Color.white;
+            public void Add(Vector3 p, Color c)
             {
                 if (Count == 0) { Min = Max = p; }
                 else { Min = Vector3.Min(Min, p); Max = Vector3.Max(Max, p); }
-                Sum += p; Count++;
+                Sum += p; ColSum += new Vector3(c.r, c.g, c.b); Count++;
             }
         }
     }

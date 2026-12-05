@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.Looks.Flora;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -44,20 +45,30 @@ namespace FFXU.Runtime.Looks.Foliage
         private sealed class Swap
         {
             public Renderer Renderer = null!;
-            public Material[] Classic = null!, Foliage = null!;
+            public Material[] Classic = null!, Foliage = null!, WithMoss = null!;
             public Mesh? ClassicMesh, FoliageMesh;
             public MeshFilter? Filter;
             public SkinnedMeshRenderer? Skin;
             /// <summary>The submeshes drawn as foliage.</summary>
             public readonly List<int> Submeshes = new();
+            public bool HasPlants, HasMoss;
         }
 
         private readonly Dictionary<Material, (FoliageKind Kind, Material? Look, FoliageMeasures Measures, float MinY, float MaxY)> _materials = new();
+        private readonly Dictionary<Material, Material> _mossMaterials = new();
         private readonly List<string> _waterLog = new();
         private Vector4 _lastLight;
         private readonly List<Swap> _swaps = new();
         private readonly List<FoliageGrass.Ground> _ground = new();
+        private readonly List<FoliageRules.PlantIsland> _plantIslands = new();
+        private readonly List<Vector3> _treeCanopies = new();
         private FoliageGrass? _grass;
+        private FloraDrawPass? _floraPass;
+        private FloraMoss? _moss;
+        private FloraGroundCover? _cover;
+        private FloraBushes? _bushes;
+        private FloraUnderwater? _underwater;
+        private FloraDetail? _detail;
         private string _room = "";
         private FoliageQuality _applied = FoliageQuality.Off;
         private bool _on;
@@ -70,6 +81,12 @@ namespace FFXU.Runtime.Looks.Foliage
         public int PlantTriangles { get; private set; }
         public int GroundParts => _ground.Count;
         public int Blades => _grass?.Blades ?? 0;
+        public int CoverCount => _cover?.Total ?? 0;
+        public int MossMaterials => _moss?.MaterialCount ?? 0;
+        public int BushCount => _bushes?.Total ?? 0;
+        public int UnderwaterCount => _underwater?.Total ?? 0;
+        public int DetailCount => _detail?.Total ?? 0;
+        public int FloraPassFrames => _floraPass?.PassFrames ?? 0;
         public string Census { get; private set; } = "";
         /// <summary>The main thread's time to set a room up, ms.</summary>
         public double SetupMs { get; private set; }
@@ -115,8 +132,16 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             Restore();
             _grass?.Dispose();
+            _floraPass?.Dispose();
+            _moss?.Dispose();
+            _cover?.Dispose();
+            _bushes?.Dispose();
+            _underwater?.Dispose();
+            _detail?.Dispose();
+            FloraTextures.Dispose();
             foreach (var m in _materials.Values) if (m.Look != null) Destroy(m.Look);
             _materials.Clear();
+            _mossMaterials.Clear();
             if (_probe != null) { _probe.Release(); Destroy(_probe); }
             if (_probeRead != null) Destroy(_probeRead);
             if (Instance == this) Instance = null;
@@ -191,14 +216,71 @@ namespace FFXU.Runtime.Looks.Foliage
                 Debug.LogWarning($"ffx foliage: {_room}: the walk mesh could not be read ({failed.Exception?.GetBaseException().Message}); the grass grows unfiltered");
             _floor = null;
             Floor = floor;
+            bool high = _applied == FoliageQuality.High;
+            _moss?.SetWalkField(floor);
+            var edges = new FloraEdgeMap(floor);
+            var world = StateView3D.Instance;
+            if (world != null)
+            {
+                var posBuf = new List<Vector3>();
+                var idxBuf = new List<int>();
+                foreach (var p in world.MapParts)
+                {
+                    if (p.Renderer == null || p.Mesh == null || !p.Mesh.isReadable) continue;
+                    posBuf.Clear();
+                    p.Mesh.GetVertices(posBuf);
+                    var toWorld = p.Renderer.localToWorldMatrix;
+                    var shared = p.Renderer.sharedMaterials;
+                    for (int s = 0; s < p.Mesh.subMeshCount && s < shared.Length; s++)
+                    {
+                        var m = shared[s];
+                        if (m == null || m.IsKeywordEnabled("FFX_ALPHA_TEST") || m.GetFloat("_DstBlend") > .5f) continue;
+                        idxBuf.Clear();
+                        p.Mesh.GetTriangles(idxBuf, s);
+                        edges.AddWalls(posBuf, idxBuf, toWorld);
+                    }
+                }
+            }
             _grass ??= new FoliageGrass();
-            _grass.MaxDistance = _applied == FoliageQuality.High ? 400 : 220;
-            _grass.MaxBlades = _applied == FoliageQuality.High ? 60000 : 25000;
-            if (_ground.Count == 0) { _grass.Clear(); return; }
-            if (floor != null) _grass.Build(_ground, _density, at => OnGround(floor, at));
-            else _grass.Build(_ground, _density);
-            Debug.Log($"ffx foliage: {_room}: {Blades} generated blade(s) in {_grass.BuildMilliseconds:F1} ms; "
-                + (floor != null ? $"{_grass.Lifted} off the ground left out [{string.Join(", ", _grass.Parts)}]" : "no walk mesh, every grassy part grows"));
+            _grass.MaxDistance = high ? 400 : 220;
+            _grass.MaxBlades = high ? 60000 : 25000;
+            _cover ??= new FloraGroundCover();
+            _cover.MaxDistance = high ? 300 : 180;
+            _cover.MaxItems = high ? 14000 : 5000;
+            _detail ??= new FloraDetail();
+            _detail.MaxDistance = 175;
+            Func<Vector3, bool>? groundFilter = floor != null ? (Func<Vector3, bool>)(at => OnGround(floor, at)) : null;
+            Func<Vector3, bool>? bushGroundFilter = floor != null ? (Func<Vector3, bool>)(at =>
+            {
+                var f = floor.SampleField(at.x, at.z);
+                var r = floor.FieldRect;
+                float dx = Mathf.Max(0, Mathf.Max(r.x - at.x, at.x - (r.x + r.z)));
+                float dz = Mathf.Max(0, Mathf.Max(r.y - at.z, at.z - (r.y + r.w)));
+                float away = f.x + Mathf.Sqrt(dx * dx + dz * dz);
+                return away <= 60f && at.y <= f.y + 8f + away * .45f && at.y >= f.y - 25f - away * .8f;
+            }) : null;
+            // build ground-level bushes & ferns now that walk mesh is known (never floating in mid-air palm/tree crowns)
+            _bushes ??= new FloraBushes();
+            _bushes.MaxDistance = high ? 420 : 240;
+            _bushes.Build(_plantIslands, high, bushGroundFilter);
+            if (_ground.Count == 0)
+            {
+                _grass.Clear();
+                _cover.Clear();
+            }
+            else
+            {
+                _grass.Build(_ground, _density, groundFilter, edges.EdgeBoost);
+                _cover.Build(_ground, high ? 18f : 7f, groundFilter, edges);
+            }
+            if (high && world != null)
+                _detail.Build(_ground, world.MapParts, _treeCanopies, groundFilter, WaterLevel);
+            else
+                _detail.Clear();
+            Debug.Log($"ffx foliage: {_room}: {Blades} blade(s) in {_grass.BuildMilliseconds:F1} ms, "
+                + $"{_cover.Ferns} fern(s) + {_cover.Clovers} clover(s), "
+                + $"{_detail.Flowers} flower(s) + {_detail.SeedHeads} seed(s) + {_detail.FallenLeaves} fallen leaf(s); "
+                + (floor != null ? $"{_grass.Lifted} off-ground left out [{string.Join(", ", _grass.Parts)}]" : "no walk mesh"));
         }
 
         private readonly List<Vector4> _lightDirs = new List<Vector4>(), _lightColours = new List<Vector4>();
@@ -237,7 +319,20 @@ namespace FFXU.Runtime.Looks.Foliage
             Shader.SetGlobalVector(LookId, new Vector4(MotionScale * WindScale, (high ? .6f : .4f) * TranslucencyScale, VariationScale, MotionScale * CurrentScale));
             Shader.SetGlobalFloat(GrassDebugId, GrassDebug ? 1 : 0);
             if (_on) FollowTextures();
-            if (_grass != null && StateView3D.ClassicCamera is { } camera && (_on || _grassSolo) && GrassOn) _grass.Draw(camera);
+            _moss?.UpdateGlobals(_on && MossOn, _applied);
+            if (StateView3D.ClassicCamera is { } camera)
+            {
+                if (_grass != null && (_on || _grassSolo) && GrassOn) _grass.Draw(camera);
+                if (_on && _floraPass != null)
+                {
+                    _floraPass.BeginFrame(camera);
+                    if (CoverOn) _cover?.QueueDraws(_floraPass);
+                    if (BushesOn) _bushes?.QueueDraws(_floraPass);
+                    if (UnderwaterOn) _underwater?.QueueDraws(_floraPass);
+                    if (DetailOn && high) _detail?.QueueDraws(_floraPass);
+                    _floraPass.Submit();
+                }
+            }
         }
 
         private static readonly int TexId = Shader.PropertyToID("_Tex");
@@ -254,6 +349,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 var t = kv.Key.GetTexture(TexId);
                 if (kv.Value.Look.GetTexture(TexId) != t) kv.Value.Look.SetTexture(TexId, t);
             }
+            foreach (var kv in _mossMaterials)
+            {
+                if (kv.Value == null || kv.Key == null) continue;
+                var t = kv.Key.GetTexture(TexId);
+                if (kv.Value.GetTexture(TexId) != t) kv.Value.SetTexture(TexId, t);
+            }
         }
 
         private static readonly int GrassDebugId = Shader.PropertyToID("_FoliageGrassDebug");
@@ -262,7 +363,20 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>Whether the generated grass draws (<c>--foliage-grass=off</c> leaves only the game's own plants upgraded).</summary>
         public bool GrassOn = GameSettings.Arg("foliage-grass") != "off";
+        /// <summary>Per-layer switches for lane R9 flora (command-line overrides for checks &amp; per-kind cost benchmarks).</summary>
+        public bool CoverOn = GameSettings.Arg("flora-cover") != "off" && !GameSettings.Flag("flora-r6-only");
+        public bool MossOn = GameSettings.Arg("flora-moss") != "off" && !GameSettings.Flag("flora-r6-only");
+        public bool BushesOn = GameSettings.Arg("flora-bushes") != "off" && !GameSettings.Flag("flora-r6-only");
+        public bool UnderwaterOn = GameSettings.Arg("flora-underwater") != "off" && !GameSettings.Flag("flora-r6-only");
+        public bool DetailOn = GameSettings.Arg("flora-detail") != "off" && !GameSettings.Flag("flora-r6-only");
         internal bool _grassSolo;
+
+        /// <summary>Switches lane R9's flora layers live and updates moss material bindings immediately.</summary>
+        public void SetFloraLayers(bool cover, bool moss, bool bushes, bool underwater, bool detail)
+        {
+            CoverOn = cover; MossOn = moss; BushesOn = bushes; UnderwaterOn = underwater; DetailOn = detail;
+            Apply(_on);
+        }
 
         /// <summary>A check may still the motion (0) for a still picture with the look's shading only.</summary>
         public float MotionScale = 1;
@@ -341,38 +455,92 @@ namespace FFXU.Runtime.Looks.Foliage
             var counts = new Dictionary<FoliageKind, int>();
             int plants = 0, triangles = 0;
             _reads = 0;
-            float density = _applied == FoliageQuality.High ? 120 : 50;
+            bool high = _applied == FoliageQuality.High;
+            float density = high ? 120 : 50;
+            _floraPass ??= new FloraDrawPass();
+            _moss ??= new FloraMoss();
+            _bushes ??= new FloraBushes();
+            _underwater ??= new FloraUnderwater();
+            _plantIslands.Clear();
+            _treeCanopies.Clear();
             foreach (var p in parts)
             {
                 var r = p.Renderer;
                 if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
                 var shared = r.sharedMaterials;
                 Material[]? look = null;
+                Material[]? withMoss = null;
                 var kinds = new FoliageKind[p.Mesh.subMeshCount];
+                var texMeans = new Vector4[p.Mesh.subMeshCount];
+                bool hasPlants = false, hasMoss = false;
                 for (int i = 0; i < shared.Length; i++)
                 {
                     var m = shared[i];
                     if (m == null) continue;
-                    var (kind, made, _, _, _) = Classify(m, shapeByMat);
+                    var (kind, made, measures, minY, maxY) = Classify(m, shapeByMat);
                     if (kind == FoliageKind.Ground && i < p.Mesh.subMeshCount)
                         _ground.Add(new FoliageGrass.Ground { Renderer = r, Mesh = p.Mesh, Submesh = i, Material = m });
-                    if (made == null) continue;
-                    look ??= (Material[])shared.Clone();
-                    look[i] = made;
-                    if (i < kinds.Length) kinds[i] = kind;
-                    counts[kind] = counts.TryGetValue(kind, out int n) ? n + 1 : 1;
+                    if (made != null)
+                    {
+                        look ??= (Material[])shared.Clone();
+                        look[i] = made;
+                        if (i < kinds.Length)
+                        {
+                            kinds[i] = kind;
+                            var mc = m.HasProperty("_MaterialColour") ? m.GetVector("_MaterialColour") : Vector4.one;
+                            texMeans[i] = new Vector4(Mathf.Max(.08f, measures.MeanR * mc.x), Mathf.Max(.10f, measures.MeanG * mc.y), Mathf.Max(.06f, measures.MeanB * mc.z), 1f);
+                        }
+                        counts[kind] = counts.TryGetValue(kind, out int n) ? n + 1 : 1;
+                        hasPlants = true;
+                    }
+                    else if (kind == FoliageKind.None && _moss.Supported && FloraMoss.IsCandidate(measures, m, maxY - minY))
+                    {
+                        if (!_mossMaterials.TryGetValue(m, out var mossMat))
+                        {
+                            mossMat = _moss.CreateCopy(m, measures.Triangles)!;
+                            if (mossMat != null) _mossMaterials[m] = mossMat;
+                        }
+                        if (mossMat != null)
+                        {
+                            withMoss ??= (Material[])shared.Clone();
+                            withMoss[i] = mossMat;
+                            hasMoss = true;
+                        }
+                    }
                 }
-                if (look == null) continue;
-                var mesh = WithWeights(p.Mesh, kinds, r.transform.lossyScale.y);
-                var swap = new Swap { Renderer = r, Classic = shared, Foliage = look, ClassicMesh = p.Mesh, FoliageMesh = mesh };
+                if (!hasPlants && !hasMoss) continue;
+                // build combined array when a renderer carries both plants and moss surfaces
+                Material[] plantMats = look ?? shared;
+                Material[] mossMats = withMoss != null ? (Material[])plantMats.Clone() : plantMats;
+                if (withMoss != null)
+                    for (int i = 0; i < shared.Length; i++)
+                        if (withMoss[i] != shared[i] && plantMats[i] == shared[i]) mossMats[i] = withMoss[i];
+                Mesh? mesh = hasPlants ? WithWeights(p.Mesh, kinds, texMeans, r.transform.lossyScale.y, r.localToWorldMatrix, _plantIslands, WaterLevel, WaterArea) : null;
+                var swap = new Swap
+                {
+                    Renderer = r, Classic = shared, Foliage = plantMats, WithMoss = mossMats,
+                    ClassicMesh = p.Mesh, FoliageMesh = mesh, HasPlants = hasPlants, HasMoss = hasMoss,
+                };
                 if (r is SkinnedMeshRenderer skin) swap.Skin = skin;
                 else swap.Filter = r.GetComponent<MeshFilter>();
                 _swaps.Add(swap);
-                plants++;
-                for (int s = 0; s < p.Mesh.subMeshCount; s++)
-                    if (s < look.Length && look[s] != shared[s]) { triangles += (int)(p.Mesh.GetIndexCount(s) / 3); swap.Submeshes.Add(s); }
+                if (hasPlants)
+                {
+                    plants++;
+                    for (int s = 0; s < p.Mesh.subMeshCount; s++)
+                        if (s < plantMats.Length && plantMats[s] != shared[s]) { triangles += (int)(p.Mesh.GetIndexCount(s) / 3); swap.Submeshes.Add(s); }
+                }
             }
             Plants = plants; PlantTriangles = triangles;
+            _moss.SetRoomWetness(WaterLevel != null, plants);
+            // record tall tree canopy footprints for fallen leaves (bushes build once walk-mesh floor is ready)
+            foreach (var isl in _plantIslands)
+                if (!isl.UnderWater && (isl.Kind == FoliageKind.Leaf || isl.Kind == FoliageKind.Frond) && isl.HeightWorld >= 38f)
+                    _treeCanopies.Add(isl.Middle);
+            // build underwater sea grass, kelp ribbons, corals & drifting plant matter whenever the room has water
+            _underwater.MaxDistance = high ? 460 : 280;
+            if (WaterLevel is { } wl) _underwater.Build(parts, wl, WaterArea, high);
+            else _underwater.Clear();
             Apply(true);
             _density = density;
             _grassPending = true;
@@ -382,7 +550,9 @@ namespace FFXU.Runtime.Looks.Foliage
             foreach (var kv in counts) text.Append(text.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
             Census = text.ToString();
             Debug.Log($"ffx foliage: {_room} ({_applied}): {plants} plant part(s), {triangles} triangles [{Census}]; "
-                + $"{_ground.Count} grassy ground part(s), {Blades} generated blade(s); water {(WaterLevel is { } w ? w.ToString("F1") : "none")}; set up in {SetupMs:F1} ms (texture reads {_reads}; the grass follows when the floor is read)");
+                + $"{_ground.Count} grassy ground part(s); moss {_moss.MaterialCount} mat(s), bushes {_bushes.BushCount} + ferns {_bushes.FernCount}, "
+                + $"underwater {_underwater.SeaGrassCount} seagrass + {_underwater.KelpCount} kelp + {_underwater.CoralCount} coral + {_underwater.MoteCount} motes; "
+                + $"water {(WaterLevel is { } w ? w.ToString("F1") : "none")}; set up in {SetupMs:F1} ms (texture reads {_reads})");
         }
 
         /// <summary>
@@ -418,10 +588,13 @@ namespace FFXU.Runtime.Looks.Foliage
             foreach (var s in _swaps)
             {
                 if (s.Renderer == null) continue;
-                s.Renderer.sharedMaterials = on ? s.Foliage : s.Classic;
-                var mesh = on ? s.FoliageMesh : s.ClassicMesh;
-                if (s.Filter != null) s.Filter.sharedMesh = mesh;
-                else if (s.Skin != null) s.Skin.sharedMesh = mesh;
+                s.Renderer.sharedMaterials = !on ? s.Classic : (MossOn ? s.WithMoss : s.Foliage);
+                if (s.HasPlants)
+                {
+                    var mesh = on ? s.FoliageMesh : s.ClassicMesh;
+                    if (s.Filter != null) s.Filter.sharedMesh = mesh;
+                    else if (s.Skin != null) s.Skin.sharedMesh = mesh;
+                }
             }
         }
 
@@ -436,7 +609,15 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             foreach (var m in _materials.Values) if (m.Look != null) Destroy(m.Look);
             _materials.Clear();
+            _mossMaterials.Clear();
+            _moss?.Clear();
+            _cover?.Clear();
+            _bushes?.Clear();
+            _underwater?.Clear();
+            _detail?.Clear();
             _ground.Clear();
+            _plantIslands.Clear();
+            _treeCanopies.Clear();
             _grass?.Clear();
             _grassPending = false;
             _floor = null;
@@ -526,6 +707,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 look.CopyPropertiesFromMaterial(m);
                 look.shaderKeywords = m.shaderKeywords;
                 look.renderQueue = m.renderQueue;
+                if (QualitySettings.antiAliasing > 1 && m.IsKeywordEnabled("FFX_ALPHA_TEST"))
+                    look.SetFloat("_AlphaToMask", 1f);
             }
             return _materials[m] = (kind, look, x, minY, maxY);
         }
@@ -552,13 +735,16 @@ namespace FFXU.Runtime.Looks.Foliage
         /// submesh with its own kind: a tuft that touches the ground in the same mesh is still anchored at its own
         /// base, and the ground's vertices keep weight 0.
         /// </summary>
-        private static Mesh WithWeights(Mesh source, FoliageKind[] kinds, float scale)
+        private static Mesh WithWeights(Mesh source, FoliageKind[] kinds, Vector4[] texMeans, float scale,
+            Matrix4x4 localToWorld, List<FoliageRules.PlantIsland> islands, float? waterLevel, Rect waterArea)
         {
             var mesh = Instantiate(source);
             mesh.name = source.name + " (foliage)";
             mesh.hideFlags = HideFlags.DontSave;
             var positions = new List<Vector3>();
+            var colours = new List<Color>();
             source.GetVertices(positions);
+            source.GetColors(colours);
             var weights = new Vector4[positions.Count];
             var part = new Vector4[positions.Count];
             var indices = new List<int>();
@@ -568,7 +754,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 indices.Clear();
                 source.GetTriangles(indices, s);
                 Array.Clear(part, 0, part.Length);
-                FoliageRules.Weights(positions, indices, kinds[s], scale, part);
+                FoliageRules.Weights(positions, indices, kinds[s], scale, part, islands, localToWorld,
+                    colours.Count == positions.Count ? colours : null, s < texMeans.Length ? texMeans[s] : Vector4.one,
+                    waterLevel, waterArea);
                 foreach (int v in indices) weights[v] = part[v];
             }
             mesh.SetUVs(7, weights);
