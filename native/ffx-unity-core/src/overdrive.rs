@@ -8,8 +8,10 @@
 //! only draws. So this is a plain read of the game's own records at each
 //! update's boundary on the game's main thread (a snapshot observer), nothing
 //! written: the shared Overdrive timer (`TOBtlCtrlLimitTimer`, `0x0133f77c`..)
-//! and the open window's record. Tidus's Swordplay (`TOBtlCtrlTidusLimitWindow`,
-//! record from `0x0133d734`) is the first; the others follow one at a time.
+//! and the open window's record: Tidus's Swordplay (`TOBtlCtrlTidusLimitWindow`,
+//! record from `0x0133d734`), Auron's Bushido (`0x0133d6f4`) and Lulu's Fury
+//! (`0x0133d708`). Every read goes through the arena's mapped-page check, so a
+//! bad pointer or address reads as 0.
 //!
 //! Addresses are `FFX.exe`'s (ffx-rust's `symbols/ffx.sym`; the functions are
 //! ported in `ffx-system/src/btl.rs`).
@@ -73,9 +75,9 @@ pub const BYTES: usize = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Window {
     pub update: u32,
-    /// [`NONE`] or [`SWORDPLAY`].
+    /// [`NONE`], [`SWORDPLAY`], [`BUSHIDO`] or [`FURY`].
     pub kind: u8,
-    /// The window's own state (1..10; see the doc's state table).
+    /// The window's own state (1..10, Fury's 1..9; see the doc's state tables).
     pub state: i16,
     /// The shared timer: its state, the limit, the time left and the time
     /// the game shows (with its flickering hundredths).
@@ -369,6 +371,36 @@ mod tests {
         f.put(AURON_BUTTONS, &0u32.to_le_bytes());
         let w = read(&f, 6);
         assert_eq!((w.length, w.buttons), (16, [0; SEQUENCE]));
+    }
+
+    /// A source that maps nothing at or above `limit`, as the arena refuses an
+    /// unmapped read.
+    struct Holes<'a>(&'a Fake, u32);
+
+    impl Source for Holes<'_> {
+        fn read(&self, addr: u32, out: &mut [u8]) -> bool {
+            u64::from(addr) + out.len() as u64 <= u64::from(self.1) && self.0.read(addr, out)
+        }
+    }
+
+    #[test]
+    fn garbage_counts_and_pointers_read_safely() {
+        // Auron: a negative length is none; a pointer past the mapped memory reads 0s
+        let f = bushido();
+        f.put(AURON_LENGTH, &(-5i32).to_le_bytes());
+        assert_eq!(read(&f, 1).length, 0);
+        f.put(AURON_LENGTH, &4i32.to_le_bytes());
+        f.put(AURON_BUTTONS, &0xffff_fffeu32.to_le_bytes());
+        let w = read(&Holes(&f, 0x0400_0000), 2);
+        assert_eq!((w.kind, w.length, w.buttons), (BUSHIDO, 4, [0; SEQUENCE]));
+        // Lulu: a negative count is 0, a large one at most 16
+        let f = Fake::default();
+        f.put(BATTLE_STATUS, &[1]);
+        f.put(LULU_STATE, &4i16.to_le_bytes());
+        f.put(LULU_COUNT, &[0xfd]);
+        assert_eq!(read(&f, 3).dir_count, 0);
+        f.put(LULU_COUNT, &[100]);
+        assert_eq!(read(&f, 4).dir_count, 16);
     }
 
     #[test]
