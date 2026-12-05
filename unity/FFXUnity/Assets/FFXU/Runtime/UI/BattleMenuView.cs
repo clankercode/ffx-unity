@@ -88,6 +88,21 @@ namespace FFXU.Runtime.UI
         internal bool TargetOpen => _handsOpen > 0;
         internal bool PanelOpen { get; private set; }
         internal BattleEndView End => _end;
+        /// <summary>Lane B28 (owner item 4): the aimed battlers' outline and the bodies the mouse picks.</summary>
+        private readonly BattleTargetOutline _outline = new();
+        internal BattleTargetOutline Outline => _outline;
+        private Snapshot? _shown;
+        private bool _targeting;
+        private int _side;
+        private uint _aimMask;
+        private readonly List<Renderer> _bodyRenderers = new();
+        private readonly List<(int Actor, Rect Box)> _bodies = new();
+        private Vector2 _lastPointer = new(-1, -1);
+        /// <summary>For the checks: the battler under the mouse (-1 none), and the bodies' screen boxes (panel points).</summary>
+        internal int BodyHovered { get; private set; } = -1;
+        internal IReadOnlyList<(int Actor, Rect Box)> Bodies => _bodies;
+        /// <summary>For the checks: aims and confirms sent by a body under the mouse.</summary>
+        internal static int BodyAims, BodyConfirms;
 
         internal BattleMenuView(VisualElement root, Ui ui)
         {
@@ -136,8 +151,7 @@ namespace FFXU.Runtime.UI
             {
                 // a whole side is aimed at: a click on any of it confirms the side (a pointer only shows it)
                 if (_wholeSide) { if (confirm && _handsOpen > 0 && _sideIds.Contains(actor)) ConfirmSide(); return; }
-                int row = _targetIds.IndexOf(actor);
-                if (row >= 0 && _handsOpen > 0) _targets.Select(row, confirm);
+                if (_targetIds.Contains(actor) && _handsOpen > 0) Aim(actor, confirm);
             };
             // "All enemies" / "All allies": the heading is a button too
             _target.pickingMode = PickingMode.Position;
@@ -160,6 +174,7 @@ namespace FFXU.Runtime.UI
             // while a command runs the game's windows are shut (its target record stays set until the next turn)
             if (BattleData.Shared.View.ActingActor != BattleView.NoActor) open = false;
             PanelOpen = open;
+            _shown = s; _targeting = open && targeting; _side = target.Side; _aimMask = target.Mask;
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
@@ -255,7 +270,9 @@ namespace FFXU.Runtime.UI
                 if (b.Index == target.Character) active = _targetNames.Count;
                 _targetIds.Add(b.Index); _targetNames.Add(BattleHudView.Name(s, text, b.Index));
             }
-            _targets.Present(_targetNames, active, target.Side);
+            // a row aims by the game's own cursor walk (Aim), not by the list's Up/Down (lane B28: Up and Down swap
+            // the side in the game's target window; Left and Right walk the side in the game's own order)
+            _targets.Present(_targetNames, active, target.Side, null, (row, confirm) => { if (row < _targetIds.Count) Aim(_targetIds[row], confirm); });
             // The heading says "Target" and the list marks the one aimed at. A command that takes a whole side says
             // so in a line of its own (the list can mark only one row).
             int aimed = 0;
@@ -281,8 +298,8 @@ namespace FFXU.Runtime.UI
                         // lane B28: on a whole side every mark confirms it; walking the game's cursor to one battler
                         // there (Up/Down) would only switch side or narrow the aim, and the click did nothing
                         if (_wholeSide) { ConfirmSide(); e.StopPropagation(); return; }
-                        int row = _targetIds.IndexOf((int)mark.userData);
-                        if (row >= 0) { _targets.Select(row, true); e.StopPropagation(); }
+                        int actor = (int)mark.userData;
+                        if (_targetIds.Contains(actor)) { Aim(actor, true); e.StopPropagation(); }
                     });
                     _hands.Add((mark, Vector3.zero));
                 }
@@ -435,16 +452,135 @@ namespace FFXU.Runtime.UI
         }
         private readonly List<Rect> _markBounds = new();
 
+        /// <summary>
+        /// Lane B28: each frame while the game picks a target, the screen boxes of the bodies it could aim at (the side
+        /// it aims at now: the target list's battlers); the mouse over one aims the game at it, a click confirms it (a
+        /// whole side: the side). The smallest box under the pointer wins (a small fiend before a large one behind it).
+        /// A pointer over FFXU's own UI is not over a body. Only a pointer that moved aims (one resting on a body as the
+        /// pick opens, or while keys walk the cursor, leaves it be), and only while the player's input is the game's:
+        /// not unfocused, not while another FFXU screen (the operations menu, F12, the map) holds the input.
+        /// Then the outline is told what to draw.
+        /// </summary>
+        private void PickBodies(UnityEngine.Camera? camera)
+        {
+            _bodies.Clear();
+            int hovered = -1;
+            var s = _shown;
+            var mouse = UnityEngine.InputSystem.Mouse.current;
+            var host = GameHost.Instance;
+            var pointer = mouse != null ? mouse.position.ReadValue() : new Vector2(-1, -1);
+            // the pointer's move is measured every frame, so a pick opening under a still mouse sees no move
+            bool moved = (pointer - _lastPointer).sqrMagnitude > .25f;
+            _lastPointer = pointer;
+            bool input = host != null && host.Focused && !host.Captured && !PcMenuRouting.Claimed;
+            if (_targeting && s != null && camera != null && StateView3D.Instance is { } world && _root.panel != null)
+            {
+                var panel = _root.panel.visualTree.worldBound;
+                foreach (int actor in _targetIds)
+                {
+                    if (BattleHudView.ActorOf(s, actor) is not { } a) continue;
+                    _bodyRenderers.Clear();
+                    if (!world.Renderers(a.Slot, _bodyRenderers)) continue;
+                    var b = _bodyRenderers[0].bounds;
+                    for (int i = 1; i < _bodyRenderers.Count; i++) b.Encapsulate(_bodyRenderers[i].bounds);
+                    if (ScreenBox(camera, b, panel) is { } box) _bodies.Add((actor, box));
+                }
+                if (mouse != null && input && Screen.width > 0 && Screen.height > 0)
+                {
+                    var at = new Vector2(pointer.x * panel.width / Screen.width, (Screen.height - pointer.y) * panel.height / Screen.height);
+                    bool overUi = _root.panel.Pick(at) is { } picked && picked != _root && picked.pickingMode == PickingMode.Position;
+                    if (!overUi) hovered = BodyAt(_bodies, at);
+                    if (hovered >= 0)
+                    {
+                        bool click = mouse.leftButton.wasPressedThisFrame;
+                        if (click) { BodyConfirms++; BattleData.Shared.PickTarget?.Invoke(hovered, true); }
+                        else if (moved && hovered != BodyHovered) { BodyAims++; BattleData.Shared.PickTarget?.Invoke(hovered, false); }
+                    }
+                }
+            }
+            BodyHovered = hovered;
+            if (s != null) _outline.Update(s, _targeting, _side, _aimMask, hovered);
+        }
+
+        // lane B28: the battler the game's target cursor is being walked to
+        private readonly AimWalk _aim = new();
+
+        /// <summary>
+        /// Aims the game's target cursor at <paramref name="actor"/> (and with <paramref name="confirm"/> confirms it
+        /// there): the game's own Left/Right walk along the side, read back each step (<see cref="AimWalk"/>).
+        /// </summary>
+        private void Aim(int actor, bool confirm) => _aim.Aim(actor, confirm, Time.realtimeSinceStartupAsDouble);
+
+        /// <summary>
+        /// One frame of the walk: a tap once the game has taken the last one; Confirm on arrival. A key or pad button of
+        /// the player's own drops it (the player's input wins over a walk the mouse started).
+        /// </summary>
+        private void WalkAim()
+        {
+            if (_aim.Want < 0) return;
+            var host = GameHost.Instance;
+            if (host == null) return;
+            if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
+                || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0)
+            { _aim.Cancel(); return; }
+            var s = _shown;
+            var t = s?.Menus.BattleTarget;
+            int key = _aim.Tick(_targeting && s != null && t != null, t?.Character ?? -1, t?.Count ?? 0,
+                _targetIds.Contains(_aim.Want), s?.Update ?? 0, Time.realtimeSinceStartupAsDouble);
+            if (key == 0) return;
+            host.TapUpdates(key, 2);
+            if (key == CommandList.Confirm) AimConfirms++;
+        }
+        /// <summary>For the checks: Confirms sent at the end of an aim walk.</summary>
+        internal static int AimConfirms;
+
+        /// <summary>The battler whose box holds <paramref name="at"/>, the smallest box first; -1 none.</summary>
+        internal static int BodyAt(IReadOnlyList<(int Actor, Rect Box)> bodies, Vector2 at)
+        {
+            int best = -1; float area = float.MaxValue;
+            foreach (var (actor, box) in bodies)
+            {
+                if (!box.Contains(at)) continue;
+                float a = box.width * box.height;
+                if (a < area) { area = a; best = actor; }
+            }
+            return best;
+        }
+
+        /// <summary>A world box's screen box in panel points (top-left origin); null when it is behind the camera.</summary>
+        private static Rect? ScreenBox(UnityEngine.Camera camera, Bounds b, Rect panel)
+        {
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            var c = b.center; var e = b.extents;
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = c + new Vector3((i & 1) != 0 ? e.x : -e.x, (i & 2) != 0 ? e.y : -e.y, (i & 4) != 0 ? e.z : -e.z);
+                var v = camera.WorldToViewportPoint(corner);
+                if (v.z <= 0) return null;
+                x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x); y0 = Mathf.Min(y0, v.y); y1 = Mathf.Max(y1, v.y);
+            }
+            return Rect.MinMaxRect(x0 * panel.width, (1 - y1) * panel.height, x1 * panel.width, (1 - y0) * panel.height);
+        }
+
         /// <summary>Lane B14: the target marks draw above the Esc menu, so they are hidden while it is open.</summary>
         internal void Cover()
         {
             for (int i = 0; i < _hands.Count; i++) Ui.Show(_hands[i].Mark, false);
+            // the outline and the bodies too (Place stops while the Esc menu is up), and no walk runs on under it
+            _outline.Clear();
+            _bodies.Clear(); BodyHovered = -1;
+            _aim.Cancel();
         }
+
+        /// <summary>The outline's pass unhooked and its material freed (the UI's teardown).</summary>
+        internal void Dispose() => _outline.Dispose();
 
         internal void Place()
         {
             _end.Tick(Time.unscaledDeltaTime);
             var camera = Ui.Camera;
+            PickBodies(camera);
+            WalkAim();
             for (int i = 0; i < _hands.Count; i++)
             {
                 var hand = _hands[i];

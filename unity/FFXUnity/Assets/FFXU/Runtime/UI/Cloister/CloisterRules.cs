@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using FFXU.Interop;
 
 namespace FFXU.Runtime.UI.Cloister
@@ -37,6 +38,26 @@ namespace FFXU.Runtime.UI.Cloister
 
         /// <summary>Whether the offer panel is enabled (command line over saved Game page setting).</summary>
         internal static bool AskEnabled => ForcedAsk ?? UserSettings.Current.CloisterSkipAsk;
+
+        /// <summary>
+        /// Whether the trial room's 3D field scene is actually loaded and displayed (so a direct
+        /// load from the title screen never shows the offer panel over the title screen).
+        /// </summary>
+        internal static bool IsSceneReady(
+            bool startupPackPending,
+            bool mapChange,
+            bool sceneLoading,
+            int worldMap,
+            int trialRoom,
+            string? worldLevel,
+            string? viewMapLevel) =>
+            !startupPackPending
+            && !mapChange
+            && !sceneLoading
+            && worldMap == trialRoom
+            && !string.IsNullOrEmpty(worldLevel)
+            && worldLevel.StartsWith("/map/", StringComparison.Ordinal)
+            && string.Equals(viewMapLevel, worldLevel, StringComparison.Ordinal);
 
         /// <summary>
         /// Whether choice 1 (take the Destruction Sphere's prize) is greyed out, and why.

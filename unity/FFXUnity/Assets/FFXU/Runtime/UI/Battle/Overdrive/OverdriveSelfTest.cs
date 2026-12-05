@@ -38,7 +38,40 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private double _started, _readySince = -1, _progressAt, _nextTap, _stepAt;
         private uint _lastUpdate, _tapAt;
         private string _menuSeen = "";
-        private bool _finish, _cost, _listOnly, _gearList, _tabsMode;
+        private bool _finish, _cost, _listOnly, _gearList, _tabsMode, _bodyMode;
+        // the bodies: 0 to the target pick, 1 pictured, 2 hovered (the game aims at it), 3 clicked, 4 the action ran
+        private int _bodyStep, _bodyActor = -1, _bodyAims, _bodyConfirms;
+        private double _bodyAt, _mainSince = -1;
+        private int _sideSwaps;
+        // --target-outline-cost: 4 s at the pick, the GPU frame time and the outline's own code
+        private readonly bool _costOutline = GameSettings.Flag("target-outline-cost");
+        private Unity.Profiling.ProfilerRecorder _gpuRec;
+        private double _costFrom = -1, _gpuSum;
+        private int _gpuN;
+        private long _ticksAt;
+        private string _outlineCost = "";
+
+        private bool OutlineCost(double now, BattleMenuView view)
+        {
+            if (_costFrom < 0)
+            {
+                QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60;
+                _gpuRec = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "GPU Frame Time");
+                BattleTargetOutline.Measure = true; _ticksAt = BattleTargetOutline.Ticks;
+                _costFrom = now; return false;
+            }
+            if (now - _costFrom < 1) { _gpuSum = 0; _gpuN = 0; _ticksAt = BattleTargetOutline.Ticks; return false; }
+            if (_gpuRec.Valid && _gpuRec.LastValue > 0) { _gpuSum += _gpuRec.LastValue * 1e-6; _gpuN++; }
+            if (now - _costFrom < 5) return false;
+            if (_outlineCost.Length == 0)
+            {
+                double own = (BattleTargetOutline.Ticks - _ticksAt) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, _gpuN);
+                _outlineCost = $"; COST at the pick, {Screen.width}x{Screen.height}, outline {(BattleTargetOutline.Off ? "off" : "on")}: GPU frame {_gpuSum / Math.Max(1, _gpuN):F3} ms over {_gpuN} frames, the outline's own code {own:F4} ms a frame ({view.Outline.Outlined} outlined)";
+                Log(_outlineCost.Substring(2));
+                BattleTargetOutline.Measure = false; _gpuRec.Dispose(); Application.targetFrameRate = -1;
+            }
+            return true;
+        }
         // the tabs: the clicks in turn (the tab clicked, the page and level the game must be at after it), the mouse
         private static readonly (BattleMenuView.PageTab Click, BattleMenuView.PageTab Then, int Depth, string What)[] TabPlan =
         {
@@ -97,13 +130,18 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 "armor" => (0, OverdriveWindow.None, "Armor"),
                 // lane B28: the command window's page tabs, clicked with the check's mouse (Tidus, gauge full)
                 "tabs" => (0, OverdriveWindow.None, "Tabs"),
+                // lane B28 (owner item 4): Attack's target (a foe, warm) and an item's (the party, cool): the outline,
+                // then the mouse over a body aims at it and a click confirms it
+                "target" => (0, OverdriveWindow.None, "Target"),
+                "heal" => (0, OverdriveWindow.None, "Heal"),
                 _ => (0, OverdriveWindow.Swordplay, "Swordplay"),
             };
             _listOnly = _kind == OverdriveWindow.None;
             _gearList = _name is "Weapon" or "Armor";
             _tabsMode = _name == "Tabs";
+            _bodyMode = _name is "Target" or "Heal";
             // the check's mouse from the start: events queued on a device added that same frame are lost
-            if (_tabsMode) { _mouse = new BattleWalkCheck { Skip = true }; _mouse.Click(null, Vector2.zero); }
+            if (_tabsMode || _bodyMode) { _mouse = new BattleWalkCheck { Skip = true }; _mouse.Click(null, Vector2.zero); }
             if (GameSettings.Arg("overdrive-clip") is { } dir)
             {
                 _clip = new FrameClip(Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir), 1500);
@@ -156,6 +194,10 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle: " + host.Game.LastError); break; }
                     if (!host.Game.SelfCheckFullGauge(_actor)) { Finish(false, "the full gauge was refused: " + host.Error); break; }
                     Go(Step.Turn, now);
+                    break;
+                case Step.Turn when _bodyMode:
+                    if (now - _stepAt > 90) { Finish(false, $"the body check never finished: step {_bodyStep} ({Where(s, data)})"); break; }
+                    Body(s, data, ui, host, now);
                     break;
                 case Step.Turn when _tabsMode:
                     if (now - _stepAt > 90) { Finish(false, $"the tabs check never finished: click {_tabAt} ({Where(s, data)})"); break; }
@@ -299,6 +341,132 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             _mouse.Release();
             Finish(true, $"Tabs: {_passed} turn(s) passed; {_log}");
         }
+
+        /// <summary>
+        /// Lane B28's body check, on the character's turn: Attack (or the first item, for "Heal") to its target pick; the
+        /// aimed battlers must be outlined in the intent's colour; the mouse over another body of that side aims the game
+        /// at it; a click on it confirms, and the action must run on it. Each stage pictured.
+        /// </summary>
+        private void Body(Snapshot s, BattleData data, Ui ui, GameHost host, double now)
+        {
+            var m = s.Menus;
+            var view = ui.Battle;
+            var list = data.View.List;
+            bool mine = m.BattleCharacter == _actor && m.BattleWindow != 0;
+            switch (_bodyStep)
+            {
+                case 0:
+                    if (m.BattleTarget.Open && mine)
+                    {
+                        if (_tabSettled++ == 0) _tabReadyAt = now;
+                        if (now - _tabReadyAt < 1.2) return;
+                        bool foe = m.BattleTarget.Side == 1;
+                        // the game's pick opens where its memory says (this battle's Attack opened on the party): the
+                        // other side is the game's own Down, as a player would press it
+                        if (foe != (_name == "Target") && _sideSwaps < 3)
+                        {
+                            if (now < _nextTap) return;
+                            host.TapUpdates(CommandList.Down, 2); _sideSwaps++; _nextTap = now + 0.8; _tabSettled = 0;
+                            _trace.Append($" swap side from {m.BattleTarget.Side}");
+                            return;
+                        }
+                        if (foe != (_name == "Target")) { Finish(false, $"the {_name} pick aims at side {m.BattleTarget.Side} (character {m.BattleTarget.Character}, mask 0x{m.BattleTarget.Mask:x}, {Where(s, data)}; {_trace})"); return; }
+                        var o = view.Outline;
+                        if (_costOutline && !OutlineCost(now, view)) return;
+                        if (BattleTargetOutline.Off) { Finish(true, $"{_name}: the pick with no outline{_outlineCost}"); return; }
+                        if (o.Outlined == 0 || o.FramesDrawn == 0) { Finish(false, $"no battler outlined at the target pick ({o.Outlined} outlined, {o.FramesDrawn} frame(s) drawn)"); return; }
+                        var want = BattleTargetOutline.ColourFor(m.BattleTarget.Side);
+                        if (o.Colour != want) { Finish(false, $"the outline is {o.Colour}, the {(foe ? "foe" : "ally")} colour is {want}"); return; }
+                        Log($"{_name}: the pick aims at {view.Target} (side {m.BattleTarget.Side}), {o.Outlined} outlined in {(foe ? "warm" : "cool")}, {view.Bodies.Count} body box(es)");
+                        ShotBody("aim");
+                        // another body of the side than the one aimed at, else the one aimed at
+                        int pick = -1;
+                        foreach (var (actor, _) in view.Bodies) if (actor != m.BattleTarget.Character) { pick = actor; break; }
+                        if (pick < 0 && view.Bodies.Count > 0) pick = view.Bodies[0].Actor;
+                        if (pick < 0) { Finish(false, "no body box to point at"); return; }
+                        _bodyActor = pick; _bodyAims = BattleMenuView.BodyAims;
+                        Rect box = default;
+                        foreach (var (actor, b) in view.Bodies) if (actor == pick) box = b;
+                        _mouse!.Move(view, box.center);
+                        _bodyStep = 2; _bodyAt = now;
+                        return;
+                    }
+                    if (!mine) { Turn(s, data, host, now); _mainSince = -1; return; }
+                    // the main page steady with its cells first (its record is filled a few frames after it opens)
+                    if (m.BattleDepth == 0 && (!list.Open || list.Depth != 0 || list.Count == 0)) { _mainSince = -1; return; }
+                    if (m.BattleDepth == 0 && _mainSince < 0) _mainSince = now;
+                    if (m.BattleDepth == 0 && now - _mainSince < 1.2) return;
+                    // Attack (row 0) at the top; "Heal": Item (its list), then its first usable cell
+                    if (_name == "Target")
+                    {
+                        if (m.BattleDepth == 0 && list.Open && list.Depth == 0)
+                            Press(host, now, s, list.Cursor != 0 ? CommandList.Step(list.Cursor, 0, list.Columns, list.Count) : Confirm);
+                        return;
+                    }
+                    if (m.BattleDepth == 0 && !(list.Open && list.Depth >= 1))
+                    {
+                        int item = -1;
+                        for (int i = 0; i < list.Count && item < 0; i++) if (data.Text?.Kernel(list.Cells[i].Id) == "Item") item = i;
+                        if (item < 0)
+                        {
+                            var names = new StringBuilder();
+                            for (int i = 0; i < list.Count; i++) names.Append($" 0x{list.Cells[i].Id:x4}={data.Text?.Kernel(list.Cells[i].Id)}");
+                            Finish(false, $"no Item on the top page:{names} ({Where(s, data)})"); return;
+                        }
+                        Press(host, now, s, list.Cursor != item ? CommandList.Step(list.Cursor, item, list.Columns, list.Count) : Confirm);
+                        return;
+                    }
+                    if (list.Open && list.Depth >= 1 && list.ValuePart == 2)
+                    {
+                        int first = -1;
+                        for (int i = 0; i < list.Count && first < 0; i++) if (!list.Cells[i].Blank && !list.Cells[i].Locked) first = i;
+                        if (first < 0) { Finish(false, "the item list has nothing to use"); return; }
+                        Press(host, now, s, list.Cursor != first ? CommandList.Step(list.Cursor, first, list.Columns, list.Count) : Confirm);
+                    }
+                    return;
+                case 2:
+                    if (m.BattleTarget.Open && m.BattleTarget.Character == _bodyActor && view.BodyHovered == _bodyActor)
+                    {
+                        if (now - _bodyAt < .6) return;
+                        Log($"the mouse over {data.Name(s, data.Text!, _bodyActor)}'s body aimed the game at it ({BattleMenuView.BodyAims - _bodyAims} aim(s) sent), outline {view.Outline.Outlined}");
+                        ShotBody("hover");
+                        _bodyConfirms = BattleMenuView.BodyConfirms;
+                        Rect box = default;
+                        foreach (var (actor, b) in view.Bodies) if (actor == _bodyActor) box = b;
+                        _mouse!.Click(view, box.center);
+                        _bodyStep = 3; _bodyAt = now;
+                        return;
+                    }
+                    if (now - _bodyAt > 4) Finish(false, $"the mouse over battler {_bodyActor}'s body: the game aims at {m.BattleTarget.Character}, hovered {view.BodyHovered}, {BattleMenuView.BodyAims - _bodyAims} aim(s) sent");
+                    return;
+                case 3:
+                    if (data.View.ActingActor == _actor)
+                    {
+                        bool on = (data.View.ActingTargets & (1u << _bodyActor)) != 0;
+                        if (!on) { Finish(false, $"the action ran on 0x{data.View.ActingTargets:x}, not battler {_bodyActor}"); return; }
+                        if (BattleMenuView.BodyConfirms == _bodyConfirms) { Finish(false, "the action ran but no body click confirmed it"); return; }
+                        if (view.Outline.Outlined != 0) { Finish(false, $"{view.Outline.Outlined} battler(s) still outlined while the action runs"); return; }
+                        Log($"the click confirmed: {_name} ran on battler {_bodyActor} (targets 0x{data.View.ActingTargets:x}); the outline is gone");
+                        ShotBody("acting");
+                        _mouse!.Release();
+                        Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
+                        return;
+                    }
+                    if (now - _bodyAt > 6) Finish(false, $"the click on battler {_bodyActor}'s body ran nothing ({Where(s, data)}; {BattleMenuView.BodyConfirms - _bodyConfirms} confirm(s) sent)");
+                    return;
+            }
+        }
+
+        private void Press(GameHost host, double now, Snapshot s, int key)
+        {
+            if (now < _nextTap || unchecked(s.Update - _tapAt) < 8) return;
+            _trace.Append($" {s.Update}:{key:x}@{s.Menus.BattleCharacter}/{s.Menus.BattleDepth}/{s.Menus.BattleCursor}");
+            host.TapUpdates(key, 1);
+            _tapAt = s.Update; _nextTap = now + 0.45; _progressAt = now;
+        }
+
+        private void ShotBody(string stage) =>
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"body-{_name.ToLowerInvariant()}-{stage}-{(GameSettings.ForceClassic ? "classic" : "remastered")}.png"));
 
         private void Click(int at, BattleMenuView view, double now)
         {
