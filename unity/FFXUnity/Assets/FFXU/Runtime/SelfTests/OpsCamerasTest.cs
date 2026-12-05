@@ -434,8 +434,9 @@ namespace FFXU.Runtime
             // are logged with the eye bone's choice ("ffx cameras: first person eye for ...")
             if (mode == CameraMode.First) Shot("first-eye"); // the First person view from the eye (Besaid beach)
             if (mode == CameraMode.First)
-                // (the reach counts elements no skin follows: Tidus's is 28 units with his skull at 16, so only a sanity range)
-                Verdict(modes.EyeAbove > modes.LeaderHeight * .4f && modes.EyeAbove < modes.LeaderHeight * .75f,
+                // (lane B41: the reach now counts only the elements the skin follows, Tidus's about 17 with the eye at 14-16,
+                // so the eye stands in the top two fifths of the drawn body and never above it)
+                Verdict(modes.EyeAbove > modes.LeaderHeight * .6f && modes.EyeAbove <= modes.LeaderHeight * 1.01f,
                     string.Format(CultureInfo.InvariantCulture, "first: the eye is at head height ({0:F2} units up; the leader's reach {1:F2})", modes.EyeAbove, modes.LeaderHeight));
             yield return Cost(modes, tag);
             modes.Ask(CameraMode.Game);
