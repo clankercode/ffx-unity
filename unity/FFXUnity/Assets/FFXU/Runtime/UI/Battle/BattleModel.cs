@@ -125,7 +125,7 @@ namespace FFXU.Runtime.UI.Battle
             return Math.Abs(to % columns - from % columns) + Math.Abs(to / columns - from / columns);
         }
 
-        public const int Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd;
+        public const int Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd, Confirm = 0x1c;
     }
 
     /// <summary>

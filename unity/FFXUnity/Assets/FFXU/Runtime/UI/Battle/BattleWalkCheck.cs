@@ -46,9 +46,34 @@ namespace FFXU.Runtime.UI.Battle
             + $"{_stills} still-pointer check(s); {_downsLine} of {_downs} Down tap(s) moved a whole line; "
             + $"{_cellsChecked} shown cell(s) checked ({_counted} with the game's count); panel drift {_panelDrift:F1} px; {_log}";
 
+        /// <summary>Lane B28: no walk, only the mouse for <see cref="Click"/> (the battle check's target click).</summary>
+        internal bool Skip;
+
+        /// <summary>
+        /// A click at <paramref name="at"/> (panel points) with the check's mouse: moved there, pressed and released over
+        /// the next frames, as a hand would.
+        /// </summary>
+        internal void Click(BattleMenuView view, Vector2 at)
+        {
+            if (_mouse == null)
+            {
+                _background = InputSystem.settings.backgroundBehavior;
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _mouse = InputSystem.AddDevice<Mouse>();
+            }
+            if (view.Panel.panel == null) return;
+            var root = view.Panel.panel.visualTree.worldBound;
+            var screen = new Vector2(at.x * Screen.width / root.width, Screen.height - at.y * Screen.height / root.height);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen }, InputState.currentTime + .05);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen }.WithButton(MouseButton.Left, true), InputState.currentTime + .10);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen }, InputState.currentTime + .16);
+        }
+
         /// <summary>One frame: 0 still walking, 1 done, -1 failed (<see cref="Why"/>).</summary>
         internal int Tick(Api.Snapshot s, Ui ui, GameHost host, double now)
         {
+            if (Skip) return 1;
             if (_mouse == null)
             {
                 // A desktop run can lose focus to another window; Unity then disables a plain mouse and drops the

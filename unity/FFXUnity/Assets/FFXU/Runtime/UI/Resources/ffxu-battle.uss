@@ -111,6 +111,9 @@
 .battle-specials-overdrive:hover { background-color: #ffe2a0; }
 .battle-who { color: #ffe1aa; font-size: 22px; margin-bottom: 2px; -unity-font-style: bold; }
 .battle-target { color: #f4f5ec; font-size: 20px; margin-top: 0; margin-bottom: 6px; white-space: normal; }
+/* a whole side aimed at (lane B28): the heading confirms it on a click */
+.battle-target-all { border-left-width: 3px; border-left-color: #f3c787; padding-left: 10px; background-color: #21464d; color: #ffe1aa; border-radius: 2px; }
+.battle-target-all:hover { background-color: #2c5b63; }
 /* how much more of a long command list there is above and below the rows shown */
 .battle-more { margin: 0; padding: 1px 6px; font-size: 14px; color: #9fbfb8; -unity-text-align: middle-center; }
 /* the game's help for what its cursor is on: a box of its own above the window, always two lines high (lane B21) */
