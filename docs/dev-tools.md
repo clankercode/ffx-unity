@@ -290,6 +290,51 @@ Background), within 15% (`ffx focus-audio:` lines in the log).
 tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
 ```
 
+## In the background (lane B61)
+
+Settings › Display › "In the background": **Save power** (the default) or **Full speed**; `--background=full|save` for
+one run. With Save power, Unity's frame is paced down while the window isn't in front, and only the frame: the game runs
+on its own thread in the native core, its mix is pulled on Unity's audio thread, and the autosave is the game's, so game
+time, music, ambience, a movie's sound and the autosave keep their pace.
+
+- **Minimized or hidden:** the player loop runs at 10 Hz and draws one picture a second (`OnDemandRendering`; 30 Hz,
+  still one picture a second, while a movie is open, whose decoder Unity's frame paces).
+- **Behind another window:** at most 30 fps, VSync off.
+- **Focused:** the player's frame limit and VSync, untouched. Coming back restores them in the same frame; no resolution
+  is changed, so there is nothing to flash, and the last picture stays up until the next one.
+
+`BackgroundPower` decides; `WindowWatch` reads the window's state on its own thread every 250 ms (100 ms while hidden):
+on X11 and XWayland a private xcb connection reads the window's `WM_STATE` (Iconic) and `_NET_WM_STATE_HIDDEN`, and the
+root's `_NET_ACTIVE_WINDOW`; on Windows `IsIconic` and the foreground window. A native Wayland window
+(`-force-wayland`, x-left's Vulkan runs) can't be read: there only Unity's focus counts, so minimized runs as
+"behind another window" (30 fps). Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
+the window system says the window is active, and never within 2 s of a key, click, pad button or stick in the window
+(the KDE focus flaps of lane B20). A frame limit or VSync another part of FFXU sets (a bench, a check) while focused
+becomes the pace to come back to. A "focus gained" or a key restores at once. Self-checks, benches and picture
+checks (`--look-bench`, `--map-bench`, `--screen-bench`, `--look-test`, ...), `--assume-focus` runs, the editor and
+batch mode never throttle unless the run passes `--background=` or
+`--selftest-background` (an unknown `--background=` value is ignored with a warning). The log's `ffx: background:` lines give each change.
+
+`--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--background-seconds=S]
+[--background-sim]` (a windowed run on x-left, no `--assume-focus`) measures S seconds (30) each of focused, unfocused
+(focus lost through GameHost, the window system set to "another window active") and minimized (the player asks the
+window manager to iconify its own window, as `xdotool windowminimize` does, and the watch must see it; simulated when it
+can't, or with `--background-sim`; the PASS line says which), then restores it. Each phase (`ffx background: phase`)
+logs the process's CPU from `/proc/self/stat` (% of a core) and its busiest threads, frames and pictures a second, the
+main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time, the game's
+update rate and clock, and the mix pulled a second, with wall-clock stamps to match the GPU log. With Save power it
+fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate,
+clock or mix moves more than 2% from focused, underruns appear, the first picture after the restore isn't the next
+frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at least 5 ms) of the change,
+or a real restore is seen later than 400 ms after asking. The PASS line names the minimize (real or simulated), the
+restore's delays, and whether the mix was checked (not under `--mute`, where the mix isn't pulled). With
+`--background=full` it only measures (the "before").
+
+```
+tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
+tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --background=full
+```
+
 ## Characters ready before a room shows
 
 A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.
