@@ -164,9 +164,10 @@ namespace FFXU.Runtime.SelfTests
                     : "panel=none";
                 string shortText = clean.Length > 72 ? clean.Substring(0, 72) : clean;
                 string summary = string.Format(CultureInfo.InvariantCulture,
-                    "state={0} mode=0x{1:x2} flags=0x{2:x4} capXY=({3},{4}) choice={5} frame=(known={6} kind={7} state={8} open={9:F2} albhed={10}) {11} text=\"{12}\"",
+                    "state={0} mode=0x{1:x2} flags=0x{2:x4} capXY=({3},{4}) choice={5} frame=(known={6} kind={7} state={8} open={9:F2} albhed={10} anchor={11} pos=({12},{13}) rect=({14:F1},{15:F1},{16:F1},{17:F1})) {18} text=\"{19}\"",
                     m.State, m.Mode, m.Flags, m.X, m.Y, m.Choice,
-                    f.Known, f.Kind, f.State, f.Openness, f.AlBhed, bounds, shortText);
+                    f.Known, f.Kind, f.State, f.Openness, f.AlBhed, f.Anchor, f.PosX, f.PosY,
+                    f.RectX0, f.RectY0, f.RectX1, f.RectY1, bounds, shortText);
 
                 if (!_lastLogged.TryGetValue(m.Window, out var prev) || prev != summary)
                 {

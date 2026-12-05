@@ -118,20 +118,70 @@ namespace FFXU.Tests
             BitConverter.GetBytes(77u).CopyTo(bytes, 0);
             BitConverter.GetBytes(0x0102_0304u).CopyTo(bytes, 4);
             bytes[8] = 1;
-            int w = 12 + 3 * 12;
+            int w = 12 + 3 * MessageWindows.WindowStride;
             bytes[w] = 1; bytes[w + 1] = 1;
             BitConverter.GetBytes((short)2).CopyTo(bytes, w + 2);
             BitConverter.GetBytes((ushort)3).CopyTo(bytes, w + 4);
+            BitConverter.GetBytes((ushort)4).CopyTo(bytes, w + 6);
             BitConverter.GetBytes(0.25f).CopyTo(bytes, w + 8);
+            BitConverter.GetBytes((short)256).CopyTo(bytes, w + 12);
+            BitConverter.GetBytes((short)448).CopyTo(bytes, w + 14);
+            BitConverter.GetBytes(80f).CopyTo(bytes, w + 16);
+            BitConverter.GetBytes(340f).CopyTo(bytes, w + 20);
+            BitConverter.GetBytes(432f).CopyTo(bytes, w + 24);
+            BitConverter.GetBytes(396f).CopyTo(bytes, w + 28);
             var windows = new MessageWindows();
             Assert.That(windows.Parse(bytes), Is.True);
             Assert.That(windows.Update, Is.EqualTo(77));
             Assert.That(windows.AlBhedLetters, Is.EqualTo(0x0102_0304u));
             Assert.That(windows.AlBhedForced, Is.True);
             var f = windows.Frames[3];
-            Assert.That((f.Known, f.AlBhed, f.Kind, f.State, f.Openness), Is.EqualTo((true, true, (short)2, (ushort)3, 0.25f)));
+            Assert.That((f.Known, f.AlBhed, f.Kind, f.State, f.Anchor, f.Openness), Is.EqualTo((true, true, (short)2, (ushort)3, (ushort)4, 0.25f)));
+            Assert.That((f.PosX, f.PosY), Is.EqualTo(((short)256, (short)448)));
+            Assert.That((f.RectX0, f.RectY0, f.RectX1, f.RectY1), Is.EqualTo((80f, 340f, 432f, 396f)));
+            Assert.That(f.HasRect, Is.True);
             Assert.That(windows.Frames[2].Known, Is.False);
+            Assert.That(windows.Frames[2].HasRect, Is.False);
             Assert.That(windows.Parse(new byte[10]), Is.False);
+        }
+
+        [Test]
+        public void BattleWindowFramePlacementHonoursTheGamesRectAndAnchor()
+        {
+            var view = new UnityEngine.Vector2(1280, 720);
+            var size = new UnityEngine.Vector2(360, 100);
+            // TODrawAMES_EVJIMAKU: bottom-centred subtitle (anchor 4, rect centred at x=256, near bottom of 512x416)
+            var sub = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 96, 352, 416, 396, 4);
+            Assert.That(sub.x, Is.EqualTo(640 - 180).Within(0.5f), "horizontally centred");
+            Assert.That(sub.y, Is.GreaterThan(550f), "near the bottom, not top-left");
+            Assert.That(sub.y + size.y, Is.LessThanOrEqualTo(view.y - 8 + 0.01f), "clamped inside bottom margin");
+
+            // TODrawAMES_CENTERMES: centred on screen (anchor 4, rect centred at 256, 208)
+            var mid = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 128, 178, 384, 238, 4);
+            Assert.That(mid.x, Is.EqualTo(640 - 180).Within(0.5f));
+            Assert.That(mid.y, Is.EqualTo(360 - 50).Within(0.5f));
+
+            // TODrawAMES with explicit anchors 0..3: TL, BL, TR, BR
+            var tl = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 64, 52, 256, 156, 0);
+            Assert.That(tl.x, Is.EqualTo(64f / 512f * 1280f).Within(0.5f));
+            Assert.That(tl.y, Is.EqualTo(52f / 416f * 720f).Within(0.5f));
+
+            var bl = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 64, 156, 256, 260, 1);
+            Assert.That(bl.x, Is.EqualTo(64f / 512f * 1280f).Within(0.5f));
+            Assert.That(bl.y + size.y, Is.EqualTo(260f / 416f * 720f).Within(0.5f));
+
+            var tr = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 256, 52, 448, 156, 2);
+            Assert.That(tr.x + size.x, Is.EqualTo(448f / 512f * 1280f).Within(0.5f));
+            Assert.That(tr.y, Is.EqualTo(52f / 416f * 720f).Within(0.5f));
+
+            var br = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 256, 156, 448, 260, 3);
+            Assert.That(br.x + size.x, Is.EqualTo(448f / 512f * 1280f).Within(0.5f));
+            Assert.That(br.y + size.y, Is.EqualTo(260f / 416f * 720f).Within(0.5f));
+
+            // Clamping: an edge rect never leaves the viewport (8 px margin)
+            var clamped = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 0, 0, 20, 20, 4);
+            Assert.That(clamped.x, Is.EqualTo(8f));
+            Assert.That(clamped.y, Is.EqualTo(8f));
         }
 
         [Test]

@@ -447,11 +447,20 @@ pub(crate) struct WindowFrame {
     pub(crate) known: bool,
     pub(crate) kind: i16,
     pub(crate) state: u16,
+    /// Anchor from `g_MsgWindows[i] +0x18` (0 top-left, 1 bottom-left,
+    /// 2 top-right, 3 bottom-right, 4 centre; `TOSetMessageWindowPosition`).
+    pub(crate) anchor: u16,
     /// How much of the window the game draws: the drawn rectangle's area
     /// over the rectangle's (0..=1).
     pub(crate) openness: f32,
     /// An Al Bhed window (`g_MsgWindows[i] +0x10` is 0x4000).
     pub(crate) albhed: bool,
+    /// Requested position from `g_MsgWindows[i] +0x14/+0x16`.
+    pub(crate) pos_x: i16,
+    pub(crate) pos_y: i16,
+    /// The TO window's full rectangle `(x0, y0, x1, y1)` in PS2 512x416
+    /// screen coordinates (`g_Windows[i] +0x28..=+0x34`).
+    pub(crate) rect: [f32; 4],
 }
 
 /// The Al Bhed letters in effect: bit `n` the `n`th letter of the alphabet
@@ -488,6 +497,11 @@ fn window_frame(mem: &Overlay<'_>, window: u32) -> WindowFrame {
     let message: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
     if message != 0 && mapped(message, 0x12) {
         frame.albhed = mem.read::<u16>(message + 0x10) == 0x4000;
+        if mapped(message, 0x1a) {
+            frame.pos_x = mem.read(message + 0x14);
+            frame.pos_y = mem.read(message + 0x16);
+            frame.anchor = mem.read(message + 0x18);
+        }
     }
     let w: u32 = mem.read(TO_WINDOWS + window * 4);
     if w == 0 || !mapped(w, 0x58) || mem.read::<u16>(w) == 0 {
@@ -501,6 +515,7 @@ fn window_frame(mem: &Overlay<'_>, window: u32) -> WindowFrame {
         return frame;
     };
     frame.known = true;
+    frame.rect = rect;
     frame.openness = match frame.state {
         2 => 1.0,
         1 | 3 => share,
