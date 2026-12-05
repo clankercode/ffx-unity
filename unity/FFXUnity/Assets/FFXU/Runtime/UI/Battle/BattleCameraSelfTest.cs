@@ -67,6 +67,10 @@ namespace FFXU.Runtime.UI.Battle
         private Gamepad? _testPad;
         /// <summary>Steps that arrived after the key or the pad's L3 was pressed on a device the check added.</summary>
         private int _byDevice;
+        /// <summary>How the Input System treated the background before the check (it is put back when the check ends).</summary>
+        private InputSettings.BackgroundBehavior _background;
+        /// <summary>Once, while a step asked on a device of the check's has not arrived: what became of the device.</summary>
+        private string _deviceNote = "";
         private float _drawnMin = float.MaxValue, _drawnMax;
         private uint _lastUpdate, _restores;
         private string _lastKey = "", _shotDir = "", _clipDir = "", _tag = "", _look = "remastered", _menuSeen = "";
@@ -89,6 +93,12 @@ namespace FFXU.Runtime.UI.Battle
             _started = _updateAt = _stepAt = Time.realtimeSinceStartupAsDouble;
             _look = GameSettings.ForceClassic ? "classic" : "remastered";
             _tag = GameSettings.Arg("camera-tag") ?? "";
+            // The window can lose the desktop's focus while the check runs (2026-12-06: two other players opened beside
+            // it on x-left, and the first run failed at its first step). The Input System then disables its devices, and
+            // the key and the pad's L3 pressed on the check's devices never arrive. For the check they arrive as a focused
+            // player's do: FFXU's --assume-focus keeps the toolbar looking, and this keeps the Input System listening.
+            _background = InputSystem.settings.backgroundBehavior;
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             // the cost check: 2 to 40 s a phase (8)
             if (GameSettings.Arg("camera-cost") != null)
                 _costSeconds = Math.Clamp(double.TryParse(GameSettings.Arg("camera-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ? seconds : 8, 2, 40);
@@ -103,7 +113,11 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
 
-        private void OnDestroy() => _clip?.Close();
+        private void OnDestroy()
+        {
+            _clip?.Close();
+            InputSystem.settings.backgroundBehavior = _background;
+        }
 
         private void LateUpdate()
         {
@@ -263,9 +277,17 @@ namespace FFXU.Runtime.UI.Battle
             int place = _want < 0 ? c.GameShot : _want;
             if (c.Pick != _want || c.Pending || c.Showing != place)
             {
-                Progress($"step to {_want}: pick {c.Pick}, pending {c.Pending}, showing {c.Showing}", now, StallSeconds);
+                if (_deviceNote.Length == 0 && (_testKeys != null || _testPad != null))
+                {
+                    bool keys = _testKeys != null, pad = _testPad != null;
+                    _deviceNote = keys
+                        ? $"; the key on the check's keyboard (enabled {_testKeys!.enabled}, current {Keyboard.current == _testKeys}, the window focused {Application.isFocused})"
+                        : $"; L3 on the check's pad (enabled {_testPad!.enabled}, current {Gamepad.current == _testPad}, the window focused {Application.isFocused})";
+                }
+                Progress($"step to {_want}: pick {c.Pick}, pending {c.Pending}, showing {c.Showing}{_deviceNote}", now, StallSeconds);
                 return false;
             }
+            _deviceNote = "";
             Arrived(s, c, bar, verify);
             if (_finish) return false;
             if (_testKeys != null || _testPad != null) { _byDevice++; DropDevices(); }
