@@ -312,6 +312,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     gradient. Win any fight in Besaid and watch the results open and close (no flash on closing).
     Result:
 
+48. **Sensor and Scan in battle** (your request; lane B48; landed ad86671; in the first build after 045). With
+    Sensor (Wakka's or Tidus's Sensor weapon, or Valefor) aiming at a fiend shows its HP in the target row, and a
+    panel shows its weaknesses, statuses and the game's help line. After Kimahri's Scan, a popup shows HP, Strength,
+    Magic, the four elements and immunities, and that fiend keeps showing its HP when aimed at. Without Sensor
+    nothing is shown. Try a fight with and without a Sensor weapon (your save 51 has one), and Scan a fiend.
+    Result:
+
 ## Done
 
 (None yet.)
