@@ -1,0 +1,215 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks.Foliage
+{
+    /// <summary>What the rules make of one of a room's materials (lane R6).</summary>
+    public enum FoliageKind
+    {
+        None = 0,
+        /// <summary>A cut card of leaves: a bush, a creeper, a broad leaf, a coral-like water plant.</summary>
+        Leaf = 1,
+        /// <summary>A cut, upright card of blades: a grass tuft, reeds.</summary>
+        Grass = 2,
+        /// <summary>A cut, two-sided, dry or brown palm leaf.</summary>
+        Frond = 3,
+        /// <summary>A level, uncut ground surface whose texture is mostly green: where generated grass may grow.</summary>
+        Ground = 4,
+    }
+
+    /// <summary>What a material does and what its texture looks like: the rules' input.</summary>
+    public struct FoliageMeasures
+    {
+        /// <summary>Alpha-tested, or blended with depth written (a surface that blends only to soften its edge).</summary>
+        public bool Cut;
+        public bool TwoSided, Water;
+        /// <summary>The share of the texture the cut removes.</summary>
+        public float CutShare;
+        /// <summary>Kept texels next to a cut one, over the square root of the kept area: long broken edges score high.</summary>
+        public float Ragged;
+        /// <summary>The share of kept texels that are green (hue 70-170°), and green or yellow-green (45-170°).</summary>
+        public float GreenShare, YellowGreenShare;
+        /// <summary>The kept texels' mean colour's saturation (0..1).</summary>
+        public float Saturation;
+        /// <summary>The area-weighted share of the material's faces that stand upright (a level normal).</summary>
+        public float UprightShare;
+        /// <summary>The height of the material's geometry, metres (the game's map units).</summary>
+        public float Height;
+        public int Triangles;
+        /// <summary>The faces' area so far (twice the area, in mesh units squared): weights the upright share.</summary>
+        public float Area;
+    }
+
+    /// <summary>
+    /// The rules that recognise foliage in any room, from what a material does and what its texture looks like, never
+    /// from a list of the game's files. <c>tools/foliage-census.py</c> applies the same thresholds offline; keep them
+    /// in step.
+    /// </summary>
+    public static class FoliageRules
+    {
+        public const float MinCutShare = .15f, MinRagged = 3, MinGreenish = .35f, GrassUpright = .6f, GrassGreenish = .6f,
+            GrassMaxHeight = 25, FrondSaturation = .25f, GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f,
+            GroundMaxUpright = .35f;
+
+        public static FoliageKind Classify(in FoliageMeasures m)
+        {
+            if (m.Water || m.Triangles == 0) return FoliageKind.None;
+            if (m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged && m.YellowGreenShare > MinGreenish)
+                return m.UprightShare > GrassUpright && m.Height < GrassMaxHeight && m.YellowGreenShare > GrassGreenish ? FoliageKind.Grass : FoliageKind.Leaf;
+            if (m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged && m.TwoSided && m.Saturation > FrondSaturation)
+                return FoliageKind.Frond;
+            if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright)
+                return FoliageKind.Ground;
+            return FoliageKind.None;
+        }
+
+        /// <summary>
+        /// The texture's measures from a small copy of it (<paramref name="size"/> x <paramref name="size"/> texels,
+        /// row by row, as stored: the game's textures are not sRGB-decoded). <paramref name="cutoff"/> is the alpha
+        /// the cut keeps (0..1).
+        /// </summary>
+        public static void MeasureTexture(Color32[] texels, int size, float cutoff, ref FoliageMeasures m)
+        {
+            int n = size * size;
+            if (texels.Length < n || n == 0) return;
+            byte cut = (byte)Mathf.Clamp(Mathf.RoundToInt(cutoff * 255), 1, 255);
+            int kept = 0, edge = 0, green = 0, yellow = 0;
+            float r = 0, g = 0, b = 0;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    var c = texels[y * size + x];
+                    if (c.a < cut) continue;
+                    kept++;
+                    if (x + 1 < size && texels[y * size + x + 1].a < cut || x > 0 && texels[y * size + x - 1].a < cut
+                        || y + 1 < size && texels[(y + 1) * size + x].a < cut || y > 0 && texels[(y - 1) * size + x].a < cut) edge++;
+                    Color.RGBToHSV(c, out float h, out float s, out float v);
+                    float hue = h * 360;
+                    if (s > .18f && v > .08f)
+                    {
+                        if (hue >= 70 && hue < 170) green++;
+                        else if (hue >= 45 && hue < 70) yellow++;
+                    }
+                    r += c.r; g += c.g; b += c.b;
+                }
+            m.CutShare = 1 - kept / (float)n;
+            m.Ragged = edge / Mathf.Sqrt(Mathf.Max(1, kept));
+            int k = Mathf.Max(1, kept);
+            m.GreenShare = green / (float)k;
+            m.YellowGreenShare = (green + yellow) / (float)k;
+            Color.RGBToHSV(new Color(r / k / 255, g / k / 255, b / k / 255), out _, out float sat, out _);
+            m.Saturation = sat;
+        }
+
+        /// <summary>The upright share, the height and the triangle count of a set of triangles (any space; y is up).</summary>
+        public static void MeasureShape(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, float scale, ref FoliageMeasures m)
+        {
+            double upright = 0, area = 0;
+            float lo = float.PositiveInfinity, hi = float.NegativeInfinity;
+            for (int t = 0; t + 2 < indices.Count; t += 3)
+            {
+                var a = positions[indices[t]]; var b = positions[indices[t + 1]]; var c = positions[indices[t + 2]];
+                var n = Vector3.Cross(b - a, c - a);
+                float s = n.magnitude;
+                if (s <= 0) continue;
+                m.Triangles++;
+                area += s;
+                upright += s * (1 - Mathf.Abs(n.y) / s);
+                lo = Mathf.Min(lo, Mathf.Min(a.y, Mathf.Min(b.y, c.y)));
+                hi = Mathf.Max(hi, Mathf.Max(a.y, Mathf.Max(b.y, c.y)));
+            }
+            if (area > 0)
+            {
+                // a material over several meshes: the shares are area-weighted over all of them
+                float before = m.UprightShare * m.Area;
+                m.Area += (float)area;
+                m.UprightShare = (before + (float)upright) / m.Area;
+                m.Height = Mathf.Max(m.Height, (hi - lo) * scale);
+            }
+        }
+
+        // ---- motion weights -----------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Per vertex: x the bend weight (0 at the plant's anchor .. 1 at its free end), y a seed per plant (0..1), z the
+        /// sway at weight 1 in world units, w the kind. A plant is a welded island of triangles. An upright island is
+        /// anchored at its lowest point; a flat or hanging one (a palm frond, a creeper on a wall) at its middle.
+        /// <paramref name="scale"/> is world units per mesh unit.
+        /// </summary>
+        public static void Weights(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, FoliageKind kind, float scale, Vector4[] into)
+        {
+            int count = positions.Count;
+            var parent = new int[count];
+            for (int i = 0; i < count; i++) parent[i] = i;
+            int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            void Join(int a, int b) { a = Find(a); b = Find(b); if (a != b) parent[a] = b; }
+            // the game splits a plant's vertices at UV seams: weld by position (a millimetre)
+            var welded = new Dictionary<(int, int, int), int>();
+            var used = new bool[count];
+            for (int t = 0; t < indices.Count; t++) used[indices[t]] = true;
+            for (int i = 0; i < count; i++)
+            {
+                if (!used[i]) continue;
+                var p = positions[i];
+                var key = (Mathf.RoundToInt(p.x * 1000), Mathf.RoundToInt(p.y * 1000), Mathf.RoundToInt(p.z * 1000));
+                if (welded.TryGetValue(key, out int other)) Join(i, other); else welded.Add(key, i);
+            }
+            for (int t = 0; t + 2 < indices.Count; t += 3) { Join(indices[t], indices[t + 1]); Join(indices[t + 1], indices[t + 2]); }
+            var islands = new Dictionary<int, Island>();
+            for (int i = 0; i < count; i++)
+            {
+                if (!used[i]) continue;
+                int root = Find(i);
+                islands.TryGetValue(root, out var s);
+                s.Add(positions[i]);
+                islands[root] = s;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                if (!used[i]) continue;
+                var s = islands[Find(i)];
+                var p = positions[i];
+                float height = s.Max.y - s.Min.y;
+                float width = Mathf.Max(s.Max.x - s.Min.x, s.Max.z - s.Min.z);
+                float w;
+                if (height >= .3f * width && height > 1e-4f)
+                    w = Mathf.Clamp01((p.y - s.Min.y) / height);
+                else
+                {
+                    var mid = s.Middle;
+                    w = Mathf.Clamp01(new Vector2(p.x - mid.x, p.z - mid.z).magnitude / Mathf.Max(width * .5f, 1e-4f));
+                }
+                // a bent end moves further than the middle of a stem
+                w = Mathf.Pow(w, 1.5f);
+                float size = Mathf.Max(height, width) * scale;
+                // grass tufts bend most for their size; big bushes sway, but less for their size
+                float amplitude = kind switch
+                {
+                    FoliageKind.Grass => Mathf.Clamp(size * .14f, .3f, 3f),
+                    FoliageKind.Frond => Mathf.Clamp(size * .06f, .3f, 4f),
+                    _ => Mathf.Clamp(size * .05f, .2f, 3f),
+                };
+                var c = s.Middle;
+                float seed = Frac(Mathf.Sin(c.x * 12.9898f + c.y * 78.233f + c.z * 37.719f) * 43758.5453f);
+                into[i] = new Vector4(w, seed, amplitude, (float)kind);
+            }
+        }
+
+        private static float Frac(float x) => x - Mathf.Floor(x);
+
+        private struct Island
+        {
+            public Vector3 Min, Max, Sum;
+            public int Count;
+            public Vector3 Middle => Count > 0 ? Sum / Count : Vector3.zero;
+            public void Add(Vector3 p)
+            {
+                if (Count == 0) { Min = Max = p; }
+                else { Min = Vector3.Min(Min, p); Max = Vector3.Max(Max, p); }
+                Sum += p; Count++;
+            }
+        }
+    }
+}

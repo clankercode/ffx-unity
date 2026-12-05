@@ -75,6 +75,11 @@ namespace FFXU.Runtime
         // the game's own behaviour whatever this says). Command line: --ragdolls=on|off.
         public bool Ragdolls = true;
 
+        // Lane R6 (foliage): "Foliage: Off / Low / High" on the Graphics page. The Remastered look's wind, leaf shading
+        // and generated grass (Looks.Foliage.FoliageRuntime); --look=classic keeps the game's own plants whatever this
+        // says. Command line: --foliage=off|low|high (on = high).
+        public Looks.Foliage.FoliageQuality Foliage = Looks.Foliage.FoliageQuality.High;
+
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
         public bool AnywhereSaves = true;
