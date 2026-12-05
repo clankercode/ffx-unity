@@ -149,6 +149,23 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=52 --language=e
 
 Measure frame rates with a GPU run on test-box (the plain `run` above): hidden runs share the GPU, so their frame rates say nothing.
 
+## Game frames at speed
+
+`--selftest-game-frames=DIR` (with `--devsave=N`) records what every drawn frame showed at each game speed and frame rate cap, to see what steps above ×1. A battle from developer save 7 at each speed:
+
+```sh
+tools/test-box.sh (not published) run --timeout 330 -- --devsave=7 --language=en --assume-focus --selftest-timeout=310 \
+  --selftest-game-frames=ab1 --frames-seconds=4 --frames-clip=180 \
+  --frames-plan=7b@1@60,7b@2@60,7b@4@120
+tools/test-box.sh (not published) fetch <stamp>/data/ab1
+```
+
+- `--frames-plan` lists runs as `save[b]@speed@fps`: it loads each developer save, `b` starts a fresh battle there (Besaid's 3,0,0, which `--frames-battle=F,G,N` changes). Without a plan, `--frames-speeds`, `--frames-fps`, `--frames-walk` (rooms as in the room animation check) and `--frames-battle` set one save's runs.
+- `DIR/LABEL.csv` has one row per drawn frame: the update drawn and the newest, the blend alpha, logic ticks, the effect capture shown (update, draws, vertices, centre, UV sum, texture hash), the game clock, texture animation frames, camera, a character and a bone, map objects moved, cuts and characters blended.
+- The summary line per run gives updates per drawn frame, effect captures drawn of those made, effect texture frames skipped, how often each track stood still while moving (the step measure: a track that moves every other frame is still in half its moving frames), logic ticks per update, the host's update time (mean and p95), and the speed asked, running and the game clock's rate.
+- `--frames-clip=N` keeps the last N frames as pictures, at half size (`--frames-clip-scale=1` for full size); with `dt` 16.7 ms apart they encode at real speed with `ffmpeg -framerate 60`.
+- Measure on test-box with the GPU shared, or `--exclusive` (at most 300 s) for a cost figure.
+
 ## Sound buses at game speed
 
 The game's mix comes out one bus at a time: music, ambience (a `loop`-group event whose wave loops: the game's own loop test), voice, effects and the movie's stream (the carried patch `docs/upstream/ffx-sound-mix-buses.patch`). Above 1× the music and ambience buses mix `1600 / speed` frames an update and play in real time, at their own tempo and pitch, unless Settings > Audio's "Music speed" or "Ambience speed" is "Game speed". Voice, effects and the movie are time-stretched to the game's speed, one stretch each (`native/ffx-unity-core/src/buses.rs`). `--selftest-audio` checks them:
