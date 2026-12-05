@@ -90,17 +90,38 @@ namespace FFXU.Runtime.Cameras
 
         internal const string Section = "Camera";
         private const float DefaultHeight = 18, FreeSpeed = 60, FastFactor = 4, LookDegreesPerPixel = .14f, PadLookDegrees = 150;
-        private const float MinZoom = .45f, MaxZoom = 2.6f, ThirdFov = 50, FirstFov = 70, SettleSeconds = .5f;
+        private const float MinZoom = ThirdPersonView.MinZoom, MaxZoom = ThirdPersonView.MaxZoom, ThirdFov = 50, FirstFov = 70, SettleSeconds = .5f;
         private const float MinPitch = -35, MaxPitch = 75;
-        /// <summary>The third-person boom at zoom 1, in leader heights (3.2 at first; the owner asked for 3× that,
-        /// 2026-12-05). The room's walls and scenery still pull it in.</summary>
-        internal const float ThirdBoomHeights = 9.6f;
+        /// <summary>The third-person boom at zoom 1, in leader heights (3.2 at first; the owner asked for 3× that, then
+        /// a third of that again, 2026-12-05 evening: "it's very far away a lot of the time"). The distance row and the
+        /// wheel take it from 0.45× to 10×.</summary>
+        internal const float ThirdBoomHeights = 3.2f;
         /// <summary>
         /// The third-person boom also stops at the walkable floor's edge (the walk mesh), not only at the room's own
         /// scenery. Off by default (owner, 2026-12-05: "yes, we'll correct issues later if they arise"): on narrow paths
         /// the floor's edge kept the camera within about 2 body heights. The operations menu's Camera section toggles it.
         /// </summary>
         internal static bool StopAtFloorEdge;
+        /// <summary>
+        /// The camera lock (lane B41, Tab in Third and First person; owner, 2026-12-05 evening). Off (the default):
+        /// the game's camera takes over for cutscenes and talks, and the cursor is free while something can be clicked
+        /// (a choice, the cloister skip's offer). On: the own camera stays through them and the cursor stays locked
+        /// (E/Q answer). Kept for the session, as the mode is.
+        /// </summary>
+        internal static bool CameraLocked;
+        /// <summary>
+        /// Scenery between the third-person camera and the leader (lane B41; owner, 2026-12-05: "3rd person camera
+        /// colliding with geometry is ... quite distracting"): see-through (the default, <see cref="SeeThroughFade"/>)
+        /// or the boom pulled in in front of it (as before). Either way the boom keeps clear of the floor below it.
+        /// </summary>
+        internal static bool PullInAtScenery;
+        /// <summary>For the self-check: false draws the same frame without the fade (its before-and-after).</summary>
+        internal static bool SeeThroughForTest = true;
+        /// <summary>The third-person boom's pivot (the leader's upper chest, smoothed), for the self-check.</summary>
+        internal Vector3 Pivot => _pivot;
+        private static readonly string[] SceneryChoices = { "See through", "Pull the camera in" };
+        /// <summary>The cursor is free for a click now (a choice or an offer is up, the lock off).</summary>
+        internal bool CursorFreed { get; private set; }
         private readonly object _pauseOwner = new object();
         private bool _holding, _locked;
         private Vector3 _freePosition, _pivot, _eye;
@@ -114,9 +135,11 @@ namespace FFXU.Runtime.Cameras
         /// <summary>How far the room's scenery pulls the third-person boom in now (units).</summary>
         public float BoomPulledIn { get; private set; }
         /// <summary>Whether the room's scenery stands between the drawn camera and the leader's chest (for the self-check).</summary>
-        internal bool SceneryInTheWay(Camera camera) => _room.Blocks(LeaderPosition + Vector3.up * (LeaderHeight * .6f), camera.transform.position);
+        internal bool SceneryInTheWay(Camera camera) => _room.Blocks(Chest, camera.transform.position);
+        /// <summary>The room's first hit on the line from the camera to the leader's chest, for the self-check.</summary>
+        internal bool SceneryHit(Camera camera, out Vector3 point) => _room.FirstHit(camera.transform.position, Chest, out point);
         internal bool RoomCollidersReady => _room.Ready;
-        private float _yaw, _pitch = 15, _zoom = 1, _freeFov = 60;
+        private float _yaw, _pitch = 15, _zoom = 1, _freeFov = 60, _freeFovWanted = 60;
         private bool _hasPivot, _hasEye;
         private CameraMode _was = CameraMode.Game;
         private double _clearSince = -1;
@@ -138,8 +161,16 @@ namespace FFXU.Runtime.Cameras
             Instance = this;
             OperationRows.Remove(Section);
             OperationRows.Add(Section, "Mode", ReadMode, direction => Ask((CameraMode)(((int)Asked + Math.Sign(direction) + 4) % 4)));
-            OperationRows.Number(Section, "Third-person distance", () => _zoom, v => _zoom = v, MinZoom, MaxZoom, .15f, "0.00", "×");
+            // lane B41: 0.45× to 10×, in steps that grow with the distance (about 15% each)
+            OperationRows.Add(Section, "Third-person distance", () => _zoom.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "×",
+                direction => _zoom = ThirdPersonView.StepZoom(_zoom, direction));
             OperationRows.Toggle(Section, "Boom stops at the floor's edge", () => StopAtFloorEdge, v => StopAtFloorEdge = v);
+            OperationRows.Choice(Section, "Scenery in the way", SceneryChoices, () => PullInAtScenery ? 1 : 0, v => PullInAtScenery = v == 1);
+            OperationRows.Add(Section, "Camera lock (Tab)", () => CameraLocked ? "Locked: scenes don't take over" : "Off: scenes take over",
+                _ => SetLock(!CameraLocked));
+            // lane B41: the Free camera's field of view (it starts at the game camera's each time Free is entered)
+            OperationRows.Number(Section, "Free camera field of view", () => _freeFovWanted, v => _freeFovWanted = v,
+                ThirdPersonView.MinFov, ThirdPersonView.MaxFov, ThirdPersonView.FovStep, "0", "°");
         }
 
         private string ReadMode()
@@ -158,9 +189,9 @@ namespace FFXU.Runtime.Cameras
             Debug.Log($"ffx cameras: mode {CameraMath.Names[(int)mode]} asked");
             OperationRows.Say(mode switch
             {
-                CameraMode.Free => "Free camera: the game is held. WASD move, Q/E down and up, the mouse looks, Shift is faster.",
-                CameraMode.Third => "Third person: the mouse or right stick orbits, the wheel zooms; walk as usual.",
-                CameraMode.First => "First person: the mouse or right stick looks; walk as usual.",
+                CameraMode.Free => "Free camera: the game is held. WASD move, Q/E down and up, the mouse looks, the wheel zooms, Shift is faster.",
+                CameraMode.Third => "Third person: the mouse or right stick orbits, the wheel zooms; WASD walk. E confirm, Q cancel, R menu, Tab locks the camera.",
+                CameraMode.First => "First person: the mouse or right stick looks; WASD walk. E confirm, Q cancel, R menu, Tab locks the camera.",
                 _ => "The game's camera.",
             });
         }
@@ -172,6 +203,15 @@ namespace FFXU.Runtime.Cameras
         }
 
         private void OnApplicationFocus(bool focused) { if (!focused) Lock(false); }
+
+        /// <summary>Turns the camera lock on or off and says which (Tab, the operations menu's row).</summary>
+        internal static void SetLock(bool on)
+        {
+            CameraLocked = on;
+            Debug.Log($"ffx cameras: camera lock {(on ? "on" : "off")}");
+            OperationRows.Say(on ? "Camera locked: Tab to let scenes take over." : "Camera follows scenes: Tab to lock.");
+            CameraNotice.Show(on ? "Camera locked: Tab to let scenes take over" : "Camera follows scenes: Tab to lock");
+        }
 
         /// <summary>The mode was decided this frame (<see cref="Update"/>): <see cref="LateUpdate"/> places the camera.</summary>
         private bool _decided, _freeFromCamera;
@@ -196,6 +236,10 @@ namespace FFXU.Runtime.Cameras
                 if (Drawn != CameraMode.Game) { Leave(CameraMode.Game); Drawn = CameraMode.Game; _clearSince = -1; }
                 return;
             }
+            // lane B41: Tab and E/Q/R are FFXU's while Third or First is asked (drawn or waiting on a scene)
+            GameInput.OwnModeKeys = Asked is CameraMode.Third or CameraMode.First;
+            if (GameInput.OwnModeKeys && host.Focused && !host.Captured && !OperationsMenu.Open && Keyboard.current is { } keys && keys.tabKey.wasPressedThisFrame)
+                SetLock(!CameraLocked);
             if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { CostMs = 0; return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             var view = host.View;
@@ -212,8 +256,8 @@ namespace FFXU.Runtime.Cameras
                 Leader = leader,
             };
             double now = Time.realtimeSinceStartupAsDouble;
-            var effective = CameraMath.Settled(Asked, CameraMath.Effective(Asked, scene), now, SettleSeconds, ref _clearSince);
-            var why = CameraMath.Effective(Asked, scene) != Asked ? Why(scene) : effective != Asked ? "settling" : "";
+            var effective = CameraMath.Settled(Asked, CameraMath.Effective(Asked, scene, CameraLocked), now, SettleSeconds, ref _clearSince);
+            var why = CameraMath.Effective(Asked, scene, CameraLocked) != Asked ? Why(scene) : effective != Asked ? "settling" : "";
             if (why != Suspended && why != "settling")
                 Debug.Log(why.Length > 0 ? $"ffx cameras: {CameraMath.Names[(int)Asked]} gives way to the game's camera: {why}" : $"ffx cameras: {CameraMath.Names[(int)Asked]} may come back");
             Suspended = why;
@@ -232,7 +276,7 @@ namespace FFXU.Runtime.Cameras
             {
                 var t = camera.transform;
                 var e = t.rotation.eulerAngles;
-                _freePosition = t.position; _yaw = e.y; _pitch = Normal(e.x); _freeFov = camera.fieldOfView;
+                _freePosition = t.position; _yaw = e.y; _pitch = Normal(e.x); _freeFov = _freeFovWanted = camera.fieldOfView;
             }
             _freeFromCamera = false;
             float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
@@ -240,7 +284,12 @@ namespace FFXU.Runtime.Cameras
             // the save screens, name entry, the room map, this menu): otherwise the cursor stays free for that screen
             bool input = host.Focused && !host.Captured && !OperationsMenu.Open && UI.Ui.Instance?.Pause.Blocking != true
                 && UI.Ui.Instance?.NameEntry?.Open != true && !MapView.Active;
-            Lock(input && effective != CameraMode.Game);
+            // lane B41: with the camera lock off, a choice window or the cloister skip's offer frees the cursor to click
+            var ui = UI.Ui.Instance;
+            bool clickable = ui != null && (ui.Messages?.Choices != null || ui.Cloister?.OfferVisible == true);
+            bool own = input && effective != CameraMode.Game;
+            CursorFreed = own && !CameraMath.CursorLocked(true, CameraLocked, clickable);
+            Lock(own && !CursorFreed);
             switch (effective)
             {
                 case CameraMode.Free: Free(camera, dt, input); break;
@@ -390,7 +439,7 @@ namespace FFXU.Runtime.Cameras
                 GameInput.BlockHeldInput();
             }
             if (next != CameraMode.First) Unhide();
-            if (next != CameraMode.Third) { _room.Clear(); _hasBoom = false; BoomPulledIn = 0; }
+            if (next != CameraMode.Third) { _room.Clear(); _hasBoom = false; BoomPulledIn = 0; SeeThroughFade.Off(); }
             if (next is not (CameraMode.Third or CameraMode.First)) GameInput.Turn = GameInput.TurnIdentity;
             if (next == CameraMode.Game) Lock(false);
             _was = next;
@@ -441,6 +490,8 @@ namespace FFXU.Runtime.Cameras
                     move.y += (k.eKey.isPressed ? 1 : 0) - (k.qKey.isPressed ? 1 : 0);
                     fast = k.shiftKey.isPressed;
                 }
+                // lane B41: the wheel narrows or widens the view (owner, 2026-12-05: "in freecam, scrolling should change FoV")
+                if (Mouse.current is { } mouse && mouse.scroll.ReadValue().y is var wheel && wheel != 0) _freeFovWanted = ThirdPersonView.WheelFov(_freeFovWanted, wheel);
                 if (Gamepad.current is { } pad)
                 {
                     var l = pad.leftStick.ReadValue();
@@ -453,6 +504,7 @@ namespace FFXU.Runtime.Cameras
                 float speed = FreeSpeed * Mathf.Max(1, LeaderHeight / DefaultHeight) * (fast ? FastFactor : 1);
                 _freePosition += (rotation * new Vector3(0, 0, move.z) + flat * new Vector3(move.x, 0, 0) + Vector3.up * move.y) * speed * dt;
             }
+            _freeFov = Mathf.Lerp(_freeFov, _freeFovWanted, CameraMath.Follow(dt, .08f));
             Place(camera, _freePosition, Quaternion.Euler(_pitch, _yaw, 0), _freeFov);
         }
 
@@ -461,7 +513,7 @@ namespace FFXU.Runtime.Cameras
             if (input)
             {
                 Look(dt);
-                if (Mouse.current is { } mouse && mouse.scroll.ReadValue().y is var wheel && wheel != 0) _zoom = Mathf.Clamp(_zoom * (wheel > 0 ? .88f : 1.14f), MinZoom, MaxZoom);
+                if (Mouse.current is { } mouse && mouse.scroll.ReadValue().y is var wheel && wheel != 0) _zoom = ThirdPersonView.WheelZoom(_zoom, wheel);
             }
             EnsureWalk(s);
             float h = LeaderHeight;
@@ -483,13 +535,19 @@ namespace FFXU.Runtime.Cameras
             var at = CameraMath.ClampBoom(_pivot, wanted, _floor, StopAtFloorEdge ? 0 : float.PositiveInfinity, h * .2f, h * .6f);
             _room.Tick(StateView3D.Instance);
             float full = (at - _pivot).magnitude;
-            float reach = Mathf.Max(_room.Reach(_pivot, at, h * .12f), Mathf.Min(full, h * .3f));
+            // lane B41: see-through (the default) keeps the boom whole; the scenery in the way fades instead
+            float reach = PullInAtScenery ? Mathf.Max(_room.Reach(_pivot, at, h * .12f), Mathf.Min(full, h * .3f)) : full;
             _boom = !_hasBoom || reach < _boom ? reach : Mathf.Lerp(_boom, reach, CameraMath.Follow(dt, .35f));
             _hasBoom = true;
             BoomPulledIn = full - _boom;
             if (full > 1e-4f) at = _pivot + (at - _pivot) * (Mathf.Min(_boom, full) / full);
             Place(camera, at, Quaternion.LookRotation(_pivot - at, Vector3.up), ThirdFov);
+            if (PullInAtScenery || !SeeThroughForTest) SeeThroughFade.Off();
+            else SeeThroughFade.Set(camera, at, Chest, h);
         }
+
+        /// <summary>The leader's chest: the see-through fade's far end and the self-check's target (60% of its height).</summary>
+        internal Vector3 Chest => LeaderPosition + Vector3.up * (LeaderHeight * .6f);
 
         private void First(Camera camera, float dt, bool input, GameStateView view)
         {

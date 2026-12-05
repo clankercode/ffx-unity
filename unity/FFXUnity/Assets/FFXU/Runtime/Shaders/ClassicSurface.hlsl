@@ -4,6 +4,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+#include "SeeThrough.hlsl"
 TEXTURE2D(_Tex); SAMPLER(sampler_Tex);
 TEXTURE2D(_Tex1); SAMPLER(sampler_Tex1);
 TEXTURE2D(_Normal1); SAMPLER(sampler_Normal1);
@@ -85,6 +86,9 @@ Varyings Vert(Attributes i) {
     return o;
 }
 float4 Frag(Varyings i):SV_Target {
+#if !FFX_LAYER && !FFX_PROJECTEDLAYER
+    SeeThroughClip(i.world,i.clip); // lane B41: scenery between the third-person camera and the leader
+#endif
     float depth=-TransformWorldToView(i.world).z;
     float2 uv=i.uv.xy;
 #if FFX_UV_ANIM
