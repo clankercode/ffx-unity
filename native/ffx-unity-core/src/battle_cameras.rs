@@ -246,6 +246,13 @@ pub fn original_site() -> [u8; 6] {
     [push, 0xfb, 0xff, func, n[0], n[1]]
 }
 
+/// Whether six bytes at the site are a pick of FFXU's ([`site_bytes`]: `pushimm <id>`, three `nop`s).
+#[must_use]
+pub fn is_pick(b: &[u8; 6]) -> bool {
+    let p = site_bytes(0);
+    b[0] == p[0] && b[3..] == p[3..]
+}
+
 /// The id a pick of shot `shot` writes: its case id, or for the default an id no case tests.
 #[must_use]
 pub fn pick_id(shots: &[Shot], shot: usize) -> Option<i16> {
@@ -303,8 +310,10 @@ pub fn cases(block: &[u8], idle: &Idle) -> Vec<(i16, u32)> {
 pub struct State {
     /// The battle file's name (`<map>_<nn>`), empty outside a battle.
     pub name: String,
-    /// The formation's block address (its identity within a battle).
+    /// The formation's block address and the battle file's name as the game keeps it: a battle's identity (the
+    /// next battle's block may land at the same address when one battle follows another with no boundary between).
     pub block: u32,
+    pub scene: [u8; 9],
     /// The decoded idle entry, or why there is none.
     pub idle: Option<Idle>,
     pub why: Option<NoShots>,
@@ -504,17 +513,18 @@ pub fn apply(mem: &mut impl Mem, prev: Option<State>, moving: bool) -> Option<St
         }
         return None;
     }
+    let scene = SCENE_NAME.get(mem);
     let mut s = match prev {
-        Some(p) if p.block == block => p,
+        Some(p) if p.block == block && p.scene == scene => p,
         _ => {
             // a new battle: auto
             ask(None);
             *SERIAL.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-            let name = SCENE_NAME.get(mem);
-            let name: String = name.iter().take_while(|&&c| c != 0).map(|&c| char::from(c)).collect();
+            let name: String = scene.iter().take_while(|&&c| c != 0).map(|&c| char::from(c)).collect();
             State {
                 name,
                 block,
+                scene,
                 serial: *SERIAL.lock().unwrap_or_else(PoisonError::into_inner),
                 since_request: STALE,
                 ..State::default()
@@ -558,22 +568,33 @@ pub fn apply(mem: &mut impl Mem, prev: Option<State>, moving: bool) -> Option<St
             let bytes = site_bytes(id);
             let mut now = [0u8; 6];
             mem.read_bytes(at, &mut now);
-            if now != bytes && (now == original_site() || s.written) {
-                mem.write_bytes(at, &bytes);
-                s.writes += 1;
-                s.pending = true;
+            // written only over the game's own bytes, or over FFXU's own pick while the site carries one: the
+            // game's bytes back under a pick (the file read again) or anything else there (another's change)
+            // drops the pick, and nothing is written
+            let ours = if s.written { is_pick(&now) } else { now == original_site() };
+            if ours {
+                if now != bytes {
+                    mem.write_bytes(at, &bytes);
+                    s.writes += 1;
+                    s.pending = true;
+                }
+                if s.pick.is_none() {
+                    s.party = party;
+                }
+                s.pick = Some(k);
+                s.written = true;
+            } else {
+                ask(None);
+                s.pick = None;
+                s.written = false;
             }
-            if s.pick.is_none() {
-                s.party = party;
-            }
-            s.pick = Some(k);
-            s.written = true;
         }
         None => {
             if s.written {
                 let mut now = [0u8; 6];
                 mem.read_bytes(at, &mut now);
-                if now != original_site() {
+                // only FFXU's own pick is put back: the game's bytes are there already, or another's are left
+                if is_pick(&now) {
                     mem.write_bytes(at, &original_site());
                     s.restores += 1;
                     s.pending = true;
@@ -1155,6 +1176,59 @@ mod tests {
         let s = apply(&mut m, Some(s), false).unwrap();
         assert_eq!(s.writes, 0);
         assert_eq!(site_now(&m, &b, site), [0x11; 6]);
+        // nor at the boundaries after: the pick is dropped, not held over another's bytes
+        assert_eq!((s.pick, s.written), (None, false));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.writes, s.restores, s.written), (0, 0, false));
+        assert_eq!(site_now(&m, &b, site), [0x11; 6]);
+        // and a site changed by another under FFXU's pick is neither picked over nor "put back"
+        m.write_bytes(BLOCK + code + site, &original_site());
+        ask(Some(1));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.writes, s.written), (1, true));
+        m.write_bytes(BLOCK + code + site, &[0x22; 6]);
+        ask(Some(0));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.writes, s.pick, s.written), (1, None, false));
+        assert_eq!(site_now(&m, &b, site), [0x22; 6]);
+        ask(None);
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!(s.restores, 0);
+        assert_eq!(site_now(&m, &b, site), [0x22; 6]);
+        ask(None);
+    }
+
+    #[test]
+    fn a_battle_read_again_under_a_pick_is_never_written_over() {
+        let _l = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let (b, site, _) = besaid();
+        let mut m = game(&b, &table(), 0, 0);
+        let s = apply(&mut m, None, false).unwrap();
+        ask(Some(1));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.writes, s.written), (1, true));
+        // the same file read again into the same block (the game's bytes back): the pick is dropped, nothing
+        // written, nothing "restored"
+        let code = u32::from_le_bytes(b[0x30..0x34].try_into().unwrap());
+        m.write_bytes(BLOCK + code + site, &original_site());
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.writes, s.restores, s.pick, s.written), (1, 0, None, false));
+        assert_eq!(asked(), None);
+        assert_eq!(site_now(&m, &b, site), original_site());
+        // another battle's file at the same block address (one battle straight after another): a new battle, auto,
+        // and the old one's site is not written into the new one's code
+        ask(Some(1));
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert!(s.written);
+        let serial = s.serial;
+        let other = vec![0x33u8; b.len()];
+        m.write_bytes(BLOCK, &other);
+        SCENE_NAME.set(&mut m, *b"cdsp00_00");
+        let s = apply(&mut m, Some(s), false).unwrap();
+        assert_eq!((s.serial, s.pick, s.written, s.writes), (serial + 1, None, false, 0));
+        let mut now = vec![0u8; other.len()];
+        m.read_bytes(BLOCK, &mut now);
+        assert_eq!(now, other, "the new battle's block is untouched");
         ask(None);
     }
 
