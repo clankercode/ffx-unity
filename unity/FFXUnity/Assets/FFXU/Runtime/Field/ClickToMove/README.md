@@ -1,0 +1,32 @@
+# Click to move (`Runtime/Field/ClickToMove/`)
+
+Lane B70 (`click-to-move`): field pointer navigation and click-to-talk over the game's live walk mesh and Atel script state.
+
+## How a click becomes a walk
+
+1. **Pointer gate (`ClickToMoveController`).** A field click or single-finger short tap acts only when:
+   - **Settings › Controls › Click to move** is on (default on; `--click-to-move=on|off` overrides for one run);
+   - the window is focused, no view captures input, the player has field control (`World.PlayerControl`), no battle, movie, room load, game menu, message window, or FFXU overlay (Esc menu, saves, name entry, cloister panel, room map, operations menu, debug launcher, F12 panel, test helper) is open;
+   - the pointer is inside the window and not over a clickable UI Toolkit element (`panel.Pick`);
+   - no camera mode holds the mouse: **Free** never offers click-to-move; **Third** and **First person** do not accept mouse clicks while the mouse is locked for looking (`Cursor.lockState == CursorLockMode.Locked`). One-finger touch taps and unlocked pointers still work, and any active walk steers accurately in **Game**, **Third person**, and **First person**.
+2. **Click take-over (`GameInput.BeforeMousePoll` / `WithholdLeftMouse`).** The game's field logic does not consume mouse clicks (mouse input in `FFX.exe` only serves PC screens and the game's own free camera), and FFXU additionally withholds mouse button 0 before `GameInput.MousePoll` forwards it so a field click never reaches `ffxu_mouse_input`.
+3. **Ray cast (`WalkMeshNav.Raycast`).** The walk mesh for the current room is parsed off the main thread (reusing `MapView`'s `WalkMesh` when available) and cached in Unity space. The pointer ray tests every open (`!Blocked`, i.e., kind != 1 and != 14) triangle and picks the nearest hit. If the ray hits a blocked triangle or misses open floor near the room's height, it snaps to the nearest open point within 24 units (pulled slightly inward); clicks far off the mesh or into the sky do nothing.
+4. **Pathfinding (`WalkMeshNav.FindPath`).** A* over the open triangle adjacency graph finds the shortest corridor (never entering blocked triangles), and Simple Stupid Funnel string-pulling (with a small inward portal clearance clamped to 20% of portal width) produces straight-line corner waypoints. Scratch buffers are reused so repeated queries (including click-and-drag re-aiming) allocate nothing.
+5. **Analog steering (`ClickToMoveMath.StickForWaypoint` + `GameInput.SyntheticStick`).** Each frame the controller computes a smooth unit stick vector toward the next corner in the **active camera's** ground frame and writes `GameInput.SyntheticStick`. `GameInput.PadPoll` merges it into pad 0 (any real pad input wins) and then applies `GameInput.Turn`, so walking works identically in Game, Third, and First person. On Linux/Windows without a physical controller connected at boot, `Bridge::put_pad` announces `WM_DEVICECHANGE` (`DBT_DEVICEARRIVAL`) once on connect so `Phyre_PFramework_PInput_Update` enumerates pad 0 and reads the analog stick.
+6. **Destination marker (`WalkMarker`).** A small ground ring (`FfxuWalkMarker.shader`) sits at the destination (restrained golden-white marker in Classic; luminous aqua/gold ring with subtle ripple in Remastered) and hides on arrival or cancel. Holding the left mouse button drags and continuously re-aims the walk.
+7. **Cancel & stuck rules (`ClickToMoveMath.CheckCancel`).** Any real key press, pad stick movement, pad button/trigger, menu opening, loss of player control, room change, Free camera, or ~1.1 s without horizontal progress cancels the walk and zeroes `GameInput.SyntheticStick`.
+
+## Click to talk or examine
+
+- **Live Atel talk targets (`ffxu_talk_targets`, `native/ffx-unity-core/src/talk_targets.rs`).** Read-only query of `g_ScriptContext` returning active talkable workers (types 1 Actor, 2 LineTrigger, 3 BoxTrigger with `+0xab` bit 0 set and Actor visibility flags matching `Atel_CheckTouchTalk_00866980`), along with their `Actor.Slot`, position, talk reach (`ctrl+0x1f0 + move+0x40`), height band, and facing tolerance.
+- **Hover feedback (`TalkHoverOutline`).** Hovering a talkable actor draws a soft screen-space outline (reusing `TargetOutline`) and switches to a subtle talk cursor; hovering a non-actor examine trigger shows a ground ring.
+- **Walk, face, confirm.** Clicking a talkable target walks to an approach point inside its talk reach, turns the standing leader to face it via `FfxGame.SetPlayerHeading`, checks `ClickToMoveMath.PredictTalkWinner` against all active talk targets (logging if the game's own check would pick a different worker rather than forcing it), and sends one Confirm press (`TapUpdates(ConfirmAction, 2)`).
+
+## Idle cost
+
+When no walk is active and the pointer does not move, `ClickToMoveController.LateUpdate` exits after cheap boolean checks with zero allocations, zero ray casts, zero render passes, and zero native calls.
+
+## Checks
+
+- EditMode tests: `Tests/EditMode/ClickToMoveTests.cs` (corridor, L-turn, blocked-middle obstacle avoidance, ray hits and near-floor snap, camera-turn stick invariance across Game/Third/First, cancel rules, pointer gating, and talk-winner prediction).
+- Live self-test: `--selftest-click-move --devsave=7 --assume-focus [--click-move-dir=DIR] [--clip] [--click-move-cost=S]` (see `docs/dev-tools.md`).

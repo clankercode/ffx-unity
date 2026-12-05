@@ -330,5 +330,21 @@ namespace FFXU.Tests.EditMode
             // Facing -X (heading = PI): neither is within AngleTol -> -1.
             Assert.That(ClickToMoveMath.PredictTalkWinner(targets, 2, Vector3.zero, Mathf.PI), Is.EqualTo(-1));
         }
+
+        [Test]
+        public void Setting_DefaultsOnAndHonorsCommandLineOverrideAndControlsRow()
+        {
+            var prefs = new FFXU.Runtime.UserSettings();
+            Assert.That(prefs.ClickToMove, Is.True, "Click to move defaults on");
+            var off = prefs.WithOverrides(k => k == "click-to-move" ? "off" : null, _ => false);
+            Assert.That(off.ClickToMove, Is.False);
+            var on = off.WithOverrides(k => k == "click-to-move" ? "on" : null, _ => false);
+            Assert.That(on.ClickToMove, Is.True);
+
+            var info = FFXU.Runtime.FfxuKeys.Info(FFXU.Runtime.FfxuAction.ClickToMove);
+            Assert.That(info.Id, Is.EqualTo("click-to-move"));
+            Assert.That(info.Rebindable, Is.False);
+            Assert.That(FFXU.Runtime.FfxuKeys.Shown(prefs, FFXU.Runtime.FfxuAction.ClickToMove), Does.Contain("Left click"));
+        }
     }
 }
