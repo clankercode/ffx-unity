@@ -620,7 +620,28 @@ namespace FFXU.Runtime.Field.ClickToMove
                 // Active view camera basis (Game, Third, or First person).
                 // GameInput.PadPoll applies GameInput.Turn after reading SyntheticStick, rotating from view frame -> game camera frame.
                 GetActiveViewBasis(s, host.View, out Vector2 viewFwd, out Vector2 viewRight);
-                Vector2 stick = ClickToMoveMath.StickForWaypoint(playerPos, currentTarget, viewFwd, viewRight, isFinal);
+                float dxGoal = currentTarget.x - playerPos.x;
+                float dzGoal = currentTarget.z - playerPos.z;
+                float distGoal = Mathf.Sqrt(dxGoal * dxGoal + dzGoal * dzGoal);
+                Vector2 stick = Vector2.zero;
+                float stopR = isFinal ? ClickToMoveMath.ArriveRadius : ClickToMoveMath.CornerRadius;
+                if (distGoal > stopR)
+                {
+                    Vector2 dir = new Vector2(dxGoal / distGoal, dzGoal / distGoal);
+                    // Smoothly sidestep around standing NPCs on the walk mesh (excluding the talk target itself).
+                    var actors = host.View.Actors();
+                    int talkSlot = _hasTalkGoal ? _talkGoal.ActorSlot : -1;
+                    for (int i = 0; i < actors.Count; i++)
+                    {
+                        var af = actors[i];
+                        if (!af.Shown || af.Actor.Player) continue;
+                        if (talkSlot >= 0 && af.Actor.Slot == talkSlot) continue;
+                        Vector3 ap = af.Root.Origin;
+                        if (Mathf.Abs(ap.y - playerPos.y) > 16f) continue;
+                        dir = ClickToMoveMath.DeflectAroundObstacle(dir, distGoal, new Vector2(ap.x - playerPos.x, ap.z - playerPos.z));
+                    }
+                    stick = ClickToMoveMath.StickForDirection(dir, distGoal, viewFwd, viewRight, isFinal);
+                }
                 if (stick == Vector2.zero)
                 {
                     if (_hasTalkGoal)
