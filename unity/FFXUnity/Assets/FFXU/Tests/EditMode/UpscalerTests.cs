@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using FFXU.Runtime;
 using FFXU.Runtime.Looks.Upscale;
 using NUnit.Framework;
 using UnityEngine;
@@ -162,6 +164,39 @@ namespace FFXU.Tests
             var groups = NisConstants.DispatchGroups(1920, 1080);
             Assert.That(groups.x, Is.EqualTo(60));
             Assert.That(groups.y, Is.EqualTo(45));
+        }
+
+        [Test]
+        public void UserSettingsPersistsUpscaleChoicesAndAppliesRunOverrides()
+        {
+            string dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var settings = UserSettings.Load(dir);
+                settings.Upscale.Kind = UpscalerKind.Fsr1;
+                settings.Upscale.Sharpness = 0.65f;
+                settings.Upscale.Scope = UpscaleScope.MoviesAndGame;
+                settings.Save(dir);
+
+                var reloaded = UserSettings.Load(dir);
+                Assert.That(reloaded.Upscale.Kind, Is.EqualTo(UpscalerKind.Fsr1));
+                Assert.That(reloaded.Upscale.Sharpness, Is.EqualTo(0.65f).Within(1e-5f));
+                Assert.That(reloaded.Upscale.Scope, Is.EqualTo(UpscaleScope.MoviesAndGame));
+
+                var run = reloaded.WithOverrides(
+                    name => name == "upscaler" ? "nis" : name == "upscaler-sharpness" ? "0.4" : name == "upscale-game" ? "off" : null,
+                    _ => false);
+                Assert.That(run.Upscale.Kind, Is.EqualTo(UpscalerKind.Nis));
+                Assert.That(run.Upscale.Sharpness, Is.EqualTo(0.4f).Within(1e-5f));
+                Assert.That(run.Upscale.Scope, Is.EqualTo(UpscaleScope.MoviesOnly));
+                // Saved preferences must not be mutated by run overrides.
+                Assert.That(reloaded.Upscale.Kind, Is.EqualTo(UpscalerKind.Fsr1));
+                Assert.That(reloaded.Upscale.Scope, Is.EqualTo(UpscaleScope.MoviesAndGame));
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
         }
     }
 }
