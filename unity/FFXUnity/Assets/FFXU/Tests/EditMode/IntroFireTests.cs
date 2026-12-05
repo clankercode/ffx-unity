@@ -1,6 +1,10 @@
-// FFXU (lane B59, intro-fire): EditMode tests for the opening black overlay, credits pass, and fire features.
+// FFXU (lane B59, intro-fire): EditMode tests for the opening black overlay, credits pass, smoothed texture animations, and fire features.
+using System.IO;
+using System.Text;
+using FFXU.Runtime;
 using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks.Fire;
+using FFXU.Tests;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -150,5 +154,116 @@ public sealed class IntroFireTests
         Assert.That(Mathf.Abs(topRight.y), Is.EqualTo(1f).Within(1e-4f));
         Assert.That(bottomLeft.x, Is.EqualTo(-1f).Within(1e-4f));
         Assert.That(Mathf.Abs(bottomLeft.y), Is.EqualTo(1f).Within(1e-4f));
+    }
+
+    private static (byte[] Bytes, int Length) TexAnimState(uint update, string name, uint frame, uint total, bool playing)
+    {
+        using var s = new MemoryStream();
+        using var w = new BinaryWriter(s);
+        w.Write(Encoding.ASCII.GetBytes("TXAN"));
+        w.Write(update);
+        w.Write(1u);
+        w.Write(frame);
+        w.Write(total);
+        w.Write((byte)(playing ? 1 : 0));
+        var nb = Encoding.ASCII.GetBytes(name);
+        w.Write((byte)nb.Length);
+        w.Write(nb);
+        return (s.ToArray(), (int)s.Length);
+    }
+
+    private static TextureAnimations MakeFlameTexAnim(out Material mat, out Texture2D[] frames)
+    {
+        const string json = @"{""format"": 1, ""animations"": [{""name"": ""12032_19_000_000"", ""interval"": 0.1, ""frames"": [""f0"",""f1"",""f2"",""f3"",""f4"",""f5""], ""materials"": [0]}]}";
+        var rows = TextureAnimations.Parse(json);
+        var own = new Texture2D(2, 2) { name = "own" };
+        mat = new Material(Resources.Load<Shader>("ClassicLayer"));
+        mat.SetTexture(Shader.PropertyToID("_Tex"), own);
+        rows[0].Materials.Add((mat, own));
+        var anims = new TextureAnimations(rows, "/map/znkd/znkd06/");
+        frames = new Texture2D[6];
+        for (int i = 0; i < frames.Length; i++)
+        {
+            frames[i] = new Texture2D(2, 2) { name = "f" + i };
+            anims.Set(rows[0], i, frames[i]);
+        }
+        return anims;
+    }
+
+    [Test]
+    public void SpedUpTextureAnimationDoesNotPopAcrossSkippedFramesInOneDraw()
+    {
+        var anims = MakeFlameTexAnim(out var mat, out var frames);
+        try
+        {
+            var a = anims.Animations[0];
+            var s0 = TexAnimState(10, a.Name, 0, 6, true);
+            anims.Apply(s0.Bytes, s0.Length);
+            anims.Step(1f / 60f, 2.0, false);
+            anims.Show();
+            Assert.That(a.DisplayFrame, Is.EqualTo(0));
+
+            // Game jumps two frames at once (0 -> 2) at 2x speed.
+            var s2 = TexAnimState(12, a.Name, 2, 6, true);
+            anims.Apply(s2.Bytes, s2.Length);
+            anims.Step(1f / 60f, 2.0, false);
+            anims.Show();
+
+            Assert.That(a.DisplayFrame, Is.LessThan(2), "sped-up animation must not pop straight to frame 2 in a single draw");
+            Assert.That(a.BlendWeight, Is.GreaterThan(0f).And.LessThan(1f), "first draw after jump blends smoothly toward the next frame");
+
+            // Stepping further passes smoothly through frame 1 before reaching frame 2.
+            bool sawFrame1 = false;
+            for (int step = 0; step < 12; step++)
+            {
+                anims.Step(1f / 60f, 2.0, false);
+                anims.Show();
+                if (a.DisplayFrame == 1) sawFrame1 = true;
+            }
+            Assert.That(sawFrame1, Is.True, "intermediate frame 1 must be traversed rather than skipped");
+            Assert.That(a.DisplayFrame, Is.EqualTo(2));
+
+            // Wrap-around jump at 4x (5 -> 1): must not pop to 1 in one draw.
+            var s5 = TexAnimState(20, a.Name, 5, 6, true);
+            anims.Apply(s5.Bytes, s5.Length);
+            for (int step = 0; step < 16; step++) { anims.Step(1f / 60f, 4.0, false); anims.Show(); }
+            Assert.That(a.DisplayFrame, Is.EqualTo(5));
+
+            var sWrap = TexAnimState(24, a.Name, 1, 6, true);
+            anims.Apply(sWrap.Bytes, sWrap.Length);
+            anims.Step(1f / 60f, 4.0, false);
+            anims.Show();
+            Assert.That(a.DisplayFrame, Is.Not.EqualTo(1), "wrap-around jump 5 -> 1 at 4x must not pop to 1 in one draw");
+            Assert.That(a.BlendWeight, Is.GreaterThan(0f));
+
+            // Back at 1x: snaps cleanly to exact game frame with zero blend.
+            anims.Step(1f / 60f, 1.0, false);
+            anims.Show();
+            Assert.That(a.DisplayFrame, Is.EqualTo(1));
+            Assert.That(a.BlendWeight, Is.EqualTo(0f));
+            Assert.That(mat.GetTexture(Shader.PropertyToID("_Tex")), Is.SameAs(frames[1]));
+
+            // Zero steady-state allocations above 1x.
+            var s3 = TexAnimState(30, a.Name, 3, 6, true);
+            var s4 = TexAnimState(31, a.Name, 4, 6, true);
+            int flip = 0;
+            Allocations.None("smoothed texture animation step", () =>
+            {
+                for (int i = 0; i < 32; i++)
+                {
+                    var st = (flip++ & 1) == 0 ? s3 : s4;
+                    anims.Apply(st.Bytes, st.Length);
+                    anims.Step(1f / 60f, 2.0, false);
+                    anims.Show();
+                }
+            });
+        }
+        finally
+        {
+            var own = anims.Animations[0].Materials[0].Own;
+            anims.Dispose();
+            Object.DestroyImmediate(mat);
+            if (own != null) Object.DestroyImmediate(own);
+        }
     }
 }
