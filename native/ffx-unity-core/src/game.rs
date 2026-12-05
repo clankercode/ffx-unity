@@ -761,7 +761,6 @@ fn run_game(
     crate::fmod_trace::register(&mut table);
     crate::cloth_note::register(&mut table);
     let atel_stall = crate::abi::diagnostics::atel_stall_enabled();
-    crate::atel_stall::register(&mut table, atel_stall);
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
     crate::fxglow::register(&mut table);
@@ -796,6 +795,7 @@ fn run_game(
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
     crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
+    crate::atel_stall::observe(s, atel_stall); // lane B68: shared frame-boundary worker sampler + stall check
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);

@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use ffx_bridge::Mem;
 use ffx_host::arena::{Arena, ArenaMem};
-use ffx_host::exec::{Exec, Shared};
+use ffx_host::exec::Shared;
 use ffx_script::opcode::{OPCODES, Operand};
 use ffx_script::vm::{Classes, block, bridge, ctrl, exec, level, worker, worker_offset};
 use ffx_script::{Container, Instr, Natives, Script};
@@ -30,6 +30,11 @@ pub const FLAG_HAS_INSTRUCTION: u8 = 1 << 0;
 pub const FLAG_PC_MOVED: u8 = 1 << 1;
 pub const FLAG_IS_ACTOR: u8 = 1 << 2;
 pub const FLAG_HAS_PC_OFFSET: u8 = 1 << 3;
+/// Worker is polling a multi-frame native function (`level + 0x1e != 0`, e.g. `Native_WaitForever`).
+pub const FLAG_NATIVE_WAIT: u8 = 1 << 4;
+
+/// Level field `+0x1e`: native call poll state (`Script_Run`, opcodes `0x35` / `0x58`: 1 while waiting).
+const LEVEL_NATIVE_WAIT: u32 = 0x1e;
 
 /// `g_SaveData + 0x00`: current field map number (`u16`).
 const SAVE_MAP: u32 = 0x0112_ca90;
@@ -54,6 +59,7 @@ pub struct LiveWorker {
     pub pc_offset: Option<u32>,
     pub instruction: Option<(u8, u16)>,
     pub wait: u8,
+    pub native_wait: bool,
     pub is_actor: bool,
 }
 
@@ -160,6 +166,7 @@ pub fn read_workers<M: Mem>(
                 pc_offset: None,
                 instruction: None,
                 wait: 0,
+                native_wait: false,
                 is_actor,
             };
             if is_actor && is_mapped(address, 0x2e8) {
@@ -170,6 +177,7 @@ pub fn read_workers<M: Mem>(
                     let l = bridge::script_worker_level(mem, address, i32::from(row.level));
                     if is_mapped(l, level::SIZE as usize) {
                         row.wait = mem.read(l + level::STATE);
+                        row.native_wait = mem.read::<u8>(l + LEVEL_NATIVE_WAIT) != 0;
                         row.pc = mem.read(l + level::PC);
                         if row.pc != 0 {
                             let blk: u32 = mem.read(address + worker::BLOCK);
@@ -207,14 +215,8 @@ pub fn read_workers<M: Mem>(
     }
 }
 
-/// Reads all live workers from a running [`Exec`] (used by [`crate::atel_stall`]).
-pub(crate) fn read_workers_exec(e: &Exec, out: &mut Vec<LiveWorker>) {
-    let mem = e.mem();
-    let arena = e.arena();
-    read_workers(&mem, |addr, len| arena.is_mapped(addr, len), out);
-}
-
-/// Reads all live workers directly from an [`Arena`] (fallback when paused before first poll).
+/// Reads all live workers directly from an [`Arena`] (shared by [`crate::atel_stall::observe`]
+/// and `ffxu_atel_workers`).
 pub(crate) fn read_workers_arena(arena: &Arc<Arena>, out: &mut Vec<LiveWorker>) {
     let mem = ArenaMem {
         arena: Arc::clone(arena),
@@ -244,6 +246,9 @@ pub fn encode_workers(seq: u64, rows: &[(LiveWorker, bool)], out: &mut Vec<u8>) 
         }
         if w.is_actor {
             flags |= FLAG_IS_ACTOR;
+        }
+        if w.native_wait {
+            flags |= FLAG_NATIVE_WAIT;
         }
         let pc_offset = match w.pc_offset {
             Some(off) => {
@@ -382,6 +387,7 @@ pub struct DisasmMeta {
     pub battle: bool,
     pub map: u16,
     pub event: String,
+    pub place: String,
     pub level: String,
     pub source: String,
     pub controller: i32,
@@ -471,6 +477,7 @@ pub fn disasm_script_json(
         "battle": meta.battle,
         "map": meta.map,
         "event": meta.event,
+        "place": meta.place,
         "level": meta.level,
         "source": meta.source,
         "controller": meta.controller,
@@ -585,7 +592,9 @@ fn not_ready(battle: bool, map: u16, event: &str, reason: &str, ctrls: &[Control
     .to_string()
 }
 
-fn resolve_named_archive_script(which: &str) -> Result<(String, String, String, u16, bool), String> {
+fn resolve_named_archive_script(
+    which: &str,
+) -> Result<(String, String, String, u16, String, bool), String> {
     let trimmed = which.trim();
     // Monster shorthand: "m001"
     if let Some(num_s) = trimmed
@@ -595,23 +604,24 @@ fn resolve_named_archive_script(which: &str) -> Result<(String, String, String, 
         && let Ok(id) = num_s.parse::<u16>()
     {
         let path = format!("ffx_ps2/ffx/master/jppc/battle/mon/_m{id:03}/m{id:03}.bin");
-        return Ok((path, format!("m{id:03}"), String::new(), 0, true));
+        return Ok((path, format!("m{id:03}"), String::new(), 0, String::new(), true));
     }
     // Map number shorthand: "70" or "map:70"
     let map_str = trimmed.strip_prefix("map:").unwrap_or(trimmed);
     if !map_str.is_empty()
         && map_str.chars().all(|c| c.is_ascii_digit())
         && let Ok(map) = map_str.parse::<u16>()
-        && let Some((path, ev, level, m)) = crate::classic::classic().resolve_event_script(map, "")
+        && let Some((path, ev, level, m, place)) =
+            crate::classic::classic().resolve_event_script(map, "")
     {
-        return Ok((path, ev, level, m, false));
+        return Ok((path, ev, level, m, place, false));
     }
     // Event name shorthand: "bsil0200" or "bsil0200.ebp"
     if !trimmed.contains('/')
-        && let Some((path, ev, level, m)) =
+        && let Some((path, ev, level, m, place)) =
             crate::classic::classic().resolve_event_script(0, trimmed)
     {
-        return Ok((path, ev, level, m, false));
+        return Ok((path, ev, level, m, place, false));
     }
     // Direct archive path or suffix match
     let path = if trimmed.contains('/') {
@@ -627,7 +637,7 @@ fn resolve_named_archive_script(which: &str) -> Result<(String, String, String, 
         .and_then(|s| s.to_str())
         .unwrap_or(trimmed)
         .to_string();
-    Ok((path, name, String::new(), 0, is_battle))
+    Ok((path, name, String::new(), 0, String::new(), is_battle))
 }
 
 /// Disassembles the current running script (when `which` is empty) or a named script (`bsil0200`,
@@ -759,6 +769,7 @@ fn build_disasm(
                     } else {
                         format!("ctrl:{id}")
                     },
+                    place: String::new(),
                     level: String::new(),
                     source: format!("memory:ctrl:{id}@{:#010x}", c.block),
                     controller: i32::try_from(id).unwrap_or(-1),
@@ -774,10 +785,11 @@ fn build_disasm(
 
     // Named map / monster / archive path
     if !which.is_empty() {
-        let (path, ev_name, level, resolved_map, is_battle) = match resolve_named_archive_script(which) {
-            Ok(v) => v,
-            Err(e) => return not_ready(battle, map, event, &e, ctrls),
-        };
+        let (path, ev_name, level, resolved_map, place, is_battle) =
+            match resolve_named_archive_script(which) {
+                Ok(v) => v,
+                Err(e) => return not_ready(battle, map, event, &e, ctrls),
+            };
         let bytes = match crate::classic::classic().read_archive(&path) {
             Ok(b) => b,
             Err(e) => return not_ready(battle, map, event, &e, ctrls),
@@ -798,6 +810,7 @@ fn build_disasm(
             battle: is_battle,
             map: resolved_map,
             event: ev_name,
+            place,
             level,
             source: path,
             controller: -1,
@@ -821,6 +834,7 @@ fn build_disasm(
                     battle: true,
                     map,
                     event: format!("battle (ctrl {})", c.controller),
+                    place: String::new(),
                     level: String::new(),
                     source: format!("memory:ctrl:{}@{:#010x}", c.controller, c.block),
                     controller: i32::try_from(c.controller).unwrap_or(-1),
@@ -842,7 +856,7 @@ fn build_disasm(
     }
 
     // Field event script: prefer the classic archive (gives source path and level name).
-    if let Some((path, ev_name, level, resolved_map)) =
+    if let Some((path, ev_name, level, resolved_map, place)) =
         crate::classic::classic().resolve_event_script(map, event)
         && let Ok(bytes) = crate::classic::classic().read_archive(&path)
         && let Ok(container) = Container::parse(bytes)
@@ -851,6 +865,7 @@ fn build_disasm(
             battle: false,
             map: resolved_map,
             event: ev_name,
+            place,
             level,
             source: path,
             controller: 0,
@@ -869,6 +884,7 @@ fn build_disasm(
             battle: false,
             map,
             event: event.to_string(),
+            place: String::new(),
             level: String::new(),
             source: format!("memory:ctrl:{}@{:#010x}", c.controller, c.block),
             controller: i32::try_from(c.controller).unwrap_or(0),
@@ -1003,6 +1019,7 @@ mod tests {
                 let l = bridge::script_worker_level(&mem, addr, i32::from(lv));
                 mem.map_zero(l, level::SIZE as usize);
                 mem.put_u8(l + level::STATE, if idx == 2 { 3 } else { 0 });
+                mem.put_u8(l + LEVEL_NATIVE_WAIT, u8::from(idx == 1));
                 let pc = if idx % 2 == 0 {
                     block_addr + code_off + 0x10
                 } else {
@@ -1026,6 +1043,7 @@ mod tests {
                 assert_eq!(w.entry, (i + 1) as u16);
                 assert_eq!(w.level, (i % 3) as u8);
                 assert_eq!(w.wait, if i == 2 { 3 } else { 0 });
+                assert_eq!(w.native_wait, i == 1);
                 if i % 2 == 0 {
                     assert_eq!(w.pc_offset, Some(0x10));
                     assert_eq!(w.instruction, Some((0x35, 0x0064)));
@@ -1128,6 +1146,7 @@ mod tests {
             battle: false,
             map: event.1.map,
             event: event.1.name.clone(),
+            place: String::new(),
             level: event.0.level.clone(),
             source: event.1.script.clone(),
             controller: 0,
@@ -1160,5 +1179,54 @@ mod tests {
             named_natives > 20,
             "expected Besaid beach disassembly to annotate native function names, got {named_natives}"
         );
+    }
+
+    #[test]
+    fn sampler_detects_worker_pc_movement_across_updates() {
+        let mut watch = crate::atel_stall::Watch::default();
+        let base_t = Instant::now();
+        let w = |index: u16, pc: u32, pc_offset: u32, wait: u8| LiveWorker {
+            controller: 0,
+            index,
+            address: 0x0500_0000 + u32::from(index) * 0x5b8,
+            entry: 0,
+            level: 0,
+            pc,
+            pc_offset: Some(pc_offset),
+            instruction: Some((0x35, 0x0064)),
+            wait,
+            native_wait: wait != 0,
+            is_actor: true,
+        };
+
+        let seq0 = lock(published_live()).seq;
+        // Update 1: initial sample (worker 0 at 0x10, worker 1 waiting at 0x20).
+        let stalled1 = watch.step(base_t, true, true, |out| {
+            out.push(w(0, 0x0600_0090, 0x10, 0));
+            out.push(w(1, 0x0600_00a0, 0x20, 2));
+        });
+        assert!(!stalled1);
+        let seq1 = lock(published_live()).seq;
+        assert!(seq1 > seq0, "expected seq to advance after update 1");
+
+        // Update 2: worker 0's PC moves to 0x13; worker 1 stays waiting at 0x20.
+        let stalled2 = watch.step(
+            base_t + std::time::Duration::from_secs(1),
+            true,
+            true,
+            |out| {
+                out.push(w(0, 0x0600_0093, 0x13, 0));
+                out.push(w(1, 0x0600_00a0, 0x20, 2));
+            },
+        );
+        assert!(!stalled2, "movement must reset the stall check");
+
+        let state = lock(published_live());
+        assert!(state.seq > seq1, "expected seq to advance after update 2");
+        assert_eq!(state.rows.len(), 2);
+        assert_eq!(state.rows[0].0.pc_offset, Some(0x13));
+        assert!(state.rows[0].1, "worker 0 PC moved across updates");
+        assert_eq!(state.rows[1].0.wait, 2);
+        assert!(!state.rows[1].1, "worker 1 PC did not move");
     }
 }
