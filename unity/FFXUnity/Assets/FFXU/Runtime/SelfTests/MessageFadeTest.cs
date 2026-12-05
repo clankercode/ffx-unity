@@ -168,7 +168,7 @@ namespace FFXU.Runtime.SelfTests
         }
 
         /// <summary>A touch on a row: MenuList turns it into the game's taps (as the title check does).</summary>
-        private static bool PressRow(MenuList list, int row)
+        internal static bool PressRow(MenuList list, int row)
         {
             var element = list.Root.Q("row-" + row);
             if (element == null || element.worldBound.width < 1) return false;

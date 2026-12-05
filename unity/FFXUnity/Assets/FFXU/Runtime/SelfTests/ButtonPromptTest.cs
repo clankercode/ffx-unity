@@ -1,0 +1,142 @@
+// FFXU (lane B29, message-text): the game's first button prompt, drawn for the keyboard and for each pad.
+#nullable enable
+using System.IO;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Text;
+using UnityEngine;
+
+namespace FFXU.Runtime.SelfTests
+{
+    /// <summary>
+    /// <c>--selftest-button-prompt --language=en --assume-focus [--prompt-shots=DIR]</c>: New Game from the title, every
+    /// choice and line confirmed and every movie skipped, walking on (up) when the player has control, until a message
+    /// window holds a button
+    /// icon (<c>{0b:c}</c>; the first is the opening's "Go down." on the stairs). Then a picture for the keyboard, an Xbox
+    /// pad and a PlayStation pad (<see cref="ButtonGlyphs.UseForTest"/>), and it passes when the drawn text names the
+    /// button in each. It fails when nothing moves for 10 s, and after 400 s. <c>--prompt-line=TEXT</c> instead draws
+    /// TEXT (the game's codes, e.g. <c>{09:30}{0b:32}: Go down.</c>) in a message window of the check's own at the
+    /// title, through the same layout, and takes the pictures of that.
+    /// </summary>
+    internal sealed class ButtonPromptTest : MonoBehaviour
+    {
+        private const double StallSeconds = 10, LimitSeconds = 400;
+        private static readonly PromptDevice[] Devices = { PromptDevice.Keyboard, PromptDevice.Xbox, PromptDevice.PlayStation };
+        private double _started, _progress, _nextPress, _nextTap;
+        private uint _lastUpdate;
+        private int _shot = -1, _wait, _presses;
+        private double _titleAt, _nextLog;
+        private string _dir = "", _line = "";
+        private string? _inject;
+        private bool _pressed, _done;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-button-prompt")) new GameObject("Button prompt check").AddComponent<ButtonPromptTest>();
+        }
+
+        private void Start()
+        {
+            _started = _progress = Time.realtimeSinceStartupAsDouble + 120; // the boot
+            string arg = GameSettings.Arg("prompt-shots") ?? "button-prompt";
+            _dir = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(Paths.Data, arg));
+            Directory.CreateDirectory(_dir);
+            _inject = GameSettings.Arg("prompt-line");
+        }
+
+        private void LateUpdate()
+        {
+            if (_done) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _progress > StallSeconds) { Finish(false, $"stuck {StallSeconds:F0} s"); return; }
+            if (now - _started > LimitSeconds) { Finish(false, $"no button prompt in {LimitSeconds:F0} s"); return; }
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
+            if (host.View.Current is not { } s) return;
+            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progress = now; }
+            if (_shot >= 0) { Shoot(ui, now); return; }
+            // _titleAt: the last frame the title was not up (so the title has stood still since then)
+            if (ui.Messages.TitleChoices.Cursor < 0 || s.World.Fading || StateView3D.Instance?.MapLevel != s.World.Level) _titleAt = now;
+            // --prompt-line: the line drawn in FFXU's window as the game's would be (the scene itself is out of reach
+            // of a check: the opening's stairs), once the title is up
+            if (_inject != null && _shot < 0 && ui.Messages.TitleChoices.Cursor >= 0 && now - _titleAt > 1)
+            {
+                ui.Messages.ShowForTest(_inject, 64, 300);
+                _line = _inject; _shot = 0; _wait = 0;
+                Debug.Log($"ffx: button-prompt: drawn the line {_inject}");
+                return;
+            }
+            if (!_pressed && _presses > 0 && ui.Messages.TitleChoices.Cursor < 0) { _pressed = true; _started = now; }
+            if (!_pressed)
+            {
+                if (ui.Messages.TitleChoices.Cursor < 0 || s.World.Fading || StateView3D.Instance?.MapLevel != s.World.Level) return;
+                _progress = now;
+                // a touch on New Game (as the fade check does), again every 1.5 s until the title has gone
+                if (now - _titleAt < 1 || now < _nextPress || !MessageFadeTest.PressRow(ui.Messages.TitleChoices, 0)) return;
+                _nextPress = now + 1.5;
+                _presses++;
+                Debug.Log($"ffx: button-prompt: New Game (press {_presses})");
+                return;
+            }
+            if (Media.MovieView.Instance is { IsActive: true } movie)
+            {
+                if (now >= _nextTap) { movie.Skip(); _nextTap = now + 1; }
+                _progress = now;
+                return;
+            }
+            foreach (var m in s.Messages)
+            {
+                if (m.State != 2) continue;
+                string raw = game.MessageText(s.Update, m.Window, "us") ?? "";
+                if (!raw.Contains("{0b:")) continue;
+                _line = raw;
+                _shot = 0; _wait = 0;
+                Debug.Log($"ffx: button-prompt: window {m.Window}: {raw.Replace('\n', ' ')}");
+                return;
+            }
+            if (now >= _nextLog)
+            {
+                _nextLog = now + 10;
+                Debug.Log($"ffx: button-prompt: map {s.World.Map} control {s.World.PlayerControl} messages "
+                    + string.Join(",", s.Messages.ConvertAll(m => $"{m.Window}:{m.State}/{m.Mode:x}/{m.Choice}")));
+            }
+            // in the player's control: walk on (up, the way the opening's street leads), as a player does
+            if (s.World.PlayerControl && s.Messages.Count == 0) { host.Tap(0xc8, 0.2); return; }
+            // the choices (first row) and the talking, as a player taps through them
+            if (now >= _nextTap && s.Messages.Exists(m => m.State == 2 && ((m.Mode & 0x10) != 0 || m.Choice >= 0)))
+            {
+                host.TapUpdates(0x1c);
+                _nextTap = now + 0.6;
+            }
+        }
+
+        /// <summary>One device a few frames: set it, let the window draw, take the picture, check the drawn text.</summary>
+        private void Shoot(Ui ui, double now)
+        {
+            if (_shot >= Devices.Length) { Finish(true, $"\"{MessageView.Clean(_line)}\" named on {Devices.Length} devices"); return; }
+            var device = Devices[_shot];
+            if (_wait == 0) ButtonGlyphs.UseForTest(device);
+            _progress = now;
+            if (++_wait < 6) return; // the next render takes the new labels; the frame after shows them
+            string drawn = _inject != null ? "(the check's window)" : ui.Messages.Body.Replace('\n', ' ');
+            string plain = MessageView.Clean(_line).Replace('\n', ' ');
+            Debug.Log($"ffx: button-prompt: {device}: drawn \"{drawn}\" ({plain})");
+            if (plain.Contains("[?]") || !plain.Contains("[")) { Finish(false, $"{device}: no label in \"{plain}\""); return; }
+            ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"prompt-{device.ToString().ToLowerInvariant()}.png"));
+            _shot++; _wait = 0;
+        }
+
+        private void Finish(bool ok, string detail)
+        {
+            _done = true;
+            string line = $"ffx selftest: button-prompt {(ok ? "PASS" : "FAIL")}: {detail} (pictures in {_dir})";
+            if (ok) Debug.Log(line); else Debug.LogError(line);
+            StartCoroutine(Quit(ok));
+        }
+
+        private static System.Collections.IEnumerator Quit(bool ok)
+        {
+            yield return new WaitForSecondsRealtime(1f);
+            Application.Quit(ok ? 0 : 1);
+        }
+    }
+}

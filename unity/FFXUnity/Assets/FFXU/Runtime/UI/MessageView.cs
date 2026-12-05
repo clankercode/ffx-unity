@@ -160,6 +160,13 @@ namespace FFXU.Runtime.UI
                     if (color != null) { output.Append("</color>"); color = null; }
                     if (align) { output.Append("</align>"); align = false; }
                 }
+                // A button's label: boxed and in the text's own size (rich), or in brackets (plain).
+                void Button(string label)
+                {
+                    Span();
+                    if (_rich) output.Append("<mark=#ffffff26 padding=\"4,4,0,0\"><b>").Append(label).Append("</b></mark>");
+                    else output.Append('[').Append(label).Append(']');
+                }
                 void Glyph(char c)
                 {
                     if (c == '\r') return;
@@ -215,10 +222,15 @@ namespace FFXU.Runtime.UI
                         case 0x0a:
                             if ((arg & 0xf) != 0) _color = (arg & 0xf) - 1;
                             break;
+                        case 0x0b:
+                            // lane B29: a button icon, as the key or pad button the player has for it
+                            if (FFXU.Runtime.UI.Text.ButtonCodes.Label(arg) is { } label) Button(label);
+                            else Unknown(token);
+                            break;
                         // Breaks/timers and choice markers are handled by the window; icon packets
                         // are not text. 08/0d are no-ops and the other group-4 bytes do not draw.
                         case 0x01: case 0x02: case 0x05: case 0x06: case 0x08: case 0x09:
-                        case 0x0b: case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x10: case 0x11:
+                        case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x10: case 0x11:
                         case 0x14: case 0x15: case 0x18:
                         case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b:
                             break;
@@ -303,6 +315,7 @@ namespace FFXU.Runtime.UI
             }
             Ui.Show(_title, title);
             if (!title) _titleRows.Present(Array.Empty<string>(), -1);
+            if (_testLine != null) DrawTestLine();
             foreach (var w in _windows.Values)
             {
                 if (w.Seen || !w.Shown) continue;
@@ -316,6 +329,35 @@ namespace FFXU.Runtime.UI
                 w.Fade.Update(0, -1, update);
                 if (!w.Fade.Visible || OldStep) w.HideNow();
             }
+        }
+
+        /// <summary>
+        /// For the checks: a line drawn in a window of FFXU's own (id 15, which the game never uses) as the game's would
+        /// be, through the same layout and markup, at a place on the PS2 screen; null hides it.
+        /// </summary>
+        internal void ShowForTest(string text, int x, int y)
+        {
+            _testLine = text; _testX = x; _testY = y;
+            DrawTestLine();
+        }
+        private string _testLine;
+        private int _testX, _testY;
+
+        // (each render, so the line stays up and takes a change of device or bindings as the game's lines do)
+        private void DrawTestLine()
+        {
+            if (_testLine == null && !_windows.ContainsKey(15)) return;
+            if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15);
+            if (_testLine == null) { w.HideNow(); w.Seen = false; return; }
+            var layout = Layout(_testLine, 0, -1);
+            Ui.Text(w.Body, layout.Body);
+            Ui.Show(w.Body, true);
+            Ui.Show(w.Rows.Root, false);
+            Ui.Show(w.Panel, true);
+            w.Seen = true; w.State = 2; w.Openness = 1;
+            w.Fade.Update(2, 1, 1 / 30.0);
+            w.Draw();
+            w.X = _testX; w.Y = _testY; w.Place();
         }
 
         /// <summary>
