@@ -573,3 +573,17 @@ rsync -a samples/mods/ "$box/samples-mods/"
 tools/xleft.sh run --timeout 400 -- --devsave=7 --language=en --assume-focus --mute \
   --selftest-mods="${box#*:}/samples-mods" --mods-cost=10
 ```
+
+## Atel scripts viewer
+
+The read-only Atel script viewer (`~` › **Atel scripts**, dev builds only; lane B68, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script and its live VM workers without modifying the game:
+
+- **Native exports (`native/include/ffx_unity_atel.h`):**
+  - `ffxu_atel_disasm(g, which, buf, cap)` disassembles the current running script (`which` empty/NULL) or a named map `.ebp`, monster (`m001`), or live controller (`ctrl:N`) into structured JSON with worker kinds, entry points, jump labels, decoded instructions, and native function names resolved via `FFX.exe` (`ffx_script::Natives`) and `symbols/ffx.sym`. Cached natively per script and dropped on room change.
+  - `ffxu_atel_workers(g, out)` shares the frame-boundary worker sampler with `atel_stall.rs` (`worker_offset` layout) and returns a compact binary `"ATLW"` snapshot of every worker across active controllers (entry, level, PC, code offset, opcode/operand, request/native wait state, and per-update PC movement). Zero cost when closed.
+- **Controls:** left pane lists workers (camera worker and actors badged, moved workers lit, waiting workers dimmed); right pane shows entry jump pills and virtualized disassembly with live PC highlight and a **Follow** toggle (`F`); top bar shows room/script info, **Pause / Resume** (`Space`, held via `GameHost.HoldPause` and released on close), **Step 1** (`.`), and **Search** (`/` or `Ctrl+F`, text or native name). Works with mouse, keyboard, and gamepad (`Esc` or pad `B` closes) in both looks.
+- **Self-test:** `--selftest-atel-view --devsave=7 --assume-focus [--battle=F,G,N] [--atel-shots=DIR] [--atel-cost=S]` opens the launcher, opens **Atel scripts**, verifies workers and annotated disassembly (or clear battle notice), pauses, steps 1 update and confirms a PC change or wait state, resumes, closes with `Esc`, checks control and updates return, captures PNGs per step (`01-launcher.png`..`06-closed.png`), and optionally measures closed vs open main-thread work minus waits.
+
+```
+tools/xleft.sh --host x-boss run --headless --timeout 150 -- --selftest-atel-view --devsave=7 --assume-focus --mute --atel-shots=atel-s7
+```
