@@ -167,6 +167,24 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BushidosPromptsAreTheDevicesOwnButtons()
+        {
+            // every pad bit has a game button; with the default keys the prompt is the key the game reads for it
+            var prefs = new FFXU.Runtime.UserSettings();
+            foreach (ushort bit in new ushort[] { 0x1000, 0x2000, 0x4000, 0x8000, 0x4, 0x8, 0x1, 0x2, 0x10, 0x20, 0x40, 0x80 })
+            {
+                Assert.IsNotNull(OverdriveWindow.ButtonOf(bit), $"0x{bit:x4}");
+                string key = FFXU.Runtime.UI.Text.ButtonGlyphs.Label(prefs, OverdriveWindow.ButtonOf(bit)!.Value, FFXU.Runtime.UI.Text.PromptDevice.Keyboard);
+                Assert.AreEqual(FFXU.Runtime.UI.Text.ButtonGlyphs.KeyName(OverdriveWindow.KeyOf(bit)), key, $"0x{bit:x4}: the prompt names the key pressed");
+            }
+            // Circle is C, the game's own key for it (Enter only confirms menus)
+            Assert.AreEqual(0x2e, OverdriveWindow.KeyOf(0x0020));
+            // a PlayStation pad shows the pad's shapes, an Xbox pad its letters
+            Assert.AreEqual("○", FFXU.Runtime.UI.Text.ButtonGlyphs.Label(prefs, FFXU.Runtime.UI.Text.GameButton.Circle, FFXU.Runtime.UI.Text.PromptDevice.PlayStation));
+            Assert.AreEqual("B", FFXU.Runtime.UI.Text.ButtonGlyphs.Label(prefs, FFXU.Runtime.UI.Text.GameButton.Circle, FFXU.Runtime.UI.Text.PromptDevice.Xbox));
+        }
+
+        [Test]
         public void TheShownTimeIsTheGamesInAnyCulture()
         {
             var w = new OverdriveWindow();

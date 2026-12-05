@@ -92,9 +92,24 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         {
             0x1000 => 0xc8, 0x2000 => 0xcd, 0x4000 => 0xd0, 0x8000 => 0xcb,
             0x0004 => 0x1f, 0x0008 => 0x20, 0x0001 => 0xc9, 0x0002 => 0xd1,
-            0x0010 => 0x2f, 0x0020 => 0x1c, 0x0040 => 0x2d, 0x0080 => 0x2c,
+            0x0010 => 0x2f, 0x0020 => 0x2e, 0x0040 => 0x2d, 0x0080 => 0x2c,
             _ => 0,
         };
+
+        /// <summary>
+        /// The game button of a Bushido pad bit (for <see cref="Text.ButtonGlyphs"/>: the prompt shows what the player
+        /// presses on the device in use, with their bindings); null for none.
+        /// </summary>
+        internal static Text.GameButton? ButtonOf(ushort bits) => bits switch
+        {
+            0x1000 => Text.GameButton.Up, 0x2000 => Text.GameButton.Right, 0x4000 => Text.GameButton.Down, 0x8000 => Text.GameButton.Left,
+            0x0004 => Text.GameButton.L1, 0x0008 => Text.GameButton.R1, 0x0001 => Text.GameButton.L2, 0x0002 => Text.GameButton.R2,
+            0x0010 => Text.GameButton.Triangle, 0x0020 => Text.GameButton.Circle, 0x0040 => Text.GameButton.Cross, 0x0080 => Text.GameButton.Square,
+            _ => null,
+        };
+
+        /// <summary>A Bushido button's prompt: the device's own label (<see cref="Text.ButtonGlyphs.Label(Text.GameButton)"/>), or its PS2 name.</summary>
+        internal static string Prompt(ushort bits) => ButtonOf(bits) is { } b ? Text.ButtonGlyphs.Label(b) : ButtonName(bits);
 
         /// <summary>A share (0..1) of the way along Swordplay's bar, clamped to it; 0 for a bar of no length.</summary>
         internal float Along(float point) => Length <= 0 ? 0 : Math.Max(0, Math.Min(1, (point - Start) / Length));
