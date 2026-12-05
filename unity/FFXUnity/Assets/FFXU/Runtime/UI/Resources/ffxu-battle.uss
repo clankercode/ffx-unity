@@ -315,3 +315,47 @@
 .scan-classic .scan-elem-chip { border-radius: 0; background-color: rgba(8, 10, 28, 0.85); border-color: #464b74; color: #5f658e; }
 .scan-classic .scan-imm-text { color: #fff27a; }
 .scan-classic .scan-foot { color: #9aa0c8; }
+
+/* ---- lane B52: the battle camera toolbar (Battle/BattleCameraBar) ---- */
+/* a small indicator hanging from the top middle; the pointer or a click drops a slim bar under it */
+/* it stays under 24 px high: the battle's status line (top 24 px) follows under it, and the toolbar stands back while that shows */
+.cam-tool { position: absolute; left: 50%; top: 2px; translate: -50% 0; align-items: center; }
+.cam-indicator {
+    margin: 0; padding: 1px 12px 2px 12px; font-size: 13px; color: #b1dccc; -unity-text-align: middle-center; white-space: nowrap;
+    background-color: rgba(13, 36, 45, 0.62); border-width: 1px; border-top-width: 0; border-color: rgba(67, 106, 112, 0.7);
+    border-radius: 0 0 9px 9px; transition-property: background-color; transition-duration: 0.15s;
+}
+.cam-indicator:hover { color: #ffffff; background-color: rgba(13, 36, 45, 0.94); }
+/* a camera is picked: gold; its request still waiting for the game to be idle: dim */
+.cam-pick .cam-indicator { color: #ffe1aa; }
+.cam-wait .cam-indicator { color: #9fbfb8; }
+.cam-bar {
+    margin-top: 3px; flex-direction: row; align-items: center; padding: 3px 5px;
+    background-color: rgba(13, 36, 45, 0.94); border-width: 1px; border-color: #426a70;
+    border-top-width: 2px; border-top-color: #84c8ba; border-radius: 4px 4px 10px 10px;
+}
+Button.cam-button {
+    margin: 0 1px; padding: 2px 9px; flex-direction: row; align-items: center; font-size: 16px; color: #e4f3ee;
+    -unity-text-align: middle-center; background-color: rgba(20, 52, 58, 0.55);
+    border-width: 1px; border-color: rgba(96, 140, 136, 0.55); border-radius: 3px;
+}
+Button.cam-button:hover { color: #ffffff; background-color: rgba(64, 140, 118, 0.9); border-color: #84c8ba; }
+Button.cam-button:active { background-color: #2f6b58; }
+.cam-cap {
+    margin: 0 0 0 7px; padding: 0 5px; font-size: 11px; color: #cfe6e0; white-space: nowrap;
+    background-color: rgba(13, 36, 45, 0.9); border-width: 1px; border-color: #5a8a86; border-radius: 3px;
+}
+.cam-name { margin: 0 10px; padding: 0; min-width: 132px; font-size: 15px; color: #ffe1aa; white-space: nowrap; -unity-text-align: middle-center; }
+.cam-auto { font-size: 14px; }
+Button.cam-on { color: #14272a; background-color: #84c8ba; border-color: #b1dccc; -unity-font-style: bold; }
+Button.cam-on:hover { color: #14272a; background-color: #a3ddd1; border-color: #d5f3ec; }
+/* the classic look: the game's plainer navy windows, square corners, white for the one chosen */
+.cam-classic .cam-indicator { color: #c9cde8; background-color: rgba(10, 14, 40, 0.66); border-color: #5a5f88; border-radius: 0; }
+.cam-classic.cam-pick .cam-indicator { color: #fff27a; }
+.cam-classic .cam-bar { background-color: rgba(10, 14, 40, 0.94); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 0; }
+.cam-classic Button.cam-button { color: #ffffff; background-color: rgba(34, 44, 104, 0.6); border-color: #5a5f88; border-radius: 0; }
+.cam-classic Button.cam-button:hover { background-color: rgba(48, 58, 128, 0.95); border-color: #c9cde8; }
+.cam-classic .cam-cap { color: #e0e3f5; background-color: rgba(10, 14, 40, 0.9); border-color: #8a8fb8; border-radius: 0; }
+.cam-classic .cam-name { color: #ffffff; }
+.cam-classic Button.cam-on { color: #0a0e28; background-color: #c9cde8; border-color: #ffffff; }
+.cam-classic Button.cam-on:hover { background-color: #e0e3f5; }

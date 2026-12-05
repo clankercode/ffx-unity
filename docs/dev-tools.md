@@ -376,6 +376,40 @@ Run two player processes sequentially under `timeout` in private GUI isolation. 
 
 Pictures go to `--sensor-shots=DIR` (under the data folder). Fails in about 5 s if updates freeze or an open menu stalls.
 
+## Battle cameras (lane B52)
+
+The game has no idle camera cycle: a battle's formation script switches on the lowest present actor's id and sets one
+static shot (one per aeon and a default for the party, which is last in the list), so the "ambient cameras" a battle
+has are those shots (Besaid's `bsil07_00`: nine). `Runtime/UI/Battle/BattleCameras.md` says how the native side reads
+them and how a pick is made.
+
+- `--battle-camera-trace` logs, per battle, the list once and every change of the shot showing (the pick, the eye, a
+  request waiting, a move under way).
+- **Battle camera controls** (Settings › Game, Off by default; `--battle-cameras=on|off` for a run): a small indicator at
+  the top middle of a battle ("Camera 3 / 9", "Camera · auto"); hovering or clicking it opens a slim bar with previous,
+  the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).
+  With the setting off nothing of the battle's cameras is read, written or drawn.
+- `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (the flag turns the toolbar on) steps through every camera
+  twice, the first two steps through the key and the pad's L3 pressed on devices the check adds: the second time each is
+  checked against where it was learned, by the module, by the state API's camera and by the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
+  and checks the game's own camera returns, then that a step works again. `--camera-shots=DIR` saves a picture of each
+  camera and of the toolbar open (their names take `--camera-tag=NAME`); `--camera-clip=DIR` records every frame at
+  60 fps (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`). Fails in about 5 s when a step or a window stalls
+  (40 s while a battle opens, a message window waits or an action plays).
+- `--camera-cost=SECONDS --devsave=7 --battle=6,0,0` (instead of the check's flag, and without `--battle-cameras`: it
+  switches the setting itself) measures what the toolbar costs in a battle that waits for a command: four phases (off, on,
+  on with the bar open, off again), each SECONDS uncapped, logging per phase the main thread's work (its time less its
+  waits), the render thread's and the GPU's, each as mean, p95 and p99 (`ffx camera-cost: ...`), then the toolbar's own
+  code per update and per frame. Run it on test-box with `--exclusive` and cite the run's `GPU during the run` line.
+
+```
+tools/test-box.sh (not published) run --timeout 170 -- --devsave=7 --battle=6,0,0 --language=en --assume-focus \
+  --selftest-battle-cameras --camera-shots=camera-shots --camera-tag=besaid6
+tools/test-box.sh (not published) run --timeout 170 -- --devsave=7 --battle=8,0,0 --language=en --assume-focus --width=960 --height=720 \
+  --look=classic --selftest-battle-cameras --camera-shots=camera-shots --camera-tag=garuda8-4x3
+tools/test-box.sh (not published) run --exclusive --timeout 200 -- --devsave=7 --battle=6,0,0 --language=en --assume-focus --camera-cost=8
+```
+
 ## Level import (editor only)
 
 An editor tool for finding a room's meshes, materials and textures (lane R6 uses it to find Besaid's foliage). It runs
@@ -505,13 +539,46 @@ tools/test-box.sh (not published) --host local-box run --headless --timeout 240 
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
 ```
 
+## Lua mods (lane B62)
+
+Mods are documented in `docs/modding.md`. The run flags:
+
+- `--no-mods` turns the mod loader off for the run; `--mods` turns it on whatever Settings › Mods says.
+- Automated runs (any self-test, benchmark, shot or `--devsave` run, so the sweep too) have mods off unless they pass
+  `--mods` or `--selftest-mods`: a mod in a data folder never changes a test.
+- `--mods-dir=PATH` loads the mods of PATH instead of `<data>/mods`.
+
+`--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-cost=S]` checks the two samples on the game. SAMPLES is
+a folder holding `hello-ffxu` and `battle-log` (the repo's `samples/mods`, copied to the box). The check copies them
+into the run's own `<data>/selftest-mods` and loads that folder. It then checks, in order:
+
+1. both samples load and run;
+2. `hello-ffxu`'s panel shows the place, the party's HP, the speed and the update, and changes across two updates;
+3. an edit of its `main.lua` on disk shows in the panel within 1 s, and `battle-log` is not reloaded;
+4. the battle (default 3,0,0) gives `battle-log`'s start toast, and its end (the game's own boosters fight it,
+   Enter through the results) the end toast with the battle's length. Not 8,0,4 (Valefor and Garuda): it is Yuna's
+   summon tutorial and never ends under the boosters (its start toast does show).
+
+`--mods-cost=S` then measures S seconds each of mods off, on, off, on in the field with VSync off: the mods' own
+main-thread time and allocations per frame (the thread counter reads 0 on Unity's Mono; the frame's
+"GC Allocated In Frame" beside it), the frame's main-thread work minus present waits, the render thread and
+the GPU (mean, p95, p99), with the frame gap beside them. The lines go to the log and `<data>/mods-cost.txt`. Every
+step fails after 5 s with the game's updates standing still, the battle after 180 s.
+
+```
+box=$(tools/test-box.sh (not published) dir)   # host:path of the lane's folder on the box
+rsync -a samples/mods/ "$box/samples-mods/"
+tools/test-box.sh (not published) run --timeout 400 -- --devsave=7 --language=en --assume-focus --mute \
+  --selftest-mods="${box#*:}/samples-mods" --mods-cost=10
+```
+
 ## Atel scripts viewer
 
 The read-only Atel script viewer (`~` › **Atel scripts**, dev builds only; lane B68, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script and its live VM workers without modifying the game:
 
 - **Native exports (`native/include/ffx_unity_atel.h`):**
   - `ffxu_atel_disasm(g, which, buf, cap)` disassembles the current running script (`which` empty/NULL) or a named map `.ebp`, monster (`m001`), or live controller (`ctrl:N`) into structured JSON with worker kinds, entry points, jump labels, decoded instructions, and native function names resolved via `FFX.exe` (`ffx_script::Natives`) and `symbols/ffx.sym`. Cached natively per script and dropped on room change.
-  - `ffxu_atel_workers(g, out)` shares the `Atel_ExecCtrlWorks` (`0x008688f0`) worker reader with `atel_stall.rs` (`worker_offset` layout) and returns a compact binary `"ATLW"` snapshot of every worker across active controllers (entry, level, PC, code offset, opcode/operand, wait state, and per-update PC movement). Zero cost when closed.
+  - `ffxu_atel_workers(g, out)` shares the frame-boundary worker sampler with `atel_stall.rs` (`worker_offset` layout) and returns a compact binary `"ATLW"` snapshot of every worker across active controllers (entry, level, PC, code offset, opcode/operand, request/native wait state, and per-update PC movement). Zero cost when closed.
 - **Controls:** left pane lists workers (camera worker and actors badged, moved workers lit, waiting workers dimmed); right pane shows entry jump pills and virtualized disassembly with live PC highlight and a **Follow** toggle (`F`); top bar shows room/script info, **Pause / Resume** (`Space`, held via `GameHost.HoldPause` and released on close), **Step 1** (`.`), and **Search** (`/` or `Ctrl+F`, text or native name). Works with mouse, keyboard, and gamepad (`Esc` or pad `B` closes) in both looks.
 - **Self-test:** `--selftest-atel-view --devsave=7 --assume-focus [--battle=F,G,N] [--atel-shots=DIR] [--atel-cost=S]` opens the launcher, opens **Atel scripts**, verifies workers and annotated disassembly (or clear battle notice), pauses, steps 1 update and confirms a PC change or wait state, resumes, closes with `Esc`, checks control and updates return, captures PNGs per step (`01-launcher.png`..`06-closed.png`), and optionally measures closed vs open main-thread work minus waits.
 
