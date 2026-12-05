@@ -83,6 +83,10 @@ namespace FFXU.Runtime
         // says. Command line: --foliage=off|low|high (on = high).
         public Looks.Foliage.FoliageQuality Foliage = Looks.Foliage.FoliageQuality.High;
 
+        // Lane R7 (shadows): "Shadows: Off / Low / High" on the Graphics page (0, 1, 2). Remastered only (--look=classic
+        // draws none whatever this says). Command line: --shadows=off|low|high.
+        public int Shadows = 2;
+
         // Lane R8 (underwater): "Underwater: Off / On" on the Graphics page. On (the default): under water the Remastered
         // look leaves out the game's full-screen underwater overlay and draws FFXU's own (Looks.Underwater); Off keeps the
         // game's overlay. --look=classic keeps the game's overlay whatever this says. Command line: --underwater=off|on.
@@ -167,6 +171,7 @@ namespace FFXU.Runtime
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
+            run.Shadows = (int)Looks.ShadowRule.Parse(arg("shadows"), (Looks.ShadowLevel)Shadows);
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
@@ -213,6 +218,7 @@ namespace FFXU.Runtime
             Background = Bounded(Background, 0, 1);
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
+            Shadows = Mathf.Clamp(Shadows, 0, 2);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();

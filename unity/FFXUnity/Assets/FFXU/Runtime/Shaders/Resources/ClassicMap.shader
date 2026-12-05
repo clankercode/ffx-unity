@@ -32,6 +32,7 @@ Shader "FFXU/Classic/Map"
         _LayerRect("Layer pixel rectangle", Vector) = (0,0,512,448)
         _LayerUV("Layer UV rectangle", Vector) = (0,0,1,1)
         _MapPanY("Layer camera pan", Float) = 0
+        _ShadowReceive("Real-time shadows received (lane R7)", Float) = 0
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1
@@ -56,6 +57,7 @@ Shader "FFXU/Classic/Map"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
             #pragma multi_compile_local _ FFX_FOG
             #pragma multi_compile_local _ FFX_ALPHA_TEST
             #pragma multi_compile_local _ FFX_PREMUL
@@ -88,6 +90,27 @@ Shader "FFXU/Classic/Map"
             #pragma multi_compile_local _ FFX_UV_MORPH
             #pragma multi_compile_local _ FFX_UV_SCROLL
             #pragma multi_compile_local _ FFX_COLOUR_MORPH
+            #define FFX_MAP 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Tags { "LightMode"="ShadowCaster" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite On
+            ColorMask 0
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_SHADOW_CASTER 1 // lane R7: casts the main light's real-time shadow (Remastered)
+            #pragma multi_compile_local _ FFX_ALPHA_TEST
+            #pragma multi_compile_local _ FFX_UV_ANIM
+            #pragma multi_compile_local _ FFX_UV1
+            #pragma multi_compile_local _ FFX_UV_MORPH
+            #pragma multi_compile_local _ FFX_UV_SCROLL
             #define FFX_MAP 1
             #include "../ClassicSurface.hlsl"
             ENDHLSL
