@@ -789,6 +789,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
   before a duel). Vectors: `docs/pvp-vectors.json` on `pvp-duel` (sha256 5ed4ee64c4fa3224). Nothing to do until FFXU
   builds a multiplayer client; read their step-3 notes then.
+  Step 3 (not merged): channel 9 message Ready, kind 7: `0x07` + duel id u32 LE, 5 bytes (vector `0701000700` = id
+  458753; vectors sha 9dedac64369d0113). A duel starts only after both players press Fight on the preview card,
+  then a 3 s countdown; either can Back out at any point (Decline 5).
 - **Shared display rules, UX fix batch B** (ffx-multiplayer, 2026-12-06, mod main d49184e; no wire change; their
   `docs/design.md` §5). Player colours: in join order, a later member whose pick is already shown takes the next free
   colour after it (Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral; all taken keeps the pick); earlier members
