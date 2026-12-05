@@ -251,6 +251,8 @@ text_call!(ffxu_classic_character_skeleton(); name; classic().character_skeleton
 text_call!(ffxu_classic_character_points(); name; classic().character_points(name).unwrap_or_default());
 text_call!(ffxu_classic_texture_uses(); level; classic().texture_uses(level).unwrap_or_default());
 text_call!(ffxu_classic_map_game_data(); level; classic().map_game_data(level).unwrap_or_default());
+// lane B64: every catalogue room's script exits in one pass ({"maps":{"70":[...],...}})
+text_call!(ffxu_classic_all_map_exits(); ; classic().all_map_exits().unwrap_or_default());
 text_call!(ffxu_classic_list(); needle; json!(classic().list(needle)).to_string());
 text_call!(ffxu_classic_sounds(); kind, language; {
     Value::Array(classic().sounds(kind, language).into_iter().map(|s| json!({"id": s.id, "name": s.name, "bank": s.bank, "sample": s.sample})).collect()).to_string()
@@ -674,6 +676,13 @@ mod tests {
             ffxu_classic_map_catalogue(null_mut(), std::ptr::null(), 0, b, cap)
         });
         assert!(catalogue.to_string().contains("bsil00"));
+        // lane B64: batch map exits matches per-map exits for Besaid beach (0x46 = 70)
+        let all_exits = read_json(|b, cap| unsafe { ffxu_classic_all_map_exits(null_mut(), b, cap) });
+        let batch_besaid = all_exits["maps"]["70"]
+            .as_array()
+            .expect("batch exits for map 70");
+        assert_eq!(batch_besaid, exits["maps"].as_array().unwrap());
+        assert!(all_exits["maps"].as_object().unwrap().len() > 200);
         // lane B28: a fiend's head point (Dingo's point 1 hangs on its element 76, the head)
         let points = read_json(|b, cap| unsafe {
             ffxu_classic_character_points(null_mut(), c"m009".as_ptr(), b, cap)
@@ -697,5 +706,17 @@ mod tests {
         };
         let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
         assert!(n == 0 && text.is_empty() || n == 2 && text == "[]", "{n} {text}");
+    }
+
+    #[test]
+    fn all_map_exits_is_json_or_nothing() {
+        // without the archive an empty text; with it a JSON object starting with '{'; never an error
+        let mut buf = [1 as c_char; 16];
+        let n = unsafe { ffxu_classic_all_map_exits(null_mut(), buf.as_mut_ptr(), 16) };
+        assert!(n >= 0, "unexpected error return: {n}");
+        if n > 0 {
+            let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+            assert!(text.starts_with("{\"maps\":"), "unexpected payload prefix: {text}");
+        }
     }
 }
