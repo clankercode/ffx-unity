@@ -1,5 +1,6 @@
 mod abi;
 mod atel_stall;
+mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
 mod audio;
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
@@ -19,6 +20,7 @@ mod fxtopology;
 mod fxowner;
 mod game;
 mod heading; // lane B39 (first-person-turn)
+mod hidden; // lane B69 (hidden-power): the game's picture work stops while minimized
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod keys;
 mod map_jump; // lane B66 (room-warp)

@@ -7,10 +7,11 @@ namespace FFXU.Runtime
     /// <summary>
     /// Whether this run makes sound, decided once from the command line. A headless run (batch mode, the null graphics
     /// device, or a self-test, benchmark or shot) is muted unless <c>--audio</c> (or <c>--unmute</c>) asks for sound;
-    /// <c>--mute</c> mutes any run. A muted run still runs the game's mix (the native core mixes and GameAudio pulls,
-    /// so the game's sound timing and its voice-bank reads stay those of a normal run); only what reaches the device
-    /// is silence: Unity's listener volume is 0, and the game mix, sound replacements, a movie's own soundtrack and
-    /// the self-test tone all follow <see cref="Muted"/>.
+    /// <c>--mute</c> mutes any run. A run muted by default (headless) still runs the game's mix (the native core mixes and
+    /// GameAudio pulls, so the game's sound timing and its voice-bank reads stay those of a normal run); only what reaches
+    /// the device is silence: Unity's listener volume is 0, and the game mix, sound replacements, a movie's own
+    /// soundtrack and the self-test tone all follow <see cref="Muted"/>. Under <c>--mute</c> GameAudio isn't attached at
+    /// all (GameHost): nothing pulls the mix, and the core's feeder follows the wall clock (the sweep's and benches' timing).
     /// Unity's engine audio starts before any managed code, so a headless run still needs
     /// <c>tools/headless-env.sh</c> to keep it off the desktop's sound devices (docs/building.md).
     /// </summary>

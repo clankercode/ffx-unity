@@ -433,6 +433,38 @@ pub unsafe extern "C" fn ffxu_set_window(
 pub unsafe extern "C" fn ffxu_set_focus(g: *mut Game, focused: i32) {
     unsafe { with_game(g, |g| g.bridge.set_focus(focused != 0)) }
 }
+/// Lane B69: the window is minimized (1) or shown (0). From the next frame
+/// boundary on, a hidden frame skips the game's draw work for the null
+/// device (`crate::hidden`); the game, its clock and its sound run on.
+/// Returns 1 when accepted, 0 without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_set_hidden(g: *mut Game, on: i32) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            let can_wait = g.running() && !g.is_pause_held();
+            crate::hidden::set_hidden_wait(on != 0, can_wait);
+            1
+        })
+    }
+}
+
+/// Lane B69: what the hidden flag did so far, as JSON (`asked`, `frame`:
+/// whether the frame running now is hidden, `frames` run hidden, and the
+/// calls skipped: `fills`, `meshes`, `shadows`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_hidden_state(g: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
+    let text = unsafe {
+        with_game(g, |_| {
+            let c = crate::hidden::counts();
+            serde_json::json!({
+                "asked": crate::hidden::asked(), "frame": crate::hidden::frame_hidden(),
+                "frames": c.frames, "fills": c.fills, "meshes": c.meshes, "shadows": c.shadows,
+            })
+            .to_string()
+        })
+    };
+    unsafe { write_text(buf, cap, &text) }
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_set_poll_pads(_g: *mut Game, _on: i32) {}
 #[unsafe(no_mangle)]
