@@ -277,6 +277,25 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     blades of grass. Walk Besaid's beach, the crossroads, the valley and the village. Settings › Graphics, "Foliage":
     Off, Low or High (High by default). Entering a room can hitch once for a moment while the grass is set up.
     Result:
+43. **Painted rooms line up with their doors at any window shape** (your save 62; lane B51; landed 178f763; in the
+    first build after 043). In rooms with a painted background, the 3D doors, props and people now sit on their
+    painted places at 4:3, 16:9 and wider windows such as yours (about 2.23:1), as the camera pans or sways. Past 16:9
+    the painting's sides are filled with a soft, darkened blur of its own edges instead of black. Load your save 62
+    (the Liki's door) in your usual window. At 16:9 nothing changes.
+    Result:
+44. **GPU upscalers for movies, and for the game below 100% Render scale** (lane B45; landed 996217b; in the first
+    build after 044). Settings › Graphics › Upscalers picks how full-screen movies are scaled up: Off (bilinear),
+    Lanczos, AMD FSR 1 (the default, at 80% sharpness), NVIDIA NIS or Anime4K (Fast or Quality). "Apply to: Movies and
+    the game" also scales the game picture whenever Render scale is under 100%; the menus stay sharp at full size.
+    Watch a CG movie (the Luca one on save 22, or any) with FSR 1 and then Off, and look at faces and edges. The
+    side-by-side gallery at http://x-boss:10435/ffxu/upscalers/index.html is waiting for your picks.
+    Result:
+45. **Mouse aim follows each battle's target keys** (lane B49; landed b6ae6dc; in the first build after 044). Each
+    battle's camera sets which arrow keys walk the target cursor along a side and which swap sides. The mouse now
+    matches it: hovering walks the cursor along the side you point at and never swaps sides, and clicking a body on
+    the other side swaps and picks that one. Try it in the Kimahri fight and the Garuda fight, where the camera turns,
+    and in any ordinary fight.
+    Result:
 
 ## Done
 

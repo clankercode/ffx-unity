@@ -72,7 +72,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   "auto" to hand back to the game). While a fiend or character acts, the game's own action cameras still play; the
   pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
   camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
-  Both looks. Needs a lane.
+  Both looks. Lane B52 `battle-cameras` (`docs/lanes/briefs/B52-battle-cameras.md`), 2026-12-05 23:55.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
