@@ -207,6 +207,36 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void SwappedFoliageAndMossMapMaterialsStillCountAsMapCasters()
+        {
+            // lane B65: Foliage/Flora swap FFXU/Classic/Map for their own copies on a room's first frame; switching
+            // Shadows Off -> Low/High later re-runs ApplyMapCasters, which kept only the classic shader (bsvr00 21 -> 6)
+            foreach (var name in new[] { "ClassicMap", "FoliageMap", "FloraMossMap" })
+            {
+                var shader = Resources.Load<Shader>(name);
+                Assert.IsNotNull(shader, name);
+                var go = new GameObject("caster " + name);
+                var material = new Material(shader);
+                try
+                {
+                    var r = go.AddComponent<MeshRenderer>();
+                    r.sharedMaterial = material;
+                    material.SetShaderPassEnabled("ShadowCaster", true);
+                    Assert.IsTrue(ShadowSettings.HasMapShadowMaterial(r), shader.name);
+                    material.SetShaderPassEnabled("ShadowCaster", false);
+                    Assert.IsFalse(ShadowSettings.HasMapShadowMaterial(r), shader.name + " with its caster pass off");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(go);
+                    Object.DestroyImmediate(material);
+                }
+            }
+            Assert.IsFalse(ShadowSettings.IsMapShader("FFXU/Classic/Character"));
+            Assert.IsFalse(ShadowSettings.IsMapShader("FFXU/Foliage/Grass"));
+        }
+
+        [Test]
         public void CharacterGlassNeitherCastsNorReceivesWhileOpaqueCharacterDoes()
         {
             // lane B40 (rikku-goggles) + lane R7 (shadows): blended glass lenses stay off while opaque characters cast/receive
