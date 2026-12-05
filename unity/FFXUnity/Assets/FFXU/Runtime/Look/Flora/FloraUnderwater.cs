@@ -204,11 +204,12 @@ namespace FFXU.Runtime.Looks.Flora
             float waterLevel, Rect waterArea, HashSet<long> above)
         {
             if (above.Count == 0) return 0f;
+            bool hasNorm = normals != null && normals.Length == vertices.Length;
             var nm = localToWorld.inverse.transpose;
             int seabed = 0, mirrored = 0;
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
-                if (!SeabedTriangle(vertices, triangles, t, normals, localToWorld, nm, waterLevel, waterArea,
+                if (!SeabedTriangle(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
                         out var a, out var b, out var c, out _)) continue;
                 seabed++;
                 if (NearAbove(above, Mirror(a, waterLevel)) && NearAbove(above, Mirror(b, waterLevel))
