@@ -1,0 +1,370 @@
+// FFXU (lane B64, room-graph): EditMode tests for region mapping, cache round-trip, edge merging, layout, and view.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Runtime.DebugTools;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    public sealed class RoomGraphTests
+    {
+        private GameObject _host;
+        private string _tempDir;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _tempDir = Path.Combine(Path.GetTempPath(), "ffxu-room-graph-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_tempDir);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_host != null) UnityEngine.Object.DestroyImmediate(_host);
+            if (!string.IsNullOrEmpty(_tempDir) && Directory.Exists(_tempDir))
+            {
+                try { Directory.Delete(_tempDir, true); }
+                catch (Exception) { }
+            }
+        }
+
+        // ---- 1. Region table tests --------------------------------------------------------------------------------------
+
+        [Test]
+        public void RegionTableMapsAllCatalogueAreaPrefixesAndFallsBackToOther()
+        {
+            // Every field area prefix present in the FFX map catalogue must resolve to its region (or explicit Other).
+            var expected = new Dictionary<string, string>
+            {
+                { "bsil", "Besaid" }, { "bsvr", "Besaid" }, { "bsyt", "Besaid" },
+                { "slik", "S.S. Liki" },
+                { "ptkl", "Kilika" }, { "klyt", "Kilika" }, { "kilk", "Kilika" },
+                { "swin", "S.S. Winno" },
+                { "lchb", "Luca" }, { "luca", "Luca" }, { "bltz", "Luca" },
+                { "mihn", "Mi'ihen" },
+                { "kino", "Mushroom Rock" },
+                { "djyt", "Djose" },
+                { "genk", "Moonflow" },
+                { "guad", "Guadosalam" }, { "ikai", "Guadosalam" },
+                { "kami", "Thunder Plains" },
+                { "mcfr", "Macalania" }, { "maca", "Macalania" }, { "mcyt", "Macalania" },
+                { "bika", "Bikanel" }, { "azit", "Bikanel" },
+                { "bvyt", "Bevelle" }, { "stbv", "Bevelle" },
+                { "nagi", "Calm Lands" }, { "lmyt", "Calm Lands" },
+                { "mtgz", "Gagazet" },
+                { "zkrn", "Zanarkand" }, { "dome", "Zanarkand" },
+                { "hiku", "Airship" }, { "ssbt", "Airship" },
+                { "sins", "Sin" },
+                { "bjyt", "Baaj" }, { "cdsp", "Baaj" },
+                { "znkd", "Zanarkand (dream)" },
+                { "omeg", "Omega" },
+                { "grid", "Other" }, { "mmmc", "Other" }, { "titl", "Other" }, { "test", "Other" },
+            };
+
+            foreach (var kv in expected)
+            {
+                var info = RoomGraphRegions.ForLevelOrCode(kv.Key);
+                Assert.That(info.Name, Is.EqualTo(kv.Value), $"prefix '{kv.Key}'");
+                var fromPath = RoomGraphRegions.ForLevelOrCode($"/map/{kv.Key}/{kv.Key}00/");
+                Assert.That(fromPath.Id, Is.EqualTo(info.Id), $"level path for '{kv.Key}'");
+            }
+
+            Assert.That(RoomGraphRegions.ForLevelOrCode("zzzz").Id, Is.EqualTo(RoomGraphRegions.OtherId));
+            Assert.That(RoomGraphRegions.ForLevelOrCode("").Id, Is.EqualTo(RoomGraphRegions.OtherId));
+            Assert.That(RoomGraphRegions.ForLevelOrCode(null).Id, Is.EqualTo(RoomGraphRegions.OtherId));
+        }
+
+        [Test]
+        public void WorldMapAnchorsPlaceRegionsInExpectedRelativeGeography()
+        {
+            var besaid = RoomGraphRegions.ByRegionId("besaid");
+            var kilika = RoomGraphRegions.ByRegionId("kilika");
+            var luca = RoomGraphRegions.ByRegionId("luca");
+            var zanarkand = RoomGraphRegions.ByRegionId("zanarkand");
+            var gagazet = RoomGraphRegions.ByRegionId("gagazet");
+            var calm = RoomGraphRegions.ByRegionId("calm-lands");
+
+            // Y increases downward (North is smaller Y, South is larger Y; West is smaller X, East is larger X).
+            Assert.That(besaid.Anchor.x, Is.LessThan(kilika.Anchor.x), "Besaid is west of Kilika");
+            Assert.That(besaid.Anchor.y, Is.GreaterThan(kilika.Anchor.y), "Besaid is lower (south) than Kilika");
+            Assert.That(luca.Anchor.y, Is.LessThan(kilika.Anchor.y), "Luca is north of Kilika");
+            Assert.That(zanarkand.Anchor.y, Is.LessThan(gagazet.Anchor.y), "Zanarkand is north of Gagazet");
+            Assert.That(gagazet.Anchor.y, Is.LessThan(calm.Anchor.y), "Gagazet is north of Calm Lands");
+        }
+
+        // ---- 2. Edge merging & parsing tests ----------------------------------------------------------------------------
+
+        [Test]
+        public void TwoWayExitsMergeIntoOneEdgeAndOneWayAndSelfLoopsAreHandled()
+        {
+            var rooms = new[]
+            {
+                new RoomNode(10, "bsil0000", "/map/bsil/bsil00/", "bsil", "Besaid - Beach", "besaid"),
+                new RoomNode(11, "bsil0200", "/map/bsil/bsil02/", "bsil", "Besaid - Valley", "besaid"),
+                new RoomNode(12, "bsil0300", "/map/bsil/bsil03/", "bsil", "Besaid - Promontory", "besaid"),
+                new RoomNode(20, "slik0000", "/map/slik/slik00/", "slik", "S.S. Liki - Deck", "ss-liki"),
+            };
+            var exits = new Dictionary<int, IReadOnlyList<int>>
+            {
+                // 10 <-> 11 (two-way), 10 -> 10 (self-loop ignored), 10 -> 999 (external), duplicate 11 ignored
+                { 10, new[] { 11, 11, 10, 999 } },
+                // 11 <-> 10 (two-way), 11 -> 12 (one-way)
+                { 11, new[] { 10, 12 } },
+                // 12 -> 20 (one-way cross-region)
+                { 12, new[] { 20 } },
+                { 20, Array.Empty<int>() },
+            };
+
+            var model = RoomGraphData.BuildModel("k", "us", rooms, exits);
+
+            Assert.That(model.Rooms.Count, Is.EqualTo(4));
+            Assert.That(model.Edges.Count, Is.EqualTo(3), "reciprocal 10<->11 merges to 1 edge, plus 11->12 and 12->20");
+
+            var twoWay = FindEdge(model.Edges, 10, 11);
+            Assert.That(twoWay.HasValue, Is.True);
+            Assert.That(twoWay.Value.TwoWay, Is.True);
+            Assert.That(twoWay.Value.CrossRegion, Is.False);
+
+            var oneWayIntra = FindEdge(model.Edges, 11, 12);
+            Assert.That(oneWayIntra.HasValue, Is.True);
+            Assert.That(oneWayIntra.Value.TwoWay, Is.False);
+            Assert.That(oneWayIntra.Value.CrossRegion, Is.False);
+
+            var oneWayCross = FindEdge(model.Edges, 12, 20);
+            Assert.That(oneWayCross.HasValue, Is.True);
+            Assert.That(oneWayCross.Value.TwoWay, Is.False);
+            Assert.That(oneWayCross.Value.CrossRegion, Is.True);
+
+            Assert.That(model.RoomsByMap[10].ExternalExits, Is.EqualTo(new[] { 999 }));
+            Assert.That(model.RoomsByMap[10].Exits, Is.EqualTo(new[] { 11 }));
+            Assert.That(model.RoomsByMap[20].Incoming, Is.EqualTo(new[] { 12 }));
+        }
+
+        [Test]
+        public void ParsesCatalogueAndExitsJsonIgnoringBattleStages()
+        {
+            string catalogue = @"{
+                ""languages"": [""us""],
+                ""levels"": [
+                    {
+                        ""kind"": ""field"",
+                        ""level"": ""/map/bsil/bsil00/"",
+                        ""code"": ""bsil"",
+                        ""place"": { ""us"": ""Besaid - Beach"" },
+                        ""events"": [
+                            { ""name"": ""bsil0000"", ""map"": 70, ""place"": { ""us"": ""Besaid - Beach"" } },
+                            { ""name"": ""bsil0001"", ""map"": 71, ""place"": {} }
+                        ]
+                    },
+                    {
+                        ""kind"": ""battle"",
+                        ""level"": ""/btlmap/bsil/bsil00_a/"",
+                        ""code"": ""bsil"",
+                        ""events"": []
+                    }
+                ]
+            }";
+            string exits = @"{ ""maps"": { ""70"": [71], ""71"": [70] } }";
+
+            var model = RoomGraphData.ParseCatalogueAndExits(catalogue, exits, "us", "test-key");
+            Assert.That(model.Rooms.Count, Is.EqualTo(2));
+            Assert.That(model.RoomsByMap[70].Place, Is.EqualTo("Besaid - Beach"));
+            Assert.That(model.RoomsByMap[71].Place, Is.EqualTo("Besaid - Beach"), "falls back to level place");
+            Assert.That(model.RoomsByMap[70].RegionId, Is.EqualTo("besaid"));
+            Assert.That(model.Edges.Count, Is.EqualTo(1));
+            Assert.That(model.Edges[0].TwoWay, Is.True);
+        }
+
+        // ---- 3. Cache round-trip tests ----------------------------------------------------------------------------------
+
+        [Test]
+        public void CacheRoundTripPreservesRoomsAndEdgesAndRejectsMismatchedKeys()
+        {
+            var original = MakeSampleModel("v1|lang:us|vbf:12345:67890|exe:111:222");
+            string path = RoomGraphData.CachePath(_tempDir);
+            RoomGraphData.SaveCache(path, original);
+            Assert.That(File.Exists(path), Is.True);
+
+            var reloaded = RoomGraphData.TryLoadCache(path, original.CacheKey);
+            Assert.That(reloaded, Is.Not.Null);
+            Assert.That(reloaded.CacheKey, Is.EqualTo(original.CacheKey));
+            Assert.That(reloaded.Language, Is.EqualTo(original.Language));
+            Assert.That(reloaded.Rooms.Count, Is.EqualTo(original.Rooms.Count));
+            Assert.That(reloaded.Edges.Count, Is.EqualTo(original.Edges.Count));
+            for (int i = 0; i < original.Rooms.Count; i++)
+            {
+                var a = original.Rooms[i];
+                var b = reloaded.Rooms[i];
+                Assert.That(b.Map, Is.EqualTo(a.Map));
+                Assert.That(b.EventName, Is.EqualTo(a.EventName));
+                Assert.That(b.Level, Is.EqualTo(a.Level));
+                Assert.That(b.Code, Is.EqualTo(a.Code));
+                Assert.That(b.Place, Is.EqualTo(a.Place));
+                Assert.That(b.RegionId, Is.EqualTo(a.RegionId));
+                Assert.That(b.Exits, Is.EqualTo(a.Exits));
+                Assert.That(b.ExternalExits, Is.EqualTo(a.ExternalExits));
+            }
+            for (int i = 0; i < original.Edges.Count; i++)
+                Assert.That(reloaded.Edges[i], Is.EqualTo(original.Edges[i]));
+
+            // Different game identity key must miss the cache so a new install rebuilds it.
+            Assert.That(RoomGraphData.TryLoadCache(path, "v1|lang:us|vbf:99999:67890|exe:111:222"), Is.Null);
+            // Corrupt file must return null cleanly without throwing.
+            File.WriteAllText(path, "{ broken json");
+            Assert.That(RoomGraphData.TryLoadCache(path, original.CacheKey), Is.Null);
+        }
+
+        [Test]
+        public void CacheKeyUsesFileMetadataWithoutLeakingPaths()
+        {
+            string fakeGame = Path.Combine(_tempDir, "my-secret-path");
+            Directory.CreateDirectory(Path.Combine(fakeGame, "data"));
+            File.WriteAllText(Path.Combine(fakeGame, "FFX.exe"), "exe");
+            File.WriteAllText(Path.Combine(fakeGame, "data", "FFX_Data.vbf"), "vbfdata");
+
+            string key1 = RoomGraphData.ComputeCacheKey(fakeGame, "us");
+            Assert.That(key1, Does.Not.Contain("my-secret-path"));
+            Assert.That(key1, Does.Contain("lang:us"));
+            Assert.That(key1, Does.Contain("vbf:7:"));
+            Assert.That(key1, Does.Contain("exe:3:"));
+
+            File.WriteAllText(Path.Combine(fakeGame, "data", "FFX_Data.vbf"), "vbfdata-updated");
+            string key2 = RoomGraphData.ComputeCacheKey(fakeGame, "us");
+            Assert.That(key2, Is.Not.EqualTo(key1), "modified archive invalidates cache key");
+        }
+
+        // ---- 4. Layout determinism & geometry invariants ----------------------------------------------------------------
+
+        [Test]
+        public void LayoutIsBitwiseDeterministicAndNonOverlapping()
+        {
+            var model = MakeSampleModel("det-key");
+            var first = RoomGraphLayout.Compute(model);
+            var second = RoomGraphLayout.Compute(model);
+
+            Assert.That(first.Regions.Count, Is.EqualTo(second.Regions.Count));
+            Assert.That(first.Bounds, Is.EqualTo(second.Bounds));
+            for (int i = 0; i < first.Regions.Count; i++)
+            {
+                Assert.That(first.Regions[i].Info.Id, Is.EqualTo(second.Regions[i].Info.Id));
+                Assert.That(first.Regions[i].Rect, Is.EqualTo(second.Regions[i].Rect));
+            }
+            foreach (var r in model.Rooms)
+                Assert.That(first.Positions[r.Map], Is.EqualTo(second.Positions[r.Map]), $"room {r.Map} position");
+
+            // No two region boxes overlap.
+            for (int i = 0; i < first.Regions.Count; i++)
+            {
+                for (int j = i + 1; j < first.Regions.Count; j++)
+                {
+                    Assert.That(first.Regions[i].Rect.Overlaps(first.Regions[j].Rect), Is.False,
+                        $"regions {first.Regions[i].Info.Id} and {first.Regions[j].Info.Id} overlap");
+                }
+            }
+
+            // Every room sits inside its region box, and no two rooms in a region sit on top of each other.
+            foreach (var box in first.Regions)
+            {
+                for (int i = 0; i < box.RoomMaps.Count; i++)
+                {
+                    Vector2 pi = first.Positions[box.RoomMaps[i]];
+                    Assert.That(box.Rect.Contains(pi), Is.True, $"room {box.RoomMaps[i]} outside region {box.Info.Id}");
+                    for (int j = i + 1; j < box.RoomMaps.Count; j++)
+                    {
+                        Vector2 pj = first.Positions[box.RoomMaps[j]];
+                        Assert.That(Vector2.Distance(pi, pj), Is.GreaterThan(10f),
+                            $"rooms {box.RoomMaps[i]} and {box.RoomMaps[j]} overlap in {box.Info.Id}");
+                    }
+                }
+            }
+        }
+
+        // ---- 5. View, zoom-around-pointer, search, and UI state tests ---------------------------------------------------
+
+        [Test]
+        public void ViewBuildsOpensCentersOnCurrentRoomZoomsAroundPointerAndSearches()
+        {
+            _host = new GameObject("room-graph test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+
+            var model = MakeSampleModel("ui-key");
+            view.OpenForTest(model, currentMap: 70);
+            Assert.That(view.IsOpen, Is.True);
+            Assert.That(view.CurrentMap, Is.EqualTo(70));
+            Assert.That(Vector2.Distance(view.Pan, view.Layout.Positions[70]), Is.LessThan(0.01f), "centered on current room");
+
+            // Zoom around an off-center pointer must keep the world point under the pointer stationary.
+            Vector2 viewSize = new Vector2(1280f, 674f);
+            Vector2 pointer = new Vector2(900f, 220f);
+            Vector2 worldBefore = RoomGraphView.ScreenToWorld(pointer, view.Pan, view.Zoom, viewSize);
+            view.ZoomAt(pointer, 1.5f);
+            Vector2 worldAfter = RoomGraphView.ScreenToWorld(pointer, view.Pan, view.Zoom, viewSize);
+            Assert.That(Vector2.Distance(worldBefore, worldAfter), Is.LessThan(0.05f), "zoom anchors around pointer");
+
+            // Search by map number and place name.
+            var byMap = RoomGraphView.SearchRooms(model, "70");
+            Assert.That(byMap.Count, Is.GreaterThanOrEqualTo(1));
+            Assert.That(byMap[0].Map, Is.EqualTo(70));
+
+            var byPlace = RoomGraphView.SearchRooms(model, "Kilika");
+            Assert.That(byPlace.Count, Is.GreaterThanOrEqualTo(2));
+
+            // Hover and selection cards.
+            view.HoverRoomForTest(70);
+            Assert.That(view.HoverCardVisible, Is.True);
+            view.SelectRoom(70);
+            Assert.That(view.DetailsCardVisible, Is.True);
+
+            view.Close();
+            Assert.That(view.IsOpen, Is.False);
+            Assert.That(view.HoverCardVisible, Is.False);
+            Assert.That(root.Q("room-graph-layer").style.display.value, Is.EqualTo(DisplayStyle.None));
+        }
+
+        // ---- Helpers ----------------------------------------------------------------------------------------------------
+
+        private static RoomEdge? FindEdge(IReadOnlyList<RoomEdge> edges, int a, int b)
+        {
+            foreach (var e in edges)
+                if ((e.From == a && e.To == b) || (e.TwoWay && e.From == b && e.To == a)) return e;
+            return null;
+        }
+
+        private static RoomGraphModel MakeSampleModel(string key)
+        {
+            var rooms = new[]
+            {
+                new RoomNode(70, "bsil0000", "/map/bsil/bsil00/", "bsil", "Besaid - Beach", "besaid"),
+                new RoomNode(20, "bsil0200", "/map/bsil/bsil02/", "bsil", "Besaid - Valley", "besaid"),
+                new RoomNode(21, "bsil0300", "/map/bsil/bsil03/", "bsil", "Besaid - Promontory", "besaid"),
+                new RoomNode(22, "bsvr0000", "/map/bsvr/bsvr00/", "bsvr", "Besaid Village", "besaid"),
+                new RoomNode(19, "bsil0100", "/map/bsil/bsil01/", "bsil", "Besaid - Port", "besaid"),
+                new RoomNode(43, "slik0000", "/map/slik/slik00/", "slik", "S.S. Liki - Deck", "ss-liki"),
+                new RoomNode(44, "slik0100", "/map/slik/slik01/", "slik", "S.S. Liki - Cabin", "ss-liki"),
+                new RoomNode(45, "ptkl0000", "/map/ptkl/ptkl00/", "ptkl", "Kilika - Port", "kilika"),
+                new RoomNode(46, "klyt0000", "/map/klyt/klyt00/", "klyt", "Kilika Woods", "kilika"),
+                new RoomNode(77, "luca0000", "/map/luca/luca00/", "luca", "Luca - Square", "luca"),
+            };
+            var exits = new Dictionary<int, IReadOnlyList<int>>
+            {
+                { 70, new[] { 20, 19, 999 } },
+                { 20, new[] { 70, 21 } },
+                { 21, new[] { 20, 22 } },
+                { 22, new[] { 21 } },
+                { 19, new[] { 70, 43 } },
+                { 43, new[] { 44, 45 } },
+                { 44, new[] { 43 } },
+                { 45, new[] { 46 } },
+                { 46, new[] { 45, 77 } },
+                { 77, Array.Empty<int>() },
+            };
+            return RoomGraphData.BuildModel(key, "us", rooms, exits);
+        }
+    }
+}
