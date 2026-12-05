@@ -276,7 +276,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     vary a little in tint; plants under water sway with a current instead. Grassy ground near the paths grows real
     blades of grass. Walk Besaid's beach, the crossroads, the valley and the village. Settings › Graphics, "Foliage":
     Off, Low or High (High by default). Entering a room can hitch once for a moment while the grass is set up.
-    Result:
+    Result: 2026-12-06, gallery views: the crossroads grass looks good; the beach, the beach underwater and the
+    valley underwater show no visible difference beyond slight movement; tall trees sway windier than the grass;
+    "underwhelming", more plant life expected (bushes, ferns, sea grass, moss, lichen), not sure it all works. Lane
+    R9 `flora` checks each part, fixes the wind by plant size and adds generated plant life.
 43. **Painted rooms line up with their doors at any window shape** (your save 62; lane B51; landed 178f763; in the
     first build after 043). In rooms with a painted background, the 3D doors, props and people now sit on their
     painted places at 4:3, 16:9 and wider windows such as yours (about 2.23:1), as the camera pans or sways. Past 16:9
@@ -289,7 +292,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the game" also scales the game picture whenever Render scale is under 100%; the menus stay sharp at full size.
     Watch a CG movie (the Luca one on save 22, or any) with FSR 1 and then Off, and look at faces and edges. The
     side-by-side gallery at http://x-boss:10435/ffxu/upscalers/index.html is waiting for your picks.
-    Result:
+    Result: 2026-12-06, gallery: none picked ("I mostly cant see a difference"). The game below 100% measures clearly
+    sharper with FSR 1; movies (1280×720, ×1.5) barely change, NIS looks broken and the gallery shrank its pictures.
+    Lane B55 `upscale-check` verifies each upscaler, fixes NIS, and rebuilds the gallery with pixel-exact crops.
 45. **Mouse aim follows each battle's target keys** (lane B49; landed b6ae6dc; in the first build after 044). Each
     battle's camera sets which arrow keys walk the target cursor along a side and which swap sides. The mouse now
     matches it: hovering walks the cursor along the side you point at and never swaps sides, and clicking a body on
@@ -308,6 +313,25 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     after 044). In Remastered the battle results now sit over a frosted picture of the place you were in before the
     battle, as the Esc menu does; Settings › Graphics › menu backdrop picks Glass, Blur or Dim. Classic keeps its
     gradient. Win any fight in Besaid and watch the results open and close (no flash on closing).
+    Result:
+
+48. **Sensor and Scan in battle** (your request; lane B48; landed ad86671; in the first build after 045). With
+    Sensor (Wakka's or Tidus's Sensor weapon, or Valefor) aiming at a fiend shows its HP in the target row, and a
+    panel shows its weaknesses, statuses and the game's help line. After Kimahri's Scan, a popup shows HP, Strength,
+    Magic, the four elements and immunities, and that fiend keeps showing its HP when aimed at. Without Sensor
+    nothing is shown. Try a fight with and without a Sensor weapon (your save 51 has one), and Scan a fiend.
+    Result:
+
+49. **Names past the limit show in red** (your request; lane B53; landed d1ccb67; in the first build after 045). On
+    the naming screen (a new game's "Name Tidus", an aeon, the airship password) you can now type past the limit,
+    up to twice it: the extra letters are red, the box and the counter turn red, and Confirm, Enter and the pad's
+    confirm do nothing until you delete back to the limit. Try typing a long name, then backspacing until it fits.
+    Result:
+
+50. **Shadows in Remastered** (lane R7; landed 1458816; in the first build after 045). Characters, props and
+    the room cast shadows from the room's own light, in Remastered only. Settings › Graphics › Shadows: Off, Low or
+    High (High by default). Walk Besaid's beach, the village and Kilika: shadows should move with the character and
+    match the light, and setting it back to Off should remove them at once. Classic stays shadowless.
     Result:
 
 ## Done

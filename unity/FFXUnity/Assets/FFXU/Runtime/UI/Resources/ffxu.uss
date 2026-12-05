@@ -90,13 +90,21 @@
 .name-entry-title { color: #f1e9cd; font-size: 26px; -unity-font-style: bold; margin: 0 0 4px 0; }
 .name-entry-prompt { color: #b1dccc; font-size: 16px; margin: 0; white-space: normal; }
 .name-entry-input-row { flex-direction: row; align-items: center; margin-bottom: 6px; }
-.name-entry-input { flex-grow: 1; margin: 0 12px 0 0; font-size: 24px; }
-.name-entry-input .unity-base-text-field__input { color: #f4f5ec; background-color: #091f29; border-width: 2px; border-color: #84c8ba; border-radius: 4px; padding: 8px 12px; -unity-font-style: bold; }
+.name-entry-input-wrap { position: relative; flex-grow: 1; margin: 0 12px 0 0; }
+.name-entry-input { flex-grow: 1; margin: 0; padding: 0; border-width: 0; font-size: 24px; }
+.name-entry-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 2px; border-color: #84c8ba; border-radius: 4px; padding: 8px 12px; -unity-font-style: bold; -unity-text-align: middle-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
 .name-entry-input:focus .unity-base-text-field__input { border-color: #f3c787; }
-.name-entry-counter { min-width: 64px; font-size: 17px; color: #b1dccc; -unity-text-align: middle-right; margin: 0; }
+.name-entry-input .unity-text-element--inner-input-field-component { margin: 0; padding: 0; -unity-text-align: middle-left; }
+.name-entry-input-over .unity-base-text-field__input { color: rgba(0, 0, 0, 0); border-color: #ef6a6a; }
+.name-entry-input-over:focus .unity-base-text-field__input { border-color: #ff6b6b; }
+.name-entry-input-over .unity-text-element--inner-input-field-component { color: rgba(0, 0, 0, 0); }
+.name-entry-input-overlay { position: absolute; left: 14px; right: 14px; top: 10px; bottom: 10px; margin: 0; padding: 0; border-width: 0; color: #f4f5ec; font-size: 24px; -unity-font-style: bold; -unity-text-align: middle-left; white-space: nowrap; overflow: hidden; }
+.name-entry-counter { min-width: 72px; font-size: 17px; color: #b1dccc; -unity-text-align: middle-right; margin: 0; }
 .name-entry-counter-full { color: #f3c787; -unity-font-style: bold; }
+.name-entry-counter-over { color: #ff6b6b; -unity-font-style: bold; }
 .name-entry-status { min-height: 24px; font-size: 15px; color: #c3ddd4; margin: 0 0 10px 2px; white-space: normal; }
 .name-entry-status-error { color: #f3c787; }
+.name-entry-status-over { color: #ff6b6b; }
 .name-entry-tabs { flex-direction: row; margin-bottom: 8px; }
 .name-entry-tab { color: #c3ddd4; background-color: #142e38; border-width: 1px; border-bottom-width: 3px; border-color: #426a70; border-radius: 4px 4px 0 0; padding: 4px 14px; margin-right: 6px; font-size: 15px; }
 .name-entry-tab:hover { background-color: #27535b; color: #f4f5ec; }
@@ -112,4 +120,5 @@
 .name-entry-action { min-width: 96px; height: 38px; padding: 4px 14px; }
 .name-entry-confirm { margin-left: auto; background-color: #21464d; border-color: #84c8ba; color: #f1e9cd; -unity-font-style: bold; }
 .name-entry-confirm:hover { background-color: #2c5b63; border-color: #f3c787; color: #ffe1aa; }
+.name-entry-confirm:disabled, .name-entry-confirm:disabled:hover, .name-entry-confirm:disabled.save-button-selected, .name-entry-confirm:disabled.save-button-selected:hover, .name-entry-confirm-disabled, .name-entry-confirm-disabled:hover, .name-entry-confirm-disabled.save-button-selected, .name-entry-confirm-disabled.save-button-selected:hover { background-color: #243034; border-color: #56676b; color: #879497; opacity: 0.6; }
 .name-entry-help { color: #ace0d4; font-size: 14px; margin: 2px 0 0 2px; white-space: normal; }

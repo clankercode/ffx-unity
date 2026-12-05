@@ -25,12 +25,16 @@ namespace FFXU.Runtime.UI
 
         private readonly VisualElement _overlay, _panel, _tabsRow, _grid, _actionsRow;
         private readonly ScrollView _gridScroll;
-        private readonly Label _title, _prompt, _counter, _status, _help;
+        private readonly Label _title, _prompt, _counter, _status, _help, _overflowLabel;
         private readonly TextField _input;
         private readonly List<Button> _tabButtons = new();
         private readonly List<Button> _keyButtons = new();
         private readonly List<(NameEntryRules.OskAction Action, Button Button)> _actionButtons = new();
 
+        internal delegate bool SubmitSink(uint seq, string name, out string error);
+
+        private Button? _confirmButton;
+        private SubmitSink? _submitOverride;
         private FfxGame? _game;
         private GameHost? _host;
         private NameEntrySession? _session;
@@ -50,6 +54,14 @@ namespace FFXU.Runtime.UI
         internal string CurrentText => _input.value ?? "";
         internal string LastError => _lastError;
         internal Rect PanelBounds => _panel.worldBound;
+        internal bool CanConfirm => _session != null && NameEntryRules.CanConfirm(CurrentText, _session);
+        internal bool ConfirmButtonEnabled => _confirmButton != null && _confirmButton.enabledSelf;
+        internal string CounterText => _counter.text ?? "";
+        internal bool CounterIsOver => _counter.ClassListContains("name-entry-counter-over");
+        internal string StatusText => _status.text ?? "";
+        internal bool StatusIsOver => _status.ClassListContains("name-entry-status-over");
+        internal string OverflowDisplayText => _overflowLabel.text ?? "";
+        internal bool OverflowVisible => _overflowLabel.style.display != DisplayStyle.None;
 
         internal NameEntryView(VisualElement root)
         {
@@ -78,11 +90,20 @@ namespace FFXU.Runtime.UI
             inputRow.AddToClassList("name-entry-input-row");
             _panel.Add(inputRow);
 
+            var inputWrap = new VisualElement();
+            inputWrap.AddToClassList("name-entry-input-wrap");
+            inputRow.Add(inputWrap);
+
             _input = new TextField { name = "name-entry-input", isDelayed = false };
             _input.AddToClassList("name-entry-input");
             _input.RegisterValueChangedCallback(OnTextChanged);
             _input.RegisterCallback<KeyDownEvent>(OnInputKeyDown, TrickleDown.TrickleDown);
-            inputRow.Add(_input);
+            inputWrap.Add(_input);
+
+            _overflowLabel = new Label("") { enableRichText = true, pickingMode = PickingMode.Ignore };
+            _overflowLabel.AddToClassList("name-entry-input-overlay");
+            inputWrap.Add(_overflowLabel);
+            Ui.Show(_overflowLabel, false);
 
             _counter = Ui.Label(inputRow, "name-entry-counter", "0 / 8");
 
@@ -163,7 +184,7 @@ namespace FFXU.Runtime.UI
             PollInput(now);
         }
 
-        private void OpenSession(GameHost host, NameEntrySession session)
+        private void OpenSession(GameHost? host, NameEntrySession session)
         {
             _session = session;
             _allowed = new NameEntryRules.AllowedSet(session);
@@ -180,7 +201,7 @@ namespace FFXU.Runtime.UI
             _lastDx = 0;
             _lastDy = 0;
 
-            host.Capture(this, true);
+            host?.Capture(this, true);
 
             Ui.Text(_title, NameEntryRules.Title(session));
             string prompt = !string.IsNullOrWhiteSpace(session.prompt)
@@ -188,13 +209,18 @@ namespace FFXU.Runtime.UI
                 : (session.target < 0 ? "Enter a password." : "Enter a name.");
             Ui.Text(_prompt, prompt);
 
-            string initial = NameEntryRules.InitialText(session);
-            SetText(initial, updateWarning: false);
-            SetStatus(NameEntryRules.DefaultHint(session), isError: false);
-
             RebuildTabs();
             RebuildActions();
             RebuildGrid();
+
+            string initial = NameEntryRules.InitialText(session);
+            SetText(initial, updateWarning: false);
+            bool over = NameEntryRules.IsOverLimit(CurrentText, session);
+            SetStatus(
+                over ? NameEntryRules.OverLimitHint(session) : NameEntryRules.DefaultHint(session),
+                isError: over,
+                isOver: over);
+
             UpdateHelp();
             UpdateSelectionVisuals();
 
@@ -249,6 +275,7 @@ namespace FFXU.Runtime.UI
         {
             _actionsRow.Clear();
             _actionButtons.Clear();
+            _confirmButton = null;
             if (_session == null || _allowed == null) return;
 
             if (_allowed.HasSpace)
@@ -260,6 +287,7 @@ namespace FFXU.Runtime.UI
                 AddActionButton(NameEntryRules.OskAction.NextPage, "Next Page");
             var confirm = AddActionButton(NameEntryRules.OskAction.Confirm, "Confirm");
             confirm.AddToClassList("name-entry-confirm");
+            _confirmButton = confirm;
 
             _actionIndex = Math.Max(0, _actionButtons.Count - 1);
         }
@@ -331,9 +359,10 @@ namespace FFXU.Runtime.UI
                 _suppressFilter = false;
                 _input.SelectRange(filtered.Length, filtered.Length);
             }
-            UpdateCounter();
-            if (warning.Length > 0) SetStatus(warning, isError: true);
-            else SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
+            UpdateInputState();
+            bool over = NameEntryRules.IsOverLimit(filtered, _session);
+            if (warning.Length > 0) SetStatus(warning, isError: true, isOver: over);
+            else SetStatus(NameEntryRules.DefaultHint(_session), isError: false, isOver: false);
         }
 
         private void OnInputKeyDown(KeyDownEvent e)
@@ -471,8 +500,7 @@ namespace FFXU.Runtime.UI
                     if (!_padMode) FocusInputEnd();
                     break;
                 case NameEntryRules.OskAction.Default:
-                    SetText(_session.default_name ?? "", updateWarning: false);
-                    SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
+                    SetText(_session.default_name ?? "", updateWarning: true);
                     if (!_padMode) FocusInputEnd();
                     break;
                 case NameEntryRules.OskAction.NextPage:
@@ -489,10 +517,10 @@ namespace FFXU.Runtime.UI
         {
             if (_session == null || _allowed == null) return;
             string current = _input.value ?? "";
-            int max = Math.Max(1, _session.max_chars);
-            if (current.Length >= max)
+            int cap = NameEntryRules.InputCap(_session);
+            if (current.Length >= cap)
             {
-                SetStatus($"Maximum {max} characters.", isError: true);
+                SetStatus(NameEntryRules.OverLimitHint(_session), isError: true, isOver: true);
                 return;
             }
             SetText(current + glyph, updateWarning: true);
@@ -506,8 +534,7 @@ namespace FFXU.Runtime.UI
             int cut = current.Length - 1;
             if (cut > 0 && char.IsLowSurrogate(current[cut]) && char.IsHighSurrogate(current[cut - 1]))
                 cut--;
-            SetText(current.Substring(0, cut), updateWarning: false);
-            SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
+            SetText(current.Substring(0, cut), updateWarning: true);
         }
 
         private void SetText(string value, bool updateWarning)
@@ -517,24 +544,38 @@ namespace FFXU.Runtime.UI
             _suppressFilter = true;
             _input.SetValueWithoutNotify(filtered);
             _suppressFilter = false;
-            UpdateCounter();
-            if (updateWarning && warning.Length > 0) SetStatus(warning, isError: true);
-            else if (updateWarning) SetStatus(NameEntryRules.DefaultHint(_session), isError: false);
+            UpdateInputState();
+            bool over = NameEntryRules.IsOverLimit(filtered, _session);
+            if (updateWarning && warning.Length > 0) SetStatus(warning, isError: true, isOver: over);
+            else if (updateWarning) SetStatus(NameEntryRules.DefaultHint(_session), isError: false, isOver: false);
         }
 
         private bool Submit()
         {
-            if (!_open || _session == null || _allowed == null || _game == null) return false;
-            if (!NameEntryRules.ResolveForSubmit(_input.value ?? "", _session, _allowed, out string finalText, out string error))
+            if (!_open || _session == null || _allowed == null) return false;
+            string text = _input.value ?? "";
+            if (!NameEntryRules.ResolveForSubmit(text, _session, _allowed, out string finalText, out string error))
             {
                 _lastError = error;
-                SetStatus(error, isError: true);
+                SetStatus(error, isError: true, isOver: NameEntryRules.IsOverLimit(text, _session));
                 return false;
             }
+            if (_submitOverride != null)
+            {
+                if (!_submitOverride(_activeSeq, finalText, out string overrideError))
+                {
+                    _lastError = overrideError;
+                    SetStatus(overrideError, isError: true, isOver: false);
+                    return false;
+                }
+                _lastError = "";
+                return true;
+            }
+            if (_game == null) return false;
             if (!_game.SubmitNameEntry(_activeSeq, finalText, out string nativeError))
             {
                 _lastError = nativeError;
-                SetStatus(nativeError, isError: true);
+                SetStatus(nativeError, isError: true, isOver: false);
                 return false;
             }
             _lastError = "";
@@ -542,18 +583,41 @@ namespace FFXU.Runtime.UI
             return true;
         }
 
-        private void UpdateCounter()
+        private void UpdateInputState()
         {
-            int len = (_input.value ?? "").Length;
-            int max = _session != null ? Math.Max(1, _session.max_chars) : 8;
+            string text = _input.value ?? "";
+            int len = text.Length;
+            int max = _session != null ? NameEntryRules.MaxChars(_session) : 8;
+            bool over = _session != null && NameEntryRules.IsOverLimit(text, _session);
+            bool canConfirm = !over;
+
             Ui.Text(_counter, $"{len} / {max}");
-            _counter.EnableInClassList("name-entry-counter-full", len >= max);
+            _counter.EnableInClassList("name-entry-counter-full", len == max);
+            _counter.EnableInClassList("name-entry-counter-over", over);
+
+            _input.EnableInClassList("name-entry-input-over", over);
+            if (over && _session != null)
+            {
+                Ui.Text(_overflowLabel, NameEntryRules.FormatRichTextWithOverflow(text, _session));
+                Ui.Show(_overflowLabel, true);
+            }
+            else
+            {
+                Ui.Show(_overflowLabel, false);
+            }
+
+            if (_confirmButton != null)
+            {
+                _confirmButton.SetEnabled(canConfirm);
+                _confirmButton.EnableInClassList("name-entry-confirm-disabled", !canConfirm);
+            }
         }
 
-        private void SetStatus(string text, bool isError)
+        private void SetStatus(string text, bool isError, bool isOver = false)
         {
             Ui.Text(_status, text);
-            _status.EnableInClassList("name-entry-status-error", isError);
+            _status.EnableInClassList("name-entry-status-error", isError && !isOver);
+            _status.EnableInClassList("name-entry-status-over", isOver);
         }
 
         private void UpdateHelp()
@@ -574,7 +638,7 @@ namespace FFXU.Runtime.UI
                 _keyButtons[i].EnableInClassList("name-entry-selected", _padMode && !_inActions && i == _keyIndex);
             for (int i = 0; i < _actionButtons.Count; i++)
                 _actionButtons[i].Button.EnableInClassList("save-button-selected", _padMode && _inActions && i == _actionIndex);
-            if (_padMode && !_inActions && _keyIndex >= 0 && _keyIndex < _keyButtons.Count)
+            if (_padMode && !_inActions && _keyIndex >= 0 && _keyIndex < _keyButtons.Count && _gridScroll.panel != null)
                 _gridScroll.ScrollTo(_keyButtons[_keyIndex]);
         }
 
@@ -586,10 +650,29 @@ namespace FFXU.Runtime.UI
         }
 
         // ---- Self-test hooks ----
+        internal void OpenForTest(NameEntrySession session, SubmitSink? submitOverride = null)
+        {
+            _submitOverride = submitOverride;
+            OpenSession(null, session);
+        }
+
         internal void SetTextForTest(string value)
         {
             if (!_open) return;
             SetText(value, updateWarning: true);
+            if (!_padMode) FocusInputEnd();
+        }
+
+        internal void TypeGlyphForTest(string glyph)
+        {
+            if (!_open) return;
+            TypeGlyph(glyph);
+        }
+
+        internal void BackspaceForTest()
+        {
+            if (!_open) return;
+            Backspace();
         }
 
         internal bool SubmitForTest() => Submit();

@@ -25,7 +25,10 @@ entry, move it into that lane's brief and delete it here.
   `crates/ffx-battle/src/gear.rs`; Valefor has it) sees a targeted fiend's HP and its help text when aiming, as in the
   game. FFXU's own battle HUD shows no fiend HP today (B10 keeps hidden values hidden "unless the game shows them
   (Scan or Sensor)"). Show what the game shows, where the game decides it, in FFXU's style; Scan the same way. Lane
-  B48 `sensor` (brief).
+  B48 `sensor` (brief). **Landed ad86671** (owner check 48). Left from its review: cache the native Sensor state and
+  its encoding on an unchanged update (as `ffxu_battle_view` could too); `BattleMenuView.Place` sets the help's
+  styles every frame while the panel is open; not run: 4:3 pictures, a fiend dying while aimed at, a live fiend
+  hidden from Sensor (`STAT_SP_SEE_THROUGH`; native tests cover the rule).
 
 Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
 Kimahri/Yuna/Rikku checks; the rest need a lane.
@@ -72,7 +75,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   "auto" to hand back to the game). While a fiend or character acts, the game's own action cameras still play; the
   pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
   camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
-  Both looks. Lane B52 `battle-cameras` (`docs/lanes/briefs/B52-battle-cameras.md`), 2026-12-05 23:55.
+  Both looks. Lane B52 `battle-cameras` (`docs/lanes/briefs/B52-battle-cameras.md`), 2026-12-05 23:47.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
@@ -265,7 +268,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   them on the Controls page in a second column ("FFXU" or "Extra") beside the game's ("Gameplay"), rebindable
   where the code reads a binding (move hard-coded keys into `GameInput`'s bindings with defaults), with the
   same capture row and conflict check. **Group with:** the message-text lane's key icons (both need a key's
-  display name per device). Lane B54 `controls-extra` (2026-12-06 00:00).
+  display name per device). Lane B54 `controls-extra` (2026-12-05 23:53).
 - **The Settings rail kept the old category marked** (owner, 2026-12-04): up and down changed the page but not
   the mark. Fixed in the lead's lane `cursor-menus` (`PauseView.HandleOpenInput` redraws when the category
   changes, with a test).
@@ -350,7 +353,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   let you type more than 8 chars but after 8 they go red and confirm button disabled"). FFXU's name entry
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
   `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
-  counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:58); the
+  counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:49); the
   Skip FMV button below waits for sphere-grid, which edits `CutsceneSkip.cs`.
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
@@ -636,6 +639,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
   no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
   keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
+  **Landed 1458816** (owner check 50). Left from its review: R6's foliage and grass shaders don't mirror
+  `FFXU_SHADOWS` yet (lane R9 `flora` owns those files now); `luca06`'s shadow wasn't pictured (no player control
+  there); the Kilika walk self-check failed at (0,0,0) while the room shot passed; OpenGL Core cost wasn't measured.
   **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
   quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
