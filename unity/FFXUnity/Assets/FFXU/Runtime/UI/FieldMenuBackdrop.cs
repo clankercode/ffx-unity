@@ -11,8 +11,9 @@ namespace FFXU.Runtime.UI
     /// windows. The game's windows and text stay sharp on top. The Classic look keeps the game's plain menu.
     /// <para>
     /// The Esc menu opened over the field menu takes the backdrop over: this one stops and hides, so there is one
-    /// backdrop, not two stacked. Shops, name entry, the battle results and the sphere grid's board are not the
-    /// field menu and keep their own look.
+    /// backdrop, not two stacked. Shops, name entry and the sphere grid's board are not the field menu and keep their
+    /// own look; the battle results screen (<see cref="BattleEndView"/>, lane B50) owns its own
+    /// <see cref="PcMenuBackdrop"/> over its captured frame and stays excluded here.
     /// </para>
     /// </summary>
     internal sealed class FieldMenuBackdrop : System.IDisposable
