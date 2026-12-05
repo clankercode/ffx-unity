@@ -448,6 +448,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     plays on; fix it and it comes back. Guide: `docs/modding.md`. The panel and toasts look as you'd like?
     Result:
 
+65. **Battle camera picker** (lane B52 `battle-cameras`; landed bd923a3; in the first build after 053). Settings ›
+    Game › "Battle camera controls" (off by default). In a battle, press `.` or the pad's L3, or hover the small tab
+    at the top middle: a slim toolbar steps through the shots the game picks from while no one acts (7-9 a
+    formation), with Auto to give the camera back. An attack or a spell still plays its own camera, then returns to
+    your shot. Try a real pad's L3, and switch the setting off mid-battle (the game's camera should come back at once).
+    Result:
+
 ## Done
 
 (None yet.)
