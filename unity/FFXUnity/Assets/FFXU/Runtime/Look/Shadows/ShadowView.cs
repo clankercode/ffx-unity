@@ -93,7 +93,10 @@ namespace FFXU.Runtime.Looks
             if (!_logged && level.Length > 0)
             {
                 _logged = true;
-                Debug.Log($"ffx shadows: {ShadowRule.Key(level)} {ShadowSettings.Quality}: {Current}");
+                var raw = towardLight.sqrMagnitude > 1e-8f ? -towardLight.normalized : Vector3.zero;
+                float fromCamera = world != null && raw != Vector3.zero ? Vector3.Angle(raw, world.transform.forward) : float.NaN;
+                Debug.Log(System.FormattableString.Invariant(
+                    $"ffx shadows: {ShadowRule.Key(level)} {ShadowSettings.Quality}: {Current}; the game's key light elevation {ShadowRule.Elevation(raw):F0}°, {fromCamera:F0}° from the camera's view"));
             }
             light.shadows = _strength > .001f ? LightShadows.Soft : LightShadows.None;
             light.shadowStrength = 1;

@@ -87,13 +87,14 @@ namespace FFXU.Runtime.Looks
             yield return Seconds(2, "the room settles");
             yield return Room();
             if (_finish) yield break;
-            foreach (var map in Rooms())
+            foreach (var maps in Rooms())
             {
+                string map = string.Join("/", maps);
                 var walker = RoomAnimTest.Walker(gameObject);
                 bool done = false;
                 double late = Time.realtimeSinceStartupAsDouble + 120;
                 Progress($"walking to map {map}");
-                StartCoroutine(WalkThen(walker, map, () => Time.realtimeSinceStartupAsDouble > late, () => done = true));
+                StartCoroutine(WalkThen(walker, maps, () => Time.realtimeSinceStartupAsDouble > late, () => done = true));
                 // the walker has its own stall guard (5 s without coming nearer); ours sees the walk as progress
                 while (!done) { Progress($"walking to map {map}"); yield return null; }
                 Destroy(walker);
@@ -110,16 +111,22 @@ namespace FFXU.Runtime.Looks
             Finish(_failures.Count == 0, _failures.Count == 0 ? "every room drew its shadows" : string.Join("; ", _failures));
         }
 
-        private static IEnumerator WalkThen(RoomAnimTest walker, int map, Func<bool> late, Action done)
+        private static IEnumerator WalkThen(RoomAnimTest walker, List<int> maps, Func<bool> late, Action done)
         {
-            yield return walker.Walk(GameHost.Instance!, new List<int> { map }, late);
+            yield return walker.Walk(GameHost.Instance!, maps, late);
             done();
         }
 
-        private static IEnumerable<int> Rooms()
+        /// <summary><c>--shadow-rooms=17/83,42/84,146</c>: each entry a room, <c>/</c> between alternatives (the story picks).</summary>
+        private static IEnumerable<List<int>> Rooms()
         {
             foreach (var part in (GameSettings.Arg("shadow-rooms") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-                if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int map)) yield return map;
+            {
+                var alternatives = new List<int>();
+                foreach (var one in part.Split('/'))
+                    if (int.TryParse(one.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int map)) alternatives.Add(map);
+                if (alternatives.Count > 0) yield return alternatives;
+            }
         }
 
         /// <summary>The game held: Off, Low and High at one update, compared.</summary>
