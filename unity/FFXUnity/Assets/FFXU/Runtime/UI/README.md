@@ -286,6 +286,22 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     tests: at Tros (developer save 4, `--battle=4,0,0`) the game did not offer
     Pincer Attack (`MsCheckLeftWindow` 2, not 3), and no developer save tried
     reaches a Trigger battle.
+  - **Sensor and Scan** (lane B48, `Battle/SensorModel.cs`, `Battle/SensorView.cs`,
+    `ffxu_battle_sensor`). Read from the game's live rules on each battle update
+    (`MsMenuCheckLook`, `MsMenuCheckChrLook`, `MsMenuCheckChrLive`,
+    `TOBtlCtrlInfoWin`, `TOBtlCtrlInfoWinMes`, `TOBtlDrawLibraWindow`): while
+    aiming at a single fiend with an active, able party member or aeon holding
+    Sensor (`+0x6bc` bit 0, e.g. Valefor or a Sensor weapon) — or at a fiend
+    previously hit with Scan (`+0x616` bit 0) — the targeted fiend's HP / Max HP
+    appears right-aligned in its target row, and its elemental affinities
+    (Weak/Absorb/Immune/Half), active statuses and Sensor help text
+    (`MsGetMenuChrInfo(chr, 1)`) appear in the help box above the target window.
+    Fiends hidden from Sensor (`+0x5b8` bit 3) keep HP/affinities/statuses hidden
+    until Scanned; nothing is revealed without Sensor or Scan. When Scan is cast
+    (`LIBRA_STATE` 2..=6), the Scan popup shows name, HP / Max HP, STR, MAG, all
+    four elemental rows, status immunities (`g_LibraLines`) and full Scan help
+    (`MsGetMenuChrInfo(chr, 2)`), styled for both Remastered and Classic looks.
+    Self-check: `--selftest-sensor[=none|on|scan]` (`Battle/SensorSelfTest.cs`).
   - **Cost.** The help and status lines are read again only when the game's
     update changes. `--battle-ui-profile` logs the native battle read's
     game-thread time. Measured on test-box (exclusive, Tros, save 4) with the

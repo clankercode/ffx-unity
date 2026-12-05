@@ -96,6 +96,12 @@ tools/test-box.sh (not published) fetch <stamp>/data/r5
 - `--ragdoll-clip=DIR` saves every drawn frame of the fall, the switch, the aeon's landing and the way back as JPEGs. The frame rate is capped at 60, so there is one picture per 16.7 ms of game time. Each frame's game time is in `DIR/frames.csv`; its first line says whether the rows were read bottom first (Vulkan: flip them). Encode a clip with `ffmpeg -framerate 60`.
 - `--ragdoll-cost=S` KOs all three fighters in the drawing instead. At 60 fps, where a frame carries one physics step, it measures the ragdolls' own time a frame and what they allocate. It splits that time into `Physics.Simulate`, the pushers and bounds, and the rest, first while the bodies fall and come to rest, then while they lie. The check fails at 0.4 ms or more (the brief's 0.3 ms budget; the owner accepted 0.316 ms as measured on 2026-12-04). It also logs the slowest frame and the first KO's first two physics steps: the session's first takes about 3 ms, a known one-off. Then, uncapped, it measures the frame time over S seconds with ragdolls on and S with them off. Use it on a GPU run. On test-box, `--size 1920x1080` alone gives a 1861×1024 window, so add Unity's own arguments: `tools/test-box.sh (not published) run --timeout 150 --size 1920x1080 -- -screen-width 1920 -screen-height 1080 -screen-fullscreen 1 ...`. The run's log gives the window's real size.
 
+## Shadows check
+
+Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/Runtime/Look/Shadows/README.md`). The setting is "Shadows: Off / Low / High" on the Graphics page; `--shadows=off|low|high` overrides it for a run, and `--look=classic` always draws none.
+
+`--selftest-shadows --devsave=N --assume-focus` holds the game in each room and takes pictures with Off, Low and High at the same update (`shadow-shots/<room>-off|low|high.png` in the data folder), logs the room's light (`ffx selftest shadows: <room> ...: travel ... elevation ... strength ...`), and fails when a room with a strength above 0.05 changes fewer than 200 pixels. `--shadow-rooms=MAP,...` walks on to those map numbers (the room check's walker) and repeats there. `--shadow-walk=S` holds the forward key for S seconds in Third person with the view orbiting, every frame kept as a JPEG at a 60 fps cap (`shadow-shots/walk-<room>/`). `--shadow-cost=S` measures S seconds each of Off, Low, High and Off again, uncapped and held (`ffx shadows: cost` lines, `shadow-shots/cost.txt`): use it on an `--exclusive` GPU run.
+
 ## Benchmarks
 
 Build a Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`) and set `FFXU_GUI_ISOLATION` to the directory of the `isolating-gui-runs` skill. Then:
@@ -292,6 +298,17 @@ The game's message windows fade by the game's own opening and closing: the drawn
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
+
+## Battle Sensor and Scan check
+
+`--selftest-sensor[=none|on|scan]` (`Runtime/UI/Battle/SensorSelfTest.cs`, lane B48) verifies Sensor and Scan in FFXU's battle HUD (both Remastered and `--look=classic`):
+
+- Default (`--selftest-sensor --devsave=10 --battle=6,0,0 --party=01000504ff020306 --language=en --assume-focus`): aims at a fiend without Sensor (fails if HP or help shows), then summons Valefor and aims again (fails unless HP/MaxHP and Sensor help show).
+- `--selftest-sensor=none --devsave=7 --battle=6,0,0`: aims without Sensor and verifies nothing shows.
+- `--selftest-sensor=on`: verifies Sensor on a battle that already has a Sensor weapon (e.g. `--devsave=12 --battle=34,0,0`) or a `--loadpack` save (e.g. save 51 `bsil05_50` Valefor vs Garuda, with `--sensor-walk`).
+- `--selftest-sensor=scan --devsave=52 --battle=34,0,0 --party=03010504ff000206`: casts Kimahri's Scan, checks the Scan popup window, closes it, and checks that aiming at the scanned fiend afterwards shows HP, affinities, active status and help.
+
+Pictures go to `--sensor-shots=DIR` (under the data folder). Fails in about 5 s if updates freeze or an open menu stalls.
 
 ## Level import (editor only)
 

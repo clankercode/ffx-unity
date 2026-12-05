@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FFXU.Interop;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
 {
@@ -45,7 +46,7 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void FilterInputRejectsDisallowedCharsAndEnforcesMaxLength()
+        public void FilterInputRejectsDisallowedCharsAllowsOverLimitUpToCap()
         {
             var session = MakeEnglishSession(0, "Tidus", 8);
             var allowed = new NameEntryRules.AllowedSet(session);
@@ -54,12 +55,23 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual("Tidus", filtered);
             Assert.That(warning, Does.Contain("@"));
 
+            // Over max_chars (8) but within InputCap (16): preserved for red overflow display, with limit warning.
             filtered = NameEntryRules.FilterInput("TooLongName123", session, allowed, out warning);
-            Assert.AreEqual("TooLongN", filtered);
+            Assert.AreEqual("TooLongName123", filtered);
+            Assert.IsTrue(NameEntryRules.IsOverLimit(filtered, session));
+            Assert.IsFalse(NameEntryRules.CanConfirm(filtered, session));
+            Assert.That(warning, Does.Contain("8"));
+
+            // Past InputCap (16): clamped at twice max_chars.
+            filtered = NameEntryRules.FilterInput("ABCDEFGHIJKLMNOPQRST", session, allowed, out warning);
+            Assert.AreEqual(NameEntryRules.InputCap(session), filtered.Length);
+            Assert.AreEqual("ABCDEFGHIJKLMNOP", filtered);
             Assert.That(warning, Does.Contain("8"));
 
             filtered = NameEntryRules.FilterInput("Blitz-7!", session, allowed, out warning);
             Assert.AreEqual("Blitz-7!", filtered);
+            Assert.IsFalse(NameEntryRules.IsOverLimit(filtered, session));
+            Assert.IsTrue(NameEntryRules.CanConfirm(filtered, session));
             Assert.AreEqual("", warning);
         }
 
@@ -204,6 +216,207 @@ namespace FFXU.Tests.EditMode
             Assert.That(warning, Does.Contain("@"));
             Assert.AreEqual(NameEntryRules.OskColumns, NameEntryRules.OskColumnsFor(26));
             Assert.AreEqual(NameEntryRules.DenseOskColumns, NameEntryRules.OskColumnsFor(86));
+        }
+
+        [Test]
+        public void OverLimitRuleCoversUnderAtOverAndSplitRichText()
+        {
+            var session = MakeEnglishSession(0, "Tidus", 8);
+            var allowed = new NameEntryRules.AllowedSet(session);
+
+            Assert.AreEqual(8, NameEntryRules.MaxChars(session));
+            Assert.AreEqual(16, NameEntryRules.InputCap(session));
+
+            // Under limit
+            Assert.IsFalse(NameEntryRules.IsOverLimit("Tidus", session));
+            Assert.IsTrue(NameEntryRules.CanConfirm("Tidus", session));
+            NameEntryRules.SplitAtLimit("Tidus", session, out string within, out string overflow);
+            Assert.AreEqual("Tidus", within);
+            Assert.AreEqual("", overflow);
+            Assert.AreEqual("Tidus", NameEntryRules.FormatRichTextWithOverflow("Tidus", session));
+            Assert.IsTrue(NameEntryRules.ResolveForSubmit("Tidus", session, allowed, out string submitted, out _));
+            Assert.AreEqual("Tidus", submitted);
+
+            // Exactly at limit
+            Assert.IsFalse(NameEntryRules.IsOverLimit("12345678", session));
+            Assert.IsTrue(NameEntryRules.CanConfirm("12345678", session));
+            NameEntryRules.SplitAtLimit("12345678", session, out within, out overflow);
+            Assert.AreEqual("12345678", within);
+            Assert.AreEqual("", overflow);
+            Assert.IsTrue(NameEntryRules.ResolveForSubmit("12345678", session, allowed, out submitted, out _));
+            Assert.AreEqual("12345678", submitted);
+
+            // Over limit
+            Assert.IsTrue(NameEntryRules.IsOverLimit("TidusExtra", session));
+            Assert.IsFalse(NameEntryRules.CanConfirm("TidusExtra", session));
+            NameEntryRules.SplitAtLimit("TidusExtra", session, out within, out overflow);
+            Assert.AreEqual("TidusExt", within);
+            Assert.AreEqual("ra", overflow);
+            Assert.AreEqual(
+                $"TidusExt<color={NameEntryRules.OverflowColorHex}>ra</color>",
+                NameEntryRules.FormatRichTextWithOverflow("TidusExtra", session));
+            Assert.IsFalse(NameEntryRules.ResolveForSubmit("TidusExtra", session, allowed, out submitted, out string error));
+            Assert.AreEqual("", submitted);
+            Assert.AreEqual("Maximum 8 characters.", error);
+
+            // Over-limit whitespace must also be refused rather than falling back to default.
+            Assert.IsFalse(NameEntryRules.ResolveForSubmit("         ", session, allowed, out submitted, out error));
+            Assert.AreEqual("", submitted);
+            Assert.AreEqual("Maximum 8 characters.", error);
+        }
+
+        [Test]
+        public void FormatRichTextWithOverflowEscapesAngleBrackets()
+        {
+            var session = MakeEnglishSession(0, "Tidus", 4);
+            string formatted = NameEntryRules.FormatRichTextWithOverflow("A<B>C<D", session);
+            Assert.AreEqual(
+                $"A<noparse><</noparse>B><color={NameEntryRules.OverflowColorHex}>C<noparse><</noparse>D</color>",
+                formatted);
+        }
+
+        [Test]
+        public void OverLimitRuleAppliesToAeonsAndAirshipPassword()
+        {
+            var aeon = MakeEnglishSession(8, "Valefor", 8);
+            var aeonAllowed = new NameEntryRules.AllowedSet(aeon);
+            Assert.AreEqual("Valefor12", NameEntryRules.FilterInput("Valefor12", aeon, aeonAllowed, out string warn));
+            Assert.AreEqual("Maximum 8 characters.", warn);
+            Assert.IsFalse(NameEntryRules.CanConfirm("Valefor12", aeon));
+            Assert.IsFalse(NameEntryRules.ResolveForSubmit("Valefor12", aeon, aeonAllowed, out _, out _));
+
+            var password = MakeEnglishSession(-1, "", 10);
+            password.current_name = "";
+            var pwAllowed = new NameEntryRules.AllowedSet(password);
+            Assert.AreEqual(20, NameEntryRules.InputCap(password));
+            Assert.AreEqual("VICTORIOUS", NameEntryRules.FilterInput("VICTORIOUS", password, pwAllowed, out warn));
+            Assert.AreEqual("", warn);
+            Assert.IsTrue(NameEntryRules.CanConfirm("VICTORIOUS", password));
+            Assert.IsTrue(NameEntryRules.ResolveForSubmit("VICTORIOUS", password, pwAllowed, out string pwFinal, out _));
+            Assert.AreEqual("VICTORIOUS", pwFinal);
+
+            Assert.AreEqual("VICTORIOUS12", NameEntryRules.FilterInput("VICTORIOUS12", password, pwAllowed, out warn));
+            Assert.AreEqual("Maximum 10 characters.", warn);
+            Assert.IsFalse(NameEntryRules.CanConfirm("VICTORIOUS12", password));
+            Assert.IsFalse(NameEntryRules.ResolveForSubmit("VICTORIOUS12", password, pwAllowed, out pwFinal, out string err));
+            Assert.AreEqual("", pwFinal);
+            Assert.AreEqual("Maximum 10 characters.", err);
+        }
+
+        [Test]
+        public void ViewDisablesConfirmDrawsRedOverflowAndRestoresOnBackspace()
+        {
+            var session = MakeEnglishSession(0, "Tidus", 8);
+            var submittedNames = new List<string>();
+            var view = new NameEntryView(new VisualElement());
+            view.OpenForTest(session, (uint seq, string name, out string err) =>
+            {
+                err = "";
+                submittedNames.Add(name);
+                return true;
+            });
+
+            // Starts at default ("Tidus", 5 / 8): Confirm enabled, no overflow.
+            Assert.AreEqual("Tidus", view.CurrentText);
+            Assert.AreEqual("5 / 8", view.CounterText);
+            Assert.IsFalse(view.CounterIsOver);
+            Assert.IsFalse(view.OverflowVisible);
+            Assert.IsTrue(view.CanConfirm);
+            Assert.IsTrue(view.ConfirmButtonEnabled);
+
+            // Type via OSK past the 8-char limit to 10 chars ("Tidus12345").
+            foreach (char c in "12345")
+                view.TypeGlyphForTest(c.ToString());
+            Assert.AreEqual("Tidus12345", view.CurrentText);
+            Assert.AreEqual("10 / 8", view.CounterText);
+            Assert.IsTrue(view.CounterIsOver);
+            Assert.IsTrue(view.OverflowVisible);
+            Assert.AreEqual(
+                $"Tidus123<color={NameEntryRules.OverflowColorHex}>45</color>",
+                view.OverflowDisplayText);
+            Assert.IsFalse(view.CanConfirm);
+            Assert.IsFalse(view.ConfirmButtonEnabled);
+            Assert.AreEqual("Maximum 8 characters.", view.StatusText);
+            Assert.IsTrue(view.StatusIsOver);
+
+            // Direct submit and pad Start must both refuse without sending anything to the game.
+            Assert.IsFalse(view.SubmitForTest());
+            view.PadStepForTest(0, 0, start: true);
+            Assert.AreEqual(0, submittedNames.Count);
+
+            // Typing past InputCap (16) stops at 16.
+            for (int i = 0; i < 12; i++)
+                view.TypeGlyphForTest("X");
+            Assert.AreEqual(16, view.CurrentText.Length);
+            Assert.AreEqual("16 / 8", view.CounterText);
+            Assert.IsFalse(view.ConfirmButtonEnabled);
+
+            // Trim back to 10, Backspace once to 9 (still over), then once more to 8 (fits again).
+            view.SetTextForTest("Tidus12345");
+            view.BackspaceForTest();
+            Assert.AreEqual("Tidus1234", view.CurrentText);
+            Assert.AreEqual("9 / 8", view.CounterText);
+            Assert.IsTrue(view.CounterIsOver);
+            Assert.IsTrue(view.OverflowVisible);
+            Assert.IsFalse(view.CanConfirm);
+            Assert.IsFalse(view.ConfirmButtonEnabled);
+            Assert.AreEqual("Maximum 8 characters.", view.StatusText);
+            Assert.IsTrue(view.StatusIsOver);
+            Assert.IsFalse(view.SubmitForTest());
+
+            view.BackspaceForTest();
+            Assert.AreEqual("Tidus123", view.CurrentText);
+            Assert.AreEqual("8 / 8", view.CounterText);
+            Assert.IsFalse(view.CounterIsOver);
+            Assert.IsFalse(view.OverflowVisible);
+            Assert.IsTrue(view.CanConfirm);
+            Assert.IsTrue(view.ConfirmButtonEnabled);
+            Assert.IsFalse(view.StatusIsOver);
+
+            // Confirm now succeeds and sends the exact 8-character name.
+            Assert.IsTrue(view.SubmitForTest());
+            Assert.AreEqual(1, submittedNames.Count);
+            Assert.AreEqual("Tidus123", submittedNames[0]);
+            Assert.LessOrEqual(submittedNames[0].Length, session.max_chars);
+        }
+
+        [Test]
+        public void ViewEnforcesPasswordLimitAndPadBackspace()
+        {
+            var password = MakeEnglishSession(-1, "", 10);
+            password.current_name = "";
+            var submittedNames = new List<string>();
+            var view = new NameEntryView(new VisualElement());
+            view.OpenForTest(password, (uint seq, string name, out string err) =>
+            {
+                err = "";
+                submittedNames.Add(name);
+                return true;
+            });
+
+            view.SetTextForTest("VICTORIOUS9");
+            Assert.AreEqual("VICTORIOUS9", view.CurrentText);
+            Assert.AreEqual("11 / 10", view.CounterText);
+            Assert.IsTrue(view.CounterIsOver);
+            Assert.IsTrue(view.OverflowVisible);
+            Assert.IsFalse(view.CanConfirm);
+            Assert.IsFalse(view.ConfirmButtonEnabled);
+            Assert.AreEqual("Maximum 10 characters.", view.StatusText);
+            Assert.IsFalse(view.SubmitForTest());
+            Assert.AreEqual(0, submittedNames.Count);
+
+            // Pad Backspace (east) brings it back to 10 chars and re-enables Confirm; pad Start submits.
+            view.PadStepForTest(0, 0, east: true);
+            Assert.AreEqual("VICTORIOUS", view.CurrentText);
+            Assert.AreEqual("10 / 10", view.CounterText);
+            Assert.IsFalse(view.CounterIsOver);
+            Assert.IsFalse(view.OverflowVisible);
+            Assert.IsTrue(view.CanConfirm);
+            Assert.IsTrue(view.ConfirmButtonEnabled);
+
+            view.PadStepForTest(0, 0, start: true);
+            Assert.AreEqual(1, submittedNames.Count);
+            Assert.AreEqual("VICTORIOUS", submittedNames[0]);
         }
     }
 }

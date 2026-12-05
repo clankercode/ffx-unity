@@ -148,6 +148,9 @@ namespace FFXU.Runtime.UI
             Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies, "pyreflies");
             // lane R6: read every frame by the foliage runtime, so a change shows at once
             Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3), "foliage");
+            // lane R7: real-time shadows (Remastered); applied at once
+            Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, GameSettings.ForceClassic, GameSettings.Arg("shadows") != null), d =>
+            { if (GameSettings.ForceClassic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
@@ -858,6 +861,14 @@ namespace FFXU.Runtime.UI
             var displays = new List<DisplayInfo>(); Screen.GetDisplayLayout(displays);
             if (index < displays.Count) Screen.MoveMainWindowTo(displays[index], new Vector2Int(0, 0));
         }
+        /// <summary>Lane R7: the Shadows level for this run only (checks; the saved setting is unchanged).</summary>
+        internal static void ApplyShadowsForRun(int level)
+        {
+            var s = UserSettings.Effective();
+            s.Shadows = level;
+            ApplyGraphics(s);
+        }
+
         internal static void SetRenderScaleForTest(float renderScale)
         {
             var s = UserSettings.Effective();
@@ -870,7 +881,8 @@ namespace FFXU.Runtime.UI
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
             // Render scale applies to a runtime copy of the pipeline asset; game upscaling runs in GameUpscalePass.
-            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied) return;
+            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied && !Looks.ShadowSettings.ChangesPipeline(s))
+            { Looks.ShadowSettings.Apply(s, null); return; }
             // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
             if (!_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
             {
@@ -881,7 +893,11 @@ namespace FFXU.Runtime.UI
                 _pipelineCopied = true;
             }
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp && _pipelineCopied)
+            {
                 urp.renderScale = s.RenderScale;
+                Looks.ShadowSettings.Apply(s, urp); // lane R7
+            }
+            else Looks.ShadowSettings.Apply(s, null);
         }
         private static bool _focused = true;
         private static void OnFocus(bool focused) { _focused = focused; ApplyAudio(UserSettings.Effective()); }
