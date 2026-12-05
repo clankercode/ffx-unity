@@ -58,5 +58,12 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Pad View/Back: the PC menu during play only; elsewhere it stays the game's Select button.</summary>
         internal static bool PadOpens(EscapeRoute route) => route is EscapeRoute.OpenMenu or EscapeRoute.OpenSettings;
+
+        /// <summary>
+        /// The mouse's back button (button 4) this frame: "back" in every menu (owner, 2026-12-05). FFXU's menus take
+        /// it as their Back (Esc, X), and on the game's own menus it taps the game's cancel (<see cref="CancelScan"/>).
+        /// It never opens the PC menu, and the game never sees it as a raw mouse button.
+        /// </summary>
+        internal static bool MouseBack => UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true;
     }
 }
