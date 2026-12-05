@@ -15,8 +15,10 @@ entry, move it into that lane's brief and delete it here.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
-  (with destruction sphere)"). Brief B44 (`docs/lanes/briefs/B44-debug-launcher.md`), the next Kiro job after
-  sphere-grid (dev tooling first). Waits on B38 cloister-all landing (its walker and save packs).
+  (with destruction sphere)"). Lane B44 (`docs/lanes/briefs/B44-debug-launcher.md`). **Landed b25e548** (owner
+  check 59). Left from its review: the skip assumes the game ran at ×1 before it (`CloisterWarp.cs:487`; started at
+  ×2 it fails); Bevelle and Zanarkand not yet run live; Besaid has no developer-save walk (it needs Keep from the
+  owner's own save); Unity's bright default scrollbar clashes with the teal window.
 - **Debug launcher › Room graph** (owner, 2026-12-05 evening: "shows all the rooms on a graph, roughly corresponding
   to a world map; each region should be grouped together. The rooms are visually linked by edges indicating
   doors/loading zones between the rooms (like what the minimap shows)"). Every room a node, grouped by region (Besaid,
