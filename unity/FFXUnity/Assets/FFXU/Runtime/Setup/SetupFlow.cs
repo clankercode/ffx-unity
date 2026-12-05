@@ -115,6 +115,7 @@ namespace FFXU.Runtime.Setup
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             var doc = gameObject.AddComponent<UIDocument>();
             doc.panelSettings = _settings;
+            FfxuKeys.WatchTextFocus(doc);
             _root = doc.rootVisualElement;
             _root.style.flexGrow = 1;
             _root.pickingMode = PickingMode.Ignore;

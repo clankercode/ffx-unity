@@ -33,7 +33,7 @@ namespace FFXU.Runtime
         private readonly HashSet<object> _captors = new();
         private GameAudio? _audio;
         private BootSelfTest? _selfTest;
-        private bool _focused, _assumeFocus, _requestOpen;
+        private bool _focused, _assumeFocus, _requestOpen, _pcCaptured;
         private int _devsave;
         internal bool Focused => _focused;
         private byte[]? _startupPack;
@@ -275,6 +275,7 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx: request: {result}");
                         _requestOpen = false;
                     }
+                FfxuKeys.TickBlocked();
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                 if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
                 _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L);
@@ -421,14 +422,25 @@ namespace FFXU.Runtime
                 if (_captors.Add(who) && _captors.Count == 1 && Started && Game != null)
                     _input.ReleaseForCapture(Game, _focused, View.Current?.Update ?? -1L);
             }
-            else _captors.Remove(who);
+            else if (_captors.Remove(who) && _captors.Count == 0)
+            {
+                FfxuKeys.BlockHeld();
+                GameInput.BlockHeldInput();
+            }
         }
         internal void CapturePcMenu(bool on)
         {
+            bool was = _pcCaptured;
+            _pcCaptured = on;
             if (Started && Game != null) _input.SetPcCapture(Game, on);
+            if (was && !on) FfxuKeys.BlockHeld();
         }
         /// <summary>A view other than the PC menu holds the player's input (the setup flow, a dialog).</summary>
         internal bool Captured => _captors.Count != 0;
+        /// <summary>The PC menu (Esc / Settings) holds the player's input.</summary>
+        internal bool PcCaptured => _pcCaptured;
+        /// <summary>True while FFXU's non-capturing hotkeys may fire (focused, uncaptured, and no UI Toolkit text field focused).</summary>
+        internal bool HotkeysFree => FfxuKeys.HotkeysFree(this);
         /// <summary>The input's state for a log line (lane B42): focus, captors, pause holds and <see cref="GameInput"/>'s holds.</summary>
         internal string InputState()
         {
