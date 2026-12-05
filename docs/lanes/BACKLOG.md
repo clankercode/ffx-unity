@@ -115,7 +115,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 - **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
   wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
   message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
-  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk` (read-only). Give to: message-text (B29) as a follow-up.
+  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk` (read-only). Give to: message-text (B29) as a follow-up. Done on
+  lane `message-text` (B29): the game reopens window 0 for its own battle line while the script record's text
+  still points at the field's; FFXU now reads the line the game lays out (its TO message record `+0x5c`),
+  `docs/upstream/ffx-state-message-shown-line.md`.
 - **The pause menu's blur behind the game's field menu too** (owner, 2026-12-05). Opening the Triangle menu (the
   game's own field menu: items, abilities, equipment, the sphere grid) should blur the field behind it, as the Esc
   menu's backdrop (`PcMenuBackdrop`, R3's caustic glass) does. The game draws that menu itself, so the blur goes
