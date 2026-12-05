@@ -27,6 +27,10 @@ namespace FFXU.Runtime.UI
         internal Cloister.CloisterView Cloister { get; private set; }
         internal NameEntryView NameEntry { get; private set; }
         internal FieldMenuView Field => _field;
+        /// <summary>Lane B11: the panel's safe area (<see cref="UI.SafeArea"/>), the parent of every placed window.</summary>
+        internal VisualElement SafeArea { get; private set; }
+        /// <summary>The safe area under a panel root (the root itself where there is none, as in a self-check's panel).</summary>
+        internal static VisualElement Safe(VisualElement root) => root.Q(UI.SafeArea.Name) ?? root;
         /// <summary>For the checks: the field menu's backdrop is up.</summary>
         internal bool FieldBackdropOpen => _fieldBackdrop != null && _fieldBackdrop.Open;
         internal AnywhereLoadView OwnedSaves => _saves;
@@ -203,6 +207,8 @@ namespace FFXU.Runtime.UI
             var theme = Resources.Load<StyleSheet>("ffxu");
             if (theme != null) root.styleSheets.Add(theme);
             InstallFonts(root);
+            // lane B11: the safe area every screen places its windows in (clamped 4:3..21:9, 9:16..3:4 portrait)
+            SafeArea = UI.SafeArea.Create(root);
             Flash = new FlashScreens();
             _hud = new BattleHudView(root);
             // lane B30: under the field menu's windows, over the world (FieldMenuView adds its panels after this)
