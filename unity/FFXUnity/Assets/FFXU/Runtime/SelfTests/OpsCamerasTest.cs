@@ -612,6 +612,8 @@ namespace FFXU.Runtime
         {
             modes.Ask(CameraMode.Third);
             yield return Seconds(1.2, "b41 see-through: third person");
+            Verdict(modes.Drawn == CameraMode.Third, $"b41 see-through: Third person drawn ({modes.Drawn}, waiting on: {modes.Suspended})");
+            if (_finish) yield break;
             double waitRoom = Time.realtimeSinceStartupAsDouble + 4.5;
             while (!modes.RoomCollidersReady && Time.realtimeSinceStartupAsDouble < waitRoom) { Progress("b41 see-through: baking the room's colliders"); yield return null; }
             var cam = StateView3D.ClassicCamera!;
@@ -621,6 +623,7 @@ namespace FFXU.Runtime
             modes.Zoom = 2.5f;
             int blocked = 0, seen = 0;
             float mostIn = 0;
+            float? lastBlockedYaw = null;
             for (int i = 0; i < 16 && !_finish; i++)
             {
                 modes.OrbitYaw = gameYaw + i * 22.5f;
@@ -635,6 +638,7 @@ namespace FFXU.Runtime
                     continue;
                 }
                 blocked++;
+                lastBlockedYaw = modes.OrbitYaw;
                 // the chest on the screen, against the same frame with the fade off
                 var chest = cam.WorldToScreenPoint(modes.Chest);
                 if (chest.z <= 0) continue;
@@ -650,6 +654,30 @@ namespace FFXU.Runtime
                 Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through: at {0:F0}°: the room at {1:F0} units from the camera, boom pulled in {2:F1}, fade {3}, chest pixels differ by {4:F3} with the fade off",
                     i * 22.5f, (hit - cam.transform.position).magnitude, modes.BoomPulledIn, SeeThroughFade.On, diff));
                 if (blocked <= 3) { Shot($"b41-see-through-{i * 22.5f:000}"); yield return Frames(2); SeeThroughFade.Suppressed = true; yield return Frames(1); Shot($"b41-see-through-{i * 22.5f:000}-off"); yield return Frames(2); SeeThroughFade.Suppressed = false; }
+            }
+            // the fade's cost: frame times uncapped in the last blocked view, the fade on against suppressed, alternated
+            if (_costSeconds > 0 && blocked > 0)
+            {
+                if (lastBlockedYaw is float yaw) { modes.OrbitYaw = yaw; yield return Seconds(.5, "b41 see-through cost: settling"); }
+                Application.targetFrameRate = -1;
+                double onSum = 0, offSum = 0; int onN = 0, offN = 0;
+                for (int round = 0; round < 6 && !_finish; round++)
+                {
+                    bool off = round % 2 == 1;
+                    SeeThroughFade.Suppressed = off;
+                    yield return Frames(10);
+                    double end = Time.realtimeSinceStartupAsDouble + _costSeconds / 6.0;
+                    while (Time.realtimeSinceStartupAsDouble < end)
+                    {
+                        Progress("b41 see-through: measuring the cost");
+                        yield return null;
+                        if (off) { offSum += Time.unscaledDeltaTime; offN++; } else { onSum += Time.unscaledDeltaTime; onN++; }
+                    }
+                }
+                SeeThroughFade.Suppressed = false;
+                Application.targetFrameRate = FrameRate;
+                Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through cost: frame {0:F3} ms with the fade ({1} frames), {2:F3} ms without ({3} frames): {4:+0.000;-0.000} ms",
+                    onSum * 1000 / Math.Max(1, onN), onN, offSum * 1000 / Math.Max(1, offN), offN, (onSum / Math.Max(1, onN) - offSum / Math.Max(1, offN)) * 1000));
             }
             modes.Zoom = zoom;
             Verdict(mostIn < .01f, $"b41 see-through: the boom was never pulled in at scenery (at most {mostIn:F2} units)");
