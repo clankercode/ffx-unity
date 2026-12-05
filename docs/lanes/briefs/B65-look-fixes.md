@@ -44,9 +44,9 @@ running lane owns. Fix them in one lane, one commit each, smallest change that w
 ## Files you own
 
 `Runtime/Look/Fire/`, `Runtime/Look/Shadows/ShadowSettings.cs` (that one method),
-`Runtime/Look/Flora/FloraUnderwater.cs`, `Runtime/ClassicPost.cs` (the GlowPass descriptors only), their tests. Don't edit `AlwaysAtOne.cs`,
-`TextureAnimations.cs` or `Runtime/Effects/Remaster/EffectReplacements.cs` beyond reading; if the replacement needs a
-new hook there, say so first.
+`Runtime/Look/Flora/FloraUnderwater.cs`, `Runtime/ClassicPost.cs` (the GlowPass descriptors only), their tests.
+Don't edit `AlwaysAtOne.cs`, `TextureAnimations.cs` or `Runtime/Effects/Remaster/EffectReplacements.cs` beyond
+reading; if the replacement needs a new hook there, say so first.
 
 Other lanes now: falling-water (R10; `Runtime/Look/FallingWater/`, may read `EffectReplacements`), room-graph (B64;
 `Runtime/Debug/RoomGraph/`), background-power (B61), battle-cameras (B52), lua-mods (B62).
