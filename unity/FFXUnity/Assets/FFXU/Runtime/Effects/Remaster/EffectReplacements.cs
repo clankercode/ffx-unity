@@ -301,6 +301,16 @@ namespace FFXU.Runtime.Effects.Remaster
             }
         }
 
+        /// <summary>
+        /// Lane B67: forgets the events taken so far, so their classic draws are drawn again (the Classic look was
+        /// switched on with a replacement in the air: the game's own effect takes over where it is).
+        /// </summary>
+        public static void ForgetTaken()
+        {
+            Taken.Clear(); TakenOrder.Clear();
+            _lastTaken = 0;
+        }
+
         /// <summary>Everything showing off now (a map change).</summary>
         public static void KillAll()
         {

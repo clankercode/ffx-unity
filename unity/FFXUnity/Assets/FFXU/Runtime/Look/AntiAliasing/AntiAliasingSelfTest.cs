@@ -190,9 +190,9 @@ namespace FFXU.Runtime.Looks.AntiAliasing
             }
             if (_finish) yield break;
 
-            Log($"scene ready level={StateView3D.Instance?.MapLevel} screen={Screen.width}x{Screen.height} api={SystemInfo.graphicsDeviceType} gpu={SystemInfo.graphicsDeviceName} look={(GameSettings.ForceClassic ? "classic" : "remastered")} mode={AntiAliasingRuntime.ActiveMode}");
+            Log($"scene ready level={StateView3D.Instance?.MapLevel} screen={Screen.width}x{Screen.height} api={SystemInfo.graphicsDeviceType} gpu={SystemInfo.graphicsDeviceName} look={(Looks.LiveLook.Classic ? "classic" : "remastered")} mode={AntiAliasingRuntime.ActiveMode}");
 
-            if (GameSettings.ForceClassic)
+            if (Looks.LiveLook.Classic)
             {
                 yield return CheckClassic();
                 Finish(_failures.Count == 0, _failures.Count == 0 ? "classic ok" : string.Join("; ", _failures));

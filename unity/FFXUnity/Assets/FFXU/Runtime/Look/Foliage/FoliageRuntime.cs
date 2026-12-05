@@ -16,18 +16,26 @@ namespace FFXU.Runtime.Looks.Foliage
     /// an underwater current and leaf shading) and a copy of its mesh that carries each vertex's bend weight. Ground
     /// that the rules call grassy gets generated grass (<see cref="FoliageGrass"/>). Nothing here reads a list of the
     /// game's files: the same rules run in every room.
-    /// <para>The Classic look (<c>--look=classic</c>, the sweep) never gets here: the room keeps the game's materials
-    /// and meshes untouched.</para>
+    /// <para>Pinned Classic (<c>--look=classic</c>, the sweep) never gets here: the room keeps the game's materials
+    /// and meshes untouched. A live Classic (F7, lane B67) keeps the room's foliage built and hands the game's own
+    /// materials and meshes back (<see cref="Apply"/>(false)); the switch back puts the copies in again.</para>
     /// </summary>
     [DefaultExecutionOrder(160)] // after StateView3D (100) and ShadowView (150): prop shadow casters are classified on Classic/Map before materials swap
     public sealed class FoliageRuntime : MonoBehaviour
     {
         public static FoliageRuntime? Instance { get; private set; }
 
-        /// <summary>The setting as it takes effect for this run: <c>--foliage=off|on|low|high</c>, else the user's, and
-        /// Off under <c>--look=classic</c>.</summary>
+        /// <summary>The setting as it takes effect now: <c>--foliage=off|on|low|high</c>, else the user's, and Off in
+        /// the Classic look.</summary>
         public static FoliageQuality Effective(UserSettings settings) =>
-            GameSettings.ForceClassic ? FoliageQuality.Off : Forced ?? settings.Foliage;
+            LiveLook.Classic ? FoliageQuality.Off : Forced ?? settings.Foliage;
+        /// <summary>
+        /// Lane B67: the quality the room is built at. In a run that can switch look, the room's foliage is built for
+        /// the Remastered setting whatever the look and only switched on or off (<see cref="Apply"/>), so F7 costs no
+        /// set-up; pinned Classic (<c>--look=classic</c>) builds none.
+        /// </summary>
+        public static FoliageQuality Built(UserSettings settings) =>
+            LiveLook.ClassicOnly ? FoliageQuality.Off : Forced ?? settings.Foliage;
         public static readonly FoliageQuality? Forced = Parse(GameSettings.Arg("foliage"));
         public static FoliageQuality? Parse(string? arg) => arg switch
         {
@@ -37,7 +45,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _ => null,
         };
         public static string Label(UserSettings settings) =>
-            GameSettings.ForceClassic ? "Off (classic look)"
+            LiveLook.Classic ? "Off (classic look)"
             : Forced is { } f ? f + " (this run)" : settings.Foliage.ToString();
 
         // ---- what the room has ----------------------------------------------------------------------------------------
@@ -71,7 +79,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private FloraDetail? _detail;
         private string _room = "";
         private FoliageQuality _applied = FoliageQuality.Off;
-        private bool _on;
+        private bool _on, _shown = true;
         private Shader? _shader;
         private RenderTexture? _probe;
         private Texture2D? _probeRead;
@@ -125,7 +133,7 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             Instance = this;
             _shader = Resources.Load<Shader>("FoliageMap");
-            if (!GameSettings.ForceClassic) FloraTextures.StartPrebuild();
+            if (!LiveLook.ClassicOnly) FloraTextures.StartPrebuild();
             if (FoliageSelfTest.Wanted) gameObject.AddComponent<FoliageSelfTest>();
         }
 
@@ -155,8 +163,10 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             var host = GameHost.Instance;
             var world = StateView3D.Instance;
-            var quality = Override ?? Effective(UserSettings.Current);
+            var quality = Override ?? Built(UserSettings.Current);
             string room = world != null ? world.MapLevel : "";
+            // lane B67: shown or handed back with the look (and the setting's Off), never rebuilt for it
+            bool show = Override != null || Effective(UserSettings.Current) != FoliageQuality.Off;
             if (room != _room || quality != _applied)
             {
                 // a new room: its parts are new objects; the old room's copies go with it
@@ -166,6 +176,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 _applied = quality;
                 if (quality != FoliageQuality.Off && world != null && room.StartsWith("/map/", StringComparison.Ordinal))
                     SetRoom(world);
+                _shown = true;
+            }
+            if (show != _shown)
+            {
+                _shown = show;
+                Apply(show);
             }
             Tick(host);
         }
@@ -296,9 +312,11 @@ namespace FFXU.Runtime.Looks.Foliage
 
         private void Tick(GameHost? host)
         {
-            // Off and Classic: nothing of the foliage is drawn, so nothing to set (and nothing set for others to see)
+            // Off and Classic: nothing of the foliage is drawn, so nothing to set (and nothing set for others to see);
+            // a live Classic keeps the globals' last values (no FFXU material is drawn then)
             if (_applied == FoliageQuality.Off) return;
-            BuildGrass();
+            BuildGrass(); // built while hidden too, so a switch to Remastered finds it ready
+            if (!_shown) { _moss?.UpdateGlobals(false, _applied); return; }
             // the game's clock, drawn between updates: still while the game is held, faster at x2
             if (host?.View.Current is { } s)
             {

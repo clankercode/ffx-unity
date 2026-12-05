@@ -37,7 +37,7 @@ namespace FFXU.Runtime.UI
         internal static SkipFmvButton? Instance { get; private set; }
 
         /// <summary>Pure setting check: <c>--skip-fmv=on|off</c> overrides <see cref="UserSettings.SkipFmvButton"/>.
-        /// Independent of <see cref="GameSettings.ForceClassic"/> (active in both looks).</summary>
+        /// Independent of <see cref="Looks.LiveLook.Classic"/> (active in both looks).</summary>
         internal static bool SettingEnabled(bool saved, string? arg) =>
             arg != null ? UserSettings.Switch(arg, saved) : saved;
 
