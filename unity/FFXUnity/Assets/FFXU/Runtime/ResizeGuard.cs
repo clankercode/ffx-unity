@@ -10,8 +10,9 @@ namespace FFXU.Runtime
     /// to a new size the X server throws the window's contents away and shows its background (black) until the player
     /// presents a picture of the new size, a frame or more later. That's the owner's "black flash for a frame most of the
     /// time" (2026-12-03). With <c>NorthWestGravity</c> the server keeps the last picture, anchored at the top left, until
-    /// the next one arrives. One attribute on the window, set once (and again when Unity makes a new window): nothing per
-    /// frame. <c>--resize-guard=off</c> leaves the window as Unity made it (the "before" of the resize check).
+    /// the next one arrives. The window's background is also set to None, so the strip a growing window exposes keeps
+    /// what the screen showed there instead of being painted black. Two attributes, set once (and again when Unity makes a
+    /// new window): nothing per frame. <c>--resize-guard=off</c> leaves the window as Unity made it (the "before" of the resize check).
     /// </summary>
     internal sealed class ResizeGuard : MonoBehaviour
     {
@@ -48,12 +49,12 @@ namespace FFXU.Runtime
                 return;
             }
             var before = x.Attributes();
-            x.SetBitGravity(WindowX11.NorthWest);
+            x.SetResizeAttributes(WindowX11.NorthWest);
             var after = x.Attributes();
             x.DrainErrors();
             Window = x.Window;
             Debug.Log($"ffx: display: resize guard: window 0x{x.Window:x} bit gravity {before.BitGravity} -> {after.BitGravity} "
-                + "(a resize keeps the last picture)");
+                + "and background None (a resize keeps the last picture; a grown edge isn't painted black)");
         }
 
         private void OnDestroy() { if (Instance == this) Instance = null; }

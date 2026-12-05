@@ -19,7 +19,7 @@ namespace FFXU.Runtime
         private const string Xcb = "libxcb.so.1";
         private const uint WindowType = 33, CardinalType = 6, AtomType = 4;
         /// <summary>xcb's <c>XCB_CW_BIT_GRAVITY</c> and <c>XCB_GRAVITY_NORTH_WEST</c>.</summary>
-        internal const uint CwBitGravity = 0x10, NorthWest = 1;
+        internal const uint CwBackPixmap = 0x1, CwBitGravity = 0x10, NorthWest = 1, BackgroundNone = 0;
         private IntPtr _c;
         private readonly uint _root;
         internal uint Window { get; private set; }
@@ -96,6 +96,16 @@ namespace FFXU.Runtime
         internal void SetBitGravity(uint gravity)
         {
             xcb_change_window_attributes(_c, Window, CwBitGravity, new[] { gravity });
+            xcb_flush(_c);
+        }
+
+        /// <summary>
+        /// Background None (the server paints nothing into an exposed area: a grown edge keeps what was on screen there
+        /// instead of the window's black background) and the bit gravity, in one request (values in mask-bit order).
+        /// </summary>
+        internal void SetResizeAttributes(uint gravity)
+        {
+            xcb_change_window_attributes(_c, Window, CwBackPixmap | CwBitGravity, new[] { BackgroundNone, gravity });
             xcb_flush(_c);
         }
 
