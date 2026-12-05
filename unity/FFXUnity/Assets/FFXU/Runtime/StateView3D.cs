@@ -1167,15 +1167,32 @@ namespace FFXU.Runtime
                 _globals = new Matrix4x4[_bones.Length]; _present = new Pose[_bones.Length]; _past = new Pose[_bones.Length];
                 _rest = new Pose[_bones.Length];
                 for (int i = 0; i < _bones.Length; i++) _rest[i] = new Pose(_bones[i].RestMatrix);
-                var rigid = new List<(Transform,int,Matrix4x4)>();
-                if (_bones.Length == 0)
-                    foreach (var p in instance.Parts)
-                    {
-                        var t = p.Renderer.transform;
-                        int id = p.Meta.ModelId is long x && x < int.MaxValue ? (int)x : rigid.Count;
-                        rigid.Add((t,id,t.parent.worldToLocalMatrix * root.localToWorldMatrix));
-                    }
-                _rigid = rigid.ToArray();
+                _rigid = _bones.Length == 0 ? BuildRigid(root, instance.Parts) : Array.Empty<(Transform, int, Matrix4x4)>();
+            }
+            /// <summary>
+            /// Lane B46: the transforms of a rigid (unskinned) actor that <see cref="BoneDriver"/> drives directly.
+            /// glTFast puts primitive 0 of a mesh on the glTF node itself and extra primitives (<c>Number &gt; 0</c>,
+            /// such as Brotherhood's cloth tassels on <c>w001</c>) as child GameObjects under that node with an
+            /// identity local transform. Driving those children too applies the model's bone matrix twice (<c>M * M</c>),
+            /// pulling unsimulated (weight-0) cloth anchors and culling bounds away from the weapon. Any extra
+            /// primitive parented under a driven primary primitive inherits its transform and is skipped here.
+            /// </summary>
+            internal static (Transform Target, int Model, Matrix4x4 ParentInv)[] BuildRigid(
+                Transform root, IReadOnlyList<ClassicLibrary.Part> parts)
+            {
+                var driven = new HashSet<Transform>();
+                foreach (var p in parts)
+                    if (p.Number == 0 && p.Renderer != null) driven.Add(p.Renderer.transform);
+                var rigid = new List<(Transform, int, Matrix4x4)>();
+                foreach (var p in parts)
+                {
+                    if (p.Renderer == null) continue;
+                    var t = p.Renderer.transform;
+                    if (p.Number > 0 && t.parent != null && driven.Contains(t.parent)) continue;
+                    int id = p.Meta.ModelId is long x && x < int.MaxValue ? (int)x : rigid.Count;
+                    rigid.Add((t, id, t.parent != null ? t.parent.worldToLocalMatrix * root.localToWorldMatrix : Matrix4x4.identity));
+                }
+                return rigid.ToArray();
             }
             public void Invalidate() => _decoded = -1;
             /// <summary>The game's spread of the driven bones against the drawn one (<see cref="StateView3D.MeasureSize"/>).</summary>
