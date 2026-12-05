@@ -41,6 +41,42 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheStepsMeetOneTwoFourAndEightExactlyAndHoldAtTheEnds()
+        {
+            float z = 1;
+            var met = new System.Collections.Generic.List<float>();
+            for (int i = 0; i < 20 && z < ThirdPersonView.MaxZoom; i++)
+            {
+                z = ThirdPersonView.StepZoom(z, 1);
+                if (Mathf.Abs(z - Mathf.Round(z)) < 1e-4f) met.Add(Mathf.Round(z));
+            }
+            Assert.That(met, Is.EqualTo(new[] { 2f, 4f, 8f, 10f }), "on the grid 2^(k/5): 2×, 4×, 8×, then the 10× limit");
+            Assert.That(ThirdPersonView.StepZoom(ThirdPersonView.MaxZoom, 1), Is.EqualTo(ThirdPersonView.MaxZoom), "no step past 10×");
+            Assert.That(ThirdPersonView.StepZoom(ThirdPersonView.MinZoom, -1), Is.EqualTo(ThirdPersonView.MinZoom), "no step under the nearest");
+            Assert.That(ThirdPersonView.StepZoom(ThirdPersonView.MinZoom, 1), Is.EqualTo(.5f).Within(1e-4f), "from the nearest, the next is 0.5×");
+            Assert.That(ThirdPersonView.StepZoom(10, -1), Is.EqualTo(Mathf.Pow(2, 16 / 5f)).Within(1e-3f), "from 10× back onto the grid (9.19×)");
+            Assert.That(ThirdPersonView.WheelZoom(50, 1), Is.EqualTo(ThirdPersonView.MaxZoom), "a wheel from out of range clamps");
+        }
+
+        [Test]
+        public void TheShaderAndTheTestsShareTheFadesArithmetic()
+        {
+            // SeeThrough.hlsl and ThirdPersonView.SeeThroughKeep compute the same cone: a drift between them would let
+            // the EditMode tests pass on maths the shader no longer runs
+            string hlsl = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/SeeThrough.hlsl"));
+            foreach (var line in new[]
+            {
+                "float stop = 1 - margin / len;",
+                "if (t < 0 || t > stop) return 1;",
+                "float r = radius * lerp(.25, 1, saturate(t / max(stop, 1e-3)));",
+                "float inside = (1 - smoothstep(r - edge, r, d)) * saturate((stop - t) * len / margin);",
+            })
+                StringAssert.Contains(line, hlsl);
+            StringAssert.Contains("!FFXU_SHADOW_CASTER", System.IO.File.ReadAllText(
+                System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/ClassicSurface.hlsl")), "never in a shadow caster (R7)");
+        }
+
+        [Test]
         public void AnOddDistanceStepsOntoTheGrid()
         {
             // the wheel leaves the distance between the row's steps: the row's next step goes on from the nearest one
