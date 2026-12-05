@@ -97,6 +97,14 @@ if ! command -v dotnet >/dev/null; then
         [[ -x $sdk/dotnet ]] && { export PATH="$sdk:$PATH" DOTNET_ROOT="$sdk"; break; }
     done
 fi
+# A passing EditMode run at HEAD leaves a stamp that a progress build may reuse (tools/release.sh, tools/shared.sh's
+# editmode_key). Its key is taken before the sources are copied, and only when they are HEAD's: the committed project
+# (FFXU_UNITY_SOURCE=head) or a working tree without changes under unity/FFXUnity.
+stamp_key=""
+if [[ ${1:-} == test && ${2:-EditMode} == EditMode ]] \
+    && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
+    stamp_key=$(editmode_key)
+fi
 case ${1:-} in
     check|build|test|csproj|settings|configure-splash|open)
         if use_mirror; then
@@ -165,6 +173,17 @@ case ${1:-} in
         if [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
             failed=$(grep -o '<test-run [^>]*' -- "$results" | grep -o 'failed="[0-9]*"' | grep -o '[0-9]*' || echo 1)
             [[ ${failed:-1} == 0 ]] && status=0
+        fi
+        if [[ $status == 0 && -n $stamp_key ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
+            counts=$(grep -o '<test-run [^>]*' -- "$results" | grep -oE '(total|passed|failed|skipped)="[0-9]+"' | tr '\n' ' ')
+            # the same inputs after the run as before it: HEAD didn't move (a landing), the plug-in wasn't replaced and,
+            # for a working-tree run, nothing under unity/FFXUnity changed meanwhile
+            if [[ $counts == *'failed="0"'* && $counts != *'total="0"'* && $(editmode_key) == "$stamp_key" ]] \
+                && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
+                mkdir -p "$proven"
+                printf '%s %s %s\n' "$(git -C "$root" rev-parse --short HEAD)" "$results" "$counts" > "$proven/editmode-$stamp_key"
+                printf 'EditMode passed at HEAD: stamp %s\n' "$proven/editmode-$stamp_key"
+            fi
         fi
         exit "$status" ;;
     csproj) [[ $# == 1 ]] || usage; run_method GenerateProjectFiles 'generated project files' ;;
