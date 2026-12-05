@@ -265,7 +265,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   them on the Controls page in a second column ("FFXU" or "Extra") beside the game's ("Gameplay"), rebindable
   where the code reads a binding (move hard-coded keys into `GameInput`'s bindings with defaults), with the
   same capture row and conflict check. **Group with:** the message-text lane's key icons (both need a key's
-  display name per device).
+  display name per device). Lane B54 `controls-extra` (2026-12-06 00:00).
 - **The Settings rail kept the old category marked** (owner, 2026-12-04): up and down changed the page but not
   the mark. Fixed in the lead's lane `cursor-menus` (`PauseView.HandleOpenInput` redraws when the category
   changes, with a test).
