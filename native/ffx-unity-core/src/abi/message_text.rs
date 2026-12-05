@@ -83,7 +83,7 @@ pub unsafe extern "C" fn ffxu_message_text(
 
 /// Bytes of [`ffxu_message_windows`]' answer: a 12-byte head and 8 windows.
 pub(crate) const WINDOWS_LEN: usize = 12 + 8 * WINDOW_LEN;
-const WINDOW_LEN: usize = 12;
+const WINDOW_LEN: usize = 32;
 
 /// [`ffxu_message_windows`]' encoding of a frame's windows (see the header).
 pub(crate) fn encode_windows(update: u32, text: &crate::message_text::FrameText) -> [u8; WINDOWS_LEN] {
@@ -97,7 +97,13 @@ pub(crate) fn encode_windows(update: u32, text: &crate::message_text::FrameText)
         out[at + 1] = u8::from(f.albhed);
         out[at + 2..at + 4].copy_from_slice(&f.kind.to_le_bytes());
         out[at + 4..at + 6].copy_from_slice(&f.state.to_le_bytes());
+        out[at + 6..at + 8].copy_from_slice(&f.anchor.to_le_bytes());
         out[at + 8..at + 12].copy_from_slice(&f.openness.to_le_bytes());
+        out[at + 12..at + 14].copy_from_slice(&f.pos_x.to_le_bytes());
+        out[at + 14..at + 16].copy_from_slice(&f.pos_y.to_le_bytes());
+        for (k, v) in f.rect.iter().enumerate() {
+            out[at + 16 + 4 * k..at + 20 + 4 * k].copy_from_slice(&v.to_le_bytes());
+        }
     }
     out
 }

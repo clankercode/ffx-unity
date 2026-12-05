@@ -56,7 +56,7 @@ namespace FFXU.Runtime.SelfTests
         private string _defaultName = "";
         private double _started, _phaseAt, _nextTap, _progressAt = -1, _mapEnteredAt = -1;
         private ulong _lastProgressKey;
-        private bool _done, _shotDefaultDone, _shotCustomDone, _walking;
+        private bool _done, _shotDefaultDone, _shotOverLimitDone, _shotCustomDone, _walking;
         private double _titleReadyAt = -1;
         private string? _walkError;
         private readonly bool[] _arrows = new bool[4];
@@ -153,7 +153,7 @@ namespace FFXU.Runtime.SelfTests
                     _phaseAt = now;
                     return;
 
-                case 2: // Verify live rules (disallowed char, max length, gamepad OSK) and set custom name
+                case 2: // Verify live rules (disallowed char, over-limit cap + disabled Confirm), stage over-limit shot
                     if (!ui.NameEntry.Open || ui.NameEntry.Session is not { } s2)
                     { Finish(false, "name entry closed before editing"); return; }
                     var allowed = new NameEntryRules.AllowedSet(s2);
@@ -167,31 +167,106 @@ namespace FFXU.Runtime.SelfTests
                     ui.NameEntry.SetTextForTest($"{g0}{bad}{g1}");
                     if (ui.NameEntry.CurrentText != g0 + g1)
                     { Finish(false, $"disallowed char '{bad}' was not filtered: expected '{g0 + g1}', got '{ui.NameEntry.CurrentText}'"); return; }
-                    // 2) Length limit must clamp cleanly.
-                    var overlong = new System.Text.StringBuilder();
-                    for (int i = 0; i < s2.max_chars + 6; i++) overlong.Append(g0);
-                    ui.NameEntry.SetTextForTest(overlong.ToString());
-                    if (ui.NameEntry.CurrentText.Length != s2.max_chars)
-                    { Finish(false, $"max_chars {s2.max_chars} not enforced: len={ui.NameEntry.CurrentText.Length} ('{ui.NameEntry.CurrentText}')"); return; }
+                    // 2) Input past max_chars is accepted up to InputCap, disables Confirm, and refuses submit.
+                    int cap = NameEntryRules.InputCap(s2);
+                    var pastCap = new System.Text.StringBuilder();
+                    for (int i = 0; i < cap + 4; i++) pastCap.Append(g0);
+                    ui.NameEntry.SetTextForTest(pastCap.ToString());
+                    if (ui.NameEntry.CurrentText.Length != cap)
+                    { Finish(false, $"input cap {cap} not enforced: len={ui.NameEntry.CurrentText.Length} ('{ui.NameEntry.CurrentText}')"); return; }
+                    if (ui.NameEntry.CanConfirm || ui.NameEntry.ConfirmButtonEnabled || ui.NameEntry.SubmitForTest())
+                    { Finish(false, $"Confirm must be disabled at cap ({ui.NameEntry.CurrentText.Length}/{s2.max_chars})"); return; }
+                    // Stage a readable over-limit value (either an over-limit --name-entry-value or default + extra glyphs).
+                    string overShowcase = "";
+                    if (_hasCustomArg)
+                    {
+                        string filteredArg = NameEntryRules.FilterInput(_customName, s2, allowed, out _);
+                        if (NameEntryRules.IsOverLimit(filteredArg, s2))
+                            overShowcase = filteredArg;
+                    }
+                    if (overShowcase.Length == 0)
+                    {
+                        var sbOver = new System.Text.StringBuilder();
+                        string seed = NameEntryRules.FilterInput(_defaultName, s2, allowed, out _);
+                        sbOver.Append(seed);
+                        while (sbOver.Length < s2.max_chars + 3)
+                            sbOver.Append(sbOver.Length % 2 == 0 ? g0 : g1);
+                        overShowcase = sbOver.ToString();
+                    }
+                    ui.NameEntry.SetTextForTest(overShowcase);
+                    if (!NameEntryRules.IsOverLimit(ui.NameEntry.CurrentText, s2)
+                        || ui.NameEntry.CanConfirm
+                        || ui.NameEntry.ConfirmButtonEnabled
+                        || !ui.NameEntry.OverflowVisible
+                        || !ui.NameEntry.CounterIsOver
+                        || ui.NameEntry.SubmitForTest())
+                    {
+                        Finish(false, $"over-limit state invalid for '{ui.NameEntry.CurrentText}' (max={s2.max_chars}, canConfirm={ui.NameEntry.CanConfirm}, btn={ui.NameEntry.ConfirmButtonEnabled}, overflow={ui.NameEntry.OverflowVisible})");
+                        return;
+                    }
+                    _phase = 25;
+                    _phaseAt = now;
+                    return;
+
+                case 25: // Capture over-limit screenshot, verify Backspace restores Confirm, verify OSK, set final valid name
+                    if (!ui.NameEntry.Open || ui.NameEntry.Session is not { } s25)
+                    { Finish(false, "name entry closed during over-limit check"); return; }
+                    if (now - _phaseAt < 0.25) return;
+                    if (_shotsDir != null && !_shotOverLimitDone)
+                    {
+                        _shotOverLimitDone = true;
+                        StartCoroutine(CaptureShot(Path.Combine(_shotsDir, "name-entry-overlimit.png"), () =>
+                        {
+                            _phase = 26;
+                            _phaseAt = Time.realtimeSinceStartupAsDouble;
+                        }));
+                        return;
+                    }
+                    _phase = 26;
+                    _phaseAt = now;
+                    return;
+
+                case 26: // Verify Backspace brings over-limit back under and re-enables Confirm, verify pad OSK, set final name
+                    if (!ui.NameEntry.Open || ui.NameEntry.Session is not { } s26)
+                    { Finish(false, "name entry closed before backspace check"); return; }
+                    var allowed26 = new NameEntryRules.AllowedSet(s26);
+                    var samples26 = CollectSampleGlyphs(s26, 4);
+                    string s0 = samples26[0];
+                    // Backspace via pad until back at max_chars; Confirm must stay disabled until length <= max_chars.
+                    int backspaceGuard = NameEntryRules.InputCap(s26) + 2;
+                    while (ui.NameEntry.CurrentText.Length > s26.max_chars && backspaceGuard-- > 0)
+                    {
+                        if (ui.NameEntry.CanConfirm || ui.NameEntry.ConfirmButtonEnabled)
+                        { Finish(false, $"Confirm enabled while still over limit ({ui.NameEntry.CurrentText.Length}/{s26.max_chars})"); return; }
+                        int beforeLen = ui.NameEntry.CurrentText.Length;
+                        ui.NameEntry.PadStepForTest(0, 0, east: true);
+                        if (ui.NameEntry.CurrentText.Length >= beforeLen)
+                        { Finish(false, $"pad backspace did not shorten '{ui.NameEntry.CurrentText}'"); return; }
+                    }
+                    if (!ui.NameEntry.CanConfirm || !ui.NameEntry.ConfirmButtonEnabled || ui.NameEntry.OverflowVisible)
+                    { Finish(false, $"Confirm did not come back after backspace to {ui.NameEntry.CurrentText.Length}/{s26.max_chars}"); return; }
                     // 3) Gamepad OSK backspace + key typing must work.
-                    ui.NameEntry.SetTextForTest(g0);
+                    ui.NameEntry.SetTextForTest(s0);
                     ui.NameEntry.PadStepForTest(0, 0, east: true);
                     if (ui.NameEntry.CurrentText.Length != 0)
                     { Finish(false, $"pad backspace failed: '{ui.NameEntry.CurrentText}'"); return; }
                     ui.NameEntry.PadStepForTest(0, 0, south: true);
                     if (ui.NameEntry.CurrentText.Length != 1)
                     { Finish(false, $"pad OSK select failed: '{ui.NameEntry.CurrentText}'"); return; }
-                    // 4) Set the target custom name (or 3 real glyphs from the grid for password tests).
+                    // 4) Set the target custom name (trimmed to max_chars if an over-limit --name-entry-value was given).
                     string desired = _hasCustomArg
                         ? _customName
-                        : (s2.target < 0
-                            ? string.Concat(samples.GetRange(0, Math.Min(3, samples.Count)))
+                        : (s26.target < 0
+                            ? string.Concat(samples26.GetRange(0, Math.Min(3, samples26.Count)))
                             : _customName);
-                    _expectedName = NameEntryRules.FilterInput(desired, s2, allowed, out _);
+                    _expectedName = NameEntryRules.FilterInput(desired, s26, allowed26, out _);
+                    int maxChars = NameEntryRules.MaxChars(s26);
+                    if (_expectedName.Length > maxChars)
+                        _expectedName = _expectedName.Substring(0, maxChars);
                     if (_expectedName.Length == 0)
-                        _expectedName = string.Concat(samples.GetRange(0, Math.Min(3, samples.Count)));
-                    ui.NameEntry.SetTextForTest(desired);
-                    if (ui.NameEntry.CurrentText != _expectedName)
+                        _expectedName = string.Concat(samples26.GetRange(0, Math.Min(3, samples26.Count)));
+                    ui.NameEntry.SetTextForTest(_expectedName);
+                    if (ui.NameEntry.CurrentText != _expectedName || !ui.NameEntry.CanConfirm)
                     { Finish(false, $"custom value '{desired}' became '{ui.NameEntry.CurrentText}', expected '{_expectedName}'"); return; }
                     _phase = 3;
                     _phaseAt = now;

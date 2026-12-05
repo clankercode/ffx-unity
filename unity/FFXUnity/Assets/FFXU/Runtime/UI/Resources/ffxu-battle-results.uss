@@ -1,7 +1,7 @@
 /* The battle results (BattleEndView). Sea-glass panels from ffxu.uss; sand marks what is being counted. */
 /* Theme classes are overridden with a .br-root prefix so these rules win whatever the sheets' order. */
 
-/* .br-root paints its own backdrop (BattleEndView.Backdrop) */
+/* .br-root paints the fallback sea-glass gradient (BattleEndView.Backdrop) in Classic or when no capture exists */
 
 .br-root .br-panel {
     width: 90%; max-width: 1080px; max-height: 100%; overflow: hidden;

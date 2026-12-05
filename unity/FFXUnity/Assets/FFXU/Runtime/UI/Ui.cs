@@ -363,6 +363,7 @@ namespace FFXU.Runtime.UI
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0)
             {
                 _fieldBackdrop?.Tick(false);
+                Battle?.End?.TickBackdrop(null, false, GameSettings.ForceClassic, true);
                 return;
             }
             // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
@@ -386,6 +387,7 @@ namespace FFXU.Runtime.UI
                 if (host.StartupPackPending || host.View.Current is not { } s)
                 {
                     _fieldBackdrop.Tick(false);
+                    Battle?.End?.TickBackdrop(null, false, GameSettings.ForceClassic, true);
                     return;
                 }
                 if (_heldNotice != null && PictureUp)
@@ -436,7 +438,7 @@ namespace FFXU.Runtime.UI
                 if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking, now);
                 if (_menuSaves) UpdateSavesPage(game);
                 else if (!SelfEnding && host.Focused && !host.Captured && !PcMenuRouting.Claimed
-                    && Keyboard.current?.f6Key.wasPressedThisFrame == true)
+                    && FfxuKeys.Pressed(FfxuAction.QuickSave))
                     QuickSaveKey(game, s.Menus.MainMask != 0 || s.Menus.EscMenu);
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
@@ -458,6 +460,8 @@ namespace FFXU.Runtime.UI
                 bool fieldMenuOverlay = Pause.Blocking || _saveScreen != 0 || NameEntry.Open;
                 _fieldBackdrop.Tick(Pause.Warm && FieldMenuBackdrop.Shows(s, GameSettings.ForceClassic, fieldMenuOverlay),
                     fieldMenuOverlay);
+                // lane B50: the battle results' glass/blur/dim backdrop, over its pre-fade overworld/battle capture.
+                Battle.End.TickBackdrop(s, Pause.Warm, GameSettings.ForceClassic, fieldMenuOverlay);
                 // Game message windows are added to the root as they appear, so they would paint over the menu.
                 // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
                 // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
@@ -825,6 +829,7 @@ namespace FFXU.Runtime.UI
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();
+            Battle?.End?.Dispose();
             Battle?.Dispose(); // lane B28: the target outline's render hook and material
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);

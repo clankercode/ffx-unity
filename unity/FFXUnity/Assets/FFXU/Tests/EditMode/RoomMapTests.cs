@@ -1085,5 +1085,50 @@ namespace FFXU.Tests.EditMode
             var none = new WalkMesh { Vertices = data.Walk!.Vertices, Triangles = new[] { 0, 1, 2, -1, -1, -1, 0, 0, 2, 3, -1, -1, -1, 0 } };
             Assert.That(MapRoute.Find(none, from, to), Is.Empty, "two triangles that are not neighbours");
         }
+
+        // ---- opened vs closed chests (lane B58) -------------------------------------------------------------------
+
+        [TestCase("f002", 0u, MarkerKind.Chest)]
+        [TestCase("f002", MapMarkers.ChestClosedMotion, MarkerKind.Chest)]
+        [TestCase("f002", MapMarkers.ChestOpenedMotion, MarkerKind.OpenedChest)]
+        [TestCase("f002", MapMarkers.ChestOpenMotion, MarkerKind.OpenedChest)]
+        [TestCase("f002", MapMarkers.ChestChocoboOpenMotion, MarkerKind.OpenedChest)]
+        [TestCase("f170", 0u, MarkerKind.Chest)]
+        [TestCase("f170", MapMarkers.ChestClosedMotion, MarkerKind.Chest)]
+        [TestCase("f170", MapMarkers.ChestOpenedMotion, MarkerKind.OpenedChest)]
+        [TestCase("f170", MapMarkers.ChestOpenMotion, MarkerKind.OpenedChest)]
+        [TestCase("f001", MapMarkers.ChestOpenedMotion, MarkerKind.SaveSphere)]
+        [TestCase("f069", MapMarkers.ChestOpenedMotion, MarkerKind.None)]
+        public void ChestsChooseClosedOrOpenedIconFromTheirMotion(string model, uint motion, MarkerKind expected) =>
+            Assert.That(MapMarkers.Classify(5, model, false, motion), Is.EqualTo(expected));
+
+        [Test]
+        public void OpenedChestsUseTheHollowVariantDimmerColourAndDoNotPinToTheRim()
+        {
+            Assert.That(MapMarkers.Shape(MarkerKind.OpenedChest), Is.EqualTo(MapMarkers.Shape(MarkerKind.Chest)), "same chest SDF shape");
+            Assert.That(MapMarkers.Variant(MarkerKind.Chest), Is.EqualTo(0f), "closed chest stays solid");
+            Assert.That(MapMarkers.Variant(MarkerKind.OpenedChest), Is.EqualTo(1f), "opened chest takes the hollow outline variant");
+            var closed = MapMarkers.Colour(MarkerKind.Chest);
+            var opened = MapMarkers.Colour(MarkerKind.OpenedChest);
+            Assert.That(closed, Is.EqualTo(new Color32(240, 176, 74, 255)), "closed chest colour stays unchanged");
+            int closedLuma = closed.r * 299 + closed.g * 587 + closed.b * 114;
+            int openedLuma = opened.r * 299 + opened.g * 587 + opened.b * 114;
+            Assert.That(openedLuma, Is.LessThan(closedLuma), "opened chest is dimmer than a closed one");
+            Assert.That(opened.a, Is.LessThan(closed.a), "opened chest is also softer in alpha");
+            var closedMarker = MapMarker.Of(MarkerKind.Chest, Vector3.zero);
+            var openedMarker = MapMarker.Of(MarkerKind.OpenedChest, Vector3.zero);
+            Assert.That(closedMarker.Pinned, Is.True);
+            Assert.That(openedMarker.Pinned, Is.False, "opened chests no longer pin to the minimap rim");
+            Assert.That(openedMarker.Layer, Is.EqualTo(closedMarker.Layer), "still spreads clear of other things");
+            Assert.That(MapMarkers.Reach(MarkerKind.OpenedChest), Is.EqualTo(MapMarkers.Reach(MarkerKind.Chest)));
+            using var mesh = new MarkerMesh();
+            mesh.Clear();
+            mesh.Add(Vector2.zero, Vector2.up, MapMarkers.Shape(MarkerKind.Chest), 5, closed, MapMarkers.Variant(MarkerKind.Chest));
+            int sigClosed = mesh.Signature;
+            mesh.Clear();
+            mesh.Add(Vector2.zero, Vector2.up, MapMarkers.Shape(MarkerKind.OpenedChest), 5, opened, MapMarkers.Variant(MarkerKind.OpenedChest));
+            int sigOpened = mesh.Signature;
+            Assert.That(sigOpened, Is.Not.EqualTo(sigClosed), "opening a chest changes the marker mesh signature so the map redraws");
+        }
     }
 }

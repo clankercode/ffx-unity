@@ -4,6 +4,9 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+// lane R7: real-time shadows (Remastered only; constant 1 without FFXU_SHADOWS)
+#include "Assets/FFXU/Runtime/Look/Shadows/Shadows.hlsl"
+#include "SeeThrough.hlsl"
 TEXTURE2D(_Tex); SAMPLER(sampler_Tex);
 TEXTURE2D(_Tex1); SAMPLER(sampler_Tex1);
 TEXTURE2D(_Normal1); SAMPLER(sampler_Normal1);
@@ -15,6 +18,7 @@ float4 _UVSets, _ScrollTex0, _ScrollTex1, _ScrollN1, _ScrollN2, _SpecularColour;
 float4 _SceneTan, _LayerRect, _LayerUV;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
+float _ShadowReceive; // lane R7: 1 on the surfaces that take real-time shadows (Look/Shadows)
 #if FFX_CLOTH
 float4 _ClothBase;
 float _ClothUV;
@@ -83,13 +87,27 @@ Varyings Vert(Attributes i) {
 #if FFX_UV_SCROLL
     o.uv.xy+=_UvOffset.xy;
 #endif
+#if FFXU_SHADOW_CASTER
+    o.clip=FfxuShadowCasterClip(o.world,o.normal);
+#endif
     return o;
 }
 float4 Frag(Varyings i):SV_Target {
+#if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER
+    // lane B41: scenery between the third-person camera and the leader (the colour and depth passes alike, so the depth
+    // pass matches what is drawn; never the shadow caster, whose light sees the whole wall)
+    SeeThroughClip(i.world,i.clip);
+#endif
     float depth=-TransformWorldToView(i.world).z;
     float2 uv=i.uv.xy;
 #if FFX_UV_ANIM
     uv+=Scroll(_Scroll.xy);
+#endif
+#if FFXU_SHADOW_CASTER
+    #if FFX_ALPHA_TEST || FFX_CHARACTER
+    clip(SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv).a-_AlphaThreshold);
+    #endif
+    return 0;
 #endif
 #if FFX_PROJECTEDLAYER
     float3 v=mul(_SceneView,float4(i.world,1)).xyz;
@@ -105,7 +123,8 @@ float4 Frag(Varyings i):SV_Target {
 #endif
 #if FFX_CHARACTER
     float3 n=normalize(i.normal), light=_ffx_ambient;
-    for(int k=0;k<3;k++) {float h=dot(_ffx_light_dirs[k].xyz,n)*.5+.5; light+=_ffx_light_colours[k].xyz*h*h;}
+    float key=_ShadowReceive>.5 ? FfxuKeyShadow(i.world) : 1;
+    for(int k=0;k<3;k++) {float h=dot(_ffx_light_dirs[k].xyz,n)*.5+.5; light+=_ffx_light_colours[k].xyz*h*h*(k==0 ? key : 1);}
     float3 lit=Fog(min((c*_VertexColour*_MaterialColour).rgb*light,1),depth);
     #if FFX_CLOTH
     if (_ffx_cloth_debug>.5) lit=lerp(lit,lerp(float3(0,1,0),float3(1,0,0),saturate((i.cloth.y-.25)/1.75)),i.cloth.x);
@@ -156,6 +175,7 @@ float4 Frag(Varyings i):SV_Target {
 #else
     c*=i.colour*_MaterialColour;
     c.rgb*=1+_Emissiveness.rgb;
+    if (_ShadowReceive>.5) c.rgb*=FfxuMapShadow(c.rgb,i.world,i.normal);
     #if FFX_FOG
     c.rgb=Fog(c.rgb,depth);
     #endif

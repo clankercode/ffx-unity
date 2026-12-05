@@ -18,12 +18,14 @@ namespace FFXU.Runtime.RoomMap
     [DefaultExecutionOrder(150)] // after StateView3D and the game UI
     public sealed class MapView : MonoBehaviour
     {
-        /// <summary>Opens and closes the room map. The game's default bindings leave M free (ffx-rust, platform.md).</summary>
+        /// <summary>The room map's default key (M; the game's default bindings leave it free, ffx-rust, platform.md).
+        /// The key in use is the Controls page's (<see cref="FfxuAction.RoomMap"/>, lane B54).</summary>
         public const Key OpenKey = Key.M;
         /// <summary>The key's name, its DirectInput scan code, and whether the game is kept from seeing it.</summary>
-        public static string OpenKeyName => OpenKey.ToString();
-        public static int? OpenKeyScan => ScanCode.Of(OpenKey);
-        public static bool OpenKeyIsOurs => GameInput.OwnKey(OpenKey);
+        public static Key OpenKeyNow => FfxuKeys.KeyOf(FfxuAction.RoomMap);
+        public static string OpenKeyName => FfxuKeys.KeyName(OpenKeyNow);
+        public static int? OpenKeyScan => ScanCode.Of(OpenKeyNow);
+        public static bool OpenKeyIsOurs => GameInput.OwnKey(OpenKeyNow);
         public static MapView? Instance { get; private set; }
         /// <summary>
         /// The room map is up (or still holding the keys that closed it): it owns Escape and Back, so other
@@ -105,7 +107,7 @@ namespace FFXU.Runtime.RoomMap
         private RenderTexture? _icons;
         private Rect _pictureRect, _chromeRect, _captionRect;
         private float _compassShown = -1, _dimShown = -1, _chromeShown = -1, _pinsShown = -1, _captionShown = -1, _pictureShown = -1, _cornerSize = -1;
-        private readonly int[] _counts = new int[8];
+        private readonly int[] _counts = new int[(int)MarkerKind.OpenedChest + 1];
 
         internal MapOpenState State => _state;
         internal bool Showing => _shown > .99f && _roomReady && _renderer is { HasBase: true };
@@ -131,7 +133,7 @@ namespace FFXU.Runtime.RoomMap
         internal string Summary => _renderer == null ? "" :
             $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
-            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s)";
+            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s)";
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
         internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
@@ -152,7 +154,7 @@ namespace FFXU.Runtime.RoomMap
         {
             Instance = this;
             var args = Environment.GetCommandLineArgs();
-            bool own = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null;
+            bool own = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null;
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && GameSettings.Arg("minimap") != "on";
             foreach (var arg in args)
@@ -513,7 +515,7 @@ namespace FFXU.Runtime.RoomMap
             var k = Keyboard.current;
             var pad = Gamepad.current;
             bool focused = host.Focused; // a key pressed in the window counts as focus (GameHost)
-            bool toggle = focused && (k != null && k[OpenKey].wasPressedThisFrame || pad != null && pad.rightStickButton.wasPressedThisFrame);
+            bool toggle = focused && (FfxuKeys.Pressed(k, FfxuAction.RoomMap) || pad != null && pad.rightStickButton.wasPressedThisFrame);
             bool back = focused && (k != null && (k.escapeKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame || k.xKey.wasPressedThisFrame)
                 || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame)
                 || UI.PcMenuRouting.MouseBack);
@@ -521,7 +523,7 @@ namespace FFXU.Runtime.RoomMap
             else if (_state.HoldsGame && (toggle || back)) _state.Close();
             else if (!_state.HoldsGame && toggle) _state.Open();
             // the player's keys, mouse and pad go to the room map, not to the game, until the closing keys are let go
-            bool held = k != null && (k[OpenKey].isPressed || k.escapeKey.isPressed || k.backspaceKey.isPressed || k.xKey.isPressed)
+            bool held = k != null && (FfxuKeys.Held(k, FfxuAction.RoomMap) || k.escapeKey.isPressed || k.backspaceKey.isPressed || k.xKey.isPressed)
                 || pad != null && (pad.buttonEast.isPressed || pad.startButton.isPressed || pad.rightStickButton.isPressed);
             _holding = !_state.Active && _captured && held;
             bool capture = _state.Active || _holding;
@@ -638,7 +640,7 @@ namespace FFXU.Runtime.RoomMap
                 for (int i = 0; i < actors.Count; i++)
                 {
                     var a = actors[i].Actor;
-                    var kind = MapMarkers.Classify(a.Kind, a.Model, a.Player);
+                    var kind = MapMarkers.Classify(a.Kind, a.Model, a.Player, a.Motion);
                     if (kind == MarkerKind.None || kind != MarkerKind.Player && (!All || !MapMarkers.Present(a))) continue;
                     var marker = MapMarker.Of(kind, actors[i].Root.Origin);
                     if (kind == MarkerKind.Player)
@@ -730,7 +732,7 @@ namespace FFXU.Runtime.RoomMap
                         if (m.Icon == MarkerKind.Player) ring.a = (byte)(ring.a * Mathf.Clamp01(e * 2 - 1));
                         mesh.Add(at, Vector2.up, MapMarkers.PulseShape, MapMarkers.Radius(MarkerKind.Player) * size * 1.7f, ring, 0, Mathf.Repeat(Time.unscaledTime * .7f, 1));
                     }
-                    mesh.Add(at, up, MapMarkers.Shape(m.Icon), r, colour);
+                    mesh.Add(at, up, MapMarkers.Shape(m.Icon), r, colour, MapMarkers.Variant(m.Icon));
                 }
         }
 

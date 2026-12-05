@@ -14,7 +14,7 @@ own shader.
   The room's real geometry sits under it, darkened and outlined, with everything above head height removed so
   interiors open up. The place's name hangs just under the circle.
 - **Markers:** the player (an arrow that shows facing), the party, people, creatures, save spheres, treasure chests
-  and exits. Save spheres, chests and exits beyond the circle's edge are pinned to the rim with a pointer.
+  and exits. Save spheres, unopened chests and exits beyond the circle's edge are pinned to the rim with a pointer.
 - **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
   of a second while its camera pulls out to frame the whole room in the part of the panel that the title and the
   legend leave free: the floor and the walls the map draws around it, but the floor never fills less than about
@@ -51,7 +51,7 @@ one run:
 | `MapRenderer.cs` | The command buffers that draw the picture. |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
 | `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). |
-| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`), and the walk to another room (`MapRoute` in `MapData.cs`). |
+| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
 
@@ -164,8 +164,11 @@ Markers come only from the game's live state and the room's own script. Nothing 
   not marked; one that is only culled by distance is.
 - **Save spheres:** actors with the model `f001`, the save sphere's model on every map.
 - **Treasure chests:** actors with the model `f002` or `f170`. These are the only two models the game's scripts give
-  the chest's open stand to. Opened and unopened chests look the same on the map: the snapshot does not carry the
-  stand, and the map does not guess it.
+  the chest's open stand (`0x50021002`) to. Every chest script sets that stand via `Native_ChrSetAutoMotion` (`0x5025`)
+  both when opened and on room load when its per-room save bit is set, and `Ch_MoveMotion` writes it into
+  `Actor.Motion` (even for distance-culled chests). Closed chests stay solid gold and pinned to the minimap rim;
+  opened chests (`0x50021002`, or while playing the opening motion `0x50021000` / `0x50021003`) are drawn as a dimmer
+  hollow outline and are not pinned to the rim.
 - **Exits:** the room script's triggers that change the map and have a line or a point in the script's constants.
   Triggers with no place are left out. The label is the destination's place name from the map catalogue; an exit
   whose destination has no name gets a marker and no label.
@@ -202,7 +205,7 @@ a hold of another owner (the Free camera, the operations menu's Pause row, F12's
 still decides when: the map asks for the pause only when nobody has it, never acts while a menu is up, and resumes
 only what it paused itself. Opening the Esc menu over the room map shuts the map at once.
 
-`M` never reaches the game: `GameInput.OwnKey` keeps it back. The game's default bindings leave M free.
+`M` never reaches the game: `GameInput.OwnKey` keeps it back (the key is the Controls page's FFXU column's, `FfxuAction.RoomMap`, rebindable; lane B54). The game's default bindings leave M free.
 
 ## Checks
 
@@ -220,6 +223,8 @@ FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scra
 # or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP
 # the room as the first version drew it (no blended layers, two-sided parts cut everywhere), for a before-and-after pair: --map-layers=off
 # a name shown in place of the place's (a long one, to see that it fits): --map-name=TEXT
+# opened-chest check (lane B58): opens a chest on Besaid beach, saves and reloads, and captures before/after/reload pictures
+FFXUnity.x86_64 --devsave=6 --language=en --assume-focus --mute --data-dir=<scratch> --map-chest-check=<dir>
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
 # walking, the room map, each beside a baseline without the map
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>
