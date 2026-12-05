@@ -204,6 +204,36 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     round. With the game's camera nothing changes. Known: a villager the game's camera can't see has its hair and
     cloth hanging still (not swaying) until the game's camera sees them again (BACKLOG).
     Result:
+31. **Battle targets outlined, and bodies picked with the mouse** (your request; landed 5c23cd7; in the first build
+    after 039). In any battle (developer save 7 has Besaid's), choose Attack: the fiend the game aims at gets a soft
+    warm ring; choose a Potion: your party member gets a cool ring. Move the mouse over a fiend's or a party member's
+    body: the game's own cursor walks to it; click: that target is confirmed. Check that a still mouse never moves
+    the cursor while you use the keyboard or a pad, and that a key press stops a walk that's under way. The ring goes
+    when the pick closes and under the Esc menu. `--no-target-outline` turns the ring off for comparison.
+    Result:
+32. **Falling rocks and effects move smoothly at ×1** (your report; landed f37d6e6; in the first build after 039).
+    Your save `ffx_030-baaj-underwater` (`.scratch/owner-2026-12-05/baaj-underwater/`): walk forward at ×1 and watch
+    the rocks fall before the Sahagin. They should glide, not step at 30 fps; a short hold can remain where the game
+    itself is slow to update there (it makes only 3-4 updates a second at the worst moment). Also any battle's spell
+    and hit effects at ×1. `--no-smooth-3d` shows the old drawing for comparison.
+    Result:
+33. **Rikku's goggle lenses are glass** (your report; landed a48bc2d; in the first build after 040). Your save 32
+    (`.scratch/owner-2026-12-05/klikk/`), Rikku's arrival in the Klikk fight, both looks: her eyes show through a
+    tinted lens; before, the lenses were solid blue. The moment she takes them off (the scene after Klikk) is still
+    unchecked: a save from after Klikk would show it.
+    Result:
+34. **You can walk after starting or loading, in the game's camera** (your save 41; landed 0c56e9a; in the first build
+    after 040). Load save 41 (or start fresh) and walk at once, without touching the operations menu. Before, the
+    leader stood still until a camera mode had been changed once. This was likely also the "couldn't walk" in save 33.
+    Result:
+35. **All six Cloisters of Trials can be skipped, Destruction Sphere included** (lane B38; landed c142782; in the first
+    build after 040). Extends 28 to Kilika, Djose, Macalania, Bevelle and Zanarkand: entering any unfinished cloister
+    offers the same panel, and "Skip it + Destruction Sphere" ends in the next room with that cloister's prize (Red
+    Armlet, Magic Sphere, Luck Sphere, HP Sphere, Magistral Rod) and its statue counted for Baaj's six. Checked live on
+    the test boxes in each cloister, all three choices. The panel no longer flashes over the title when a save loads
+    straight into a cloister. With the game in English the "Prize taken" line names the item in English. A save of
+    yours inside any of the five (or the B44 debug launcher's Cloisters tab when it lands) is the way to try it.
+    Result:
 
 ## Done
 

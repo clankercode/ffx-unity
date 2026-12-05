@@ -109,7 +109,13 @@ float4 Frag(Varyings i):SV_Target {
     #if FFX_CLOTH
     if (_ffx_cloth_debug>.5) lit=lerp(lit,lerp(float3(0,1,0),float3(1,0,0),saturate((i.cloth.y-.25)/1.75)),i.cloth.x);
     #endif
+    #if FFX_CHAR_GLASS
+    // the game's Transparent pass of an ALPHA_ENABLED variant: alpha = texture a x MaterialColour a, blended over the
+    // picture (SRC_ALPHA, INV_SRC_ALPHA) after the alpha test (lane B40: Rikku's goggle lenses, alpha .51..1)
+    return float4(OutputColour(lit),saturate(c.a*_MaterialColour.a));
+    #else
     return float4(OutputColour(lit),1);
+    #endif
 #elif FFX_LAYER || FFX_PROJECTEDLAYER
     c*=_MaterialColour;
     #if FFX_LAYER
