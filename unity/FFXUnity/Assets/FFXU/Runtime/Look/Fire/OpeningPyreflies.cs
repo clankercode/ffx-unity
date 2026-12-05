@@ -39,7 +39,7 @@ namespace FFXU.Runtime.Looks.Fire
             _explicitSmoke = smoke;
             for (int i = 0; i < _emitters.Length; i++)
             {
-                _emitters[i].Interval = i == 0 ? 2.15f : 2.85f;
+                _emitters[i].Interval = i == 0 ? 3.4f : 4.6f;
                 _emitters[i].Serial = (uint)(0x15D00 + i * 97 + 1);
             }
         }
@@ -87,13 +87,12 @@ namespace FFXU.Runtime.Looks.Fire
 
             ref var em = ref _emitters[idx];
             em.Active = true;
-            em.Timer = idx * 0.65f;
+            em.Timer = idx * 1.1f;
             UpdateBounds(idx, id, c.Anchor, c.Camera);
 
-            // Seed two staggered bursts past PyreFlight.Flash (no death-explosion flash) so pyreflies are
-            // already rising naturally as soon as the scene fades in.
-            Emit(smoke, ref em, PyreFlight.Flash + 1.35f + idx * 0.25f);
-            Emit(smoke, ref em, PyreFlight.Flash + 0.05f);
+            // Seed one mature burst past PyreFlight.Flash (no death-explosion flash) so pyreflies are
+            // already rising gracefully as soon as the scene fades in without overcrowding the frame.
+            Emit(smoke, ref em, PyreFlight.Flash + 0.85f + idx * 0.35f);
         }
 
         public override void OnStop(string id, in EffectContext c)
