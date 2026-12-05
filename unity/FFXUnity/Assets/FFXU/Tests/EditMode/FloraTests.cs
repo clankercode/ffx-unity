@@ -120,6 +120,36 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void RiverReflectionCopyIsNotSeabed()
+        {
+            // lane B65: Kilika woods (klyt00) draws its river's reflection as the banks copied upside down below the
+            // water (water 11.5, the copy reaching down to -200). The triangle test alone takes it for seabed; its
+            // corners mirror onto the banks' vertices above the water, a real seabed's onto nothing.
+            const float water = 10f;
+            var root = Matrix4x4.identity;
+            var area = Rect.MinMaxRect(-100, -100, 100, 100);
+            // a bank slope above the water, and its copy mirrored about y = 10 (the copy's triangles face up)
+            var bank = new[] { new Vector3(0, 40, 0), new Vector3(0, 30, 20), new Vector3(20, 35, 0) };
+            var copy = new Vector3[3];
+            for (int i = 0; i < 3; i++) copy[i] = new Vector3(bank[i].x, 2 * water - bank[i].y, bank[i].z);
+            var tris = new[] { 0, 2, 1 };
+            var up = new[] { Vector3.up, Vector3.up, Vector3.up };
+            var nm = root.inverse.transpose;
+            Assert.IsTrue(FloraUnderwater.SeabedTriangle(copy, tris, 0, up, root, nm, water, area, out _, out _, out _, out _),
+                "the copy passes the triangle test (that's how 249 plants grew)");
+
+            var above = new HashSet<long>();
+            FloraUnderwater.AddAbove(above, bank, root, water);
+            Assert.That(FloraUnderwater.MirroredShare(copy, up, tris, root, water, area, above), Is.EqualTo(1f));
+
+            // a real seabed 30 below the water mirrors onto nothing above it
+            var bed = new[] { new Vector3(50, -20, 50), new Vector3(50, -20, 70), new Vector3(70, -20, 50) };
+            Assert.That(FloraUnderwater.MirroredShare(bed, up, new[] { 0, 1, 2 }, root, water, area, above), Is.EqualTo(0f));
+            // no land above the water: nothing is a reflection
+            Assert.That(FloraUnderwater.MirroredShare(copy, up, tris, root, water, area, new HashSet<long>()), Is.EqualTo(0f));
+        }
+
+        [Test]
         public void GroundCoverScattersFernsAndCloverDeterministically()
         {
             var verts = new[] { new Vector3(0, 0, 0), new Vector3(0, 0, 4), new Vector3(4, 0, 0), new Vector3(4, 0, 4) };
