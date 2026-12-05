@@ -8,8 +8,9 @@
  * (the game's own, as Ch_SetDir takes it; the facing +0x158 then turns towards
  * it at the game's own rate), on == 0 for none. An ask holds 0.5 s unless made
  * again. At each frame boundary the game thread writes the direction (+0x168)
- * only while the player exists, has the control, stands (speed 0), no stick or
- * d-pad level is up and no fixed direction is set. Returns 1, or 0 without a
+ * only while the player exists, has the control (the script context's control
+ * bit, no battle), stands (speed 0), no stick or d-pad level is up and no fixed
+ * direction is set. Returns 1, or 0 without a
  * game.
  *
  * ffxu_player_heading_state: four uint32s into out (cap >= 4): the writes so

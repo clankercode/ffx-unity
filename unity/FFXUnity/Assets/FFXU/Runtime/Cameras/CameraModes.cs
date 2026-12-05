@@ -505,11 +505,17 @@ namespace FFXU.Runtime.Cameras
                 // big moves); between picks only that bone is read
                 if (_eyeBone < 0 || _eyeBone >= _leader.Bones.Count || Time.frameCount >= _eyeBonePick)
                 {
-                    TopBone(_leader, null, 0, out _, out _eyeBone);
+                    _eyeBone = EyeBone(_leader, out bool skinned);
                     _eyeBonePick = Time.frameCount + 15;
+                    if (!skinned) _eyeBone = -1; // the model isn't drawn yet: the place-and-height guess below, asked again
                 }
-                var top = BoneAt(_leader, _leaderPrevious, _leaderAlpha, _eyeBone);
-                eye = top - Vector3.up * (LeaderHeight * .06f);
+                if (_eyeBone >= 0)
+                {
+                    // the top of the skull (the highest bone the skin follows) is about eye level: Tidus's is 16.1 units up
+                    // standing, his hair's tips 18.2
+                    eye = BoneAt(_leader, _leaderPrevious, _leaderAlpha, _eyeBone);
+                    EyeAbove = eye.y - LeaderPosition.y;
+                }
             }
             _eye = _hasEye ? Vector3.Lerp(_eye, eye, CameraMath.Follow(dt, .04f)) : eye;
             _hasEye = true;
@@ -517,6 +523,56 @@ namespace FFXU.Runtime.Cameras
             // a little ahead of the head, so its own neck and hair stay behind the near plane
             Place(camera, _eye + rotation * Vector3.forward * (LeaderHeight * .08f), rotation, FirstFov);
             Hide(view);
+        }
+
+        /// <summary>The First person eye's height above the leader's place (units; for the self-check and the log).</summary>
+        internal float EyeAbove { get; private set; }
+        // per model: which of the game's skeleton elements the drawn skin follows (the snapshot sends every element, and
+        // the ones no skin uses, such as attach and effect points, can stand well above the head)
+        private readonly Dictionary<string, bool[]> _skinnedElements = new Dictionary<string, bool[]>();
+        private readonly List<SkinnedMeshRenderer> _skins = new List<SkinnedMeshRenderer>();
+        private readonly HashSet<string> _eyeLogged = new HashSet<string>();
+
+        /// <summary>
+        /// The leader's eye bone: the highest of the elements its drawn skin follows (the owner, 2026-12-05: the view sat
+        /// about a foot above Tidus's eyes when it took the highest element of all). <paramref name="skinned"/> is false
+        /// while the model isn't drawn yet; the highest element of all is returned then.
+        /// </summary>
+        private int EyeBone(Api.Actor a, out bool skinned)
+        {
+            float topAll = TopBone(a, null, 0, out _, out int all);
+            skinned = false;
+            if (!_skinnedElements.TryGetValue(a.Model, out var used))
+            {
+                if (StateView3D.Instance?.ActorRoot(a.Slot) is not { } root) return all;
+                root.GetComponentsInChildren(true, _skins);
+                used = new bool[a.Bones.Count];
+                int count = 0;
+                const string prefix = "SkeletonNode_";
+                foreach (var skin in _skins)
+                    foreach (var t in skin.bones)
+                        if (t != null && t.name.StartsWith(prefix, StringComparison.Ordinal)
+                            && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && e >= 0 && e < used.Length && !used[e])
+                        { used[e] = true; count++; }
+                _skins.Clear();
+                if (count == 0) return all;
+                _skinnedElements[a.Model] = used;
+            }
+            float origin = GameStateView.FieldTransform(a.World).Origin.y, best = float.NegativeInfinity;
+            int at = -1;
+            for (int i = 0; i < a.Bones.Count && i < used.Length; i++)
+            {
+                if (!used[i]) continue;
+                float y = GameStateView.BonePoint(a.World, a.Bones[i].Matrix).y;
+                if (y > best) { best = y; at = i; }
+            }
+            if (at < 0) return all;
+            skinned = true;
+            if (_eyeLogged.Add(a.Model))
+                Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ffx cameras: first person eye for {0}: skinned bone {1} at {2:F2} units up (the highest element of all: {3} at {4:F2})",
+                    a.Model, at, best - origin, all, topAll - origin));
+            return at;
         }
 
         private static void Place(Camera camera, Vector3 position, Quaternion rotation, float fov)

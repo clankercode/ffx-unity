@@ -11,8 +11,10 @@
 //! at the frame boundary, and only while the game itself would leave it alone:
 //!
 //! - a heading was asked for within [`FRESH`] (FFXU asks every frame while First person is drawn);
-//! - the game has a player (`Sg_SetPlayer`) and gives the player the control (`Sg_GetPlayerControlEnable`'s
-//!   global);
+//! - the game has a player (`Sg_SetPlayer`), the script context gives the player the control (its ctrl work's
+//!   bit 1, set by `AtelUcOn` and cleared by `AtelUcOff`: the snapshot's `player_control`), no battle runs
+//!   (`g_BtlStatus`), and `Sg_GetPlayerControlEnable`'s global is set (always 1 in the shipped game: its only
+//!   writer is dead code; kept since `Sg_ControlPlayer` reads it);
 //! - the player stands (speed 0) and the four direction levels of `Sg_ControlPlayer` are all 0 (no stick or
 //!   d-pad turn under way), and no fixed direction is set (`Sg_PlayerSetDirFix`).
 //!
@@ -27,8 +29,16 @@ use ffx_bridge::{Global, Mem};
 
 /// `Sg_SetPlayer`'s player character (0: none).
 pub const PLAYER: Global<u32> = Global::new(0x0130_0788);
-/// `Sg_GetPlayerControlEnable`'s global (`u32`, non-zero: the player has the control).
+/// `Sg_GetPlayerControlEnable`'s global (`u32`; 1 in the image and never written by live code, so not by itself a
+/// test of the control: see [`SCRIPT_CONTEXT`]).
 pub const CONTROL_ENABLE: Global<u32> = Global::new(0x00c4_96d8);
+/// `g_ScriptContext`: the current ctrl work (`g_AtelCtrlWorks` entry), whose byte `+0` bit 1 ([`CTRL_CONTROL`]) says
+/// the player has the control (`AtelUcOn` sets it, `AtelUcOff` clears it with `Sg_SetPlayer(0)`; ffx-state's
+/// `player_control` and `crate::cloister` read the same bit).
+pub const SCRIPT_CONTEXT: Global<u32> = Global::new(0x0132_6b28);
+pub const CTRL_CONTROL: u8 = 0x02;
+/// `g_BtlStatus` (`i8`, non-zero in battle).
+pub const BATTLE: Global<u8> = Global::new(0x0112_a8e0);
 /// `Sg_ControlPlayer`'s four direction levels (up, down, right, left; 0..=256).
 pub const LEVELS: [Global<i32>; 4] = [
     Global::new(0x0130_078c),
@@ -84,7 +94,12 @@ pub fn apply(mem: &mut impl Mem, wanted: Option<f32>) -> Skip {
     if player == 0 {
         return Skip::NoPlayer;
     }
-    if CONTROL_ENABLE.get(mem) == 0 {
+    let ctx = SCRIPT_CONTEXT.get(mem);
+    if CONTROL_ENABLE.get(mem) == 0
+        || ctx == 0
+        || mem.read::<u8>(ctx) & CTRL_CONTROL == 0
+        || BATTLE.get(mem) != 0
+    {
         return Skip::NoControl;
     }
     if mem.read::<f32>(player + SP) != 0.0 {
@@ -142,6 +157,14 @@ pub fn state() -> [u32; 4] {
     ]
 }
 
+/// Whether a boundary that ended with `skip` drops the ask: the control left the player (a talk, a scene, a
+/// menu, a battle, a room change) or there is no player. FFXU asks again only once First person is drawn again,
+/// so no heading from before can be written after the control comes back.
+#[must_use]
+pub fn drops_ask(skip: Skip) -> bool {
+    matches!(skip, Skip::NoControl | Skip::NoPlayer)
+}
+
 /// The game thread's boundary (`crate::game::run_frame_jobs`).
 pub fn observe(exec: &mut ffx_host::exec::Exec) {
     let wanted = wanted_now();
@@ -154,6 +177,9 @@ pub fn observe(exec: &mut ffx_host::exec::Exec) {
         WRITES.fetch_add(1, Ordering::Relaxed);
     }
     LAST_SKIP.store(skip as u32, Ordering::Relaxed);
+    if drops_ask(skip) {
+        ask(None);
+    }
     let player = PLAYER.get(&mem);
     if player != 0 {
         LAST_ROT.store(mem.read::<f32>(player + ROT).to_bits(), Ordering::Relaxed);
@@ -167,12 +193,15 @@ mod tests {
     use ffx_bridge::VecMem;
 
     const CHR: u32 = 0x0200_0000;
+    const CTRL0: u32 = 0x0132_5ba0;
 
     fn mem() -> VecMem {
         // one buffer from the control flag's page up past the player's record
         let mut m = VecMem::new(0x00c4_0000, (CHR + 0x1000 - 0x00c4_0000) as usize);
         PLAYER.set(&mut m, CHR);
         CONTROL_ENABLE.set(&mut m, 1);
+        SCRIPT_CONTEXT.set(&mut m, CTRL0);
+        m.write(CTRL0, CTRL_CONTROL | 0x20);
         m.write(CHR + DIR, 0.25f32);
         m
     }
@@ -185,6 +214,30 @@ mod tests {
         // the facing is the game's own to turn
         assert_eq!(m.read::<f32>(CHR + ROT), 0.0);
         assert_eq!(apply(&mut m, Some(1.5)), Skip::Already);
+    }
+
+    #[test]
+    fn losing_the_control_drops_the_ask() {
+        assert!(drops_ask(Skip::NoControl));
+        assert!(drops_ask(Skip::NoPlayer));
+        for kept in [Skip::Wrote, Skip::Moving, Skip::Steering, Skip::DirFixed, Skip::Already, Skip::NotAsked] {
+            assert!(!drops_ask(kept), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn an_ask_expires_and_can_be_withdrawn() {
+        ask(Some(1.0));
+        assert_eq!(wanted_now(), Some(1.0));
+        ask(None);
+        assert_eq!(wanted_now(), None);
+        ask(Some(f32::NAN));
+        assert_eq!(wanted_now(), None);
+        *ASKED.lock().unwrap() = Some(Asked {
+            heading: 1.0,
+            at: Instant::now().checked_sub(FRESH + Duration::from_millis(1)).unwrap(),
+        });
+        assert_eq!(wanted_now(), None, "a stale ask is never written");
     }
 
     #[test]
@@ -218,6 +271,18 @@ mod tests {
             set(&mut m, why);
             assert_eq!(apply(&mut m, Some(1.5)), why);
             assert_eq!(m.read::<f32>(CHR + DIR), 0.25, "{why:?} wrote");
+        }
+        // the control taken by a script (AtelUcOff clears the ctrl work's bit 1), no script context, a battle
+        let takes: [fn(&mut VecMem); 3] = [
+            |m| m.write(CTRL0, 0x20u8),
+            |m| SCRIPT_CONTEXT.set(m, 0),
+            |m| BATTLE.set(m, 1),
+        ];
+        for (i, take) in takes.iter().enumerate() {
+            let mut m = mem();
+            take(&mut m);
+            assert_eq!(apply(&mut m, Some(1.5)), Skip::NoControl, "case {i}");
+            assert_eq!(m.read::<f32>(CHR + DIR), 0.25, "case {i} wrote");
         }
         let mut m = mem();
         assert_eq!(apply(&mut m, None), Skip::NotAsked);
