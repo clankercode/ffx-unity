@@ -462,7 +462,7 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             if (!talkStarted)
             {
-                Finish(false, $"stage 5: clicking worker {talkTarget.WorkerId} did not start a talk (confirms={ctrl.ConfirmsSent - confirmsBefore}, diffWinner={ctrl.LastTalkHadDifferentWinner}, predicted={ctrl.LastPredictedTalkWinner}, stop={ctrl.LastStopReason})");
+                Finish(false, $"stage 5: clicking worker {talkTarget.WorkerId} did not start a talk (confirms={ctrl.ConfirmsSent - confirmsBefore}, refused={ctrl.TalksRefused}, diffWinner={ctrl.LastTalkHadDifferentWinner}, predicted={ctrl.LastPredictedTalkWinner}, stop={ctrl.LastStopReason})");
                 yield break;
             }
             yield return WaitFrames(20);

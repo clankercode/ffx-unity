@@ -131,6 +131,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         internal int RaycastsDone { get; private set; }
         internal int WalksStarted { get; private set; }
         internal int ConfirmsSent { get; private set; }
+        /// <summary>Talks refused because the game's own check would not pick the clicked worker (review).</summary>
+        internal int TalksRefused { get; private set; }
         internal bool Measure { get; set; }
         internal (int Frames, long Bytes, long Ticks) Cost;
 
@@ -702,14 +704,23 @@ namespace FFXU.Runtime.Field.ClickToMove
                     int winner = ClickToMoveMath.PredictTalkWinner(_talkBuf, _talkCount, playerPos, currentFacing);
                     _lastPredictedWinner = winner;
                     _lastTalkHadDifferentWinner = winner >= 0 && winner != _talkGoal.WorkerId;
-                    if (_lastTalkHadDifferentWinner)
-                    {
-                        Debug.Log($"ffx click-move: at talk range for worker {_talkGoal.WorkerId}, game talk check would pick worker {winner} instead (not forcing)");
-                    }
                     game.SetPlayerHeading(false, 0f);
-                    host.TapUpdates(GameInput.ConfirmAction, 2);
-                    ConfirmsSent++;
-                    StopWalk(WalkCancelReason.Arrived);
+                    // review: Confirm starts whatever the game's own check picks (ctx +0x1e8, nearest in reach and facing),
+                    // so a tap with another worker winning would talk to the wrong person: refuse instead
+                    if (ClickToMoveMath.ConfirmTalk(winner, _talkGoal.WorkerId))
+                    {
+                        host.TapUpdates(GameInput.ConfirmAction, 2);
+                        ConfirmsSent++;
+                        StopWalk(WalkCancelReason.Arrived);
+                    }
+                    else
+                    {
+                        TalksRefused++;
+                        Debug.Log(winner >= 0
+                            ? $"ffx click-move: worker {_talkGoal.WorkerId} clicked, but the game's talk check would pick worker {winner} from here: no Confirm"
+                            : $"ffx click-move: worker {_talkGoal.WorkerId} clicked, but it isn't in the game's talk reach and facing from here: no Confirm");
+                        StopWalk(WalkCancelReason.TalkRefused);
+                    }
                 }
             }
         }

@@ -332,6 +332,25 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TalkConfirm_OnlyWhenTheGamesCheckPicksTheClickedWorker()
+        {
+            // review: Confirm starts whatever the game's own check picks; a click on worker 5 with worker 9 nearer and
+            // in front (the case above) must not press it, nor may a click with nobody in reach and facing
+            var targets = new[]
+            {
+                new TalkTargetInfo { WorkerId = 5, WorkerType = 1, ActorSlot = 2, PosX = 12f, PosY = 0f, PosZ = 0f, Reach = 18f, HeightBand = 20f, AngleTol = 1.0f },
+                new TalkTargetInfo { WorkerId = 9, WorkerType = 1, ActorSlot = 3, PosX = 7f, PosY = 0f, PosZ = 0f, Reach = 18f, HeightBand = 20f, AngleTol = 1.0f },
+            };
+            int facing = ClickToMoveMath.PredictTalkWinner(targets, 2, Vector3.zero, 0f);
+            Assert.That(ClickToMoveMath.ConfirmTalk(facing, 9), Is.True, "the clicked worker is the game's pick");
+            Assert.That(ClickToMoveMath.ConfirmTalk(facing, 5), Is.False, "another worker would answer");
+            int away = ClickToMoveMath.PredictTalkWinner(targets, 2, Vector3.zero, Mathf.PI);
+            Assert.That(ClickToMoveMath.ConfirmTalk(away, 9), Is.False, "nobody in reach and facing");
+            // alone in reach, worker 5 is the pick
+            Assert.That(ClickToMoveMath.ConfirmTalk(ClickToMoveMath.PredictTalkWinner(targets, 1, Vector3.zero, 0f), 5), Is.True);
+        }
+
+        [Test]
         public void Setting_DefaultsOnAndHonorsCommandLineOverrideAndControlsRow()
         {
             var prefs = new FFXU.Runtime.UserSettings();

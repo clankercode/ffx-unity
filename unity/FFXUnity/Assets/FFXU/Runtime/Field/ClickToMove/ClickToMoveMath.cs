@@ -22,6 +22,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         Stuck,
         Disabled,
         CameraHeld,
+        /// <summary>At talk range the game's own check would pick another worker (or none): no Confirm was sent.</summary>
+        TalkRefused,
     }
 
     /// <summary>Snapshot of inputs checked each frame to decide whether an active walk must cancel.</summary>
@@ -277,6 +279,19 @@ namespace FFXU.Runtime.Field.ClickToMove
         /// Returns the winning worker id, or -1 when no target qualifies.
         /// </summary>
         public static int PredictTalkWinner(
+            IReadOnlyList<TalkTargetInfo> targets,
+            int count,
+            Vector3 playerUnityPos,
+            float playerHeadingRad) => PredictTalkWinnerCore(targets, count, playerUnityPos, playerHeadingRad);
+
+        /// <summary>
+        /// Whether a click-to-talk presses Confirm: only when the game's own talk check (<paramref name="predictedWinner"/>,
+        /// <see cref="PredictTalkWinner"/>) picks the clicked worker. Confirm starts whatever the game picks, so a tap with
+        /// another worker (or none) winning would talk to the wrong person or press Confirm into nothing.
+        /// </summary>
+        public static bool ConfirmTalk(int predictedWinner, int clickedWorker) => predictedWinner >= 0 && predictedWinner == clickedWorker;
+
+        private static int PredictTalkWinnerCore(
             IReadOnlyList<TalkTargetInfo> targets,
             int count,
             Vector3 playerUnityPos,

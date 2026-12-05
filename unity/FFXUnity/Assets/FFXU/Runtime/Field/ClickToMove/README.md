@@ -20,7 +20,7 @@ Lane B70 (`click-to-move`): field pointer navigation and click-to-talk over the 
 
 - **Live Atel talk targets (`ffxu_talk_targets`, `native/ffx-unity-core/src/talk_targets.rs`).** Read-only query of `g_ScriptContext` returning active talkable workers (types 1 Actor, 2 LineTrigger, 3 BoxTrigger with `+0xab` bit 0 set and Actor visibility flags matching `Atel_CheckTouchTalk_00866980`), along with their `Actor.Slot`, position, talk reach (`ctrl+0x1f0 + move+0x40`), height band, and facing tolerance.
 - **Hover feedback (`TalkHoverOutline`).** Hovering a talkable actor draws a soft screen-space outline (reusing `TargetOutline`) and switches to a subtle talk cursor; hovering a non-actor examine trigger shows a ground ring.
-- **Walk, face, confirm.** Clicking a talkable target walks to an approach point inside its talk reach, turns the standing leader to face it via `FfxGame.SetPlayerHeading`, checks `ClickToMoveMath.PredictTalkWinner` against all active talk targets (logging if the game's own check would pick a different worker rather than forcing it), and sends one Confirm press (`TapUpdates(ConfirmAction, 2)`).
+- **Walk, face, confirm.** Clicking a talkable target walks to an approach point inside its talk reach, turns the standing leader to face it via `FfxGame.SetPlayerHeading`, checks `ClickToMoveMath.PredictTalkWinner` against all active talk targets, and sends one Confirm press (`TapUpdates(ConfirmAction, 2)`) only when the game's own check would pick the clicked worker (`ClickToMoveMath.ConfirmTalk`). Confirm starts whatever the game picks, so when another worker (or none) would win from there the click is refused: no Confirm, a log line, and the walk stops with `TalkRefused`.
 
 ## Idle cost
 
