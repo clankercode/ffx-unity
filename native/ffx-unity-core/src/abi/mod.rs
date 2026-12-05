@@ -20,6 +20,7 @@ mod map; // lane B12 (map)
 mod media;
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
+mod sensor; // lane B48 (sensor)
 pub(crate) mod message_text;
 pub(crate) mod name_entry;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
