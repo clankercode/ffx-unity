@@ -36,8 +36,11 @@ namespace FFXU.Runtime.UI
         private bool _viewValid;
         private Vector2 _center;
         private float _scale = BaseScale;
-        private int _panelKey = int.MinValue;
-        private int _helpKey = int.MinValue;
+        private ulong _panelKey;
+        private bool _hasPanelKey;
+        private readonly byte[] _helpShown = new byte[SphereGridPanel.HelpBytes];
+        private int _helpShownLength = -1;
+        private int _titleMember = int.MinValue, _titleKind = int.MinValue;
         private int _shownRows;
         private int _firstRow;
         private int _rowCursor = int.MinValue;
@@ -84,7 +87,7 @@ namespace FFXU.Runtime.UI
             _costTicks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
             if (++_costFrames < 300) return;
             _costMs = _costTicks * 1000.0 / (System.Diagnostics.Stopwatch.Frequency * _costFrames);
-            Debug.Log($"ffx sphere grid: render cost mean {_costMs:F3} ms over {_costFrames} frames");
+            Debug.Log($"ffx sphere grid: render+draw cost mean {_costMs:F3} ms over {_costFrames} frames");
             _costTicks = 0;
             _costFrames = 0;
         }
@@ -97,8 +100,9 @@ namespace FFXU.Runtime.UI
             if (!show)
             {
                 _viewValid = false;
-                _panelKey = int.MinValue;
-                _helpKey = int.MinValue;
+                _hasPanelKey = false;
+                _helpShownLength = -1;
+                _titleMember = _titleKind = int.MinValue;
                 Ui.Show(_panelBox, false);
                 return;
             }
@@ -118,8 +122,15 @@ namespace FFXU.Runtime.UI
             _chrNode = panelRead ? _panel.ChrNode : -1;
 
             var node = g.Cursor < g.Nodes.Count ? g.Nodes[g.Cursor] : null;
-            var named = node == null || node.Kind == 0xffff ? "" : text.Grid(node.Kind);
-            Ui.Text(_title, $"Sphere Grid / {text.Member(s, g.Current)}" + (named.Length == 0 ? "" : $"   ▸ {named}"));
+            int kind = node == null ? 0xffff : node.Kind;
+            if (g.Current != _titleMember || kind != _titleKind)
+            {
+                // The title is built only when the character or the node's kind changes (no string a frame).
+                _titleMember = g.Current;
+                _titleKind = kind;
+                var named = kind == 0xffff ? "" : text.Grid(kind);
+                Ui.Text(_title, $"Sphere Grid / {text.Member(s, g.Current)}" + (named.Length == 0 ? "" : $"   ▸ {named}"));
+            }
 
             Vector2 target = _cursor >= 0 && _cursor < _xy.Count ? _xy[_cursor] : _center;
             float zoom = panelRead && _panel.Open ? SphereGridPanel.ZoomScale(_panel.Zoom) : 1f;
@@ -141,13 +152,14 @@ namespace FFXU.Runtime.UI
             if (panelRead)
             {
                 if (_panel.Open) RenderPanel(text);
-                int helpKey = unchecked((int)(_panel.Update * 397u) ^ _panel.Cursor);
-                if (_panel.HelpLength > 0)
+                // Decoded only when the game's help bytes change, not every update (a decode allocates).
+                if (!SameHelp())
                 {
-                    if (helpKey != _helpKey) { _helpKey = helpKey; _panelHelp = Decode(text, _panel.Help, _panel.HelpLength); }
-                    Ui.Text(_help, _panelHelp);
+                    _helpShownLength = _panel.HelpLength;
+                    System.Array.Copy(_panel.Help, _helpShown, _panel.HelpLength);
+                    _panelHelp = _panel.HelpLength > 0 ? Decode(text, _panel.Help, _panel.HelpLength) : "";
                 }
-                else { _helpKey = helpKey; _panelHelp = ""; Ui.Text(_help, ""); }
+                Ui.Text(_help, _panelHelp);
             }
             else Ui.Text(_help, "");
 
@@ -161,9 +173,40 @@ namespace FFXU.Runtime.UI
             return text.Raw(copy);
         }
 
-        private int PanelKey() =>
-            unchecked((int)(_panel.Update * 397u) ^ (_panel.Panel << 24) ^ (_panel.First << 16)
-                ^ (_panel.EntryCount << 8) ^ _panel.Count ^ ((int)_panel.Rows << 20) ^ ((int)_panel.Columns << 12));
+        private bool SameHelp()
+        {
+            if (_helpShownLength != _panel.HelpLength) return false;
+            for (int i = 0; i < _helpShownLength; i++)
+                if (_helpShown[i] != _panel.Help[i]) return false;
+            return true;
+        }
+
+        private static ulong Mix(ulong h, ulong v) => unchecked((h ^ v) * 1099511628211UL);
+
+        /// <summary>
+        /// What the panel's rows show (not the update counter, the cursor or the scroll animation): the rows are
+        /// rebuilt, and their names decoded, only when this changes.
+        /// </summary>
+        internal static ulong PanelKey(SphereGridPanel p)
+        {
+            ulong h = 14695981039346656037UL;
+            h = Mix(h, (ulong)(ushort)p.Panel);
+            h = Mix(h, (ulong)(ushort)p.First);
+            h = Mix(h, (ulong)(ushort)p.Count);
+            h = Mix(h, (ulong)(ushort)p.Rows);
+            h = Mix(h, p.Columns);
+            h = Mix(h, (ulong)p.EntryCount);
+            for (int i = 0; i < p.EntryCount; i++)
+            {
+                var e = p.Entries[i];
+                h = Mix(h, e.A);
+                h = Mix(h, e.B);
+                h = Mix(h, e.Locked ? 1UL : 0UL);
+                h = Mix(h, (ulong)e.NameLength);
+                for (int k = 0; k < e.NameLength; k++) h = Mix(h, e.Name[k]);
+            }
+            return h;
+        }
 
         /// <summary>
         /// A panel row's name from the source the game uses for that panel: menu text 9 on panels 6/7/9/10/11, the
@@ -184,10 +227,11 @@ namespace FFXU.Runtime.UI
 
         private void RenderPanel(UiText text)
         {
-            int key = PanelKey();
-            if (key != _panelKey)
+            ulong key = PanelKey(_panel);
+            if (!_hasPanelKey || key != _panelKey)
             {
                 _panelKey = key;
+                _hasPanelKey = true;
                 _rowCursor = int.MinValue;
                 int page = Mathf.Max(1, (int)_panel.Rows) * Mathf.Max(1, (int)_panel.Columns);
                 _firstRow = Mathf.Clamp(_panel.First, 0, Mathf.Max(0, _panel.EntryCount - 1));
@@ -265,6 +309,15 @@ namespace FFXU.Runtime.UI
             origin + (node - center) * scale;
 
         private void Draw(MeshGenerationContext context)
+        {
+            // The cost seam counts the drawing too (the Painter2D paths are this view's main cost).
+            if (!_cost) { DrawInner(context); return; }
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            DrawInner(context);
+            _costTicks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
+        }
+
+        private void DrawInner(MeshGenerationContext context)
         {
             if (_xy.Count == 0) return;
             var area = _surface.contentRect;
