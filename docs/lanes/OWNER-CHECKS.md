@@ -296,6 +296,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the other side swaps and picks that one. Try it in the Kimahri fight and the Garuda fight, where the camera turns,
     and in any ordinary fight.
     Result:
+46. **Third person nearer, with see-through scenery** (your request; lane B41; landed ca284c5; in the first build
+    after 044). Third person now sits about a third as far back as before, and a wall or tree between the camera and
+    Tidus thins to a fine dither around him instead of hiding him. The mouse wheel (or the operations menu's row)
+    sets the distance from 0.45× to 10×. Tab locks the cursor to the camera; with the lock on, E answers a choice and
+    Q backs out, W/S move a choice's cursor, and at a Cloister the skip offer takes E and Q too. R recentres. In the
+    Free camera the wheel sets the field of view. Walk Besaid's village and the beach in Third person; talk to the
+    save sphere with the lock on.
+    Result:
+47. **The battle results over the world, in glass** (your request; lane B50; landed 0625f45; in the first build
+    after 044). In Remastered the battle results now sit over a frosted picture of the place you were in before the
+    battle, as the Esc menu does; Settings › Graphics › menu backdrop picks Glass, Blur or Dim. Classic keeps its
+    gradient. Win any fight in Besaid and watch the results open and close (no flash on closing).
+    Result:
 
 ## Done
 
