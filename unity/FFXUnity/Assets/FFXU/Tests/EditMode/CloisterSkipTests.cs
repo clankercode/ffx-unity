@@ -102,6 +102,13 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ChoiceLabelsAreTheOwnersWording()
+        {
+            Assert.That(CloisterRules.PanelTitle, Is.EqualTo("Cloister of Trials"));
+            Assert.That(CloisterRules.Choices, Is.EqualTo(new[] { "Skip it + Destruction Sphere", "Skip it", "Play it myself" }));
+        }
+
+        [Test]
         public void Choice1IsGreyedWithReasonWhenPrizeUnavailableOrTimedOut()
         {
             // Besaid / Bevelle / Zanarkand have chests: choice 1 enabled, initial cursor 0.

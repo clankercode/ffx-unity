@@ -10,7 +10,7 @@ namespace FFXU.Runtime.UI.Cloister
     internal static class CloisterRules
     {
         internal const string PanelTitle = "Cloister of Trials";
-        internal const string ChoicePrize = "Skip it, and take the Destruction Sphere's prize";
+        internal const string ChoicePrize = "Skip it + Destruction Sphere";
         internal const string ChoiceTrialOnly = "Skip it";
         internal const string ChoiceManual = "Play it myself";
 
