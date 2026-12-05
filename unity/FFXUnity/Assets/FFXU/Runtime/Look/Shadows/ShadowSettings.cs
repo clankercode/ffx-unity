@@ -159,13 +159,24 @@ namespace FFXU.Runtime.Looks
             return max > 1e-4f && max <= PropSize;
         }
 
-        private static bool HasMapShadowMaterial(Renderer r)
+        /// <summary>
+        /// Whether <paramref name="r"/> draws with a map shader that has a caster pass on: the classic map shader, or
+        /// the Remastered copies Foliage and Flora swap in on a room's first frame (<c>FFXU/Foliage/Map</c>,
+        /// <c>FFXU/Flora/MossMap</c>, lane B65), so switching Shadows on inside a planted room keeps their props.
+        /// </summary>
+        internal static bool HasMapShadowMaterial(Renderer r)
         {
             foreach (var m in r.sharedMaterials)
-                if (m != null && m.shader != null && m.shader.name == "FFXU/Classic/Map" && m.GetShaderPassEnabled("ShadowCaster"))
+                if (m != null && m.shader != null && IsMapShader(m.shader.name) && m.GetShaderPassEnabled("ShadowCaster"))
                     return true;
             return false;
         }
+
+        internal static bool IsMapShader(string name) =>
+            name == "FFXU/Classic/Map" || (!ClassicMapOnly && (name == "FFXU/Foliage/Map" || name == "FFXU/Flora/MossMap"));
+
+        /// <summary>Dev builds: <c>--shadows-classic-map-only</c> keeps the rule before lane B65 (for its before count).</summary>
+        private static readonly bool ClassicMapOnly = BuildFlavor.IsDev && GameSettings.Flag("shadows-classic-map-only");
 
         /// <summary>
         /// Classifies a shown room's map parts from their placed mesh bounds (active or disabled, any submesh):
