@@ -198,7 +198,9 @@ tools/test-box.sh (not published) --host local-box run --headless --timeout 300 
 
 - `--room-anim-speeds=1,4` measures each cap at each game speed. Each measurement reports the game's clock, the logic ticks an update, the light values' changes, and the listed effects' source: how many game ticks a wall second it advanced and how often it jumped to the newest state. The check fails when a speed's listed rate differs from ×1's by more than 10%, when the game's clock did not take the speed, or when nothing on the list was drawn.
 - `--battle=F,G,N` asks for that battle (the encounter table's field record, group and formation) once the walk is done, and measures in it. The Valefor and Garuda battle (`bsil05_50`) is `8,0,4`: field 8 is bsil05, whose one group lists formations 0, 1, 2, 3, 50, 51, 52. `--room-anim-battle-wait=S` waits S seconds after it starts (default 6; 0 records the opening camera sweep). `--room-anim-battle` measures a battle the run starts in.
-- The walk from developer save 8 to room 146 stops at bsvr02 (Tidus against a bed in a hut, step 10) since early December. The owner's save 7 (the great hall) with `--room-anim-walk=146` gets there.
+- The walk from developer save 8 to room 146 stops at bsvr02 (Tidus against a bed in a hut, step 10) since early December. The owner's save 7 (the great hall) with `--room-anim-walk=146` gets there, but lanes never
+  take an owner save themselves: only the lead hands one over (RULES). Without it, measure the Besaid falls from
+  developer save 7 with `--battle=8,0,4`.
 
 ## Game frames at speed
 
