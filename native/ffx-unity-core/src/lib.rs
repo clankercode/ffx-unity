@@ -1,5 +1,6 @@
 mod abi;
 mod atel_stall;
+mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
 mod audio;
 mod battle;
 mod buses; // lane B24 (audio-buses)

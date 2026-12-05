@@ -1,4 +1,5 @@
 //! C boundary helpers. These never dereference an audio-thread handle.
+mod atel; // lane B68 (atel-view)
 mod battle;
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
