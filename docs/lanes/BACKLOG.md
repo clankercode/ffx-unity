@@ -160,6 +160,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - Tab frees the mouse to click a choice in a message (the cloister skip, a reply in a talk).
   - E confirms (as C), Q cancels (as X) and R is triangle (as V), in Third and First person only. Free keeps Q/E for
     down and up.
+  - In Free, the wheel changes the field of view (owner, 2026-12-05 evening: "otherwise it's just stuck on whatever it
+    already was"). Added to B41 as step 5.
 - **No control after loading save 41 until the camera mode changes** (owner, 2026-12-05 evening: "when i resume
   save 41 (mine), i can't control the character. if i change to 3rd person i can"). Cycling the modes in the
   operations menu back to the game's camera fixes it. The owner's save, read-only:

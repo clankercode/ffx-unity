@@ -74,6 +74,12 @@ One commit each; stop after any step if the next turns out large, and say so in 
    - The operations menu's hint for Third and First names the new keys.
    - Free keeps Q/E for down and up. Game mode is untouched.
 
+5. **The wheel sets Free's field of view** (owner, 2026-12-05 evening: "in freecam, scrolling should change FoV
+   (otherwise it's just stuck on whatever it already was)"). Free mode starts at the game camera's field of view
+   (`_freeFov`, taken in `LateUpdate`) and nothing changes it. In Free, the wheel narrows or widens it smoothly, for
+   example 20° to 100°; the operations menu's Camera section shows it as a row ("Free camera field of view") that sets
+   it too. Entering Free again starts from the game's view as now.
+
 ## Checks
 
 - The 3-save sweep (7, 15, 27) stays exact at ×1 (Game mode, nothing changes).
