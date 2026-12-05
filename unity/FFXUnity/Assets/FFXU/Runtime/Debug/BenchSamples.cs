@@ -110,3 +110,52 @@ namespace FFXU.Runtime
         }
     }
 }
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Lane B71: named spans of main-thread work the bench reports per frame (a release player has no per-script
+    /// profiler markers). <c>long t = BenchProbe.Begin(); ... BenchProbe.End("name", t);</c> costs one branch while no
+    /// bench runs. For diagnosis: a probe left in a feature's file should be removed once its cost is known.
+    /// </summary>
+    public static class BenchProbe
+    {
+        internal static bool On;
+        private static readonly System.Collections.Generic.Dictionary<string, Span> Spans = new(System.StringComparer.Ordinal);
+
+        internal sealed class Span
+        {
+            internal long Ticks, ThisFrame;
+            internal BenchSeries Series = new(BenchSamples.Capacity);
+        }
+
+        public static long Begin() => On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+
+        public static void End(string name, long start)
+        {
+            if (!On || start == 0) return;
+            long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            if (!Spans.TryGetValue(name, out var span)) Spans.Add(name, span = new Span());
+            span.ThisFrame += ticks;
+        }
+
+        /// <summary>Closes a frame: every span's time this frame becomes one sample (0 where it did not run).</summary>
+        internal static void EndFrame()
+        {
+            foreach (var span in Spans.Values)
+            {
+                span.Series.Add(span.ThisFrame * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                span.Ticks += span.ThisFrame;
+                span.ThisFrame = 0;
+            }
+        }
+
+        internal static void Report(System.Collections.Generic.List<BenchCost> into, int frames)
+        {
+            foreach (var kv in Spans)
+                into.Add(new BenchCost { marker = "probe/" + kv.Key,
+                    ms_per_frame = kv.Value.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / System.Math.Max(frames, 1),
+                    sampled_frames = kv.Value.Series.Count, p99_ms = kv.Value.Series.Dist().p99 });
+        }
+    }
+}
