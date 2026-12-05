@@ -1020,6 +1020,19 @@ namespace FFXU.Runtime
             return true;
         }
 
+        /// <summary>
+        /// Lane B28: the renderers drawing the model in <paramref name="slot"/>'s actor (enabled and shown ones), added
+        /// to <paramref name="into"/>. False when no model is attached there.
+        /// </summary>
+        internal bool Renderers(ushort slot, List<Renderer> into)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null || !n.Root.activeInHierarchy) return false;
+            int before = into.Count;
+            foreach (var p in n.Instance.Parts)
+                if (p.Renderer != null && p.Renderer.enabled && p.Renderer.gameObject.activeInHierarchy) into.Add(p.Renderer);
+            return into.Count > before;
+        }
+
         /// <summary>Where a character is drawn: its body's place while someone else poses it, else the game's position.</summary>
         internal static Vector3 BodyPoint(Actor a) =>
             Instance is { } world && world._actors.TryGetValue(a.Slot, out var n) && n.Override is { OwnsRoot: true } over
