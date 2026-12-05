@@ -151,7 +151,8 @@ page. While a save or load from the page is on its way the menu stays open
   save reaches the bar; Confirm on a save reaches its actions. In menu mode
   nothing on the page takes UI Toolkit's focus (every press comes from the
   menu), except the rename box: there Enter renames and Esc cancels.
-- **F6 is the quick save key** during play (`GameInput.OwnKey`; the game's
+- **Settings › Controls** (lane B54) has two columns: **Gameplay**, the game's keyboard and pad actions, and **FFXU**, FFXU's own keys (`FfxuKeys.Table`: quick save, Settings, game speed, FPS display, room map, sound replacements, movie skip, and the camera keys), each row with its key and pad button and each column with its Reset to defaults. Enter or a click on a row takes the next key; one the other column holds is refused with the action holding it (a game action never lands on a key FFXU keeps from the game, and the reverse). Esc, the `\` `\` double tap, the Ctrl+Shift chords and F9/F12 are fixed (greyed). Left and right move between the columns. The keys named in this README are the defaults.
+- **F6 is the quick save key** during play by default (`FfxuAction.QuickSave`, rebindable; `GameInput.OwnKey` keeps it from the game; the game's
   default tables bind nothing to it, and F5 stays the game's HUD toggle). The
   save is packed at the next frame boundary and written on a worker, and its
   notice (top right) carries the save's picture; the page's Quick save shows the

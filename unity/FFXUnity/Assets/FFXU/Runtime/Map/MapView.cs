@@ -18,12 +18,14 @@ namespace FFXU.Runtime.RoomMap
     [DefaultExecutionOrder(150)] // after StateView3D and the game UI
     public sealed class MapView : MonoBehaviour
     {
-        /// <summary>Opens and closes the room map. The game's default bindings leave M free (ffx-rust, platform.md).</summary>
+        /// <summary>The room map's default key (M; the game's default bindings leave it free, ffx-rust, platform.md).
+        /// The key in use is the Controls page's (<see cref="FfxuAction.RoomMap"/>, lane B54).</summary>
         public const Key OpenKey = Key.M;
         /// <summary>The key's name, its DirectInput scan code, and whether the game is kept from seeing it.</summary>
-        public static string OpenKeyName => OpenKey.ToString();
-        public static int? OpenKeyScan => ScanCode.Of(OpenKey);
-        public static bool OpenKeyIsOurs => GameInput.OwnKey(OpenKey);
+        public static Key OpenKeyNow => FfxuKeys.KeyOf(FfxuAction.RoomMap);
+        public static string OpenKeyName => FfxuKeys.KeyName(OpenKeyNow);
+        public static int? OpenKeyScan => ScanCode.Of(OpenKeyNow);
+        public static bool OpenKeyIsOurs => GameInput.OwnKey(OpenKeyNow);
         public static MapView? Instance { get; private set; }
         /// <summary>
         /// The room map is up (or still holding the keys that closed it): it owns Escape and Back, so other

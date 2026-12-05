@@ -197,7 +197,7 @@ namespace FFXU.Runtime
             if (!Application.isBatchMode && Keyboard.current is { } k)
             {
                 string shown = k[key].displayName;
-                if (!string.IsNullOrEmpty(shown)) return shown;
+                if (!string.IsNullOrEmpty(shown)) return shown.Length == 1 ? shown.ToUpperInvariant() : shown;
             }
             return key switch
             {
