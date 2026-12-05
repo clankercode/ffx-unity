@@ -291,5 +291,154 @@ namespace FFXU.Tests.EditMode
                 }
             }
         }
+
+        [Test]
+        public void ParsesBreaksSnapshotTracksGutterStateAndFormatsHits()
+        {
+            const string breaksJson = @"{
+                ""generation"": 4,
+                ""storyProgress"": 15,
+                ""watch"": {
+                    ""armed"": true,
+                    ""storage0Offset"": 2560,
+                    ""addr"": 18011772,
+                    ""width"": 2,
+                    ""hasTarget"": true,
+                    ""target"": 20,
+                    ""current"": 15
+                },
+                ""breakpoints"": [
+                    { ""controller"": 0, ""slot"": 0, ""codeOffset"": 6, ""pc"": 100663302, ""origByte"": 181, ""applied"": true },
+                    { ""controller"": 0, ""slot"": 1, ""codeOffset"": 10, ""pc"": 100663306, ""origByte"": 181, ""applied"": false }
+                ],
+                ""hit"": {
+                    ""seq"": 3,
+                    ""kind"": ""watch"",
+                    ""source"": ""store"",
+                    ""update"": 412,
+                    ""controller"": 0,
+                    ""worker"": 0,
+                    ""entry"": 0,
+                    ""level"": 0,
+                    ""pc"": 100663299,
+                    ""pcOffset"": 3,
+                    ""oldValue"": 15,
+                    ""newValue"": 20,
+                    ""storage0Offset"": 2560,
+                    ""width"": 2,
+                    ""nativeId"": -1,
+                    ""nativeName"": """"
+                }
+            }";
+
+            var script = AtelScriptData.ParseJson(SampleDisasmJson)!;
+            var snap = AtelBreaksSnapshot.ParseJson(breaksJson);
+            Assert.That(snap, Is.Not.Null);
+            Assert.That(snap!.Generation, Is.EqualTo(4u));
+            Assert.That(snap.StoryProgress, Is.EqualTo(15));
+            Assert.That(snap.Watch.Armed, Is.True);
+            Assert.That(snap.Watch.IsStoryProgress, Is.True);
+            Assert.That(snap.Watch.HasTarget, Is.True);
+            Assert.That(snap.Watch.Target, Is.EqualTo(20u));
+            Assert.That(snap.Breakpoints.Length, Is.EqualTo(2));
+            Assert.That(snap.Hit, Is.Not.Null);
+
+            var state = new AtelViewState();
+            state.SetScript(script);
+            state.ApplyBreaksState(snap);
+
+            Assert.That(state.BreakpointCountForController(0), Is.EqualTo(2));
+            // Worker 0 line 4 is instruction at offset 6 (breakpoint set); line 0 is EntryHeader (never a breakpoint).
+            Assert.That(state.HasBreakpointOnLine(0, 4), Is.True);
+            Assert.That(state.HasBreakpointOnLine(0, 0), Is.False);
+            Assert.That(state.HasBreakpointOnLine(0, 1), Is.False);
+            // Worker 1 line 1 is instruction at offset 10 (queued breakpoint).
+            Assert.That(state.HasBreakpointOnLine(1, 1), Is.True);
+
+            // Hit location resolves to worker 0, line 2 (popv v0 at offset 3).
+            Assert.That(state.TryResolveHitLocation(out int hitWorker, out int hitLine), Is.True);
+            Assert.That(hitWorker, Is.EqualTo(0));
+            Assert.That(hitLine, Is.EqualTo(2));
+
+            // Cross-worker fallback: searching from worker 0 for offset 10 finds worker 1 line 1.
+            Assert.That(state.FindWorkerAndLineForOffset(0, 10, out int cw, out int cl), Is.True);
+            Assert.That(cw, Is.EqualTo(1));
+            Assert.That(cl, Is.EqualTo(1));
+
+            string summary = snap.Hit!.Value.FormatSummary();
+            Assert.That(summary, Does.Contain("Story progress: 15 → 20"));
+            Assert.That(summary, Does.Contain("w#0"));
+            Assert.That(summary, Does.Contain("0x0003"));
+            Assert.That(summary, Does.Contain("update #412"));
+
+            // Script-native, engine-native, arbitrary S0, and breakpoint hit formatting.
+            var nativeHit = new AtelBreakHit(4, "watch", "script_native", 500, 0, 1, 0, 0, 0, 10, 1, 2, 0x0a00, 2, 0x0064, "Native_StoryAdvance");
+            Assert.That(nativeHit.FormatSummary(), Does.Contain("native Native_StoryAdvance"));
+
+            var engineHit = new AtelBreakHit(5, "watch", "engine_native", 501, 0, -1, -1, 0, 0, -1, 2, 3, 0x0010, 4, -1, "a native function (outside Atel VM)");
+            Assert.That(engineHit.FormatSummary(), Does.Contain("S0+0x0010 (u32): 2 → 3"));
+            Assert.That(engineHit.FormatSummary(), Does.Contain("a native function"));
+
+            var bpHit = new AtelBreakHit(6, "breakpoint", "breakpoint", 502, 0, 1, 0, 0, 0, 10, 0, 0, 0, 0, -1, "");
+            Assert.That(bpHit.FormatSummary(), Does.Contain("BREAKPOINT HIT"));
+            Assert.That(bpHit.FormatSummary(), Does.Contain("0x000a"));
+        }
+
+        [Test]
+        public void ParsesStorage0OffsetsAndTargetValues()
+        {
+            Assert.That(AtelViewState.ParseStorage0Offset("story", out uint o1), Is.True);
+            Assert.That(o1, Is.EqualTo(0x0a00u));
+            Assert.That(AtelViewState.ParseStorage0Offset("0x0a00", out uint o2), Is.True);
+            Assert.That(o2, Is.EqualTo(0x0a00u));
+            Assert.That(AtelViewState.ParseStorage0Offset("16", out uint o3), Is.True);
+            Assert.That(o3, Is.EqualTo(16u));
+            Assert.That(AtelViewState.ParseStorage0Offset("0x1000", out _), Is.False);
+
+            Assert.That(AtelViewState.ParseTargetValue("", out int t1), Is.True);
+            Assert.That(t1, Is.EqualTo(-1));
+            Assert.That(AtelViewState.ParseTargetValue("42", out int t2), Is.True);
+            Assert.That(t2, Is.EqualTo(42));
+            Assert.That(AtelViewState.ParseTargetValue("0x10", out int t3), Is.True);
+            Assert.That(t3, Is.EqualTo(16));
+            Assert.That(AtelViewState.ParseTargetValue("-5", out _), Is.False);
+        }
+
+        [Test]
+        public void ViewDisplaysBreakpointPanelAndHitBannerInEditMode()
+        {
+            var hostGo = new GameObject("atel-breaks-view-test");
+            try
+            {
+                var view = hostGo.AddComponent<AtelView>();
+                var root = new VisualElement();
+                var script = AtelScriptData.ParseJson(SampleDisasmJson)!;
+                view.OpenForTest(root, script);
+
+                Assert.That(view.HitBannerVisible, Is.False);
+                Assert.That(view.ActiveBreakpointCount, Is.EqualTo(0));
+
+                var bpSnap = new AtelBreaksSnapshot(
+                    generation: 2,
+                    storyProgress: 30,
+                    watch: new AtelWatchInfo(true, 0x0a00, 0x0112_d67c, 2, false, 0, 30),
+                    breakpoints: new[] { new AtelBreakpointEntry(0, 0, 6, 0x0600_0086, 0xb5, true) },
+                    hit: new AtelBreakHit(1, "breakpoint", "breakpoint", 77, 0, 0, 0, 0, 0x0600_0086, 6, 0, 0, 0, 0, -1, ""));
+
+                view.ApplyBreaksForTest(bpSnap);
+
+                Assert.That(view.WatchArmed, Is.True);
+                Assert.That(view.ActiveBreakpointCount, Is.EqualTo(1));
+                Assert.That(view.HitBannerVisible, Is.True);
+                Assert.That(view.HitBannerText, Does.Contain("BREAKPOINT HIT"));
+                Assert.That(view.HitBannerText, Does.Contain("0x0006"));
+                Assert.That(root.Q<Label>("atel-bp-header").text, Is.EqualTo("BREAKPOINTS (1/4)"));
+                Assert.That(root.Q<Label>("atel-story-readout").text, Is.EqualTo("Story: 30"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(hostGo);
+            }
+        }
     }
 }

@@ -1,4 +1,5 @@
-// FFXU (lane B68, atel-view): native Atel script disassembly and live worker sampling
+// FFXU (lane B68 atel-view, lane B73 atel-breaks): native Atel script disassembly, live worker
+// sampling, story-progress / storage-0 watches, and opcode 0x40 instruction breakpoints
 // (native/include/ffx_unity_atel.h).
 #nullable enable
 using System;
@@ -8,6 +9,8 @@ namespace FFXU.Interop
 {
     public sealed partial class FfxGame
     {
+        public const uint AtelStoryProgressStorage0Offset = 0x0a00u;
+
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_atel_disasm(
             IntPtr g,
@@ -18,8 +21,36 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_atel_workers(IntPtr g, out NativeMethods.Buffer result);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_watch_set(IntPtr g, uint storage0Offset, byte width, int targetValue);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_watch_clear(IntPtr g);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_bp_set(IntPtr g, uint controller, uint codeOffset);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_bp_clear(IntPtr g, uint controller, uint codeOffset);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_bp_clear_all(IntPtr g);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern ulong ffxu_atel_breaks_seq(IntPtr g);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_breaks_state(IntPtr g, [Out] byte[]? buf, uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_break_ack(IntPtr g, ulong hitSeq);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_block_checksum(IntPtr g, uint controller, out ulong outHash, out uint outLen);
+
         private bool _noAtelDisasm;
         private bool _noAtelWorkers;
+        private bool _noAtelBreaks;
 
         /// <summary>
         /// Annotated disassembly of the current running script (when <paramref name="which"/> is null or empty)
@@ -56,6 +87,146 @@ namespace FFXU.Interop
             {
                 _noAtelWorkers = true;
                 return 0;
+            }
+        }
+
+        /// <summary>
+        /// Arms a write watch on storage-0 offset <paramref name="storage0Offset"/> (<see cref="AtelStoryProgressStorage0Offset"/>
+        /// for story progress), width 1/2/4 bytes, optional <paramref name="targetValue"/> (&lt; 0 = any change).
+        /// </summary>
+        public bool AtelWatchSet(uint storage0Offset, byte width = 2, int targetValue = -1)
+        {
+            if (_game == IntPtr.Zero || _noAtelBreaks) return false;
+            try
+            {
+                return ffxu_atel_watch_set(_game, storage0Offset, width, targetValue) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return false;
+            }
+        }
+
+        /// <summary>Disarms the active story-progress / storage-0 write watch.</summary>
+        public bool AtelWatchClear()
+        {
+            if (_noAtelBreaks) return false;
+            try
+            {
+                return ffxu_atel_watch_clear(_game) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return false;
+            }
+        }
+
+        /// <summary>Sets an opcode-0x40 instruction breakpoint at (<paramref name="controller"/>, <paramref name="codeOffset"/>).</summary>
+        public bool AtelBreakpointSet(uint controller, uint codeOffset)
+        {
+            if (_game == IntPtr.Zero || _noAtelBreaks) return false;
+            try
+            {
+                return ffxu_atel_bp_set(_game, controller, codeOffset) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return false;
+            }
+        }
+
+        /// <summary>Clears one instruction breakpoint and restores its original opcode byte.</summary>
+        public bool AtelBreakpointClear(uint controller, uint codeOffset)
+        {
+            if (_game == IntPtr.Zero || _noAtelBreaks) return false;
+            try
+            {
+                return ffxu_atel_bp_clear(_game, controller, codeOffset) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return false;
+            }
+        }
+
+        /// <summary>Clears all instruction breakpoints across all controllers and restores every written byte.</summary>
+        public int AtelBreakpointsClearAll()
+        {
+            if (_game == IntPtr.Zero || _noAtelBreaks) return 0;
+            try
+            {
+                return ffxu_atel_bp_clear_all(_game);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return 0;
+            }
+        }
+
+        /// <summary>Zero-allocation packed <c>(hit_seq &lt;&lt; 32) | generation</c> token for per-frame polling.</summary>
+        public ulong AtelBreaksSeq()
+        {
+            if (_game == IntPtr.Zero || _noAtelBreaks) return 0UL;
+            try
+            {
+                return ffxu_atel_breaks_seq(_game);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return 0UL;
+            }
+        }
+
+        /// <summary>Current watch config, active breakpoints, and pending hit as UTF-8 JSON.</summary>
+        public string AtelBreaksState()
+        {
+            if (_noAtelBreaks) return "";
+            try
+            {
+                return ReadText((b, n) => ffxu_atel_breaks_state(_game, b, n));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return "";
+            }
+        }
+
+        /// <summary>Dismisses the pending hit banner matching <paramref name="hitSeq"/>.</summary>
+        public bool AtelBreakAck(ulong hitSeq)
+        {
+            if (_noAtelBreaks) return false;
+            try
+            {
+                return ffxu_atel_break_ack(_game, hitSeq) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return false;
+            }
+        }
+
+        /// <summary>FNV-1a 64-bit checksum and byte length of <paramref name="controller"/>'s active script block in memory.</summary>
+        public bool AtelBlockChecksum(uint controller, out ulong hash, out uint length)
+        {
+            hash = 0UL;
+            length = 0u;
+            if (_game == IntPtr.Zero || _noAtelBreaks) return false;
+            try
+            {
+                return ffxu_atel_block_checksum(_game, controller, out hash, out length) == 1;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noAtelBreaks = true;
+                return false;
             }
         }
     }

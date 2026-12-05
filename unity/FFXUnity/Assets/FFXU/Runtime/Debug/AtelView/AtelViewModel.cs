@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -448,6 +449,252 @@ namespace FFXU.Runtime.DebugTools
         }
     }
 
+    /// <summary>Armed (or default) memory watch configuration reported by <c>ffxu_atel_breaks_state</c>.</summary>
+    public readonly struct AtelWatchInfo
+    {
+        public const uint StoryProgressOffset = 0x0a00u;
+
+        public readonly bool Armed;
+        public readonly uint Storage0Offset;
+        public readonly uint Addr;
+        public readonly byte Width;
+        public readonly bool HasTarget;
+        public readonly uint Target;
+        public readonly uint Current;
+
+        public bool IsStoryProgress => Storage0Offset == StoryProgressOffset && Width == 2;
+
+        public AtelWatchInfo(bool armed, uint storage0Offset, uint addr, byte width, bool hasTarget, uint target, uint current)
+        {
+            Armed = armed;
+            Storage0Offset = storage0Offset;
+            Addr = addr;
+            Width = width;
+            HasTarget = hasTarget;
+            Target = target;
+            Current = current;
+        }
+    }
+
+    /// <summary>One active instruction breakpoint entry reported by <c>ffxu_atel_breaks_state</c>.</summary>
+    public readonly struct AtelBreakpointEntry
+    {
+        public readonly int Controller;
+        public readonly int Slot;
+        public readonly uint CodeOffset;
+        public readonly uint Pc;
+        public readonly byte OrigByte;
+        public readonly bool Applied;
+
+        public AtelBreakpointEntry(int controller, int slot, uint codeOffset, uint pc, byte origByte, bool applied)
+        {
+            Controller = controller;
+            Slot = slot;
+            CodeOffset = codeOffset;
+            Pc = pc;
+            OrigByte = origByte;
+            Applied = applied;
+        }
+    }
+
+    /// <summary>A watch or instruction breakpoint hit reported by <c>ffxu_atel_breaks_state</c>.</summary>
+    public readonly struct AtelBreakHit
+    {
+        public readonly ulong Seq;
+        public readonly string Kind;       // "watch" | "breakpoint"
+        public readonly string Source;     // "store" | "script_native" | "engine_native" | "breakpoint"
+        public readonly uint Update;
+        public readonly int Controller;
+        public readonly int Worker;        // -1 when outside Atel VM
+        public readonly int Entry;         // -1 when outside Atel VM
+        public readonly byte Level;
+        public readonly uint Pc;
+        public readonly long PcOffset;     // -1 when unavailable
+        public readonly uint OldValue;
+        public readonly uint NewValue;
+        public readonly uint Storage0Offset;
+        public readonly byte Width;
+        public readonly int NativeId;      // -1 when none
+        public readonly string NativeName;
+
+        public bool IsWatch => string.Equals(Kind, "watch", StringComparison.Ordinal);
+        public bool IsBreakpoint => string.Equals(Kind, "breakpoint", StringComparison.Ordinal);
+        public bool HasPcOffset => PcOffset >= 0;
+
+        public AtelBreakHit(
+            ulong seq,
+            string kind,
+            string source,
+            uint update,
+            int controller,
+            int worker,
+            int entry,
+            byte level,
+            uint pc,
+            long pcOffset,
+            uint oldValue,
+            uint newValue,
+            uint storage0Offset,
+            byte width,
+            int nativeId,
+            string nativeName)
+        {
+            Seq = seq;
+            Kind = kind;
+            Source = source;
+            Update = update;
+            Controller = controller;
+            Worker = worker;
+            Entry = entry;
+            Level = level;
+            Pc = pc;
+            PcOffset = pcOffset;
+            OldValue = oldValue;
+            NewValue = newValue;
+            Storage0Offset = storage0Offset;
+            Width = width;
+            NativeId = nativeId;
+            NativeName = nativeName;
+        }
+
+        /// <summary>Human-readable one-line summary for the Atel view hit banner and logs.</summary>
+        public string FormatSummary()
+        {
+            string pcPart = HasPcOffset
+                ? ("0x" + ((uint)PcOffset).ToString("x4", CultureInfo.InvariantCulture))
+                : (Pc != 0 ? ("0x" + Pc.ToString("x8", CultureInfo.InvariantCulture)) : "—");
+            if (IsBreakpoint)
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "BREAKPOINT HIT  ·  ctrl {0}  w#{1} (e{2})  @ {3}  ·  update #{4}",
+                    Controller, Worker, Entry, pcPart, Update);
+            }
+
+            string what = (Storage0Offset == AtelWatchInfo.StoryProgressOffset && Width == 2)
+                ? "Story progress"
+                : string.Format(CultureInfo.InvariantCulture, "S0+0x{0:x4} (u{1})", Storage0Offset, Width * 8);
+
+            if (string.Equals(Source, "engine_native", StringComparison.Ordinal))
+            {
+                string who = string.IsNullOrEmpty(NativeName) ? "a native function" : NativeName;
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "WATCH HIT  ·  {0}: {1} → {2}  ·  {3}  ·  update #{4}",
+                    what, OldValue, NewValue, who, Update);
+            }
+
+            if (string.Equals(Source, "script_native", StringComparison.Ordinal))
+            {
+                string who = string.IsNullOrEmpty(NativeName)
+                    ? string.Format(CultureInfo.InvariantCulture, "native 0x{0:x4}", NativeId)
+                    : NativeName;
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "WATCH HIT  ·  {0}: {1} → {2}  ·  native {3}  ·  ctrl {4} w#{5} (e{6}) @ {7}  ·  update #{8}",
+                    what, OldValue, NewValue, who, Controller, Worker, Entry, pcPart, Update);
+            }
+
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "WATCH HIT  ·  {0}: {1} → {2}  ·  ctrl {3} w#{4} (e{5}) @ {6}  ·  update #{7}",
+                what, OldValue, NewValue, Controller, Worker, Entry, pcPart, Update);
+        }
+    }
+
+    /// <summary>Parsed snapshot from <c>ffxu_atel_breaks_state</c>.</summary>
+    public sealed class AtelBreaksSnapshot
+    {
+        public readonly uint Generation;
+        public readonly int? StoryProgress;
+        public readonly AtelWatchInfo Watch;
+        public readonly AtelBreakpointEntry[] Breakpoints;
+        public readonly AtelBreakHit? Hit;
+
+        public AtelBreaksSnapshot(
+            uint generation,
+            int? storyProgress,
+            AtelWatchInfo watch,
+            AtelBreakpointEntry[] breakpoints,
+            AtelBreakHit? hit)
+        {
+            Generation = generation;
+            StoryProgress = storyProgress;
+            Watch = watch;
+            Breakpoints = breakpoints;
+            Hit = hit;
+        }
+
+        public static AtelBreaksSnapshot? ParseJson(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            JObject root;
+            try { root = JObject.Parse(json!); }
+            catch (JsonException) { return null; }
+
+            uint gen = root.Value<uint?>("generation") ?? 0u;
+            int? story = root["storyProgress"] is JValue sv && sv.Type == JTokenType.Integer
+                ? (int?)sv.Value<int>()
+                : null;
+
+            AtelWatchInfo watch = new AtelWatchInfo(false, AtelWatchInfo.StoryProgressOffset, 0u, 2, false, 0u, 0u);
+            if (root["watch"] is JObject wo)
+            {
+                watch = new AtelWatchInfo(
+                    wo.Value<bool?>("armed") ?? false,
+                    wo.Value<uint?>("storage0Offset") ?? AtelWatchInfo.StoryProgressOffset,
+                    wo.Value<uint?>("addr") ?? 0u,
+                    (byte)(wo.Value<int?>("width") ?? 2),
+                    wo.Value<bool?>("hasTarget") ?? false,
+                    wo.Value<uint?>("target") ?? 0u,
+                    wo.Value<uint?>("current") ?? 0u);
+            }
+
+            var bpArr = root["breakpoints"] as JArray;
+            var bps = bpArr != null ? new AtelBreakpointEntry[bpArr.Count] : Array.Empty<AtelBreakpointEntry>();
+            if (bpArr != null)
+            {
+                for (int i = 0; i < bpArr.Count; i++)
+                {
+                    if (bpArr[i] is JObject bo)
+                    {
+                        bps[i] = new AtelBreakpointEntry(
+                            bo.Value<int?>("controller") ?? 0,
+                            bo.Value<int?>("slot") ?? 0,
+                            bo.Value<uint?>("codeOffset") ?? 0u,
+                            bo.Value<uint?>("pc") ?? 0u,
+                            (byte)(bo.Value<int?>("origByte") ?? 0),
+                            bo.Value<bool?>("applied") ?? false);
+                    }
+                }
+            }
+
+            AtelBreakHit? hit = null;
+            if (root["hit"] is JObject ho)
+            {
+                hit = new AtelBreakHit(
+                    ho.Value<ulong?>("seq") ?? 0UL,
+                    ho.Value<string>("kind") ?? "",
+                    ho.Value<string>("source") ?? "",
+                    ho.Value<uint?>("update") ?? 0u,
+                    ho.Value<int?>("controller") ?? 0,
+                    ho.Value<int?>("worker") ?? -1,
+                    ho.Value<int?>("entry") ?? -1,
+                    (byte)(ho.Value<int?>("level") ?? 0),
+                    ho.Value<uint?>("pc") ?? 0u,
+                    ho.Value<long?>("pcOffset") ?? -1L,
+                    ho.Value<uint?>("oldValue") ?? 0u,
+                    ho.Value<uint?>("newValue") ?? 0u,
+                    ho.Value<uint?>("storage0Offset") ?? 0u,
+                    (byte)(ho.Value<int?>("width") ?? 0),
+                    ho.Value<int?>("nativeId") ?? -1,
+                    ho.Value<string>("nativeName") ?? "");
+            }
+
+            return new AtelBreaksSnapshot(gen, story, watch, bps, hit);
+        }
+    }
+
     /// <summary>
     /// Pure view state for the Atel script viewer: chosen worker, PC-to-line lookup, follow toggle,
     /// live worker state indexing, and text/native search across workers. Unit-tested in EditMode.
@@ -456,11 +703,16 @@ namespace FFXU.Runtime.DebugTools
     {
         private AtelScriptData? _script;
         private int _selectedWorker;
+        private int _selectedLine = -1;
         private bool _follow = true;
         private string _searchQuery = "";
         private readonly List<AtelSearchMatch> _matches = new List<AtelSearchMatch>();
         private readonly HashSet<int> _currentWorkerMatchLines = new HashSet<int>();
         private int _activeMatchIndex = -1;
+
+        // Breakpoints & watch state (synced from ffxu_atel_breaks_state).
+        private AtelBreaksSnapshot? _breaks;
+        private readonly HashSet<ulong> _bpLookup = new HashSet<ulong>();
 
         // Live worker slots indexed by worker index for the active controller (reused with no per-frame allocation).
         private AtelLiveWorker[] _liveByWorker = Array.Empty<AtelLiveWorker>();
@@ -469,11 +721,14 @@ namespace FFXU.Runtime.DebugTools
 
         public AtelScriptData? Script => _script;
         public int SelectedWorker => _selectedWorker;
+        public int SelectedLine => _selectedLine;
         public bool Follow => _follow;
         public string SearchQuery => _searchQuery;
         public IReadOnlyList<AtelSearchMatch> Matches => _matches;
         public int ActiveMatchIndex => _activeMatchIndex;
         public ulong LastSeq => _lastSeq;
+        public AtelBreaksSnapshot? Breaks => _breaks;
+        public AtelBreakHit? ActiveHit => _breaks?.Hit;
 
         public AtelWorkerData? CurrentWorker =>
             _script != null && _selectedWorker >= 0 && _selectedWorker < _script.Workers.Length
@@ -499,6 +754,7 @@ namespace FFXU.Runtime.DebugTools
             {
                 _selectedWorker = 0;
             }
+            _selectedLine = -1;
             RecomputeSearch();
         }
 
@@ -507,8 +763,200 @@ namespace FFXU.Runtime.DebugTools
             if (_script == null || index < 0 || index >= _script.Workers.Length) return false;
             if (_selectedWorker == index) return false;
             _selectedWorker = index;
+            _selectedLine = -1;
             RebuildCurrentWorkerMatchLines();
             return true;
+        }
+
+        public bool SelectLine(int lineIndex)
+        {
+            var w = CurrentWorker;
+            if (w == null || lineIndex < 0 || lineIndex >= w.Lines.Length) return false;
+            if (_selectedLine == lineIndex) return false;
+            _selectedLine = lineIndex;
+            return true;
+        }
+
+        public bool StepLine(int delta)
+        {
+            var w = CurrentWorker;
+            if (w == null || w.Lines.Length == 0) return false;
+            int start = _selectedLine >= 0 ? _selectedLine : CurrentPcLineIndex(_selectedWorker);
+            if (start < 0) start = 0;
+            int next = start + delta;
+            if (next < 0) next = 0;
+            if (next >= w.Lines.Length) next = w.Lines.Length - 1;
+            return SelectLine(next);
+        }
+
+        public void ApplyBreaksState(AtelBreaksSnapshot? snapshot)
+        {
+            _breaks = snapshot;
+            _bpLookup.Clear();
+            if (snapshot != null)
+            {
+                for (int i = 0; i < snapshot.Breakpoints.Length; i++)
+                {
+                    var b = snapshot.Breakpoints[i];
+                    _bpLookup.Add(((ulong)(uint)b.Controller << 32) | b.CodeOffset);
+                }
+            }
+        }
+
+        public bool HasBreakpoint(int controller, uint codeOffset)
+        {
+            if (controller < 0) return false;
+            return _bpLookup.Contains(((ulong)(uint)controller << 32) | codeOffset);
+        }
+
+        public bool TryGetBreakpoint(int controller, uint codeOffset, out AtelBreakpointEntry entry)
+        {
+            if (_breaks != null && controller >= 0)
+            {
+                for (int i = 0; i < _breaks.Breakpoints.Length; i++)
+                {
+                    var b = _breaks.Breakpoints[i];
+                    if (b.Controller == controller && b.CodeOffset == codeOffset)
+                    {
+                        entry = b;
+                        return true;
+                    }
+                }
+            }
+            entry = default;
+            return false;
+        }
+
+        public bool HasBreakpointOnLine(int workerIndex, int lineIndex)
+        {
+            if (_script == null || _script.Controller < 0) return false;
+            if (workerIndex < 0 || workerIndex >= _script.Workers.Length) return false;
+            var lines = _script.Workers[workerIndex].Lines;
+            if (lineIndex < 0 || lineIndex >= lines.Length) return false;
+            var line = lines[lineIndex];
+            return line.Kind == AtelLineKind.Instruction && HasBreakpoint(_script.Controller, line.Offset);
+        }
+
+        public int BreakpointCountForController(int controller)
+        {
+            if (_breaks == null || controller < 0) return 0;
+            int n = 0;
+            for (int i = 0; i < _breaks.Breakpoints.Length; i++)
+            {
+                if (_breaks.Breakpoints[i].Controller == controller) n++;
+            }
+            return n;
+        }
+
+        /// <summary>
+        /// Resolves <paramref name="codeOffset"/> to a worker and disassembly line index, checking
+        /// <paramref name="preferredWorker"/> first and falling back across all workers (for cross-worker calls).
+        /// </summary>
+        public bool FindWorkerAndLineForOffset(int preferredWorker, uint codeOffset, out int workerIdx, out int lineIdx)
+        {
+            workerIdx = -1;
+            lineIdx = -1;
+            if (_script == null) return false;
+            if (preferredWorker >= 0 && preferredWorker < _script.Workers.Length)
+            {
+                int l = _script.Workers[preferredWorker].FindLineByOffset(codeOffset);
+                if (l >= 0)
+                {
+                    workerIdx = preferredWorker;
+                    lineIdx = l;
+                    return true;
+                }
+            }
+            for (int i = 0; i < _script.Workers.Length; i++)
+            {
+                int l = _script.Workers[i].FindLineByOffset(codeOffset);
+                if (l >= 0)
+                {
+                    workerIdx = i;
+                    lineIdx = l;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Resolves the active hit's worker and line in the currently loaded script.</summary>
+        public bool TryResolveHitLocation(out int workerIdx, out int lineIdx)
+        {
+            workerIdx = -1;
+            lineIdx = -1;
+            if (_breaks?.Hit is not { } hit || _script == null) return false;
+            if (hit.HasPcOffset && FindWorkerAndLineForOffset(hit.Worker, (uint)hit.PcOffset, out workerIdx, out lineIdx))
+                return true;
+            if (hit.Worker >= 0 && hit.Worker < _script.Workers.Length)
+            {
+                workerIdx = hit.Worker;
+                lineIdx = CurrentPcLineIndex(hit.Worker);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Parses a storage-0 offset (e.g. "0x0a00", "a00", "2560", or "story").</summary>
+        public static bool ParseStorage0Offset(string? text, out uint offset)
+        {
+            offset = AtelWatchInfo.StoryProgressOffset;
+            string s = (text ?? "").Trim();
+            if (s.Length == 0 || string.Equals(s, "story", StringComparison.OrdinalIgnoreCase))
+            {
+                offset = AtelWatchInfo.StoryProgressOffset;
+                return true;
+            }
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+                if (uint.TryParse(s.Substring(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint hex)
+                    && hex < 0x1000u)
+                {
+                    offset = hex;
+                    return true;
+                }
+                return false;
+            }
+            if (uint.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint dec) && dec < 0x1000u)
+            {
+                offset = dec;
+                return true;
+            }
+            if (uint.TryParse(s, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint bareHex)
+                && bareHex < 0x1000u)
+            {
+                offset = bareHex;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Parses an optional target value ("becomes N"); blank means any change (-1).</summary>
+        public static bool ParseTargetValue(string? text, out int target)
+        {
+            string s = (text ?? "").Trim();
+            if (s.Length == 0 || string.Equals(s, "any", StringComparison.OrdinalIgnoreCase))
+            {
+                target = -1;
+                return true;
+            }
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+                if (int.TryParse(s.Substring(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int hex) && hex >= 0)
+                {
+                    target = hex;
+                    return true;
+                }
+                target = -1;
+                return false;
+            }
+            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int dec) && dec >= 0)
+            {
+                target = dec;
+                return true;
+            }
+            target = -1;
+            return false;
         }
 
         public bool StepWorker(int delta)
