@@ -297,8 +297,9 @@ root's `_NET_ACTIVE_WINDOW`; on Windows `IsIconic` and the foreground window. A 
 "behind another window" (30 fps). Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
 the window system says the window is active, and never within 2 s of a key, click, pad button or stick in the window
 (the KDE focus flaps of lane B20). A frame limit or VSync another part of FFXU sets (a bench, a check) while focused
-becomes the pace to come back to. A "focus gained" or a key restores at once. Self-checks,
-`--assume-focus` runs, the editor and batch mode never throttle unless the run passes `--background=` or
+becomes the pace to come back to. A "focus gained" or a key restores at once. Self-checks, benches and picture
+checks (`--look-bench`, `--map-bench`, `--screen-bench`, `--look-test`, ...), `--assume-focus` runs, the editor and
+batch mode never throttle unless the run passes `--background=` or
 `--selftest-background` (an unknown `--background=` value is ignored with a warning). The log's `ffx: background:` lines give each change.
 
 `--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--background-seconds=S]
