@@ -180,10 +180,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
 - **The field menu's backdrop may flash for one frame when it closes** (review of B50 results-glass, 2026-12-05).
-  `FieldMenuBackdrop.cs:47` gives its layer the `.ui-dimmer` class; when the fade ends, `PcMenuBackdrop.SetDim(-1)`
-  clears the inline colour and the stylesheet's 0.68 dim shows for a frame before the layer goes. B50 fixed the same
-  flash on the results (3d27499: the layer positioned inline, no class dim). Check with a 60 fps clip of the game's
-  menu (V) closing; fix the same way if it flashes. Small.
+  Checked by B56 `menu-flash` (2026-12-06): it does not. The layer goes off screen in the same update the menu
+  closes, before the fade ends, so the class dim never shows. Glass, Blur and Dim, 60 fps, no flash. No code change.
 - **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
   Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
   - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
