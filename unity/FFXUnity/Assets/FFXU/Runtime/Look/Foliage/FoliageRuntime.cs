@@ -641,18 +641,6 @@ namespace FFXU.Runtime.Looks.Foliage
             _ground.Clear();
             _plantIslands.Clear();
             _treeCanopies.Clear();
-            int totalPlantTris = 0, plantMatCount = 0, groundMatCount = 0;
-            foreach (var m in shapeByMat.Keys)
-            {
-                var (k, _, meas, _, _) = Classify(m, shapeByMat);
-                if (k is FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond or FoliageKind.SeaPlant)
-                {
-                    plantMatCount++;
-                    totalPlantTris += meas.Triangles;
-                }
-                else if (k == FoliageKind.Ground) groundMatCount++;
-            }
-            bool allowMoss = _moss.Supported && FloraMoss.RoomWetness(WaterLevel != null, plantMatCount, totalPlantTris, groundMatCount) > 0f;
             _grass?.Clear();
             _grassPending = false;
             _floor = null;
