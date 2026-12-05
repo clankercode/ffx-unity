@@ -54,6 +54,8 @@ namespace FFXU.Runtime.UI
         internal const int WaitingConfirmSnapshots = 2;
         /// <summary>Game updates to hold each Confirm tap (1 update so a press cannot bleed into a following choice).</summary>
         internal const int ConfirmTapHoldUpdates = 1;
+        /// <summary>Minimum game updates between tutorial Confirm taps (the probe's observed 24-update cadence).</summary>
+        internal const uint TutorialTapGapUpdates = 24;
 
         private bool _hasControlSince;
         private uint _controlSinceUpdate;
