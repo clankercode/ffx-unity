@@ -84,20 +84,37 @@ pub fn vfx_skipped() -> u64 {
     VFX_SKIPPED.load(Ordering::Relaxed)
 }
 
-/// Marks the main thread inside `DrawMostVFX` (whose entry the capture has
-/// already read, as the host's wrapper runs first).
+/// Marks the main thread inside `DrawMostVFX`. This hook runs first and
+/// calls through the host's capture wrapper (`ffx_host::vfx`), which reads
+/// the frame before the original draws any mesh. The mark is a guard, so
+/// an unwind out of the call drops it too: the skip never outlives the call.
 fn draw_most_vfx(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !e.is_main() {
         return next.call(e, args);
     }
-    IN_VFX.fetch_add(1, Ordering::Relaxed);
-    let r = next.call(e, args);
-    IN_VFX.fetch_sub(1, Ordering::Relaxed);
-    r
+    let _inside = InVfx::enter();
+    next.call(e, args)
 }
 
-/// Inside `DrawMostVFX` on the main thread, an effect mesh is not drawn
-/// (the original's success, 0); the draw events in between still run.
+/// One level of `IN_VFX`, given back when dropped.
+struct InVfx;
+
+impl InVfx {
+    fn enter() -> Self {
+        IN_VFX.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for InVfx {
+    fn drop(&mut self) {
+        IN_VFX.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Inside `DrawMostVFX` on the main thread, a mesh is not drawn (the
+/// original's success, 0): every `renderMeshInstance` while it runs, which
+/// would include any mesh a draw event drew. The draw events still run.
 fn render_mesh_instance(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if SKIP_VFX.load(Ordering::Relaxed) && e.is_main() && IN_VFX.load(Ordering::Relaxed) > 0 {
         VFX_SKIPPED.fetch_add(1, Ordering::Relaxed);
@@ -174,6 +191,18 @@ mod tests {
             );
         }
         assert_eq!(vfx_skipped(), 0, "off unless asked for");
+    }
+
+    #[test]
+    fn the_effect_mark_is_given_back_on_an_unwind() {
+        let before = IN_VFX.load(Ordering::Relaxed);
+        let r = std::panic::catch_unwind(|| {
+            let _inside = InVfx::enter();
+            assert_eq!(IN_VFX.load(Ordering::Relaxed), before + 1);
+            panic!("out of the draw");
+        });
+        assert!(r.is_err());
+        assert_eq!(IN_VFX.load(Ordering::Relaxed), before);
     }
 
     #[test]

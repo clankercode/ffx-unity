@@ -207,8 +207,13 @@ namespace FFXU.Runtime
 
         private IEnumerator Quit(bool pass)
         {
-            // a clip's last frames are written on worker threads
-            if (_clip != null) yield return new WaitForSecondsRealtime(1.5f);
+            // a clip's last frames are read back and written on worker threads: wait for them (10 s at most)
+            if (_clip != null)
+            {
+                for (double t = Time.realtimeSinceStartupAsDouble; _clip.Pending > 0 && Time.realtimeSinceStartupAsDouble - t < 10;)
+                    yield return null;
+                _clip.Close();
+            }
             Application.Quit(pass ? 0 : 1);
         }
 
@@ -229,6 +234,16 @@ namespace FFXU.Runtime
                 _csv.WriteLine("clip,frame,update,real_time_s");
             }
 
+            /// <summary>Frames read back or encoded but not yet written.</summary>
+            public int Pending => System.Threading.Volatile.Read(ref _pending);
+
+            /// <summary>Notes the frames still unwritten and closes <c>frames.csv</c>.</summary>
+            public void Close()
+            {
+                if (Pending > 0) _csv.WriteLine($"# {Pending} frames still unwritten at quit");
+                _csv.Dispose();
+            }
+
             public void Start(string tag)
             {
                 _tag = tag;
@@ -238,7 +253,7 @@ namespace FFXU.Runtime
 
             public void Frame(long update)
             {
-                if (_pending > 24) { _csv.WriteLine($"{_tag},skipped,{update},{Time.realtimeSinceStartupAsDouble:F4}"); return; }
+                if (Pending > 24) { _csv.WriteLine($"{_tag},skipped,{update},{Time.realtimeSinceStartupAsDouble:F4}"); return; }
                 var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
                 ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
                 string file = Path.Combine(_dir, _tag, $"{_frame:0000}.jpg");
