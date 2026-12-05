@@ -145,8 +145,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Result:
 22. **Battle UI fixes from your list** (landed f1ad255; in the first build after 035).
     - Klikk's turn-order picture (your save 32): its backdrop is now a dark teal, turned away from Klikk's own colours,
-      instead of purple on purple. Other fiends get their own contrasting colour. (The outline inside the icon you
-      also asked for is still to come.)
+      instead of purple on purple. Other fiends get their own contrasting colour. Each fiend now also has a thin light
+      outline inside its icon (landed with the build after 035, d96eaa0).
     - Greyed-out commands: with the cursor or the mouse on one, its highlight is grey (no gold edge, warm text or gold
       arrow).
     - A whole-side target (an item on all allies, or Grenade on all enemies): click any marker, any battler's row or
