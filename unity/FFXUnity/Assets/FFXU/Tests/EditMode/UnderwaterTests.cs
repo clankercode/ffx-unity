@@ -100,5 +100,15 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual("", UnderwaterSense.FromFlags(0, battle: false));
             Assert.AreEqual("", UnderwaterSense.FromFlags(-1, battle: false), "no flags: the fallback decides");
         }
+
+        [Test]
+        public void TheListCoversWhatTheFlagsMissAndTheGridNeverDoesWithFlags()
+        {
+            Assert.AreEqual("field", UnderwaterSense.Decide(BattleView.WaterField, false, overlayShown: true, swimGrid: true));
+            Assert.AreEqual("overlay", UnderwaterSense.Decide(0, false, overlayShown: true, swimGrid: false), "Baaj: flags dry, overlay drawn");
+            Assert.AreEqual("", UnderwaterSense.Decide(0, false, overlayShown: false, swimGrid: true), "a hot room's haze with the flags there");
+            Assert.AreEqual("swim", UnderwaterSense.Decide(-1, false, overlayShown: false, swimGrid: true), "an older library");
+            Assert.AreEqual("battle", UnderwaterSense.Decide(BattleView.WaterBattle, true, overlayShown: false, swimGrid: false));
+        }
     }
 }
