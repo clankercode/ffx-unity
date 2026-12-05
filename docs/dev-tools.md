@@ -14,6 +14,7 @@
   - The game's camera wins in battles, scenes without the player's control, movies, menus, rooms drawn in 2D and room changes: Third and First person show the game's camera there ("game camera: battle" in the row) and come back half a second after the game hands the control back. The mouse is locked while a mode other than Game looks with it.
   - **What the own cameras show** (lane B35): the game hides characters for its own camera (`Ch_CullByDistance` sets hide bits 0x08, outside its view, and 0x20, beyond the character's clip distance `+0x174`, only when nothing else hides them). In Free, Third and First person a character hidden only that way is drawn (`GameStateView.CulledByGameCamera`); every other reason the game has still holds (the script's hide byte, `flags2` 0x20, alpha, a parked matrix, magic 0x13c/0x280/0x245/0xa8 and character 0x5075), and Unity's frustum culling decides the view. Distance: everything the game keeps loaded is drawn; the game's clip distance is not applied from our camera. Scene meshes need nothing: their `drawn` (the draw link) is set by the group mask, `setMeshVisible` and the 2D layers, never by the camera, whose frustum test runs later in the renderer. With the game's camera nothing changes. `--game-camera-cull` keeps the old rule in every mode. `--selftest-camera-cull --devsave=8 --assume-focus [--cull-clip=DIR] [--cull-cost=S]` (Besaid village) turns Third person to the side where most game-culled characters are in view and takes pictures with the old rule and the new at the same update (they must differ by at least 200 pixels), then in Free (turned to its best view the same way), and keeps every frame of a walk with the view turned; it also checks, every frame of the run, that no game-culled character is drawn against the mode drawn (the mode is decided in `CameraModes.Update`, before the characters are shown). Bones and motion stay live for a culled character (`Ch_CalcMain` clears 0x08/0x20 before its motion step), but the game runs no cloth for it (`Ch_DrawMain`'s last walk skips a nonzero hide byte), so its hair and cloth hang skinned until the game's own camera sees it.
   - `--selftest-ops-cameras --devsave=7 --assume-focus [--ops-clip=DIR] [--ops-cost=S] [--battle=F,G,N]` checks the lot on the game: one tap reaches the game, a double tap opens and closes the menu and keeps the arrows and Enter from the game, Free moves the camera with the update fixed, Third looks all around the leader (8 directions) and the room never stands between the camera and the leader, Third and First follow the leader and walk forward away from the view turned a quarter from the game's, and a battle suspends Third person and its end brings it back. Every step fails after 5 s without progress. `--ops-clip` keeps every frame at 60 fps of each part, `--ops-cost` the modes' cost per frame.
+  - `--selftest-ops-cameras=quick --devsave=7 --assume-focus` (lane T1, `OpsCamerasQuickTest`) is the progress build's short version: the operations menu opens and closes, Free moves with the game held and the game runs on after, and Third and First person are drawn, the leader walks and they leave for Game (First hides the model). Each mode once, no battle and no look-around, in well under 90 s; the same 5 s stall rule. Lanes changing the cameras run the full check.
 - `--selftest-resume-control` (with `--loadpack=SAVE` or `--devsave=N`, and `--assume-focus` on a hidden run) waits for the field with the player's control and the game's camera, holds the up arrow for 1 s through a virtual keyboard and fails if the leader walked under 2 units. Each step logs what holds the input (`GameHost.InputState`: focus, captors, pause holds, `GameInput`'s captured, HoldAll, Turn, blocked keys). `--resume-cycle` retries a stuck walk after the camera modes are cycled (Free, Third, Game). Lane B42: `GameInput.Turn` started every session as the zero vector (it was set from `TurnIdentity` before that was initialised), which turned every arrow into nothing in the game's camera until a camera mode's change.
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
 
@@ -232,3 +233,39 @@ The game's message windows fade by the game's own opening and closing: the drawn
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
+
+## Progress builds (`tools/release.sh`)
+
+`tools/release.sh NNN SLUG` builds and checks a progress build from the checkout's HEAD; `tools/release.sh --publish
+NNN SLUG` then writes `/data/progress/ffxu/NNN-SLUG/` (`FFXU_PROGRESS_ROOT` moves it). `--dry-run` prints the plan,
+with what will be skipped and why, without building; `--full` runs every step. The lead writes the README text
+(`.scratch/release-NNN-README.md`, with `COMMIT`, `CHECKED_BLOCK` and `CHECKS_OPEN` to fill), the checked block
+(`.scratch/release-NNN-checked.md`) and the new entry of `.scratch/progress-CHANGES.md` (with `commit \`COMMIT\``).
+
+- **Steps.** The build lock, then native (Linux build and install, clippy, tests), EditMode, the Linux player from
+  HEAD (`FFXU_UNITY_SOURCE=head`, into `.build/release-NNN/linux64`, retried once), then the smoke checks. Each step is
+  logged in `.scratch/release-NNN.log` (`== HH:MM:SS step`), and a table of step times ends it.
+- **Reused when proven** (stamps in the main tree's `.scratch/proven/`, keyed by content, so a later commit that
+  changed none of a step's inputs reuses them):
+  - native is skipped when a passing native build of the same `native/`, carried patches (`docs/upstream/`), ffx-rust
+    pin and native tools is stamped and the installed plug-in is that build ("native unchanged since COMMIT"). With
+    the same sources but another plug-in installed it builds and installs again, without clippy or tests. Before the
+    first stamp, an earlier progress build's log that got past the native tests at a commit with the same sources
+    counts.
+  - EditMode is skipped when `tools/unity.sh test` passed on the same Unity project tree with the same plug-in. The
+    stamp is written by any passing `tools/unity.sh test` on HEAD's sources (`FFXU_UNITY_SOURCE=head`, or no changes
+    under `unity/FFXUnity`), in any checkout: a lane's post-land check at the landed commit counts.
+  - No separate compile check: EditMode, or the player build when EditMode is reused, compiles every assembly.
+  - The player build and the smoke checks always run.
+- **The build lock.** The release takes it once for all its build steps (the tools it runs inherit it) and gives it
+  back before the smoke checks. Waiting, it goes first: its PID is in `.scratch/build.lock.next`, and other takers
+  (`tools/shared.sh`) hold back while that PID lives. A running job is never interrupted.
+- **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`),
+  waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and
+  Swordplay in battle 6 on x-left (its three slots), and the walk after a load (`--selftest-resume-control`) on
+  x-boss. The release fails if any fails; each one's result line ends the log, and its output and player log are kept
+  in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
+  (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
+- **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
+  copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
+  (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
