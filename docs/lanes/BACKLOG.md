@@ -296,6 +296,21 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   **Next lane when a slot frees** (owner asked again, 2026-12-05 evening: "FSR upscaling for FMVs"). First check
   which movie files the player plays now and at what size, so the pass works on them as they are, whatever the AV1
   swap decides.
+  **An Upscalers section in Settings › Graphics** (owner, 2026-12-05 evening: "We could add other upscalers too.
+  Under settings > graphics, let's add an upscalers section with upscaler choice, options, and a toggle to apply just
+  to FMVs or to everything if render scale < 100%"). So the lane builds:
+  - **Upscaler:** a choice of several, not only FSR. Candidates (licences checked first, no GPL/LGPL): Bilinear,
+    Lanczos, AMD FSR 1 (EASU + RCAS, MIT), NVIDIA Image Scaling (NIS, MIT), Anime4K (MIT; suits the CG movies' clean
+    edges), and for the game itself Unity 6 URP's own filters (FSR 1, STP the temporal upscaler) where they beat a
+    pass of our own. Pick a sensible default after comparing them.
+  - **Options** for the chosen upscaler, shown only when they apply: sharpness for FSR's RCAS and NIS, strength or
+    variant for Anime4K, and so on.
+  - **Apply to:** "Movies only" or "Movies and the game" (the game only when Render scale is under 100%; today a
+    lower render scale is just stretched).
+  - Configurable (`GLOSSARY.md`): every choice is kept between runs.
+  - Checks: a still and a 60 fps clip of the same movie frames with each upscaler (a choice gallery for the owner,
+    like the foliage one), the cost per frame at 1080p and 4K on x-left, and render scale 50/75% in Besaid with each
+    one that applies to the game.
 - **Name entry: type past the limit, shown in red, Confirm disabled** (owner, 2026-12-05 evening: "text input should
   let you type more than 8 chars but after 8 they go red and confirm button disabled"). FFXU's name entry
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
