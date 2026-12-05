@@ -667,6 +667,97 @@ mod tests {
         assert!(!st.show_info && !st.show_help);
     }
 
+    /// `MENU_LOOK` (`0x0112a915`) turns on Sensor for the party and makes
+    /// every fiend lookable, even one hidden from Sensor (`+0x5b8` bit 3).
+    #[test]
+    fn menu_look_forces_sensor_and_overrides_the_hidden_bit() {
+        let m = battle_fixture(false);
+        m.u16(actor(20) + 0x5b8, 1 << 3);
+        m.put(0x0112_a915, &[1]);
+        let st = read(&m, 30);
+        assert!(st.party_sensor);
+        assert!(!st.target_hidden);
+        assert!(st.show_info);
+        assert_eq!((st.target_hp, st.target_max_hp), (1400, 1800));
+    }
+
+    /// Only actors `0..0x12` give the party Sensor: one in slot 0x12 or a
+    /// fiend with the bit does not; the bit is bit 0 of `+0x6bc`, no other.
+    #[test]
+    fn sensor_holders_are_party_slots_with_bit_zero() {
+        let m = battle_fixture(false);
+        m.put(actor(0x11) + 0xdc8, &[1]);
+        m.u16(actor(0x11) + 0x6bc, 0x8000 | 0x0002);
+        assert!(!read(&m, 31).party_sensor, "other ability bits are not Sensor");
+        m.put(actor(0x12) + 0xdc8, &[1]);
+        m.u16(actor(0x12) + 0x6bc, 1);
+        m.u16(actor(21) + 0x6bc, 1);
+        m.put(actor(21) + 0xdc8, &[1]);
+        assert!(!read(&m, 32).party_sensor, "slot 0x12 and fiends don't count");
+        m.u16(actor(0x11) + 0x6bc, 1);
+        assert!(read(&m, 33).party_sensor, "slot 0x11 (the last aeon slot) counts");
+        // out of battle (+0xdc8 0): MsAutoCommandStatusCheck fails
+        m.put(actor(0x11) + 0xdc8, &[0]);
+        assert!(!read(&m, 34).party_sensor);
+    }
+
+    /// The target must be a fiend slot `0x14..=0x1b`: a party member, the
+    /// slot after the last fiend and the group value `0xff` show nothing.
+    #[test]
+    fn only_fiend_slots_are_targets() {
+        let m = battle_fixture(true);
+        for (t, ok) in [(0x13u16, false), (0x14, true), (0x1b, true), (0x1c, false), (1, false), (0xff, false)] {
+            m.u16(TARGET_CHR, t);
+            m.i32(actor(u32::from(t)) + 0x594, 99);
+            let st = read(&m, 40);
+            assert_eq!(st.show_info, ok, "target {t:#x}");
+            assert_eq!(st.target_actor != 0xff, ok, "target {t:#x}");
+            if !ok {
+                assert_eq!((st.target_hp, st.target_max_hp), (0, 0));
+            }
+        }
+    }
+
+    /// Info shows only while the window at `g_BtlActionDepth` is a target
+    /// pick (kind 1): another kind, another depth's pick, or depth -1 hide it.
+    #[test]
+    fn info_needs_a_target_pick_at_the_current_depth() {
+        let m = battle_fixture(true);
+        assert!(read(&m, 50).show_info);
+        m.put(BTL_LEVEL_KIND + BTL_LEVEL, &[2]);
+        assert!(!read(&m, 51).show_info, "a list, not a target pick");
+        m.put(BTL_LEVEL_KIND, &[1]);
+        assert!(!read(&m, 52).show_info, "a pick at depth 0 while depth 1 is current");
+        m.put(BTL_ACTION_DEPTH, &[0]);
+        assert!(read(&m, 53).show_info);
+        m.put(BTL_ACTION_DEPTH, &[0xff]);
+        assert!(!read(&m, 54).show_info, "depth -1: no window");
+    }
+
+    /// Outside a battle (status 0, or no actor table) nothing is read; a
+    /// Scan state without a valid actor opens nothing.
+    #[test]
+    fn nothing_outside_battle_or_for_a_bad_scan_actor() {
+        let m = battle_fixture(true);
+        m.put(0x0112_a8e0, &[0]);
+        let st = read(&m, 60);
+        assert_eq!(st, State { update: 60, ..State::default() });
+        m.put(0x0112_a8e0, &[1]);
+        m.u32(0x0113_34d4, 0);
+        assert_eq!(read(&m, 61), State { update: 61, ..State::default() });
+        m.u32(0x0113_34d4, TOP);
+        m.u16(LIBRA_STATE, 4);
+        m.u16(LIBRA_CHR, 0xffff);
+        assert!(!read(&m, 62).scan_open, "LIBRA_CHR -1");
+        m.u16(LIBRA_CHR, 20);
+        for (state, open) in [(1u16, false), (2, true), (6, true), (7, false)] {
+            m.u16(LIBRA_STATE, state);
+            assert_eq!(read(&m, 63).scan_open, open, "state {state}");
+        }
+        m.i32(LIBRA_AUTO, 1);
+        assert!(!read(&m, 64).scan_open, "auto-battle hides the Scan window");
+    }
+
     #[test]
     fn scan_popup_reads_full_stats_immunities_and_help_and_roundtrips() {
         let m = battle_fixture(false);
