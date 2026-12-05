@@ -73,7 +73,18 @@ namespace FFXU.Runtime.Looks.Underwater
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (GameHost.Instance == null || Instance != null || GameSettings.ForceClassic) return;
+            if (GameHost.Instance == null || Instance != null) return;
+            if (GameSettings.ForceClassic)
+            {
+                // Classic: no look; the live check still runs, to prove the game's overlay draws as before
+                if (UnderwaterSelfTest.Wanted)
+                {
+                    var check = new GameObject("FFXU underwater check");
+                    DontDestroyOnLoad(check);
+                    check.AddComponent<UnderwaterSelfTest>();
+                }
+                return;
+            }
             var go = new GameObject("FFXU underwater");
             DontDestroyOnLoad(go);
             go.AddComponent<UnderwaterRuntime>();
