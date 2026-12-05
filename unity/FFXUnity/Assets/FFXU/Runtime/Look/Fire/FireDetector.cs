@@ -16,6 +16,8 @@ namespace FFXU.Runtime.Looks.Fire
         public float Radius;
         public float Height;
         public float LightRadius;
+        /// <summary>Lane B65: how far the light pass reaches (0: the whole <see cref="LightRadius"/>).</summary>
+        public float LightReach;
         public float Intensity;
         public float LightPower;
         public uint Seed;
@@ -204,6 +206,8 @@ namespace FFXU.Runtime.Looks.Fire
                     Radius = radius,
                     Height = height,
                     LightRadius = Mathf.Clamp(radius * 7.5f, 22f, 56f),
+                    // lane B65: the pass stops short, as the campfire's does (the cube covered the screen near a brazier)
+                    LightReach = Mathf.Min(Mathf.Clamp(radius * 7.5f, 22f, 56f), FireReplacement.DetectedLightReachMax),
                     Intensity = 0.65f,
                     LightPower = 0.45f,
                     Seed = HashId(bk.Id)
