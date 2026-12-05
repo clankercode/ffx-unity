@@ -24,6 +24,12 @@ namespace FFXU.Runtime.DebugTools
     /// beach: the field menu (V) open; then a warp to Kilika port (139), whose arrival scene opens dialogs; then a battle
     /// (<c>--battle=F,G,N</c>, default 8,0,4). In each it reads the card's answer and calls <c>RequestMapJump</c> to
     /// Besaid village (17); a refusal must name the state and the room must not change. A picture each, when asked.</para>
+    /// <para>With <c>--warp-keys</c> (lane B72): keyboard-only warp — opens Room graph, presses <c>/</c> to focus
+    /// search, checks <c>↓</c> walking matches and <c>Esc</c> cancelling search, searches map 17 (<c>bsvr00</c>),
+    /// jumps with <c>Enter</c>, warps with <c>Enter</c>, and verifies arrival with leader control.</para>
+    /// <para>With <c>--warp-pad</c> (lane B72): virtual <see cref="Gamepad"/> warp — checks pad North search + East
+    /// cancel, opens card with pad South, walks card exit rows via D-pad + South to Besaid village (17), warps with
+    /// pad South, and verifies arrival with leader control.</para>
     /// </summary>
     [DefaultExecutionOrder(1112)]
     internal sealed class RoomWarpSelfTest : MonoBehaviour
@@ -36,6 +42,7 @@ namespace FFXU.Runtime.DebugTools
         private const int RefusedCrashMap = 3;   // empty name in eventid.bin
 
         private Keyboard? _keys;
+        private Gamepad? _pad;
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -46,6 +53,8 @@ namespace FFXU.Runtime.DebugTools
         }
 
         private void Start() => StartCoroutine(Run());
+
+        private void OnDestroy() => RemoveVirtualPad();
 
         private static void Say(string what) => Debug.Log($"ffx selftest room-warp: {what}");
 
@@ -66,6 +75,35 @@ namespace FFXU.Runtime.DebugTools
             for (int i = 0; i < 3; i++) yield return null;
             Press();
             for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        private void SendPad(GamepadState state)
+        {
+            if (_pad == null)
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _pad = InputSystem.AddDevice<Gamepad>();
+            }
+            _pad.MakeCurrent();
+            InputSystem.QueueStateEvent(_pad, state);
+        }
+
+        private IEnumerator TapPad(GamepadButton button)
+        {
+            SendPad(new GamepadState().WithButton(button));
+            for (int i = 0; i < 3; i++) yield return null;
+            SendPad(new GamepadState());
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        private void RemoveVirtualPad()
+        {
+            if (_pad != null)
+            {
+                InputSystem.QueueStateEvent(_pad, new GamepadState());
+                InputSystem.RemoveDevice(_pad);
+                _pad = null;
+            }
         }
 
         private static bool Ready() =>
@@ -241,6 +279,18 @@ namespace FFXU.Runtime.DebugTools
             string? shots = GameSettings.Arg("room-warp-shots") is { Length: > 0 } d
                 ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d))
                 : null;
+
+            if (GameSettings.Flag("warp-pad"))
+            {
+                yield return RunWarpPad(host, launcher, graph, shots);
+                yield break;
+            }
+
+            if (GameSettings.Flag("warp-keys"))
+            {
+                yield return RunWarpKeys(host, launcher, graph, shots);
+                yield break;
+            }
 
             if (GameSettings.Flag("room-warp-refusals"))
             {
@@ -573,6 +623,212 @@ namespace FFXU.Runtime.DebugTools
             if (_finished) yield break;
 
             Finish(true, $"{lines.Count} live refusals: " + string.Join(" | ", lines));
+        }
+
+        private IEnumerator RunWarpKeys(GameHost host, DebugLauncher launcher, RoomGraphView graph, string? shots)
+        {
+            int startMap = host.View.Current!.World.Map;
+            Say($"warp-keys: in field (map {startMap}, {Screen.width}x{Screen.height})");
+
+            yield return OpenGraphViaLauncher(launcher, graph);
+            if (_finished) yield break;
+
+            // 1. Press / to focus search; verify no stray '/' typed and hint switches to Search.
+            yield return Tap(Key.Slash);
+            if (graph.InputState != RoomGraphInputState.Search)
+            { Finish(false, $"/ did not focus search (state={graph.InputState})"); yield break; }
+            if (!string.IsNullOrEmpty(graph.SearchField?.value))
+            { Finish(false, $"search box kept stray text after /: '{graph.SearchField?.value}'"); yield break; }
+
+            // 2. Filter with "bsil" (matches multiple Besaid rooms in any language) -> walk matches with DownArrow -> cancel with Esc.
+            graph.SearchField!.value = "bsil";
+            yield return null;
+            if (graph.SearchMatches.Count < 2)
+            { Finish(false, $"expected >= 2 matches for 'bsil', got {graph.SearchMatches.Count} (field='{graph.SearchField?.value}')"); yield break; }
+            if (graph.SearchMatchIndex != 0)
+            { Finish(false, $"expected initial search match index 0, got {graph.SearchMatchIndex}"); yield break; }
+            yield return Tap(Key.DownArrow);
+            if (graph.SearchMatchIndex != 1)
+            { Finish(false, $"DownArrow in search moved index to {graph.SearchMatchIndex}, expected 1"); yield break; }
+            Say($"ok   search 'bsil' ({graph.SearchMatches.Count} matches), DownArrow -> index {graph.SearchMatchIndex}");
+
+            yield return Tap(Key.Escape);
+            if (!graph.IsOpen || graph.InputState != RoomGraphInputState.Graph)
+            { Finish(false, $"Esc from search should stay in graph (open={graph.IsOpen}, state={graph.InputState})"); yield break; }
+
+            // 3. Press /, search for Besaid Village (17), jump with Enter -> card opens on map 17 with Warp focused.
+            yield return Tap(Key.Slash);
+            if (graph.InputState != RoomGraphInputState.Search)
+            { Finish(false, $"second / did not focus search (state={graph.InputState})"); yield break; }
+            graph.SearchField!.value = BesaidVillageMap.ToString();
+            yield return null;
+            if (graph.SearchMatches.Count == 0 || graph.SearchMatches[0].Map != BesaidVillageMap)
+            { Finish(false, $"search for '{BesaidVillageMap}' did not match map {BesaidVillageMap} (field='{graph.SearchField?.value}', count={graph.SearchMatches.Count})"); yield break; }
+            yield return Tap(Key.Enter);
+            if (!graph.DetailsCardVisible || graph.SelectedMap != BesaidVillageMap || graph.InputState != RoomGraphInputState.Card)
+            { Finish(false, $"Enter on search match did not open card for map {BesaidVillageMap} (visible={graph.DetailsCardVisible}, selected={graph.SelectedMap}, state={graph.InputState})"); yield break; }
+            for (int step = 0; step < graph.CardRowCount + 1 && graph.FocusedCardRowKind != RoomGraphCardRowKind.Warp; step++)
+                yield return Tap(Key.DownArrow);
+            if (graph.FocusedCardRowKind != RoomGraphCardRowKind.Warp)
+            { Finish(false, $"Warp row not focused on map {BesaidVillageMap} card"); yield break; }
+
+            yield return WaitForWarpButton(graph);
+            if (graph.WarpButton == null || !graph.WarpButton.enabledSelf)
+            { Finish(false, $"Warp button disabled for map {BesaidVillageMap}: {graph.WarpReasonLabel?.text}"); yield break; }
+            yield return Shot(shots, "warp-keys-card.png");
+            if (_finished) yield break;
+
+            // 4. Press Enter to Warp; verify graph closes, input releases, arrival with control, and leader walks.
+            int beforeCount = graph.WarpFinishedCount;
+            yield return Tap(Key.Enter);
+            if (graph.IsOpen || RoomGraphView.Open)
+            { Finish(false, "Room graph did not close on Enter Warp"); yield break; }
+            if (host.Captured)
+            { Finish(false, "input hold was not released on Enter Warp"); yield break; }
+
+            double waitStart = Time.realtimeSinceStartupAsDouble;
+            while (graph.WarpFinishedCount == beforeCount)
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitStart > 16.0)
+                { Finish(false, $"keyboard warp to map {BesaidVillageMap} did not finish within 16 s"); yield break; }
+                yield return null;
+            }
+            if (!graph.LastWarpOk)
+            { Finish(false, $"keyboard warp to map {BesaidVillageMap} failed: {graph.LastWarpMessage}"); yield break; }
+            var after = host.View.Current!;
+            if (after.World.Map != BesaidVillageMap || !after.World.PlayerControl)
+            { Finish(false, $"after keyboard warp expected map {BesaidVillageMap} with control, got map {after.World.Map} control={after.World.PlayerControl}"); yield break; }
+            yield return WaitForVisualSettle(host, BesaidVillageMap);
+            yield return Shot(shots, "warp-keys-arrived.png");
+            if (_finished) yield break;
+
+            float[] walked = new float[1];
+            yield return VerifyLeaderWalk(host, "warp-keys (bsvr00)", walked);
+            if (walked[0] < 0.5f)
+            { Finish(false, $"leader did not walk after keyboard warp ({walked[0]:F2} units)"); yield break; }
+
+            Finish(true, $"warp-keys: / search -> Enter -> map {BesaidVillageMap} ({after.World.Level}) via Enter, walked {walked[0]:F1}u with control");
+        }
+
+        private static List<int>? FindExitPath(RoomGraphModel model, int fromMap, int targetMap)
+        {
+            if (fromMap == targetMap) return new List<int> { fromMap };
+            var prev = new Dictionary<int, int> { { fromMap, -1 } };
+            var queue = new Queue<int>();
+            queue.Enqueue(fromMap);
+            while (queue.Count > 0)
+            {
+                int cur = queue.Dequeue();
+                if (!model.RoomsByMap.TryGetValue(cur, out var node)) continue;
+                var neighbors = new List<int>(node.Exits);
+                foreach (int inc in node.Incoming)
+                    if (Array.BinarySearch(node.Exits, inc) < 0) neighbors.Add(inc);
+                for (int i = 0; i < neighbors.Count; i++)
+                {
+                    int nb = neighbors[i];
+                    if (prev.ContainsKey(nb) || !model.RoomsByMap.ContainsKey(nb)) continue;
+                    prev[nb] = cur;
+                    if (nb == targetMap)
+                    {
+                        var path = new List<int>();
+                        for (int p = nb; p != -1; p = prev[p]) path.Add(p);
+                        path.Reverse();
+                        return path;
+                    }
+                    queue.Enqueue(nb);
+                }
+            }
+            return null;
+        }
+
+        private IEnumerator RunWarpPad(GameHost host, DebugLauncher launcher, RoomGraphView graph, string? shots)
+        {
+            int startMap = host.View.Current!.World.Map;
+            Say($"warp-pad: in field (map {startMap}, {Screen.width}x{Screen.height})");
+
+            yield return OpenGraphViaLauncher(launcher, graph);
+            if (_finished) yield break;
+
+            // 1. Pad North focuses search; pad East cancels cleanly back to Graph.
+            yield return TapPad(GamepadButton.North);
+            if (graph.InputState != RoomGraphInputState.Search)
+            { Finish(false, $"pad North did not focus search (state={graph.InputState})"); yield break; }
+            string padSearchHint = graph.HintLabel?.text ?? "";
+            if (!padSearchHint.Contains("A: jump") || !padSearchHint.Contains("B: cancel"))
+            { Finish(false, $"unexpected pad search hint: '{padSearchHint}'"); yield break; }
+            yield return TapPad(GamepadButton.East);
+            if (!graph.IsOpen || graph.InputState != RoomGraphInputState.Graph)
+            { Finish(false, $"pad East from search should return to Graph (open={graph.IsOpen}, state={graph.InputState})"); yield break; }
+
+            // 2. Open card on current room with pad South, then walk card exit links via D-pad + South to Besaid Village (17).
+            var path = FindExitPath(graph.Model!, startMap, BesaidVillageMap);
+            if (path == null || path.Count < 2)
+            { Finish(false, $"could not find graph link path from map {startMap} to {BesaidVillageMap}"); yield break; }
+            Say($"warp-pad: walking card links [{string.Join(" -> ", path)}] via D-pad + South");
+
+            yield return TapPad(GamepadButton.South);
+            if (!graph.DetailsCardVisible || graph.SelectedMap != startMap)
+            { Finish(false, $"pad South did not open card for map {startMap}"); yield break; }
+
+            for (int hop = 1; hop < path.Count; hop++)
+            {
+                int nextMap = path[hop];
+                bool found = false;
+                for (int step = 0; step < graph.CardRowCount + 2; step++)
+                {
+                    if (graph.FocusedCardRowKind == RoomGraphCardRowKind.Link && graph.FocusedCardRowTargetMap == nextMap)
+                    {
+                        found = true;
+                        break;
+                    }
+                    yield return TapPad(GamepadButton.DpadDown);
+                }
+                if (!found)
+                { Finish(false, $"pad D-pad could not reach link #{nextMap} on card #{graph.SelectedMap}"); yield break; }
+                yield return TapPad(GamepadButton.South);
+                if (graph.SelectedMap != nextMap)
+                { Finish(false, $"pad South on link #{nextMap} selected #{graph.SelectedMap}"); yield break; }
+            }
+
+            // 3. Walk to Warp row, wait for check, take picture, warp via pad South.
+            for (int step = 0; step < graph.CardRowCount + 1 && graph.FocusedCardRowKind != RoomGraphCardRowKind.Warp; step++)
+                yield return TapPad(GamepadButton.DpadDown);
+            if (graph.FocusedCardRowKind != RoomGraphCardRowKind.Warp)
+            { Finish(false, $"pad could not focus Warp row on map {BesaidVillageMap}"); yield break; }
+            yield return WaitForWarpButton(graph);
+            if (graph.WarpButton == null || !graph.WarpButton.enabledSelf)
+            { Finish(false, $"Warp button disabled for map {BesaidVillageMap}: {graph.WarpReasonLabel?.text}"); yield break; }
+            yield return Shot(shots, "warp-pad-card.png");
+            if (_finished) yield break;
+
+            int beforeCount = graph.WarpFinishedCount;
+            yield return TapPad(GamepadButton.South);
+            if (graph.IsOpen || RoomGraphView.Open || host.Captured)
+            { Finish(false, "Room graph did not close/release input on pad South Warp"); yield break; }
+
+            double waitStart = Time.realtimeSinceStartupAsDouble;
+            while (graph.WarpFinishedCount == beforeCount)
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitStart > 16.0)
+                { Finish(false, $"pad warp to map {BesaidVillageMap} did not finish within 16 s"); yield break; }
+                yield return null;
+            }
+            if (!graph.LastWarpOk)
+            { Finish(false, $"pad warp to map {BesaidVillageMap} failed: {graph.LastWarpMessage}"); yield break; }
+            var after = host.View.Current!;
+            if (after.World.Map != BesaidVillageMap || !after.World.PlayerControl)
+            { Finish(false, $"after pad warp expected map {BesaidVillageMap} with control, got map {after.World.Map} control={after.World.PlayerControl}"); yield break; }
+            yield return WaitForVisualSettle(host, BesaidVillageMap);
+            yield return Shot(shots, "warp-pad-arrived.png");
+            if (_finished) yield break;
+
+            RemoveVirtualPad();
+            float[] walked = new float[1];
+            yield return VerifyLeaderWalk(host, "warp-pad (bsvr00)", walked);
+            if (walked[0] < 0.5f)
+            { Finish(false, $"leader did not walk after pad warp ({walked[0]:F2} units)"); yield break; }
+
+            Finish(true, $"warp-pad: walked [{string.Join("->", path)}] via pad D-pad+South, warped to {BesaidVillageMap} ({after.World.Level}), walked {walked[0]:F1}u with control");
         }
 
         private void Finish(bool pass, string detail)
