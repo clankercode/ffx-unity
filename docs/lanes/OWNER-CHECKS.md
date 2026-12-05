@@ -357,6 +357,27 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Settings row comes later. Try the opening movie or the Luca one (dev save 22).
     Result:
 
+54. **Soft ground shadows under characters** (lane B57; landed 9f9c9ce; in the first build after 048). In
+    Classic, and in Remastered with Shadows Off, every character near the camera now has a soft shadow on the
+    ground, long and pointing away from the room's light, that bends over slopes and splits under striding legs.
+    Remastered Low and High keep only the real-time shadows. Walk Besaid's beach (dev save 7) in Classic. Say if
+    the shadow is too dark or too light, or wrong in any room. Rooms with a flat painted background get none yet.
+    Result:
+
+55. **Opened chests look opened on the map** (lane B58; landed 8752f06; in the first build after 048). On the
+    minimap and the room map (M), a chest you've opened is drawn dimmer and hollow, and no longer pinned to the
+    minimap's edge; a closed one stays solid gold. It's read from the chest itself, so it stays right after a
+    reload. Open a chest on Besaid (dev save 6 has two), then save and load. A chest with rewards left (the Kilika
+    temple one) stays closed until it's empty.
+    Result:
+
+56. **The sphere grid screen, and a skippable sphere grid tutorial** (lane B32; landed 6fec6c8; in the first build
+    after 049). Open the sphere grid from the field menu: FFXU draws the grid around the cursor and follows it,
+    zooms in three steps, and shows the game's own panels and node help. On the Al Bhed ship, Rikku's sphere grid
+    tutorial now skips with Ctrl+Shift+Right like any other cutscene, ending with you in control. Try your saves 33
+    and 34 (the ship), and the grid on any save. Say if a panel shows a raw `#id` instead of a name.
+    Result:
+
 ## Done
 
 (None yet.)
