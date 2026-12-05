@@ -1,0 +1,15 @@
+{
+    "name": "FFXU.Editor.LevelImport",
+    "rootNamespace": "FFXU",
+    "references": [
+        "FFXU.Runtime",
+        "FFXU.Api",
+        "FFXU.Gd",
+        "FFXU.Interop",
+        "glTFast"
+    ],
+    "autoReferenced": false,
+    "includePlatforms": [
+        "Editor"
+    ]
+}

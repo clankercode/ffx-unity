@@ -159,7 +159,12 @@ namespace FFXU.Runtime.Effects
         internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha = 1, double speed = 1, float span = 1)
         {
             if (Disabled || !_shader) return;
-            if (_level != state.World.Level) { _cursor.Reset(); _blend.Reset(); }
+            bool levelChanged = _level != state.World.Level;
+            if (levelChanged) { _cursor.Reset(); _blend.Reset(); }
+            // lane B43: the always-1x list's effects on their own clock above 1x (held under the Esc menu, as the
+            // texture animations are; a paused game hands over no newer state, so they stop at the one shown)
+            _atFetch = fetch;
+            AtOneFrame(state, speed, levelChanged, state.Menus.EscMenu);
             bool blend = Blends(speed);
             // back at 1× with --no-smooth-3d (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
             // is drawn again as the game has it, whether or not a new capture comes this frame
@@ -198,6 +203,7 @@ namespace FFXU.Runtime.Effects
                     if (valid && Capture.Draws.Count != 0 && !FxOwned) FxOwnerMisses++;
                 }
                 CaptureChosen?.Invoke(game, state);
+                if (valid) AtOneTake(state);
                 Remaster.EffectReplacements.BeginCapture();
                 Revision++;
                 if (valid) _blend.Begin(Capture, blend, WarpDistance * Mathf.Max(span, 1)); else _blend.Reset();
@@ -269,6 +275,8 @@ namespace FFXU.Runtime.Effects
                 // Lane R1: a recreated effect stands in for this draw's effect (its id, or its game event).
                 string id = _owners.IdAt(i, _level);
                 uint fxOwner = FxOwner(i);
+                // lane B43: drawn on its own clock (EffectDrawView.AtOne)
+                if (AtOneSkips(id)) continue;
                 if (Remaster.EffectReplacements.Skips(id, fxOwner))
                 {
                     Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
@@ -435,12 +443,14 @@ namespace FFXU.Runtime.Effects
         internal bool HasPass(int pass)
         {
             foreach (var p in _parts) if (p.Pass == pass) return true;
-            return false;
+            return AtOneHasPass(pass);
         }
         internal void DrawPass(RasterCommandBuffer cmd, int pass)
         {
             for (int i = 0; i < _parts.Count; i++)
                 if (_parts[i].Pass == pass) cmd.DrawMesh(_mesh, Matrix4x4.identity, _parts[i].Material, i);
+            // lane B43: the always-1x list's effects, drawn after the capture's (blended on the CPU: weight 1 is theirs)
+            AtOneDrawPass(cmd, pass);
         }
 
         public void Dispose()
@@ -448,6 +458,7 @@ namespace FFXU.Runtime.Effects
             foreach (var m in _materials.Values) UnityEngine.Object.Destroy(m);
             foreach (var t in _textures.Values) UnityEngine.Object.Destroy(t);
             UnityEngine.Object.Destroy(_mesh);
+            UnityEngine.Object.Destroy(_atMesh);
         }
     }
 }
