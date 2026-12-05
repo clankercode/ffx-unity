@@ -2,6 +2,8 @@ using System.IO;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -168,6 +170,83 @@ namespace FFXU.Tests
             Assert.That(c.Tick(movieActive: true, settingEnabled: true, uiBlocked: false, pointerMoved: false, now: 1.2), Is.False,
                 "stays hidden after modal closes until mouse moves again");
             Assert.That(c.Tick(movieActive: true, settingEnabled: true, uiBlocked: false, pointerMoved: true, now: 1.3), Is.True);
+        }
+
+        [Test]
+        public void GraphicsPageHasSkipFmvRowThatTogglesSavedSetting()
+        {
+            bool savedBefore = UserSettings.Current.SkipFmvButton;
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                UserSettings.Current.SkipFmvButton = true;
+                OptionsPanel.SkipFmvArgForTest = null;
+                host = new GameObject("Skip FMV options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GraphicsPage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Skip FMV button", out string initial), Is.True,
+                    "Graphics page has the Skip FMV button row");
+                Assert.That(initial, Does.Contain("On"));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Skip FMV button", 1), Is.True);
+                Assert.That(UserSettings.Current.SkipFmvButton, Is.False, "stepping toggles the saved setting off");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Skip FMV button", out string afterOff), Is.True);
+                Assert.That(afterOff, Does.Contain("Off"));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Skip FMV button", 1), Is.True);
+                Assert.That(UserSettings.Current.SkipFmvButton, Is.True, "stepping again toggles it back on");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Skip FMV button", out string afterOn), Is.True);
+                Assert.That(afterOn, Does.Contain("On"));
+            }
+            finally
+            {
+                OptionsPanel.SkipFmvArgForTest = null;
+                UserSettings.Current.SkipFmvButton = savedBefore;
+                view?.Dispose();
+                if (host != null) Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void CommandLineSkipFmvOffShowsOffAndIsNotOverwrittenByClick()
+        {
+            bool savedBefore = UserSettings.Current.SkipFmvButton;
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                UserSettings.Current.SkipFmvButton = true;
+                OptionsPanel.SkipFmvArgForTest = "off";
+                host = new GameObject("Skip FMV cli options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GraphicsPage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Skip FMV button", out string initial), Is.True);
+                Assert.That(initial, Does.Contain("(command line)"));
+                Assert.That(initial, Does.Contain("Off"));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Skip FMV button", 1), Is.True);
+                Assert.That(UserSettings.Current.SkipFmvButton, Is.True, "command-line override prevents click from overwriting saved value");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Skip FMV button", out string afterClick), Is.True);
+                Assert.That(afterClick, Does.Contain("Off"), "displayed value stays Off");
+            }
+            finally
+            {
+                OptionsPanel.SkipFmvArgForTest = null;
+                UserSettings.Current.SkipFmvButton = savedBefore;
+                view?.Dispose();
+                if (host != null) Object.DestroyImmediate(host);
+            }
         }
     }
 }

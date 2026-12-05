@@ -785,6 +785,8 @@ fn run_game(
     crate::abi::pickups::observe(s);
     // lane B28: the Overdrive mini-game's window, stored before the snapshot it goes with is published
     crate::overdrive::observe(s);
+    // lane B32: the sphere grid's zoom and open panel, likewise before its snapshot
+    crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
     crate::sensor::observe(s);
     crate::snapshots::observe(s);
