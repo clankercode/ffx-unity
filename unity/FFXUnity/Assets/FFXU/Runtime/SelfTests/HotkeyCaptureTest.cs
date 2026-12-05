@@ -10,6 +10,7 @@ using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime
 {
@@ -66,12 +67,26 @@ namespace FFXU.Runtime
             for (int i = 0; i < 3; i++) yield return null;
         }
 
-        private IEnumerator TypeKey(Key key, char ch)
+        private IEnumerator TypeKey(Key key, KeyCode keyCode, char ch)
         {
             EnsureKeyboard();
             _keys!.MakeCurrent();
             InputSystem.QueueStateEvent(_keys, new KeyboardState(key));
             InputSystem.QueueTextEvent(_keys, ch);
+            // Without an EventSystem/InputSystemUIInputModule in the scene, UI Toolkit's DefaultEventSystem receives
+            // text from OS IMGUI KeyDown events rather than virtual InputSystem devices; send the KeyDownEvent (with
+            // its backing Event so TextEditingUtilities handles the character) to whatever element holds keyboard focus.
+            var focused = Ui.Instance?.GetComponent<UIDocument>()?.rootVisualElement?.panel?.focusController?.focusedElement as VisualElement;
+            if (focused != null)
+            {
+                var target = focused.Q<TextElement>() ?? focused;
+                var im = new UnityEngine.Event { type = EventType.KeyDown, character = ch, keyCode = keyCode };
+                using (var evt = KeyDownEvent.GetPooled(im))
+                {
+                    evt.target = target;
+                    target.SendEvent(evt);
+                }
+            }
             for (int i = 0; i < 3; i++) yield return null;
             InputSystem.QueueStateEvent(_keys, new KeyboardState());
             for (int i = 0; i < 3; i++) yield return null;
@@ -194,8 +209,8 @@ namespace FFXU.Runtime
             if (roomMap.State.HoldsGame || MapView.Active)
             { Finish(false, "room map was unexpectedly open before typing"); yield break; }
 
-            yield return TypeKey(Key.M, 'm');
-            yield return TypeKey(Key.Minus, '-');
+            yield return TypeKey(Key.M, KeyCode.M, 'm');
+            yield return TypeKey(Key.Minus, KeyCode.Minus, '-');
             yield return TapPad(GamepadButton.RightStick);
             yield return Tap(Key.F7);
             yield return Tap(Key.F8);
