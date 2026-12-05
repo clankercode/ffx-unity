@@ -129,6 +129,7 @@ namespace FFXU.Runtime
             _presentWaits.Add(wait);
             _workLessPresent.Add(Math.Max(0, ms - wait));
             _workStart = -1;
+            BenchProbe.EndFrame();
         }
 
         private readonly List<Timing> _timings = new();
@@ -238,6 +239,7 @@ namespace FFXU.Runtime
                 _window = _previous = Time.realtimeSinceStartupAsDouble;
                 _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
                 _allocStart = GC.GetAllocatedBytesForCurrentThread();
+                BenchProbe.On = true;
                 Debug.Log($"ffx bench: window starts in {state.World.Level} (map {state.World.Map}) at update {state.Update}");
                 if (_scene == "besaid-walk")
                 {
@@ -382,6 +384,8 @@ namespace FFXU.Runtime
                 if (timing.Samples > 0) costs.Add(new BenchCost { marker = timing.Name,
                     ms_per_frame = (double)timing.Ticks / Stopwatch.Frequency * 1000 / report.frames,
                     sampled_frames = timing.Samples, p99_ms = timing.Series!.Dist().p99 });
+            BenchProbe.On = false;
+            BenchProbe.Report(costs, report.frames);
             costs.Sort((a, b) => b.ms_per_frame.CompareTo(a.ms_per_frame));
             report.main_thread_costs = costs.ToArray();
             report.gc_gen0 = GC.CollectionCount(0) - _gc0;
