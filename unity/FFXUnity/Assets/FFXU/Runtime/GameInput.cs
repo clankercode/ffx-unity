@@ -59,6 +59,25 @@ namespace FFXU.Runtime
         private static readonly (Key, int)[] WasdArrows =
             { (Key.W, ArrowUp), (Key.A, ArrowLeft), (Key.S, ArrowDown), (Key.D, ArrowRight) };
 
+        /// <summary>
+        /// Lane B41: Third or First person is asked. Tab is then FFXU's (the camera lock), and E, Q and R press the
+        /// game's confirm, cancel and triangle (the actions C, X and V send; a rebound key's action is replaced, as
+        /// WASD's is). The game's default table binds nothing to Tab, E or R; Q is its PC button 39 (bit 0x10000000,
+        /// with A, Home and End the PC-only extras), which these modes take over as they take A for walking.
+        /// </summary>
+        internal static bool OwnModeKeys;
+        internal const int ConfirmAction = 0x2e, CancelAction = 0x2d, TriangleAction = 0x2f;
+        /// <summary>The action an own-mode key (by its scan code: E 0x12, Q 0x10, R 0x13, Tab 0x0f) sends instead of
+        /// its binding (0: nothing, Tab), or -1 when the key is not one of them.</summary>
+        internal static int OwnModeAction(int scan) => scan switch
+        {
+            0x12 => ConfirmAction,
+            0x10 => CancelAction,
+            0x13 => TriangleAction,
+            0x0f => 0,
+            _ => -1,
+        };
+
         public void Tap(int scan, double until)
         {
             if ((uint)scan > 255 || scan <= 1 || _pcCaptured) return;
@@ -226,7 +245,8 @@ namespace FFXU.Runtime
                         _blockedKeys[source] &= key.isPressed;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
-                            int scan = ActionOf(UserSettings.Current, source, false);
+                            int own = OwnModeKeys ? OwnModeAction(source) : -1;
+                            int scan = own >= 0 ? own : ActionOf(UserSettings.Current, source, false);
                             if (scan is > 1 and < 256) down[scan] = true;
                         }
                     }

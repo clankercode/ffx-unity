@@ -60,6 +60,8 @@ namespace FFXU.Runtime
         {
             _clipDir = GameSettings.Arg("ops-clip") is { } dir ? (Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir)) : null;
             _costSeconds = GameSettings.Int("ops-cost", 0);
+            // lane B41: --ops-pull-in checks the old way ("Scenery in the way: pull the camera in")
+            if (GameSettings.Flag("ops-pull-in")) CameraModes.PullInAtScenery = true;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = FrameRate;
             if (_clipDir != null) { _clip = new ClipWriter(Path.GetFullPath(_clipDir)); StartCoroutine(ClipFrames()); }
@@ -220,8 +222,14 @@ namespace FFXU.Runtime
             yield return Seconds(1, "back to Game from Free");
             Verdict(State!.Update > still + 10 && !Host.Game!.IsPaused, $"leaving Free, the game runs on from update {still} (now {State.Update})");
 
+            // ---- lane B41: E/Q/R, Tab's camera lock at a talk with a choice (the save sphere next to the start) ----
+            yield return LockAndKeys(modes);
+            if (_finish) yield break;
+
             // ---- 4. Third and First person: follow, and forward walks away from the camera ----
             yield return Walk(modes, CameraMode.Third, "third");
+            if (_finish) yield break;
+            if (!CameraModes.PullInAtScenery) yield return SeeThrough(modes);
             if (_finish) yield break;
             yield return Walk(modes, CameraMode.First, "first");
             if (_finish) yield break;
@@ -340,7 +348,12 @@ namespace FFXU.Runtime
                     mostIn = Mathf.Max(mostIn, modes.BoomPulledIn);
                     Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: {0}: around at {1}°: boom pulled in {2:F0} units, scenery in the way: {3}", tag, i * 45, modes.BoomPulledIn, hidden));
                 }
-                Verdict(blocked == 0, $"{tag}: looking all around, the room never stood between the camera and the leader ({blocked} of 8 directions blocked; the boom pulled in up to {mostIn:F0} units)");
+                // lane B41: with "Scenery in the way: see through" (the default) the room may stand in the way, faded;
+                // the see-through stage judges that. Pulled in, it must never stand there.
+                if (CameraModes.PullInAtScenery)
+                    Verdict(blocked == 0, $"{tag}: looking all around, the room never stood between the camera and the leader ({blocked} of 8 directions blocked; the boom pulled in up to {mostIn:F0} units)");
+                else
+                    Debug.Log($"ffx selftest ops-cameras: {tag}: looking all around, see-through: the room stood in the way in {blocked} of 8 directions (faded, judged by the see-through stage); the boom pulled in up to {mostIn:F0} units");
             }
             modes.OrbitYaw = bestYaw;
             _clip?.Start(tag, 240);
@@ -392,6 +405,237 @@ namespace FFXU.Runtime
             modes.Ask(CameraMode.Game);
             yield return Seconds(.8, $"{tag}: back to Game");
             if (mode == CameraMode.First) Verdict(modes.HiddenRenderers == 0, "first: the leader's model shows again in Game");
+        }
+
+        // ---- lane B41 ---------------------------------------------------------------------------------------------------
+
+        private Mouse? _mouse;
+
+        /// <summary>
+        /// Lane B41's keys and the camera lock, at the save sphere developer save 7 starts beside (a plain line, then a
+        /// choice): E, Q and R reach the game as its confirm, cancel and triangle actions (and never as E, Q or R); Tab
+        /// turns the lock on and the line says so; lock on keeps Third person through the talk with the cursor locked;
+        /// lock off gives way to the game's camera and frees the cursor at the choice, which is answered with the mouse.
+        /// </summary>
+        private IEnumerator LockAndKeys(CameraModes modes)
+        {
+            modes.Ask(CameraMode.Third);
+            yield return Seconds(1.2, "b41: third person before the keys");
+            Verdict(modes.Drawn == CameraMode.Third && GameInput.OwnModeKeys, $"b41: Third person drawn, its own keys on ({modes.Drawn}, waiting on {modes.Suspended})");
+            if (_finish) yield break;
+            // the distance: a third of the old boom, and the row reaches 10×
+            float zoom = modes.Zoom;
+            modes.Zoom = 1;
+            yield return Seconds(.8, "b41: the boom at 1×");
+            var cam = StateView3D.ClassicCamera!;
+            float boom = (cam.transform.position - modes.Pivot).magnitude / Mathf.Max(1, modes.LeaderHeight);
+            Verdict(boom > 2.4f && boom < 3.4f, $"b41: the boom at 1× is {boom:F2} leader heights (3.2 asked, less where the floor's edge or the floor below holds it)");
+            float z = 1;
+            for (int i = 0; i < 40; i++) z = ThirdPersonView.StepZoom(z, 1);
+            Verdict(z == ThirdPersonView.MaxZoom && ThirdPersonView.MaxZoom == 10, $"b41: the distance row steps up to {z:F2}×");
+            modes.Zoom = zoom;
+            // E, Q and R in an own mode: the game's confirm, cancel and triangle actions, never the letters' own codes.
+            // Pressed while the field has the control: confirm talks to the save sphere (wanted next), cancel and the
+            // menu button are tried after the talk.
+            var sent = new int[256];
+            Array.Copy(GameInput.PressesSent, sent, 256);
+            yield return Tap(Key.R, 3);
+            yield return Seconds(.6, "b41: R pressed");
+            bool menu = State!.Menus.MainMask != 0;
+            Verdict(GameInput.PressesSent[GameInput.TriangleAction] > sent[GameInput.TriangleAction] && GameInput.PressesSent[0x13] == sent[0x13],
+                $"b41: R reached the game as triangle (V presses {GameInput.PressesSent[GameInput.TriangleAction] - sent[GameInput.TriangleAction]}, R's own {GameInput.PressesSent[0x13] - sent[0x13]}; field menu open: {menu})");
+            Shot("b41-r-menu");
+            yield return Tap(Key.Q, 3);
+            yield return Seconds(1.2, "b41: Q pressed");
+            Verdict(GameInput.PressesSent[GameInput.CancelAction] > sent[GameInput.CancelAction] && GameInput.PressesSent[0x10] == sent[0x10],
+                $"b41: Q reached the game as cancel (X presses {GameInput.PressesSent[GameInput.CancelAction] - sent[GameInput.CancelAction]}, Q's own {GameInput.PressesSent[0x10] - sent[0x10]}; field menu open after: {State!.Menus.MainMask != 0})");
+            // close whatever is left of the menu before the talk
+            for (int i = 0; i < 6 && !_finish && State!.Menus.MainMask != 0; i++) { yield return Tap(Key.Q, 3); yield return Seconds(.5, "b41: closing the field menu"); }
+            yield return Seconds(1, "b41: back in the field");
+            if (_finish) yield break;
+
+            // Tab: the lock on, and the line that says so
+            bool lockWas = CameraModes.CameraLocked;
+            yield return Tap(Key.Tab, 3);
+            yield return Frames(2);
+            Verdict(CameraModes.CameraLocked != lockWas && CameraNotice.Shown.Contains(CameraModes.CameraLocked ? "Camera locked" : "Camera follows"),
+                $"b41: Tab turned the camera lock {(CameraModes.CameraLocked ? "on" : "off")} and the line says \"{CameraNotice.Shown}\"; no Tab reached the game ({GameInput.PressesSent[0x0f] - sent[0x0f]})");
+            if (!CameraModes.CameraLocked) CameraModes.SetLock(true);
+            Verdict(GameInput.PressesSent[0x0f] == sent[0x0f], "b41: Tab never reached the game");
+            Shot("b41-tab-notice");
+
+            // lock on: E talks to the save sphere; Third person stays through the talk, the cursor locked at its choice
+            int confirms = GameInput.PressesSent[GameInput.ConfirmAction];
+            yield return Tap(Key.E, 3);
+            Verdict(GameInput.PressesSent[GameInput.ConfirmAction] > confirms && GameInput.PressesSent[0x12] == sent[0x12],
+                $"b41: E reached the game as confirm (C presses {GameInput.PressesSent[GameInput.ConfirmAction] - confirms}, E's own {GameInput.PressesSent[0x12] - sent[0x12]})");
+            bool talked = false, held = true;
+            double until = Time.realtimeSinceStartupAsDouble + 8;
+            while (!_finish && Time.realtimeSinceStartupAsDouble < until)
+            {
+                Progress("b41 lock on: waiting for the talk's choice");
+                var st = State!;
+                if (!st.World.PlayerControl) talked = true;
+                if (talked && modes.Drawn != CameraMode.Third && !st.World.Battle && !MenuOver(st)) held = false;
+                if (UI.Ui.Instance?.Messages?.Choices != null) break;
+                // the plain line before the choice: confirm it with E, as a player would
+                if (talked && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && Time.frameCount % 20 == 0) yield return Tap(Key.E, 3);
+                yield return null;
+            }
+            bool choiceUp = UI.Ui.Instance?.Messages?.Choices != null;
+            Verdict(talked && choiceUp, $"b41: E talked to the save sphere (talk: {talked}, its choice up: {choiceUp})");
+            if (_finish) yield break;
+            yield return Frames(3);
+            Verdict(held && modes.Drawn == CameraMode.Third, $"b41 lock on: Third person held through the talk ({modes.Drawn}, waiting on: {modes.Suspended})");
+            Verdict(Cursor.lockState == CursorLockMode.Locked && !modes.CursorFreed, $"b41 lock on: the cursor stays locked at the choice ({Cursor.lockState})");
+            Shot("b41-lock-on-choice");
+            // answer with Q (cancel: the save sphere's "no" path) and wait for the control
+            yield return AnswerAndWait(Key.Q, "b41 lock on");
+            if (_finish) yield break;
+
+            // lock off: the talk gives way to the game's camera, the choice frees the cursor, the mouse answers it
+            yield return Tap(Key.Tab, 3);
+            Verdict(!CameraModes.CameraLocked, "b41: Tab turned the camera lock off");
+            yield return Seconds(1.2, "b41 lock off: settling");
+            yield return Tap(Key.E, 3);
+            talked = false;
+            bool gaveWay = false;
+            until = Time.realtimeSinceStartupAsDouble + 8;
+            while (!_finish && Time.realtimeSinceStartupAsDouble < until)
+            {
+                Progress("b41 lock off: waiting for the talk's choice");
+                var st = State!;
+                if (!st.World.PlayerControl) talked = true;
+                if (talked && modes.Drawn == CameraMode.Game) gaveWay = true;
+                if (UI.Ui.Instance?.Messages?.Choices != null) break;
+                if (talked && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && Time.frameCount % 20 == 0) yield return Tap(Key.E, 3);
+                yield return null;
+            }
+            var choices = UI.Ui.Instance?.Messages?.Choices;
+            Verdict(talked && gaveWay && choices != null, $"b41 lock off: the talk gave way to the game's camera (talk {talked}, gave way {gaveWay}, choice up {choices != null}; drawn {modes.Drawn}: {modes.Suspended})");
+            if (_finish || choices == null) yield break;
+            yield return Frames(3);
+            // the cursor is freed at the choice only while the own mode would have it: with the game's camera drawn the
+            // cursor is not locked anyway, so both read "free"
+            Verdict(Cursor.lockState == CursorLockMode.None, $"b41 lock off: the cursor is free at the choice ({Cursor.lockState})");
+            Shot("b41-lock-off-choice");
+            // click the last row with a virtual mouse (the save sphere's last choice leaves without saving)
+            int rows = choices.ShownRows, target = Math.Max(0, rows - 1);
+            var bound = choices.RowBound(target);
+            var root = choices.Root.panel.visualTree.worldBound;
+            var at = new Vector2(bound.center.x * Screen.width / root.width, Screen.height - bound.center.y * Screen.height / root.height);
+            _mouse ??= InputSystem.AddDevice<Mouse>();
+            _mouse.MakeCurrent();
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = at });
+            yield return Frames(4);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = at, buttons = 1 });
+            yield return Frames(3);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = at });
+            Debug.Log($"ffx selftest ops-cameras: b41: clicked row {target} of {rows} (\"{choices.RowText(target)}\") at {at:F0}");
+            bool answered = false;
+            until = Time.realtimeSinceStartupAsDouble + 8;
+            while (!_finish && Time.realtimeSinceStartupAsDouble < until)
+            {
+                Progress("b41 lock off: waiting for the click to answer the choice");
+                if (UI.Ui.Instance?.Messages?.Choices == null) { answered = true; break; }
+                yield return null;
+            }
+            Verdict(answered, "b41 lock off: the mouse answered the choice");
+            yield return AnswerAndWait(Key.Q, "b41 lock off");
+            if (_finish) yield break;
+            yield return Seconds(1.2, "b41: back in the field");
+            Verdict(modes.Drawn == CameraMode.Third && Cursor.lockState == CursorLockMode.Locked, $"b41: after the talk Third person is back with the cursor locked ({modes.Drawn}, {Cursor.lockState})");
+            modes.Ask(CameraMode.Game);
+            yield return Seconds(.6, "b41: back to Game");
+            Verdict(!GameInput.OwnModeKeys, "b41: in Game, E/Q/R/Tab are the game's again");
+        }
+
+        private static bool MenuOver(Api.Snapshot s) => s.Menus.MainMask != 0 || s.World.MapChange || s.World.SceneLoading;
+
+        /// <summary>Gets out of a talk: <paramref name="key"/> (cancel) on any choice, E on any plain line, until the
+        /// player has the control again; fails after a few seconds without it.</summary>
+        private IEnumerator AnswerAndWait(Key key, string tag)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + 15;
+            while (!_finish)
+            {
+                var st = State!;
+                Progress($"{tag}: leaving the talk");
+                if (st.World.PlayerControl && st.Messages.Count == 0) break;
+                if (st.World.PlayerControl && !UI.CutsceneSkip.HasChoice(st) && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) < 0) break;
+                if (Time.realtimeSinceStartupAsDouble > until) { Finish(false, $"{tag}: the talk did not end in 15 s"); yield break; }
+                yield return Tap(UI.CutsceneSkip.HasChoice(st) ? key : Key.E, 3);
+                yield return Seconds(.4, $"{tag}: leaving the talk");
+            }
+        }
+
+        /// <summary>
+        /// Lane B41's see-through: Third person turned all around the leader; where the room stands between the camera
+        /// and the leader's chest the boom is not pulled in, the fade is on, and the chest's pixels differ from the same
+        /// frame drawn with the fade off (so the leader shows through what is in the way). Pictures of both, both looks
+        /// by the run's <c>--look</c>.
+        /// </summary>
+        private IEnumerator SeeThrough(CameraModes modes)
+        {
+            modes.Ask(CameraMode.Third);
+            yield return Seconds(1.2, "b41 see-through: third person");
+            double waitRoom = Time.realtimeSinceStartupAsDouble + 4.5;
+            while (!modes.RoomCollidersReady && Time.realtimeSinceStartupAsDouble < waitRoom) { Progress("b41 see-through: baking the room's colliders"); yield return null; }
+            var cam = StateView3D.ClassicCamera!;
+            float gameYaw = Mathf.Atan2(modes.GameForward.x, modes.GameForward.y) * Mathf.Rad2Deg;
+            float zoom = modes.Zoom;
+            // farther out, so more of the room comes between
+            modes.Zoom = 2.5f;
+            int blocked = 0, seen = 0;
+            float mostIn = 0;
+            for (int i = 0; i < 16 && !_finish; i++)
+            {
+                modes.OrbitYaw = gameYaw + i * 22.5f;
+                yield return Seconds(.5, $"b41 see-through: around at {i * 22.5f:F0}°");
+                mostIn = Mathf.Max(mostIn, modes.BoomPulledIn);
+                if (!modes.SceneryHit(cam, out var hit)) continue;
+                blocked++;
+                // the chest on the screen, against the same frame with the fade off
+                var chest = cam.WorldToScreenPoint(modes.Chest);
+                if (chest.z <= 0) continue;
+                var on = Grab(cam, chest);
+                CameraModes.SeeThroughForTest = false;
+                var off = Grab(cam, chest);
+                CameraModes.SeeThroughForTest = true;
+                float diff = 0;
+                for (int k = 0; k < on.Length; k++) diff += Mathf.Abs(on[k].r - off[k].r) + Mathf.Abs(on[k].g - off[k].g) + Mathf.Abs(on[k].b - off[k].b);
+                diff /= on.Length;
+                bool through = diff > .02f;
+                if (through) seen++;
+                Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through: at {0:F0}°: the room at {1:F0} units from the camera, boom pulled in {2:F1}, fade {3}, chest pixels differ by {4:F3} with the fade off",
+                    i * 22.5f, (hit - cam.transform.position).magnitude, modes.BoomPulledIn, SeeThroughFade.On, diff));
+                if (blocked <= 3) { Shot($"b41-see-through-{i * 22.5f:000}"); yield return Frames(2); CameraModes.SeeThroughForTest = false; yield return Frames(1); Shot($"b41-see-through-{i * 22.5f:000}-off"); yield return Frames(2); CameraModes.SeeThroughForTest = true; }
+            }
+            modes.Zoom = zoom;
+            Verdict(mostIn < .01f, $"b41 see-through: the boom was never pulled in at scenery (at most {mostIn:F2} units)");
+            Verdict(blocked == 0 || seen == blocked, $"b41 see-through: the leader's chest shows through the room in every blocked view ({seen} of {blocked} of 16 views blocked)");
+            if (blocked == 0) Debug.Log("ffx selftest ops-cameras: b41 see-through: nothing stood in the way here (no view to judge)");
+        }
+
+        /// <summary>A 9×9 block of the world camera's picture around a screen point, rendered now.</summary>
+        private static Color[] Grab(Camera cam, Vector3 at)
+        {
+            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 24, RenderTextureFormat.ARGB32);
+            var was = cam.targetTexture;
+            cam.targetTexture = rt;
+            cam.Render();
+            cam.targetTexture = was;
+            var prev = RenderTexture.active;
+            RenderTexture.active = rt;
+            int x = Mathf.Clamp((int)at.x - 4, 0, rt.width - 9), y = Mathf.Clamp((int)at.y - 4, 0, rt.height - 9);
+            var tex = new Texture2D(9, 9, TextureFormat.RGBA32, false);
+            tex.ReadPixels(new Rect(x, y, 9, 9), 0, 0);
+            tex.Apply();
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(rt);
+            var px = tex.GetPixels();
+            Destroy(tex);
+            return px;
         }
 
         private IEnumerator Cost(CameraModes modes, string tag)

@@ -1,5 +1,6 @@
 // FFXU (lane B26, ops-cameras): the drawn room's own triangles as colliders, so the third-person camera stops in front
-// of plants, rocks and overhangs that the walk mesh's walls don't hold.
+// of plants, rocks and overhangs that the walk mesh's walls don't hold (lane B41: when "Scenery in the way" is "Pull the
+// camera in"; see-through, the default, uses them only for the self-check).
 #nullable enable
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -103,6 +104,20 @@ namespace FFXU.Runtime.Cameras
             Physics.queriesHitBackfaces = true;
             bool hit = Physics.Linecast(from, to, Mask, QueryTriggerInteraction.Ignore);
             Physics.queriesHitBackfaces = backfaces;
+            return hit;
+        }
+
+        /// <summary>The room's first point on the line from <paramref name="from"/> to <paramref name="to"/> (for the
+        /// self-check: what the see-through fade must open).</summary>
+        internal bool FirstHit(Vector3 from, Vector3 to, out Vector3 point)
+        {
+            point = default;
+            if (!Ready || _made.Count == 0) return false;
+            bool backfaces = Physics.queriesHitBackfaces;
+            Physics.queriesHitBackfaces = true;
+            bool hit = Physics.Linecast(from, to, out var at, Mask, QueryTriggerInteraction.Ignore);
+            Physics.queriesHitBackfaces = backfaces;
+            if (hit) point = at.point;
             return hit;
         }
 
