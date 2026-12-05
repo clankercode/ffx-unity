@@ -7,6 +7,8 @@ using System.Text;
 using FFXU.Api;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime.UI.Battle
 {
@@ -14,7 +16,9 @@ namespace FFXU.Runtime.UI.Battle
     /// Lane B52's live check, <c>--selftest-battle-cameras --devsave=7 --battle=6,0,0</c> (the flag turns the toolbar on
     /// for the run). It waits for the battle's command window and its camera list, then:
     /// <list type="bullet">
-    /// <item><b>Learn:</b> steps through every camera with the toolbar's own step and checks each one shows;</item>
+    /// <item><b>Learn:</b> steps through every camera and checks each one shows: the first step through the key and
+    /// the second through the pad's L3, each pressed on a device the check adds, then the rest with the toolbar's own
+    /// step;</item>
     /// <item><b>Verify:</b> steps round again (auto, then every camera). Every place is known by now, so each shot is
     /// checked against where it stood before, by the module, by the state API's camera and by the camera the scene
     /// draws: the game's camera follows.</item>
@@ -45,6 +49,14 @@ namespace FFXU.Runtime.UI.Battle
         private double _started, _readySince = -1, _readyAt = -1, _updateAt, _stepAt, _nextTap, _tapAt, _holdUntil, _actionAt = -1, _actionEnd, _backAt = -1;
         /// <summary>A camera arrived and its picture waits until the shot has shown through the hold.</summary>
         private bool _shotDue;
+        /// <summary>
+        /// Devices the check adds so that its first two steps go through the key and the pad's L3 as a player's would
+        /// (the toolbar's own check each frame reads them). Each is removed as soon as its step has arrived.
+        /// </summary>
+        private Keyboard? _testKeys;
+        private Gamepad? _testPad;
+        /// <summary>Steps that arrived after the key or the pad's L3 was pressed on a device the check added.</summary>
+        private int _byDevice;
         private float _drawnMin = float.MaxValue, _drawnMax;
         private uint _lastUpdate, _restores;
         private string _lastKey = "", _shotDir = "", _clipDir = "", _tag = "", _look = "remastered", _menuSeen = "";
@@ -220,7 +232,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (!Settled(s, c, verify)) return false;
                 Snap(hud);
                 _want = d == 0 ? BattleCameraBar.Auto : BattleCameraBar.Stepped(_pick, c.Shots.Count, d);
-                bar.Step(host.Game, d);
+                if (!AskedByDevice()) bar.Step(host.Game, d);
                 _asked = true;
                 return false;
             }
@@ -232,11 +244,42 @@ namespace FFXU.Runtime.UI.Battle
             }
             Arrived(s, c, bar, verify);
             if (_finish) return false;
+            if (_testKeys != null || _testPad != null) { _byDevice++; DropDevices(); }
             _pick = _want;
             _asked = false;
             _shotDue = _shotDir.Length > 0 && _want >= 0;
             _holdUntil = now + HoldSeconds;
             return true;
+        }
+
+        /// <summary>
+        /// In Learn, the first step is asked by the key and the second by the pad's L3, each pressed on a device the
+        /// check adds: the toolbar's own check each frame has to read it and step, as it does for a player. True when
+        /// this step is one of those.
+        /// </summary>
+        private bool AskedByDevice()
+        {
+            if (_phase != Phase.Learn || _count > 1) return false;
+            var key = FfxuKeys.KeyOf(FfxuAction.CameraNext);
+            if (_count == 0)
+            {
+                if (key == Key.None) return false;
+                _testKeys = InputSystem.AddDevice<Keyboard>();
+                InputSystem.QueueStateEvent(_testKeys, new KeyboardState(key));
+            }
+            else
+            {
+                _testPad = InputSystem.AddDevice<Gamepad>();
+                InputSystem.QueueStateEvent(_testPad, new GamepadState().WithButton(GamepadButton.LeftStick));
+            }
+            return true;
+        }
+
+        /// <summary>The devices the check added, let go: the key and the button released, and each device removed.</summary>
+        private void DropDevices()
+        {
+            if (_testKeys is { } keys) { InputSystem.QueueStateEvent(keys, new KeyboardState()); InputSystem.RemoveDevice(keys); _testKeys = null; }
+            if (_testPad is { } pad) { InputSystem.QueueStateEvent(pad, new GamepadState()); InputSystem.RemoveDevice(pad); _testPad = null; }
         }
 
         /// <summary>The camera asked for shows, and the toolbar says so.</summary>
@@ -461,7 +504,8 @@ namespace FFXU.Runtime.UI.Battle
                 + $"; the attack took {(_actionEnd - _actionAt).ToString("F1", CultureInfo.InvariantCulture)} s"
                 + $" with its own camera {(_actionCamera ? "showing meanwhile" : "not seen")}"
                 + $"; camera {_held + 1} was back {Math.Max(0, _backAt - _actionEnd).ToString("F2", CultureInfo.InvariantCulture)} s after it ended"
-                + "; auto restored the game's own camera (restores +1); a step works again";
+                + "; auto restored the game's own camera (restores +1); a step works again"
+                + (_byDevice > 0 ? $"; {_byDevice} step(s) came from the key and the pad's L3 pressed on devices the check added" : "");
             _clipOn = false;
             if (_clip != null) { _finish = true; StartCoroutine(DrainAndFinish(summary)); return; }
             Finish(true, summary + SummaryShots());
@@ -625,6 +669,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_finish) return;
             _finish = true;
+            DropDevices();
             _phase = Phase.Done;
             Debug.Log($"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-battle-cameras: {why})");
             Application.Quit(ok ? 0 : 1);

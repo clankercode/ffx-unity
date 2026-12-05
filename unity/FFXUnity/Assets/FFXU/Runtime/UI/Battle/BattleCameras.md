@@ -142,8 +142,9 @@ none, so the row sits on the Game page with the other battle rules.
 `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (`BattleCameraSelfTest.cs`; the flag turns the toolbar on for the
 run) plays it on the game:
 
-1. **Learn:** steps through every camera with the toolbar's own step and checks each shows, and that the toolbar says
-   which one is on.
+1. **Learn:** steps through every camera and checks each shows, and that the toolbar says which one is on. The first
+   step comes from the key and the second from the pad's L3, each pressed on a device the check adds (the toolbar's own
+   check each frame has to read it, as it does for a player); the rest from the toolbar's own step.
 2. **Verify:** steps round again (auto, then every camera). Every place is known by now, so each shot is checked against
    where it was learned, by the module, by the state API's camera and by the camera the scene draws: the game's camera
    follows, and moved as the game's did.
