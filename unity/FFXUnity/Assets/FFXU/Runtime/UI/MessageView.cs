@@ -28,6 +28,18 @@ namespace FFXU.Runtime.UI
             _windows.TryGetValue(id, out var w) && w.Shown ? w.Panel.resolvedStyle.opacity : -1;
         /// <summary>For the checks: how far the game has opened window <paramref name="id"/> (0..1; -1 unknown).</summary>
         internal float OpennessForTest(int id) => _windows.TryGetValue(id, out var w) && w.Shown ? w.Openness : -1;
+        /// <summary>For the checks: the drawn panel box and viewport size for window <paramref name="id"/>.</summary>
+        internal bool BoundsForTest(int id, out Rect panel, out Vector2 view)
+        {
+            if (_windows.TryGetValue(id, out var w) && w.Shown)
+            {
+                panel = w.Panel.layout;
+                view = w.Root.layout.size;
+                return true;
+            }
+            panel = default; view = default;
+            return false;
+        }
 
         internal MessageView(VisualElement root, Ui ui)
         {
