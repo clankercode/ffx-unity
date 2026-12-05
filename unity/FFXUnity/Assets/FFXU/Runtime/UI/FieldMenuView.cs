@@ -19,6 +19,8 @@ namespace FFXU.Runtime.UI
         private readonly List<bool> _enabled = new();
         private readonly SphereGridView _grid;
         private uint _mask;
+        private bool _main;
+        private int _section;
         internal MenuList Choices => _choices;
 
         internal FieldMenuView(VisualElement root, Ui ui)
@@ -35,6 +37,9 @@ namespace FFXU.Runtime.UI
             _detailText = Ui.Label(_detail); _rows = ui.Menu(_detail, "field-detail-rows");
             _grid = new SphereGridView(root);
             Ui.Show(_detail, false); Ui.Show(_menu, false); Ui.Show(_party, false);
+            // lane B29: a row drives the game only while the game's own menu is up (its mask), not whenever drawn
+            _choices.GameMenuOpen = () => _main;
+            _rows.GameMenuOpen = () => _section != 0;
         }
 
         internal void Render(Snapshot s, UiText text)
@@ -50,6 +55,8 @@ namespace FFXU.Runtime.UI
             _grid.Render(s, text, bit == 19);
             Ui.Show(_party, main && bit == 0); Ui.Show(_menu, main && bit == 0);
             Ui.Show(_detail, bit != 0 && bit != 19);
+            _main = main && bit == 0;
+            _section = bit != 19 ? bit : 0;
             if (!main && bit == 0 || bit == 19) return;
             _members.Clear();
             Span<bool> seen = stackalloc bool[256]; seen.Clear();
