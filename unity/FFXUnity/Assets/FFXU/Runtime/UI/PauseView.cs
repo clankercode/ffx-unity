@@ -340,19 +340,21 @@ namespace FFXU.Runtime.UI
             var p = Gamepad.current;
             bool escape = k?.escapeKey.wasPressedThisFrame == true;
             bool view = p?.selectButton.wasPressedThisFrame == true;
-            bool settings = FfxuKeys.Pressed(k, FfxuAction.Settings);
+            bool settings = _open ? FfxuKeys.Pressed(k, FfxuAction.Settings) : FfxuKeys.PressedFree(host, k, FfxuAction.Settings);
             if (!_open)
             {
                 if (Ui.Instance?.Cloister is { } cloister && cloister.ReadInput(host, game)) return;
+                bool screenBlocked = host.Captured || FfxuKeys.TextFieldFocused();
                 // the mouse's back button backs out of the game's own menus (the field menu, shops, save screens, the
                 // sphere grid) as X does; outside them it does nothing (it never opens this menu)
-                if (PcMenuRouting.MouseBack && PcMenuRouting.Route(host.View.Current, host.Captured) == EscapeRoute.GameBack)
+                if (PcMenuRouting.MouseBack && PcMenuRouting.Route(host.View.Current, screenBlocked) == EscapeRoute.GameBack)
                 { host.TapUpdates(PcMenuRouting.CancelScan, 2); return; }
-                if (escape && _skip.Active) { CancelSkip(game, CutsceneSkip.StopReason.UserCancel); return; }
+                if (escape && !FfxuKeys.IsKeyBlocked(k, Key.Escape) && _skip.Active) { CancelSkip(game, CutsceneSkip.StopReason.UserCancel); return; }
                 if (k != null && !SelfEnding) SpeedHotkeys(host, game, k);
+                if (escape && FfxuKeys.IsKeyBlocked(k, Key.Escape)) escape = false;
                 if (!(escape || view || settings) || !_warm) return;
                 if (settings && PcMenuRouting.Claimed) return; // the claiming screen still reads its keys
-                var route = settings ? EscapeRoute.OpenSettings : PcMenuRouting.Route(host.View.Current, host.Captured);
+                var route = settings ? EscapeRoute.OpenSettings : PcMenuRouting.Route(host.View.Current, screenBlocked);
                 if (escape && route == EscapeRoute.GameBack) { host.TapUpdates(PcMenuRouting.CancelScan, 2); return; }
                 if (route is not (EscapeRoute.OpenMenu or EscapeRoute.OpenSettings)) return;
                 if (!settings && !escape && !PcMenuRouting.PadOpens(route)) return;
@@ -397,12 +399,12 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void SpeedHotkeys(GameHost host, FfxGame game, Keyboard k)
         {
+            if (!FfxuKeys.HotkeysFree(host) || game == null || PcMenuRouting.Claimed) return;
             bool chord = GameInput.SpeedChord(k);
-            if (chord && k.rightArrowKey.wasPressedThisFrame) { TriggerCutsceneSkip(host, game); return; }
-            int step = FfxuKeys.Pressed(k, FfxuAction.SpeedDown) || chord && k.downArrowKey.wasPressedThisFrame ? -1
-                : FfxuKeys.Pressed(k, FfxuAction.SpeedUp) || chord && k.upArrowKey.wasPressedThisFrame ? 1 : 0;
-            if (step == 0 || host.Captured || game == null || PcMenuRouting.Claimed) return;
-            if (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0) return;
+            if (chord && k.rightArrowKey.wasPressedThisFrame && !FfxuKeys.IsKeyBlocked(k, Key.RightArrow)) { TriggerCutsceneSkip(host, game); return; }
+            int step = FfxuKeys.PressedFree(host, k, FfxuAction.SpeedDown) || chord && k.downArrowKey.wasPressedThisFrame && !FfxuKeys.IsKeyBlocked(k, Key.DownArrow) ? -1
+                : FfxuKeys.PressedFree(host, k, FfxuAction.SpeedUp) || chord && k.upArrowKey.wasPressedThisFrame && !FfxuKeys.IsKeyBlocked(k, Key.UpArrow) ? 1 : 0;
+            if (step == 0) return;
             if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.UserCancel);
             StepSpeed(game, step);
         }
@@ -447,9 +449,6 @@ namespace FFXU.Runtime.UI
             Shown(_speedNotice, true);
             _speedNoticeUntil = Time.realtimeSinceStartupAsDouble + SpeedNoticeSeconds;
         }
-        /// <summary>The game's name entry (menu slot 0xe): its keys are letters, not FFXU's.</summary>
-        private const uint NameEntryMask = 0x4000;
-
         /// <summary>The open menu's response to one frame's presses (no device or game access: testable).</summary>
         internal void HandleOpenInput(in MenuKeys i)
         {

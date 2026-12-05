@@ -114,8 +114,7 @@ namespace FFXU.Runtime.Looks
 
         private void Update()
         {
-            if (GameHost.Instance is { Focused: false }) return;
-            if (FfxuKeys.Pressed(FfxuAction.LookToggle)) LiveLook.Toggle("F7");
+            if (FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.LookToggle, allowPcMenu: true)) LiveLook.Toggle("F7");
         }
     }
 }

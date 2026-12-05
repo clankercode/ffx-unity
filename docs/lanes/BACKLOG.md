@@ -63,8 +63,17 @@ entry, move it into that lane's brief and delete it here.
   - **Keyboard and pad:** lane B72 `graph-keys` (agy), **landed bdbfee3** (owner check 68; Opus-high review fixed 3:
     pad R3 also opened the room map → RB/R1, `-` zoom also flipped the FPS display → PageUp/PageDown + numpad, the
     hover card rebuilt every frame while panning, 5.87 → 1.73 KB/frame). Arrows reach all 329 rooms both ways. Left:
-    the hotkey readers ignore input capture (lane B74 `hotkey-capture`); pad-only search can't type a query; a typed
-    search is checked by hand only; the hint line unseen at 16:9 wide and in Remastered.
+    pad-only search can't type a query; a typed search is checked by hand only; the hint line unseen at 16:9 wide and
+    in Remastered.
+  - **Hotkeys quiet under capture and text focus:** lane B74 `hotkey-capture` (agy), **landed 523c84bf** (owner check
+    70; Opus-high review fixed 1: a captor letting go, the loading screen included, blocked the game's own held keys,
+    so a direction held through a room change stopped walking; probe `--hotkey-walk-through` 0.0 → 45.8 units). One
+    gate in `FfxuKeys.cs`, 16 readers guarded; 0.046 µs a call, 0 B. Left:
+    - Real typing is unproved headless: UI Toolkit in the player reads the OS's keyboard events, so InputSystem text
+      leaves the search empty. Owner check 70 covers the room graph search, the Atel search and name entry (`0x4000`).
+    - After B73 `atel-breaks` lands: run the Atel self-test and press F9 and R3 on a line (frame times and the room
+      map must stay shut).
+    - New `UIDocument`s with text fields must call `FfxuKeys.WatchTextFocus`; new hotkey readers use `PressedFree`.
 - **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
   (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
   rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8
@@ -91,6 +100,13 @@ entry, move it into that lane's brief and delete it here.
   - A `ModdingTests` case with a 100 ms wall-clock budget (`Stopwatch`, ModdingTests.cs:311/355) failed once under
     machine load during B74's EditMode run (2026-12-06), then passed. Count steps or instructions instead of time, or
     widen the budget.
+
+- **IL2CPP for the Linux and Windows players** (lane B71 `frame-audit`, 2026-12-06). The players run on Mono (only
+  the Mono Linux module is installed), and the update-frame spike is plain C# loops over bones, vertices and cloth
+  points (`docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Install the Linux IL2CPP module, build both
+  players with it, bench every scene on x-left (`--exclusive`) against the Mono build, and check that the native
+  plug-in calls, Lua mods and reflection-based settings survive code stripping (`link.xml`). Expected the biggest
+  single cut to each update frame's work. Owner files: the build settings and `tools/unity.sh`'s build step.
 
 ## Battle UI
 
@@ -826,7 +842,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     on the player loop, not the lagged counter) and warm or spread what it builds.
   - The wipe view: designed in `docs/dev-tools.md`, not built.
   - Settings › Game rows for remaster parts (KO'd fighters, Item pickups) should say "(Classic look)" in Classic.
-  - F7 while Settings › Controls waits for a key bind (B74 hotkey-capture).
+  - F7 while Settings › Controls waits for a key bind: done by B74 hotkey-capture (523c84bf).
   - R10 falling water must follow F7 (`LiveLook.Classic` / `Changed`) when it lands.
 - **Upscaling and anti-aliasing that work** (from B7's review, 2026-12-04). B7 hid its Upscaling and
   Anti-aliasing rows because neither worked: StateView3D turns camera post-processing off, which URP's FXAA, SMAA,
@@ -850,6 +866,31 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   lies and runs back to its spot before the game needs it. Remastered only, with a setting to turn it off; the game's
   outcomes and timing are unchanged. Brief: `briefs/R5-ragdolls.md`. Next lane when fewer than 8 agents are running,
   after battle-ui's slice 2 (it shares the target marker).
+
+- **Frame-audit follow-ups: the update-frame spike** (lane B71 `frame-audit`, 2026-12-06; numbers and method in
+  `docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Every scene is bound by the main thread. The frames
+  that take a game update carry 7.5-9 ms of work after B71's two fixes; the frames between carry about 3 ms. Ranked by
+  gain:
+  1. Effects capture rebuild, about 2 ms of each update frame in effect-heavy rooms
+     (`Effects/EffectDrawView.Rendering.cs`): read and build on a worker or job, upload only on the main thread; merge
+     `Sanitise` into the build loop.
+  2. Character posing, 1-2 ms of each update frame (`StateView3D.cs`, BoneDriver): work out the next update's locals
+     on the frames between, or a Burst job over all characters.
+  3. Blob shadows, 0.45-0.5 ms of every Classic frame at kami01 (`Look/GroundShadows/GroundShadowView.cs`): keep each
+     caster's bone transforms once per model, read only the bones the shape uses, rebuild only on an update or a move.
+  4. Remastered room change: `FoliageRuntime` room set-up takes 61 ms in one frame (`Look/Foliage/FoliageRuntime.cs`,
+     `SetRoom`), next to 60-103 ms of async continuations. Spread it over frames or do it behind the load.
+  5. Map objects placed every frame (`StateView3D.cs`, `UpdateObjects`, 0.17 ms a frame at Besaid; 43 of 73 parts
+     never move): skip a part whose matrix hasn't changed.
+  6. `GameStateView.Actors()` rebuilt for each caller (`GameStateView.cs`, 0.06 ms a frame): cache it per frame.
+
+  **Landed 8fa8f738** (lane B71, Opus; agy review: land with follow-ups, 2 review commits: an EditMode test that
+  the bone-past reuse matches a recompute, and the bench now says "unavailable" for per-frame GC on Mono, where it
+  read a false 0.0). Review re-measure, Classic kami01 on x-left: 221.6 → 237.1 fps, work p99 10.50 → 8.27 ms,
+  update-frame mean 9.60 → 7.61 ms, render and GPU unchanged; ×2 battle pictures show no snap. Also left:
+  - `ClothView.cs:221` still calls `view.Interpolates` when the motion isn't measured (two transforms per character).
+  - Remastered kami01 draws 409 more than Classic (GPU 2.82 ms, still fine).
+  - Single 24-40 ms present stalls stay in the bench's max: the present-wait recorder runs 1-2 frames late.
 
 ## Design
 
