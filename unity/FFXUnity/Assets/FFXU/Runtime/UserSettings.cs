@@ -121,6 +121,11 @@ namespace FFXU.Runtime
         // Command line: --upscaler=, --upscaler-sharpness=, --upscaler-variant=, --upscale-game.
         public Looks.Upscale.UpscaleSettings Upscale = new();
 
+        // lane B60 (skip-fmv): "Skip FMV button" on the Graphics page. True (the default): shows a "Skip FMV" button
+        // in the lower left while a movie plays (hidden until the mouse moves, then hidden again after sitting still).
+        // Command line: --skip-fmv=on|off.
+        public bool SkipFmvButton = true;
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -176,6 +181,7 @@ namespace FFXU.Runtime
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
+            run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();
