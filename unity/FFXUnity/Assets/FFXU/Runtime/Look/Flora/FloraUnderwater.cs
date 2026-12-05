@@ -1,0 +1,465 @@
+#nullable enable
+// FFXU (lane R9, flora): rule-generated underwater plant life on any room's seabed — swaying sea grass meadows,
+// tall undulating kelp-like ribbons, small branching corals / sea fans, and drifting underwater plant matter.
+// Original procedural meshes and shaders; never touches the water surface itself (lane R8 underwater).
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using FFXU.Runtime.Looks.Foliage;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime.Looks.Flora
+{
+    internal sealed class FloraUnderwater : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct SeaItem
+        {
+            public Vector3 Position;
+            public float Seed;
+            public Vector3 Scale; // xz width, y height, headroom below water
+            public float Kind;    // 0 = sea grass, 1 = kelp ribbon, 2 = coral fan, 3 = drifting plant mote
+            public Vector4 Colour;
+        }
+
+        internal const int Stride = 48;
+        private static readonly int ItemsId = Shader.PropertyToID("_FloraSea");
+        private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
+        private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
+        private static readonly int AtlasId = Shader.PropertyToID("_FloraAtlas");
+
+        private readonly Material? _material;
+        private readonly Mesh _seaGrassMesh, _kelpMesh, _coralMesh, _moteMesh;
+        private GraphicsBuffer? _buffer;
+        private readonly MaterialPropertyBlock _grassBlock = new MaterialPropertyBlock();
+        private readonly MaterialPropertyBlock _kelpBlock = new MaterialPropertyBlock();
+        private readonly MaterialPropertyBlock _coralBlock = new MaterialPropertyBlock();
+        private readonly MaterialPropertyBlock _moteBlock = new MaterialPropertyBlock();
+        private int _grassStart, _grassCount, _kelpStart, _kelpCount, _coralStart, _coralCount, _moteStart, _moteCount;
+
+        public int SeaGrassCount => _grassCount;
+        public int KelpCount => _kelpCount;
+        public int CoralCount => _coralCount;
+        public int MoteCount => _moteCount;
+        public int Total => _grassCount + _kelpCount + _coralCount + _moteCount;
+        public float MaxDistance { get; set; } = 460f;
+
+        public FloraUnderwater()
+        {
+            var shader = Resources.Load<Shader>("FloraUnderwater");
+            if (shader != null && shader.isSupported && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null
+                && SystemInfo.maxComputeBufferInputsVertex > 0)
+            {
+                _material = new Material(shader) { name = "FloraUnderwater", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
+                _material.SetTexture(AtlasId, FloraTextures.Atlas);
+            }
+            _seaGrassMesh = SeaGrassMesh();
+            _kelpMesh = KelpRibbonMesh();
+            _coralMesh = CoralFanMesh();
+            _moteMesh = MoteMesh();
+        }
+
+        /// <summary>
+        /// Scans all opaque, non-water, up-facing triangles below <paramref name="waterLevel"/> inside
+        /// <paramref name="waterArea"/> and scatters sea grass, kelp ribbons, small corals and drifting plant motes.
+        /// </summary>
+        public void Build(IReadOnlyList<ClassicLibrary.Part> parts, float waterLevel, Rect waterArea, bool highQuality)
+        {
+            Clear();
+            if (parts == null || parts.Count == 0 || waterArea.width <= 1f || waterArea.height <= 1f) return;
+
+            var grassList = new List<SeaItem>();
+            var kelpList = new List<SeaItem>();
+            var coralList = new List<SeaItem>();
+            var moteList = new List<SeaItem>();
+
+            int maxGrass = highQuality ? 24000 : 9000;
+            int maxKelp = highQuality ? 3200 : 1200;
+            int maxCoral = highQuality ? 1200 : 450;
+            int maxMotes = highQuality ? 1500 : 0;
+
+            // first pass: total seabed area so density stays bounded in huge ocean rooms
+            var seabed = new List<(Vector3[] V, Vector3[] N, Color[] C, int[] Tris, Matrix4x4 M, Vector4 MatCol)>();
+            float totalArea = 0f;
+            const float invUnit2 = 1f / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
+            foreach (var p in parts)
+            {
+                var r = p.Renderer;
+                if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
+                var b = r.bounds;
+                if (b.min.y > waterLevel - 2.5f) continue;
+                var shared = r.sharedMaterials;
+                Vector3[]? verts = null, norms = null;
+                Color[]? cols = null;
+                var toWorld = r.localToWorldMatrix;
+                for (int s = 0; s < p.Mesh.subMeshCount && s < shared.Length; s++)
+                {
+                    var m = shared[s];
+                    if (m == null || m.shader == null) continue;
+                    string sn = m.shader.name;
+                    if (sn != "FFXU/Classic/Map" && sn != "FFXU/Flora/MossMap") continue;
+                    if (m.IsKeywordEnabled("FFX_ALPHA_TEST") || m.GetFloat("_DstBlend") > .5f || m.GetFloat("_ZWrite") < .5f) continue;
+                    verts ??= p.Mesh.vertices;
+                    norms ??= p.Mesh.normals;
+                    cols ??= p.Mesh.colors;
+                    var tris = p.Mesh.GetTriangles(s);
+                    var matCol = m.HasProperty("_MaterialColour") ? m.GetVector("_MaterialColour") : Vector4.one;
+                    float area = SeabedArea(verts, tris, norms, toWorld, waterLevel, waterArea);
+                    if (area <= 0f) continue;
+                    totalArea += area;
+                    seabed.Add((verts, norms, cols, tris, toWorld, matCol));
+                }
+            }
+            if (totalArea <= 0f) return;
+
+            float baseDensity = highQuality ? 38f : 16f;
+            float grassDensity = Mathf.Min(baseDensity, maxGrass / totalArea);
+            float kelpDensity = Mathf.Min(highQuality ? 4.0f : 1.6f, maxKelp / totalArea);
+            float coralDensity = Mathf.Min(highQuality ? 1.4f : .6f, maxCoral / totalArea);
+            float moteDensity = maxMotes > 0 ? Mathf.Min(1.6f, maxMotes / totalArea) : 0f;
+
+            foreach (var src in seabed)
+            {
+                ScatterSeabed(src.V, src.C, src.N, src.Tris, src.M, src.MatCol, waterLevel, waterArea,
+                    grassDensity, kelpDensity, coralDensity, moteDensity, grassList, kelpList, coralList, moteList,
+                    maxGrass, maxKelp, maxCoral, maxMotes);
+            }
+
+            var all = new List<SeaItem>(grassList.Count + kelpList.Count + coralList.Count + moteList.Count);
+            _grassStart = 0; _grassCount = grassList.Count; all.AddRange(grassList);
+            _kelpStart = all.Count; _kelpCount = kelpList.Count; all.AddRange(kelpList);
+            _coralStart = all.Count; _coralCount = coralList.Count; all.AddRange(coralList);
+            _moteStart = all.Count; _moteCount = moteList.Count; all.AddRange(moteList);
+
+            if (all.Count > 0 && _material != null)
+            {
+                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, all.Count, Stride) { name = "FloraUnderwater" };
+                _buffer.SetData(all);
+            }
+        }
+
+        private static float SeabedArea(Vector3[] vertices, int[] triangles, Vector3[] normals, Matrix4x4 localToWorld,
+            float waterLevel, Rect waterArea)
+        {
+            float area = 0f;
+            bool hasNorm = normals != null && normals.Length == vertices.Length;
+            var nm = localToWorld.inverse.transpose;
+            const float invUnit2 = 1f / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                if (!SeabedTriangle(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
+                        out _, out _, out _, out float a)) continue;
+                area += a * invUnit2;
+            }
+            return area;
+        }
+
+        internal static bool SeabedTriangle(Vector3[] vertices, int[] triangles, int t, Vector3[]? normals,
+            Matrix4x4 localToWorld, Matrix4x4 normalMatrix, float waterLevel, Rect waterArea,
+            out Vector3 a, out Vector3 b, out Vector3 c, out float worldArea)
+        {
+            int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
+            a = localToWorld.MultiplyPoint3x4(vertices[i0]);
+            b = localToWorld.MultiplyPoint3x4(vertices[i1]);
+            c = localToWorld.MultiplyPoint3x4(vertices[i2]);
+            worldArea = 0f;
+            float avgY = (a.y + b.y + c.y) * (1f / 3f);
+            if (avgY > waterLevel - 4.5f) return false;
+            var mid = (a + b + c) * (1f / 3f);
+            if (!waterArea.Contains(new Vector2(mid.x, mid.z))) return false;
+            var cross = Vector3.Cross(b - a, c - a);
+            float len = cross.magnitude;
+            if (len < 1e-6f) return false;
+            var n = cross / len;
+            if (normals != null)
+            {
+                var vn = normalMatrix.MultiplyVector(normals[i0] + normals[i1] + normals[i2]);
+                if (Vector3.Dot(vn, n) < 0f) n = -n;
+            }
+            else if (localToWorld.determinant < 0f) n = -n;
+            if (n.y < .48f) return false;
+            worldArea = len * .5f;
+            return true;
+        }
+
+        private static void ScatterSeabed(Vector3[] vertices, Color[] colours, Vector3[] normals, int[] triangles,
+            Matrix4x4 localToWorld, Vector4 matCol, float waterLevel, Rect waterArea,
+            float grassDensity, float kelpDensity, float coralDensity, float moteDensity,
+            List<SeaItem> grassList, List<SeaItem> kelpList, List<SeaItem> coralList, List<SeaItem> moteList,
+            int maxGrass, int maxKelp, int maxCoral, int maxMotes)
+        {
+            bool hasCol = colours != null && colours.Length == vertices.Length;
+            bool hasNorm = normals != null && normals.Length == vertices.Length;
+            var nm = localToWorld.inverse.transpose;
+            const float invUnit2 = 1f / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                if (!SeabedTriangle(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
+                        out var a, out var b, out var c, out float worldArea)) continue;
+                float areaM2 = worldArea * invUnit2;
+                var centre = (a + b + c) * (1f / 3f);
+                uint state = FloraRng.SeedAt(centre, t + 911);
+                int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
+
+                void Spawn(float density, int cap, List<SeaItem> dst, float kind)
+                {
+                    if (density <= 0f || dst.Count >= cap) return;
+                    float expected = areaM2 * density;
+                    int count = (int)expected;
+                    if (FloraRng.Next(ref state) < expected - count) count++;
+                    for (int k = 0; k < count && dst.Count < cap; k++)
+                    {
+                        float r1 = Mathf.Sqrt(FloraRng.Next(ref state)), r2 = FloraRng.Next(ref state);
+                        float wa = 1f - r1, wb = r1 * (1f - r2), wc = r1 * r2;
+                        var pos = a * wa + b * wb + c * wc;
+                        float depthUnder = waterLevel - pos.y;
+                        if (depthUnder < 4.5f) continue;
+                        float seed = FloraRng.Next(ref state);
+                        float bedNoise = FloraRng.PatchNoise(pos.x, pos.z, .016f, 23);
+                        float detailNoise = FloraRng.PatchNoise(pos.x, pos.z, .055f, 71);
+                        float patch = bedNoise * .7f + detailNoise * .3f;
+                        // leave natural sandy lanes between sea-grass beds and kelp clusters
+                        if (kind < .5f && patch < .34f) continue;
+                        if (kind > .5f && kind < 1.5f && (patch < .46f || depthUnder < 14f)) continue;
+                        if (kind > 1.5f && kind < 2.5f && detailNoise < .42f) continue;
+
+                        Vector4 vc = hasCol ? (Vector4)(colours[i0] * wa + colours[i1] * wb + colours[i2] * wc) : Vector4.one;
+                        vc = new Vector4(vc.x * matCol.x, vc.y * matCol.y, vc.z * matCol.z, 1f);
+                        // keep a subtle floor so deep dark seabed plants stay readable as lush sea silhouettes
+                        vc.x = Mathf.Max(vc.x, .24f); vc.y = Mathf.Max(vc.y, .32f); vc.z = Mathf.Max(vc.z, .28f);
+
+                        float maxH = Mathf.Max(1.5f, depthUnder - 3.5f);
+                        Vector3 scale;
+                        if (kind < .5f) // sea grass clump
+                        {
+                            float h = Mathf.Min(maxH, Mathf.Lerp(2.8f, 8.2f, FloraRng.Next(ref state) * patch));
+                            scale = new Vector3(Mathf.Lerp(.75f, 1.35f, FloraRng.Next(ref state)), h, depthUnder);
+                        }
+                        else if (kind < 1.5f) // tall kelp ribbon
+                        {
+                            float h = Mathf.Min(maxH, Mathf.Lerp(9.0f, 22.0f, FloraRng.Next(ref state)));
+                            scale = new Vector3(Mathf.Lerp(.85f, 1.45f, FloraRng.Next(ref state)), h, depthUnder);
+                        }
+                        else if (kind < 2.5f) // branching coral / sea fan
+                        {
+                            float h = Mathf.Min(maxH, Mathf.Lerp(2.2f, 5.2f, FloraRng.Next(ref state)));
+                            scale = new Vector3(h * Mathf.Lerp(.85f, 1.25f, FloraRng.Next(ref state)), h, depthUnder);
+                        }
+                        else // drifting organic mote suspended above the seabed
+                        {
+                            float lift = Mathf.Lerp(4f, Mathf.Min(depthUnder - 4f, 65f), FloraRng.Next(ref state));
+                            pos.y += lift;
+                            float sz = Mathf.Lerp(.25f, .62f, FloraRng.Next(ref state));
+                            scale = new Vector3(sz, sz, depthUnder - lift);
+                        }
+                        dst.Add(new SeaItem { Position = pos, Seed = seed, Scale = scale, Kind = kind, Colour = vc });
+                    }
+                }
+
+                Spawn(grassDensity, maxGrass, grassList, 0f);
+                Spawn(kelpDensity, maxKelp, kelpList, 1f);
+                Spawn(coralDensity, maxCoral, coralList, 2f);
+                Spawn(moteDensity, maxMotes, moteList, 3f);
+            }
+        }
+
+        public void QueueDraws(FloraDrawPass pass)
+        {
+            if (_buffer == null || _material == null || Total == 0) return;
+            void Add(Mesh mesh, MaterialPropertyBlock block, int start, int count)
+            {
+                if (count <= 0) return;
+                block.SetBuffer(ItemsId, _buffer);
+                block.SetInteger(BaseId, start);
+                block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
+                pass.Add(mesh, _material!, count, block);
+            }
+            Add(_seaGrassMesh, _grassBlock, _grassStart, _grassCount);
+            Add(_kelpMesh, _kelpBlock, _kelpStart, _kelpCount);
+            Add(_coralMesh, _coralBlock, _coralStart, _coralCount);
+            Add(_moteMesh, _moteBlock, _moteStart, _moteCount);
+        }
+
+        public void Clear()
+        {
+            _buffer?.Release();
+            _buffer = null;
+            _grassCount = _kelpCount = _coralCount = _moteCount = 0;
+        }
+
+        public void Dispose()
+        {
+            Clear();
+            if (_material != null) CoreUtils.Destroy(_material);
+            if (_seaGrassMesh != null) CoreUtils.Destroy(_seaGrassMesh);
+            if (_kelpMesh != null) CoreUtils.Destroy(_kelpMesh);
+            if (_coralMesh != null) CoreUtils.Destroy(_coralMesh);
+            if (_moteMesh != null) CoreUtils.Destroy(_moteMesh);
+        }
+
+        /// <summary>4 curving narrow sea-grass ribbons per clump (5 vertical segments for smooth S-wave current sway).</summary>
+        internal static Mesh SeaGrassMesh()
+        {
+            const int blades = 4;
+            float[] ys = { 0f, .25f, .52f, .78f, 1f };
+            float[] ws = { .26f, .24f, .20f, .12f, 0f };
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var cols = new List<Color>();
+            var idx = new List<int>();
+            for (int b = 0; b < blades; b++)
+            {
+                float ang = b * (Mathf.PI * 2f / blades) + .35f;
+                Vector3 fwd = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                Vector3 right = new Vector3(-fwd.z, 0f, fwd.x);
+                Vector3 root = fwd * .42f + right * ((b % 2 == 0 ? 1 : -1) * .18f);
+                float hScale = (b % 2 == 0) ? 1f : .76f;
+                int bv = verts.Count;
+                for (int s = 0; s < ys.Length; s++)
+                {
+                    float y = ys[s];
+                    Vector3 center = root + fwd * (y * y * .65f) + Vector3.up * (y * hScale);
+                    if (s == ys.Length - 1)
+                    {
+                        verts.Add(center);
+                        norms.Add(fwd);
+                        cols.Add(new Color(y, 1f, b / (float)blades, 1f));
+                    }
+                    else
+                    {
+                        verts.Add(center - right * ws[s]);
+                        verts.Add(center + right * ws[s]);
+                        norms.Add(fwd); norms.Add(fwd);
+                        cols.Add(new Color(y, Mathf.Lerp(.55f, 1f, y), b / (float)blades, 1f));
+                        cols.Add(new Color(y, Mathf.Lerp(.55f, 1f, y), b / (float)blades, 1f));
+                    }
+                }
+                for (int s = 0; s < ys.Length - 2; s++)
+                {
+                    int a = bv + s * 2, c = a + 2;
+                    idx.Add(a); idx.Add(c); idx.Add(a + 1);
+                    idx.Add(a + 1); idx.Add(c); idx.Add(c + 1);
+                }
+                int last = bv + (ys.Length - 2) * 2;
+                idx.Add(last); idx.Add(last + 2); idx.Add(last + 1);
+            }
+            var mesh = new Mesh { name = "FloraSeaGrass", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetColors(cols);
+            mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+
+        /// <summary>Tall ruffled kelp ribbon: 2 crossed undulating 6-segment ribbons with scalloped leafy edges.</summary>
+        internal static Mesh KelpRibbonMesh()
+        {
+            const int segs = 6;
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var cols = new List<Color>();
+            var idx = new List<int>();
+            for (int r = 0; r < 2; r++)
+            {
+                float ang = r * 1.45f;
+                Vector3 right = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                Vector3 fwd = new Vector3(-right.z, 0f, right.x);
+                int bv = verts.Count;
+                for (int s = 0; s <= segs; s++)
+                {
+                    float y = s / (float)segs;
+                    float ruffle = Mathf.Sin(y * Mathf.PI * 5f + r * 1.6f) * .16f;
+                    float w = (.32f + .26f * Mathf.Sin(y * Mathf.PI)) * (1f - y * .55f);
+                    Vector3 mid = fwd * (Mathf.Sin(y * Mathf.PI * 2.5f + r) * .28f) + Vector3.up * y;
+                    if (s == segs)
+                    {
+                        verts.Add(mid);
+                        norms.Add(fwd);
+                        cols.Add(new Color(1f, 1.05f, r * .5f, 1f));
+                    }
+                    else
+                    {
+                        verts.Add(mid - right * (w + ruffle) + fwd * (ruffle * .6f));
+                        verts.Add(mid + right * (w - ruffle) - fwd * (ruffle * .6f));
+                        norms.Add(fwd); norms.Add(fwd);
+                        cols.Add(new Color(y, Mathf.Lerp(.48f, 1.05f, y), r * .5f, 1f));
+                        cols.Add(new Color(y, Mathf.Lerp(.48f, 1.05f, y), r * .5f, 1f));
+                    }
+                }
+                for (int s = 0; s < segs - 1; s++)
+                {
+                    int a = bv + s * 2, c = a + 2;
+                    idx.Add(a); idx.Add(c); idx.Add(a + 1);
+                    idx.Add(a + 1); idx.Add(c); idx.Add(c + 1);
+                }
+                int last = bv + (segs - 1) * 2;
+                idx.Add(last); idx.Add(last + 2); idx.Add(last + 1);
+            }
+            var mesh = new Mesh { name = "FloraKelp", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetColors(cols);
+            mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+
+        /// <summary>Branching 3D coral / lacy sea-fan cluster: 3 crossed curved cards mapped to Quadrant 3 of FloraTextures.Atlas.</summary>
+        internal static Mesh CoralFanMesh()
+        {
+            const int fans = 3;
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var cols = new List<Color>();
+            var idx = new List<int>();
+            for (int f = 0; f < fans; f++)
+            {
+                float ang = f * (Mathf.PI / fans);
+                Vector3 right = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                Vector3 fwd = new Vector3(-right.z, 0f, right.x);
+                int bv = verts.Count;
+                float hw = .58f;
+                verts.Add(-right * hw); verts.Add(right * hw);
+                verts.Add(-right * (hw * 1.05f) + fwd * .10f + Vector3.up * .50f); verts.Add(right * (hw * 1.05f) + fwd * .10f + Vector3.up * .50f);
+                verts.Add(-right * hw + fwd * .16f + Vector3.up * 1.0f); verts.Add(right * hw + fwd * .16f + Vector3.up * 1.0f);
+                Vector3 n = (Vector3.up * .7f + fwd * .7f).normalized;
+                for (int k = 0; k < 6; k++) norms.Add(n);
+                uvs.Add(new Vector2(.51f, .51f)); uvs.Add(new Vector2(.99f, .51f));
+                uvs.Add(new Vector2(.51f, .75f)); uvs.Add(new Vector2(.99f, .75f));
+                uvs.Add(new Vector2(.51f, .99f)); uvs.Add(new Vector2(.99f, .99f));
+                cols.Add(new Color(0f, .55f, 1f, 1f)); cols.Add(new Color(0f, .55f, 1f, 1f));
+                cols.Add(new Color(.5f, .86f, 1f, 1f)); cols.Add(new Color(.5f, .86f, 1f, 1f));
+                cols.Add(new Color(1f, 1.05f, 1f, 1f)); cols.Add(new Color(1f, 1.05f, 1f, 1f));
+                idx.Add(bv); idx.Add(bv + 2); idx.Add(bv + 1); idx.Add(bv + 1); idx.Add(bv + 2); idx.Add(bv + 3);
+                idx.Add(bv + 2); idx.Add(bv + 4); idx.Add(bv + 3); idx.Add(bv + 3); idx.Add(bv + 4); idx.Add(bv + 5);
+            }
+            var mesh = new Mesh { name = "FloraCoral", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
+            mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+
+        /// <summary>Tiny organic drifting plant-matter speck (crossed diamond) suspended in the underwater current.</summary>
+        internal static Mesh MoteMesh()
+        {
+            var verts = new Vector3[]
+            {
+                new Vector3(0, .5f, 0), new Vector3(-.4f, 0, 0), new Vector3(.4f, 0, 0), new Vector3(0, -.5f, 0),
+                new Vector3(0, .5f, 0), new Vector3(0, 0, -.4f), new Vector3(0, 0, .4f), new Vector3(0, -.5f, 0),
+            };
+            var norms = new Vector3[8];
+            var cols = new Color[8];
+            for (int i = 0; i < 8; i++) { norms[i] = Vector3.up; cols[i] = Color.white; }
+            var idx = new int[] { 0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6 };
+            var mesh = new Mesh { name = "FloraSeaMote", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetColors(cols);
+            mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+    }
+}
