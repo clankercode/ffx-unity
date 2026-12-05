@@ -42,6 +42,10 @@ namespace FFXU.Runtime.UI.Battle
         private double _entered, _started, _readySince = -1, _nextTap, _segmentAt, _doneAt = -1;
         private string? _shotDir;
         private BattleWalkCheck? _walk;
+        /// <summary>Lane B28: <c>--battle-ui-click-target</c> confirms the item's target by a click on its mark.</summary>
+        private bool _clickTarget, _clickWhole;
+        private int _clickConfirms;
+        private string _clickLine = "";
         private bool _item;
         private int _itemRow, _itemStep;
         private double _statusAt;
@@ -91,6 +95,9 @@ namespace FFXU.Runtime.UI.Battle
             _hover = GameSettings.Flag("battle-ui-hover");
             if (GameSettings.Flag("battle-ui-walk")) _walk = new BattleWalkCheck();
             _command = GameSettings.Arg("battle-ui-command");
+            _clickTarget = GameSettings.Flag("battle-ui-click-target");
+            // the target is clicked on its mark: the walk check's mouse does it (without a walk of its own)
+            if (_clickTarget && _walk == null) _walk = new BattleWalkCheck { Skip = true };
             _item = _walk != null && (GameSettings.Flag("battle-ui-item") || _command != null);
             // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
             _clipDir = GameSettings.Arg("battle-ui-clip");
@@ -175,7 +182,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (_walk.Picture) { _walk.Picture = false; Shot("walk-grid-" + _shots); }
                     if (walked < 0) { Finish(false, _walk.Why); break; }
                     if (walked == 0) break;
-                    _walkSummary = _walk.Summary + (_clipDir != null ? $"; clip {_clipFrames} frame(s)" : "");
+                    _walkSummary = _walk.Skip ? "" : _walk.Summary + (_clipDir != null ? $"; clip {_clipFrames} frame(s)" : "");
                     Shot("walk-done");
                     if (_item) { _phase = 50; _entered = _statusAt = now; _itemRow = 0; break; }
                     if (_shotDir != null) { _phase = 30; _entered = now; break; }
@@ -463,14 +470,17 @@ namespace FFXU.Runtime.UI.Battle
                 if (view.ActingActor != BattleView.NoActor) _actionSeen = true;
                 if (_command == null && _itemId >= 0 && CountOf(view.List, _itemId) is { } left && left < _itemCount) _actionSeen = true;
                 if (!_actionSeen && s.Menus.BattleTarget.Open && now - _statusAt > 5)
-                    return (false, $"{used}: the target window is still open 5 s after Confirm, no action ran");
+                    return (false, $"{used}: the target window is still open 5 s after {(_clickTarget ? "the click (" + _clickLine + ")" : "Confirm")}, no action ran");
                 // a Confirm the game didn't take (the window still opening): pressed again
                 if (!_actionSeen && s.Menus.BattleTarget.Open && now >= _nextTap && now - _statusAt > 1.5) { Tap(host, now); _nextTap = now + 1.5; }
                 // a command's result follows its name on the line ("Steal", then "Stole …"): waited for
+                if (_clickTarget && _actionSeen && _clickWhole && BattleMenuView.SideConfirms == _clickConfirms)
+                    return (false, $"{used}: an action ran, but not from the click on a whole side ({_clickLine})");
+                if (_clickTarget && _actionSeen && !_clickLine.Contains("; the action ran")) _clickLine += $"; the action ran{(_clickWhole ? $" from the side's Confirm ({BattleMenuView.SideConfirms - _clickConfirms} sent)" : "")}";
                 if (_actionSeen && _statusAfter.Length > 0)
-                    return (true, $"{used} used, the status line read \"{_statusSeen}\" then \"{_statusAfter}\"");
+                    return (true, $"{used} used, the status line read \"{_statusSeen}\" then \"{_statusAfter}\"{(_clickTarget ? "; " + _clickLine : "")}");
                 if (_actionSeen && _statusSeen.Length > 0 && (_command == null || now - _statusAt > 12))
-                    return (true, $"{used} used, the status line read \"{_statusSeen}\"");
+                    return (true, $"{used} used, the status line read \"{_statusSeen}\"{(_clickTarget ? "; " + _clickLine : "")}");
                 if (_actionSeen && now - _statusAt > 12) return (true, $"{used} used (the action ran); no status line seen in 12 s");
                 if (!_actionSeen && now - _statusAt > 12) return (false, $"{used}: no action ran within 12 s of Confirm");
                 return null;
@@ -514,6 +524,9 @@ namespace FFXU.Runtime.UI.Battle
                             if (!list.Cells[i].Blank && !list.Cells[i].Locked && Text(ui).Kernel(list.Cells[i].Id) == _command) cell = i;
                         if (cell < 0)
                         {
+                            var seen = new System.Text.StringBuilder();
+                            for (int i = 0; i < list.Count && i < 12; i++) if (!list.Cells[i].Blank) seen.Append(Text(ui).Kernel(list.Cells[i].Id)).Append(list.Cells[i].Locked ? " (greyed)" : "").Append(", ");
+                            Debug.Log($"ffx battle-ui: \"{_command}\" not in list {_subRow} (window 0x{s.Menus.BattleWindow:x}, {list.Count} cell(s)): {seen}");
                             // not in this list: back, and the next top command with a list
                             host.TapUpdates(CancelKey, 2); _nextTap = now + 0.6; _itemStep = 6; _statusAt = now; return null;
                         }
@@ -529,8 +542,20 @@ namespace FFXU.Runtime.UI.Battle
                     if (list.Cursor != first) { host.TapUpdates(CommandList.Step(list.Cursor, first, list.Columns, list.Count), 2); _nextTap = now + 0.3; return null; }
                     _itemId = list.Cells[first].Id; _itemCount = list.Cells[first].HasValue ? (int)list.Cells[first].Value : -1;
                     Tap(host, now); _itemStep = 2; _statusAt = now; return null;
-                case 2: // the target: Confirm
+                case 2: // the target: Confirm (with --battle-ui-click-target: a click on its mark, as a player's mouse)
                     if (!s.Menus.BattleTarget.Open || now - _statusAt < 0.6) return null;
+                    if (_clickTarget)
+                    {
+                        var marks = ui.Battle.MarkBounds;
+                        if (marks.Count == 0) return now - _statusAt > 4 ? (false, $"{used}: no target mark to click") : null;
+                        int aimed = 0;
+                        for (uint mask = s.Menus.BattleTarget.Mask; mask != 0; mask &= mask - 1) aimed++;
+                        _clickWhole = aimed > 1;
+                        _clickConfirms = BattleMenuView.SideConfirms;
+                        _walk!.Click(ui.Battle, marks[marks.Count - 1].center);
+                        _clickLine = $"clicked the mark of {marks.Count} over {(aimed > 1 ? ui.Battle.Target : "one battler")}";
+                        _itemStep = 3; _actionSeen = false; _statusAt = now; _nextTap = now + 1e9; return null;
+                    }
                     Tap(host, now); _itemStep = 3; _actionSeen = false; _statusAt = now; return null;
                 case 5: // passing a turn: Confirm Attack's target, then back to step 0 at the next character's top commands
                     if (s.Menus.BattleTarget.Open) { if (!_passConfirmed && now - _statusAt > 0.6) { Tap(host, now); _passConfirmed = true; _statusAt = now; } return null; }

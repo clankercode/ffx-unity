@@ -104,9 +104,19 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panel, false);
             BattleData.Shared.PickTarget = (actor, confirm) =>
             {
+                // a whole side is aimed at: a click on any of it confirms the side (a pointer only shows it)
+                if (_wholeSide) { if (confirm && _handsOpen > 0 && _sideIds.Contains(actor)) ConfirmSide(); return; }
                 int row = _targetIds.IndexOf(actor);
                 if (row >= 0 && _handsOpen > 0) _targets.Select(row, confirm);
             };
+            // "All enemies" / "All allies": the heading is a button too
+            _target.pickingMode = PickingMode.Position;
+            _target.RegisterCallback<ClickEvent>(e =>
+            {
+                if (!_wholeSide || e.button != 0) return;
+                ConfirmSide();
+                e.StopPropagation();
+            });
         }
 
         internal void Render(Snapshot s, UiText text)
@@ -229,6 +239,11 @@ namespace FFXU.Runtime.UI
             Target = aimed > 1 ? target.Side == 1 ? "All enemies" : "All allies" : BattleHudView.Name(s, text, target.Character);
             Ui.Show(_target, aimed > 1);
             Ui.Text(_target, aimed > 1 ? Target : "");
+            // --no-side-confirm (checks only): a whole side's click walks to one battler, as before lane B28's fix
+            _wholeSide = aimed > 1 && !OldSideClick;
+            _target.EnableInClassList("battle-target-all", _wholeSide);
+            _sideIds.Clear();
+            if (_wholeSide) for (int i = 0; i < 32; i++) if ((target.Mask & (1u << i)) != 0) _sideIds.Add(i);
             for (int i = 0; i < 28; i++)
             {
                 if ((target.Mask & (1u << i)) == 0 || BattleHudView.ActorOf(s, i) is not { } a) continue;
@@ -239,13 +254,16 @@ namespace FFXU.Runtime.UI
                     _root.Add(mark);
                     mark.RegisterCallback<ClickEvent>(e =>
                     {
+                        // lane B28: on a whole side every mark confirms it; walking the game's cursor to one battler
+                        // there (Up/Down) would only switch side or narrow the aim, and the click did nothing
+                        if (_wholeSide) { ConfirmSide(); e.StopPropagation(); return; }
                         int row = _targetIds.IndexOf((int)mark.userData);
                         if (row >= 0) { _targets.Select(row, true); e.StopPropagation(); }
                     });
                     _hands.Add((mark, Vector3.zero));
                 }
                 var hand = _hands[_handsOpen].Mark;
-                hand.userData = i; hand.EnableInClassList("target-mark-on", i == target.Character);
+                hand.userData = i; hand.EnableInClassList("target-mark-on", _wholeSide || i == target.Character);
                 // lane R5: over the body where it is drawn (a KO'd fighter's ragdoll lies where it fell)
                 _hands[_handsOpen++] = (hand, StateView3D.BodyPoint(a) + 16 * Vector3.up);
             }
@@ -276,11 +294,45 @@ namespace FFXU.Runtime.UI
         internal static bool IsBattler(int id) => id >= 0 && id < BattlerInfo.FirstMonster;
 
         private const float HelpGap = 8;
+
+        // lane B28: whether the game aims at a whole side now, and its battlers (the target mask's bits)
+        private bool _wholeSide;
+        private readonly List<int> _sideIds = new();
+        private double _sideConfirmed = -1;
+
+        /// <summary>
+        /// Confirms the game's target as it stands (a whole side): one Confirm tap, as the game's own key would, not a
+        /// walk. A second click before the game has taken the first is not sent again.
+        /// </summary>
+        private void ConfirmSide()
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _sideConfirmed < .4) return;
+            _sideConfirmed = now;
+            SideConfirms++;
+            GameHost.Instance?.TapUpdates(CommandList.Confirm, 2);
+        }
+        private static readonly bool OldSideClick = GameSettings.Flag("no-side-confirm");
+        /// <summary>For the checks: Confirms sent for a whole side.</summary>
+        internal static int SideConfirms;
         /// <summary>The window kind of the game's left page (<c>TOBtlSetCommand</c> with 0xffff).</summary>
         internal const int SpecialsWindow = 0xc;
 
         /// <summary>The help box, for the layout checks.</summary>
         internal VisualElement HelpBox => _helpBox;
+
+        /// <summary>For the checks: the shown target marks' boxes (panel points).</summary>
+        internal List<Rect> MarkBounds
+        {
+            get
+            {
+                _markBounds.Clear();
+                for (int i = 0; i < _handsOpen && i < _hands.Count; i++)
+                    if (_hands[i].Mark.resolvedStyle.display != DisplayStyle.None) _markBounds.Add(_hands[i].Mark.worldBound);
+                return _markBounds;
+            }
+        }
+        private readonly List<Rect> _markBounds = new();
 
         /// <summary>Lane B14: the target marks draw above the Esc menu, so they are hidden while it is open.</summary>
         internal void Cover()
