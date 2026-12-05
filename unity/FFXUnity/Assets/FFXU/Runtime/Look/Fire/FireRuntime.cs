@@ -55,7 +55,26 @@ namespace FFXU.Runtime.Looks.Fire
             IntroFireSelfTest.Install(this);
             LiveLook.Changed += OnLook; // lane B67: the fire follows F7 on the frame of the press
         }
-        private void OnLook(bool classic) => SyncFireSetting(force: false);
+        private void OnLook(bool classic)
+        {
+            SyncFireSetting(force: false);
+            if (classic)
+            {
+                if (_detected.Count > 0) { _detected.Clear(); Fire?.SetExtraFires(_detected); }
+                ReleaseAll();
+                _lastDetectRevision = -1;
+                return;
+            }
+            if (FireLook.On && RemasterRuntime.Effective(UserSettings.Current.RemasteredEffects, false))
+            {
+                var effects = EffectsRuntime.Instance;
+                var world = StateView3D.Instance;
+                var host = GameHost.Instance;
+                if (effects?.Draw != null && world != null && host?.Game != null)
+                    StepDetection(host.View?.Current?.World.Level, world.MapLevel, true,
+                        effects.Draw.Capture, effects.Draw.IdOf, effects.Draw.Revision, assumeMaster: true);
+            }
+        }
 
         private void RegisterReplacements()
         {
@@ -108,14 +127,15 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         internal void StepDetection(string? level, string? mapLevel, bool gameRunning,
-            EffectDrawView.Frame capture, Func<int, string?> idOf, int revision)
+            EffectDrawView.Frame capture, Func<int, string?> idOf, int revision, bool assumeMaster = false)
         {
             if (Fire == null) return;
             // EffectsRuntime skips ticking EffectDrawView while world.MapLevel != s.World.Level (map loading), so the
             // capture still holds the previous room's draws until MapLevel catches up and Revision advances.
+            bool master = assumeMaster || EffectReplacements.Master;
             bool mapReady = gameRunning && !string.IsNullOrEmpty(level) && mapLevel == level;
             bool sameRoom = mapReady && level == _detectLevel;
-            if (!FireLook.On || !EffectReplacements.Master || !sameRoom)
+            if (!FireLook.On || !master || !sameRoom)
             {
                 // Classic, --fire=off, the effects switched to Classic, or another room: every card is the game's
                 if (_detected.Count > 0)
@@ -132,10 +152,10 @@ namespace FFXU.Runtime.Looks.Fire
                 else
                 {
                     _detectLevel = level;
-                    if (!FireLook.On || !EffectReplacements.Master) _lastDetectRevision = -1;
+                    if (!FireLook.On || !master) _lastDetectRevision = -1;
                 }
             }
-            if (FireLook.On && EffectReplacements.Master && mapReady && _detectLevel == level && _lastDetectRevision != revision)
+            if (FireLook.On && master && mapReady && _detectLevel == level && _lastDetectRevision != revision)
             {
                 _lastDetectRevision = revision;
                 FireDetector.DetectExtraFires(capture, idOf, _detected, _detectedIds, _isOwnCard);
