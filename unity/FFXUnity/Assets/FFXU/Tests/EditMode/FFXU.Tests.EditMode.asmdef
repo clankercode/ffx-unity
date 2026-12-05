@@ -6,7 +6,8 @@
         "FFXU.Gd",
         "FFXU.Interop",
         "FFXU.Runtime",
-        "Unity.RenderPipelines.Core.Runtime"
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.InputSystem"
     ],
     "autoReferenced": false,
     "includePlatforms": [

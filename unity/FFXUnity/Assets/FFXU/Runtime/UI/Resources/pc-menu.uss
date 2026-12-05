@@ -39,3 +39,13 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .ops-close { position: absolute; top: 20px; right: 20px; width: 36px; height: 36px; margin: 0; padding: 0 0 3px 0; font-size: 26px; -unity-text-align: middle-center; -unity-font-style: bold; color: #ace0d4; background-color: #1c414b; border-width: 1px; border-color: #4c777a; border-radius: 4px; }
 .ops-close:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
 .ops-close:active { background-color: #346a72; }
+/* lane B54: the Controls page's two columns, Gameplay and FFXU, each half the page (they wrap below each other when
+   the page is too narrow for two). */
+.pc-columns { flex-direction: row; flex-wrap: wrap; flex-shrink: 0; margin-right: 12px; }
+.pc-column { flex-grow: 1; flex-basis: 0; min-width: 260px; margin-right: 10px; }
+.pc-column-title { font-size: 19px; color: #ace0d4; -unity-font-style: bold; margin: 8px 0 2px 0; }
+.pc-column-section { font-size: 15px; color: #87cec0; margin: 6px 0 1px 0; }
+.pc-binding { min-height: 32px; margin: 2px 0 2px 0; padding-left: 10px; font-size: 15px; }
+.pc-binding-fixed { color: #8fa9a8; background-color: #173640; }
+.pc-binding-reset { margin-top: 6px; color: #f1e9cd; }
+.pc-binding-note { font-size: 13px; color: #8fa9a8; }
