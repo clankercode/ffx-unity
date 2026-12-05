@@ -17,6 +17,10 @@
  *     48 u8 window rows W     49 u8 (lane B49) 0x80 | the target window's keys, g_BtlPadOrientation
  *        (MsBattleCursorType): 0 Up/Down walk the side (Up back), 1 Down back, 2 Left/Right walk it
  *        (Right back), 3 Left back; the other pair swaps the side. 0 from an older library: not known
+ *     50 u8 under water (lane R8; 0 from an older library): 0x80 | bits, read in and out of
+ *        battles: 1 the battle is under water (MsBattleWater), 2 the field's flag
+ *        (g_AtelInWater: the map's, or the camera below the water level), 4 the save event's
+ *        "in water" byte (+0x28), 8 the save event's map flag (+0x29)
  *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
  *     52 u8 list open           53 i8 level             54 u8 kind (1 target)  55 u8 window kind
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
@@ -80,5 +84,32 @@ int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);
  *   88 u8[16] the directions (4 right, 5 down, 6 left, 7 up)   104.. 0
  * Writes 128 bytes to out (cap at least 128); returns 128, 0 without a game. */
 int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
+/* ffxu_battle_sensor (lane B48): Sensor and Scan (Libra) state of the newest
+ * update, read from the game's own rules (MsMenuCheckLook, MsMenuCheckChrLook,
+ * MsMenuCheckChrLive, TOBtlCtrlInfoWin, TOBtlCtrlInfoWinMes, TOBtlDrawLibraWindow).
+ * Held bytes (copy before the next call), little-endian:
+ *   header (52 bytes)
+ *      0 u32 magic "FXSN"        4 u16 version (1)       6 u16 header bytes (52)
+ *      8 u32 update             12 u8 flags:
+ *        bit 0: in_battle        bit 1: party_sensor (MsMenuCheckLook == -1)
+ *        bit 2: show_info        bit 3: show_help (MsGetSaveMenu & 0x400)
+ *        bit 4: target_scanned   bit 5: target_hidden (+0x5b8 bit 3)
+ *        bit 6: scan_open        bit 7: help_enabled
+ *     13 u8 target_actor (0x14..=0x1b, 0xff none)
+ *     14 u8 target_weak         15 u8 target_absorb     16 u8 target_immune     17 u8 target_half
+ *     18 u16 target_help_len    20 i32 target_hp        24 i32 target_max_hp    28 u8 target_status_count
+ *     29 u8 scan_actor          30 i16 scan_state       32 i32 scan_hp          36 i32 scan_max_hp
+ *     40 u8 scan_str            41 u8 scan_mag          42 u8 scan_weak         43 u8 scan_absorb
+ *     44 u8 scan_immune         45 u8 scan_half         46 u8 scan_name_len     47 u8 scan_immunity_count
+ *     48 u16 scan_help_len      50 u16 reserved (0)
+ *   Element bits: 0 Fire, 1 Ice, 2 Lightning, 3 Water.
+ *   Payload (all raw FFX bytes; decode with ffxu_decode_text):
+ *     target_help[target_help_len]
+ *     target_status_count entries of [u8 len, bytes[len]]
+ *     scan_name[scan_name_len]
+ *     scan_help[scan_help_len]
+ *     scan_immunity_count entries of [u8 len, bytes[len]]
+ * Returns 1 with bytes, 0 without a game. */
+int32_t ffxu_battle_sensor(ffxu_game *g, ffxu_buf *out);
 
 #endif

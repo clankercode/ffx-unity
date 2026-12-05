@@ -58,8 +58,28 @@ namespace FFXU.Runtime
         internal static Vector4 Turn = TurnIdentity;
         /// <summary>The arrow actions and the XInput d-pad bits share one layout here: up 1, down 2, left 4, right 8.</summary>
         private const int ArrowUp = 0xc8, ArrowDown = 0xd0, ArrowLeft = 0xcb, ArrowRight = 0xcd;
-        private static readonly (Key, int)[] WasdArrows =
-            { (Key.W, ArrowUp), (Key.A, ArrowLeft), (Key.S, ArrowDown), (Key.D, ArrowRight) };
+        // lane B54: the walk keys are FFXU's table's (W/A/S/D by default, rebindable)
+        private static readonly (FfxuAction, int)[] WasdArrows =
+        {
+            (FfxuAction.MoveForward, ArrowUp), (FfxuAction.MoveLeft, ArrowLeft),
+            (FfxuAction.MoveBack, ArrowDown), (FfxuAction.MoveRight, ArrowRight),
+        };
+
+        /// <summary>
+        /// Lane B41: Third or First person is asked. Tab is then FFXU's (the camera lock), and E, Q and R press the
+        /// game's confirm, cancel and triangle (the actions C, X and V send; a rebound key's action is replaced, as
+        /// WASD's is). The game's default table binds nothing to Tab, E or R; Q is its PC button 39 (bit 0x10000000,
+        /// with A, Home and End the PC-only extras), which these modes take over as they take A for walking.
+        /// </summary>
+        internal static bool OwnModeKeys;
+        /// <summary>Lane B41: Third or First person is drawn (with the camera lock on, also through a talk, when the
+        /// input turn is off): W/A/S/D stay the arrows there, so they move a choice's cursor rather than sending the
+        /// game's booster, L1 and R1.</summary>
+        internal static bool OwnModeDrawn;
+        internal const int ConfirmAction = 0x2e, CancelAction = 0x2d, TriangleAction = 0x2f;
+        /// <summary>The action an own-mode key (by its scan code: E 0x12, Q 0x10, R 0x13, Tab 0x0f) sends instead of
+        /// its binding (0: nothing, Tab), or -1 when the key is not one of them.</summary>
+        internal static int OwnModeAction(int scan) => FfxuKeys.ModeAction(scan); // lane B54: the table's keys
 
         /// <summary>What holds the player's input back now (lane B42's self-check and its log lines).</summary>
         internal string Describe()
@@ -107,9 +127,9 @@ namespace FFXU.Runtime
         /// [ and ] step the game speed (the game's default table binds neither, DIK 0x1a and 0x1b).
         /// F6 is the quick save (lane B14): the game's default tables bind nothing to it (DIK 0x40; F5 is its HUD toggle).
         /// </summary>
-        public static bool OwnKey(Key key) => key is Key.Escape or Key.Minus or Key.F6 or Key.F7 or Key.F8 or Key.F9 or Key.F10 or Key.F11 or Key.F12
-            or Key.LeftBracket or Key.RightBracket
-            || key == RoomMap.MapView.OpenKey; // lane B12 (map): M opens the room map; the game binds nothing to it
+        /// <remarks>Lane B54: the keys are FFXU's table's (<see cref="FfxuKeys"/>), so a rebound action's new key is
+        /// kept from the game and its old key goes to the game again. M (the room map, lane B12) is one of them.</remarks>
+        public static bool OwnKey(Key key) => FfxuKeys.Withheld(key);
 
         /// <summary>Ctrl+Shift with Up, Down or Right controls game speed and cutscene skip: while both modifiers are down, the arrows are FFXU's.</summary>
         internal static bool SpeedChord(Keyboard k) => k != null && k.ctrlKey.isPressed && k.shiftKey.isPressed;
@@ -135,6 +155,20 @@ namespace FFXU.Runtime
             if (pad.buttonWest.wasPressedThisFrame) return 16384;
             return pad.buttonNorth.wasPressedThisFrame ? 32768 : 0;
         }
+
+        /// <summary>The game's actions on the Controls page's Gameplay column, by their default key (harness.md, "Input
+        /// facts"): the scan code each sends.</summary>
+        internal static readonly (int Action, string Name)[] KeyActions =
+        {
+            (0xc8, "Up"), (0xd0, "Down"), (0xcb, "Left"), (0xcd, "Right"), (0x2e, "Confirm"), (0x2d, "Cancel"),
+            (0x2c, "Square"), (0x2f, "Field menu"), (0x30, "Start"), (0x31, "Select"), (0x1f, "L1"), (0x20, "R1"), (0xc9, "L2"), (0xd1, "R2"),
+        };
+        /// <summary>The game's pad buttons on the Gameplay column (the PS2 pad word's bits).</summary>
+        internal static readonly (int Action, string Name)[] PadActions =
+        {
+            (1, "Up"), (2, "Down"), (4, "Left"), (8, "Right"), (0x10, "Start"), (0x20, "Select"), (0x100, "L1"), (0x200, "R1"),
+            (0x1000, "South"), (0x2000, "East"), (0x4000, "West"), (0x8000, "North"),
+        };
 
         // Bindings. The settings keep, per physical control (a scan code, or a pad bit's index), the action it sends:
         // 0 its own default, -1 nothing, else the action's control. Bind keeps one control per action: an action moved
@@ -239,19 +273,20 @@ namespace FFXU.Runtime
                         _blockedKeys[source] &= key.isPressed;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
-                            int scan = ActionOf(UserSettings.Current, source, false);
+                            int own = OwnModeKeys ? OwnModeAction(source) : -1;
+                            int scan = own >= 0 ? own : ActionOf(UserSettings.Current, source, false);
                             if (scan is > 1 and < 256) down[scan] = true;
                         }
                     }
             // lane B26: the player's own arrows (not the views' taps, merged below) turned into the game camera's frame
-            if (Turn != TurnIdentity)
+            if (Turn != TurnIdentity || OwnModeDrawn)
             {
                 // Third and First person: WASD walks too (owner, 2026-12-05), not with the game's camera, where the
                 // game's own layout holds (A is its booster, S and D are L1 and R1). Here W/A/S/D are walking only.
                 if (canSend && keyboard != null)
                 {
-                    foreach (var (key, arrow) in WasdArrows)
-                        if (keyboard[key].isPressed && ScanCode.Of(key) is int wasd && !_blockedKeys[wasd])
+                    foreach (var (walk, arrow) in WasdArrows)
+                        if (FfxuKeys.Held(keyboard, walk) && ScanCode.Of(FfxuKeys.KeyOf(walk)) is int wasd && !_blockedKeys[wasd])
                         {
                             down[arrow] = true;
                             int bound = ActionOf(UserSettings.Current, wasd, false);

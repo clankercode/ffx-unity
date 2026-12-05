@@ -276,7 +276,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     vary a little in tint; plants under water sway with a current instead. Grassy ground near the paths grows real
     blades of grass. Walk Besaid's beach, the crossroads, the valley and the village. Settings › Graphics, "Foliage":
     Off, Low or High (High by default). Entering a room can hitch once for a moment while the grass is set up.
-    Result:
+    Result: 2026-12-06, gallery views: the crossroads grass looks good; the beach, the beach underwater and the
+    valley underwater show no visible difference beyond slight movement; tall trees sway windier than the grass;
+    "underwhelming", more plant life expected (bushes, ferns, sea grass, moss, lichen), not sure it all works. Lane
+    R9 `flora` checks each part, fixes the wind by plant size and adds generated plant life.
 43. **Painted rooms line up with their doors at any window shape** (your save 62; lane B51; landed 178f763; in the
     first build after 043). In rooms with a painted background, the 3D doors, props and people now sit on their
     painted places at 4:3, 16:9 and wider windows such as yours (about 2.23:1), as the camera pans or sways. Past 16:9
@@ -289,12 +292,83 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the game" also scales the game picture whenever Render scale is under 100%; the menus stay sharp at full size.
     Watch a CG movie (the Luca one on save 22, or any) with FSR 1 and then Off, and look at faces and edges. The
     side-by-side gallery at http://x-boss:10435/ffxu/upscalers/index.html is waiting for your picks.
-    Result:
+    Result: 2026-12-06, gallery: none picked ("I mostly cant see a difference"). The game below 100% measures clearly
+    sharper with FSR 1; movies (1280×720, ×1.5) barely change, NIS looks broken and the gallery shrank its pictures.
+    Lane B55 `upscale-check` verifies each upscaler, fixes NIS, and rebuilds the gallery with pixel-exact crops.
+    2026-12-06 01:50, rebuilt gallery: FSR 1 for all three. B55 landed ecedb1f: NIS's half-texel shift fixed, Anime4K
+    resamples with Lanczos-2, and a windowed movie is now drawn 1:1 (it was stretched 1820 to 1821 px). Default stays FSR 1.
 45. **Mouse aim follows each battle's target keys** (lane B49; landed b6ae6dc; in the first build after 044). Each
     battle's camera sets which arrow keys walk the target cursor along a side and which swap sides. The mouse now
     matches it: hovering walks the cursor along the side you point at and never swaps sides, and clicking a body on
     the other side swaps and picks that one. Try it in the Kimahri fight and the Garuda fight, where the camera turns,
     and in any ordinary fight.
+    Result:
+46. **Third person nearer, with see-through scenery** (your request; lane B41; landed ca284c5; in the first build
+    after 044). Third person now sits about a third as far back as before, and a wall or tree between the camera and
+    Tidus thins to a fine dither around him instead of hiding him. The mouse wheel (or the operations menu's row)
+    sets the distance from 0.45× to 10×. Tab locks the cursor to the camera; with the lock on, E answers a choice and
+    Q backs out, W/S move a choice's cursor, and at a Cloister the skip offer takes E and Q too. R recentres. In the
+    Free camera the wheel sets the field of view. Walk Besaid's village and the beach in Third person; talk to the
+    save sphere with the lock on.
+    Result:
+47. **The battle results over the world, in glass** (your request; lane B50; landed 0625f45; in the first build
+    after 044). In Remastered the battle results now sit over a frosted picture of the place you were in before the
+    battle, as the Esc menu does; Settings › Graphics › menu backdrop picks Glass, Blur or Dim. Classic keeps its
+    gradient. Win any fight in Besaid and watch the results open and close (no flash on closing).
+    Result:
+
+48. **Sensor and Scan in battle** (your request; lane B48; landed ad86671; in the first build after 045). With
+    Sensor (Wakka's or Tidus's Sensor weapon, or Valefor) aiming at a fiend shows its HP in the target row, and a
+    panel shows its weaknesses, statuses and the game's help line. After Kimahri's Scan, a popup shows HP, Strength,
+    Magic, the four elements and immunities, and that fiend keeps showing its HP when aimed at. Without Sensor
+    nothing is shown. Try a fight with and without a Sensor weapon (your save 51 has one), and Scan a fiend.
+    Result:
+
+49. **Names past the limit show in red** (your request; lane B53; landed d1ccb67; in the first build after 045). On
+    the naming screen (a new game's "Name Tidus", an aeon, the airship password) you can now type past the limit,
+    up to twice it: the extra letters are red, the box and the counter turn red, and Confirm, Enter and the pad's
+    confirm do nothing until you delete back to the limit. Try typing a long name, then backspacing until it fits.
+    Result:
+
+50. **Shadows in Remastered** (lane R7; landed 1458816; in the first build after 045). Characters, props and
+    the room cast shadows from the room's own light, in Remastered only. Settings › Graphics › Shadows: Off, Low or
+    High (High by default). Walk Besaid's beach, the village and Kilika: shadows should move with the character and
+    match the light, and setting it back to Off should remove them at once. Classic stays shadowless.
+    Result:
+
+51. **Battle tutorials sit where the game puts them** (lane B47; landed c68347f; in the first build after 046).
+    A battle tutorial window now sits bottom-centre, as the game places it, not in the top left. A known Al Bhed
+    Primer letter shows in pink: on a Primer pickup line, say if that pink matches the game's. On a number entry
+    the digit you're on is marked. Fight a tutorial (the one on Besaid) and check the window sits at the bottom
+    and stays readable. At 1280×720 its right edge overlaps the party panel by about 25 px; say if that gets in
+    the way.
+    Result:
+
+52. **Underwater look in Remastered** (lane R8; landed 2e032c8; in the first build after 047). In Remastered the
+    game's underwater overlay is gone in the Besaid fight and at Baaj, replaced by our water. The first 6 m stays
+    clear. Classic, and Underwater Off, keep the game's overlay. Settings › Graphics › Underwater. Fight the Besaid
+    underwater fight and walk your save 30 at Baaj. Say if the water is too dark, and if any scene still shows the
+    old overlay.
+    Result:
+
+53. **Skip FMV button** (lane B60; landed 06c3704; in the first build after 047). While a movie plays, move the
+    mouse: a "Skip FMV" button shows in the lower left, in both looks, and hides again after 2.5 s without a
+    move. Click it and the movie ends where the game lets it be skipped. `--skip-fmv=off` turns it off; the
+    Settings row comes later. Try the opening movie or the Luca one (dev save 22).
+    Result:
+
+54. **Soft ground shadows under characters** (lane B57; landed 9f9c9ce; in the first build after 048). In
+    Classic, and in Remastered with Shadows Off, every character near the camera now has a soft shadow on the
+    ground, long and pointing away from the room's light, that bends over slopes and splits under striding legs.
+    Remastered Low and High keep only the real-time shadows. Walk Besaid's beach (dev save 7) in Classic. Say if
+    the shadow is too dark or too light, or wrong in any room. Rooms with a flat painted background get none yet.
+    Result:
+
+55. **Opened chests look opened on the map** (lane B58; landed 8752f06; in the first build after 048). On the
+    minimap and the room map (M), a chest you've opened is drawn dimmer and hollow, and no longer pinned to the
+    minimap's edge; a closed one stays solid gold. It's read from the chest itself, so it stays right after a
+    reload. Open a chest on Besaid (dev save 6 has two), then save and load. A chest with rewards left (the Kilika
+    temple one) stays closed until it's empty.
     Result:
 
 ## Done

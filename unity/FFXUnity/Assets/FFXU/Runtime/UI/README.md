@@ -151,7 +151,8 @@ page. While a save or load from the page is on its way the menu stays open
   save reaches the bar; Confirm on a save reaches its actions. In menu mode
   nothing on the page takes UI Toolkit's focus (every press comes from the
   menu), except the rename box: there Enter renames and Esc cancels.
-- **F6 is the quick save key** during play (`GameInput.OwnKey`; the game's
+- **Settings › Controls** (lane B54) has two columns: **Gameplay**, the game's keyboard and pad actions, and **FFXU**, FFXU's own keys (`FfxuKeys.Table`: quick save, Settings, game speed, FPS display, room map, sound replacements, movie skip, and the camera keys), each row with its key and pad button and each column with its Reset to defaults. Enter or a click on a row takes the next key; one the other column holds is refused with the action holding it (a game action never lands on a key FFXU keeps from the game, and the reverse). Esc, the `\` `\` double tap, the Ctrl+Shift chords and F9/F12 are fixed (greyed). Left and right move between the columns. The keys named in this README are the defaults.
+- **F6 is the quick save key** during play by default (`FfxuAction.QuickSave`, rebindable; `GameInput.OwnKey` keeps it from the game; the game's
   default tables bind nothing to it, and F5 stays the game's HUD toggle). The
   save is packed at the next frame boundary and written on a worker, and its
   notice (top right) carries the save's picture; the page's Quick save shows the
@@ -285,6 +286,22 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     tests: at Tros (developer save 4, `--battle=4,0,0`) the game did not offer
     Pincer Attack (`MsCheckLeftWindow` 2, not 3), and no developer save tried
     reaches a Trigger battle.
+  - **Sensor and Scan** (lane B48, `Battle/SensorModel.cs`, `Battle/SensorView.cs`,
+    `ffxu_battle_sensor`). Read from the game's live rules on each battle update
+    (`MsMenuCheckLook`, `MsMenuCheckChrLook`, `MsMenuCheckChrLive`,
+    `TOBtlCtrlInfoWin`, `TOBtlCtrlInfoWinMes`, `TOBtlDrawLibraWindow`): while
+    aiming at a single fiend with an active, able party member or aeon holding
+    Sensor (`+0x6bc` bit 0, e.g. Valefor or a Sensor weapon) — or at a fiend
+    previously hit with Scan (`+0x616` bit 0) — the targeted fiend's HP / Max HP
+    appears right-aligned in its target row, and its elemental affinities
+    (Weak/Absorb/Immune/Half), active statuses and Sensor help text
+    (`MsGetMenuChrInfo(chr, 1)`) appear in the help box above the target window.
+    Fiends hidden from Sensor (`+0x5b8` bit 3) keep HP/affinities/statuses hidden
+    until Scanned; nothing is revealed without Sensor or Scan. When Scan is cast
+    (`LIBRA_STATE` 2..=6), the Scan popup shows name, HP / Max HP, STR, MAG, all
+    four elemental rows, status immunities (`g_LibraLines`) and full Scan help
+    (`MsGetMenuChrInfo(chr, 2)`), styled for both Remastered and Classic looks.
+    Self-check: `--selftest-sensor[=none|on|scan]` (`Battle/SensorSelfTest.cs`).
   - **Cost.** The help and status lines are read again only when the game's
     update changes. `--battle-ui-profile` logs the native battle read's
     game-thread time. Measured on x-left (exclusive, Tros, save 4) with the
@@ -323,9 +340,22 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
 - **The results** (`BattleEndView`) follow the game's own count, so Confirm, a
   click or a tap skips it as in the game. Each character has the bar to the
   next sphere level with a pip per level gained; "+N AP" and "+N gil" stay on
-  screen and fill as they are counted. The game fades the battle out before
-  this screen and draws its menu background, so the layer paints a backdrop of
-  its own. When the gear won does not fit, the game's exchange runs: the gear
+  screen and fill as they are counted. Before the results open, `MsBattleProcess`
+  fades the battle to black (`Sg_FadeOut(10)`, held as an opaque black screen
+  filter until `TkBtlEndCtrl` state 8 calls `Sg_FadeIn(15)`) and frees the
+  battle (`MS_BATTLE_FREE`). While `TkBtlEnd` runs inside `TkMenuMainLoop`,
+  `Sg_MainLoop` skips its world `update` and `draw` passes; `AtelExecMenuCtrl`
+  reloads the field map and characters in the background mid-results, but
+  `PhyreScene`'s camera matrix (`+0xfa04`) stays on the battle arena and the
+  field characters are not drawn (`0/0`) until results close. Because neither
+  the live field nor the live battle is drawable during `TkBtlEnd`,
+  `ResultsBackdropCapture` captures one pre-fade frame at
+  `BeforeRenderingPostProcessing + 1` (before `ScreenPass`'s shatter and fade):
+  the overworld frame on the first frame a battle starts from a clean field room
+  (giving the overworld camera behind the glass), falling back to the battle's
+  last unfaded frame when the battle-end fade starts (for cutscene or chained
+  battles), and keeping the sea-glass gradient when nothing can be captured or
+  in Classic. When the gear won does not fit, the game's exchange runs: the gear
   held (rows from `ffxu_battle_view`, six shown as in the game, scrolled with
   the game's Up and Down) beside the gear won. The exchange needs the panel's
   height, and the AP is counted by then, so the characters' rows fold to name
