@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Diagnostics;
 using FFXU.Api;
 
 namespace FFXU.Runtime.UI
@@ -26,6 +27,7 @@ namespace FFXU.Runtime.UI
             Paused,
             Ui,
             GameStopped,
+            Stalled,
         }
 
         internal enum TriggerResult
@@ -54,8 +56,17 @@ namespace FFXU.Runtime.UI
         internal const int WaitingConfirmSnapshots = 2;
         /// <summary>Game updates to hold each Confirm tap (1 update so a press cannot bleed into a following choice).</summary>
         internal const int ConfirmTapHoldUpdates = 1;
+        /// <summary>Menu slot 0x16: <c>TkMenuCtrlTuto</c>, the game's tutorial controller (sphere grid tutorial).</summary>
+        internal const uint TutorialMenuMask = 1u << 0x16;
+        /// <summary>Menu slot 0x13: the sphere grid screen.</summary>
+        internal const uint GridMenuMask = 1u << 0x13;
+        /// <summary>Game updates to hold each tutorial Confirm tap (2, the probe's hold; 1 can be missed at 8×).</summary>
+        internal const int TutorialTapHoldUpdates = 2;
         /// <summary>Minimum game updates between tutorial Confirm taps (the probe's observed 24-update cadence).</summary>
         internal const uint TutorialTapGapUpdates = 24;
+        /// <summary>Wall seconds without a tutorial state change before the skip stops safely. The tutorial's
+        /// own panel demonstrations can outlast a plain dialogue wait, so this is deliberately longer than a tap.</summary>
+        internal const double StallSeconds = 10.0;
 
         private bool _hasControlSince;
         private uint _controlSinceUpdate;
@@ -65,6 +76,10 @@ namespace FFXU.Runtime.UI
         private uint _waitingUpdate;
         private int _waitingCount;
         private bool _skippedMidMovie;
+        private bool _hasProgress;
+        private ulong _progressKey;
+        private double _progressAt;
+        private Func<double>? _clock;
 
         internal bool Active { get; private set; }
         internal double SavedSpeed { get; private set; } = 1.0;
@@ -85,13 +100,26 @@ namespace FFXU.Runtime.UI
 
         internal static bool HasNameEntry(Snapshot s) => (s.Menus.MainMask & NameEntryMask) != 0;
 
+        /// <summary>True while the game's tutorial controller (slot 0x16) is active.</summary>
+        internal static bool TutorialActive(Snapshot s) => (s.Menus.MainMask & TutorialMenuMask) != 0;
+
+        /// <summary>True for the sphere grid opened by the tutorial controller (slots 0x16 + 0x13).</summary>
+        internal static bool TutorialGridOpen(Snapshot s) =>
+            s.SphereGrid.Open && (s.Menus.MainMask & (TutorialMenuMask | GridMenuMask)) == (TutorialMenuMask | GridMenuMask);
+
         internal static bool HasBlockingMenu(Snapshot s)
         {
             var m = s.Menus;
-            return m.MainMask != 0
+            bool tutorial = TutorialActive(s);
+            bool tutorialGrid = s.SphereGrid.Open && tutorial;
+            // Only the tutorial's own grid (both slots) is allowed. A grid without the tutorial
+            // controller, or the tutorial controller with a half-open grid, still stops as Menu.
+            if ((m.MainMask & GridMenuMask) != 0 && !tutorialGrid) return true;
+            uint allowed = TutorialMenuMask | (tutorialGrid ? GridMenuMask : 0u);
+            return (m.MainMask & ~allowed) != 0
                 || m.EscMenu
                 || SaveLoadView.MachineShowsScreen(m.SaveState)
-                || s.SphereGrid.Open
+                || (s.SphereGrid.Open && !tutorial)
                 || m.BattleWindow != 0;
         }
 
@@ -119,6 +147,26 @@ namespace FFXU.Runtime.UI
         internal static bool HasPlainOpenMessage(Snapshot s, uint hiddenMessages) =>
             FindWaitingPlainWindow(s, hiddenMessages) >= 0;
 
+        /// <summary>
+        /// Returns the window index of a tutorial message that is open and waiting for Confirm. The tutorial's
+        /// messages are <c>State == 2</c> with or without the usual <c>0x10</c> waiting bit, so the tutorial
+        /// controller slot (or its grid) must be active; ordinary cutscene windows keep the stricter
+        /// <see cref="FindWaitingPlainWindow"/> rule. Choices are never returned.
+        /// </summary>
+        internal static int FindTutorialMessageWindow(Snapshot s, uint hiddenMessages)
+        {
+            if (!TutorialActive(s) && !TutorialGridOpen(s)) return -1;
+            var list = s.Messages;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var m = list[i];
+                if (m.State != 2 || IsChoice(m) || m.Text.Length == 0) continue;
+                if (m.Window < 32 && (hiddenMessages & (1u << m.Window)) != 0) continue;
+                return m.Window;
+            }
+            return -1;
+        }
+
         internal static bool CanStartInEngine(Snapshot? s, bool movieActive, bool uiBlocked) =>
             s != null
             && !movieActive
@@ -138,7 +186,8 @@ namespace FFXU.Runtime.UI
             bool uiBlocked,
             double currentSpeed,
             Action<double>? setSpeed,
-            Action<int>? clearTap = null)
+            Action<int>? clearTap = null,
+            Func<double>? clock = null)
         {
             if (Active)
             {
@@ -158,6 +207,15 @@ namespace FFXU.Runtime.UI
             _lastTapUpdate = 0;
             _hasTapped = false;
             _skippedMidMovie = false;
+            _clock = clock;
+            _hasProgress = false;
+            _progressKey = 0;
+            _progressAt = (_clock ?? Now)();
+            if (s != null)
+            {
+                _progressKey = ProgressKey(s);
+                _hasProgress = true;
+            }
             ResetWaitingWindow();
             setSpeed?.Invoke(SkipSpeed);
             return TriggerResult.Started;
@@ -174,6 +232,8 @@ namespace FFXU.Runtime.UI
             LastStop = reason;
             _hasControlSince = false;
             _skippedMidMovie = false;
+            _hasProgress = false;
+            _clock = null;
             ResetWaitingWindow();
             clearTap?.Invoke(ConfirmScan);
             // If the user/dev panel explicitly changed speed away from SkipSpeed while skipping, keep their choice.
@@ -187,6 +247,39 @@ namespace FFXU.Runtime.UI
             _waitingWindow = -1;
             _waitingUpdate = 0;
             _waitingCount = 0;
+        }
+
+        private static double Now() => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+
+        private static ulong Mix(ulong h, ulong v) => (h ^ v) * 1099511628211UL;
+
+        /// <summary>The tutorial state whose change counts as progress (never the update counter).</summary>
+        private static ulong ProgressKey(Snapshot s)
+        {
+            ulong h = 14695981039346656037UL;
+            h = Mix(h, s.World.Map);
+            h = Mix(h, s.World.Story);
+            h = Mix(h, s.World.EventFrame);
+            h = Mix(h, s.World.PlayerControl ? 1UL : 0UL);
+            h = Mix(h, s.World.MapChange ? 2UL : 0UL);
+            h = Mix(h, s.World.SceneLoading ? 4UL : 0UL);
+            h = Mix(h, s.Menus.MainMask);
+            h = Mix(h, s.SphereGrid.Open ? 1UL : 0UL);
+            h = Mix(h, s.SphereGrid.Cursor);
+            h = Mix(h, s.SphereGrid.Current);
+            h = Mix(h, (ulong)s.SphereGrid.Nodes.Count);
+            var list = s.Messages;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var m = list[i];
+                h = Mix(h, m.Window);
+                h = Mix(h, m.State);
+                h = Mix(h, m.Mode);
+                h = Mix(h, unchecked((ulong)(m.Choice + 1)));
+                h = Mix(h, m.Flags);
+                h = Mix(h, (ulong)m.Text.Length);
+            }
+            return h;
         }
 
         /// <summary>
@@ -204,7 +297,8 @@ namespace FFXU.Runtime.UI
             Action<int, int>? tapConfirm,
             Action<int>? clearTap = null,
             Func<bool>? skipMovie = null,
-            double? currentSpeed = null)
+            double? currentSpeed = null,
+            Func<double>? clock = null)
         {
             if (!Active) return StopReason.None;
             if (uiBlocked)
@@ -244,6 +338,24 @@ namespace FFXU.Runtime.UI
                 return stop;
             }
 
+            bool tutorial = TutorialActive(s) || TutorialGridOpen(s);
+            if (tutorial && !s.World.PlayerControl)
+            {
+                ulong key = ProgressKey(s);
+                double now = (clock ?? _clock ?? Now)();
+                if (!_hasProgress || key != _progressKey)
+                {
+                    _hasProgress = true;
+                    _progressKey = key;
+                    _progressAt = now;
+                }
+                else if (now - _progressAt >= StallSeconds)
+                {
+                    Cancel(setSpeed, StopReason.Stalled, clearTap, currentSpeed);
+                    return StopReason.Stalled;
+                }
+            }
+
             if (s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading)
             {
                 clearTap?.Invoke(ConfirmScan);
@@ -269,9 +381,21 @@ namespace FFXU.Runtime.UI
             }
 
             int waitingWindow = FindWaitingPlainWindow(s, hiddenMessages);
+            if (waitingWindow < 0 && tutorial)
+                waitingWindow = FindTutorialMessageWindow(s, hiddenMessages);
             if (waitingWindow < 0)
             {
                 ResetWaitingWindow();
+                // The tutorial also waits for Confirm in states with no message: its grid's demonstration
+                // panels and the final confirmation are the game's own tutorial script, so the same plain
+                // Confirm a player presses advances them. Normal grids and cutscenes never take this path.
+                if (tutorial && (!_hasTapped || unchecked(s.Update - _lastTapUpdate) >= TutorialTapGapUpdates))
+                {
+                    _hasTapped = true;
+                    _lastTapUpdate = s.Update;
+                    Taps++;
+                    tapConfirm?.Invoke(ConfirmScan, TutorialTapHoldUpdates);
+                }
                 return StopReason.None;
             }
 
@@ -289,14 +413,15 @@ namespace FFXU.Runtime.UI
                 _waitingCount++;
             }
 
+            uint gap = tutorial ? TutorialTapGapUpdates : TapGapUpdates;
             if (_waitingCount >= WaitingConfirmSnapshots
-                && (!_hasTapped || unchecked(s.Update - _lastTapUpdate) >= TapGapUpdates))
+                && (!_hasTapped || unchecked(s.Update - _lastTapUpdate) >= gap))
             {
                 _hasTapped = true;
                 _lastTapUpdate = s.Update;
                 Taps++;
                 ResetWaitingWindow();
-                tapConfirm?.Invoke(ConfirmScan, ConfirmTapHoldUpdates);
+                tapConfirm?.Invoke(ConfirmScan, tutorial ? TutorialTapHoldUpdates : ConfirmTapHoldUpdates);
             }
             return StopReason.None;
         }

@@ -338,6 +338,208 @@ namespace FFXU.Tests
             Assert.That(Allocations.Least(tick), Is.EqualTo(0));
         }
 
+        [Test]
+        public void NormalSphereGridStillRefusesAndStopsMenu()
+        {
+            var normal = WithMenu(CutsceneSnapshot(), mainMask: CutsceneSkip.GridMenuMask);
+            normal.SphereGrid.Open = true;
+
+            var start = new CutsceneSkip();
+            double speed = 1.0;
+            Assert.That(start.OnChord(normal, false, null, false, speed, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Ignored), "a normal field-menu grid must still refuse the chord");
+
+            var active = new CutsceneSkip();
+            Assert.That(active.OnChord(CutsceneSnapshot(), false, null, false, 2.0, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            Assert.That(active.Tick(normal, false, false, true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.Menu));
+            Assert.That(active.Active, Is.False);
+            Assert.That(speed, Is.EqualTo(2.0));
+        }
+
+        [Test]
+        public void TutorialGridCanStartBeforeAndDuringTheGrid()
+        {
+            var before = WithMessage(CutsceneSnapshot(100), PlainDialog());
+            var skip = new CutsceneSkip();
+            double speed = 1.0;
+            Assert.That(skip.OnChord(before, false, null, false, speed, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started), "the tutorial's first waiting line starts the skip");
+
+            foreach (var snap in new[] { TutorialGridSnapshot(101), TutorialControllerSnapshot(102) })
+            {
+                var s = new CutsceneSkip();
+                speed = 1.0;
+                Assert.That(s.OnChord(snap, false, null, false, speed, v => speed = v),
+                    Is.EqualTo(CutsceneSkip.TriggerResult.Started), "tutorial menu state must be allowed");
+                Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed));
+            }
+        }
+
+        [Test]
+        public void TutorialMessagesTapConfirmWithObservedSnapshotPacing()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 1.0;
+            int taps = 0, clears = 0, lastScan = 0, lastHold = 0;
+            var snap = TutorialGridSnapshot(100);
+            snap.Messages.Add(PlainDialog(mode: 0));
+            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => clears++),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+
+            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
+            Assert.That(taps, Is.Zero, "first snapshot of the tutorial message must not tap");
+
+            snap.Update = 101;
+            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(1));
+            Assert.That(lastScan, Is.EqualTo(CutsceneSkip.ConfirmScan));
+            Assert.That(lastHold, Is.EqualTo(CutsceneSkip.TutorialTapHoldUpdates));
+
+            snap.Update = 124;
+            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(1), "the observed tutorial gap is 24 game updates");
+            snap.Update = 125;
+            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void TutorialGridWithoutAMessageStillTapsTheGamesOwnConfirm()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 1.0;
+            int taps = 0, lastScan = 0, lastHold = 0;
+            var snap = TutorialGridSnapshot(100);
+            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+
+            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(1), "the tutorial's panel/confirmation states take a player's Confirm even without a message");
+            Assert.That(lastScan, Is.EqualTo(CutsceneSkip.ConfirmScan));
+            Assert.That(lastHold, Is.EqualTo(CutsceneSkip.TutorialTapHoldUpdates));
+
+            snap.Update = 123;
+            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(1), "the tutorial confirmation uses the observed 24-update cadence");
+            snap.Update = 124;
+            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void TutorialChoiceNameEntryAndOtherMenusStopWithoutTaps()
+        {
+            var choice = WithMessage(TutorialGridSnapshot(), ChoiceDialog());
+            var name = TutorialGridSnapshot();
+            name.Menus.MainMask |= CutsceneSkip.NameEntryMask;
+            var other = TutorialGridSnapshot();
+            other.Menus.MainMask |= 0x2;
+            var cases = new (string Name, Snapshot Snap, CutsceneSkip.StopReason Expected)[]
+            {
+                ("ordinary message choice", choice, CutsceneSkip.StopReason.Choice),
+                ("name entry", name, CutsceneSkip.StopReason.NameEntry),
+                ("unrelated menu", other, CutsceneSkip.StopReason.Menu),
+            };
+
+            foreach (var c in cases)
+            {
+                double speed = 2.0;
+                int taps = 0, clears = 0;
+                var skip = new CutsceneSkip();
+                Assert.That(skip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
+                    Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+                Assert.That(skip.Tick(c.Snap, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
+                    Is.EqualTo(c.Expected), c.Name);
+                Assert.That(skip.Active, Is.False, c.Name);
+                Assert.That(taps, Is.Zero, c.Name);
+                Assert.That(clears, Is.GreaterThan(0), c.Name);
+                Assert.That(speed, Is.EqualTo(2.0), c.Name);
+            }
+        }
+
+        [Test]
+        public void TutorialStallStopsSafelyAndProgressRearmsIt()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 1.0, now = 0;
+            int clears = 0;
+            var snap = TutorialGridSnapshot(100);
+            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => clears++, () => now),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+
+            now = CutsceneSkip.StallSeconds - 0.1;
+            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+            now = CutsceneSkip.StallSeconds;
+            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+            Assert.That(skip.Active, Is.False);
+            Assert.That(speed, Is.EqualTo(1.0));
+            Assert.That(clears, Is.GreaterThan(0));
+
+            // A state change restarts the stall window.
+            var moving = new CutsceneSkip();
+            now = 0;
+            Assert.That(moving.OnChord(snap, false, null, false, speed, v => speed = v, _ => clears++, () => now),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            now = 4.0;
+            snap.SphereGrid.Cursor = 1;
+            Assert.That(moving.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+            now = 4.0 + CutsceneSkip.StallSeconds - 0.1;
+            Assert.That(moving.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+            now = 4.0 + CutsceneSkip.StallSeconds;
+            Assert.That(moving.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+        }
+
+        [Test]
+        public void TutorialGridCloseReturnsControlAndRestoresSpeed()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 1.5;
+            int clears = 0;
+            Assert.That(skip.OnChord(TutorialGridSnapshot(100), false, null, false, speed, v => speed = v, _ => clears++),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed));
+
+            var closing = TutorialControllerSnapshot(105);
+            Assert.That(skip.Tick(closing, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+
+            var control = CutsceneSnapshot(110, map: 71, playerControl: true);
+            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+            control.Update = 124;
+            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+            control.Update = 125;
+            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.Control));
+            Assert.That(skip.Active, Is.False);
+            Assert.That(speed, Is.EqualTo(1.5));
+            Assert.That(clears, Is.GreaterThan(0));
+        }
+
+        private static Snapshot TutorialControllerSnapshot(uint update = 100)
+        {
+            var s = CutsceneSnapshot(update);
+            s.Menus.MainMask = CutsceneSkip.TutorialMenuMask;
+            return s;
+        }
+
+        private static Snapshot TutorialGridSnapshot(uint update = 100)
+        {
+            var s = CutsceneSnapshot(update);
+            s.Menus.MainMask = CutsceneSkip.TutorialMenuMask | CutsceneSkip.GridMenuMask;
+            s.SphereGrid.Open = true;
+            return s;
+        }
+
         private static Snapshot WithMessage(Snapshot s, Message m) { s.Messages.Add(m); return s; }
         private static Snapshot WithMenu(Snapshot s, uint mainMask = 0, uint saveState = 0, bool escMenu = false, uint battleWindow = 0)
         {
