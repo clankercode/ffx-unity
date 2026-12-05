@@ -20,6 +20,10 @@ namespace FFXU.Runtime.DebugTools
     /// <para>With <c>--room-warp-list=M1,M2,...</c>: warps from the starting developer save to each listed map in turn,
     /// logging room reached, control, party/actor counts, audio, and any stall (reloading the devsave between hops if
     /// a room left the player without control).</para>
+    /// <para>With <c>--room-warp-refusals</c> (lane B66's review): the live gate in each unsafe state. From save 7 on the
+    /// beach: the field menu (V) open; then a warp to Kilika port (139), whose arrival scene opens dialogs; then a battle
+    /// (<c>--battle=F,G,N</c>, default 8,0,4). In each it reads the card's answer and calls <c>RequestMapJump</c> to
+    /// Besaid village (17); a refusal must name the state and the room must not change. A picture each, when asked.</para>
     /// </summary>
     [DefaultExecutionOrder(1112)]
     internal sealed class RoomWarpSelfTest : MonoBehaviour
@@ -238,6 +242,12 @@ namespace FFXU.Runtime.DebugTools
                 ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d))
                 : null;
 
+            if (GameSettings.Flag("room-warp-refusals"))
+            {
+                yield return RunRefusals(host, launcher, graph, shots, deadline);
+                yield break;
+            }
+
             string? listArg = GameSettings.Arg("room-warp-list");
             if (!string.IsNullOrWhiteSpace(listArg))
             {
@@ -444,6 +454,109 @@ namespace FFXU.Runtime.DebugTools
             }
 
             Finish(true, $"matrix devsave={devSave}: {passed}/{targets.Count} OK, {failed} failed/stalled");
+        }
+
+        /// <summary>One live refusal: what the card and the request say now, and that the room stays.</summary>
+        private IEnumerator TryRefused(GameHost host, RoomGraphView graph, string state, string expect, List<string> lines, string? shots)
+        {
+            var game = host.Game!;
+            int map = host.View.Current?.World.Map ?? -1;
+            // the card's check asks the native gate; give it a few updates to read the state
+            string? check = game.MapJumpRefusal(BesaidVillageMap, 0);
+            double began = Time.realtimeSinceStartupAsDouble;
+            while (check == FFXU.Interop.FfxGame.MapJumpChecking && Time.realtimeSinceStartupAsDouble - began < StepLimit)
+            {
+                yield return null;
+                check = game.MapJumpRefusal(BesaidVillageMap, 0);
+            }
+            bool queued = game.RequestMapJump(BesaidVillageMap, 0);
+            string error = queued ? "" : game.LastError;
+            string? result = null;
+            if (queued)
+            {
+                // the boundary job reads the gate again before it jumps: wait for its answer
+                began = Time.realtimeSinceStartupAsDouble;
+                while (result == null && Time.realtimeSinceStartupAsDouble - began < StepLimit)
+                {
+                    yield return null;
+                    foreach (string r in game.RequestResults()) result = r;
+                }
+            }
+            for (int i = 0; i < 20; i++) yield return null;
+            int after = host.View.Current?.World.Map ?? -1;
+            var w = host.View.Current?.World;
+            string line = $"{state}: map {map}, control={w?.PlayerControl}, battle={w?.Battle}, messages={host.View.Current?.Messages.Count}; "
+                + $"check='{check}', request={(queued ? "queued" : "refused")} '{error}'{(result != null ? $", job '{result}'" : "")}, map after {after}";
+            lines.Add(line);
+            Say($"REFUSAL {line}");
+            if (shots != null) yield return Shot(shots, $"refusal-{state.Replace(' ', '-')}.png");
+            bool refused = !string.IsNullOrEmpty(check) && check != FFXU.Interop.FfxGame.MapJumpChecking
+                && check.IndexOf(expect, StringComparison.OrdinalIgnoreCase) >= 0
+                && (!queued || result != null && result.StartsWith("err ", StringComparison.Ordinal));
+            if (!refused || after == BesaidVillageMap) Finish(false, $"the {state} did not refuse a warp: {line}");
+        }
+
+        private IEnumerator RunRefusals(GameHost host, DebugLauncher launcher, RoomGraphView graph, string? shots, double deadline)
+        {
+            var lines = new List<string>();
+            var game = host.Game!;
+
+            // 1. The field menu (V, the game's triangle) open on the beach.
+            yield return Tap(Key.V);
+            double began = Time.realtimeSinceStartupAsDouble;
+            while (game.MapJumpRefusal(BesaidVillageMap, 0) is not { } why || !why.Contains("field menu"))
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) break;
+                yield return null;
+            }
+            yield return TryRefused(host, graph, "field menu", "field menu", lines, shots);
+            if (_finished) yield break;
+            for (int i = 0; i < 4 && game.MapJumpRefusal(BesaidVillageMap, 0) is { } m && m.Contains("field menu"); i++)
+            {
+                yield return Tap(Key.X);
+                for (int f = 0; f < 20; f++) yield return null;
+            }
+            yield return WaitForField(deadline, 70);
+            if (_finished) yield break;
+
+            // 2. Kilika port's arrival scene: warp there, then try while its dialog windows are open.
+            yield return OpenGraphViaLauncher(launcher, graph);
+            if (_finished) yield break;
+            graph.SelectRoom(139);
+            yield return WaitForWarpButton(graph);
+            if (!graph.TriggerWarpForTest()) { Finish(false, $"warp to Kilika port refused from the beach: {graph.WarpReasonLabel?.text}"); yield break; }
+            began = Time.realtimeSinceStartupAsDouble;
+            bool dialog = false;
+            while (Time.realtimeSinceStartupAsDouble - began < 25.0)
+            {
+                var s = host.View.Current;
+                if (s != null && s.World.Map == 139 && s.Messages.Count > 0 && !s.World.MapChange) { dialog = true; break; }
+                yield return null;
+            }
+            if (!dialog) { Finish(false, "Kilika port's arrival scene showed no dialog within 25 s"); yield break; }
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return TryRefused(host, graph, "dialog", "", lines, shots);
+            if (_finished) yield break;
+
+            // 3. A battle (from a fresh developer save: Kilika's scene holds the game).
+            game.RequestDevSave(GameSettings.Int("devsave", 7));
+            for (double t = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t < 1.2;) yield return null;
+            yield return WaitForField(deadline, 70);
+            if (_finished) yield break;
+            var parts = (GameSettings.Arg("battle") ?? "8,0,4").Split(',');
+            if (parts.Length != 3 || !game.RequestBattle(int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2])))
+            { Finish(false, $"the battle was refused: {game.LastError}"); yield break; }
+            began = Time.realtimeSinceStartupAsDouble;
+            while (host.View.Current is not { World: { Battle: true } })
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > 30.0) { Finish(false, "no battle within 30 s"); yield break; }
+                yield return null;
+            }
+            for (double t = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t < 3.0;) yield return null;
+            yield return TryRefused(host, graph, "battle", "battle", lines, shots);
+            if (_finished) yield break;
+
+            Finish(true, $"{lines.Count} live refusals: " + string.Join(" | ", lines));
         }
 
         private void Finish(bool pass, string detail)

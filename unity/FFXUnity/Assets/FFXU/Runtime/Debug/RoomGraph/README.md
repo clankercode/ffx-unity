@@ -28,7 +28,8 @@ their script doorway/loading-zone exits. Dev builds only (`BuildFlavor.IsDev`), 
   checks that the room changes within 10 s and the party leader regains control, failing immediately with a red banner
   on native/host refusal or when the game stops updating or sits without control for 5 s.
 - `RoomGraphSelfTest.cs` — Automated player check (`--selftest-room-graph`).
-- `RoomWarpSelfTest.cs` — Automated warp check (`--selftest-room-warp`, plus `--room-warp-list=M1,M2,...` for
+- `RoomWarpSelfTest.cs` — Automated warp check (`--selftest-room-warp`; `--room-warp-refusals` tries a warp live with
+  the field menu open, in Kilika port's arrival dialog and in a battle (`--battle=8,0,4`); `--room-warp-list=M1,M2,...` for
   multi-room matrix sweeps).
 
 ## Controls
