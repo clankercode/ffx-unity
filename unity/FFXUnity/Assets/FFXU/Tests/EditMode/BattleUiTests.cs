@@ -600,6 +600,83 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AnAimWalksRightTurnsBackAtTheEndAndConfirmsOnArrival()
+        {
+            // the side's order: 20, 21, 22; the cursor on 21, the aim at 20 (to its left)
+            var w = new AimWalk();
+            w.Aim(20, true, 0);
+            Assert.That(w.Tick(true, 21, 3, true, 100, 0), Is.EqualTo(CommandList.Right), "the walk tries Right first");
+            Assert.That(w.Tick(true, 21, 3, true, 102, 0), Is.EqualTo(0), "no tap before the game has taken the last one");
+            Assert.That(w.Tick(true, 22, 3, true, 105, 0), Is.EqualTo(CommandList.Right));
+            // Right moved nothing: the side's end, so the walk turns back
+            Assert.That(w.Tick(true, 22, 3, true, 110, 0), Is.EqualTo(CommandList.Left));
+            Assert.That(w.Tick(true, 21, 3, true, 115, 0), Is.EqualTo(CommandList.Left));
+            Assert.That(w.Tick(true, 20, 3, true, 120, 0), Is.EqualTo(CommandList.Confirm), "Confirm once there");
+            Assert.That(w.Want, Is.EqualTo(-1));
+            Assert.That(w.Tick(true, 20, 3, true, 125, 0), Is.EqualTo(0), "nothing after the Confirm");
+        }
+
+        [Test]
+        public void ANewAimWaitsForTheTapInFlight()
+        {
+            // a hover moves on while a tap is still being taken: no second tap is planned from the old cursor
+            var w = new AimWalk();
+            w.Aim(22, false, 0);
+            Assert.That(w.Tick(true, 20, 3, true, 100, 0), Is.EqualTo(CommandList.Right));
+            w.Aim(21, false, 0.01);
+            Assert.That(w.Tick(true, 20, 3, true, 101, 0.02), Is.EqualTo(0), "the tap in flight settles first");
+            Assert.That(w.Tick(true, 21, 3, true, 105, 0.1), Is.EqualTo(0), "that tap reached the new aim: no Confirm, no tap");
+            Assert.That(w.Want, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void AnAimStopsWhenThePickClosesTheBattlerLeavesOrTimeRunsOut()
+        {
+            var w = new AimWalk();
+            w.Aim(21, true, 0);
+            Assert.That(w.Tick(false, 20, 3, true, 100, 0), Is.EqualTo(0));
+            Assert.That(w.Want, Is.EqualTo(-1), "the pick closed: no tap, no Confirm later");
+            w.Aim(21, true, 1);
+            Assert.That(w.Tick(true, 20, 3, false, 100, 1), Is.EqualTo(0));
+            Assert.That(w.Want, Is.EqualTo(-1), "the battler left the side's list (it died)");
+            w.Aim(21, false, 2);
+            Assert.That(w.Tick(true, 20, 3, true, 100, 2 + AimWalk.GiveUp + .1), Is.EqualTo(0));
+            Assert.That(w.Want, Is.EqualTo(-1), "it gives up in time");
+            // a battler the cursor never reaches: two passes along the side at most
+            w.Aim(25, false, 10);
+            int taps = 0;
+            for (uint u = 0; u < 200 && w.Want >= 0; u += 5)
+                if (w.Tick(true, 20, 3, true, 1000 + u, 10) != 0) taps++;
+            Assert.That(taps, Is.LessThanOrEqualTo(2 * 3 + 2));
+            Assert.That(w.Want, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void ADoubleClickConfirmsOnce()
+        {
+            var w = new AimWalk();
+            w.Aim(20, true, 0);
+            Assert.That(w.Tick(true, 20, 3, true, 100, 0), Is.EqualTo(CommandList.Confirm));
+            w.Aim(20, true, 0.2);
+            Assert.That(w.Want, Is.EqualTo(-1), "the second click of a double click is held back");
+            Assert.That(w.Tick(true, 20, 3, true, 105, 0.25), Is.EqualTo(0));
+            w.Aim(20, true, AimWalk.ConfirmGap + .1);
+            Assert.That(w.Want, Is.EqualTo(20), "a later aim is taken again");
+        }
+
+        [Test]
+        public void TheOutlineHasNothingToDrawOnceCleared()
+        {
+            var o = new BattleTargetOutline();
+            try
+            {
+                o.Clear();
+                Assert.That(o.Outlined, Is.EqualTo(0));
+            }
+            finally { o.Dispose(); o.Dispose(); }
+        }
+
+        [Test]
         public void AFoesOutlineIsWarmAndThePartysCool()
         {
             var foe = BattleTargetOutline.ColourFor(1);
