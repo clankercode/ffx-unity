@@ -94,3 +94,6 @@ After applying in a separate ffx-rust checkout, run
 - [The render pass on the null back end](ffx-host-null-render-cost.md) — on `gfx::Null` the game's render pass is still
   the largest part of a frame (53-67% of a field frame). FFXU skips the world's draw locally
   (`world_skip.rs`, no host patch); a "no frame shown" host option is suggested for that and the effects' mesh draws.
+- [A window's shown line](ffx-state-message-shown-line.md) — `ffx-state` reads a message window's text from the
+  script's record (`+8`), which keeps the field's last line when the game puts up a battle line itself; the TO
+  message record's `+0x5c` is the line shown. FFXU reads that locally (`message_text.rs`, no upstream change).
