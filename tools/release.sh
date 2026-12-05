@@ -150,7 +150,7 @@ else
         for (( i = ${#olds[@]} - 1; i >= 0; i-- )); do
             old=${olds[i]}; [[ -f $old ]] || continue
             ocommit=$(cat "$old") olog=${old%-commit}.log
-            if [[ $(native_key "$ocommit" || true) == "$nkey" ]] && grep -qE '^== [0-9:]+ unity (check|EditMode)' "$olog" 2>/dev/null; then
+            if [[ $(native_key "$ocommit" || true) == "$nkey" ]] && grep -qE '^== [0-9:]+ unity (check|test|EditMode)' "$olog" 2>/dev/null; then
                 native_plan=skip why_native="native unchanged since $ocommit (build $(basename "${old%-commit}"), whose native tests passed; the installed plug-in is a build at $own_rev)"
                 break
             fi
