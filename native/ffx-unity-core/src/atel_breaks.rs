@@ -560,6 +560,53 @@ fn read_room_key(arena: &Arc<Arena>) -> RoomKey {
     RoomKey { map, battle, event }
 }
 
+/// Drops (and restores) every breakpoint when the room changed since `st.last_room`, else each one whose
+/// controller no longer runs the block it was set in; then records `room`.
+fn reconcile_breakpoints<M: Mem>(
+    st: &mut BreakState,
+    mem: &mut M,
+    is_mapped: &impl Fn(u32, usize) -> bool,
+    room: RoomKey,
+) {
+    let room_changed = st.last_room.as_ref().is_some_and(|prev| prev != &room);
+    if room_changed && !st.breakpoints.is_empty() {
+        let bps = std::mem::take(&mut st.breakpoints);
+        for mut bp in bps {
+            restore_bp_mem(mem, is_mapped, &mut bp);
+        }
+        st.halted_ctrl_mask = 0;
+        bump_generation();
+    } else if !st.breakpoints.is_empty() {
+        let mut i = 0;
+        let mut changed = false;
+        while i < st.breakpoints.len() {
+            let c = bridge::atel_get_ctrl_work(mem, st.breakpoints[i].controller);
+            let cur_blk = active_block_for_ctrl(mem, is_mapped, c).map(|(b, _, _)| b);
+            if cur_blk != Some(st.breakpoints[i].block) {
+                let mut bp = st.breakpoints.remove(i);
+                restore_bp_mem(mem, is_mapped, &mut bp);
+                changed = true;
+            } else {
+                i += 1;
+            }
+        }
+        if changed {
+            bump_generation();
+        }
+    }
+    st.last_room = Some(room);
+}
+
+/// Queues `bp` for the game thread's next boundary (the game is running). `room` is the room it was set
+/// in: `last_room` is only refreshed while something is armed, so an old value from an earlier session
+/// would read as a room change at that boundary and drop the new breakpoint before it is written.
+fn queue_breakpoint(st: &mut BreakState, bp: Breakpoint, room: RoomKey) {
+    let (controller, code_offset) = (bp.controller, bp.code_offset);
+    st.breakpoints.push(bp);
+    st.pending_ops.push_back(PendingOp::Apply(controller, code_offset));
+    st.last_room = Some(room);
+}
+
 /// Runs on the game thread at every frame boundary when [`any_armed`] is true, right before
 /// `Boundary::wait_at_frame` parks. Returns `true` when a hit just parked the game (so the caller
 /// also publishes a fresh worker snapshot for the hit boundary).
@@ -585,33 +632,7 @@ pub(crate) fn observe_boundary(shared: &Arc<Shared>, update: u32) -> bool {
         let mut st = lock_state();
 
         // 1. Auto-clear breakpoints on room change or controller block change.
-        let room_changed = st.last_room.as_ref().is_some_and(|prev| prev != &room);
-        if room_changed && !st.breakpoints.is_empty() {
-            let bps = std::mem::take(&mut st.breakpoints);
-            for mut bp in bps {
-                restore_bp_mem(&mut mem, is_mapped, &mut bp);
-            }
-            st.halted_ctrl_mask = 0;
-            bump_generation();
-        } else if !st.breakpoints.is_empty() {
-            let mut i = 0;
-            let mut changed = false;
-            while i < st.breakpoints.len() {
-                let c = bridge::atel_get_ctrl_work(&mem, st.breakpoints[i].controller);
-                let cur_blk = active_block_for_ctrl(&mem, &is_mapped, c).map(|(b, _, _)| b);
-                if cur_blk != Some(st.breakpoints[i].block) {
-                    let mut bp = st.breakpoints.remove(i);
-                    restore_bp_mem(&mut mem, is_mapped, &mut bp);
-                    changed = true;
-                } else {
-                    i += 1;
-                }
-            }
-            if changed {
-                bump_generation();
-            }
-        }
-        st.last_room = Some(room);
+        reconcile_breakpoints(&mut st, &mut mem, &is_mapped, room);
 
         // 2. Restore ctrl + 8 = 0 for any controller halted by a breakpoint in this update,
         // so Resume / Step 1 runs the replaced instruction on the next update.
@@ -924,7 +945,7 @@ pub(crate) fn set_breakpoint(
     }
     let slot = free_slot_for(&st.breakpoints, controller)
         .ok_or_else(|| format!("at most {MAX_SLOTS_PER_CTRL} breakpoints per controller"))?;
-    st.breakpoints.push(Breakpoint {
+    let bp = Breakpoint {
         controller,
         slot,
         block: blk,
@@ -932,8 +953,8 @@ pub(crate) fn set_breakpoint(
         pc,
         orig_byte,
         applied: false,
-    });
-    st.pending_ops.push_back(PendingOp::Apply(controller, code_offset));
+    };
+    queue_breakpoint(&mut st, bp, read_room_key(arena));
     debug_hook::clear_stepped_poll();
     sync_hook_flags(&st);
     bump_generation();
@@ -1376,6 +1397,69 @@ mod tests {
             "script block must match byte-exact after close"
         );
 
+        reset(None);
+    }
+
+    /// Review fix: a breakpoint queued while the game runs, after an earlier session left `last_room` from
+    /// another room (it is refreshed only while something is armed), is applied at the next boundary,
+    /// not dropped as a "room change"; and the real interpreter then stops on it.
+    #[test]
+    fn a_breakpoint_queued_while_running_survives_a_stale_last_room() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        reset(None);
+
+        let code = [0xae, 1, 0, 0xa0, 1, 0, 0xae, 2, 0, 0xa0, 1, 0, 0x3c];
+        let (mut h, _c, blk, w, _s0) = setup_ctrl_and_block(&code);
+        let mapped = |a: u32, l: usize| {
+            let end = a.wrapping_add(l as u32);
+            (a >= blk && end <= blk + 0x200)
+                || (a >= bridge::CTRL_WORKS.sym && end <= bridge::CTRL_WORKS.sym + ctrl::SIZE * 7)
+        };
+        let old_room = RoomKey { map: 1, battle: false, event: "old".into() };
+        let here = RoomKey { map: 70, battle: false, event: "here".into() };
+        lock_state().last_room = Some(old_room);
+
+        let bp = Breakpoint {
+            controller: 0,
+            slot: 0,
+            block: blk,
+            code_offset: 3,
+            pc: blk + 0x103,
+            orig_byte: 0xa0,
+            applied: false,
+        };
+        {
+            let mut st = lock_state();
+            queue_breakpoint(&mut st, bp, here.clone());
+            sync_hook_flags(&st);
+        }
+        install_hooks();
+        // the boundary the game thread runs next (the room key read there is the room it is in)
+        {
+            let mut st = lock_state();
+            reconcile_breakpoints(&mut st, &mut h, &mapped, here);
+            let op = st.pending_ops.pop_front();
+            assert!(matches!(op, Some(PendingOp::Apply(0, 3))), "the apply is still queued: {op:?}");
+            assert_eq!(st.breakpoints.len(), 1, "the breakpoint was dropped as a room change");
+            apply_bp_mem(&mut h, mapped, &mut st.breakpoints[0]).unwrap();
+            sync_hook_flags(&st);
+        }
+        assert_eq!(h.read::<u8>(blk + 0x103), BP_OPCODE);
+
+        struct NoopNatives;
+        impl bridge::run::Natives<TestHost> for NoopNatives {
+            fn start(&mut self, _: &mut TestHost, _: u32, _: u32, _: u32, _: u32) {}
+            fn poll(&mut self, _: &mut TestHost, _: u32, _: u32, _: u32) -> u8 {
+                5
+            }
+            fn finish(&mut self, _: &mut TestHost, _: u32, _: u32, _: u32, _: u32) {}
+        }
+        let r = bridge::run::script_run(&mut h, &mut NoopNatives, w, 0, 0);
+        assert_ne!(r & 0x8000, 0, "Script_Run reports the breakpoint (bit 15)");
+        assert!(
+            matches!(lock_state().pending_frame_hit, Some(FrameHit::Breakpoint { pc_offset: Some(3), .. })),
+            "the hit is recorded at offset 3"
+        );
         reset(None);
     }
 
