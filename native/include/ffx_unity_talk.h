@@ -1,15 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* FFXU (lane B70, click-to-move): read-only Atel talk target inspection. */
+/* Included by ffx_unity.h. Lane B70 (click-to-move): read-only Atel talk target inspection. */
 #ifndef FFX_UNITY_TALK_H
 #define FFX_UNITY_TALK_H
-
-#include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-typedef struct ffxu_game ffxu_game;
 
 typedef struct ffxu_talk_target {
     uint16_t worker_id;
@@ -25,9 +17,5 @@ typedef struct ffxu_talk_target {
 
 /* Copies up to cap active talk targets into out; returns total count found. */
 int32_t ffxu_talk_targets(ffxu_game *g, ffxu_talk_target *out, uint32_t cap);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif /* FFX_UNITY_TALK_H */
