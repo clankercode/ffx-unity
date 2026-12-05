@@ -83,13 +83,10 @@ mkdir -p "$scratch" "$shared/.scratch"
 # this, another lane's sync could replace the sources between this sync and this editor's
 # start. The lock is the main tree's from every worktree too: one heavy Unity job at a
 # time on the machine (each worktree has its own mirror and Library).
-# The machine-wide build lock first (one heavy FFXU build at a time, tools/shared.sh), then the Unity lock.
+# The machine-wide build slot first (FFXU_BUILD_SLOTS, tools/shared.sh), then a Unity slot.
+# One editor per checkout as well: two jobs must not sync this checkout's mirror at once.
 take_build_lock
-exec 9>"$shared/.scratch/unity.lock"
-if ! flock --exclusive --nonblock 9; then
-    printf 'Waiting for another Unity job (%s/.scratch/unity.lock)...\n' "$shared" >&2
-    flock --exclusive 9
-fi
+take_unity_lock
 export FFXU_PLAYER_DIR="${FFXU_PLAYER_DIR:-$root/.build/player}"
 # the .NET SDK for quickbuild: PATH, else ~/tools/dotnet-sdk-*
 if ! command -v dotnet >/dev/null; then
