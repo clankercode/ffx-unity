@@ -283,6 +283,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the painting's sides are filled with a soft, darkened blur of its own edges instead of black. Load your save 62
     (the Liki's door) in your usual window. At 16:9 nothing changes.
     Result:
+44. **GPU upscalers for movies, and for the game below 100% Render scale** (lane B45; landed 996217b; in the first
+    build after 044). Settings › Graphics › Upscalers picks how full-screen movies are scaled up: Off (bilinear),
+    Lanczos, AMD FSR 1 (the default, at 80% sharpness), NVIDIA NIS or Anime4K (Fast or Quality). "Apply to: Movies and
+    the game" also scales the game picture whenever Render scale is under 100%; the menus stay sharp at full size.
+    Watch a CG movie (the Luca one on save 22, or any) with FSR 1 and then Off, and look at faces and edges. The
+    side-by-side gallery at http://x-boss:10435/ffxu/upscalers/index.html is waiting for your picks.
+    Result:
+45. **Mouse aim follows each battle's target keys** (lane B49; landed b6ae6dc; in the first build after 044). Each
+    battle's camera sets which arrow keys walk the target cursor along a side and which swap sides. The mouse now
+    matches it: hovering walks the cursor along the side you point at and never swaps sides, and clicking a body on
+    the other side swaps and picks that one. Try it in the Kimahri fight and the Garuda fight, where the camera turns,
+    and in any ordinary fight.
+    Result:
 
 ## Done
 
