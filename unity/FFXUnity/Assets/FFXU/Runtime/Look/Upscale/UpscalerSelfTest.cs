@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using FFXU.Runtime.Media;
+using FFXU.Runtime.Setup;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -64,6 +65,7 @@ namespace FFXU.Runtime.Looks.Upscale
         private string? _shotsDir;
         private string? _clipDir;
         private string? _gameShotsDir;
+        private string? _importMovie;
         private float _costSeconds;
         private int _clipFrames = 90;
         private int[] _shotFrames = { 120 };
@@ -89,6 +91,7 @@ namespace FFXU.Runtime.Looks.Upscale
             t._shotsDir = ResolveDir(GameSettings.Arg("upscaler-shots"));
             t._clipDir = ResolveDir(GameSettings.Arg("upscaler-clip"));
             t._gameShotsDir = ResolveDir(GameSettings.Arg("upscaler-game-shots"));
+            t._importMovie = GameSettings.Arg("upscaler-import-movie");
             t._costSeconds = ParseFloat(GameSettings.Arg("upscaler-cost"), 0f);
             t._clipFrames = Math.Max(10, GameSettings.Int("upscaler-clip-frames", 90));
             t._timeoutSec = Math.Max(30, GameSettings.Int("selftest-timeout", 240));
@@ -148,9 +151,15 @@ namespace FFXU.Runtime.Looks.Upscale
             if (_gameShotsDir != null)
             {
                 yield return RunGameShots(_gameShotsDir);
-                if (!_done && _costSeconds > 0f && _shotsDir == null && _clipDir == null && !GameSettings.Flag("selftest-upscalers"))
+                if (!_done && _costSeconds > 0f && _shotsDir == null && _clipDir == null)
                     yield return RunGameCost(_costSeconds);
                 if (!_done) Pass($"game shots saved to {_gameShotsDir}");
+                yield break;
+            }
+
+            if (!string.IsNullOrEmpty(_importMovie))
+            {
+                yield return RunImportedMovie(_importMovie!);
                 yield break;
             }
 
@@ -311,11 +320,12 @@ namespace FFXU.Runtime.Looks.Upscale
                         yield break;
                     }
 
-                    // Verify once-per-new-movie-frame: 4 Unity frames with paused movie must NOT re-upscale.
+                    // Verify once-per-new-movie-frame: 4 Unity frames with unchanged decoder frame must NOT re-upscale.
+                    long frameAfterFirst = video.frame;
                     for (int k = 0; k < 4; k++) yield return null;
-                    if (movie.Upscaler.UpscaledFrames != afterFirst)
+                    if (video.frame == frameAfterFirst && movie.Upscaler.UpscaledFrames != afterFirst)
                     {
-                        Fail($"{mode.Slug}: re-upscaled on unchanged movie frame ({afterFirst} -> {movie.Upscaler.UpscaledFrames})");
+                        Fail($"{mode.Slug}: re-upscaled on unchanged movie frame {frameAfterFirst} ({afterFirst} -> {movie.Upscaler.UpscaledFrames})");
                         yield break;
                     }
 
@@ -459,8 +469,8 @@ namespace FFXU.Runtime.Looks.Upscale
                 var sizes = new[] { new Vector2Int(1920, 1080), new Vector2Int(2560, 1440) };
                 foreach (var sz in sizes)
                 {
-                    // Repeat count multiplies pass work per frame so GPU pass time rises clearly above frame overhead.
-                    const int repeats = 4;
+                    // Repeat count multiplies pass work per frame so GPU clocks lock high and pass cost rises clearly above frame overhead.
+                    const int repeats = 16;
                     foreach (var mode in AllModes)
                     {
                         _stage = $"cost-{sz.x}x{sz.y}-{mode.Slug}";
@@ -509,6 +519,149 @@ namespace FFXU.Runtime.Looks.Upscale
             }
         }
 
+        private IEnumerator RunImportedMovie(string movieName)
+        {
+            _stage = "waiting-for-game-import-" + movieName;
+            double waitStart = Time.realtimeSinceStartupAsDouble;
+            while (!_done && (GameHost.Instance == null || GameHost.Instance.Game == null || !GameHost.Instance.Started || GameHost.Instance.View.Current?.World == null))
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitStart > 45.0)
+                { Fail("game host / classic library did not start within 45 s"); yield break; }
+                yield return null;
+            }
+            if (_done) yield break;
+
+            var game = GameHost.Instance!.Game!;
+            var task = game.ImportMovie(movieName);
+            while (!task.IsCompleted)
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitStart > 60.0)
+                { Fail($"ImportMovie({movieName}) timed out"); yield break; }
+                yield return null;
+            }
+            if (!task.IsCompletedSuccessfully || string.IsNullOrEmpty(task.Result) || !File.Exists(task.Result))
+            {
+                Fail($"ImportMovie({movieName}) failed: {task.Exception?.GetBaseException().Message ?? "no file"}");
+                yield break;
+            }
+
+            var vp = gameObject.AddComponent<VideoPlayer>();
+            vp.playOnAwake = false;
+            vp.waitForFirstFrame = true;
+            vp.skipOnDrop = false;
+            vp.renderMode = VideoRenderMode.APIOnly;
+            vp.audioOutputMode = VideoAudioOutputMode.None;
+            vp.url = new Uri(task.Result).AbsoluteUri;
+            vp.Prepare();
+            double prepStart = Time.realtimeSinceStartupAsDouble;
+            while (!vp.isPrepared)
+            {
+                if (Time.realtimeSinceStartupAsDouble - prepStart > 15.0)
+                { Fail($"VideoPlayer failed to prepare {movieName}"); yield break; }
+                yield return null;
+            }
+            vp.Play();
+            double firstStart = Time.realtimeSinceStartupAsDouble;
+            while (vp.texture == null || vp.frame < 0)
+            {
+                if (Time.realtimeSinceStartupAsDouble - firstStart > 10.0)
+                { Fail($"VideoPlayer delivered no frames for {movieName}"); yield break; }
+                yield return null;
+            }
+
+            Vector2Int target = _targetSize.x > 0 ? _targetSize : new Vector2Int(1920, 1080);
+            Debug.Log($"ffx upscalers: imported movie name={movieName} src={vp.texture.width}x{vp.texture.height} fmt={vp.texture.graphicsFormat} target={target.x}x{target.y} frames={vp.frameCount} fps={vp.frameRate:F3}");
+
+            using var upscaler = new MovieUpscaler();
+            if (_shotsDir != null)
+            {
+                Directory.CreateDirectory(_shotsDir);
+                foreach (int wantFrame in _shotFrames)
+                {
+                    if (vp.frame < wantFrame)
+                    {
+                        yield return WaitForMovieFrame(vp, wantFrame, $"import-seek-{wantFrame}");
+                        if (_done) yield break;
+                    }
+                    vp.Pause();
+                    yield return null;
+                    Texture src = vp.texture;
+                    long f = vp.frame;
+                    SaveTexturePng(src, target.x, target.y, Path.Combine(_shotsDir, $"{movieName}-f{f}-{target.x}x{target.y}-bilinear.png"));
+                    foreach (var mode in AllModes)
+                    {
+                        if (mode.Settings.Kind == UpscalerKind.Off) continue;
+                        var rt = upscaler.RunDirect(src, target.x, target.y, mode.Settings);
+                        if (rt == null) { Fail($"import shot {mode.Slug} returned null"); yield break; }
+                        SaveTexturePng(rt, target.x, target.y, Path.Combine(_shotsDir, $"{movieName}-f{f}-{target.x}x{target.y}-{mode.Slug}.png"));
+                    }
+                    Debug.Log($"ffx upscalers: saved imported stills for {movieName} frame={f} at {target.x}x{target.y}");
+                    vp.Play();
+                }
+            }
+            if (_clipDir != null)
+            {
+                Directory.CreateDirectory(_clipDir);
+                foreach (var mode in AllModes) Directory.CreateDirectory(Path.Combine(_clipDir, mode.Slug));
+                int clipStart = GameSettings.Int("upscaler-clip-start", _shotFrames[0]);
+                if (vp.frame < clipStart)
+                {
+                    yield return WaitForMovieFrame(vp, clipStart, $"import-clip-start-{clipStart}");
+                    if (_done) yield break;
+                }
+                var csv = new StringBuilder();
+                csv.AppendLine("index,movie_frame,movie_time");
+                int captured = 0;
+                vp.Pause();
+                yield return null;
+                while (!_done && captured < _clipFrames)
+                {
+                    long f = vp.frame;
+                    if (f < 0 || vp.texture == null) break;
+                    Texture src = vp.texture;
+                    csv.AppendFormat(CultureInfo.InvariantCulture, "{0},{1},{2:F4}\n", captured, f, vp.time);
+                    SaveTextureJpg(src, target.x, target.y, Path.Combine(_clipDir, "bilinear", $"{captured:D4}.jpg"));
+                    foreach (var mode in AllModes)
+                    {
+                        if (mode.Settings.Kind == UpscalerKind.Off) continue;
+                        var rt = upscaler.RunDirect(src, target.x, target.y, mode.Settings);
+                        if (rt != null)
+                            SaveTextureJpg(rt, target.x, target.y, Path.Combine(_clipDir, mode.Slug, $"{captured:D4}.jpg"));
+                    }
+                    captured++;
+                    if (captured >= _clipFrames) break;
+
+                    // Advance exactly one decoded frame using StepForward; fall back to slow playback if a backend ignores StepForward.
+                    long prev = f;
+                    vp.StepForward();
+                    double stepStart = Time.realtimeSinceStartupAsDouble;
+                    bool fellBack = false;
+                    while (!_done && vp.frame == prev)
+                    {
+                        double elapsed = Time.realtimeSinceStartupAsDouble - stepStart;
+                        if (!fellBack && elapsed > 0.4)
+                        {
+                            fellBack = true;
+                            if (vp.canSetPlaybackSpeed) vp.playbackSpeed = 0.1f;
+                            vp.Play();
+                        }
+                        if (elapsed > 5.0)
+                        {
+                            Debug.LogWarning($"ffx upscalers: movie ended or stalled during clip at {captured}/{_clipFrames} frames");
+                            captured = _clipFrames;
+                            break;
+                        }
+                        yield return null;
+                    }
+                    if (fellBack) vp.Pause();
+                }
+                File.WriteAllText(Path.Combine(_clipDir, "frames.csv"), csv.ToString());
+                Debug.Log($"ffx upscalers: imported clip captured {captured} frames of {movieName} at {target.x}x{target.y}");
+            }
+            vp.Stop();
+            Pass($"imported movie {movieName} captured");
+        }
+
         private IEnumerator RunGameShots(string outDir)
         {
             _stage = "waiting-for-besaid";
@@ -517,18 +670,45 @@ namespace FFXU.Runtime.Looks.Upscale
             while (!_done)
             {
                 var world = GameHost.Instance?.View.Current?.World;
-                if (world != null && world.Map == 70 && world.PlayerControl) break;
-                if (Time.realtimeSinceStartupAsDouble - waitStart > 45.0)
+                bool ready = world != null
+                    && world.Map == 70
+                    && world.PlayerControl
+                    && !world.MapLoading
+                    && !world.SceneLoading
+                    && StateView3D.Instance is { Posed: { Models: > 0 } }
+                    && (LoadingScreen.Instance == null || !LoadingScreen.Instance.Shown);
+                if (ready) break;
+                if (Time.realtimeSinceStartupAsDouble - waitStart > 60.0)
                 {
-                    Fail("Besaid beach (map 70) not reached within 45 s");
+                    Fail("Besaid beach (map 70) did not finish loading within 60 s");
                     yield break;
                 }
                 yield return null;
             }
             if (_done) yield break;
 
-            // Let models settle for 1.5 s
-            double settleUntil = Time.realtimeSinceStartupAsDouble + 1.5;
+            // Wait until the room's fade-in from black completes (check actual screen brightness).
+            _stage = "waiting-for-besaid-fadein";
+            double fadeStart = Time.realtimeSinceStartupAsDouble;
+            float screenMean = 0f;
+            while (!_done)
+            {
+                yield return new WaitForEndOfFrame();
+                screenMean = MeasureScreenMeanLuma();
+                if (screenMean >= 0.08f) break;
+                if (Time.realtimeSinceStartupAsDouble - fadeStart > 20.0)
+                {
+                    Fail($"Besaid beach screen stayed black after load (mean={screenMean:F4})");
+                    yield break;
+                }
+                double nextCheck = Time.realtimeSinceStartupAsDouble + 0.25;
+                while (Time.realtimeSinceStartupAsDouble < nextCheck) yield return null;
+            }
+            if (_done) yield break;
+            Debug.Log(FormattableString.Invariant($"ffx upscalers: Besaid beach visible (mean={screenMean:F4}), screen={Screen.width}x{Screen.height}"));
+
+            // Settle 0.5 s more after fade-in
+            double settleUntil = Time.realtimeSinceStartupAsDouble + 0.5;
             while (Time.realtimeSinceStartupAsDouble < settleUntil) yield return null;
 
             var host = GameHost.Instance;
@@ -539,7 +719,8 @@ namespace FFXU.Runtime.Looks.Upscale
                 UpscalerRuntime.SetOverride(new UpscaleSettings { Kind = UpscalerKind.Off, Scope = UpscaleScope.MoviesOnly });
                 OptionsPanel.SetRenderScaleForTest(1.0f);
                 for (int k = 0; k < 5; k++) yield return new WaitForEndOfFrame();
-                SaveScreenPng(Path.Combine(outDir, $"besaid-rs100-native-{Screen.width}x{Screen.height}.png"));
+                float nativeMean = SaveScreenPng(Path.Combine(outDir, $"besaid-rs100-native-{Screen.width}x{Screen.height}.png"));
+                if (nativeMean < 0.05f) { Fail($"native 100% Besaid capture is black (mean={nativeMean:F4})"); yield break; }
 
                 float[] scales = { 0.50f, 0.75f };
                 foreach (float scale in scales)
@@ -562,7 +743,8 @@ namespace FFXU.Runtime.Looks.Upscale
                             }
                             Debug.Log($"ffx upscalers: game rs{pct}% [{mode.Slug}] src={GameUpscalePass.LastSourceSize.x}x{GameUpscalePass.LastSourceSize.y} dst={GameUpscalePass.LastDestinationSize.x}x{GameUpscalePass.LastDestinationSize.y} ok");
                         }
-                        SaveScreenPng(Path.Combine(outDir, $"besaid-rs{pct}-{mode.Slug}-{Screen.width}x{Screen.height}.png"));
+                        float shotMean = SaveScreenPng(Path.Combine(outDir, $"besaid-rs{pct}-{mode.Slug}-{Screen.width}x{Screen.height}.png"));
+                        if (shotMean < 0.05f) { Fail($"game rs{pct} {mode.Slug}: captured picture is black (mean={shotMean:F4})"); yield break; }
                     }
                 }
             }
@@ -716,10 +898,26 @@ namespace FFXU.Runtime.Looks.Upscale
             File.WriteAllBytes(path, tex.EncodeToJPG(92));
         }
 
-        private static void SaveScreenPng(string path)
+        private static float MeasureScreenMeanLuma()
         {
             var tex = ScreenCapture.CaptureScreenshotAsTexture();
-            try { File.WriteAllBytes(path, tex.EncodeToPNG()); }
+            try
+            {
+                ComputeStats(tex.GetPixels32(), null, out float mean, out _, out _);
+                return mean;
+            }
+            finally { Destroy(tex); }
+        }
+
+        private static float SaveScreenPng(string path)
+        {
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            try
+            {
+                ComputeStats(tex.GetPixels32(), null, out float mean, out _, out _);
+                File.WriteAllBytes(path, tex.EncodeToPNG());
+                return mean;
+            }
             finally { Destroy(tex); }
         }
 

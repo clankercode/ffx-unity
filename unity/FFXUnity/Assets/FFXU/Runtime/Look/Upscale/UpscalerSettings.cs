@@ -61,7 +61,10 @@ namespace FFXU.Runtime.Looks.Upscale
         /// <summary>Default sharpness (0..1) for FSR 1 RCAS and NVIDIA NIS.</summary>
         public const float DefaultSharpness = 0.8f;
 
-        public UpscalerKind Kind = UpscalerKind.Off;
+        /// <summary>Default upscaler for movies: AMD FSR 1 (EASU + RCAS, 80% sharpness, Movies only).</summary>
+        public const UpscalerKind DefaultKind = UpscalerKind.Fsr1;
+
+        public UpscalerKind Kind = DefaultKind;
         public float Sharpness = DefaultSharpness;
         public Anime4kVariant Anime4kQuality = Anime4kVariant.Fast;
         public UpscaleScope Scope = UpscaleScope.MoviesOnly;
@@ -79,7 +82,7 @@ namespace FFXU.Runtime.Looks.Upscale
 
         public void Clamp()
         {
-            if (Kind < UpscalerKind.Off || Kind > UpscalerKind.Anime4k) Kind = UpscalerKind.Off;
+            if (Kind < UpscalerKind.Off || Kind > UpscalerKind.Anime4k) Kind = DefaultKind;
             if (float.IsNaN(Sharpness) || float.IsInfinity(Sharpness)) Sharpness = DefaultSharpness;
             Sharpness = Mathf.Clamp01(Sharpness);
             if (Anime4kQuality != Anime4kVariant.Fast && Anime4kQuality != Anime4kVariant.Quality)

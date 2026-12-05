@@ -20,7 +20,7 @@ namespace FFXU.Tests
                 Scope = (UpscaleScope)42,
             };
             s.Clamp();
-            Assert.That(s.Kind, Is.EqualTo(UpscalerKind.Off));
+            Assert.That(s.Kind, Is.EqualTo(UpscaleSettings.DefaultKind));
             Assert.That(s.Sharpness, Is.EqualTo(UpscaleSettings.DefaultSharpness));
             Assert.That(s.Anime4kQuality, Is.EqualTo(Anime4kVariant.Fast));
             Assert.That(s.Scope, Is.EqualTo(UpscaleScope.MoviesOnly));
