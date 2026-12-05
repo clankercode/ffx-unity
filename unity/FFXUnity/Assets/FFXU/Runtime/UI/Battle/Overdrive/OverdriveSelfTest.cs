@@ -57,7 +57,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (!GameSettings.Flag("selftest-overdrive")) return;
+            // the documented --selftest-overdrive=auron|lulu alone, as well as the bare flag (the native gate takes both)
+            if (!GameSettings.Flag("selftest-overdrive") && GameSettings.Arg("selftest-overdrive") == null) return;
             new GameObject("Overdrive check").AddComponent<OverdriveSelfTest>();
         }
 
@@ -203,7 +204,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 if (off > 2 * Math.Abs(w.Step) + 1) _offBy++;
             }
             if (w.State != _lastState) { Log($"state {w.State} at update {s.Update} (marker {w.Marker}, step {w.Step}, result {w.Result}, left {w.Left:0.00} s)"); _lastState = w.State; }
-            if (w.Result == 1 && !_sawResult)
+            // the game's own result byte, once its window has scored (state 5 sets it and moves to 6)
+            if (w.Result == 1 && w.State >= OverdriveWindow.Hit && !_sawResult)
             {
                 _sawResult = true;
                 Log($"the game scored the hit at update {s.Update}");
@@ -286,7 +288,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 if (view.Visible && view.DoneShown != Math.Min(w.ButtonCount, Math.Max(0, (int)w.ButtonsDone))) _offBy++;
             }
             if (w.State != _lastState) { Log($"state {w.State} at update {w.Update} ({w.ButtonsDone}/{w.ButtonCount} pressed, result {w.Result}, left {w.Left:0.00} s)"); _lastState = w.State; }
-            if (w.Result == 1 && !_sawResult) { _sawResult = true; Log($"the game scored the whole sequence at update {w.Update}"); Go(Step.After, now); _clipTail = 300; return; }
+            if (w.Result == 1 && w.State >= OverdriveWindow.Hit && !_sawResult) { _sawResult = true; Log($"the game scored the whole sequence at update {w.Update}"); Go(Step.After, now); _clipTail = 300; return; }
             if (w.State == OverdriveWindow.TimeUp || !w.Open && _sawRunning) { Finish(false, $"the sequence ended unfinished ({_log})"); return; }
             if (w.State != OverdriveWindow.Running || w.ButtonCount == 0) return;
             if (_seq.Length == 0)
@@ -328,6 +330,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 Log($"the game counted {w.Level} hits from {_turnPresses} presses, handed on at update {w.Update}");
                 Go(Step.After, now); _clipTail = 300; return;
             }
+            // closed (or the battle gone) before the hand-on was seen: no proof the game counted the hits
+            if (_sawRunning && !w.Open) { Finish(false, $"the Fury window closed before FFXU saw the game hand the hits on ({_log})"); return; }
             if (!_sawRunning && !w.Open) return;
             if (w.State != OverdriveWindow.Running || unchecked(w.Update - _pressUpdate) < 3) return;
             if (w.Stick && _turnPresses == 0) Log("the game reads the stick here (control mode 1): keyboard turns may not count");
