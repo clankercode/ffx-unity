@@ -399,6 +399,11 @@ namespace FFXU.Runtime
             float limit = mode == CameraMode.Third ? ThirdFollowLimit : FirstFollowLimit;
             Verdict(worst < limit, $"{tag}: the camera followed within {limit} leader heights (at most {worst:F2})");
             if (mode == CameraMode.First) Verdict(modes.HiddenRenderers > 0, $"first: the leader's model is hidden ({modes.HiddenRenderers} renderers)");
+            // the eye at a skinned bone of the head, not above the body (owner, 2026-12-05: a foot too high); the numbers
+            // are logged with the eye bone's choice ("ffx cameras: first person eye for ...")
+            if (mode == CameraMode.First)
+                Verdict(modes.EyeAbove > modes.LeaderHeight * .6f && modes.EyeAbove <= modes.LeaderHeight + .01f,
+                    string.Format(CultureInfo.InvariantCulture, "first: the eye is at head height ({0:F2} units up; the leader's reach {1:F2})", modes.EyeAbove, modes.LeaderHeight));
             yield return Cost(modes, tag);
             modes.Ask(CameraMode.Game);
             yield return Seconds(.8, $"{tag}: back to Game");
@@ -409,6 +414,7 @@ namespace FFXU.Runtime
 
         private const float TurnLimit = 6;
         private const int TalkKind = 2;
+        private int _suspendedChecks, _staleAsks, _staleWrites;
 
         private static Api.Actor? LeaderActor()
         {
@@ -551,6 +557,7 @@ namespace FFXU.Runtime
             Cameras.CameraModes.ForcedTurn = null;
             modes.Ask(CameraMode.Game);
             yield return Seconds(.8, $"{tag}: back to Game");
+            Verdict(_suspendedChecks > 0 && _staleAsks == 0 && _staleWrites == 0, $"turn: while First person gave way to the game's scenes, nothing was asked and nothing written ({_suspendedChecks} frames checked, {_staleAsks} asks, {_staleWrites} writes)");
             Host.Game!.PlayerHeadingState(out uint writes, out uint last, out _, out _);
             Debug.Log($"ffx selftest ops-cameras: turn: the seam wrote {writes} times (last skip {last})");
         }
@@ -560,9 +567,19 @@ namespace FFXU.Runtime
         private IEnumerator Steady(CameraModes modes, string tag)
         {
             double since = -1, end = Time.realtimeSinceStartupAsDouble + 40, next = 0;
+            uint suspendedWrites = uint.MaxValue;
             while (!_finish && Time.realtimeSinceStartupAsDouble < end)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
+                // while First person gives way (a talk, a scene), nothing is asked and nothing is written
+                if (modes.Drawn != CameraMode.First && Host.Game!.PlayerHeadingState(out uint seamWrites, out _, out _, out _))
+                {
+                    _suspendedChecks++;
+                    if (!float.IsNaN(modes.AskedHeading)) _staleAsks++;
+                    if (suspendedWrites == uint.MaxValue) suspendedWrites = seamWrites;
+                    else if (seamWrites != suspendedWrites) { _staleWrites += (int)(seamWrites - suspendedWrites); suspendedWrites = seamWrites; }
+                }
+                else suspendedWrites = uint.MaxValue;
                 bool ok = State is { } s && s.World.PlayerControl && s.Messages.Count == 0 && modes.Drawn == CameraMode.First;
                 if (!ok) { since = -1; if (now >= next && State is { } w && (w.Messages.Count > 0 || !w.World.PlayerControl)) { next = now + .6; Host.TapUpdates(0x2e, 2); } }
                 else if (since < 0) since = now;

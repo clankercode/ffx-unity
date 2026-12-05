@@ -20,6 +20,18 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheGamesWalkAtTheHeadingGoesWhereTheViewLooks([Values(0f, 30f, 90f, 200f, 300f)] float yaw)
+        {
+            // the game moves a character by (cos θ, 0, sin θ) per unit of speed (Ch_CalcMain, +0x168); taken through the
+            // drawn world's own mapping, that step must point along the view (not mirrored, not a quarter off)
+            float heading = CameraMath.HeadingForViewYaw(yaw);
+            var from = FFXU.Runtime.GameStateView.FieldPoint(Vector3.zero);
+            var to = FFXU.Runtime.GameStateView.FieldPoint(new Vector3(Mathf.Cos(heading), 0, Mathf.Sin(heading)));
+            var step = new Vector2(to.x - from.x, to.z - from.z);
+            Assert.That(Vector2.Angle(step, ViewForward(yaw)), Is.LessThan(.01f), $"yaw {yaw}: step {step}");
+        }
+
+        [Test]
         public void TheViewYawComesBackFromTheHeading([Values(-3f, -1.5f, 0f, .7f, 3.1f)] float heading)
         {
             float yaw = CameraMath.ViewYawForHeading(heading);
