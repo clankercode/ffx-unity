@@ -119,7 +119,7 @@ namespace FFXU.Runtime
             _camera.clearFlags = CameraClearFlags.SolidColor;
             _camera.backgroundColor = Color.black;
             _camera.allowHDR = false;
-            _camera.allowMSAA = false;
+            Looks.AntiAliasing.AntiAliasingRuntime.SyncCamera(_camera);
             _camera.nearClipPlane = .5f; // The snapshot exposes far only, as in gd-ffx.
             // Layer 31 is the showcase and a character claimed for the next room. Skip it here: the loading
             // screen also clears it, but only after it has staged a model, and not at all with the screen off.

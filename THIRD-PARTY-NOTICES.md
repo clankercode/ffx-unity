@@ -111,3 +111,19 @@ and config source files):
   `Anime4K_Upscale_CNN_x2_S.glsl` and `Anime4K_Upscale_CNN_x2_M.glsl`
   ([bloc97/Anime4K](https://github.com/bloc97/Anime4K)),
   copyright (c) 2019-2021 bloc97, MIT License.
+
+## Anti-aliasing
+
+`unity/FFXUnity/Assets/FFXU/Runtime/Look/AntiAliasing/` integrates two
+permissively licensed post-process anti-aliasing shaders shipped in Unity's
+`com.unity.render-pipelines.universal` package (included directly via
+`#include`, with no GPL/LGPL code):
+
+- **NVIDIA FXAA 3.11** — `FfxuFxaa.shader` includes `FXAA3_11.hlsl`,
+  authored by Timothy Lottes, copyright (c) 2014-2015 NVIDIA CORPORATION,
+  BSD 3-Clause License.
+- **SMAA (Enhanced Subpixel Morphological Antialiasing)** — `FfxuSmaa.shader`
+  includes `SubpixelMorphologicalAntialiasing.hlsl` and reads URP's precomputed
+  `AreaTex` / `SearchTex` lookup tables, copyright (c) 2013 Jorge Jimenez,
+  Jose I. Echevarria, Belen Masia, Fernando Navarro, and Diego Gutierrez,
+  MIT License.
