@@ -31,6 +31,8 @@ namespace FFXU.Runtime.Looks.Upscale
 
         /// <summary>The last upscaled RenderTexture (null when Off or passthrough).</summary>
         public RenderTexture Output => _output;
+        /// <summary>The last Anime4K 2x Depth-to-Space intermediate when target size is not exact 2x (self-tests).</summary>
+        internal RenderTexture Anime2x => _anime2x;
         /// <summary>How many movie frames have been upscaled by this instance (for self-tests and cost checks).</summary>
         public int UpscaledFrames { get; private set; }
         /// <summary>The decoded movie frame the last upscale was made from (self-tests).</summary>
@@ -142,7 +144,7 @@ namespace FFXU.Runtime.Looks.Upscale
             }
             else
             {
-                if (dstW == srcW * 2 && dstH == srcH * 2) ReleaseRt(ref _anime2x);
+                if (!UpscaleSettings.Anime4kNeedsResample(srcW, srcH, dstW, dstH)) ReleaseRt(ref _anime2x);
                 if (settings.Anime4kQuality == Anime4kVariant.Fast)
                     for (int i = 2; i < _animeFeats.Length; i++) ReleaseRt(ref _animeFeats[i]);
             }
@@ -287,9 +289,9 @@ namespace FFXU.Runtime.Looks.Upscale
             }
 
             // Pass 12: Depth-to-Space 2x
-            bool exact2x = dstW == srcW * 2 && dstH == srcH * 2;
+            bool needsResample = UpscaleSettings.Anime4kNeedsResample(srcW, srcH, dstW, dstH);
             RenderTexture d2sTarget = dst;
-            if (!exact2x)
+            if (needsResample)
             {
                 EnsureRt(ref _anime2x, srcW * 2, srcH * 2, dst.graphicsFormat, false, "FFXU A4K 2x");
                 d2sTarget = _anime2x;
@@ -304,13 +306,20 @@ namespace FFXU.Runtime.Looks.Upscale
             cmd.SetRenderTarget(d2sTarget);
             cmd.DrawProcedural(Matrix4x4.identity, mat, 12, MeshTopology.Triangles, 3, 1, _block);
 
-            if (!exact2x)
+            if (needsResample)
             {
-                // Pass 13: ResampleBilinear (2x -> dst)
-                _block.Clear();
-                _block.SetTexture(UpscalerResources.IdSource, d2sTarget);
-                cmd.SetRenderTarget(dst);
-                cmd.DrawProcedural(Matrix4x4.identity, mat, 13, MeshTopology.Triangles, 3, 1, _block);
+                // Resample 2x -> dst with Lanczos-2 + anti-ringing so CNN edge detail is preserved (plain bilinear blurs ~half of it away).
+                if (UpscalerResources.Lanczos != null)
+                {
+                    RecordLanczos(cmd, d2sTarget, srcW * 2, srcH * 2, dst, outputLinear, outputLinear);
+                }
+                else
+                {
+                    _block.Clear();
+                    _block.SetTexture(UpscalerResources.IdSource, d2sTarget);
+                    cmd.SetRenderTarget(dst);
+                    cmd.DrawProcedural(Matrix4x4.identity, mat, 13, MeshTopology.Triangles, 3, 1, _block);
+                }
             }
         }
 
