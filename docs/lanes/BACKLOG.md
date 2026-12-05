@@ -766,7 +766,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   never change; resolved once, drawn everywhere. Who-commands-whom lists name only characters in the party now
   (`ply_save` +0x2c bit 0, `MsGetSavePlyJoin` 0x00785380; bit 4 means "has ever joined" and is never cleared; mod main
   11af273); a Co-op Party guest sees the 7 main characters, Seymour only if he joined that guest's save; a player
-  holding only unjoined characters reads "not in the party yet", never "Spectating".
+  holding only unjoined characters reads "not in the party yet", never "Spectating". A remapped player gets one
+  toast naming their new colour (the browser client: merge-perf1 919ea45).
 - **Pose capability bit 7** (ffx-multiplayer, 2026-12-06, PvP step 3, not merged yet): 0x80 = "not taking duels right
   now", meaningful only with 0x40 (PvP). It fills the capability byte, so a later capability needs a new Pose byte:
   keep FFXU's Pose length check lenient when we build one.
