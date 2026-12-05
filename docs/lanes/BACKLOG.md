@@ -26,7 +26,12 @@ entry, move it into that lane's brief and delete it here.
   reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
   number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
   or on first use, cached in the data folder; nothing of the game shipped). Lane B64 `room-graph` (agy, brief
-  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25).
+  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25). **Landed a0d029e** (owner check 61; Opus-high review
+  fixed 3: opaque hover/details cards, a reopen during the first load started a second archive pass, the self-test
+  retakes an all-black read-back). Left: `ReadText` starts at 1 KB, so the batch export runs twice on a cold load
+  (cache the string in `Classic` or pass a size hint); place names sit in the data-folder cache (keep or drop?); the
+  region test lists codes by hand (read the live catalogue); a Warp button on the details card; dynamic map jumps
+  (airship destinations) aren't edges.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
@@ -673,7 +678,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   what the falling water is made of (meshes, UV scroll, texture frames, effects), and the brief starts from that.
   Same family as the underwater look and the foliage lanes; a choice gallery (water styles) before building.
   Lane R10 `falling-water` (Opus high, brief `docs/lanes/briefs/R10-falling-water.md`, 2026-12-06 03:50): survey
-  every fall, three styles in a gallery for the owner's pick, then build it with a Settings row.
+  every fall, three styles in a gallery for the owner's pick, then build it with a Settings row. Step 1 (2dc30b2):
+  of the falls the developer saves reach, only Besaid's are clear falling water, all effect strips (no map mesh);
+  Macalania Lake Road has a thin one (mcfr04-fp15). Follow-up for `AlwaysAtOne.cs` (not R10's file): its field list
+  misses Besaid's strips bsil05-fp2 and fp7, which can still step above ×1 in Classic.
 
 - **More plant life (lane R9 `flora`): landed 559f8bf** (owner check 57; agy review fixed 5: a NullReferenceException
   without a GPU, foliage running before ShadowView (prop casters 21 → 6), moss on Luca's docks and stadium, a
@@ -754,6 +762,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   scale 1.0 with AA off is unchanged (one sweep save under 0.5/255), then show the rows again.
   Upscaling done by B45 (`GameUpscalePass`, landed 996217b). Anti-aliasing: lane B63 `anti-aliasing` (agy, brief
   `docs/lanes/briefs/B63-anti-aliasing.md`, 2026-12-06 02:44): MSAA, our own SMAA/FXAA pass, Remastered only.
+  **Landed** (owner check 60; Opus-high review fixed 2: settings saved before B63 get SMAA once, FXAA's BSD-3 text
+  in THIRD-PARTY-NOTICES). Left from its review: `ClassicPost.GlowPass`'s blur targets inherit `msaaSamples` under
+  MSAA (memory and bandwidth only; set `msaaSamples = None` on their descriptors); R8's `--selftest-underwater
+  --shot-dir` fails on 3 frame jumps from its own picture writes (with AA Off too); `--aa-single` could log its size.
 
 - **Caustic glass: what R3 left** (R3 landed 2026-12-04 as ea06d35; `Runtime/Look/README.md`). The masked blur costs
   0.43 ms GPU per application on x-left against the brief's 0.35 ms goal. The brief's "blur over a captured still"
@@ -813,3 +825,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     goes out per (battle, turn, actor);
   - counts a seat move after the owner's confirm but before the turn is counted as a lost menu.
   Otherwise a late confirm sends a second command and the battle desyncs.
+- **Walk as another player: pose the stand-in before interpolation** (ffx-multiplayer, 2026-12-06, mod main 0dc9474;
+  no wire change; their `docs/design.md`, "Walk as on your own game"). The desktop mod poses the local double inside
+  the game's per-tick character calculation, so frame-interpolation mods record the swapped pose. On frames with no
+  game tick it re-applies the last tick's swap. For FFXU: when it draws a stand-in for the local player, set the
+  pose before FFXU's own between-update blending (B36 smooth-3d) samples it, and keep it on frames with no update.
