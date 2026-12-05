@@ -344,13 +344,21 @@ namespace FFXU.Runtime.DebugTools
             yield return Shot(shots, "graph-keys-selection.png");
             if (_finished) yield break;
 
-            // Verify keyboard zoom around selection (= zooms in, - zooms out).
+            // Verify keyboard zoom around selection (PageUp zooms in, PageDown out); - is the FPS display's key and must
+            // neither zoom nor flip the HUD while the graph holds the input (review B72).
             float z0 = graph.Zoom;
-            yield return Tap(Key.Equals);
+            yield return Tap(Key.PageUp);
             float z1 = graph.Zoom;
-            if (z1 <= z0 * 1.05f) { Finish(false, $"= did not zoom in ({z0:F3} -> {z1:F3})"); yield break; }
-            yield return Tap(Key.Minus);
-            Say($"ok   keyboard zoom {z0:F2} -> {z1:F2} -> {graph.Zoom:F2}");
+            if (z1 <= z0 * 1.05f) { Finish(false, $"PageUp did not zoom in ({z0:F3} -> {z1:F3})"); yield break; }
+            yield return Tap(Key.PageDown);
+            float z2 = graph.Zoom;
+            if (z2 >= z1 * 0.95f) { Finish(false, $"PageDown did not zoom out ({z1:F3} -> {z2:F3})"); yield break; }
+            if (FfxuKeys.Withheld(Key.Minus))
+            {
+                yield return Tap(Key.Minus);
+                if (Mathf.Abs(graph.Zoom - z2) > 1e-4f) { Finish(false, $"- (the FPS display's key) zoomed the graph ({z2:F3} -> {graph.Zoom:F3})"); yield break; }
+            }
+            Say($"ok   keyboard zoom {z0:F2} -> {z1:F2} -> {z2:F2}; - left alone ({graph.Zoom:F2})");
 
             // 2. Open details card with Enter.
             yield return Tap(Key.Enter);

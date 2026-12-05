@@ -50,7 +50,8 @@ back to hover immediately.
 - **Select room**: Arrow keys / **WASD** / D-pad / Left stick (picks the nearest room within ±45°, across regions; the
   view follows when the selection nears the edge; starts on the current room) · or **hover** with mouse
 - **Pan**: Right stick · or **drag** (left or middle mouse button)
-- **Zoom**: `-` / `=` or **PageDown** / **PageUp** / **LT** (`L2`) & **RT** (`R2`) around the selected room · or **mouse
+- **Zoom**: **PageDown** / **PageUp** (numpad `-` / `+`; `-` / `=` only when rebound away from FFXU's keys: `-`
+  is the FPS display) / **LT** (`L2`) & **RT** (`R2`) around the selected room · or **mouse
   wheel** around the pointer
 - **Open details card**: **Enter** / **Space** / **A** (`×`) · or **click** a room
 - **Focus search**: `/` / **Y** (`Δ`) · or click the search box
