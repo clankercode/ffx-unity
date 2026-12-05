@@ -15,8 +15,56 @@ namespace FFXU.Runtime.UI
         internal const int OskColumns = 10;
         internal const int DenseOskColumns = 12;
         internal const int DenseOskThreshold = 50;
+        internal const int OverLimitCapMultiplier = 2;
+        internal const string OverflowColorHex = "#ff6b6b";
 
         internal static int OskColumnsFor(int keyCount) => keyCount > DenseOskThreshold ? DenseOskColumns : OskColumns;
+
+        internal static int MaxChars(NameEntrySession session) => Math.Max(1, session.max_chars);
+
+        /// <summary>Hard cap on characters kept in the input field so over-limit typing cannot grow unbounded.</summary>
+        internal static int InputCap(NameEntrySession session) => MaxChars(session) * OverLimitCapMultiplier;
+
+        internal static bool IsOverLimit(string? text, NameEntrySession session) =>
+            (text?.Length ?? 0) > MaxChars(session);
+
+        internal static bool CanConfirm(string? text, NameEntrySession session) =>
+            !IsOverLimit(text, session);
+
+        internal static string OverLimitHint(NameEntrySession session) =>
+            $"Maximum {MaxChars(session)} characters.";
+
+        internal static void SplitAtLimit(string? text, NameEntrySession session, out string withinLimit, out string overflow)
+        {
+            string s = text ?? "";
+            int max = MaxChars(session);
+            if (s.Length <= max)
+            {
+                withinLimit = s;
+                overflow = "";
+                return;
+            }
+            withinLimit = s.Substring(0, max);
+            overflow = s.Substring(max);
+        }
+
+        /// <summary>
+        /// Formats <paramref name="text"/> as UI Toolkit rich text with characters past <c>max_chars</c>
+        /// colored with <see cref="OverflowColorHex"/>, escaping <c>&lt;</c> so game glyphs cannot break tags.
+        /// </summary>
+        internal static string FormatRichTextWithOverflow(string? text, NameEntrySession session)
+        {
+            SplitAtLimit(text, session, out string within, out string overflow);
+            if (overflow.Length == 0)
+                return EscapeRichText(within);
+            return $"{EscapeRichText(within)}<color={OverflowColorHex}>{EscapeRichText(overflow)}</color>";
+        }
+
+        private static string EscapeRichText(string s)
+        {
+            if (s.IndexOf('<') < 0) return s;
+            return s.Replace("<", "<noparse><</noparse>");
+        }
 
         /// <summary>Gamepad action bar items below the on-screen keyboard grid.</summary>
         internal enum OskAction { Space, Backspace, Default, NextPage, Confirm }
@@ -109,15 +157,17 @@ namespace FFXU.Runtime.UI
                 : "Enter a password and confirm.";
 
         /// <summary>
-        /// Filters live user input so only allowed characters up to <c>max_chars</c> stay in the box,
-        /// returning a human-readable warning when anything was dropped or clamped.
+        /// Filters live user input so only allowed characters up to <see cref="InputCap"/> stay in the box.
+        /// Characters past <c>max_chars</c> are kept (up to the cap) so the view can draw them in red and
+        /// disable Confirm, returning a human-readable warning while over the limit or when anything was dropped.
         /// </summary>
         internal static string FilterInput(string raw, NameEntrySession session, AllowedSet allowed, out string warning)
         {
             warning = "";
             if (string.IsNullOrEmpty(raw)) return "";
-            int max = Math.Max(1, session.max_chars);
-            var sb = new StringBuilder(Math.Min(raw.Length, max));
+            int max = MaxChars(session);
+            int cap = InputCap(session);
+            var sb = new StringBuilder(Math.Min(raw.Length, cap));
             char? rejected = null;
             bool truncated = false;
             foreach (char ch in raw)
@@ -127,22 +177,31 @@ namespace FFXU.Runtime.UI
                     rejected ??= ch;
                     continue;
                 }
-                if (sb.Length >= max)
+                if (sb.Length >= cap)
                 {
                     truncated = true;
                     break;
                 }
                 sb.Append(resolved);
             }
+            bool overLimit = sb.Length > max || truncated;
             if (rejected is char bad)
-                warning = char.IsControl(bad) ? "Control characters are not allowed." : $"Character '{bad}' is not allowed.";
-            else if (truncated)
-                warning = $"Maximum {max} characters.";
+            {
+                string rejectedMsg = char.IsControl(bad)
+                    ? "Control characters are not allowed."
+                    : $"Character '{bad}' is not allowed.";
+                warning = overLimit ? $"{rejectedMsg} {OverLimitHint(session)}" : rejectedMsg;
+            }
+            else if (overLimit)
+            {
+                warning = OverLimitHint(session);
+            }
             return sb.ToString();
         }
 
         /// <summary>
         /// Validates a final submission and applies the empty-to-default fallback for character targets.
+        /// Never returns a name longer than <c>max_chars</c>.
         /// </summary>
         internal static bool ResolveForSubmit(
             string raw,
@@ -152,7 +211,8 @@ namespace FFXU.Runtime.UI
             out string error)
         {
             error = "";
-            if (string.IsNullOrEmpty(raw) || (session.target >= 0 && string.IsNullOrWhiteSpace(raw)))
+            int max = MaxChars(session);
+            if (string.IsNullOrEmpty(raw) || (session.target >= 0 && raw.Length <= max && string.IsNullOrWhiteSpace(raw)))
             {
                 if (session.target >= 0)
                 {
@@ -168,7 +228,6 @@ namespace FFXU.Runtime.UI
                 return true;
             }
 
-            int max = Math.Max(1, session.max_chars);
             var sb = new StringBuilder(raw.Length);
             foreach (char ch in raw)
             {
@@ -183,7 +242,7 @@ namespace FFXU.Runtime.UI
             if (sb.Length > max)
             {
                 finalText = "";
-                error = $"Maximum {max} characters.";
+                error = OverLimitHint(session);
                 return false;
             }
             finalText = sb.ToString();
