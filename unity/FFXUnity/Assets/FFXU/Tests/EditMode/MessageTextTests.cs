@@ -185,6 +185,63 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void OnlyBattleWindowsWithTheGamesRectThisUpdateArePlacedByIt()
+        {
+            var rect = new MessageWindowFrame { Known = true, RectX0 = 96, RectY0 = 352, RectX1 = 416, RectY1 = 396, Anchor = 4 };
+            // A window not in use this update: its old rect is still in the bytes, but Known is false.
+            var stale = rect; stale.Known = false;
+            // In use, with no rect laid out yet (zeros) or a broken one.
+            var unset = new MessageWindowFrame { Known = true };
+            var nan = rect; nan.RectX1 = float.NaN;
+            var flat = rect; flat.RectY1 = flat.RectY0;
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, rect, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Rect));
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, stale, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point), "stale rect");
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, unset, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point), "unset rect");
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, nan, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point));
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, flat, 1), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point));
+            // A closing window that lost its frame keeps its place; one that never had a frame goes to its point.
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, stale, 3), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Keep));
+            // Field, title and chest windows (and --old-message-place) never use the rect, even when the game has one.
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(false, rect, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point), "field");
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(false, stale, 3), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point));
+        }
+
+        [TestCase(1024, 768)]
+        [TestCase(1280, 720)]
+        [TestCase(2560, 1080)]
+        public void BattleWindowRectScalesFromThe512By416ScreenAtEveryAspect(int width, int height)
+        {
+            var view = new UnityEngine.Vector2(width, height);
+            var size = new UnityEngine.Vector2(width * 0.3f, height * 0.1f);
+            // The tutorial's bottom subtitle: centred on x 256, its bottom edge at 396 of 416
+            var at = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 96, 352, 416, 396, 4);
+            Assert.That(at.x + size.x * 0.5f, Is.EqualTo(width * 0.5f).Within(0.5f), "centred");
+            Assert.That(at.y + size.y * 0.5f, Is.EqualTo(374f / 416f * height).Within(0.5f), "rect centre, 416 lines");
+            // The same rect read as 448 lines would sit 7% higher: the 416 scale is the one that keeps it at the bottom
+            Assert.That(at.y + size.y * 0.5f, Is.GreaterThan(374f / 448f * height + 0.05f * height));
+        }
+
+        [Test]
+        public void KnownAlBhedLettersArePinkAndOtherColourCodesKeepTheirColours()
+        {
+            // Colour 6 is the only one this lane changed: its neighbours stay as they were.
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:97}A", 0, -1).Body, Is.EqualTo("<color=#ff8be0>A</color>"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:46}A", 0, -1).Body, Is.EqualTo("<color=#bd9aff>A</color>"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:48}A", 0, -1).Body, Is.EqualTo("<color=#b6bdc9>A</color>"));
+            // The game's own primer line: the letter in colour 6, back to colour 0 after it.
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("Found {0a:97}X{0a:41}!", 0, -1).Body, Is.EqualTo("Found <color=#ff8be0>X</color>!"));
+        }
+
+        [Test]
+        public void TheDigitMarkClosesAtALineEndAndDropsColourInside()
+        {
+            // An end mark lost past a line break must not leave the mark open on the next line.
+            var body = FFXU.Runtime.UI.MessageView.Layout("{0a:43}12{10:5e}3\n45", 0, -1).Body;
+            Assert.That(body, Does.Contain("3</u></b></color></mark>\n<color=#ff7777>45"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean("{10:5e}9{10:5f}"), Is.EqualTo("9"));
+        }
+
+        [Test]
         public void AlBhedKnownLettersRenderInPinkAndUntranslatedInDefaultColour()
         {
             // {0a:97} sets pen+0x1b = 0x56 (known Al Bhed -> pink #ff8be0); {0a:a1} sets 0x60 (default white)

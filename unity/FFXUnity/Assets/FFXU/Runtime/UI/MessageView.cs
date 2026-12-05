@@ -106,8 +106,9 @@ namespace FFXU.Runtime.UI
             byte.TryParse(s, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
 
         // Low nibble of the TO pen (1 is default); use the corresponding FFXU theme colors.
-        // Index 6 (low nibble 7, pen 0x56) is the game's pink/magenta (0x00b5f890[6]: #dc3db1..#ff8be0) used for
-        // known/translated letters and macros in Al Bhed windows (lane B47).
+        // Index 6 (code low nibble 7, pen 0x56): the game's own text uses it only around each Al Bhed Primer letter
+        // ("{0a:97}X{0a:41}" in the event texts), and its Al Bhed windows draw known letters and names in it, so FFXU
+        // draws it pink (lane B47; cyan before, which no game text needed).
         private static readonly string[] Palette = {
             null, "#8bb8ff", "#ff7777", "#85e7a6", "#ffe085", "#bd9aff", "#ff8be0", "#b6bdc9",
             "#95a5ff", "#ffc081", "#fba4d9", "#d9e8ff", "#ff9e83", "#c2eba4", "#ffffff"
@@ -316,6 +317,21 @@ namespace FFXU.Runtime.UI
                 Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
         }
 
+        internal enum FramePlace { Point, Rect, Keep }
+
+        /// <summary>
+        /// Lane B47: where a window goes this update. Outside battle (or with <c>--old-message-place</c>) always at the
+        /// script's point (<see cref="Anchor"/>). In battle at the game's TO rectangle when this update's frame has one
+        /// (<see cref="FFXU.Interop.MessageWindowFrame.HasRect"/>: the TO record is in use now, so a rect left from an
+        /// earlier window at the same index is never read); a closing window (state 3) that has lost its frame keeps
+        /// the place it had, so it does not jump to the top left while it fades; otherwise at the point.
+        /// </summary>
+        internal static FramePlace FramePlacement(bool battle, FFXU.Interop.MessageWindowFrame frame, int state) =>
+            !battle ? FramePlace.Point
+            : frame.HasRect ? FramePlace.Rect
+            : state == 3 ? FramePlace.Keep
+            : FramePlace.Point;
+
         private readonly FFXU.Interop.MessageWindows _frames = new();
         /// <summary>
         /// <c>--message-fade=step</c>: the windows drawn as before lane B29 (full when open, 0.65 while the game opens
@@ -372,23 +388,17 @@ namespace FFXU.Runtime.UI
                 w.Fade.Update(m.State, w.Openness, update);
                 w.Draw();
                 w.X = m.X; w.Y = m.Y;
-                if (snap.World.Battle && !OldPlace)
+                switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
                 {
-                    if (frame.HasRect)
-                    {
+                    case FramePlace.Rect:
                         w.UseFrameRect = true;
                         w.FrameX0 = frame.RectX0; w.FrameY0 = frame.RectY0;
                         w.FrameX1 = frame.RectX1; w.FrameY1 = frame.RectY1;
                         w.FrameAnchor = frame.Anchor;
-                    }
-                    else if (m.State != 3)
-                    {
+                        break;
+                    case FramePlace.Point:
                         w.UseFrameRect = false;
-                    }
-                }
-                else
-                {
-                    w.UseFrameRect = false;
+                        break;
                 }
                 w.Place();
                 Body = layout.Body;
