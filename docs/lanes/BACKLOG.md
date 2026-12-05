@@ -355,7 +355,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
   `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
   counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:49); the
-  Skip FMV button below waits for sphere-grid, which edits `CutsceneSkip.cs`.
+  Skip FMV button is lane B60 (a new file; it does not edit `CutsceneSkip.cs`).
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
