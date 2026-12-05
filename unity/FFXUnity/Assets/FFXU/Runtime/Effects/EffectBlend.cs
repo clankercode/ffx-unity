@@ -127,6 +127,38 @@ namespace FFXU.Runtime.Effects
             return matched;
         }
 
+        /// <summary>The blend's start per vertex for the GPU (<see cref="Starts"/>): positions and colours.</summary>
+        internal Vector3[] StartPositions = new Vector3[1024];
+        internal Vector4[] StartColours = new Vector4[1024];
+
+        /// <summary>
+        /// Each vertex's blend start, for the shader to lerp from once a drawn frame (no upload between captures): a
+        /// matched draw's vertex starts where the capture before had it (when that one can be blended from), every other
+        /// vertex at its own place, so it does not move whatever the weight. <see cref="Blend"/> at weight t is exactly
+        /// the lerp from these to the capture.
+        /// </summary>
+        internal void Starts(EffectDrawView.Frame now)
+        {
+            EffectDrawView.Grow(ref StartPositions, _vertices); EffectDrawView.Grow(ref StartColours, _vertices);
+            Array.Copy(now.Positions, StartPositions, _vertices);
+            for (int v = 0; v < _vertices; v++) StartColours[v] = now.Colours[v];
+            if (!Blending) return;
+            for (int i = 0; i < _draws && i < now.Draws.Count; i++)
+            {
+                int from = _match[i];
+                if (from < 0) continue;
+                var d = now.Draws[i];
+                for (int k = 0; k < d.Vertices; k++)
+                {
+                    var p = _fromPositions[from + k];
+                    var c = _fromColours[from + k];
+                    if (!EffectDrawView.Blendable(p, c)) continue;
+                    StartPositions[d.First + k] = p;
+                    StartColours[d.First + k] = c;
+                }
+            }
+        }
+
         /// <summary>
         /// This frame's vertices: a matched draw's positions and colours <paramref name="t"/> of the way from the
         /// capture before to its own (1: the capture as it is), every other vertex as it is.
