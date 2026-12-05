@@ -7,6 +7,7 @@ using System.IO;
 using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks.Fire;
 using Unity.Profiling;
+using Unity.Profiling.LowLevel.Unsafe;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -169,7 +170,7 @@ namespace FFXU.Runtime.Looks
             catch (ArgumentException) { return default; }
         }
 
-        private struct Sample { public int Frame; public bool Classic; public double Main, Wait, Render, Gpu, Gap; }
+        private struct Sample { public int Frame; public bool Classic; public double Main, Wait, Loop, Render, Gpu, Gap; }
 
         private IEnumerator Cost(int presses)
         {
@@ -194,6 +195,9 @@ namespace FFXU.Runtime.Looks
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
             var main = Recorder(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+            // the player loop's own work (every update, the render submission, GC): what the bench calls main-thread work;
+            // the frame time minus the named waits still holds the unnamed ones (Vulkan acquire, the compositor)
+            var loop = Recorder(ProfilerCategory.Internal, "Main Thread");
             var present = Recorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
             var gfxWait = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             var fpsWait = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS");
@@ -202,6 +206,9 @@ namespace FFXU.Runtime.Looks
             var samples = new List<Sample>(presses * 120);
             var pressFrames = new List<(int Frame, bool ToClassic)>();
             var timings = new FrameTiming[1];
+            // --live-look-markers (diagnosis): every main-thread time marker, read on the frames near a press
+            var markers = GameSettings.Flag("live-look-markers") ? Markers() : new List<(string Name, ProfilerRecorder R)>();
+            var markerLines = new List<string>();
             try
             {
                 for (int i = 0; i <= presses && !Late(); i++)
@@ -220,9 +227,11 @@ namespace FFXU.Runtime.Looks
                         }
                         samples.Add(new Sample
                         {
-                            Frame = Time.frameCount - 1, Classic = LiveLook.Classic, Main = m, Wait = w,
+                            Frame = Time.frameCount - 1, Classic = LiveLook.Classic, Main = m, Wait = w, Loop = Last(loop),
                             Render = Last(render), Gpu = g, Gap = Time.unscaledDeltaTime * 1000.0,
                         });
+                        if (markers.Count > 0 && m - w > 12 && pressFrames.Count > 0 && Time.frameCount - 1 - pressFrames[pressFrames.Count - 1].Frame <= 6)
+                            markerLines.Add(TopMarkers(markers, Time.frameCount - 1 - pressFrames[pressFrames.Count - 1].Frame, m - w));
                     }
                     if (i == presses) break;
                     Press(Key.F7);
@@ -233,7 +242,8 @@ namespace FFXU.Runtime.Looks
             }
             finally
             {
-                foreach (var r in new[] { main, present, gfxWait, fpsWait, render, gpu }) if (r.Valid) r.Dispose();
+                foreach (var r in new[] { main, present, gfxWait, fpsWait, loop, render, gpu }) if (r.Valid) r.Dispose();
+                foreach (var (_, r) in markers) if (r.Valid) r.Dispose();
                 Application.targetFrameRate = 60;
             }
             var lines = new List<string>
@@ -262,27 +272,61 @@ namespace FFXU.Runtime.Looks
                     if (w.Count > 0) window.Add(MaxOf(w));
                 }
                 lines.Add($"press to {(toClassic ? "Classic" : "Remastered")}: frame {Row(press)}; worst of 4 frames {Row(window)}");
-                foreach (var s in window) over |= s.Main - s.Wait > 16 || s.Render > 16 || s.Gpu > 16;
+                foreach (var s in window) over |= s.Loop > 16 || s.Render > 16 || s.Gpu > 16;
             }
             // every frame over 16 ms, with its distance from the nearest press: a press's own cost or the scene's
-            int slow = 0, slowSteady = 0, steadyCount = 0;
+            int slow = 0, slowSteady = 0, steadyCount = 0, workSlow = 0, workSlowSteady = 0;
             foreach (var x in samples)
             {
                 bool near = NearPress(x.Frame, pressFrames);
                 if (!near) steadyCount++;
-                if (x.Main - x.Wait <= 16 && x.Render <= 16 && x.Gpu <= 16) continue;
+                if (x.Loop <= 16 && x.Main - x.Wait <= 16 && x.Render <= 16 && x.Gpu <= 16) continue;
                 if (!near) slowSteady++;
+                if (x.Loop > 16 || x.Render > 16 || x.Gpu > 16) { workSlow++; if (!near) workSlowSteady++; }
                 if (++slow > 40) continue;
                 string at = "no press near";
                 foreach (var (frame, to) in pressFrames)
                     if (Math.Abs(x.Frame - frame) <= 5) { at = $"press to {(to ? "Classic" : "Remastered")} {x.Frame - frame:+0;-0;+0}"; break; }
                 lines.Add(FormattableString.Invariant(
-                    $"slow frame {x.Frame} ({at}, {(x.Classic ? "Classic" : "Remastered")}): main work {x.Main - x.Wait:F3}, render {x.Render:F3}, GPU {x.Gpu:F3} ms"));
+                    $"slow frame {x.Frame} ({at}, {(x.Classic ? "Classic" : "Remastered")}): player loop {x.Loop:F3}, main minus named waits {x.Main - x.Wait:F3}, render {x.Render:F3}, GPU {x.Gpu:F3} ms"));
             }
-            lines.Add($"frames over 16 ms: {slow} of {samples.Count}; away from presses {slowSteady} of {steadyCount}");
+            lines.Add($"frames over 16 ms of work (player loop, render, GPU): {workSlow} of {samples.Count}; away from presses {workSlowSteady} of {steadyCount}");
+            lines.Add($"frames over 16 ms by any measure (also main minus named waits): {slow} of {samples.Count}; away from presses {slowSteady} of {steadyCount}");
+            lines.AddRange(markerLines);
             File.WriteAllLines(Path.Combine(_dir, "cost.txt"), lines);
             foreach (var l in lines) Debug.Log("ffxu look cost: " + l);
             Finish(true, over ? "measured; a press window went over 16 ms (see cost.txt)" : "measured; every press window under 16 ms");
+        }
+
+        private static List<(string Name, ProfilerRecorder R)> Markers()
+        {
+            var list = new List<(string, ProfilerRecorder)>();
+            var handles = new List<ProfilerRecorderHandle>();
+            ProfilerRecorderHandle.GetAvailable(handles);
+            foreach (var h in handles)
+            {
+                var d = ProfilerRecorderHandle.GetDescription(h);
+                if (d.UnitType != ProfilerMarkerDataUnit.TimeNanoseconds) continue;
+                var r = ProfilerRecorder.StartNew(d.Category, d.Name, 1,
+                    ProfilerRecorderOptions.Default | ProfilerRecorderOptions.CollectOnlyOnCurrentThread);
+                if (r.Valid) list.Add((d.Name, r));
+            }
+            Say($"markers: {list.Count} main-thread time markers recorded");
+            return list;
+        }
+
+        private static string TopMarkers(List<(string Name, ProfilerRecorder R)> markers, int after, double work)
+        {
+            var top = new List<(double Ms, string Name)>();
+            foreach (var (name, r) in markers)
+            {
+                double ms = r.LastValue * 1e-6;
+                if (ms >= 0.5) top.Add((ms, name));
+            }
+            top.Sort((a, b) => b.Ms.CompareTo(a.Ms));
+            var sb = new System.Text.StringBuilder(FormattableString.Invariant($"markers press +{after} (work {work:F1} ms):"));
+            for (int i = 0; i < top.Count && i < 14; i++) sb.Append(FormattableString.Invariant($" {top[i].Name} {top[i].Ms:F2};"));
+            return sb.ToString();
         }
 
         /// <summary>The memory in use now: the process's resident set, Unity's own and the graphics driver's.</summary>
@@ -329,13 +373,14 @@ namespace FFXU.Runtime.Looks
             foreach (var s in w)
             {
                 if (s.Main - s.Wait > m.Main - m.Wait) { m.Main = s.Main; m.Wait = s.Wait; }
+                m.Loop = Math.Max(m.Loop, s.Loop);
                 m.Render = Math.Max(m.Render, s.Render); m.Gpu = Math.Max(m.Gpu, s.Gpu); m.Gap = Math.Max(m.Gap, s.Gap);
             }
             return m;
         }
 
         private static string Row(List<Sample> s) =>
-            $"main work {Stat(s, x => x.Main - x.Wait)}, render {Stat(s, x => x.Render)}, GPU {Stat(s, x => x.Gpu)}, " +
+            $"player loop {Stat(s, x => x.Loop)}, main minus named waits {Stat(s, x => x.Main - x.Wait)}, render {Stat(s, x => x.Render)}, GPU {Stat(s, x => x.Gpu)}, " +
             $"between frames {Stat(s, x => x.Gap)}";
 
         private static string Stat(List<Sample> samples, Func<Sample, double> pick)
