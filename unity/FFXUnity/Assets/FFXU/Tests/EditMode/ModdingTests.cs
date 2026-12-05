@@ -277,7 +277,7 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
         {
             Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
             Write("unpack", "ffxu.on('update', function() local _ = table.unpack({}, 1, 200000) end)");
-            Write("gsub", "local s = string.rep('a', 5000); local r = string.rep('b', 1000); ffxu.on('update', function() local _ = string.gsub(s, 'a', r) end)");
+            Write("gsub", "local s = string.rep('a', 200000); ffxu.on('update', function() local _ = string.gsub(s, 'a+', '%0%0%0%0%0%0') end)");
             Write("doubling", "ffxu.on('update', function() local s = 'x'; for i = 1, 25 do s = s .. s end end)");
             Write("pattern", "local s = string.rep('(', 15000); ffxu.on('update', function() string.find(s, '%b()') end)");
             Write("recurse", "ffxu.on('update', function() local function f(n) return f(n + 1) + 1 end; f(1) end)");
