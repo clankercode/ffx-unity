@@ -164,6 +164,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
             }
         }
         crate::cloister::observe(exec);
+        crate::heading::observe(exec);
     }
     next.call(exec, args)
 }

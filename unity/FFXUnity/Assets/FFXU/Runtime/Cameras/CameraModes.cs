@@ -247,6 +247,7 @@ namespace FFXU.Runtime.Cameras
                 case CameraMode.Third: Third(camera, dt, input, s); break;
                 case CameraMode.First: EnsureWalk(s); First(camera, dt, input, view); break;
             }
+            TurnLeader(effective, host);
             // the input turn for the next frame's poll: the view's forward taken into the game camera's
             GameInput.Turn = effective is CameraMode.Third or CameraMode.First
                 ? CameraMath.TurnFor(CameraMath.Flat(camera.transform.forward), CameraMath.Flat(camera.transform.right), GameForward, GameRight)
@@ -370,8 +371,11 @@ namespace FFXU.Runtime.Cameras
                     break;
                 case CameraMode.Third:
                 case CameraMode.First:
-                    // start looking where the game looked
+                    // start looking where the game looked; First person that turns the leader starts where the leader
+                    // faces, so entering it doesn't turn him
                     if (GameForward != Vector2.zero) _yaw = Mathf.Atan2(GameForward.x, GameForward.y) * Mathf.Rad2Deg;
+                    if (mode == CameraMode.First && TurnsLeader && _leader != null && float.IsFinite(_leader.Yaw))
+                        _yaw = Mathf.Repeat(CameraMath.ViewYawForHeading(_leader.Yaw), 360);
                     _pitch = mode == CameraMode.Third ? 15 : 0;
                     _hasPivot = _hasEye = false;
                     break;
@@ -389,7 +393,7 @@ namespace FFXU.Runtime.Cameras
                 // what the player still holds stays from the game until let go
                 GameInput.BlockHeldInput();
             }
-            if (next != CameraMode.First) Unhide();
+            if (next != CameraMode.First) { Unhide(); StopTurningLeader(); }
             if (next != CameraMode.Third) { _room.Clear(); _hasBoom = false; BoomPulledIn = 0; }
             if (next is not (CameraMode.Third or CameraMode.First)) GameInput.Turn = GameInput.TurnIdentity;
             if (next == CameraMode.Game) Lock(false);
@@ -501,11 +505,19 @@ namespace FFXU.Runtime.Cameras
                 // big moves); between picks only that bone is read
                 if (_eyeBone < 0 || _eyeBone >= _leader.Bones.Count || Time.frameCount >= _eyeBonePick)
                 {
-                    TopBone(_leader, null, 0, out _, out _eyeBone);
+                    _eyeBone = EyeBone(_leader, out bool skinned);
                     _eyeBonePick = Time.frameCount + 15;
+                    if (OldEye) TopBone(_leader, null, 0, out _, out _eyeBone);
+                    else if (!skinned) _eyeBone = -1; // the model isn't drawn yet: the place-and-height guess below, asked again
                 }
-                var top = BoneAt(_leader, _leaderPrevious, _leaderAlpha, _eyeBone);
-                eye = top - Vector3.up * (LeaderHeight * .06f);
+                if (_eyeBone >= 0)
+                {
+                    // the top of the skull (the highest bone the skin follows) is about eye level: Tidus's is 15.9 units up
+                    // standing, his hair's tips 18.2
+                    eye = BoneAt(_leader, _leaderPrevious, _leaderAlpha, _eyeBone);
+                    if (OldEye) eye -= Vector3.up * (LeaderHeight * .06f);
+                    EyeAbove = eye.y - LeaderPosition.y;
+                }
             }
             _eye = _hasEye ? Vector3.Lerp(_eye, eye, CameraMath.Follow(dt, .04f)) : eye;
             _hasEye = true;
@@ -515,11 +527,107 @@ namespace FFXU.Runtime.Cameras
             Hide(view);
         }
 
+        /// <summary>For a before-and-after picture only: <c>--first-eye-old</c> puts the eye where it was before the owner's
+        /// 2026-12-05 report (the highest element of all, less 6% of the reach).</summary>
+        private static readonly bool OldEye = GameSettings.Flag("first-eye-old");
+        /// <summary>The First person eye's height above the leader's place (units; for the self-check and the log).</summary>
+        internal float EyeAbove { get; private set; }
+        // per model: which of the game's skeleton elements the drawn skin follows (the snapshot sends every element, and
+        // the ones no skin uses, such as attach and effect points, can stand well above the head)
+        private readonly Dictionary<string, bool[]> _skinnedElements = new Dictionary<string, bool[]>();
+        private readonly List<SkinnedMeshRenderer> _skins = new List<SkinnedMeshRenderer>();
+        private readonly HashSet<string> _eyeLogged = new HashSet<string>();
+        private float[] _heightsScratch = new float[0];
+
+        /// <summary>
+        /// The leader's eye bone: the highest of the elements its drawn skin follows (the owner, 2026-12-05: the view sat
+        /// about a foot above Tidus's eyes when it took the highest element of all). <paramref name="skinned"/> is false
+        /// while the model isn't drawn yet; the highest element of all is returned then.
+        /// </summary>
+        private int EyeBone(Api.Actor a, out bool skinned)
+        {
+            float topAll = TopBone(a, null, 0, out _, out int all);
+            skinned = false;
+            if (!_skinnedElements.TryGetValue(a.Model, out var used))
+            {
+                if (StateView3D.Instance?.ActorRoot(a.Slot) is not { } root) return all;
+                root.GetComponentsInChildren(true, _skins);
+                used = new bool[a.Bones.Count];
+                int count = 0;
+                const string prefix = "SkeletonNode_";
+                foreach (var skin in _skins)
+                    foreach (var t in skin.bones)
+                        if (t != null && t.name.StartsWith(prefix, StringComparison.Ordinal)
+                            && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && e >= 0 && e < used.Length && !used[e])
+                        { used[e] = true; count++; }
+                _skins.Clear();
+                if (count == 0) return all;
+                _skinnedElements[a.Model] = used;
+            }
+            float origin = GameStateView.FieldTransform(a.World).Origin.y;
+            if (_heightsScratch.Length < a.Bones.Count) _heightsScratch = new float[a.Bones.Count];
+            for (int i = 0; i < a.Bones.Count; i++) _heightsScratch[i] = GameStateView.BonePoint(a.World, a.Bones[i].Matrix).y;
+            int at = CameraMath.HighestUsedBone(_heightsScratch, a.Bones.Count, used);
+            if (at < 0) return all;
+            float best = _heightsScratch[at];
+            skinned = true;
+            if (_eyeLogged.Add(a.Model))
+                Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ffx cameras: first person eye for {0}: skinned bone {1} at {2:F2} units up (the highest element of all: {3} at {4:F2})",
+                    a.Model, at, best - origin, all, topAll - origin));
+            return at;
+        }
+
         private static void Place(Camera camera, Vector3 position, Quaternion rotation, float fov)
         {
             camera.transform.SetPositionAndRotation(position, rotation);
             camera.fieldOfView = fov;
             camera.ResetProjectionMatrix();
+        }
+
+        // ---- the leader turned to the view (lane B39) ------------------------------------------------------------------
+
+        /// <summary>First person turns the leader (Settings › Controls; <c>--first-person-turn=on|off</c> for a run).</summary>
+        internal static bool TurnsLeader => ForcedTurn ?? UserSettings.Current.FirstPersonTurnsLeader;
+        private static bool? _forcedTurn;
+        private static bool _forcedRead;
+        internal static bool? ForcedTurn
+        {
+            get
+            {
+                if (!_forcedRead) { _forcedRead = true; _forcedTurn = GameSettings.Arg("first-person-turn") switch { "on" => true, "off" => false, _ => (bool?)null }; }
+                return _forcedTurn;
+            }
+            set { _forcedRead = true; _forcedTurn = value; }
+        }
+        private bool _turning;
+        /// <summary>The heading asked of the game this frame (radians, the game's direction; NaN: none).</summary>
+        internal float AskedHeading { get; private set; } = float.NaN;
+        /// <summary>For the self-check only: a heading asked while Third person is drawn (NaN: none).</summary>
+        internal float TestHeading = float.NaN;
+
+        /// <summary>
+        /// In First person the leader, standing, turns to face where the view looks: the game's direction for the
+        /// view's yaw is handed to the game thread each frame (<see cref="Interop.FfxGame.SetPlayerHeading"/>), which
+        /// writes it only while the player stands with the control; the game then turns the leader at its own rate.
+        /// Walking needs nothing: the input turn already walks him where the view looks. Every other mode, and a
+        /// suspended First person (a menu, a message, a scene, a battle), asks nothing, so he keeps his heading.
+        /// </summary>
+        private void TurnLeader(CameraMode effective, GameHost host)
+        {
+            // the self-check's clip: the same turn asked from Third person, so it can be seen from behind
+            bool test = effective == CameraMode.Third && !float.IsNaN(TestHeading);
+            if (!test && (effective != CameraMode.First || !TurnsLeader) || host.Game is not { } game) { StopTurningLeader(); return; }
+            AskedHeading = test ? TestHeading : CameraMath.HeadingForViewYaw(_yaw);
+            _turning = game.SetPlayerHeading(true, AskedHeading);
+        }
+
+        private void StopTurningLeader()
+        {
+            AskedHeading = float.NaN;
+            if (!_turning) return;
+            _turning = false;
+            GameHost.Instance?.Game?.SetPlayerHeading(false, 0);
         }
 
         // ---- the room's walls -------------------------------------------------------------------------------------------
