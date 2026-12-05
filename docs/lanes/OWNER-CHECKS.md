@@ -334,6 +334,27 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     match the light, and setting it back to Off should remove them at once. Classic stays shadowless.
     Result:
 
+51. **Battle tutorials sit where the game puts them** (lane B47; landed c68347f; in the first build after 046).
+    A battle tutorial window now sits bottom-centre, as the game places it, not in the top left. A known Al Bhed
+    Primer letter shows in pink: on a Primer pickup line, say if that pink matches the game's. On a number entry
+    the digit you're on is marked. Fight a tutorial (the one on Besaid) and check the window sits at the bottom
+    and stays readable. At 1280×720 its right edge overlaps the party panel by about 25 px; say if that gets in
+    the way.
+    Result:
+
+52. **Underwater look in Remastered** (lane R8; landed 2e032c8; in the first build after 047). In Remastered the
+    game's underwater overlay is gone in the Besaid fight and at Baaj, replaced by our water. The first 6 m stays
+    clear. Classic, and Underwater Off, keep the game's overlay. Settings › Graphics › Underwater. Fight the Besaid
+    underwater fight and walk your save 30 at Baaj. Say if the water is too dark, and if any scene still shows the
+    old overlay.
+    Result:
+
+53. **Skip FMV button** (lane B60; landed 06c3704; in the first build after 047). While a movie plays, move the
+    mouse: a "Skip FMV" button shows in the lower left, in both looks, and hides again after 2.5 s without a
+    move. Click it and the movie ends where the game lets it be skipped. `--skip-fmv=off` turns it off; the
+    Settings row comes later. Try the opening movie or the Luca one (dev save 22).
+    Result:
+
 ## Done
 
 (None yet.)
