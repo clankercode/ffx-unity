@@ -77,11 +77,12 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         world.y += height * y * (1 - .15 * (lean / max(height, 1e-3)) * y);
         world += FoliageMotion(world, pow(y, 1.5), seed, height * .35);
 
-        // colour: the ground's texel and painted light, darker at the root, lighter at the tip
+        // colour: the ground's texel and painted light, darker at the root, lighter at the tip, with travelling gust sheen
         float3 normal = normalize(float3(facing.x, .35, facing.y));
         float3 rgb = g.rgb * b.colour.rgb * _MaterialColour.rgb * (1 + _Emissiveness.rgb);
         rgb = FoliageShade(rgb, world, normal, y, seed, 2, .45, .6);
-        rgb *= lerp(1, 1.18, y);
+        float gustSheen = FoliageGustValue(b.position) * _FoliageWind.z * y * .16;
+        rgb *= lerp(1, 1.18, y) * (1 + gustSheen);
         if (_FoliageGrassDebug > .5) rgb = float3(1, 0, 1);
 
         o.world = world;

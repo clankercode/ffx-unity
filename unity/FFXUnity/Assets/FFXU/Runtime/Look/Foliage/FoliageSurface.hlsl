@@ -29,11 +29,13 @@ FoliageVaryings FoliageVert(FoliageAttributes i)
     a.colourRG = i.colourRG; a.colourBA = i.colourBA; a.colour = i.colour;
     Varyings c = Vert(a);
     FoliageVaryings o;
-    float3 world = c.world + FoliageMotionScaled(c.world, i.foliage.x, i.foliage.y, i.foliage.z, _FoliageLook.x, _FoliageLook.w);
+    float kind = floor(i.foliage.w + 1e-4);
+    float stiffness = saturate(i.foliage.w - kind);
+    float3 world = c.world + FoliageMotionScaled(c.world, i.foliage.x, i.foliage.y, i.foliage.z, stiffness, _FoliageLook.x, _FoliageLook.w);
     o.world = world;
     o.clip = TransformWorldToHClip(world);
     o.uv = c.uv; o.normal = c.normal; o.tangent = c.tangent; o.colour = c.colour;
-    o.foliage = float4(i.foliage.x, i.foliage.y, i.foliage.w, 0);
+    o.foliage = float4(i.foliage.x, i.foliage.y, kind, stiffness);
     return o;
 }
 

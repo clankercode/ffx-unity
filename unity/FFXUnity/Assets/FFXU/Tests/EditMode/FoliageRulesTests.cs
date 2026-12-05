@@ -134,7 +134,25 @@ namespace FFXU.Tests.EditMode
             Assert.That(w[2].x, Is.EqualTo(1).Within(1e-4));
             Assert.That(w[0].y, Is.EqualTo(w[3].y), "one plant, one seed");
             Assert.That(w[0].z, Is.GreaterThan(0));
-            Assert.That(w[0].w, Is.EqualTo((float)FoliageKind.Grass));
+            Assert.That(FoliageRules.KindOf(w[0]), Is.EqualTo(FoliageKind.Grass));
+            Assert.That(FoliageRules.StiffnessOf(w[0]), Is.LessThan(.25f), "small grass has low stiffness (fast flutter)");
+        }
+
+        [Test]
+        public void TallTreesAreStifferAndSwayLessPerMetreThanGrass()
+        {
+            // a 15 m tall tree (15 mesh units at x10 scale -> 150 world units) vs a 1 m grass tuft
+            var grassPos = new List<Vector3> { new(0, 0, 0), new(.2f, 0, 0), new(0, 1, 0), new(.2f, 1, 0) };
+            var treePos = new List<Vector3> { new(0, 0, 0), new(4, 0, 0), new(0, 15, 0), new(4, 15, 0) };
+            var idx = new List<int> { 0, 1, 2, 2, 1, 3 };
+            var gw = new Vector4[4];
+            var tw = new Vector4[4];
+            FoliageRules.Weights(grassPos, idx, FoliageKind.Grass, 10, gw);
+            FoliageRules.Weights(treePos, idx, FoliageKind.Leaf, 10, tw);
+            Assert.That(FoliageRules.StiffnessOf(tw[2]), Is.GreaterThan(.8f), "tall tree sways slowly");
+            Assert.That(FoliageRules.StiffnessOf(gw[2]), Is.LessThan(.2f), "grass flutters fast");
+            Assert.That(tw[2].z, Is.LessThanOrEqualTo(1.25f), "tree crown sway stays calm and small");
+            Assert.That(tw[2].z / 15f, Is.LessThan(gw[2].z / 1f * .2f), "tree bends far less per metre than grass");
         }
 
         [Test]

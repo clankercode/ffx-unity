@@ -138,12 +138,18 @@ namespace FFXU.Runtime.Looks.Foliage
 
         // ---- motion weights -----------------------------------------------------------------------------------------
 
+        /// <summary>Extracts the <see cref="FoliageKind"/> packed in <c>TEXCOORD7.w</c>.</summary>
+        public static FoliageKind KindOf(Vector4 weight) => (FoliageKind)Mathf.FloorToInt(weight.w + 1e-4f);
+
+        /// <summary>Extracts the plant stiffness (0 small grass .. 0.98 tall tree) packed in <c>TEXCOORD7.w</c>.</summary>
+        public static float StiffnessOf(Vector4 weight) => Mathf.Clamp01(weight.w - Mathf.Floor(weight.w));
+
         /// <summary>
         /// Per vertex: x the bend weight (0 at the plant's anchor .. 1 at its free end), y a seed per plant (0..1), z the
-        /// sway at weight 1 in world units, w the kind. A plant is a welded island of triangles. An island taller than
-        /// 0.3 of its width is anchored at its lowest point (a tuft, a bush); a flat one (a palm frond, a lily pad) at
-        /// its middle. Known: a creeper hanging from a ledge is anchored at its bottom too, so its free end stays still.
-        /// <paramref name="scale"/> is world units per mesh unit.
+        /// sway amplitude at weight 1 in world units, w packed <c>(int)kind + stiffness</c> (stiffness 0.01 for small
+        /// fast-fluttering grass up to 0.96 for tall slow-swaying trees). A plant is a welded island of triangles. An
+        /// island taller than 0.3 of its width is anchored at its lowest point (a tuft, a bush, a tree); a flat one
+        /// (a palm frond, a lily pad) at its middle. <paramref name="scale"/> is world units per mesh unit.
         /// </summary>
         public static void Weights(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, FoliageKind kind, float scale, Vector4[] into)
         {
@@ -190,17 +196,42 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 // a bent end moves further than the middle of a stem
                 w = Mathf.Pow(w, 1.5f);
-                float size = Mathf.Max(height, width) * scale;
-                // grass tufts bend most for their size; big bushes sway, but less for their size
-                float amplitude = kind switch
+                float sizeWorld = Mathf.Max(height, width) * scale;
+                float sizeMetres = sizeWorld * .1f;
+                // Step 2: wind matches plant size and class — small grass flutters briskly with lively bend;
+                // medium bushes sway gently; tall trees and palms sway slowly with small crown amplitude.
+                float amplitude, stiffness;
+                switch (kind)
                 {
-                    FoliageKind.Grass => Mathf.Clamp(size * .14f, .3f, 3f),
-                    FoliageKind.Frond => Mathf.Clamp(size * .06f, .3f, 4f),
-                    _ => Mathf.Clamp(size * .05f, .2f, 3f),
-                };
+                    case FoliageKind.Grass:
+                        stiffness = Mathf.Clamp(sizeMetres * .06f, .02f, .24f);
+                        amplitude = Mathf.Clamp(sizeWorld * .13f, .35f, 1.85f);
+                        break;
+                    case FoliageKind.Frond:
+                        stiffness = Mathf.Clamp(.58f + sizeMetres * .035f, .58f, .92f);
+                        amplitude = Mathf.Clamp(.40f + Mathf.Sqrt(Mathf.Max(0, sizeMetres)) * .22f, .40f, 1.25f);
+                        break;
+                    case FoliageKind.SeaPlant:
+                        stiffness = Mathf.Clamp(.12f + sizeMetres * .08f, .12f, .60f);
+                        amplitude = Mathf.Clamp(sizeWorld * .085f, .30f, 2.20f);
+                        break;
+                    default: // Leaf: ranges from small ferns/bushes (< 3.5 m) to tall trees (5..25 m)
+                        if (sizeMetres < 3.5f)
+                        {
+                            stiffness = Mathf.Lerp(.14f, .48f, sizeMetres / 3.5f);
+                            amplitude = Mathf.Clamp(sizeWorld * .055f, .25f, 1.25f);
+                        }
+                        else
+                        {
+                            float tall = Mathf.Clamp01((sizeMetres - 3.5f) / 11.5f);
+                            stiffness = Mathf.Lerp(.52f, .96f, tall);
+                            amplitude = Mathf.Clamp(.55f + Mathf.Sqrt(sizeMetres - 3.5f) * .18f, .55f, 1.15f);
+                        }
+                        break;
+                }
                 var c = s.Middle;
                 float seed = Frac(Mathf.Sin(c.x * 12.9898f + c.y * 78.233f + c.z * 37.719f) * 43758.5453f);
-                into[i] = new Vector4(w, seed, amplitude, (float)kind);
+                into[i] = new Vector4(w, seed, amplitude, (float)(int)kind + Mathf.Clamp(stiffness, .01f, .98f));
             }
         }
 
