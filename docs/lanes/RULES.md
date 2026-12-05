@@ -201,6 +201,11 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - The lead removes a finished lane's worktree with `tools/wt.sh rm <lane>` (it refuses while
     anything is uncommitted or unlanded), and runs `tools/clean.sh` (dry run first) for the main
     tree after each progress build.
+- **Progress builds** are made with `tools/release.sh NNN SLUG`, then `tools/release.sh --publish NNN SLUG`
+  (`docs/dev-tools.md`, "Progress builds"), never with a copied script. It reuses native and EditMode results that are
+  proven for the same sources, so run `tools/unity.sh test` at a clean HEAD after a landing (its pass is stamped). A
+  waiting release takes the build lock before newly queued lane jobs ("a progress build goes first"); nothing running
+  is interrupted.
 
 ## Definition of done (a lane's deliverable)
 

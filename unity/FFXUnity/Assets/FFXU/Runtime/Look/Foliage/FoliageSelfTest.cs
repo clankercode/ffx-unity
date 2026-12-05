@@ -1,0 +1,412 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Threading;
+using Unity.Profiling;
+using FFXU.Runtime.Cameras;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime.Looks.Foliage
+{
+    /// <summary>
+    /// Lane R6's player check (<c>--selftest-foliage=DIR</c>, with <c>--devsave=N</c>; a dev build's): in each room it
+    /// reaches, pictures of the classic look and the foliage look from the same held frame, then optionally a clip of
+    /// the wind while the leader walks, and the cost (the foliage on against off, by turns, uncapped).
+    /// <list type="bullet">
+    /// <item><c>--foliage-walk=20,41</c>: rooms to walk to first, by map number, one after the other (a picture set in
+    /// each, and in the room the save starts in); <c>17/83</c> names alternatives when the story picks the room.</item>
+    /// <item><c>--foliage-clip=S</c>: S seconds of every frame at a 60 fps cap while walking, in the last room
+    /// (<c>clip/0000.jpg</c>...; <c>ffmpeg -framerate 60</c>).</item>
+    /// <item><c>--foliage-cost=S</c>: S seconds a phase, foliage off/on/off/on, standing still; GPU and frame time.</item>
+    /// <item><c>--foliage-turn=DEG</c>: turns the third-person camera this far round the leader for the pictures.</item>
+    /// </list>
+    /// Fails when the rules find no plant in a Besaid room, or a picture pair of a planted room (5+ plant parts or
+    /// grass) does not differ. A walk that does not move for 5 s fails at once (RULES: checks that walk stop when stuck).
+    /// </summary>
+    internal sealed class FoliageSelfTest : MonoBehaviour
+    {
+        internal static bool Wanted => BuildFlavor.IsDev && GameSettings.Arg("selftest-foliage") is { Length: > 0 };
+
+        private string _dir = "";
+        private readonly StringBuilder _report = new();
+        private bool _started;
+
+        private void Start()
+        {
+            _dir = Path.GetFullPath(Path.Combine(Paths.Data, GameSettings.Arg("selftest-foliage")!));
+            Directory.CreateDirectory(_dir);
+        }
+
+        private void Update()
+        {
+            if (_started || GameHost.Instance is not { Started: true } host || FoliageRuntime.Instance == null) return;
+            _started = true;
+            StartCoroutine(Run(host, FoliageRuntime.Instance));
+        }
+
+        private static bool Settled(GameHost host) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
+            && s.World.Level.StartsWith("/map/", StringComparison.Ordinal) && StateView3D.Instance?.MapLevel == s.World.Level
+            && StateView3D.Instance.ModelsPending == 0;
+
+        private double _deadline = double.MaxValue;
+        private bool Late() => Time.realtimeSinceStartupAsDouble > _deadline;
+
+        private IEnumerator Run(GameHost host, FoliageRuntime foliage)
+        {
+            _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 420);
+            foreach (var overlay in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
+            foreach (var overlay in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
+            bool ok = true;
+            // a step may name several maps (/) when the story picks the room: 17/83 from the lodge
+            var rooms = new List<List<int>>();
+            foreach (var word in (GameSettings.Arg("foliage-walk") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var alternatives = new List<int>();
+                foreach (var part in word.Split('/'))
+                    if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int map)) alternatives.Add(map);
+                if (alternatives.Count > 0) rooms.Add(alternatives);
+            }
+            var walker = RoomAnimTest.Walker(gameObject);
+            int step = 0;
+            while (true)
+            {
+                while (!Late() && !Settled(host)) yield return null;
+                if (Late()) { Finish(false, $"timed out before the room settled ({Where(host)})"); yield break; }
+                // the room's people and props, and the foliage's set-up
+                double settle = Time.realtimeSinceStartupAsDouble + 3;
+                while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+                string room = StateView3D.Instance!.MapLevel.Trim('/').Replace('/', '-');
+                bool besaid = room.Contains("bsil") || room.Contains("bsvr");
+                _report.AppendLine($"{room}: {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], "
+                    + $"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), water {(foliage.WaterLevel is { } w ? w.ToString("F1", CultureInfo.InvariantCulture) : "none")}, set up {foliage.SetupMs:F1} ms");
+                if (besaid && foliage.Plants == 0) { ok = false; _report.AppendLine($"  FAIL: no plant recognised in {room}"); }
+                yield return Pictures(host, foliage, $"{step:00}-{room}", r => ok &= r);
+                if (!GameSettings.Flag("foliage-no-views") && (foliage.Plants >= 5 || foliage.Blades > 0)) yield return Views(host, foliage, $"{step:00}-{room}");
+                if (step >= rooms.Count) break;
+                yield return walker.Walk(host, rooms[step], Late);
+                // the lodge's door is a narrow walk: one more try from where it stopped (a stuck walk still fails)
+                if (walker.Error != null && !Late())
+                {
+                    _report.AppendLine($"  walk to map {string.Join("/", rooms[step])}: tried again after: {walker.Error}");
+                    yield return walker.Walk(host, rooms[step], Late);
+                }
+                if (walker.Error != null) { Finish(false, $"the walk to map {string.Join("/", rooms[step])} stopped: {walker.Error}"); yield break; }
+                step++;
+            }
+            if (GameSettings.Int("foliage-clip", 0) is int clip && clip > 0) yield return Clip(host, walker, clip, Late);
+            if (GameSettings.Int("foliage-cost", 0) is int cost && cost > 0) yield return Cost(host, foliage, cost);
+            Finish(ok, ok ? "pictures taken" : "see the report");
+        }
+
+        private static void FlipRows(byte[] data, int stride, int rows)
+        {
+            var row = new byte[stride];
+            for (int top = 0, bottom = rows - 1; top < bottom; top++, bottom--)
+            {
+                Buffer.BlockCopy(data, top * stride, row, 0, stride);
+                Buffer.BlockCopy(data, bottom * stride, data, top * stride, stride);
+                Buffer.BlockCopy(row, 0, data, bottom * stride, stride);
+            }
+        }
+
+        private static string Where(GameHost host) => host.View.Current is { } s
+            ? $"map 0x{s.World.Map:x} {s.World.Level} control {s.World.PlayerControl}" : "no snapshot";
+
+        /// <summary>The same held frame three ways: the game's own look, the foliage look still, and the foliage moving.</summary>
+        private IEnumerator Pictures(GameHost host, FoliageRuntime foliage, string name, Action<bool> verdict)
+        {
+            var turn = GameSettings.Arg("foliage-turn");
+            Cameras.CameraModes? modes = Cameras.CameraModes.Instance;
+            if (turn != null && modes != null && float.TryParse(turn, NumberStyles.Float, CultureInfo.InvariantCulture, out float yaw))
+            {
+                modes.Ask(Cameras.CameraMode.Third);
+                for (int i = 0; i < 20; i++) yield return null;
+                modes.OrbitYaw += yaw;
+                for (int i = 0; i < 20; i++) yield return null;
+            }
+            host.HoldPause(this, true);
+            GameStateView.Frozen = true;
+            for (int i = 0; i < 4; i++) yield return null;
+            foliage.Apply(false);
+            yield return null;
+            Texture2D? classic = null, look = null;
+            yield return Shot(Path.Combine(_dir, name + "-classic.png"), t => classic = t);
+            // the game's own plants upgraded, without the generated grass, then with it
+            bool grass = foliage.GrassOn;
+            foliage.Apply(true);
+            foliage.GrassOn = false;
+            yield return null;
+            yield return Shot(Path.Combine(_dir, name + "-plants.png"), t => Destroy(t));
+            foliage.GrassOn = grass;
+            yield return null;
+            yield return Shot(Path.Combine(_dir, name + "-foliage.png"), t => look = t);
+            long differ = 0;
+            if (classic != null && look != null)
+            {
+                var a = classic.GetPixels32(); var b = look.GetPixels32();
+                for (int i = 0; i < a.Length && i < b.Length; i++)
+                    if (Math.Abs(a[i].r - b[i].r) + Math.Abs(a[i].g - b[i].g) + Math.Abs(a[i].b - b[i].b) > 12) differ++;
+            }
+            if (classic != null) Destroy(classic);
+            if (look != null) Destroy(look);
+            _report.AppendLine($"  {name}: {differ} pixel(s) differ between the classic and the foliage look");
+            // a room with a stray plant or two (the lodge: one, out of view) may show none of it
+            bool expected = foliage.Plants >= 5 || foliage.Blades > 0;
+            if (!expected && differ <= 200) _report.AppendLine("  (too few plants here to expect a difference in view)");
+            verdict(differ > 200 || !expected);
+            GameStateView.Frozen = false;
+            host.HoldPause(this, false);
+            if (turn != null && modes != null) modes.Ask(Cameras.CameraMode.Game);
+            for (int i = 0; i < 10; i++) yield return null;
+        }
+
+        private static IEnumerator Shot(string path, Action<Texture2D> done)
+        {
+            yield return new WaitForEndOfFrame();
+            var texture = ScreenCapture.CaptureScreenshotAsTexture();
+            var rgb = new Texture2D(texture.width, texture.height, TextureFormat.RGB24, false);
+            rgb.SetPixels32(texture.GetPixels32());
+            rgb.Apply();
+            Destroy(texture);
+            // a failed write must not end the coroutine with the game held: the check goes on and says so
+            try
+            {
+                File.WriteAllBytes(path, rgb.EncodeToPNG());
+                Debug.Log($"ffx foliage check: picture {path}");
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogError($"ffx foliage check: picture {path} not written: {e.Message}");
+            }
+            done(rgb);
+        }
+
+        // ---- views that look at the plants -----------------------------------------------------------------------------
+
+        private RoomColliders? _room;
+
+        /// <summary>
+        /// The same three pictures from views that frame the room's plants (<see cref="FoliageViews"/>): the densest
+        /// plants above the water, the densest under it, the densest generated grass; then, with
+        /// <c>--foliage-view-clip=S</c>, S seconds of each view at 60 fps with the game running (the wind and the current).
+        /// </summary>
+        private IEnumerator Views(GameHost host, FoliageRuntime foliage, string name)
+        {
+            var holder = gameObject.GetComponent<FoliageViewCamera>() ?? gameObject.AddComponent<FoliageViewCamera>();
+            _room ??= new RoomColliders();
+            double until = Time.realtimeSinceStartupAsDouble + 20;
+            while (!_room.Ready && Time.realtimeSinceStartupAsDouble < until) { _room.Tick(StateView3D.Instance); yield return null; }
+            if (!_room.Ready) { _report.AppendLine($"  {name}: no views (the room's colliders did not bake)"); yield break; }
+            while (foliage.Floor == null && Time.realtimeSinceStartupAsDouble < until) yield return null;
+            var all = new List<Vector3>();
+            foliage.PlantPoints(all);
+            float? water = foliage.WaterLevel;
+            var above = new List<Vector3>();
+            var under = new List<Vector3>();
+            foreach (var p in all) (foliage.UnderWater(p) ? under : above).Add(p);
+            var views = new List<(FoliageView View, float? Below)>();
+            void Add(string tag, IReadOnlyList<Vector3> points, float cell, float pitch, float? below)
+            {
+                if (points.Count < 12 || !FoliageViews.Densest(points, cell, out var middle, out float radius)) return;
+                float distance = Mathf.Clamp(radius * 2.6f, 35, 260);
+                if (FoliageViews.Aim(_room!, middle, distance, pitch, below, foliage.Floor, out var eye))
+                    views.Add((new FoliageView { Name = tag, Eye = eye, Target = middle, Fov = 50 }, below));
+                else _report.AppendLine($"  {name}-{tag}: no clear view of the cluster at {middle:F0}");
+            }
+            Add("plants", above, 60, 18, null);
+            if (water is { } level) Add("underwater", under, 60, 10, level);
+            Add("grass", foliage.GrassPoints, 50, 22, null);
+            int clip = GameSettings.Int("foliage-view-clip", 0);
+            foreach (var (view, _) in views)
+            {
+                holder.Hold = view;
+                for (int i = 0; i < 6; i++) yield return null;
+                string shot = $"{name}-{view.Name}";
+                _report.AppendLine(FormattableString.Invariant($"  {shot}: eye {view.Eye:F0} looking at {view.Target:F0}"));
+                host.HoldPause(this, true);
+                GameStateView.Frozen = true;
+                for (int i = 0; i < 4; i++) yield return null;
+                foliage.Apply(false);
+                yield return null;
+                yield return Shot(Path.Combine(_dir, shot + "-classic.png"), t => Destroy(t));
+                bool grass = foliage.GrassOn;
+                foliage.Apply(true);
+                foliage.GrassOn = false;
+                yield return null;
+                yield return Shot(Path.Combine(_dir, shot + "-plants.png"), t => Destroy(t));
+                foliage.GrassOn = grass;
+                yield return null;
+                yield return Shot(Path.Combine(_dir, shot + "-foliage.png"), t => Destroy(t));
+                GameStateView.Frozen = false;
+                host.HoldPause(this, false);
+                if (clip > 0) yield return Record(host, shot + "-clip", clip, false, Late);
+            }
+            holder.Hold = null;
+            _room.Clear();
+            for (int i = 0; i < 4; i++) yield return null;
+        }
+
+        // ---- the clip --------------------------------------------------------------------------------------------------
+
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(string Path, byte[] Data, int W, int H)> _pictures = new();
+        private int _pending;
+
+        /// <summary>Every frame at a 60 fps cap for <paramref name="seconds"/>, while the leader walks back and forth.</summary>
+        private IEnumerator Clip(GameHost host, RoomAnimTest walker, int seconds, Func<bool> late) => Record(host, "clip", seconds, true, late);
+
+        /// <summary>
+        /// Every frame at a 60 fps cap for <paramref name="seconds"/> into <c>DIR/<paramref name="name"/></c>: while
+        /// the leader walks (<paramref name="walk"/>), or with the game running and the camera held on a view.
+        /// </summary>
+        private IEnumerator Record(GameHost host, string name, int seconds, bool walk, Func<bool> late)
+        {
+            string dir = Path.Combine(_dir, name);
+            _stopWriter = false;
+            Directory.CreateDirectory(dir);
+            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            var writer = new Thread(() =>
+            {
+                while (true)
+                {
+                    while (_pictures.TryDequeue(out var p))
+                    {
+                        var bytes = ImageConversion.EncodeArrayToJPG(p.Data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)p.W, (uint)p.H, 0, 90);
+                        File.WriteAllBytes(p.Path, bytes);
+                        Interlocked.Decrement(ref _pending);
+                    }
+                    if (_stopWriter) break;
+                    Thread.Sleep(5);
+                }
+            }) { IsBackground = true };
+            writer.Start();
+            // walk: hold the leader's forward key, turning a quarter each two seconds (the third-person camera looks on)
+            var game = host.Game;
+            int up = ScanCode.Of(UnityEngine.InputSystem.Key.UpArrow)!.Value, left = ScanCode.Of(UnityEngine.InputSystem.Key.LeftArrow)!.Value;
+            if (walk) host.Capture(this, true);
+            RenderTexture? rt = null, small = null;
+            int frames = 0, kept = 0;
+            double start = Time.realtimeSinceStartupAsDouble, lastMove = start;
+            Vector3? lastAt = null;
+            var dts = new List<double>();
+            while (Time.realtimeSinceStartupAsDouble - start < seconds && !late())
+            {
+                double t = Time.realtimeSinceStartupAsDouble - start;
+                bool turning = (int)(t / 2) % 2 == 1;
+                if (walk) { game?.ScanInput(up, true); game?.ScanInput(left, turning); }
+                yield return new WaitForEndOfFrame();
+                dts.Add(Time.unscaledDeltaTime * 1000);
+                int w = Screen.width, h = Screen.height;
+                if (rt == null || rt.width != w || rt.height != h)
+                {
+                    if (rt != null) { rt.Release(); Destroy(rt); }
+                    if (small != null) { small.Release(); Destroy(small); }
+                    rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
+                    small = new RenderTexture(Mathf.Max(w / 2, 1), Mathf.Max(h / 2, 1), 0, RenderTextureFormat.ARGB32);
+                }
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                Graphics.Blit(rt, small);
+                string path = Path.Combine(dir, $"{kept:0000}.jpg");
+                int sw = small!.width, sh = small.height;
+                Interlocked.Increment(ref _pending);
+                AsyncGPUReadback.Request(small, 0, TextureFormat.RGBA32, r =>
+                {
+                    if (r.hasError) { Interlocked.Decrement(ref _pending); return; }
+                    // the screen grab comes back upside down where UVs start at the top (Vulkan on the test box)
+                    var data = r.GetData<byte>().ToArray();
+                    if (SystemInfo.graphicsUVStartsAtTop) FlipRows(data, sw * 4, sh);
+                    _pictures.Enqueue((path, data, sw, sh));
+                });
+                kept++; frames++;
+                // stuck: no movement for 5 s
+                if (walk && Player(host) is { } at)
+                {
+                    if (lastAt == null || (at - lastAt.Value).sqrMagnitude > .25f) { lastAt = at; lastMove = Time.realtimeSinceStartupAsDouble; }
+                    else if (Time.realtimeSinceStartupAsDouble - lastMove > 5) { _report.AppendLine($"  clip: the leader stood still for 5 s at {at} (walked into something); clip cut at {kept} frames"); break; }
+                }
+            }
+            if (walk)
+            {
+                game?.ScanInput(up, false);
+                game?.ScanInput(left, false);
+                host.Capture(this, false);
+            }
+            double waitUntil = Time.realtimeSinceStartupAsDouble + 20;
+            while (Volatile.Read(ref _pending) > 0 && Time.realtimeSinceStartupAsDouble < waitUntil) yield return null;
+            _stopWriter = true;
+            writer.Join(5000);
+            if (rt != null) { rt.Release(); Destroy(rt); }
+            if (small != null) { small.Release(); Destroy(small); }
+            Application.targetFrameRate = was;
+            QualitySettings.vSyncCount = vsync;
+            dts.Sort();
+            double median = dts.Count > 0 ? dts[dts.Count / 2] : 0, p95 = dts.Count > 0 ? dts[(int)(dts.Count * .95)] : 0;
+            _report.AppendLine(FormattableString.Invariant($"  {name}: {kept} frames in {seconds} s, frame time median {median:F1} ms, p95 {p95:F1} ms (16.7 ms is 60 fps): {dir}"));
+        }
+
+        private volatile bool _stopWriter;
+
+        private static Vector3? Player(GameHost host)
+        {
+            foreach (var actor in host.View.Actors())
+                if (actor.Actor.Player) return actor.Root.Origin;
+            return null;
+        }
+
+        // ---- the cost --------------------------------------------------------------------------------------------------
+
+        private IEnumerator Cost(GameHost host, FoliageRuntime foliage, int seconds)
+        {
+            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            ProfilerRecorder gpu = default, main = default;
+            try { gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time"); } catch (ArgumentException) { }
+            try { main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread"); } catch (ArgumentException) { }
+            var timings = new FrameTiming[1];
+            var sums = new double[2, 3];
+            var counts = new int[2];
+            for (int phase = 0; phase < 4; phase++)
+            {
+                bool on = phase % 2 == 1;
+                foliage.Apply(on);
+                double until = Time.realtimeSinceStartupAsDouble + seconds;
+                int n = -30;
+                while (Time.realtimeSinceStartupAsDouble < until)
+                {
+                    yield return null;
+                    if (++n <= 0) continue;
+                    double g = gpu.Valid && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
+                    if (g <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) g = timings[0].gpuFrameTime; }
+                    int k = on ? 1 : 0;
+                    sums[k, 0] += g; sums[k, 1] += Time.unscaledDeltaTime * 1000; sums[k, 2] += main.Valid ? main.LastValue * 1e-6 : 0;
+                    counts[k]++;
+                }
+            }
+            foliage.Apply(true);
+            gpu.Dispose(); main.Dispose();
+            Application.targetFrameRate = was;
+            QualitySettings.vSyncCount = vsync;
+            double G(int k) => sums[k, 0] / Math.Max(1, counts[k]);
+            double F(int k) => sums[k, 1] / Math.Max(1, counts[k]);
+            double M(int k) => sums[k, 2] / Math.Max(1, counts[k]);
+            _report.AppendLine(FormattableString.Invariant(
+                $"  cost ({seconds} s a phase, uncapped, {Screen.width}x{Screen.height}): GPU {G(0):F3} -> {G(1):F3} ms (+{G(1) - G(0):F3}), frame {F(0):F2} -> {F(1):F2} ms ({1000 / Math.Max(.01, F(0)):F0} -> {1000 / Math.Max(.01, F(1)):F0} fps), main thread {M(0):F3} -> {M(1):F3} ms; {foliage.Plants} plant part(s), {foliage.Blades} blade(s)"));
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            string report = _report.ToString();
+            File.WriteAllText(Path.Combine(_dir, "report.txt"), report + $"{(pass ? "PASS" : "FAIL")}: {why}\n");
+            Debug.Log($"ffx foliage check:\n{report}");
+            Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (foliage: {why})");
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

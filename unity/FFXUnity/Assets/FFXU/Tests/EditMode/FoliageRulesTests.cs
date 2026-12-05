@@ -1,0 +1,182 @@
+using System.Collections.Generic;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks.Foliage;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    /// <summary>Lane R6: the rules that recognise plants, and the per-vertex bend weights.</summary>
+    public sealed class FoliageRulesTests
+    {
+        private static FoliageMeasures Leafy() => new FoliageMeasures
+        {
+            Cut = true, TwoSided = true, CutShare = .4f, Ragged = 8, GreenShare = .9f, YellowGreenShare = .95f,
+            Saturation = .5f, UprightShare = .3f, Height = 2, Triangles = 100,
+        };
+
+        [Test]
+        public void ACutRaggedGreenCardIsALeaf() => Assert.AreEqual(FoliageKind.Leaf, FoliageRules.Classify(Leafy()));
+
+        [Test]
+        public void AnUprightLowGreenCardIsGrass()
+        {
+            var m = Leafy(); m.UprightShare = .8f; m.Height = 3;
+            Assert.AreEqual(FoliageKind.Grass, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void ATallUprightCardIsALeafNotGrass()
+        {
+            var m = Leafy(); m.UprightShare = .8f; m.Height = 40;
+            Assert.AreEqual(FoliageKind.Leaf, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void ABrownTwoSidedRaggedCardIsAFrond()
+        {
+            var m = Leafy(); m.GreenShare = 0; m.YellowGreenShare = .05f; m.Saturation = .45f;
+            Assert.AreEqual(FoliageKind.Frond, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void AGreyCutCardIsNothing()
+        {
+            // a seagull's wing, a grey cloth: cut, ragged and two-sided, but no colour
+            var m = Leafy(); m.GreenShare = 0; m.YellowGreenShare = 0; m.Saturation = .08f;
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void AStraightCutIsNotFoliage()
+        {
+            // a fence or a window: cut, green, but its edge is straight
+            var m = Leafy(); m.Ragged = 1;
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void LevelGreenUncutGroundIsGround()
+        {
+            var m = new FoliageMeasures { Cut = false, GreenShare = .6f, YellowGreenShare = .9f, Saturation = .45f, UprightShare = .05f, Triangles = 300 };
+            Assert.AreEqual(FoliageKind.Ground, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void PaleGreenClothIsNotGround()
+        {
+            var m = new FoliageMeasures { Cut = false, GreenShare = .9f, YellowGreenShare = .9f, Saturation = .2f, UprightShare = .3f, Triangles = 300 };
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void WaterIsNeverFoliage()
+        {
+            var m = Leafy(); m.Water = true;
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void TheTextureMeasuresFindTheCutTheEdgeAndTheGreen()
+        {
+            // 8 x 8: a green disc on a cut background
+            const int size = 8;
+            var texels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x - 3.5f, dy = y - 3.5f;
+                    bool inside = dx * dx + dy * dy < 9;
+                    texels[y * size + x] = inside ? new Color32(60, 140, 40, 255) : new Color32(0, 0, 0, 0);
+                }
+            var m = new FoliageMeasures();
+            FoliageRules.MeasureTexture(texels, size, .5f, ref m);
+            Assert.That(m.CutShare, Is.InRange(.4f, .7f));
+            Assert.That(m.GreenShare, Is.EqualTo(1).Within(1e-4));
+            Assert.That(m.Ragged, Is.GreaterThan(1));
+            Assert.That(m.Saturation, Is.GreaterThan(.5f));
+        }
+
+        [Test]
+        public void TheShapeMeasuresAWallAsUprightAndAFloorAsLevel()
+        {
+            var positions = new List<Vector3> { new(0, 0, 0), new(1, 0, 0), new(0, 0, 1), new(0, 0, 0), new(1, 0, 0), new(0, 1, 0) };
+            var floor = new FoliageMeasures();
+            FoliageRules.MeasureShape(positions, new List<int> { 0, 2, 1 }, 1, ref floor);
+            Assert.That(floor.UprightShare, Is.EqualTo(0).Within(1e-4));
+            var wall = new FoliageMeasures();
+            FoliageRules.MeasureShape(positions, new List<int> { 3, 4, 5 }, 1, ref wall);
+            Assert.That(wall.UprightShare, Is.EqualTo(1).Within(1e-4));
+            Assert.That(wall.Height, Is.EqualTo(1).Within(1e-4));
+        }
+
+        [Test]
+        public void AnUprightBladeBendsAtItsTipAndStandsAtItsRoot()
+        {
+            // one blade: a quad from y 0 to 2
+            var positions = new List<Vector3> { new(0, 0, 0), new(.1f, 0, 0), new(0, 2, 0), new(.1f, 2, 0) };
+            var indices = new List<int> { 0, 1, 2, 2, 1, 3 };
+            var w = new Vector4[4];
+            FoliageRules.Weights(positions, indices, FoliageKind.Grass, 10, w);
+            Assert.That(w[0].x, Is.EqualTo(0).Within(1e-4));
+            Assert.That(w[2].x, Is.EqualTo(1).Within(1e-4));
+            Assert.That(w[0].y, Is.EqualTo(w[3].y), "one plant, one seed");
+            Assert.That(w[0].z, Is.GreaterThan(0));
+            Assert.That(w[0].w, Is.EqualTo((float)FoliageKind.Grass));
+        }
+
+        [Test]
+        public void TwoSeparatePlantsGetTheirOwnSeeds()
+        {
+            var positions = new List<Vector3> { new(0, 0, 0), new(.1f, 0, 0), new(0, 2, 0), new(5, 0, 3), new(5.1f, 0, 3), new(5, 2, 3) };
+            var indices = new List<int> { 0, 1, 2, 3, 4, 5 };
+            var w = new Vector4[6];
+            FoliageRules.Weights(positions, indices, FoliageKind.Leaf, 10, w);
+            Assert.AreNotEqual(w[0].y, w[3].y);
+            Assert.AreEqual(w[0].y, w[2].y);
+        }
+
+        [Test]
+        public void AFlatFrondIsAnchoredAtItsMiddle()
+        {
+            // a flat, wide card: the middle stays, the ends move
+            var positions = new List<Vector3> { new(-2, 0, -.2f), new(2, 0, -.2f), new(-2, 0, .2f), new(2, 0, .2f), new(0, 0, 0) };
+            var indices = new List<int> { 0, 4, 2, 4, 1, 3, 0, 1, 4, 2, 4, 3 };
+            var w = new Vector4[5];
+            FoliageRules.Weights(positions, indices, FoliageKind.Frond, 10, w);
+            Assert.That(w[4].x, Is.LessThan(.05f));
+            Assert.That(w[0].x, Is.GreaterThan(.9f));
+        }
+
+        [Test]
+        public void GrassGrowsOnTheFloorAndItsSlopesButNotOnACanopyOverIt()
+        {
+            // a flat floor 200 x 200 field units at height 0, two open triangles
+            var walk = new FFXU.Runtime.RoomMap.WalkMesh
+            {
+                Vertices = new float[] { 0, 0, 0, 200, 0, 0, 200, 0, 200, 0, 0, 200 },
+                Triangles = new[] { 0, 1, 2, -1, -1, 1, 0, 0, 2, 3, 0, -1, -1, 0 },
+            };
+            var floor = FFXU.Runtime.RoomMap.WalkGeometry.Build(walk, null, 64);
+            var on = FFXU.Runtime.RoomMap.MapData.World(100, 0, 100);
+            var middle = floor.SampleField(on.x, on.z);
+            Assert.That(middle.x, Is.LessThan(5), "the middle of the floor is on it");
+            Assert.IsTrue(FoliageRuntime.OnGround(floor, new Vector3(on.x, middle.y + 2, on.z)), "a blade on the floor");
+            Assert.IsFalse(FoliageRuntime.OnGround(floor, new Vector3(on.x, middle.y + 120, on.z)), "a canopy over the floor");
+            Assert.IsFalse(FoliageRuntime.OnGround(floor, new Vector3(on.x, middle.y - 200, on.z)), "a cave under it");
+            // the field clamps to its edge: a point far beyond it, at the floor's height, is not beside the floor
+            var far = new Vector3(floor.FieldRect.x + floor.FieldRect.z + 500, middle.y + 2, on.z);
+            Assert.IsFalse(FoliageRuntime.OnGround(floor, far), "far outside the floor's field");
+        }
+
+        [Test]
+        public void TheFlagParses()
+        {
+            Assert.AreEqual(FoliageQuality.Off, FoliageRuntime.Parse("off"));
+            Assert.AreEqual(FoliageQuality.High, FoliageRuntime.Parse("on"));
+            Assert.AreEqual(FoliageQuality.Low, FoliageRuntime.Parse("low"));
+            Assert.IsNull(FoliageRuntime.Parse(null));
+            Assert.IsNull(FoliageRuntime.Parse("maybe"));
+        }
+    }
+}
