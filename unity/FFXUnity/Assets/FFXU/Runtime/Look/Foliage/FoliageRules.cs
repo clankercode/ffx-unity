@@ -17,6 +17,8 @@ namespace FFXU.Runtime.Looks.Foliage
         Frond = 3,
         /// <summary>A level, uncut ground surface whose texture is mostly green: where generated grass may grow.</summary>
         Ground = 4,
+        /// <summary>A cut, ragged, coloured underwater plant card (coral, anemone, kelp, sea fan).</summary>
+        SeaPlant = 5,
     }
 
     /// <summary>What a material does and what its texture looks like: the rules' input.</summary>
@@ -24,15 +26,15 @@ namespace FFXU.Runtime.Looks.Foliage
     {
         /// <summary>Alpha-tested, or blended with depth written (a surface that blends only to soften its edge).</summary>
         public bool Cut;
-        public bool TwoSided, Water;
+        public bool TwoSided, Water, UnderWater;
         /// <summary>The share of the texture the cut removes.</summary>
         public float CutShare;
         /// <summary>Kept texels next to a cut one, over the square root of the kept area: long broken edges score high.</summary>
         public float Ragged;
         /// <summary>The share of kept texels that are green (hue 70-170°), and green or yellow-green (45-170°).</summary>
         public float GreenShare, YellowGreenShare;
-        /// <summary>The kept texels' mean colour's saturation (0..1).</summary>
-        public float Saturation;
+        /// <summary>The kept texels' mean colour's saturation (0..1) and mean sRGB channels (0..1).</summary>
+        public float Saturation, MeanR, MeanG, MeanB;
         /// <summary>The area-weighted share of the material's faces that stand upright (a level normal).</summary>
         public float UprightShare;
         /// <summary>The height of the material's geometry, metres (the game's map units).</summary>
@@ -50,8 +52,8 @@ namespace FFXU.Runtime.Looks.Foliage
     public static class FoliageRules
     {
         public const float MinCutShare = .15f, MinRagged = 3, MinGreenish = .35f, GrassUpright = .6f, GrassGreenish = .6f,
-            GrassMaxHeight = 25, FrondSaturation = .25f, GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f,
-            GroundMaxUpright = .35f;
+            GrassMaxHeight = 4.5f, FrondSaturation = .25f, SeaPlantSaturation = .18f, SeaPlantGreenish = .25f,
+            GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f, GroundMaxUpright = .35f;
 
         public static FoliageKind Classify(in FoliageMeasures m)
         {
@@ -60,6 +62,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 return m.UprightShare > GrassUpright && m.Height < GrassMaxHeight && m.YellowGreenShare > GrassGreenish ? FoliageKind.Grass : FoliageKind.Leaf;
             if (m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged && m.TwoSided && m.Saturation > FrondSaturation)
                 return FoliageKind.Frond;
+            // underwater coral, sea fans, anemones and kelp are often one-sided and pink/red/purple/cyan rather than green
+            if (m.UnderWater && m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged
+                && (m.Saturation > SeaPlantSaturation || m.YellowGreenShare > SeaPlantGreenish))
+                return FoliageKind.SeaPlant;
             if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright)
                 return FoliageKind.Ground;
             return FoliageKind.None;
@@ -99,7 +105,8 @@ namespace FFXU.Runtime.Looks.Foliage
             int k = Mathf.Max(1, kept);
             m.GreenShare = green / (float)k;
             m.YellowGreenShare = (green + yellow) / (float)k;
-            Color.RGBToHSV(new Color(r / k / 255, g / k / 255, b / k / 255), out _, out float sat, out _);
+            m.MeanR = r / k / 255f; m.MeanG = g / k / 255f; m.MeanB = b / k / 255f;
+            Color.RGBToHSV(new Color(m.MeanR, m.MeanG, m.MeanB), out _, out float sat, out _);
             m.Saturation = sat;
         }
 
@@ -132,14 +139,36 @@ namespace FFXU.Runtime.Looks.Foliage
 
         // ---- motion weights -----------------------------------------------------------------------------------------
 
+        /// <summary>Extracts the <see cref="FoliageKind"/> packed in <c>TEXCOORD7.w</c>.</summary>
+        public static FoliageKind KindOf(Vector4 weight) => (FoliageKind)Mathf.FloorToInt(weight.w + 1e-4f);
+
+        /// <summary>Extracts the plant stiffness (0 small grass .. 0.98 tall tree) packed in <c>TEXCOORD7.w</c>.</summary>
+        public static float StiffnessOf(Vector4 weight) => Mathf.Clamp01(weight.w - Mathf.Floor(weight.w));
+
         /// <summary>
         /// Per vertex: x the bend weight (0 at the plant's anchor .. 1 at its free end), y a seed per plant (0..1), z the
-        /// sway at weight 1 in world units, w the kind. A plant is a welded island of triangles. An island taller than
-        /// 0.3 of its width is anchored at its lowest point (a tuft, a bush); a flat one (a palm frond, a lily pad) at
-        /// its middle. Known: a creeper hanging from a ledge is anchored at its bottom too, so its free end stays still.
-        /// <paramref name="scale"/> is world units per mesh unit.
+        /// sway amplitude at weight 1 in world units, w packed <c>(int)kind + stiffness</c> (stiffness 0.01 for small
+        /// fast-fluttering grass up to 0.96 for tall slow-swaying trees). A plant is a welded island of triangles. An
+        /// island taller than 0.3 of its width is anchored at its lowest point (a tuft, a bush, a tree); a flat one
+        /// (a palm frond, a lily pad) at its middle. <paramref name="scale"/> is world units per mesh unit.
         /// </summary>
+        /// <summary>One welded plant island in world space, used by lane R9's fuller bushes and fallen leaves.</summary>
+        public struct PlantIsland
+        {
+            public Vector3 Anchor, Middle;
+            public float WidthWorld, HeightWorld, Seed;
+            public int Triangles;
+            public FoliageKind Kind;
+            public bool UnderWater;
+            public Vector4 Colour;
+        }
+
         public static void Weights(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, FoliageKind kind, float scale, Vector4[] into)
+            => Weights(positions, indices, kind, scale, into, null, Matrix4x4.identity, null, Vector4.one, null, default);
+
+        public static void Weights(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, FoliageKind kind, float scale, Vector4[] into,
+            List<PlantIsland>? outIslands, Matrix4x4 localToWorld, IReadOnlyList<Color>? vertexColours, Vector4 texMeanColour,
+            float? waterLevel, Rect waterArea)
         {
             int count = positions.Count;
             var parent = new int[count];
@@ -159,13 +188,43 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             for (int t = 0; t + 2 < indices.Count; t += 3) { Join(indices[t], indices[t + 1]); Join(indices[t + 1], indices[t + 2]); }
             var islands = new Dictionary<int, Island>();
+            bool hasVc = vertexColours != null && vertexColours.Count == count;
             for (int i = 0; i < count; i++)
             {
                 if (!used[i]) continue;
                 int root = Find(i);
                 islands.TryGetValue(root, out var s);
-                s.Add(positions[i]);
+                s.Add(positions[i], hasVc ? vertexColours![i] : Color.white);
                 islands[root] = s;
+            }
+            if (outIslands != null)
+            {
+                var triCounts = new Dictionary<int, int>();
+                for (int t = 0; t + 2 < indices.Count; t += 3)
+                {
+                    int root = Find(indices[t]);
+                    triCounts[root] = triCounts.TryGetValue(root, out int n) ? n + 1 : 1;
+                }
+                foreach (var kv in islands)
+                {
+                    var s = kv.Value;
+                    var mid = s.Middle;
+                    var anchorLocal = new Vector3(mid.x, s.Min.y, mid.z);
+                    var anchorWorld = localToWorld.MultiplyPoint3x4(anchorLocal);
+                    var midWorld = localToWorld.MultiplyPoint3x4(mid);
+                    float hW = (s.Max.y - s.Min.y) * scale;
+                    float wW = Mathf.Max(s.Max.x - s.Min.x, s.Max.z - s.Min.z) * scale;
+                    float seed = Frac(Mathf.Sin(mid.x * 12.9898f + mid.y * 78.233f + mid.z * 37.719f) * 43758.5453f);
+                    var vc = s.MeanColour;
+                    var col = new Vector4(vc.r * texMeanColour.x, vc.g * texMeanColour.y, vc.b * texMeanColour.z, 1f);
+                    bool uw = waterLevel is { } wl && midWorld.y < wl - 2f && waterArea.Contains(new Vector2(midWorld.x, midWorld.z));
+                    outIslands.Add(new PlantIsland
+                    {
+                        Anchor = anchorWorld, Middle = midWorld, WidthWorld = wW, HeightWorld = hW, Seed = seed,
+                        Triangles = triCounts.TryGetValue(kv.Key, out int tc) ? tc : 0,
+                        Kind = kind, UnderWater = uw, Colour = col,
+                    });
+                }
             }
             for (int i = 0; i < count; i++)
             {
@@ -184,17 +243,42 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 // a bent end moves further than the middle of a stem
                 w = Mathf.Pow(w, 1.5f);
-                float size = Mathf.Max(height, width) * scale;
-                // grass tufts bend most for their size; big bushes sway, but less for their size
-                float amplitude = kind switch
+                float sizeWorld = Mathf.Max(height, width) * scale;
+                float sizeMetres = sizeWorld * .1f;
+                // Step 2: wind matches plant size and class — small grass flutters briskly with lively bend;
+                // medium bushes sway gently; tall trees and palms sway slowly with small crown amplitude.
+                float amplitude, stiffness;
+                switch (kind)
                 {
-                    FoliageKind.Grass => Mathf.Clamp(size * .14f, .3f, 3f),
-                    FoliageKind.Frond => Mathf.Clamp(size * .06f, .3f, 4f),
-                    _ => Mathf.Clamp(size * .05f, .2f, 3f),
-                };
+                    case FoliageKind.Grass:
+                        stiffness = Mathf.Clamp(sizeMetres * .06f, .02f, .24f);
+                        amplitude = Mathf.Clamp(sizeWorld * .13f, .35f, 1.85f);
+                        break;
+                    case FoliageKind.Frond:
+                        stiffness = Mathf.Clamp(.58f + sizeMetres * .035f, .58f, .92f);
+                        amplitude = Mathf.Clamp(.40f + Mathf.Sqrt(Mathf.Max(0, sizeMetres)) * .22f, .40f, 1.25f);
+                        break;
+                    case FoliageKind.SeaPlant:
+                        stiffness = Mathf.Clamp(.12f + sizeMetres * .08f, .12f, .60f);
+                        amplitude = Mathf.Clamp(sizeWorld * .085f, .30f, 2.20f);
+                        break;
+                    default: // Leaf: ranges from small ferns/bushes (< 3.5 m) to tall trees (5..25 m)
+                        if (sizeMetres < 3.5f)
+                        {
+                            stiffness = Mathf.Lerp(.14f, .48f, sizeMetres / 3.5f);
+                            amplitude = Mathf.Clamp(sizeWorld * .055f, .25f, 1.25f);
+                        }
+                        else
+                        {
+                            float tall = Mathf.Clamp01((sizeMetres - 3.5f) / 11.5f);
+                            stiffness = Mathf.Lerp(.52f, .96f, tall);
+                            amplitude = Mathf.Clamp(.55f + Mathf.Sqrt(sizeMetres - 3.5f) * .18f, .55f, 1.15f);
+                        }
+                        break;
+                }
                 var c = s.Middle;
                 float seed = Frac(Mathf.Sin(c.x * 12.9898f + c.y * 78.233f + c.z * 37.719f) * 43758.5453f);
-                into[i] = new Vector4(w, seed, amplitude, (float)kind);
+                into[i] = new Vector4(w, seed, amplitude, (float)(int)kind + Mathf.Clamp(stiffness, .01f, .98f));
             }
         }
 
@@ -203,13 +287,15 @@ namespace FFXU.Runtime.Looks.Foliage
         private struct Island
         {
             public Vector3 Min, Max, Sum;
+            public Vector3 ColSum;
             public int Count;
             public Vector3 Middle => Count > 0 ? Sum / Count : Vector3.zero;
-            public void Add(Vector3 p)
+            public Color MeanColour => Count > 0 ? new Color(ColSum.x / Count, ColSum.y / Count, ColSum.z / Count, 1f) : Color.white;
+            public void Add(Vector3 p, Color c)
             {
                 if (Count == 0) { Min = Max = p; }
                 else { Min = Vector3.Min(Min, p); Max = Vector3.Max(Max, p); }
-                Sum += p; Count++;
+                Sum += p; ColSum += new Vector3(c.r, c.g, c.b); Count++;
             }
         }
     }

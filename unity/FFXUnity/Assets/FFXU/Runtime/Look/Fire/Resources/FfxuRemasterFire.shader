@@ -1,0 +1,303 @@
+// FFXU (lane B59, intro-fire): Remastered procedural fire (volumetric layered flame tongues, coal glow,
+// rising embers) and depth-reconstructed warm local firelight on nearby characters and ground.
+// Zero textures; driven purely by continuous game time (_FireTime) so 1x, 2x and 4x all stay smooth.
+Shader "FFXU/Look/RemasterFire"
+{
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Transparent" "RenderType"="Transparent" }
+
+        // Pass 0: layered volumetric flames, ember bed glow, and rising sparks (hardware depth-tested)
+        Pass
+        {
+            Name "RemasterFireFlames"
+            Blend One One
+            ColorMask RGB
+            ZWrite Off
+            ZTest LEqual
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            float _FireTime;
+            float _FireGamma;
+
+            struct VIn
+            {
+                float3 pos : POSITION;
+                // a: (u in -1..1, v in 0..1 for flame or -1..1 for ember/glow, seed, kind: 0=flame 1=ember 2=glow)
+                float4 a : TEXCOORD0;
+                // b: (intensity, speedScale, layerNorm, stretch)
+                float4 b : TEXCOORD1;
+            };
+
+            struct VOut
+            {
+                float4 cs : SV_POSITION;
+                float4 a : TEXCOORD0;
+                float4 b : TEXCOORD1;
+            };
+
+            VOut Vert(VIn v)
+            {
+                VOut o;
+                o.cs = TransformWorldToHClip(v.pos);
+                o.a = v.a;
+                o.b = v.b;
+                return o;
+            }
+
+            uint Hash3(uint3 p)
+            {
+                uint h = p.x * 1597334677u ^ p.y * 3812015801u ^ p.z * 2798796415u;
+                h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+                h ^= h >> 12;
+                h *= 0x297a2d39u;
+                h ^= h >> 15;
+                return h;
+            }
+
+            float3 Grad3(int3 c)
+            {
+                uint h = Hash3((uint3)c);
+                return float3(h & 1023u, (h >> 10) & 1023u, (h >> 20) & 1023u) * (2.0 / 1023.0) - 1.0;
+            }
+
+            float Noise3(float3 p)
+            {
+                float3 i = floor(p);
+                float3 f = p - i;
+                int3 c = (int3)i;
+                float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+                float n000 = dot(Grad3(c), f);
+                float n100 = dot(Grad3(c + int3(1, 0, 0)), f - float3(1, 0, 0));
+                float n010 = dot(Grad3(c + int3(0, 1, 0)), f - float3(0, 1, 0));
+                float n110 = dot(Grad3(c + int3(1, 1, 0)), f - float3(1, 1, 0));
+                float n001 = dot(Grad3(c + int3(0, 0, 1)), f - float3(0, 0, 1));
+                float n101 = dot(Grad3(c + int3(1, 0, 1)), f - float3(1, 0, 1));
+                float n011 = dot(Grad3(c + int3(0, 1, 1)), f - float3(0, 1, 1));
+                float n111 = dot(Grad3(c + int3(1, 1, 1)), f - float3(1, 1, 1));
+                float x0 = lerp(lerp(n000, n100, u.x), lerp(n010, n110, u.x), u.y);
+                float x1 = lerp(lerp(n001, n101, u.x), lerp(n011, n111, u.x), u.y);
+                return lerp(x0, x1, u.z);
+            }
+
+            float Fbm2(float3 p)
+            {
+                float s = 0.58 * Noise3(p);
+                p = float3(0.80 * p.x - 0.60 * p.z, p.y * 1.12, 0.60 * p.x + 0.80 * p.z) * 2.05 + float3(7.3, 3.1, 11.7);
+                s += 0.32 * Noise3(p);
+                p = float3(0.80 * p.x - 0.60 * p.z, p.y * 1.15, 0.60 * p.x + 0.80 * p.z) * 2.07 + float3(2.9, 8.4, 5.1);
+                s += 0.14 * Noise3(p);
+                return s;
+            }
+
+            // Warm physical fire colour ramp from deep ember crimson through orange-amber to golden-white core.
+            float3 FireRamp(float temp)
+            {
+                float t = saturate(temp);
+                // Warm physical fire colour ramp from deep ember crimson through rich orange-amber to pale gold core.
+                float3 c0 = float3(0.55, 0.05, 0.004);
+                float3 c1 = float3(0.98, 0.26, 0.02);
+                float3 c2 = float3(1.00, 0.58, 0.11);
+                float3 c3 = float3(1.00, 0.90, 0.62);
+                float3 col = lerp(c0, c1, smoothstep(0.0, 0.38, t));
+                col = lerp(col, c2, smoothstep(0.32, 0.72, t));
+                col = lerp(col, c3, smoothstep(0.70, 1.0, t));
+                return col;
+            }
+
+            float3 EvalFlame(float4 a, float4 b)
+            {
+                float u = a.x; // -1..1
+                float v = a.y; // 0 (base) .. 1 (top)
+                float seed = a.z;
+                float intensity = b.x;
+                float speed = b.y;
+                float layer = b.z;
+                float t = _FireTime * speed;
+
+                // Strictly zero well before every quad edge so no rectangular card silhouette can ever appear.
+                float edgeX = smoothstep(1.0, 0.42, abs(u));
+                float edgeTop = smoothstep(1.0, 0.62, v);
+                float edgeBot = smoothstep(0.0, 0.16, v);
+                float window = edgeX * edgeTop * edgeBot;
+                if (window <= 0.001) return 0;
+
+                // Teardrop profile: broad near the logs, tapering smoothly into licking tongues near the tip.
+                float baseWidth = lerp(0.76, 0.18, pow(saturate(v), 0.72));
+                // Gentle wind sway increasing with height.
+                float sway = (0.14 * sin(t * 2.1 + seed * 6.2832 + v * 2.6) + 0.07 * sin(t * 4.7 + seed * 13.1)) * v * v;
+                float x = (u - sway) / max(baseWidth, 0.08);
+
+                // Upward-advected 3D domain warp for fluid licking tongues.
+                float3 np = float3(u * 2.2 + seed * 17.3, v * 2.7 - t * 1.95, t * 0.65 + seed * 9.1);
+                float warpX = Fbm2(np + float3(3.1, 0.0, 5.7));
+                float warpY = Fbm2(np * 1.15 + float3(8.4, 2.3, 1.9));
+                float tongue = Fbm2(float3((u + warpX * (0.28 + 0.42 * v)) * 2.8 + seed * 11.1,
+                                           (v + warpY * 0.18) * 3.1 - t * 2.35,
+                                           t * 0.78 + seed * 5.3));
+
+                // Radial flame density sculpted by turbulent tongues.
+                float r2 = x * x + pow(max(0.0, v - 0.14), 1.55) * 0.75;
+                float shape = 1.0 - r2 + tongue * (0.55 + 0.65 * v) + warpX * 0.18 * (1.0 - v);
+
+                // Soft volumetric density & hotter core near the lower center.
+                float density = smoothstep(0.02, 0.68, shape);
+                float core = exp(-(x * x * 2.4 + pow(saturate(v - 0.18), 2.0) * 5.0)) * (0.85 + 0.3 * tongue);
+                float wisp = smoothstep(0.18, 0.78, shape + 0.15 * tongue) * smoothstep(0.25, 0.88, v) * 0.42;
+
+                float temp = saturate(density * 0.72 + core * 0.65 - v * 0.42 + layer * 0.12);
+                float3 col = FireRamp(temp) * (density * 0.95 + core * 0.85 + wisp);
+
+                // Subtle smooth flicker so the fire breathes organically.
+                float flicker = 0.90 + 0.10 * sin(t * 5.3 + seed * 19.0) * sin(t * 8.7 + seed * 7.0);
+                return col * window * intensity * flicker;
+            }
+
+            float3 EvalEmber(float4 a, float4 b)
+            {
+                float r2 = dot(a.xy, a.xy);
+                if (r2 >= 1.0) return 0;
+                float r = sqrt(r2);
+                float window = smoothstep(1.0, 0.35, r);
+                float core = exp(-r2 * 10.0);
+                float halo = exp(-r2 * 2.8) * 0.42;
+                float temp = saturate(b.z); // cools from bright gold near fire to deep orange higher up
+                float twinkle = 0.72 + 0.28 * sin(_FireTime * 11.0 + a.z * 37.0);
+                float3 col = FireRamp(0.32 + 0.62 * temp) * (core * 1.9 + halo);
+                return col * window * b.x * twinkle;
+            }
+
+            float3 EvalCoalGlow(float4 a, float4 b)
+            {
+                float r2 = dot(a.xy, a.xy);
+                if (r2 >= 1.0) return 0;
+                float falloff = pow(saturate(1.0 - r2), 2.4);
+                float flicker = 0.88 + 0.12 * sin(_FireTime * 4.9 + a.z * 11.0) * cos(_FireTime * 7.6 + a.z * 5.0);
+                float3 col = lerp(float3(0.95, 0.28, 0.03), float3(1.0, 0.62, 0.15), falloff);
+                return col * falloff * b.x * flicker;
+            }
+
+            float4 Frag(VOut i) : SV_Target
+            {
+                float kind = i.a.w;
+                float3 col = kind < 0.5 ? EvalFlame(i.a, i.b)
+                           : kind < 1.5 ? EvalEmber(i.a, i.b)
+                           : EvalCoalGlow(i.a, i.b);
+                // Soft-clip so overlapping additive tongues build rich glowing volume instead of hard flat white.
+                col = 1.0 - exp(-col * 1.15);
+                if (_FireGamma < 0.5) col = pow(max(col, 0.0), 2.2);
+                return float4(col, 0.0);
+            }
+            ENDHLSL
+        }
+
+        // Pass 1: warm local firelight volume on nearby people, clothes, and rocks (depth-reconstructed)
+        Pass
+        {
+            Name "RemasterFireLight"
+            // out = src * dst + dst = dst * (1 + src): multiplies existing surface albedo, so black sky stays black.
+            Blend DstColor One
+            ColorMask RGB
+            ZWrite Off
+            ZTest Always
+            Cull Front
+
+            HLSLPROGRAM
+            #pragma vertex VertLight
+            #pragma fragment FragLight
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            TEXTURE2D_FLOAT(_FireSceneDepth);
+            float _FireTime;
+            float _FireGamma;
+
+            // Per-fire light volume properties (via MaterialPropertyBlock)
+            float4 _FireLightPosRadius;  // xyz = world pos, w = radius
+            float4 _FireLightColorPower; // rgb = warm tint, w = strength
+            float _FireLightSeed;
+
+            struct Attributes { float3 posOS : POSITION; };
+            struct Varyings { float4 cs : SV_POSITION; float3 posWS : TEXCOORD0; };
+
+            Varyings VertLight(Attributes v)
+            {
+                Varyings o;
+                o.posWS = TransformObjectToWorld(v.posOS);
+                o.cs = TransformWorldToHClip(o.posWS);
+                return o;
+            }
+
+            float3 ReconstructScenePos(Varyings i, out float rawDepth)
+            {
+                rawDepth = LOAD_TEXTURE2D(_FireSceneDepth, int2(i.cs.xy)).r;
+                float d = rawDepth;
+            #if !UNITY_REVERSED_Z
+                d = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, d);
+            #endif
+                float3 eye = GetCameraPositionWS();
+                float4 a = mul(UNITY_MATRIX_VP, float4(eye, 1.0));
+                float4 b = mul(UNITY_MATRIX_VP, float4(i.posWS, 1.0));
+                float dz = b.z - a.z;
+                float dw = b.w - a.w;
+                float denom = dz - d * dw;
+                float t = abs(denom) > 1e-7 ? (d * a.w - a.z) / denom : 0.0;
+                return eye + (i.posWS - eye) * t;
+            }
+
+            half4 FragLight(Varyings i) : SV_Target
+            {
+                float rawDepth;
+                float3 worldPos = ReconstructScenePos(i, rawDepth);
+                // Ignore skybox / far plane pixels.
+            #if UNITY_REVERSED_Z
+                if (rawDepth <= 1e-5) return 0;
+            #else
+                if (rawDepth >= 0.99999) return 0;
+            #endif
+
+                float3 lightPos = _FireLightPosRadius.xyz;
+                float radius = max(_FireLightPosRadius.w, 1.0);
+                // Gentle animated wobble of the virtual light source so shadows/highlights dance subtly.
+                float t = _FireTime;
+                float s = _FireLightSeed;
+                lightPos += float3(sin(t * 5.7 + s) * 0.45, sin(t * 7.9 + s * 2.3) * 0.35, cos(t * 6.3 + s * 1.7) * 0.45);
+
+                float3 toLight = lightPos - worldPos;
+                float dist = length(toLight);
+                if (dist >= radius) return 0;
+
+                float u = 1.0 - dist / radius;
+                // Smooth quadratic-cubic falloff that reaches zero cleanly at the volume boundary.
+                float atten = u * u * (0.45 + 0.55 * u);
+
+                // Approximate surface normal via screen-space derivatives, oriented toward camera.
+                float3 dpdx = ddx(worldPos);
+                float3 dpdy = ddy(worldPos);
+                float3 n = cross(dpdy, dpdx);
+                float nLen2 = dot(n, n);
+                float3 viewDir = normalize(GetCameraPositionWS() - worldPos);
+                float3 normal = nLen2 > 1e-10 ? n * rsqrt(nLen2) : viewDir;
+                if (dot(normal, viewDir) < 0.0) normal = -normal;
+
+                float3 lightDir = toLight / max(dist, 1e-4);
+                // Soft wrap diffuse so faces and clothes around the fire catch natural warm light without harsh facets.
+                float ndl = saturate((dot(normal, lightDir) + 0.45) / 1.45);
+                float flicker = 0.88 + 0.12 * sin(t * 6.8 + s * 9.0) * sin(t * 11.3 + s * 4.1);
+
+                float3 boost = _FireLightColorPower.rgb * (_FireLightColorPower.w * atten * (0.30 + 0.70 * ndl) * flicker);
+                if (_FireGamma < 0.5)
+                    boost = pow(1.0 + boost, 2.2) - 1.0;
+                return half4(boost, 0.0);
+            }
+            ENDHLSL
+        }
+    }
+    Fallback Off
+}
