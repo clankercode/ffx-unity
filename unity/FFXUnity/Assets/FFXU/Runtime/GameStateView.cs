@@ -448,9 +448,10 @@ public sealed class GameStateView
     public static bool Shows(Actor a, int magic, bool ownCamera) => Drawn(a) || ownCamera && CulledByGameCamera(a, magic);
 
     /// <summary>
-    /// FFXU's own camera draws (Third, First or Free: <see cref="Cameras.CameraModes.Drawn"/>, as of the last frame the
-    /// modes ran, since they run after the characters are posed): characters the game hid only for its camera are
-    /// shown (<see cref="Shows"/>). False with the game's camera, and while an own mode gives way to it.
+    /// FFXU's own camera draws this frame (Third, First or Free: <see cref="Cameras.CameraModes.Drawn"/>, decided in its
+    /// Update, before any view shows the characters, so a switch never draws a frame with the other mode's characters):
+    /// characters the game hid only for its camera are shown (<see cref="Shows"/>). False with the game's camera, and
+    /// while an own mode gives way to it.
     /// </summary>
     public static bool OwnCamera => !GameCameraCull && Cameras.CameraModes.Instance is { } m && m.Drawn != Cameras.CameraMode.Game;
 
