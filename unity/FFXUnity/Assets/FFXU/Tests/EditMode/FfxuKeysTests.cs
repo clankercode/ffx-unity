@@ -1,0 +1,117 @@
+// FFXU (lane B54, controls-extra): FFXU's own keys, their rebinds and the conflict rule with the game's bindings.
+using System;
+using FFXU.Runtime;
+using NUnit.Framework;
+using UnityEngine.InputSystem;
+
+namespace FFXU.Tests
+{
+    public sealed class FfxuKeysTests
+    {
+        [Test]
+        public void TheTableHasEveryActionOnceInOrderWithUniqueIds()
+        {
+            var actions = (FfxuAction[])Enum.GetValues(typeof(FfxuAction));
+            Assert.That(FfxuKeys.Table.Length, Is.EqualTo(actions.Length));
+            for (int i = 0; i < actions.Length; i++) Assert.That(FfxuKeys.Table[i].Action, Is.EqualTo(actions[i]));
+            for (int i = 0; i < actions.Length; i++)
+                for (int j = i + 1; j < actions.Length; j++)
+                    Assert.That(FfxuKeys.Table[i].Id, Is.Not.EqualTo(FfxuKeys.Table[j].Id));
+        }
+
+        [Test]
+        public void DefaultsAreTheKeysFfxuAlwaysUsed()
+        {
+            var prefs = new UserSettings();
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.QuickSave), Is.EqualTo(Key.F6));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.Settings), Is.EqualTo(Key.F10));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.SpeedDown), Is.EqualTo(Key.LeftBracket));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.SpeedUp), Is.EqualTo(Key.RightBracket));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FpsHud), Is.EqualTo(Key.Minus));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.RoomMap), Is.EqualTo(Key.M));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.SoundReplacements), Is.EqualTo(Key.F8));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.SkipMovie), Is.EqualTo(Key.End));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.CameraLock), Is.EqualTo(Key.Tab));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.OwnConfirm), Is.EqualTo(Key.E));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.OwnCancel), Is.EqualTo(Key.Q));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.OwnMenu), Is.EqualTo(Key.R));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeUp), Is.EqualTo(Key.E));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeDown), Is.EqualTo(Key.Q));
+            Assert.That(FfxuKeys.Info(FfxuAction.FrameTimes).Rebindable, Is.False, "F9 is a developer key");
+            Assert.That(FfxuKeys.Info(FfxuAction.DeveloperPanel).Rebindable, Is.False, "F12 is a developer key");
+            Assert.That(FfxuKeys.Info(FfxuAction.OperationsMenu).Rebindable, Is.False, "the \\ double tap stays");
+            Assert.That(FfxuKeys.Info(FfxuAction.Menu).Rebindable, Is.False, "Esc stays");
+            Assert.That(FfxuKeys.Info(FfxuAction.SkipMovie).Withheld, Is.False, "End in a movie still reaches the game");
+            Assert.That(FfxuKeys.Shown(prefs, FfxuAction.RoomMap), Does.Contain("R3"), "the pad's room map button is shown");
+        }
+
+        [Test]
+        public void ARebindIsSavedAndLoadedAndResetRestoresTheDefault()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var prefs = new UserSettings();
+                Assert.That(FfxuKeys.Bind(prefs, FfxuAction.FpsHud, Key.K, out var conflict), Is.True, conflict);
+                Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FpsHud), Is.EqualTo(Key.K));
+                prefs.Save(dir);
+                var loaded = UserSettings.Load(dir);
+                Assert.That(FfxuKeys.KeyOf(loaded, FfxuAction.FpsHud), Is.EqualTo(Key.K), "kept between runs");
+                Assert.That(FfxuKeys.KeyOf(loaded, FfxuAction.QuickSave), Is.EqualTo(Key.F6), "the others keep their default");
+                Assert.That(FfxuKeys.Bind(loaded, FfxuAction.FpsHud, Key.Minus, out _), Is.True, "back onto its default");
+                Assert.That(loaded.FfxuKeyBindings, Is.Empty, "a default is not stored");
+                FfxuKeys.Bind(loaded, FfxuAction.FpsHud, Key.K, out _);
+                FfxuKeys.Reset(loaded);
+                Assert.That(FfxuKeys.KeyOf(loaded, FfxuAction.FpsHud), Is.EqualTo(Key.Minus));
+            }
+            finally { if (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true); }
+        }
+
+        [Test]
+        public void AKeyCantBeBothAGameActionAndAnFfxuAction()
+        {
+            var prefs = new UserSettings();
+            // C is the game's Confirm: the FPS display (kept from the game) can't take it, and says who holds it
+            Assert.That(FfxuKeys.Bind(prefs, FfxuAction.FpsHud, Key.C, out var conflict), Is.False);
+            Assert.That(conflict, Is.EqualTo("Gameplay: Confirm"));
+            Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FpsHud), Is.EqualTo(Key.Minus), "nothing changed");
+            // another FFXU action's key
+            Assert.That(FfxuKeys.Bind(prefs, FfxuAction.FpsHud, Key.F6, out conflict), Is.False);
+            Assert.That(conflict, Is.EqualTo("FFXU: Quick save"));
+            // the game's own extras (a booster) and reserved keys
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.F1), Does.Contain("booster"));
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.F12), Does.Contain("reserved"));
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.LeftCtrl), Does.Contain("modifier"));
+            // the other way: a game action can't be bound to a key FFXU keeps from the game
+            Assert.That(FfxuKeys.GameConflict(prefs, 0x0c), Is.EqualTo("FFXU: FPS display"), "Minus");
+            Assert.That(FfxuKeys.GameConflict(prefs, 0x58), Does.Contain("reserved"), "F12");
+            Assert.That(FfxuKeys.GameConflict(prefs, 0x25), Is.Null, "K is free");
+            // a game action moved off C frees it for FFXU
+            GameInput.Bind(prefs, 0x2e, 0x25, false); // Confirm onto K
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.C), Is.Null);
+        }
+
+        [Test]
+        public void CameraKeysShareGameKeysButNotEachOther()
+        {
+            var prefs = new UserSettings();
+            // own-mode keys take a game key only in their modes: S (the game's L1) is free for the camera lock
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.CameraLock, Key.C), Is.Null, "C is the game's, but only Third/First read Tab's action");
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.CameraLock, Key.E), Is.EqualTo("FFXU: Confirm (own cameras)"));
+            // Free's up and the own modes' confirm are both E: never at the same time
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FreeUp, Key.E), Is.Null);
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FreeUp, Key.W), Is.EqualTo("FFXU: Walk / fly forward"), "WASD fly in Free too");
+            // an always-FFXU key can't be a camera key either
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.CameraLock, Key.M), Is.EqualTo("FFXU: Room map"));
+            Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, Key.Tab), Is.EqualTo("FFXU: Camera lock"));
+        }
+
+        [Test]
+        public void BindArgumentsParseIdsAndKeys()
+        {
+            var binds = FfxuKeys.ParseBinds("fps:K, quick-save=F5,nope:K,menu:F1");
+            Assert.That(binds, Is.EqualTo(new[] { ("fps", Key.K), ("quick-save", Key.F5) }), "unknown and fixed actions are dropped");
+            Assert.That(FfxuKeys.ParseBinds(null), Is.Empty);
+        }
+    }
+}
