@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using FFXU.Runtime.Looks.Foliage;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.Looks.Flora
 {
@@ -71,7 +72,7 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>Uploads the room's walk-mesh distance/height field to a tiny RGFloat texture for shader path exclusion.</summary>
         public void SetWalkField(RoomMap.WalkGeometry? floor)
         {
-            if (_walkTex != null) { UnityEngine.Object.Destroy(_walkTex); _walkTex = null; }
+            if (_walkTex != null) { CoreUtils.Destroy(_walkTex); _walkTex = null; }
             _hasWalk = false;
             if (floor == null || floor.Field == null || floor.FieldSize <= 0 || floor.Field.Length < floor.FieldSize * floor.FieldSize * 2)
                 return;
@@ -103,9 +104,9 @@ namespace FFXU.Runtime.Looks.Flora
         public void Clear()
         {
             for (int i = 0; i < _created.Count; i++)
-                if (_created[i] != null) UnityEngine.Object.Destroy(_created[i]);
+                if (_created[i] != null) CoreUtils.Destroy(_created[i]);
             _created.Clear();
-            if (_walkTex != null) { UnityEngine.Object.Destroy(_walkTex); _walkTex = null; }
+            if (_walkTex != null) { CoreUtils.Destroy(_walkTex); _walkTex = null; }
             _hasWalk = false;
             MaterialCount = 0;
             TriangleCount = 0;

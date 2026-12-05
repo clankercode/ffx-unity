@@ -50,8 +50,10 @@ namespace FFXU.Runtime.Looks.Flora
             var shader = Resources.Load<Shader>("FloraUnderwater");
             if (shader != null && shader.isSupported && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null
                 && SystemInfo.maxComputeBufferInputsVertex > 0)
+            {
                 _material = new Material(shader) { name = "FloraUnderwater", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 _material.SetTexture(AtlasId, FloraTextures.Atlas);
+            }
             _seaGrassMesh = SeaGrassMesh();
             _kelpMesh = KelpRibbonMesh();
             _coralMesh = CoralFanMesh();
