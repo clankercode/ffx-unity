@@ -115,8 +115,6 @@ namespace FFXU.Runtime.Cameras
         /// or the boom pulled in in front of it (as before). Either way the boom keeps clear of the floor below it.
         /// </summary>
         internal static bool PullInAtScenery;
-        /// <summary>For the self-check: false draws the same frame without the fade (its before-and-after).</summary>
-        internal static bool SeeThroughForTest = true;
         /// <summary>The third-person boom's pivot (the leader's upper chest, smoothed), for the self-check.</summary>
         internal Vector3 Pivot => _pivot;
         private static readonly string[] SceneryChoices = { "See through", "Pull the camera in" };
@@ -297,7 +295,8 @@ namespace FFXU.Runtime.Cameras
                 case CameraMode.First: EnsureWalk(s); First(camera, dt, input, view); break;
             }
             // the input turn for the next frame's poll: the view's forward taken into the game camera's
-            GameInput.Turn = effective is CameraMode.Third or CameraMode.First
+            // (lane B41: only while the player walks: with the camera lock on, a talk's choices keep their own arrows)
+            GameInput.Turn = effective is CameraMode.Third or CameraMode.First && s.World.PlayerControl
                 ? CameraMath.TurnFor(CameraMath.Flat(camera.transform.forward), CameraMath.Flat(camera.transform.right), GameForward, GameRight)
                 : GameInput.TurnIdentity;
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -318,7 +317,7 @@ namespace FFXU.Runtime.Cameras
 
         private string Why(in CameraMath.Scene s) =>
             s.Battle ? "battle" : s.Movie ? "movie" : s.Menu ? "menu" : s.Loading ? "room change" : !s.Scene3d ? "2D room"
-            : !s.PlayerControl ? "scene" : !s.Leader ? "no leader" : "settling";
+            : !s.Leader ? "no leader" : !s.PlayerControl ? "scene" : "settling";
 
         /// <summary>The directions the game steers by (<c>MsCameraGetYaw</c>: its camera's look on the ground) and its
         /// right: the drawn game camera's, the transform the characters are placed by; the camera channel's look-at minus
@@ -339,9 +338,13 @@ namespace FFXU.Runtime.Cameras
         /// <summary>The party leader drawn now: its place (interpolated), height and eyes.</summary>
         private bool FindLeader(GameStateView view, StateView3D world)
         {
+            // lane B41: during a talk or cutscene (the camera lock on) the game may stop marking the party leader as the
+            // player's: the leader followed before is kept while it is still shown
+            bool anyPlayer = false;
+            foreach (var f in view.Actors()) if (f.Actor.Player && f.Shown) { anyPlayer = true; break; }
             foreach (var f in view.Actors())
             {
-                if (!f.Actor.Player || !f.Shown) continue;
+                if (!f.Shown || !(f.Actor.Player || !anyPlayer && CameraLocked && LeaderSlot >= 0 && f.Actor.Slot == LeaderSlot)) continue;
                 var a = f.Actor;
                 if (a.Slot != LeaderSlot || _leader == null || _leader.Model != a.Model) _eyeBone = -1;
                 LeaderSlot = a.Slot;
@@ -537,12 +540,13 @@ namespace FFXU.Runtime.Cameras
             float full = (at - _pivot).magnitude;
             // lane B41: see-through (the default) keeps the boom whole; the scenery in the way fades instead
             float reach = PullInAtScenery ? Mathf.Max(_room.Reach(_pivot, at, h * .12f), Mathf.Min(full, h * .3f)) : full;
-            _boom = !_hasBoom || reach < _boom ? reach : Mathf.Lerp(_boom, reach, CameraMath.Follow(dt, .35f));
+            // see-through: the boom is the whole distance at once (the zoom's own steps); pulled in: in at once, out slowly
+            _boom = !_hasBoom || reach < _boom || !PullInAtScenery ? reach : Mathf.Lerp(_boom, reach, CameraMath.Follow(dt, .35f));
             _hasBoom = true;
             BoomPulledIn = full - _boom;
             if (full > 1e-4f) at = _pivot + (at - _pivot) * (Mathf.Min(_boom, full) / full);
             Place(camera, at, Quaternion.LookRotation(_pivot - at, Vector3.up), ThirdFov);
-            if (PullInAtScenery || !SeeThroughForTest) SeeThroughFade.Off();
+            if (PullInAtScenery) SeeThroughFade.Off();
             else SeeThroughFade.Set(camera, at, Chest, h);
         }
 
