@@ -21,6 +21,10 @@ namespace FFXU.Runtime.Looks.Fire
     internal sealed class IntroFireSelfTest : MonoBehaviour
     {
         private const int CampfireMap = 0x15d;
+        private const int TitleMap = 0x17;
+        private const int ConfirmKey = 0x1c;
+        private const int UpKey = 0xc8;
+        private const int StartKey = 0x30;
 
         private string? _outDir;
         private string? _clipMode;
@@ -60,9 +64,105 @@ namespace FFXU.Runtime.Looks.Fire
             foreach (var o in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) o.enabled = false;
         }
 
+        private static bool CampfireInFrame(FireRuntime fireRt, out Vector3 vp)
+        {
+            vp = default;
+            var cam = StateView3D.ClassicCamera;
+            if (cam == null) return false;
+            Vector3 at;
+            if (fireRt.Fire != null && fireRt.Fire.TryGetCampfire(out var measured))
+                at = measured + Vector3.up * 5f;
+            else
+                at = new Vector3(-5.5f, 5.5f, 22f);
+            vp = cam.WorldToViewportPoint(at);
+            return vp.z > 5f && vp.z < 180f && vp.x > 0.15f && vp.x < 0.85f && vp.y > 0.10f && vp.y < 0.85f;
+        }
+
+        /// <summary>
+        /// Advances from loopdemo (0x15d) -> Title (0x17) -> New Game -> znkd0600 (0x15d, party around the campfire).
+        /// Matches MediaSelfTest.FromTitle without touching any save file.
+        /// </summary>
+        private IEnumerator EnterNewGameCampfire(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        {
+            bool leftInitial = false;
+            bool sawTitle = false;
+            double nextTap = 0;
+            int heldKey = 0;
+            double releaseAt = 0;
+
+            try
+            {
+                while (!late())
+                {
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (heldKey != 0 && now >= releaseAt)
+                    {
+                        host.Game!.ScanInput(heldKey, false);
+                        heldKey = 0;
+                    }
+                    var s = host.View.Current;
+                    var w = StateView3D.Instance;
+                    if (s == null) { yield return null; continue; }
+
+                    if (s.World.Level != "/map/znkd/znkd06/") leftInitial = true;
+                    if (s.World.Map == TitleMap || s.World.Level.Contains("/titl/")) sawTitle = true;
+
+                    // Once back on /map/znkd/znkd06/ after New Game selection (znkd0600, map 132 / 0x84),
+                    // stop tapping and wait for the campfire to come into frame.
+                    if (leftInitial && sawTitle && s.World.Level == "/map/znkd/znkd06/" && !s.World.MapChange
+                        && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0)
+                    {
+                        if (heldKey != 0) { host.Game!.ScanInput(heldKey, false); heldKey = 0; }
+                        Debug.Log($"ffxu intro-fire: reached New Game {s.World.Level} (map={s.World.Map}) at ef={s.World.EventFrame}, waiting for campfire in frame");
+                        break;
+                    }
+
+                    if (now >= nextTap && heldKey == 0)
+                    {
+                        if (!leftInitial && s.World.Level == "/map/znkd/znkd06/")
+                            heldKey = StartKey;
+                        else if (s.World.Map == TitleMap && UI.Ui.Instance?.Messages.TitleChoices is { Cursor: >= 0 } title)
+                            heldKey = title.Cursor == 0 ? ConfirmKey : UpKey;
+                        else
+                            heldKey = ConfirmKey;
+                        host.Game!.ScanInput(heldKey, true);
+                        releaseAt = now + 0.18;
+                        nextTap = now + 0.55;
+                    }
+                    yield return null;
+                }
+            }
+            finally
+            {
+                if (heldKey != 0) host.Game?.ScanInput(heldKey, false);
+            }
+
+            if (late()) yield break;
+
+            // Wait until the black fade clears and the campfire is clearly framed in front of the camera.
+            double logAt = 0;
+            while (!late())
+            {
+                var s = host.View.Current!;
+                bool clear = effects.Fade.OverlayBlackAlpha <= 0.02f && !effects.Filter.Visible && !effects.Fade.Visible;
+                bool inFrame = CampfireInFrame(fireRt, out var vp);
+                if (Time.realtimeSinceStartupAsDouble >= logAt)
+                {
+                    logAt = Time.realtimeSinceStartupAsDouble + 2.0;
+                    Debug.Log($"ffxu intro-fire: waiting campfire map={s.World.Map} ef={s.World.EventFrame} clear={clear} ui2dA={effects.Fade.OverlayBlackAlpha:F2} filt={effects.Filter.Visible} active={fireRt.Fire?.ActiveFires} inFrame={inFrame} vp=({vp.x:F2},{vp.y:F2},d={vp.z:F1})");
+                }
+                if (clear && s.World.EventFrame >= 60 && inFrame)
+                {
+                    Debug.Log($"ffxu intro-fire: campfire in frame at map={s.World.Map} ef={s.World.EventFrame} vp=({vp.x:F2},{vp.y:F2},d={vp.z:F1})");
+                    yield break;
+                }
+                yield return null;
+            }
+        }
+
         private IEnumerator Run()
         {
-            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 220);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
 
             while (!Late() && (GameHost.Instance is not { Started: true } h || h.View.Current == null))
@@ -73,7 +173,7 @@ namespace FFXU.Runtime.Looks.Fire
             HideHudOverlays();
             if (_outDir != null) Directory.CreateDirectory(_outDir);
 
-            // Wait for map 0x15d (opening campfire) to load and settle.
+            // Wait for initial map 0x15d (loopdemo) to load and settle.
             while (!Late())
             {
                 var s = host.View.Current;
@@ -88,26 +188,25 @@ namespace FFXU.Runtime.Looks.Fire
             var fireRt = FireRuntime.Instance;
             if (effects == null || fireRt == null) { Finish(false, "EffectsRuntime or FireRuntime missing"); yield break; }
 
-            // Mode A: Exclusive GPU cost benchmark on the campfire scene.
+            // Mode A: Exclusive GPU cost benchmark on the New Game campfire scene (fire + party in view).
             if (!string.IsNullOrEmpty(_benchFile))
             {
-                while (!Late() && (host.View.Current!.World.EventFrame < 500 || effects.Fade.OverlayBlackAlpha > 0.01f))
-                    yield return null;
-                if (Late()) { Finish(false, "never passed opening black fade for benchmark"); yield break; }
+                yield return EnterNewGameCampfire(host, effects, fireRt, Late);
+                if (Late()) { Finish(false, "never reached New Game campfire for benchmark"); yield break; }
                 yield return RunBench(host, fireRt);
                 Finish(true, $"bench written to {_benchFile}");
                 yield break;
             }
 
-            // Mode B: 60 fps clip capture (fire x1/x2, or opening pyreflies classic/remaster).
+            // Mode B: 60 fps clip capture (fire x1/x2 on New Game campfire, or opening pyreflies on loopdemo/campfire).
             if (!string.IsNullOrEmpty(_clipMode))
             {
                 _encoder = new Thread(EncodeLoop) { IsBackground = true, Name = "intro-fire clip encoder" };
                 _encoder.Start();
                 if (_clipMode == "fire")
-                    yield return CaptureFireClips(host, effects, Late);
+                    yield return CaptureFireClips(host, effects, fireRt, Late);
                 else if (_clipMode == "pyreflies")
-                    yield return CapturePyrefliesClip(host, effects, Late);
+                    yield return CapturePyrefliesClip(host, effects, fireRt, Late);
                 else
                 {
                     Finish(false, $"unknown --intro-clip-mode={_clipMode}");
@@ -119,13 +218,13 @@ namespace FFXU.Runtime.Looks.Fire
                 yield break;
             }
 
-            // Mode C: Stills verification (black + credits, halfway fade, fire before/after, pyreflies before/after).
+            // Mode C: Stills verification (loopdemo black + halfway fade, then New Game campfire before/after).
             yield return CaptureStills(host, effects, fireRt, Late);
         }
 
         private IEnumerator CaptureStills(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
         {
-            // 1. Black overlay + title-card credits (EF >= 55 while OverlayBlackAlpha >= 0.95 and credits present).
+            // 1. Black overlay + title-card credits (loopdemo EF >= 55 while OverlayBlackAlpha >= 0.95).
             while (!late())
             {
                 var s = host.View.Current!;
@@ -133,13 +232,13 @@ namespace FFXU.Runtime.Looks.Fire
                     break;
                 yield return null;
             }
-            if (late()) { Finish(false, $"black+credits never appeared (ef={host.View.Current?.World.EventFrame}, alpha={effects.Fade.OverlayBlackAlpha:F2}, ui2d={effects.Fade.Ui2dDrawCount})"); yield break; }
+            if (late()) { Finish(false, $"black+credits never appeared (ef={host.View.Current?.World.EventFrame}, alpha={effects.Fade.OverlayBlackAlpha:F2})"); yield break; }
             Color32 blackMean = default;
             uint efBlack = host.View.Current!.World.EventFrame;
             yield return CapturePng("01-black-credits.png", c => blackMean = c);
             Debug.Log($"ffxu intro-fire: 01-black-credits ef={efBlack} alpha={effects.Fade.OverlayBlackAlpha:F3} ui2d={effects.Fade.Ui2dDrawCount} mean={blackMean.r}/{blackMean.g}/{blackMean.b}");
 
-            // 2. Halfway faded black overlay (OverlayBlackAlpha ~ 0.50, around EF=315).
+            // 2. Halfway faded black overlay (OverlayBlackAlpha ~ 0.50).
             while (!late())
             {
                 var s = host.View.Current!;
@@ -153,72 +252,70 @@ namespace FFXU.Runtime.Looks.Fire
             yield return CapturePng("02-halfway-fade.png", c => halfMean = c);
             Debug.Log($"ffxu intro-fire: 02-halfway-fade ef={efHalf} alpha={effects.Fade.OverlayBlackAlpha:F3} ui2d={effects.Fade.Ui2dDrawCount} mean={halfMean.r}/{halfMean.g}/{halfMean.b}");
 
-            // 3. Wait for clear campfire + party + pyreflies view (EF >= 560, black cover completely gone).
-            while (!late())
-            {
-                var s = host.View.Current!;
-                if (s.World.EventFrame >= 560 && effects.Fade.OverlayBlackAlpha <= 0.01f)
-                    break;
-                yield return null;
-            }
-            if (late()) { Finish(false, "never reached clear campfire view"); yield break; }
+            // 3. Enter New Game (znkd0600, map 0x15d) so the party gathered around the campfire is front and center.
+            yield return EnterNewGameCampfire(host, effects, fireRt, late);
+            if (late()) { Finish(false, "never reached New Game campfire in frame"); yield break; }
 
-            // Pause at the exact same moment to take before/after stills.
-            host.Game!.SetPaused(true);
+            // Let the shot settle ~2 seconds into the iconic party-around-campfire composition.
+            for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 2.0;) yield return null;
+
             uint efCamp = host.View.Current!.World.EventFrame;
-            for (int i = 0; i < 4; i++) yield return null;
 
-            // Fire OFF (--fire=off before picture) + Pyreflies Classic
-            FireLook.Override = false;
-            EffectReplacements.SetEnabled(FireLook.Setting, false);
-            EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, false);
-            for (int i = 0; i < 5; i++) yield return null;
+            // Fire OFF (--fire=off before picture): wait for >= 2 fresh captures so EffectDrawView draws classic znkd06-fp0.
+            yield return ApplyFireState(host, effects, fireRt, fireOn: false);
+            Debug.Log($"ffxu intro-fire: before capture ef={host.View.Current!.World.EventFrame} fireOn={FireLook.On} {fireRt.Fire?.Describe()}");
             Color32 fireBefore = default;
             yield return CapturePng("03-fire-before.png", c => fireBefore = c);
 
-            // Fire ON (Remastered campfire + warm light), Pyreflies Classic (isolates fire diff)
-            FireLook.Override = true;
-            EffectReplacements.SetEnabled(FireLook.Setting, true);
-            for (int i = 0; i < 5; i++) yield return null;
+            // Fire ON (Remastered campfire + warm firelight): wait for >= 2 fresh captures so EffectDrawView skips classic znkd06-fp0 and FireReplacement is active.
+            yield return ApplyFireState(host, effects, fireRt, fireOn: true);
+            Debug.Log($"ffxu intro-fire: after capture ef={host.View.Current!.World.EventFrame} fireOn={FireLook.On} {fireRt.Fire?.Describe()}");
             Color32 fireAfter = default;
             yield return CapturePng("04-fire-after.png", c => fireAfter = c);
 
-            // Fire ON + Pyreflies Remastered (full Remastered opening)
-            EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, true);
-            // Unpause briefly for 20 frames so PyreSmoke renders active rising trails cleanly, then pause again
-            host.Game.SetPaused(false);
-            for (int i = 0; i < 20; i++) yield return null;
-            host.Game.SetPaused(true);
-            for (int i = 0; i < 4; i++) yield return null;
-            Color32 pyreAfter = default;
-            yield return CapturePng("05-remaster-full.png", c => pyreAfter = c);
-
             FireLook.Override = null;
-            host.Game.SetPaused(false);
+            host.Game!.SetPaused(false);
 
             bool blackIsDark = (blackMean.r + blackMean.g + blackMean.b) / 3 < 30;
             bool halfIsBrighter = (halfMean.r + halfMean.g + halfMean.b) > (blackMean.r + blackMean.g + blackMean.b) + 3;
             bool fireDrawn = (fireRt.Fire?.FlamePassFrames ?? 0) > 0 && (fireRt.Fire?.LightPassFrames ?? 0) > 0;
-            Debug.Log($"ffxu intro-fire: stills summary efCamp={efCamp} blackMean={blackMean.r}/{blackMean.g}/{blackMean.b} halfMean={halfMean.r}/{halfMean.g}/{halfMean.b} fireBefore={fireBefore.r}/{fireBefore.g}/{fireBefore.b} fireAfter={fireAfter.r}/{fireAfter.g}/{fireAfter.b} pyreAfter={pyreAfter.r}/{pyreAfter.g}/{pyreAfter.b} flamePasses={fireRt.Fire?.FlamePassFrames} lightPasses={fireRt.Fire?.LightPassFrames}");
+            Debug.Log($"ffxu intro-fire: stills summary efCamp={efCamp} blackMean={blackMean.r}/{blackMean.g}/{blackMean.b} halfMean={halfMean.r}/{halfMean.g}/{halfMean.b} fireBefore={fireBefore.r}/{fireBefore.g}/{fireBefore.b} fireAfter={fireAfter.r}/{fireAfter.g}/{fireAfter.b} flamePasses={fireRt.Fire?.FlamePassFrames} lightPasses={fireRt.Fire?.LightPassFrames}");
 
             if (!blackIsDark) { Finish(false, $"black overlay was not dark (mean={blackMean.r}/{blackMean.g}/{blackMean.b})"); yield break; }
             if (!fireDrawn) { Finish(false, "Remastered fire passes did not draw"); yield break; }
-            Finish(true, $"black ef={efBlack} dark={blackIsDark}, halfway ef={efHalf} brighter={halfIsBrighter}, fire passes={fireRt.Fire?.FlamePassFrames}/{fireRt.Fire?.LightPassFrames}");
+            Finish(true, $"black ef={efBlack} dark={blackIsDark}, halfway ef={efHalf} brighter={halfIsBrighter}, campfire ef={efCamp} passes={fireRt.Fire?.FlamePassFrames}/{fireRt.Fire?.LightPassFrames}");
         }
 
-        private IEnumerator CaptureFireClips(GameHost host, EffectsRuntime effects, Func<bool> late)
+        private static IEnumerator ApplyFireState(GameHost host, EffectsRuntime effects, FireRuntime fireRt, bool fireOn)
         {
+            FireLook.Override = fireOn;
+            EffectReplacements.SetEnabled(FireLook.Setting, fireOn);
+            host.Game!.SetPaused(false);
+            int rev0 = effects.Draw.Revision;
+            double deadline = Time.realtimeSinceStartupAsDouble + 3.0;
+            while (Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                bool revReady = effects.Draw.Revision >= rev0 + 3;
+                bool activeReady = !fireOn || (fireRt.Fire?.ActiveFires ?? 0) > 0;
+                if (revReady && activeReady) break;
+                yield return null;
+            }
+            host.Game.SetPaused(true);
+            for (int i = 0; i < 4; i++) yield return null;
+        }
+
+        private IEnumerator CaptureFireClips(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        {
+            yield return EnterNewGameCampfire(host, effects, fireRt, late);
+            if (late()) { Finish(false, "timed out reaching New Game campfire for clips"); yield break; }
+
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
             int framesPerClip = GameSettings.Int("intro-clip-frames", 240); // 4 seconds at 60 fps
             int scale = Math.Max(1, GameSettings.Int("intro-clip-scale", 1));
 
-            while (!late() && (host.View.Current!.World.EventFrame < 480 || effects.Fade.OverlayBlackAlpha > 0.01f))
-                yield return null;
-            if (late()) { Finish(false, "timed out waiting for campfire clip start"); yield break; }
-
             host.Game!.SetSpeed(1.0);
-            for (int i = 0; i < 15; i++) yield return null;
+            for (int i = 0; i < 30; i++) yield return null;
             yield return RecordFrames(Path.Combine(_outDir!, "fire-x1"), framesPerClip, scale);
 
             host.Game.SetSpeed(2.0);
@@ -228,17 +325,26 @@ namespace FFXU.Runtime.Looks.Fire
             host.Game.SetSpeed(1.0);
         }
 
-        private IEnumerator CapturePyrefliesClip(GameHost host, EffectsRuntime effects, Func<bool> late)
+        private IEnumerator CapturePyrefliesClip(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
         {
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
-            int startEf = GameSettings.Int("intro-clip-start-ef", 460);
+            int startEf = GameSettings.Int("intro-clip-start-ef", 440);
             int framesPerClip = GameSettings.Int("intro-clip-frames", 300); // 5 seconds at 60 fps
             int scale = Math.Max(1, GameSettings.Int("intro-clip-scale", 1));
+            bool newGame = GameSettings.Flag("intro-from-newgame");
 
-            while (!late() && host.View.Current!.World.EventFrame < (uint)startEf)
-                yield return null;
-            if (late()) { Finish(false, $"timed out waiting for ef={startEf}"); yield break; }
+            if (newGame)
+            {
+                yield return EnterNewGameCampfire(host, effects, fireRt, late);
+                if (late()) { Finish(false, "timed out reaching New Game campfire for pyreflies clip"); yield break; }
+            }
+            else
+            {
+                while (!late() && host.View.Current!.World.EventFrame < (uint)startEf)
+                    yield return null;
+                if (late()) { Finish(false, $"timed out waiting for ef={startEf}"); yield break; }
+            }
 
             uint actualEf = host.View.Current!.World.EventFrame;
             Debug.Log($"ffxu intro-fire: recording pyreflies clip at ef={actualEf}, pyrefliesOn={EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting)}, fireOn={FireLook.On}");
@@ -314,7 +420,9 @@ namespace FFXU.Runtime.Looks.Fire
 
         private IEnumerator RunBench(GameHost host, FireRuntime fireRt)
         {
-            host.Game!.SetPaused(true);
+            // Settle 2 seconds into the campfire view before benchmarking.
+            for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 2.0;) yield return null;
+
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
             float seconds = GameSettings.Int("intro-bench-seconds", 6);
@@ -346,10 +454,10 @@ namespace FFXU.Runtime.Looks.Fire
             double[] mainMeans = new double[phases.Length];
             double[] renderMeans = new double[phases.Length];
 
+            var effects = EffectsRuntime.Instance!;
             for (int p = 0; p < phases.Length; p++)
             {
-                FireLook.Override = phases[p].FireOn;
-                EffectReplacements.SetEnabled(FireLook.Setting, phases[p].FireOn);
+                yield return ApplyFireState(host, effects, fireRt, phases[p].FireOn);
                 // 1.5s warmup
                 for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.5;)
                     yield return null;

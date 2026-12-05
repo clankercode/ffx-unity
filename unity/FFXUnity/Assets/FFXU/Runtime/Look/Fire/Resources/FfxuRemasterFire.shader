@@ -100,13 +100,14 @@ Shader "FFXU/Look/RemasterFire"
             float3 FireRamp(float temp)
             {
                 float t = saturate(temp);
-                float3 c0 = float3(0.55, 0.06, 0.005);
-                float3 c1 = float3(0.98, 0.30, 0.03);
-                float3 c2 = float3(1.00, 0.68, 0.16);
-                float3 c3 = float3(1.00, 0.95, 0.78);
-                float3 col = lerp(c0, c1, smoothstep(0.0, 0.34, t));
-                col = lerp(col, c2, smoothstep(0.28, 0.68, t));
-                col = lerp(col, c3, smoothstep(0.64, 1.0, t));
+                // Warm physical fire colour ramp from deep ember crimson through rich orange-amber to pale gold core.
+                float3 c0 = float3(0.55, 0.05, 0.004);
+                float3 c1 = float3(0.98, 0.26, 0.02);
+                float3 c2 = float3(1.00, 0.58, 0.11);
+                float3 c3 = float3(1.00, 0.90, 0.62);
+                float3 col = lerp(c0, c1, smoothstep(0.0, 0.38, t));
+                col = lerp(col, c2, smoothstep(0.32, 0.72, t));
+                col = lerp(col, c3, smoothstep(0.70, 1.0, t));
                 return col;
             }
 

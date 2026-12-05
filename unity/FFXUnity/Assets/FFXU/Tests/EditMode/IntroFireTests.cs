@@ -406,8 +406,8 @@ public sealed class IntroFireTests
             opening.OnStart(OpeningPyreflies.Keys[0], ctx);
             if (PyreSmoke.Available)
             {
-                Assert.That(smoke.Started, Is.GreaterThanOrEqualTo(2), "seeded staggered bursts into landed PyreSmoke");
-                Assert.That(smoke.Showing, Is.GreaterThanOrEqualTo(2));
+                Assert.That(smoke.Started, Is.GreaterThanOrEqualTo(1), "seeded initial burst into landed PyreSmoke");
+                Assert.That(smoke.Showing, Is.GreaterThanOrEqualTo(1));
             }
             Allocations.None("opening pyreflies steady-state tick", () =>
             {

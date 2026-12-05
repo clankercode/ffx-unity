@@ -36,45 +36,55 @@ namespace FFXU.Runtime.Looks.Fire
         private static readonly Bucket[] Buckets = new Bucket[MaxDetected];
 
         /// <summary>
-        /// Computes exact bounds of a single effect id (e.g. <c>znkd06-fp0</c>) from the capture so the campfire
-        /// sits directly on the game's fire pit logs at the right width and height.
+        /// Computes bounds of a single effect id (e.g. <c>znkd06-fp0</c>) from the capture. Prefers additive
+        /// flame draws (which sit directly on the logs) over alpha-blended rising smoke so the campfire is
+        /// centered and scaled to the log bed rather than the wide smoke plume.
         /// </summary>
         internal static bool MeasureEffect(EffectDrawView.Frame frame, Func<int, string?> idOf, string targetId, out Vector3 basePos, out float radius, out float height)
         {
             basePos = default;
-            radius = 5.5f;
-            height = 14f;
-            Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-            Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-            bool found = false;
+            radius = 2.6f;
+            height = 6.2f;
+            Vector3 addMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 addMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            Vector3 allMin = addMin;
+            Vector3 allMax = addMax;
+            bool foundAdd = false, foundAll = false;
 
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
                 if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0) continue;
                 if (!string.Equals(idOf(i), targetId, StringComparison.Ordinal)) continue;
+                var look = EffectDrawView.LookOf(d, frame.Blends);
+                bool additive = (d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add);
+
                 int end = Math.Min(d.First + d.Vertices, frame.Positions.Length);
                 for (int v = d.First; v < end; v++)
                 {
                     var p = frame.Positions[v];
                     if (!EffectDrawView.ValidPoint(p)) continue;
-                    if (p.x < min.x) min.x = p.x;
-                    if (p.y < min.y) min.y = p.y;
-                    if (p.z < min.z) min.z = p.z;
-                    if (p.x > max.x) max.x = p.x;
-                    if (p.y > max.y) max.y = p.y;
-                    if (p.z > max.z) max.z = p.z;
-                    found = true;
+                    allMin = Vector3.Min(allMin, p);
+                    allMax = Vector3.Max(allMax, p);
+                    foundAll = true;
+                    if (additive)
+                    {
+                        addMin = Vector3.Min(addMin, p);
+                        addMax = Vector3.Max(addMax, p);
+                        foundAdd = true;
+                    }
                 }
             }
 
-            if (!found) return false;
+            if (!foundAll) return false;
+            Vector3 min = foundAdd ? addMin : allMin;
+            Vector3 max = foundAdd ? addMax : allMax;
             float spanX = max.x - min.x;
             float spanY = max.y - min.y;
             float spanZ = max.z - min.z;
-            height = Mathf.Clamp(spanY, 7f, 22f);
-            radius = Mathf.Clamp(Mathf.Max(spanX, spanZ) * 0.55f, 3.2f, 9.5f);
-            basePos = new Vector3((min.x + max.x) * 0.5f, min.y + spanY * 0.14f, (min.z + max.z) * 0.5f);
+            radius = Mathf.Clamp(Mathf.Max(spanX, spanZ) * 0.32f, 1.9f, 3.1f);
+            height = Mathf.Clamp(spanY * 0.50f, 4.2f, 6.8f);
+            basePos = new Vector3((min.x + max.x) * 0.5f, min.y + spanY * 0.08f, (min.z + max.z) * 0.5f);
             return true;
         }
 

@@ -62,6 +62,7 @@ namespace FFXU.Runtime.Looks.Fire
         private bool _hooked;
         private bool _disposed;
         private bool _campfireActive;
+        private bool _campfireAnchored;
         private FireSource _campfire;
         private int _sourceCount;
         private int _vertexCount;
@@ -75,9 +76,14 @@ namespace FFXU.Runtime.Looks.Fire
         internal long FlamePassFrames { get; private set; }
         internal long LightPassFrames { get; private set; }
         internal double Clock => _clock;
+        internal bool TryGetCampfire(out Vector3 basePos)
+        {
+            basePos = _campfire.Base;
+            return _campfireActive;
+        }
         public override int Started => _started;
         public override int Showing => _sourceCount;
-        public override string Describe() => $"{_sourceCount} fire(s), {_vertexCount} verts, flame passes {FlamePassFrames}, light passes {LightPassFrames}";
+        public override string Describe() => $"{_sourceCount} fire(s) base={_campfire.Base} r={_campfire.Radius:F2} h={_campfire.Height:F2}, {_vertexCount} verts, flame passes {FlamePassFrames}, light passes {LightPassFrames}";
 
         internal FireReplacement()
         {
@@ -151,8 +157,8 @@ namespace FFXU.Runtime.Looks.Fire
         private void UpdateCampfireBounds(in Matrix4x4 anchor)
         {
             Vector3 basePos = anchor.GetColumn(3);
-            float radius = 5.4f;
-            float height = 14.5f;
+            float radius = 2.5f;
+            float height = 5.8f;
             var draw = EffectsRuntime.Instance?.Draw;
             if (draw != null && FireDetector.MeasureEffect(draw.Capture, draw.IdOf, CampfireKey, out var measuredBase, out float r, out float h))
             {
@@ -162,18 +168,30 @@ namespace FFXU.Runtime.Looks.Fire
             }
             else
             {
-                basePos.y -= 4.0f;
+                basePos.y -= 2.0f;
             }
-            _campfire = new FireSource
+
+            if (!_campfireAnchored)
             {
-                Base = basePos,
-                Radius = radius,
-                Height = height,
-                LightRadius = 68f,
-                Intensity = 1.05f,
-                LightPower = 0.72f,
-                Seed = 0x5A4E4B44u
-            };
+                _campfireAnchored = true;
+                _campfire = new FireSource
+                {
+                    Base = basePos,
+                    Radius = radius,
+                    Height = height,
+                    LightRadius = 56f,
+                    Intensity = 0.92f,
+                    LightPower = 0.85f,
+                    Seed = 0x5A4E4B44u
+                };
+            }
+            else
+            {
+                // Keep the campfire rock-steady on the logs instead of bouncing when individual sparks spawn/expire.
+                _campfire.Base = Vector3.Lerp(_campfire.Base, basePos, 0.03f);
+                _campfire.Radius = Mathf.Lerp(_campfire.Radius, radius, 0.03f);
+                _campfire.Height = Mathf.Lerp(_campfire.Height, height, 0.03f);
+            }
         }
 
         private bool EnsureResources()
@@ -224,8 +242,8 @@ namespace FFXU.Runtime.Looks.Fire
 
                 // 1. Warm coal-bed glow nestled at the base of the fire.
                 Vector3 coalCenter = s.Base + Vector3.up * (s.Height * 0.10f);
-                AddCenteredQuad(coalCenter, right, up, s.Radius * 1.45f, s.Radius * 1.05f,
-                    new Vector4(0, 0, seedF, 2f), new Vector4(0.55f * s.Intensity, 1f, 0f, 1f));
+                AddCenteredQuad(coalCenter, right, up, s.Radius * 1.35f, s.Radius * 0.95f,
+                    new Vector4(0, 0, seedF, 2f), new Vector4(0.36f * s.Intensity, 1f, 0f, 1f));
 
                 // 2. Five overlapping volumetric flame sheets staggered around the pit for rich 3D depth.
                 for (int l = 0; l < FlameLayers; l++)
@@ -237,11 +255,11 @@ namespace FFXU.Runtime.Looks.Fire
                                    + flatForward * (Mathf.Sin(ang) * radial)
                                    + Vector3.up * (-s.Height * 0.04f + l * s.Height * 0.02f);
 
-                    float width = s.Radius * (l == 0 ? 1.15f : (0.78f + 0.34f * Hash01(s.Seed, (uint)l, 1)));
-                    float height = s.Height * (l == 0 ? 1.15f : (0.82f + 0.42f * Hash01(s.Seed, (uint)l, 2)));
+                    float width = s.Radius * (l == 0 ? 1.10f : (0.76f + 0.32f * Hash01(s.Seed, (uint)l, 1)));
+                    float height = s.Height * (l == 0 ? 1.12f : (0.80f + 0.40f * Hash01(s.Seed, (uint)l, 2)));
                     float speed = 0.85f + 0.40f * Hash01(s.Seed, (uint)l, 3);
                     float layerSeed = seedF + l * 0.317f;
-                    float layerIntensity = s.Intensity * (l == 0 ? 0.68f : 0.42f);
+                    float layerIntensity = s.Intensity * (l == 0 ? 0.50f : 0.28f);
 
                     AddBaseQuad(s.Base + offset, flatRight, Vector3.up, width, height,
                         new Vector4(0, 0, layerSeed, 0f), new Vector4(layerIntensity, speed, layerNorm, 1f));
@@ -384,6 +402,7 @@ namespace FFXU.Runtime.Looks.Fire
         public override void Kill()
         {
             _campfireActive = false;
+            _campfireAnchored = false;
             _extraFires.Clear();
             _sourceCount = 0;
             _vertexCount = _indexCount = 0;
