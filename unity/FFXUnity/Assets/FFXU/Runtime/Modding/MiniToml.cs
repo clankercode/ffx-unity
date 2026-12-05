@@ -31,6 +31,7 @@ namespace FFXU.Modding
             {
                 r.SkipBlankLines();
                 if (r.End) break;
+                int line = r.Line; // the statement's line, for errors found after its end
                 if (r.Peek == '[')
                 {
                     r.Next();
@@ -42,7 +43,7 @@ namespace FFXU.Modding
                     r.Next();
                     r.EndOfLine();
                     string joined = string.Join(".", path);
-                    if (!headers.Add(joined)) throw r.Error($"table [{joined}] is defined twice");
+                    if (!headers.Add(joined)) throw new ParseError(line, $"table [{joined}] is defined twice");
                     table = Descend(root, path, r);
                     continue;
                 }
@@ -55,7 +56,7 @@ namespace FFXU.Modding
                 r.EndOfLine();
                 var into = keys.Count == 1 ? table : Descend(table, keys.GetRange(0, keys.Count - 1), r);
                 string key = keys[keys.Count - 1];
-                if (into.ContainsKey(key)) throw r.Error($"'{key}' is defined twice");
+                if (into.ContainsKey(key)) throw new ParseError(line, $"'{key}' is defined twice");
                 into[key] = value;
             }
             return root;
@@ -84,6 +85,7 @@ namespace FFXU.Modding
             private int _i, _line = 1;
             internal Reader(string s) { _s = s; }
             internal bool End => _i >= _s.Length;
+            internal int Line => _line;
             internal char Peek => _i < _s.Length ? _s[_i] : '\0';
             internal void Next() { if (_i < _s.Length && _s[_i] == '\n') _line++; _i++; }
             internal ParseError Error(string message) => new ParseError(_line, message);
