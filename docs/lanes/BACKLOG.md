@@ -825,3 +825,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     goes out per (battle, turn, actor);
   - counts a seat move after the owner's confirm but before the turn is counted as a lost menu.
   Otherwise a late confirm sends a second command and the battle desyncs.
+- **Walk as another player: pose the stand-in before interpolation** (ffx-multiplayer, 2026-12-06, mod main 0dc9474;
+  no wire change; their `docs/design.md`, "Walk as on your own game"). The desktop mod poses the local double inside
+  the game's per-tick character calculation, so frame-interpolation mods record the swapped pose. On frames with no
+  game tick it re-applies the last tick's swap. For FFXU: when it draws a stand-in for the local player, set the
+  pose before FFXU's own between-update blending (B36 smooth-3d) samples it, and keep it on frames with no update.
