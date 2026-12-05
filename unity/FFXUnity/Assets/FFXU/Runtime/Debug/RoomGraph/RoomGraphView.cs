@@ -39,7 +39,8 @@ namespace FFXU.Runtime.DebugTools
         private static readonly Color BgColor = new Color32(0x0b, 0x1b, 0x24, 248);
         private static readonly Color BarBgColor = new Color32(0x10, 0x2c, 0x38, 255);
         private static readonly Color BarBorderColor = new Color32(0x3e, 0x6c, 0x73, 255);
-        private static readonly Color CardBgColor = new Color32(0x0f, 0x28, 0x34, 245);
+        // opaque: room labels under the hover and details cards must not show through (review B64)
+        private static readonly Color CardBgColor = new Color32(0x0f, 0x28, 0x34, 255);
         private static readonly Color GridLineColor = new Color(0.14f, 0.28f, 0.34f, 0.32f);
         private static readonly Color EdgeIntraTwoWay = new Color(0.56f, 0.83f, 0.82f, 0.62f);
         private static readonly Color EdgeIntraOneWay = new Color(0.92f, 0.72f, 0.42f, 0.68f);
