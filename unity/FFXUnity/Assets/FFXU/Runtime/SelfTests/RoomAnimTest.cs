@@ -191,14 +191,24 @@ namespace FFXU.Runtime
             // a clip: every rendered frame of the last stretch at a 60 fps cap (their pixels are kept until the end)
             int shots = Mathf.Clamp(GameSettings.Int("room-anim-shots", 6), 0, 600);
             var summary = new StringBuilder();
-            foreach (var word in (GameSettings.Arg("room-anim-fps") ?? "30,144").Split(','))
-            {
-                if (!int.TryParse(word, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps)) continue;
-                QualitySettings.vSyncCount = 0;
-                Application.targetFrameRate = fps > 0 ? fps : -1;
-                for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
-                yield return Measure(host, fps, seconds, shots, summary);
-            }
+            // lane B43: --room-anim-speeds=1,4 measures each cap at each game speed (default: the speed it runs at)
+            var speeds = new List<double>();
+            foreach (var word in (GameSettings.Arg("room-anim-speeds") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                if (double.TryParse(word, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v > 0) speeds.Add(v);
+            if (speeds.Count == 0) speeds.Add(0);
+            _rates.Clear();
+            foreach (double speed in speeds)
+                foreach (var word in (GameSettings.Arg("room-anim-fps") ?? "30,144").Split(','))
+                {
+                    if (!int.TryParse(word, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps)) continue;
+                    if (speed > 0) host.Game!.SetSpeed(speed);
+                    QualitySettings.vSyncCount = 0;
+                    Application.targetFrameRate = fps > 0 ? fps : -1;
+                    for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
+                    yield return Measure(host, fps, seconds, shots, summary, speed);
+                }
+            if (speeds[0] > 0) host.Game!.SetSpeed(1);
+            string? rateError = AlwaysAtOneRates(summary);
             int expect = GameSettings.Int("room-anim-expect-frames", 0);
             if (expect > 0 && _animations.Count > 0) yield return Held(host, summary);
             string why = $"{Where(host)}:{summary} {_meshWarnings} refused mesh upload(s) since the start";
@@ -208,6 +218,7 @@ namespace FFXU.Runtime
             int expectMap = GameSettings.Int("room-anim-expect-map", 0);
             if (expectMap > 0 && _mapChanges < expectMap)
             { Finish(false, $"the minimap's materials took another texture {_mapChanges} time(s) at most, not {expectMap} (is --minimap=on, and is an animated surface on the map?); {why}"); yield break; }
+            if (rateError != null) { Finish(false, $"{rateError}; {why}"); yield break; }
             Finish(_meshWarnings == 0, why);
         }
 
@@ -246,6 +257,54 @@ namespace FFXU.Runtime
                 .Append(again ? $"a frame changed after {Now() - from:F2} s;" : "no frame changed in 5 s;");
         }
 
+        // lane B43: per measurement at a speed, the always-1x effects' clock (ticks a wall second) and the game's
+        private readonly List<(double Speed, int Fps, double Listed, double Game)> _rates = new();
+
+        /// <summary>
+        /// Lane B43: the always-1x list's effects advance 30 game ticks a wall second at every speed (the game's own
+        /// clock at 1x), within 10% of the 1x measurement at the same cap, while the game's clock runs at its speed.
+        /// Null when it holds or nothing was measured at two speeds.
+        /// </summary>
+        private string? AlwaysAtOneRates(StringBuilder summary)
+        {
+            if (_rates.Count == 0) return GameSettings.Arg("room-anim-speeds") != null && AlwaysAtOne.On
+                ? "no always-1x effect was drawn in any measurement (is the room's effect on the list?)" : null;
+            var text = new StringBuilder(" always-1x:");
+            string? error = null;
+            foreach (var r in _rates)
+            {
+                text.Append(FormattableString.Invariant($" x{r.Speed:0.##}@{r.Fps} listed {r.Listed:F1} ticks/s, game {r.Game:F1} ticks/s;"));
+                var one = _rates.Find(o => o.Speed == 1 && o.Fps == r.Fps);
+                if (one.Speed != 1 || r.Speed == 1 || !AlwaysAtOne.On) continue;
+                if (Math.Abs(r.Listed - one.Listed) > .1 * one.Listed)
+                    error ??= FormattableString.Invariant($"the always-1x effects advanced {r.Listed:F1} ticks a second at x{r.Speed:0.##} and {one.Listed:F1} at x1 (cap {r.Fps})");
+                if (r.Game < 1.5 * one.Game)
+                    error ??= FormattableString.Invariant($"the game's clock ran {r.Game:F1} ticks a second at x{r.Speed:0.##} (x1: {one.Game:F1}): the speed did not take");
+            }
+            summary.Append(text);
+            return error;
+        }
+
+        /// <summary>A sum over the game's light values (the scene's colour scale, ambient, fog and character lights): one
+        /// that changes while nothing else does is a light animation.</summary>
+        private static double LookSum(Api.Look l)
+        {
+            double sum = l.ColourScale.x + l.ColourScale.y * 3 + l.ColourScale.z * 7 + l.Ambient.x + l.Ambient.y * 3 + l.Ambient.z * 7
+                + l.FogColour.x + l.FogColour.y + l.FogColour.z + l.FogNear * 1e-3 + l.FogFar * 1e-3
+                + l.CharacterAmbient.x + l.CharacterAmbient.y * 3 + l.CharacterAmbient.z * 7;
+            foreach (var light in l.Lights) sum += light.Colour.x * 11 + light.Colour.y * 13 + light.Colour.z * 17 + light.Level * 19;
+            return sum;
+        }
+
+        private static (int Draws, double Sum) ListedSum(EffectDrawView draw) => draw.AtOneShown();
+
+        /// <summary>The game's logic ticks at the newest snapshot the native record holds.</summary>
+        private static double LastTicks(GameHost host)
+        {
+            var t = host.Game?.State.SnapshotTicks;
+            return t is { Length: > 0 } ? t[t.Length - 1] : 0;
+        }
+
         private static bool Settled(GameHost host) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
             && s.World.Level.StartsWith("/map/", StringComparison.Ordinal) && StateView3D.Instance?.MapLevel == s.World.Level;
 
@@ -258,11 +317,13 @@ namespace FFXU.Runtime
 
         // ---- the measurement -----------------------------------------------------------------------------------------
 
-        private IEnumerator Measure(GameHost host, int fps, float seconds, int shots, StringBuilder summary)
+        private IEnumerator Measure(GameHost host, int fps, float seconds, int shots, StringBuilder summary, double speed = 0)
         {
             var kept = new List<Texture2D>();
             var cells = new double[Columns * Rows];
-            var csv = new StringBuilder("frame,time,dt,update,decoded,alpha,revision,capture_update,capture_draws,capture_vertices,capture_sum,glow_after,shown_draws,shown_textured,pan,shift_x,shift_y,tex_frames");
+            // lane B43: a run at several speeds labels its files by speed too
+            string label = speed > 0 ? FormattableString.Invariant($"x{speed:0.##}-fps{fps}") : $"fps-{fps}";
+            var csv = new StringBuilder("frame,time,dt,update,decoded,alpha,revision,capture_update,capture_draws,capture_vertices,capture_sum,glow_after,shown_draws,shown_textured,pan,shift_x,shift_y,tex_frames,game_time,look,listed_draws,listed_sum,listed_source,listed_ticks");
             for (int i = 0; i < cells.Length; i++) csv.Append(",c").Append(i);
             csv.Append('\n');
             // per texture animation: the frames it showed, and how often the frame shown changed
@@ -282,6 +343,13 @@ namespace FFXU.Runtime
             int mapBefore = MapView.Instance?.TextureChanges ?? 0;
             double start = Time.realtimeSinceStartupAsDouble;
             long firstUpdate = host.View.Current?.Update ?? 0;
+            // lane B43: the game's clock, its light values, and the always-1x list's effects (what they show and the game
+            // ticks they have advanced by, AlwaysAtOne)
+            double firstTime = host.View.Current?.GameTime ?? 0, firstTicks = LastTicks(host);
+            double lastLook = double.NaN, lastListed = double.NaN;
+            int lookChanges = 0, listedChanges = 0, listedFrames = 0;
+            double listedFrom = draw?.AtOneTicks ?? 0; long lastSource = draw?.AtOneSource ?? 0;
+            int sourceChanges = 0;
             while (Time.realtimeSinceStartupAsDouble - start < seconds || kept.Count < shots)
             {
                 yield return new WaitForEndOfFrame();
@@ -324,26 +392,46 @@ namespace FFXU.Runtime
                     if (frames > 0 && shown != last[i]) changes++;
                     last[i] = shown;
                 }
+                double look = s != null ? LookSum(s.Look) : 0;
+                if (frames > 0 && look != lastLook) lookChanges++;
+                lastLook = look;
+                var (listedDraws, listedSum) = draw != null ? ListedSum(draw) : (0, 0.0);
+                if (listedDraws > 0) listedFrames++;
+                if (frames > 0 && listedSum != lastListed) listedChanges++;
+                lastListed = listedSum;
+                long source = draw?.AtOneSource ?? 0;
+                if (frames > 0 && source != lastSource) sourceChanges++;
+                lastSource = source;
+                csv.Append(',').Append((s?.GameTime ?? 0).ToString("F4", CultureInfo.InvariantCulture))
+                    .Append(',').Append(look.ToString("R", CultureInfo.InvariantCulture))
+                    .Append(',').Append(listedDraws).Append(',').Append(listedSum.ToString("F3", CultureInfo.InvariantCulture))
+                    .Append(',').Append(source).Append(',').Append(draw?.AtOneTicks ?? 0);
                 foreach (double c in cells) csv.Append(',').Append(c.ToString("F2", CultureInfo.InvariantCulture));
                 csv.Append('\n');
                 frames++;
             }
             double elapsed = Time.realtimeSinceStartupAsDouble - start;
             long updates = (host.View.Current?.Update ?? 0) - firstUpdate;
-            File.WriteAllText(Path.Combine(_dir, $"fps-{fps}.csv"), csv.ToString());
+            File.WriteAllText(Path.Combine(_dir, $"{label}.csv"), csv.ToString());
             for (int i = 0; i < kept.Count; i++)
             {
                 // the classic intermediate alpha is a blend channel, not the picture's transparency
                 var rgb = new Texture2D(kept[i].width, kept[i].height, TextureFormat.RGB24, false);
                 rgb.SetPixels32(kept[i].GetPixels32());
                 rgb.Apply();
-                File.WriteAllBytes(Path.Combine(_dir, $"fps-{fps}-frame-{i}.png"), rgb.EncodeToPNG());
+                File.WriteAllBytes(Path.Combine(_dir, $"{label}-frame-{i}.png"), rgb.EncodeToPNG());
                 Destroy(rgb); Destroy(kept[i]);
             }
             int most = 0;
             foreach (var (_, shownFrames) in seen) most = Mathf.Max(most, shownFrames.Count);
             _mostFrames = Mathf.Max(_mostFrames, most);
-            string line = $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s), "
+            double gameSeconds = (host.View.Current?.GameTime ?? 0) - firstTime, ticks = LastTicks(host) - firstTicks;
+            double listedTicks = (draw?.AtOneTicks ?? 0) - listedFrom;
+            // the listed effects' clock: game ticks they advanced by per wall second (30 at 1x)
+            double listedRate = listedTicks / elapsed;
+            if (speed > 0 && listedFrames > frames / 2) _rates.Add((speed, fps, listedRate, gameSeconds * 30 / elapsed));
+            string line = FormattableString.Invariant($" {(speed > 0 ? $"x{speed:0.##} " : "")}speed running {host.Game?.RunningSpeed:0.##}, game clock {gameSeconds / elapsed:F2} s a second, {ticks:F0} logic ticks ({(updates > 0 ? ticks / updates : 0):F2} an update), light values changed {lookChanges} time(s), always-1x effects drawn in {listedFrames} frame(s), changed {listedChanges} time(s), {sourceChanges} source change(s), {listedRate:F1} ticks a second;")
+                + $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s), "
                 + $"{seen.Count} texture animation(s) (the most frames one showed: {most}; {changes} change(s) of a frame);";
             if (MapView.Instance is { Showing: true } map)
             {
@@ -352,7 +440,7 @@ namespace FFXU.Runtime
                 line += $" the minimap's materials took another texture {mapChanges} time(s);";
             }
             summary.Append(line);
-            Debug.Log($"ffx selftest room-anim:{line} {Path.Combine(_dir, $"fps-{fps}.csv")}");
+            Debug.Log($"ffx selftest room-anim:{line} {Path.Combine(_dir, $"{label}.csv")}");
         }
 
         /// <summary>Where a screenshot's colours are in a pixel: it is RGB24 or RGBA32 (ARGB32 and BGRA32 put them elsewhere).</summary>

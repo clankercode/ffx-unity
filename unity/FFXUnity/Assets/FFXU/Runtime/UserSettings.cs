@@ -74,6 +74,9 @@ namespace FFXU.Runtime
         // Lane R5 (ragdolls): "KO'd fighters: Ragdoll / Classic" on the Game page. Remastered only (--look=classic keeps
         // the game's own behaviour whatever this says). Command line: --ragdolls=on|off.
         public bool Ragdolls = true;
+        // lane B43 (always-1x): "Flickering lights at normal speed" on the Game page. True (the default): the
+        // animations on the always-1x list (AlwaysAtOne) play at 1x whatever the game speed. --always-1x=off for a run.
+        public bool AlwaysAtOne = true;
 
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
