@@ -44,6 +44,202 @@ namespace FFXU.Runtime.UI.Battle
             $"height {Height:F1}, length {Length:F1}, width {Width:F1}, head {HeadAlong:F2} along and {HeadUp:F2} up, solid {Solid:F2}, {Points} points");
     }
 
+    /// <summary>
+    /// Lane B37: a fiend's or an aeon's body as points, sampled once from its drawn parts' vertices (up to
+    /// <see cref="Most"/>, spread evenly). A skinned vertex goes with the bone that weighs most on it, in that bone's
+    /// space as bound; a rigid part's with the part. <see cref="Pose"/> places them as the body stands now, each
+    /// transform read once a frame (not once a point). <see cref="Rest"/> gives them as the skin was bound (its bind
+    /// pose, the model's rest), which is the same whatever pose the body was first seen in: the framing mode is read
+    /// off that, so a fiend first seen mid-attack, mid-spawn or mid-bob gets the same mode every battle. A body with
+    /// no skin (rigid parts only) has no bind pose: its rest is the pose it was sampled in (<see cref="RestIsBound"/> false).
+    /// </summary>
+    internal sealed class PortraitBody
+    {
+        /// <summary>The most points a body is framed by.</summary>
+        internal const int Most = 192;
+        private readonly Vector3[] _local, _rest;
+        private readonly int[] _space;
+        private readonly Transform?[] _spaces;
+        private readonly Matrix4x4[] _restOf, _now;
+        private readonly bool[] _live;
+        private readonly Transform? _headBone;
+        private readonly Matrix4x4 _headRest;
+        internal int Count => _local.Length;
+        /// <summary>How many transforms the points hang on (each read once a frame).</summary>
+        internal int Spaces => _spaces.Length;
+        /// <summary>Every point came from a skin: <see cref="Rest"/> is the bind pose, not a pose seen in play.</summary>
+        internal bool RestIsBound { get; }
+        /// <summary>The drawn parts' own boxes' volume over the body's box, at rest (<see cref="PortraitShape.Solid"/>).</summary>
+        internal float RestSolid { get; }
+
+        private PortraitBody(Vector3[] local, Vector3[] rest, int[] space, Transform?[] spaces, Matrix4x4[] restOf, bool bound, float solid,
+            Transform? headBone, Matrix4x4 headRest)
+        {
+            _local = local; _rest = rest; _space = space; _spaces = spaces; _restOf = restOf; RestIsBound = bound; RestSolid = solid;
+            _now = new Matrix4x4[spaces.Length]; _live = new bool[spaces.Length];
+            _headBone = headBone; _headRest = headRest;
+        }
+
+        private static readonly List<Vector3> Vertices = new();
+        private static readonly List<BoneWeight> Weights = new();
+        private static readonly List<Matrix4x4> Binds = new();
+
+        /// <summary>
+        /// The body's points (null when no drawn part's mesh can be read). <paramref name="headBone"/> names the bone the
+        /// game's head point hangs on (its point table's), to carry that point to the rest pose (<see cref="RestOf"/>).
+        /// </summary>
+        internal static PortraitBody? Sample(ClassicLibrary.Instance model, string? headBone = null, int most = Most)
+        {
+            int total = 0;
+            foreach (var part in model.Parts)
+                if (Readable(part)) total += part.Mesh.vertexCount;
+            if (total == 0 || most <= 0) return null;
+            var local = new List<Vector3>(most);
+            var rest = new List<Vector3>(most);
+            var space = new List<int>(most);
+            var spaces = new List<Transform?>();
+            var restOf = new List<Matrix4x4>();
+            var index = new Dictionary<Transform, int>();
+            bool bound = true, anyBox = false;
+            Transform? head = null;
+            var headRest = Matrix4x4.identity;
+            Bounds whole = default;
+            float parts = 0;
+            float step = Mathf.Max(1f, total / (float)most), next = 0;
+            int seen = 0;
+            foreach (var part in model.Parts)
+            {
+                if (!Readable(part)) continue;
+                var mesh = part.Mesh;
+                var skin = part.Renderer as SkinnedMeshRenderer;
+                Transform[]? bones = null;
+                mesh.GetVertices(Vertices);
+                if (skin != null)
+                {
+                    mesh.GetBoneWeights(Weights); mesh.GetBindposes(Binds);
+                    bones = skin.bones;
+                    if (Weights.Count != Vertices.Count || Binds.Count == 0) bones = null;
+                }
+                // where the part is at rest: a skin's vertices are its bind pose in the renderer's space
+                var at = part.Renderer.transform.localToWorldMatrix;
+                var box = skin != null ? Carry(at, mesh.bounds) : part.Renderer.bounds;
+                if (skin == null) bound = false;
+                if (anyBox) whole.Encapsulate(box); else { whole = box; anyBox = true; }
+                parts += box.size.x * box.size.y * box.size.z;
+                // the head point's bone as bound (a joint no vertex uses keeps the identity there, which says nothing:
+                // then the bone of the point nearest the head stands in, RestOf)
+                if (bones != null && headBone != null && head == null)
+                    for (int k = 0; k < bones.Length && k < Binds.Count; k++)
+                        if (bones[k] != null && bones[k].name == headBone && Binds[k] != Matrix4x4.identity) { head = bones[k]; headRest = at * Binds[k].inverse; break; }
+                for (int v = 0; v < Vertices.Count && local.Count < most; v++, seen++)
+                {
+                    if (seen < next) continue;
+                    next += step;
+                    var p = Vertices[v];
+                    Transform t = part.Renderer.transform;
+                    var into = at;
+                    var l = p;
+                    if (skin != null)
+                    {
+                        if (bones == null) continue;
+                        var w = Weights[v];
+                        int b = w.boneIndex0; float weight = w.weight0;
+                        if (w.weight1 > weight) { b = w.boneIndex1; weight = w.weight1; }
+                        if (w.weight2 > weight) { b = w.boneIndex2; weight = w.weight2; }
+                        if (w.weight3 > weight) b = w.boneIndex3;
+                        if (b < 0 || b >= bones.Length || b >= Binds.Count || bones[b] == null) continue;
+                        t = bones[b];
+                        l = Binds[b].MultiplyPoint3x4(p);
+                        into = at * Binds[b].inverse;
+                    }
+                    var r = at.MultiplyPoint3x4(p);
+                    if (!Finite(l) || !Finite(r)) continue;
+                    if (!index.TryGetValue(t, out int s)) { s = spaces.Count; index.Add(t, s); spaces.Add(t); restOf.Add(into); }
+                    local.Add(l); rest.Add(r); space.Add(s);
+                }
+            }
+            Vertices.Clear(); Weights.Clear(); Binds.Clear();
+            if (local.Count == 0) return null;
+            float volume = Mathf.Max(whole.size.x * whole.size.y * whole.size.z, 1e-6f);
+            return new PortraitBody(local.ToArray(), rest.ToArray(), space.ToArray(), spaces.ToArray(), restOf.ToArray(), bound,
+                parts / volume, head, headRest);
+        }
+
+        private static bool Readable(ClassicLibrary.Part part) =>
+            part.Renderer != null && part.Renderer.enabled && part.Mesh != null && part.Mesh.isReadable;
+
+        private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);
+
+        /// <summary>A box carried by a matrix (the box round its eight corners).</summary>
+        private static Bounds Carry(Matrix4x4 m, Bounds b)
+        {
+            Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
+            for (int k = 0; k < 8; k++)
+            {
+                var c = m.MultiplyPoint3x4(new Vector3((k & 1) == 0 ? b.min.x : b.max.x, (k & 2) == 0 ? b.min.y : b.max.y, (k & 4) == 0 ? b.min.z : b.max.z));
+                lo = Vector3.Min(lo, c); hi = Vector3.Max(hi, c);
+            }
+            return new Bounds((lo + hi) * .5f, hi - lo);
+        }
+
+        /// <summary>
+        /// The points as the body stands now, into <paramref name="into"/> (its length at least <see cref="Count"/>); a
+        /// point whose transform is gone or not drawn is left out. Each transform is read once. No allocation.
+        /// </summary>
+        internal int Pose(Vector3[] into)
+        {
+            for (int s = 0; s < _spaces.Length; s++)
+            {
+                var t = _spaces[s];
+                _live[s] = t != null && t.gameObject.activeInHierarchy;
+                if (_live[s]) _now[s] = t!.localToWorldMatrix;
+            }
+            int n = 0;
+            for (int i = 0; i < _local.Length && n < into.Length; i++)
+            {
+                int s = _space[i];
+                if (_live[s]) into[n++] = _now[s].MultiplyPoint3x4(_local[i]);
+            }
+            return n;
+        }
+
+        /// <summary>The points at rest (as bound), into <paramref name="into"/>, in the world as the body stood when sampled.</summary>
+        internal int Rest(Vector3[] into)
+        {
+            int n = Mathf.Min(_rest.Length, into.Length);
+            Array.Copy(_rest, into, n);
+            return n;
+        }
+
+        /// <summary>
+        /// The body's shape at rest (<see cref="PortraitFraming.Measure"/>), with the game's head point as it stands now
+        /// (<paramref name="posedHead"/>) carried there; <paramref name="scratch"/> holds at least <see cref="Count"/> points.
+        /// </summary>
+        internal PortraitShape RestShape(Vector3 posedHead, Vector3[] scratch) =>
+            PortraitFraming.Measure(scratch, Rest(scratch), RestOf(posedHead), RestSolid);
+
+        /// <summary>
+        /// A point on the body as it stands now (the game's head point) carried to the rest pose with the bone it hangs
+        /// on: the head bone when <see cref="Sample"/> found it, else the transform of the body's point nearest to it.
+        /// </summary>
+        internal Vector3 RestOf(Vector3 posed)
+        {
+            if (_headBone != null) return _headRest.MultiplyPoint3x4(_headBone.worldToLocalMatrix.MultiplyPoint3x4(posed));
+            int best = -1;
+            float near = float.PositiveInfinity;
+            for (int i = 0; i < _local.Length; i++)
+            {
+                var t = _spaces[_space[i]];
+                if (t == null) continue;
+                float d = (t.localToWorldMatrix.MultiplyPoint3x4(_local[i]) - posed).sqrMagnitude;
+                if (d < near) { near = d; best = i; }
+            }
+            if (best < 0) return posed;
+            int s = _space[best];
+            return _restOf[s].MultiplyPoint3x4(_spaces[s]!.worldToLocalMatrix.MultiplyPoint3x4(posed));
+        }
+    }
+
     internal static class PortraitFraming
     {
         /// <summary>The picture's field of view (degrees), as <see cref="BattlePortraits"/> draws it.</summary>
@@ -124,6 +320,27 @@ namespace FFXU.Runtime.UI.Battle
             s.HeadAlong = s.Length > 1e-4f ? Mathf.Clamp01((h - lo) / s.Length) : .5f;
             s.HeadUp = s.Height > 1e-4f ? (head.y - minY) / s.Height : 1;
             return s;
+        }
+
+        /// <summary>
+        /// The mean of shapes read over several frames. The long axis may point either way from one frame to the next, so
+        /// the head's place along it is averaged as its distance from the middle (<see cref="PortraitShape.HeadAtEnd"/>).
+        /// </summary>
+        internal static PortraitShape Mean(IReadOnlyList<PortraitShape> shapes)
+        {
+            var m = new PortraitShape { Points = int.MaxValue };
+            if (shapes.Count == 0) return default;
+            float end = 0;
+            foreach (var s in shapes)
+            {
+                m.Height += s.Height; m.Length += s.Length; m.Width += s.Width; m.HeadUp += s.HeadUp; m.Solid += s.Solid;
+                end += s.HeadAtEnd;
+                m.Points = Math.Min(m.Points, s.Points);
+            }
+            float n = shapes.Count;
+            m.Height /= n; m.Length /= n; m.Width /= n; m.HeadUp /= n; m.Solid /= n;
+            m.HeadAlong = .5f + .5f * end / n;
+            return m;
         }
 
         /// <summary>Below this <see cref="PortraitShape.Solid"/> a body's parts float apart (an elemental): all of it is framed.</summary>

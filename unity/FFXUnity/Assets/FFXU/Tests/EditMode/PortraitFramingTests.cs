@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using FFXU.Runtime;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
@@ -263,6 +264,103 @@ namespace FFXU.Tests
             Assert.That(lo, Is.EqualTo(10)); Assert.That(hi, Is.EqualTo(90));
             PortraitFraming.Range(values, 101, .10f, 95, out lo, out hi);
             Assert.That(hi, Is.EqualTo(95));
+        }
+
+        // A skinned wolf for PortraitBody: a body bone at the hips, a head bone at the front (named as the game's), the
+        // body's vertices on the first and the head's on the second; bound standing on all fours, 30 long and 12 high.
+        private sealed class Wolf : System.IDisposable
+        {
+            public readonly GameObject Root;
+            public readonly Transform Hips, Head;
+            public readonly ClassicLibrary.Instance Model;
+            public readonly Mesh Mesh;
+            public Wolf()
+            {
+                Root = new GameObject("chr m999");
+                Hips = new GameObject("SkeletonNode_0").transform; Hips.SetParent(Root.transform, false);
+                Head = new GameObject("SkeletonNode_1").transform; Head.SetParent(Hips, false); Head.localPosition = new Vector3(0, 10, 14);
+                var skinned = new GameObject("MeshNode_0"); skinned.transform.SetParent(Root.transform, false);
+                var vertices = new List<Vector3>(); var weights = new List<BoneWeight>();
+                foreach (var p in Box(new Vector3(8, 10, 26), new Vector3(0, 0, -2), 0, 7)) { vertices.Add(p); weights.Add(new BoneWeight { boneIndex0 = 0, weight0 = 1 }); }
+                foreach (var p in Box(new Vector3(4, 4, 5), new Vector3(0, 8, 14), 0, 4)) { vertices.Add(p); weights.Add(new BoneWeight { boneIndex0 = 1, weight0 = 1 }); }
+                Mesh = new Mesh { name = "wolf" };
+                Mesh.SetVertices(vertices);
+                Mesh.boneWeights = weights.ToArray();
+                var bones = new[] { Hips, Head };
+                var binds = new Matrix4x4[2];
+                for (int i = 0; i < 2; i++) binds[i] = bones[i].worldToLocalMatrix * skinned.transform.localToWorldMatrix;
+                Mesh.bindposes = binds;
+                Mesh.RecalculateBounds();
+                var skin = skinned.AddComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = Mesh; skin.bones = bones; skin.rootBone = Hips;
+                Model = new ClassicLibrary.Instance(Root);
+                Model.Parts.Add(new ClassicLibrary.Part(skin, Mesh, default, 0, 0));
+            }
+            /// <summary>The game's head point: a little above the head bone.</summary>
+            public Vector3 HeadPoint => Head.TransformPoint(new Vector3(0, 1, 0));
+            public void Dispose() { Object.DestroyImmediate(Root); Object.DestroyImmediate(Mesh); }
+        }
+
+        [Test]
+        public void TheSameModelGetsTheSameModeWhateverItsFirstPose()
+        {
+            // the Water Flan was humanoid in one battle and midpoint in the next: the mode came from the first pose seen.
+            // A wolf first seen standing and first seen rearing up (an attack) must get the same mode, from its rest.
+            var scratch = new Vector3[PortraitBody.Most];
+            var posed = new Vector3[PortraitBody.Most];
+            using var wolf = new Wolf();
+            var body = PortraitBody.Sample(wolf.Model, "SkeletonNode_1");
+            Assert.That(body, Is.Not.Null);
+            Assert.That(body!.RestIsBound, Is.True);
+            Assert.That(body.Spaces, Is.EqualTo(2), "the points hang on the two bones, each read once a frame");
+
+            var standing = PortraitFraming.Classify(body.RestShape(wolf.HeadPoint, scratch));
+            int n = body.Pose(posed);
+            var standingSeen = PortraitFraming.Classify(PortraitFraming.Measure(posed, n, wolf.HeadPoint));
+
+            // rearing up on its hind legs, turned and moved across the field
+            wolf.Hips.localRotation = Quaternion.Euler(-80, 0, 0);
+            wolf.Root.transform.SetPositionAndRotation(new Vector3(40, 3, -12), Quaternion.Euler(0, 130, 0));
+            var rearing = PortraitFraming.Classify(body.RestShape(wolf.HeadPoint, scratch));
+            n = body.Pose(posed);
+            var rearingSeen = PortraitFraming.Classify(PortraitFraming.Measure(posed, n, wolf.HeadPoint));
+
+            Assert.That(standing, Is.EqualTo(PortraitMode.Quadruped));
+            Assert.That(rearing, Is.EqualTo(standing), "the mode from the rest pose does not depend on the pose first seen");
+            // the old way (the pose first seen) would have told them apart: the test can fail
+            Assert.That(standingSeen, Is.EqualTo(PortraitMode.Quadruped));
+            Assert.That(rearingSeen, Is.Not.EqualTo(PortraitMode.Quadruped));
+        }
+
+        [Test]
+        public void PosedPointsFollowTheirBonesAsTheSkinDoes()
+        {
+            // each point is its bone's matrix times its place in that bone as bound: what the skin draws for a vertex
+            // a single bone moves whole
+            using var wolf = new Wolf();
+            var body = PortraitBody.Sample(wolf.Model, "SkeletonNode_1")!;
+            wolf.Hips.localRotation = Quaternion.Euler(-30, 20, 0);
+            wolf.Head.localRotation = Quaternion.Euler(0, 45, 0);
+            wolf.Root.transform.position = new Vector3(5, 0, 9);
+            var posed = new Vector3[PortraitBody.Most];
+            int n = body.Pose(posed);
+            Assert.That(n, Is.EqualTo(body.Count));
+            var vertices = new List<Vector3>(); wolf.Mesh.GetVertices(vertices);
+            var binds = new List<Matrix4x4>(); wolf.Mesh.GetBindposes(binds);
+            var bones = new[] { wolf.Hips, wolf.Head };
+            var weights = wolf.Mesh.boneWeights;
+            // every posed point is one of the vertices skinned
+            for (int i = 0; i < n; i++)
+            {
+                float best = float.PositiveInfinity;
+                for (int v = 0; v < vertices.Count; v++)
+                {
+                    int b = weights[v].boneIndex0;
+                    var skinned = bones[b].localToWorldMatrix.MultiplyPoint3x4(binds[b].MultiplyPoint3x4(vertices[v]));
+                    best = Mathf.Min(best, (skinned - posed[i]).sqrMagnitude);
+                }
+                Assert.That(best, Is.LessThan(1e-6f), $"point {i}");
+            }
         }
     }
 }
