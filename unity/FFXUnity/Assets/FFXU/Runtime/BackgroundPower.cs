@@ -199,6 +199,8 @@ namespace FFXU.Runtime
                 + $"window state from {_watch?.Kind ?? "Unity's focus only"}");
         }
 
+        private void OnApplicationQuit() => TellGame(false);
+
         private void OnDestroy()
         {
             if (Instance != this) return;
@@ -209,6 +211,9 @@ namespace FFXU.Runtime
             State = WindowState.Focused;
             Apply(_player);
             TellGame(false);
+            _hiddenGame = null;
+            _hiddenSent = false;
+            GameHiddenSent = false;
         }
 
         /// <summary>Settings' frame limit and VSync (OptionsPanel.ApplyFrameLimit): applied at once unless the window is
