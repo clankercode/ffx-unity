@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the tools: where the machine-wide shared resources live when running from a lane
 # worktree (tools/wt.sh). $root is this checkout; $shared is the main tree (the parent of the
 # common .git directory), the same as $root in the main tree itself.
@@ -7,6 +8,7 @@
 #   $shared/.build/cargo-target    the Cargo build directory (Cargo locks it itself)
 #   $shared/.build/ffx-rust-patched patched copies of pinned upstream/ffx-rust (tools/ffx-rust-source.sh)
 # Each checkout keeps its own .scratch (logs, the Unity mirror and its Library) and .build/player.
+# shellcheck disable=SC2154 # $root is the sourcing script's checkout
 shared=$(cd -- "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
 
 # Take the machine-wide build lock on fd 8 for the rest of the calling script (2026-12-04: other
@@ -22,4 +24,23 @@ take_build_lock() {
         flock --exclusive 8
     fi
     export FFXU_BUILD_LOCKED=1
+}
+
+# Proven results that a progress build may reuse (tools/release.sh), keyed by content, not by commit: a later commit
+# that changed none of a step's inputs has the same key. The stamps are the main tree's, shared by every checkout.
+#   $shared/.scratch/proven/editmode-KEY   EditMode passed (tools/unity.sh test) on these sources and this plug-in
+#   $shared/.scratch/proven/native-KEY     native build, clippy and tests passed (tools/release.sh) on these sources
+# shellcheck disable=SC2034 # used by the sourcing scripts
+proven=$shared/.scratch/proven
+linux_plugin=$root/unity/FFXUnity/Assets/FFXU/Plugins/Linux/x86_64/libffx_unity_core.so
+plugin_sha() { sha256sum -- "$linux_plugin" 2>/dev/null | cut -c1-16 || echo none; }
+# The EditMode tests' inputs at HEAD: the Unity project's tree and the installed Linux plug-in (some tests call it).
+editmode_key() { printf '%s-%s\n' "$(git -C "$root" rev-parse HEAD:unity/FFXUnity | cut -c1-16)" "$(plugin_sha)"; }
+# The native build's inputs at HEAD (or the commit given): our crates, the carried patches, the pinned ffx-rust and the tools that build it.
+native_key() {
+    local p out="" rev=${1:-HEAD}
+    for p in native docs/upstream upstream/ffx-rust tools/native.sh tools/ffx-rust-source.sh; do
+        out+=$(git -C "$root" rev-parse "$rev:$p" 2>/dev/null) || return 1
+    done
+    printf '%s\n' "$out" | sha256sum | cut -c1-16
 }
