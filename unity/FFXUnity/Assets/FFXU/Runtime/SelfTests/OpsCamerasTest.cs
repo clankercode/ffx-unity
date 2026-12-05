@@ -236,9 +236,12 @@ namespace FFXU.Runtime
             long still = State!.Update;
             Verdict(modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, $"Free is drawn and the game is held (paused: {Host.Game.IsPaused})");
             Verdict(flown > 20 && still - held <= 1, $"Free moved the camera {flown:F0} units while the game's update stayed at {held} (now {still})");
+            yield return FreeFov(cam);
             yield return Cost(modes, "free");
             modes.Ask(CameraMode.Game);
-            yield return Seconds(1, "back to Game from Free");
+            // counted in the game's updates, not wall time: a busy box (83-97% CPU) ran 6-10 updates in 1 s (lane B41)
+            double backBy = Time.realtimeSinceStartupAsDouble + 5;
+            while (State!.Update <= still + 10 && Time.realtimeSinceStartupAsDouble < backBy) { Progress("back to Game from Free, the game's updates"); yield return null; }
             Verdict(State!.Update > still + 10 && !Host.Game!.IsPaused, $"leaving Free, the game runs on from update {still} (now {State.Update})");
 
             // ---- lane B41: E/Q/R, Tab's camera lock at a talk with a choice (the save sphere next to the start) ----
@@ -443,6 +446,39 @@ namespace FFXU.Runtime
         // ---- lane B41 ---------------------------------------------------------------------------------------------------
 
         private Mouse? _mouse;
+
+        /// <summary>Lane B41: in Free, the wheel narrows the view (smoothly, never past the limits) and widens it again.</summary>
+        private IEnumerator FreeFov(Camera cam)
+        {
+            float start = cam.fieldOfView;
+            _mouse!.MakeCurrent();
+            for (int n = 0; n < 40; n++)
+            {
+                InputSystem.QueueStateEvent(_mouse, new MouseState { scroll = new Vector2(0, 120) });
+                yield return Frames(1);
+                InputSystem.QueueStateEvent(_mouse, new MouseState());
+                yield return Frames(1);
+            }
+            // eased: the next frames still move toward the wanted view
+            float easing = cam.fieldOfView;
+            yield return Seconds(1, "b41 free fov: settling in");
+            float narrow = cam.fieldOfView;
+            Verdict(narrow < start - 10 && narrow >= ThirdPersonView.MinFov - .01f && easing >= narrow - .01f,
+                string.Format(CultureInfo.InvariantCulture, "b41 free fov: the wheel narrows the view from {0:F1}° to {1:F1}° (limit {2}°, eased through {3:F1}°)", start, narrow, ThirdPersonView.MinFov, easing));
+            Shot("b41-free-fov-narrow");
+            for (int n = 0; n < 60; n++)
+            {
+                InputSystem.QueueStateEvent(_mouse, new MouseState { scroll = new Vector2(0, -120) });
+                yield return Frames(1);
+                InputSystem.QueueStateEvent(_mouse, new MouseState());
+                yield return Frames(1);
+            }
+            yield return Seconds(1, "b41 free fov: settling out");
+            float wide = cam.fieldOfView;
+            Verdict(wide > narrow + 10 && wide <= ThirdPersonView.MaxFov + .01f,
+                string.Format(CultureInfo.InvariantCulture, "b41 free fov: the wheel widens it again to {0:F1}° (limit {1}°)", wide, ThirdPersonView.MaxFov));
+            Shot("b41-free-fov-wide");
+        }
         // (added in Start)
 
         /// <summary>

@@ -355,15 +355,19 @@ namespace FFXU.Runtime.Cameras
                 // the body's size: its farthest bone from its place, the largest seen of this model, measured again a few
                 // times a second. The highest bone above its place (as before) is small while it swims, lies or crouches,
                 // and a first look then kept the boom short for the rest of the session (owner, 2026-12-05).
+                // (lane B41, from the B39 review: only the elements the drawn skin follows; Tidus's element 111, an
+                // attach point 22 units up, made him 28 tall against about 18 drawn and the boom half as long again)
                 bool known = _heights.TryGetValue(a.Model, out float height);
                 if (!known || Time.frameCount >= _heightCheck)
                 {
                     _heightCheck = Time.frameCount + 15;
-                    float now = Reach(a);
+                    var used = SkinnedElements(a);
+                    float now = Reach(a, used);
                     bool valid = now > 2 && now < 400;
                     if (!known) height = valid ? now : DefaultHeight;
                     else if (valid && now > height) height = now;
-                    _heights[a.Model] = height;
+                    // kept only once the skin is known: a first look at every element would hold the larger figure
+                    if (used != null) _heights[a.Model] = height;
                 }
                 LeaderHeight = height;
                 return true;
@@ -377,12 +381,13 @@ namespace FFXU.Runtime.Cameras
         private static float TopBone(Api.Actor a, Api.Actor? previous, float alpha, out Vector3 top) => TopBone(a, previous, alpha, out top, out _);
 
         /// <summary>How far the character's farthest bone is from its place: its height standing, its length lying.</summary>
-        private static float Reach(Api.Actor a)
+        private static float Reach(Api.Actor a, bool[]? used)
         {
             var origin = GameStateView.FieldTransform(a.World).Origin;
             float best = 0;
             for (int i = 0; i < a.Bones.Count; i++)
-                best = Mathf.Max(best, (GameStateView.BonePoint(a.World, a.Bones[i].Matrix) - origin).sqrMagnitude);
+                if (CameraMath.Counts(used, i))
+                    best = Mathf.Max(best, (GameStateView.BonePoint(a.World, a.Bones[i].Matrix) - origin).sqrMagnitude);
             return Mathf.Sqrt(best);
         }
 
@@ -607,26 +612,32 @@ namespace FFXU.Runtime.Cameras
         /// about a foot above Tidus's eyes when it took the highest element of all). <paramref name="skinned"/> is false
         /// while the model isn't drawn yet; the highest element of all is returned then.
         /// </summary>
+        /// <summary>Which of the leader's skeleton elements its drawn skin follows (per model, kept once found), or null
+        /// while the model isn't drawn yet.</summary>
+        private bool[]? SkinnedElements(Api.Actor a)
+        {
+            if (_skinnedElements.TryGetValue(a.Model, out var used)) return used;
+            if (StateView3D.Instance?.ActorRoot(a.Slot) is not { } root) return null;
+            root.GetComponentsInChildren(true, _skins);
+            used = new bool[a.Bones.Count];
+            int count = 0;
+            const string prefix = "SkeletonNode_";
+            foreach (var skin in _skins)
+                foreach (var t in skin.bones)
+                    if (t != null && t.name.StartsWith(prefix, StringComparison.Ordinal)
+                        && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && e >= 0 && e < used.Length && !used[e])
+                    { used[e] = true; count++; }
+            _skins.Clear();
+            if (count == 0) return null;
+            _skinnedElements[a.Model] = used;
+            return used;
+        }
+
         private int EyeBone(Api.Actor a, out bool skinned)
         {
             float topAll = TopBone(a, null, 0, out _, out int all);
             skinned = false;
-            if (!_skinnedElements.TryGetValue(a.Model, out var used))
-            {
-                if (StateView3D.Instance?.ActorRoot(a.Slot) is not { } root) return all;
-                root.GetComponentsInChildren(true, _skins);
-                used = new bool[a.Bones.Count];
-                int count = 0;
-                const string prefix = "SkeletonNode_";
-                foreach (var skin in _skins)
-                    foreach (var t in skin.bones)
-                        if (t != null && t.name.StartsWith(prefix, StringComparison.Ordinal)
-                            && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && e >= 0 && e < used.Length && !used[e])
-                        { used[e] = true; count++; }
-                _skins.Clear();
-                if (count == 0) return all;
-                _skinnedElements[a.Model] = used;
-            }
+            if (SkinnedElements(a) is not { } used) return all;
             float origin = GameStateView.FieldTransform(a.World).Origin.y;
             if (_heightsScratch.Length < a.Bones.Count) _heightsScratch = new float[a.Bones.Count];
             for (int i = 0; i < a.Bones.Count; i++) _heightsScratch[i] = GameStateView.BonePoint(a.World, a.Bones[i].Matrix).y;
