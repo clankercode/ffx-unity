@@ -561,6 +561,11 @@ impl Game {
         self.running() && self.boundary.state().parked
     }
 
+    pub(crate) fn is_pause_held(&self) -> bool {
+        let state = self.boundary.state();
+        self.running() && (state.parked || state.requested)
+    }
+
     pub(crate) fn step(&mut self, n: u32) -> bool {
         if !self.running() {
             return self.fail("game is not running");
