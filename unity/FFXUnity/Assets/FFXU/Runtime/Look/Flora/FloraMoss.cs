@@ -64,10 +64,21 @@ namespace FFXU.Runtime.Looks.Flora
             return copy;
         }
 
-        public void SetRoomWetness(bool hasWater, int plantParts)
+        /// <summary>
+        /// Computes room-wide moss wetness (0..1) from real natural vegetation rather than water alone.
+        /// Urban docks, indoor lobbies, ships and temples with few or no wild plants return 0 so moss never
+        /// paints over shipping crates, marble floors, reception desks or indoor stonework.
+        /// </summary>
+        public static float RoomWetness(bool hasWater, int plantParts, int plantTriangles, int groundParts)
         {
-            // rooms with water or dense lush plants get richer moss wetness; dry interiors stay subtle
-            _wetness = hasWater ? 1.0f : (plantParts >= 8 ? .78f : .35f);
+            if (plantTriangles < 1500 && groundParts <= 0) return 0f;
+            if (hasWater) return 1.0f;
+            return plantParts >= 8 || plantTriangles >= 4000 ? .78f : .52f;
+        }
+
+        public void SetRoomWetness(bool hasWater, int plantParts, int plantTriangles, int groundParts)
+        {
+            _wetness = RoomWetness(hasWater, plantParts, plantTriangles, groundParts);
         }
 
         /// <summary>Uploads the room's walk-mesh distance/height field to a tiny RGFloat texture for shader path exclusion.</summary>
