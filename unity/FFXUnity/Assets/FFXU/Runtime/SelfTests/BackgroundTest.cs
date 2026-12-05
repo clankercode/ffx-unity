@@ -26,24 +26,32 @@ namespace FFXU.Runtime.SelfTests
     /// window the same way.
     /// <para>Each phase logs (<c>ffx background:</c>) the process's CPU (utime + stime from <c>/proc/self/stat</c>, % of
     /// one core) and its busiest threads, Unity frames and drawn pictures a second, the main thread's work (its frame
-    /// time less the frame limiter's sleep and the wait for present) and the render thread's and GPU's time, the game's
-    /// updates and clock, and the game mix pulled a second (with underruns). With Save power it fails when an unfocused
-    /// window runs above 30 fps, a hidden one above 10 frames or 1.5 pictures a second, when the game's update rate or
-    /// clock or the mix's pace moves by more than 2% from the focused phase, when underruns appear, or when the first
-    /// picture after the restore is not the next frame, at the player's pace, within one frame time plus a frame's work
-    /// (the focused phase's p99) of it. With Full speed it only measures (the "before"). Wall-clock stamps on each phase
-    /// line match <c>tools/xleft.sh</c>'s GPU log.</para>
+    /// time less the frame limiter's sleep and the wait for present), the render thread's and GPU's time per drawn
+    /// picture from the frame-timing counters or <see cref="FrameTimingManager"/> ("n/a" where the player gives none,
+    /// as OpenGL gives no GPU time), the game's updates and clock, the game mix pulled a
+    /// second (with underruns), and what the game skipped while hidden (lane B69, <c>ffxu_hidden_state</c>: frames run
+    /// hidden, particle fills, mesh draws and shadow passes skipped). With Save power it fails when an unfocused window
+    /// runs above 30 fps, a hidden one above 10 frames or 1.5 pictures a second, when the game's update rate or clock
+    /// moves by more than 1% from the focused phase while minimized (2% unfocused) or the mix's pace by more than 2%,
+    /// when underruns appear, when the game's picture work isn't skipped on (nearly) every update while minimized or is
+    /// skipped at all while shown, or when the first picture after the restore is not the next frame, at the player's
+    /// pace, within one frame time plus a frame's work (the focused phase's p99) of it. With Full speed it only measures
+    /// (the "before"), and nothing may be skipped. Wall-clock stamps on each phase line match <c>tools/xleft.sh</c>'s GPU
+    /// log.</para>
     /// </summary>
     internal sealed class BackgroundTest : MonoBehaviour
     {
-        private const double Settle = 3, StateWait = 5, Tolerance = 0.02;
+        private const double Settle = 3, StateWait = 5, Tolerance = 0.02, HiddenTolerance = 0.01;
         private double _seconds;
         private bool _sim;
         private readonly List<string> _failures = new();
         private string _restoreNote = "restore not measured";
-        private ProfilerRecorder _mainRec, _renderRec, _gpuRec, _waitFpsRec, _waitPresentRec;
+        private ProfilerRecorder _mainRec, _waitFpsRec, _waitPresentRec, _renderRec, _gpuRec;
+        private bool _prevDrawn;
         private readonly List<double> _mainWork = new(4096);
+        private readonly FrameTiming[] _timings = new FrameTiming[1];
         private double _renderSum, _gpuSum;
+        private int _renderN, _gpuN;
         private bool _sampling;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -58,7 +66,9 @@ namespace FFXU.Runtime.SelfTests
             _seconds = Math.Max(5, GameSettings.Int("background-seconds", 30));
             _sim = GameSettings.Flag("background-sim");
             _mainRec = Recorder(ProfilerCategory.Internal, "Main Thread");
-            _renderRec = Recorder(ProfilerCategory.Internal, "Render Thread");
+            // the frame-timing counters (the anti-aliasing check's); B61's "Render Thread" (Internal) and "GPU Frame
+            // Time" pair read 0 in this player
+            _renderRec = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             _gpuRec = Recorder(ProfilerCategory.Render, "GPU Frame Time");
             _waitFpsRec = Marker("WaitForTargetFPS");
             _waitPresentRec = Marker("Gfx.WaitForPresentOnGfxThread");
@@ -86,17 +96,33 @@ namespace FFXU.Runtime.SelfTests
 
         private void OnDestroy()
         {
-            _mainRec.Dispose(); _renderRec.Dispose(); _gpuRec.Dispose(); _waitFpsRec.Dispose(); _waitPresentRec.Dispose();
+            _mainRec.Dispose(); _waitFpsRec.Dispose(); _waitPresentRec.Dispose(); _renderRec.Dispose(); _gpuRec.Dispose();
         }
 
         private void Update()
         {
+            bool prevDrawn = _prevDrawn;
+            _prevDrawn = OnDemandRendering.willCurrentFrameRender;
             if (!_sampling) return;
             // the previous frame's values: the main thread's whole frame less its sleeps and waits
             double main = Ms(_mainRec), waits = Ms(_waitFpsRec) + Ms(_waitPresentRec);
             if (main > 0) _mainWork.Add(Math.Max(0, main - waits));
-            _renderSum += Ms(_renderRec);
-            _gpuSum += Ms(_gpuRec);
+            // the render thread's and the GPU's time of the previous frame, when it was drawn (a frame not drawn while
+            // minimized has none): per drawn picture, and a second on the phase line; the counters, else
+            // FrameTimingManager's latest timing (glcore gives no GPU timer: "n/a")
+            if (!prevDrawn) return;
+            double render = Ms(_renderRec), gpu = Ms(_gpuRec);
+            if (render <= 0 || gpu <= 0)
+            {
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, _timings) > 0)
+                {
+                    if (render <= 0) render = _timings[0].cpuRenderThreadFrameTime;
+                    if (gpu <= 0) gpu = _timings[0].gpuFrameTime;
+                }
+            }
+            if (render > 0) { _renderSum += render; _renderN++; }
+            if (gpu > 0) { _gpuSum += gpu; _gpuN++; }
         }
 
         private static double Ms(ProfilerRecorder r) => r.Valid && r.Count > 0 ? r.LastValue / 1e6 : 0;
@@ -222,6 +248,8 @@ namespace FFXU.Runtime.SelfTests
             Compare(save, focused, unfocused, hidden, after);
             Finish(_failures.Count == 0, (save ? "Save power" : "Full speed (measured only)") + $"; minimized {how}; {_restoreNote}"
                 + (focused.Mix > 0 ? "; mix pace checked" : "; mix NOT checked (not pulled: --mute)")
+                + F("; CPU % of a core focused {0:F1}, minimized {1:F1}; game picture work while minimized: {2}",
+                    focused.Cpu, hidden.Cpu, HiddenLine(hidden))
                 + (_failures.Count == 0 ? "" : "; " + string.Join("; ", _failures)));
         }
 
@@ -235,9 +263,14 @@ namespace FFXU.Runtime.SelfTests
         private sealed class Phase
         {
             public readonly string Name;
-            public double Seconds, Cpu, Fps, Pictures, Updates, GameClock, Mix, MainMean, MainP95, MainP99, MainPerSecond, Render, Gpu;
-            public long Underruns;
+            public double Seconds, Cpu, Fps, Pictures, Updates, GameClock, Mix, MainMean, MainP95, MainP99, MainPerSecond;
+            /// <summary>Render thread and GPU: ms per drawn picture (mean) and ms a second; negative: no timings.</summary>
+            public double RenderMean = -1, GpuMean = -1, RenderPerSecond, GpuPerSecond;
+            public long Underruns, UpdateCount;
             public string Threads = "", Window = "";
+            /// <summary>The game's skips over the phase (lane B69) and its flag at the end.</summary>
+            public HiddenCounts Skipped;
+            public bool HiddenAsked, HiddenFrame, HiddenKnown;
             public Phase(string name) { Name = name; }
         }
 
@@ -261,16 +294,18 @@ namespace FFXU.Runtime.SelfTests
             yield return new WaitForSecondsRealtime((float)Settle);
             var game = host.Game!;
             var s0 = game.State;
+            var h0 = HiddenCounts.Read(game.HiddenState);
             long cpu0 = ProcessTicks();
             var threads0 = ThreadTicks();
             long mix0 = host.AudioFrames, frames0 = Time.frameCount, pictures0 = BackgroundPower.RenderedFrames;
             double t0 = Time.realtimeSinceStartupAsDouble;
             string wall0 = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-            _mainWork.Clear(); _renderSum = 0; _gpuSum = 0; _sampling = true;
+            _mainWork.Clear(); _renderSum = 0; _gpuSum = 0; _renderN = 0; _gpuN = 0; _sampling = true;
             yield return new WaitForSecondsRealtime((float)seconds);
             _sampling = false;
             double t1 = Time.realtimeSinceStartupAsDouble, dt = t1 - t0;
             var s1 = game.State;
+            var h1 = HiddenCounts.Read(game.HiddenState);
             long cpu1 = ProcessTicks();
             var threads1 = ThreadTicks();
             p.Seconds = dt;
@@ -278,7 +313,8 @@ namespace FFXU.Runtime.SelfTests
             p.Cpu = 100.0 * (cpu1 - cpu0) / ClockTicks / dt;
             p.Fps = (Time.frameCount - frames0) / dt;
             p.Pictures = (BackgroundPower.RenderedFrames - pictures0) / dt;
-            p.Updates = (s1.Updates - s0.Updates) / dt;
+            p.UpdateCount = (long)(s1.Updates - s0.Updates);
+            p.Updates = p.UpdateCount / dt;
             p.GameClock = (s1.GameTime - s0.GameTime) / dt;
             p.Mix = (host.AudioFrames - mix0) / dt;
             p.Underruns = s1.AudioUnderruns - s0.AudioUnderruns;
@@ -292,13 +328,54 @@ namespace FFXU.Runtime.SelfTests
                 p.MainP99 = _mainWork[Math.Min(_mainWork.Count - 1, (int)Math.Ceiling(.99 * _mainWork.Count) - 1)];
                 p.MainPerSecond = sum / dt;
             }
-            p.Render = _renderSum / dt;
-            p.Gpu = _gpuSum / dt;
+            if (_renderN > 0) { p.RenderMean = _renderSum / _renderN; p.RenderPerSecond = _renderSum / dt; }
+            if (_gpuN > 0) { p.GpuMean = _gpuSum / _gpuN; p.GpuPerSecond = _gpuSum / dt; }
+            p.HiddenKnown = h0.Known && h1.Known;
+            p.Skipped = h1 - h0;
+            p.HiddenAsked = h1.Asked;
+            p.HiddenFrame = h1.Frame;
             Debug.Log(F("ffx background: phase {0} [{1} wall] {2:F1} s: state {3}, pace {4}; CPU {5:F1}% of a core ({6}); "
                 + "{7:F1} frames/s, {8:F2} pictures/s; main thread work {9:F2} ms/s (a frame: mean {10:F2}, p95 {11:F2}, p99 {12:F2} ms), "
-                + "render thread {13:F2} ms/s, GPU {14:F2} ms/s; game {15:F2} updates/s, clock {16:F4} s/s; mix {17:F0} frames/s, underruns {18}",
+                + "render thread {13}, GPU {14}; game {15:F2} updates/s ({16}), clock {17:F4} s/s; mix {18:F0} frames/s, underruns {19}; "
+                + "game picture work {20}",
                 p.Name, p.Window, dt, BackgroundPower.State, BackgroundPower.Applied, p.Cpu, p.Threads, p.Fps, p.Pictures,
-                p.MainPerSecond, p.MainMean, p.MainP95, p.MainP99, p.Render, p.Gpu, p.Updates, p.GameClock, p.Mix, p.Underruns));
+                p.MainPerSecond, p.MainMean, p.MainP95, p.MainP99, Timing(p.RenderMean, p.RenderPerSecond), Timing(p.GpuMean, p.GpuPerSecond),
+                p.Updates, p.UpdateCount, p.GameClock, p.Mix, p.Underruns, HiddenLine(p)));
+        }
+
+        private static string Timing(double mean, double perSecond) =>
+            mean < 0 ? "n/a" : F("{0:F2} ms/s ({1:F2} ms a picture)", perSecond, mean);
+
+        private static string HiddenLine(Phase p) => !p.HiddenKnown ? "n/a (no ffxu_hidden_state)"
+            : F("{0} (flag {1}, frame {2}): {3} frames hidden, skipped {4} fills, {5} mesh draws, {6} shadow passes",
+                p.Skipped.Frames == 0 ? "runs" : "skipped", p.HiddenAsked ? "on" : "off", p.HiddenFrame ? "hidden" : "shown",
+                p.Skipped.Frames, p.Skipped.Fills, p.Skipped.Meshes, p.Skipped.Shadows);
+
+        /// <summary><c>ffxu_hidden_state</c>'s counters (lane B69).</summary>
+        internal readonly struct HiddenCounts
+        {
+            public readonly bool Known, Asked, Frame;
+            public readonly long Frames, Fills, Meshes, Shadows;
+            public HiddenCounts(bool known, bool asked, bool frame, long frames, long fills, long meshes, long shadows)
+            {
+                Known = known; Asked = asked; Frame = frame; Frames = frames; Fills = fills; Meshes = meshes; Shadows = shadows;
+            }
+            public static HiddenCounts operator -(HiddenCounts a, HiddenCounts b) =>
+                new(a.Known && b.Known, a.Asked, a.Frame, a.Frames - b.Frames, a.Fills - b.Fills, a.Meshes - b.Meshes, a.Shadows - b.Shadows);
+
+            [Serializable]
+            private sealed class Json { public bool asked, frame; public long frames, fills, meshes, shadows; }
+
+            internal static HiddenCounts Read(string json)
+            {
+                if (string.IsNullOrEmpty(json)) return default;
+                try
+                {
+                    var j = JsonUtility.FromJson<Json>(json);
+                    return j == null ? default : new HiddenCounts(true, j.asked, j.frame, j.frames, j.fills, j.meshes, j.shadows);
+                }
+                catch (ArgumentException) { return default; }
+            }
         }
 
         private void Compare(bool save, Phase focused, Phase unfocused, Phase hidden, Phase after)
@@ -309,12 +386,15 @@ namespace FFXU.Runtime.SelfTests
                 focused.Pictures, unfocused.Pictures, hidden.Pictures, after.Pictures));
             foreach (var p in new[] { unfocused, hidden })
             {
-                Near(p, "game updates/s", p.Updates, focused.Updates);
-                Near(p, "game clock", p.GameClock, focused.GameClock);
+                // minimized, the game's own work is cut too (lane B69): its updates and clock must hold within 1%
+                double tolerance = p == hidden ? HiddenTolerance : Tolerance;
+                Near(p, "game updates/s", p.Updates, focused.Updates, tolerance);
+                Near(p, "game clock", p.GameClock, focused.GameClock, tolerance);
                 if (focused.Mix > 0) Near(p, "mix frames/s", p.Mix, focused.Mix);
                 if (p.Underruns > focused.Underruns) _failures.Add($"{p.Name}: {p.Underruns} underruns (focused {focused.Underruns})");
             }
             if (focused.Mix <= 0) Debug.Log("ffx background: the game's mix isn't pulled in this run (--mute?): its pace is not checked");
+            CheckHidden(save, focused, unfocused, hidden, after);
             if (!save) return;
             if (unfocused.Fps > BackgroundPolicy.UnfocusedCap * 1.1 + 1) _failures.Add(F("unfocused: {0:F1} frames/s", unfocused.Fps));
             if (hidden.Fps > BackgroundPolicy.HiddenLoopRate * 1.1 + 1) _failures.Add(F("minimized: {0:F1} frames/s", hidden.Fps));
@@ -322,10 +402,31 @@ namespace FFXU.Runtime.SelfTests
             if (after.Fps < Math.Min(focused.Fps * 0.8, focused.Fps - 5)) _failures.Add(F("focused again: {0:F1} frames/s (before {1:F1})", after.Fps, focused.Fps));
         }
 
-        private void Near(Phase p, string what, double value, double reference)
+        private void Near(Phase p, string what, double value, double reference, double tolerance = Tolerance)
         {
             if (reference <= 0) return;
-            if (Math.Abs(value / reference - 1) > Tolerance) _failures.Add(F("{0}: {1} {2:F3} against {3:F3} focused", p.Name, what, value, reference));
+            if (Math.Abs(value / reference - 1) > tolerance) _failures.Add(F("{0}: {1} {2:F4} against {3:F4} focused", p.Name, what, value, reference));
+        }
+
+        /// <summary>Lane B69: the game skips its picture work on the minimized phase's updates (Save power) and on no
+        /// shown one; the flag is off again after the restore.</summary>
+        private void CheckHidden(bool save, Phase focused, Phase unfocused, Phase hidden, Phase after)
+        {
+            if (!hidden.HiddenKnown) { _failures.Add("the game's hidden state can't be read (ffxu_hidden_state)"); return; }
+            foreach (var p in new[] { focused, unfocused, after })
+                if (p.Skipped.Frames != 0 || p.Skipped.Meshes != 0 || p.Skipped.Fills != 0 || p.Skipped.Shadows != 0)
+                    _failures.Add($"{p.Name}: the game skipped picture work while shown ({HiddenLine(p)})");
+            if (after.HiddenAsked || after.HiddenFrame) _failures.Add("focused again: the game's hidden flag is still on");
+            if (!save)
+            {
+                if (hidden.Skipped.Frames != 0) _failures.Add($"minimized with Full speed: the game skipped picture work ({HiddenLine(hidden)})");
+                return;
+            }
+            // the frame boundary runs once an update; a few at each end of the phase may fall outside the counters' reads
+            if (hidden.Skipped.Frames < hidden.UpdateCount * 0.98 || hidden.Skipped.Frames > hidden.UpdateCount + 2)
+                _failures.Add($"minimized: {hidden.Skipped.Frames} frames hidden over {hidden.UpdateCount} updates");
+            if (hidden.Skipped.Meshes == 0) _failures.Add("minimized: no mesh draw was skipped");
+            if (hidden.Skipped.Shadows == 0) _failures.Add("minimized: no shadow pass was skipped");
         }
 
         private const double ClockTicks = 100; // USER_HZ on Linux
