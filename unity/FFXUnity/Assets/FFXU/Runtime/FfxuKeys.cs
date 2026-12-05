@@ -1,0 +1,317 @@
+// FFXU (lane B54, controls-extra): FFXU's own keys in one table, rebindable on Settings › Controls.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace FFXU.Runtime
+{
+    /// <summary>FFXU's own actions (not the game's), in the order the Controls page lists them.</summary>
+    internal enum FfxuAction
+    {
+        QuickSave, Settings, SpeedDown, SpeedUp, FpsHud, RoomMap, SoundReplacements, SkipMovie,
+        CameraLock, OwnConfirm, OwnCancel, OwnMenu, MoveForward, MoveLeft, MoveBack, MoveRight, FreeDown, FreeUp,
+        Menu, OperationsMenu, SpeedChord, SkipScene, FrameTimes, DeveloperPanel,
+    }
+
+    /// <summary>
+    /// When an action's key is FFXU's. <see cref="Always"/>: always, and the game never gets it. <see cref="OwnModes"/>:
+    /// in Third and First person only. <see cref="Free"/>: in the Free camera only. <see cref="Cameras"/>: in Third,
+    /// First and Free. A camera key takes over a game key only in its modes (WASD walk there though S and D are the
+    /// game's L1 and R1, and Q is the game's PC button 39), so camera keys never conflict with the game's actions.
+    /// </summary>
+    internal enum FfxuScope { Always, OwnModes, Free, Cameras }
+
+    internal sealed class FfxuKeyInfo
+    {
+        internal FfxuAction Action;
+        /// <summary>The id kept in settings.json and taken by <c>--bind=</c>.</summary>
+        internal string Id = "";
+        internal string Label = "";
+        internal Key Default;
+        internal FfxuScope Scope;
+        /// <summary>The pad button that does the same today (shown, not rebindable), or null.</summary>
+        internal string? Pad;
+        /// <summary>False: the key is fixed, and <see cref="Fixed"/> says how it is pressed.</summary>
+        internal bool Rebindable = true;
+        /// <summary>The key never reaches the game (true for every <see cref="FfxuScope.Always"/> key but a movie's skip,
+        /// which the game reads too).</summary>
+        internal bool Withheld;
+        internal string? Fixed;
+    }
+
+    /// <summary>One saved rebind (settings.json): the action's id and the Input System's name of its key.</summary>
+    [Serializable]
+    public sealed class FfxuKeyBinding
+    {
+        public string Id = "", Key = "";
+    }
+
+    /// <summary>
+    /// FFXU's own keys: the table (<see cref="Table"/>), the player's rebinds (<see cref="UserSettings.FfxuKeyBindings"/>, plus
+    /// a run's <c>--bind=id:Key,...</c>), the lookups the views read them through (<see cref="Pressed"/>,
+    /// <see cref="Held"/>), the keys withheld from the game (<see cref="Withheld"/>) and the conflict rule shared with the
+    /// game's bindings (<see cref="Conflict"/>, <see cref="GameConflict"/>).
+    /// <para>Fixed: Esc (the way back from every screen, this one included), the operations menu's <c>\</c> double tap (a
+    /// single tap is the game's key: a chord of timing, not a key), the Ctrl+Shift chords (speed and the scene skip:
+    /// chords of the game's arrows), and the developer keys F9 and F12 (developer tools, kept where the developer
+    /// docs and habits have them).</para>
+    /// </summary>
+    internal static class FfxuKeys
+    {
+        internal static readonly FfxuKeyInfo[] Table =
+        {
+            Always(FfxuAction.QuickSave, "quick-save", "Quick save", Key.F6),
+            Always(FfxuAction.Settings, "settings", "Settings", Key.F10),
+            Always(FfxuAction.SpeedDown, "speed-down", "Game speed down", Key.LeftBracket),
+            Always(FfxuAction.SpeedUp, "speed-up", "Game speed up", Key.RightBracket),
+            Always(FfxuAction.FpsHud, "fps", "FPS display", Key.Minus),
+            Always(FfxuAction.RoomMap, "room-map", "Room map", Key.M, "R3"),
+            Always(FfxuAction.SoundReplacements, "sound-replacements", "Sound replacements", Key.F8),
+            new FfxuKeyInfo { Action = FfxuAction.SkipMovie, Id = "skip-movie", Label = "Skip a movie", Default = Key.End },
+            Camera(FfxuAction.CameraLock, "camera-lock", "Camera lock", Key.Tab, FfxuScope.OwnModes),
+            Camera(FfxuAction.OwnConfirm, "own-confirm", "Confirm (own cameras)", Key.E, FfxuScope.OwnModes),
+            Camera(FfxuAction.OwnCancel, "own-cancel", "Cancel (own cameras)", Key.Q, FfxuScope.OwnModes),
+            Camera(FfxuAction.OwnMenu, "own-menu", "Field menu (own cameras)", Key.R, FfxuScope.OwnModes),
+            Camera(FfxuAction.MoveForward, "move-forward", "Walk / fly forward", Key.W, FfxuScope.Cameras),
+            Camera(FfxuAction.MoveLeft, "move-left", "Walk / fly left", Key.A, FfxuScope.Cameras),
+            Camera(FfxuAction.MoveBack, "move-back", "Walk / fly back", Key.S, FfxuScope.Cameras),
+            Camera(FfxuAction.MoveRight, "move-right", "Walk / fly right", Key.D, FfxuScope.Cameras),
+            Camera(FfxuAction.FreeDown, "free-down", "Free camera down", Key.Q, FfxuScope.Free),
+            Camera(FfxuAction.FreeUp, "free-up", "Free camera up", Key.E, FfxuScope.Free),
+            Fixed(FfxuAction.Menu, "menu", "Menu", Key.Escape, "Esc", "Select"),
+            Fixed(FfxuAction.OperationsMenu, "operations", "Operations menu", Key.Backslash, "\\ \\ (twice)"),
+            Fixed(FfxuAction.SpeedChord, "speed-chord", "Game speed", Key.None, "Ctrl+Shift+↑ ↓"),
+            Fixed(FfxuAction.SkipScene, "skip-scene", "Skip a scene", Key.None, "Ctrl+Shift+→"),
+            Fixed(FfxuAction.FrameTimes, "frame-times", "Frame times (developer)", Key.F9, "F9"),
+            Fixed(FfxuAction.DeveloperPanel, "developer", "Developer panel", Key.F12, "F12 · Shift+F12"),
+        };
+
+        private static FfxuKeyInfo Always(FfxuAction a, string id, string label, Key key, string? pad = null) =>
+            new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Pad = pad, Withheld = true };
+        private static FfxuKeyInfo Camera(FfxuAction a, string id, string label, Key key, FfxuScope scope) =>
+            new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Scope = scope };
+        private static FfxuKeyInfo Fixed(FfxuAction a, string id, string label, Key key, string shown, string? pad = null) =>
+            new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Pad = pad, Rebindable = false,
+                Withheld = key is Key.Escape or Key.F9 or Key.F12, Fixed = shown };
+
+        internal static FfxuKeyInfo Info(FfxuAction a) => Table[(int)a];
+
+        /// <summary>Keys no rebind may take: the fixed ones and F7 and F11 (gd-ffx's Remaster and Fullscreen keys,
+        /// still kept from the game).</summary>
+        internal static bool Reserved(Key key) => key is Key.Escape or Key.Backslash or Key.F7 or Key.F9 or Key.F11 or Key.F12;
+        private static bool Modifier(Key key) => key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl
+            or Key.LeftAlt or Key.RightAlt or Key.LeftMeta or Key.RightMeta or Key.ContextMenu;
+        /// <summary>Kept from the game whatever the table says (Escape, gd-ffx's F7 and F11, F9, F12).</summary>
+        private static bool FixedWithheld(Key key) => key is Key.Escape or Key.F7 or Key.F9 or Key.F11 or Key.F12;
+
+        /// <summary>The game's keys outside the Controls page's actions, from its default table (F1-F4 the boosters, F5
+        /// the HUD, A, Q, Home and End its PC buttons): a key FFXU withholds can't be one of them.</summary>
+        private static readonly (int Scan, string Name)[] GameExtras =
+        {
+            (0x3b, "booster F1"), (0x3c, "booster F2"), (0x3d, "booster F3"), (0x3e, "booster F4"), (0x3f, "HUD (F5)"),
+            (0x1e, "PC button A"), (0x10, "PC button Q"), (0xc7, "PC button Home"), (0xcf, "PC button End"),
+        };
+
+        private static bool Overlap(FfxuScope a, FfxuScope b) =>
+            a == FfxuScope.Always || b == FfxuScope.Always || a == b || a == FfxuScope.Cameras || b == FfxuScope.Cameras;
+
+        // ---- the bindings -------------------------------------------------------------------------------------------
+
+        /// <summary>The key <paramref name="a"/> has with these settings (its default unless rebound; Key.None for a
+        /// chord).</summary>
+        internal static Key KeyOf(UserSettings prefs, FfxuAction a)
+        {
+            var info = Info(a);
+            if (!info.Rebindable || prefs.FfxuKeyBindings == null) return info.Default;
+            foreach (var b in prefs.FfxuKeyBindings)
+                if (b != null && b.Id == info.Id && Enum.TryParse(b.Key, out Key key) && key != Key.None) return key;
+            return info.Default;
+        }
+
+        /// <summary>
+        /// Who holds <paramref name="key"/> against binding <paramref name="a"/> to it, or null when it is free:
+        /// a reserved key, a modifier, another FFXU action active at the same time, or (for a key the game must not
+        /// get) one of the game's actions or keys.
+        /// </summary>
+        internal static string? Conflict(UserSettings prefs, FfxuAction a, Key key)
+        {
+            var info = Info(a);
+            if (!info.Rebindable) return "fixed";
+            if (key == Key.None || ScanCode.Of(key) is not int scan) return "not a key the game knows";
+            if (Reserved(key)) return "reserved for FFXU (" + key + ")";
+            if (Modifier(key)) return "a modifier (Ctrl, Shift, Alt) is part of a chord";
+            foreach (var other in Table)
+                if (other.Action != a && Overlap(other.Scope, info.Scope) && KeyOf(prefs, other.Action) == key)
+                    return "FFXU: " + other.Label;
+            if (!info.Withheld) return null;
+            return GameHolder(prefs, scan);
+        }
+
+        /// <summary>The game's action or key on <paramref name="scan"/> (Gameplay: …), or null.</summary>
+        private static string? GameHolder(UserSettings prefs, int scan)
+        {
+            foreach (var (action, name) in GameInput.KeyActions)
+                if (GameInput.ControlOf(prefs, action, false) == scan) return "Gameplay: " + name;
+            foreach (var (extra, name) in GameExtras)
+                if (extra == scan && GameInput.ActionOf(prefs, scan, false) == scan) return "the game's " + name;
+            return null;
+        }
+
+        /// <summary>The FFXU action that keeps <paramref name="scan"/> from the game (so no game action may be bound to
+        /// it), or null.</summary>
+        internal static string? GameConflict(UserSettings prefs, int scan)
+        {
+            foreach (var info in Table)
+                if (info.Withheld && info.Rebindable && ScanCode.Of(KeyOf(prefs, info.Action)) == scan) return "FFXU: " + info.Label;
+            foreach (Key key in FixedKeys)
+                if (ScanCode.Of(key) == scan) return "FFXU: reserved (" + key + ")";
+            return null;
+        }
+        private static readonly Key[] FixedKeys = { Key.Escape, Key.F7, Key.F9, Key.F11, Key.F12 };
+
+        /// <summary>Binds <paramref name="a"/> to <paramref name="key"/> unless something holds it (then
+        /// <paramref name="conflict"/> says what, and nothing changes).</summary>
+        internal static bool Bind(UserSettings prefs, FfxuAction a, Key key, out string? conflict)
+        {
+            conflict = Conflict(prefs, a, key);
+            if (conflict != null) return false;
+            var info = Info(a);
+            var list = new List<FfxuKeyBinding>();
+            foreach (var b in prefs.FfxuKeyBindings ?? Array.Empty<FfxuKeyBinding>())
+                if (b != null && b.Id != info.Id) list.Add(b);
+            if (key != info.Default) list.Add(new FfxuKeyBinding { Id = info.Id, Key = key.ToString() });
+            prefs.FfxuKeyBindings = list.ToArray();
+            Changed();
+            return true;
+        }
+
+        /// <summary>Every FFXU key back to its default.</summary>
+        internal static void Reset(UserSettings prefs) { prefs.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>(); Changed(); }
+
+        /// <summary>The key's name for the Controls page (the layout's own name outside batch mode).</summary>
+        internal static string KeyName(Key key)
+        {
+            if (key == Key.None) return "Unbound";
+            if (!Application.isBatchMode && Keyboard.current is { } k)
+            {
+                string shown = k[key].displayName;
+                if (!string.IsNullOrEmpty(shown)) return shown;
+            }
+            return key switch
+            {
+                Key.LeftBracket => "[", Key.RightBracket => "]", Key.Minus => "-", Key.Equals => "=", Key.Backslash => "\\",
+                Key.Semicolon => ";", Key.Quote => "'", Key.Comma => ",", Key.Period => ".", Key.Slash => "/", Key.Backquote => "`",
+                _ => key.ToString(),
+            };
+        }
+
+        /// <summary>What the Controls page shows for <paramref name="a"/>: its key, and its pad button where one exists.</summary>
+        internal static string Shown(UserSettings prefs, FfxuAction a)
+        {
+            var info = Info(a);
+            string keys = info.Fixed ?? KeyName(KeyOf(prefs, a));
+            return info.Pad == null ? keys : keys + "  ·  " + info.Pad;
+        }
+
+        // ---- the run's lookups (cached until the bindings change) ---------------------------------------------------
+
+        private static int _version;
+        private static int _builtVersion = -1;
+        private static UserSettings? _builtFor;
+        private static readonly Key[] Resolved = new Key[Table.Length];
+        private static readonly bool[] WithheldKeys = new bool[512];
+        private static readonly int[] ModeActions = new int[256];
+        private static (string Id, Key Key)[]? _runBinds;
+
+        /// <summary>The bindings changed (a rebind, a reset, a settings load): the lookups are rebuilt on the next read.</summary>
+        internal static void Changed() => _version++;
+
+        /// <summary>
+        /// <c>--bind=id:Key[,id:Key]</c>: this run's rebinds over the saved ones, never saved (the self-check's way to
+        /// rebind). Ids are the table's (<see cref="FfxuKeyInfo.Id"/>), keys the Input System's names (F7, K, Minus).
+        /// </summary>
+        internal static (string Id, Key Key)[] ParseBinds(string? arg)
+        {
+            var list = new List<(string, Key)>();
+            if (string.IsNullOrEmpty(arg)) return list.ToArray();
+            foreach (var part in arg!.Split(','))
+            {
+                int colon = part.IndexOf(':');
+                if (colon <= 0) colon = part.IndexOf('=');
+                if (colon <= 0) continue;
+                string id = part.Substring(0, colon).Trim();
+                if (Enum.TryParse(part.Substring(colon + 1).Trim(), true, out Key key) && key != Key.None
+                    && Array.Exists(Table, t => t.Id == id && t.Rebindable)) list.Add((id, key));
+                else Debug.LogWarning($"ffx: --bind: '{part}' is not an FFXU action and key");
+            }
+            return list.ToArray();
+        }
+
+        private static void Build()
+        {
+            var prefs = UserSettings.Current;
+            if (_builtVersion == _version && ReferenceEquals(_builtFor, prefs)) return;
+            _builtVersion = _version; _builtFor = prefs;
+            _runBinds ??= ParseBinds(GameSettings.Arg("bind"));
+            for (int i = 0; i < Table.Length; i++)
+            {
+                var key = KeyOf(prefs, (FfxuAction)i);
+                foreach (var (id, bound) in _runBinds) if (id == Table[i].Id) key = bound;
+                Resolved[i] = key;
+            }
+            Array.Clear(WithheldKeys, 0, WithheldKeys.Length);
+            for (int i = 0; i < Table.Length; i++)
+                if (Table[i].Withheld && (int)Resolved[i] is int k && k > 0 && k < WithheldKeys.Length) WithheldKeys[k] = true;
+            for (int i = 0; i < ModeActions.Length; i++) ModeActions[i] = -1;
+            ModeScan(FfxuAction.OwnConfirm, GameInput.ConfirmAction);
+            ModeScan(FfxuAction.OwnCancel, GameInput.CancelAction);
+            ModeScan(FfxuAction.OwnMenu, GameInput.TriangleAction);
+            ModeScan(FfxuAction.CameraLock, 0);
+        }
+        private static void ModeScan(FfxuAction a, int action)
+        {
+            if (ScanCode.Of(Resolved[(int)a]) is int scan && (uint)scan < 256) ModeActions[scan] = action;
+        }
+
+        /// <summary>The key <paramref name="a"/> has in this run (saved rebinds and <c>--bind=</c>).</summary>
+        internal static Key KeyOf(FfxuAction a) { Build(); return Resolved[(int)a]; }
+        /// <summary>The scan code of <paramref name="a"/>'s key in this run, or 0.</summary>
+        internal static int ScanOf(FfxuAction a) => ScanCode.Of(KeyOf(a)) ?? 0;
+
+        /// <summary>The action's key went down this frame (the player's keyboard).</summary>
+        internal static bool Pressed(FfxuAction a) => Pressed(Keyboard.current, a);
+        internal static bool Pressed(Keyboard? k, FfxuAction a)
+        {
+            if (k == null) return false;
+            var key = KeyOf(a);
+            return key != Key.None && k[key].wasPressedThisFrame;
+        }
+        /// <summary>The action's key is held.</summary>
+        internal static bool Held(FfxuAction a) => Held(Keyboard.current, a);
+        internal static bool Held(Keyboard? k, FfxuAction a)
+        {
+            if (k == null) return false;
+            var key = KeyOf(a);
+            return key != Key.None && k[key].isPressed;
+        }
+
+        /// <summary>The game never gets <paramref name="key"/>: a fixed FFXU key or one an always-FFXU action holds.</summary>
+        internal static bool Withheld(Key key)
+        {
+            if (FixedWithheld(key)) return true;
+            Build();
+            int k = (int)key;
+            return k > 0 && k < WithheldKeys.Length && WithheldKeys[k];
+        }
+
+        /// <summary>In Third and First person: the game action the key with <paramref name="scan"/> sends instead of its
+        /// binding (0: nothing, the camera lock), or -1 when it is not one of the own-camera keys.</summary>
+        internal static int ModeAction(int scan)
+        {
+            Build();
+            return (uint)scan < 256 ? ModeActions[scan] : -1;
+        }
+    }
+}

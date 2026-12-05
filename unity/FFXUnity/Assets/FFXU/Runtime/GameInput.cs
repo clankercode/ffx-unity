@@ -159,6 +159,20 @@ namespace FFXU.Runtime
             return pad.buttonNorth.wasPressedThisFrame ? 32768 : 0;
         }
 
+        /// <summary>The game's actions on the Controls page's Gameplay column, by their default key (harness.md, "Input
+        /// facts"): the scan code each sends.</summary>
+        internal static readonly (int Action, string Name)[] KeyActions =
+        {
+            (0xc8, "Up"), (0xd0, "Down"), (0xcb, "Left"), (0xcd, "Right"), (0x2e, "Confirm"), (0x2d, "Cancel"),
+            (0x2c, "Square"), (0x2f, "Field menu"), (0x30, "Start"), (0x31, "Select"), (0x1f, "L1"), (0x20, "R1"), (0xc9, "L2"), (0xd1, "R2"),
+        };
+        /// <summary>The game's pad buttons on the Gameplay column (the PS2 pad word's bits).</summary>
+        internal static readonly (int Action, string Name)[] PadActions =
+        {
+            (1, "Up"), (2, "Down"), (4, "Left"), (8, "Right"), (0x10, "Start"), (0x20, "Select"), (0x100, "L1"), (0x200, "R1"),
+            (0x1000, "South"), (0x2000, "East"), (0x4000, "West"), (0x8000, "North"),
+        };
+
         // Bindings. The settings keep, per physical control (a scan code, or a pad bit's index), the action it sends:
         // 0 its own default, -1 nothing, else the action's control. Bind keeps one control per action: an action moved
         // onto a control that another action held swaps them, so no action is ever left without its control.
