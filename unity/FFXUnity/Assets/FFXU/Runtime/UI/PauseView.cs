@@ -343,6 +343,7 @@ namespace FFXU.Runtime.UI
             bool settings = k?.f10Key.wasPressedThisFrame == true;
             if (!_open)
             {
+                if (Ui.Instance?.Cloister is { } cloister && cloister.ReadInput(host, game)) return;
                 // the mouse's back button backs out of the game's own menus (the field menu, shops, save screens, the
                 // sphere grid) as X does; outside them it does nothing (it never opens this menu)
                 if (PcMenuRouting.MouseBack && PcMenuRouting.Route(host.View.Current, host.Captured) == EscapeRoute.GameBack)
@@ -410,7 +411,8 @@ namespace FFXU.Runtime.UI
             _host = host; _game = game;
             if (game == null) return CutsceneSkip.TriggerResult.Ignored;
             bool movieActive = Media.MovieView.Instance?.IsActive == true;
-            bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0;
+            bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
+                || Ui.Instance?.Cloister?.SkipActive == true;
             var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap);
             if (result == CutsceneSkip.TriggerResult.Started)
             {
@@ -540,7 +542,8 @@ namespace FFXU.Runtime.UI
             }
             var s = host.View.Current;
             bool movieActive = Media.MovieView.Instance?.IsActive == true;
-            bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0;
+            bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
+                || Ui.Instance?.Cloister?.SkipActive == true;
             uint hiddenMessages = s != null && PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
             _skip.Tick(s, movieActive, uiBlocked, host.Focused, hiddenMessages, _setSpeed, _tapConfirm, _clearTap, _skipMovie, game.Speed);
             Shown(_skipNotice, _skip.Active && !_open);

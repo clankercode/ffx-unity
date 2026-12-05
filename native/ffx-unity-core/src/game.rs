@@ -163,6 +163,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
                 results.push(outcome.unwrap_or_else(|e| format!("err {e}")));
             }
         }
+        crate::cloister::observe(exec);
     }
     next.call(exec, args)
 }
@@ -393,6 +394,7 @@ impl Game {
             let _ = t.join();
         }
         crate::abi::name_entry::reset();
+        crate::cloister::reset();
         true
     }
 
