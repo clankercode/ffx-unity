@@ -93,7 +93,8 @@ namespace FFXU.Runtime.Looks
         public static float Strength(Vector3 keyColour, Vector3 ambient)
         {
             float key = Luminance(keyColour), amb = Luminance(ambient);
-            if (!(key > .05f)) return 0;
+            if (!(key > .05f) || !float.IsFinite(key)) return 0;
+            if (!float.IsFinite(amb)) amb = 0;
             float share = key / (key + Mathf.Max(amb, 0));
             return MaxStrength * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.3f, .65f, share));
         }
