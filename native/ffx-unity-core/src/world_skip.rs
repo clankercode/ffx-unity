@@ -15,7 +15,10 @@
 //!
 //! What it writes is the renderer's own state: its preprocess ring (taken
 //! and given back in the call), the visibility jobs (freed in the call), the
-//! command buffers, and each drawn instance's skin buffers and `+0x80`. The
+//! command buffers, each drawn instance's skin buffers and `+0x80`, and a
+//! cloth instance's submit (`ClothInstancingDynamicMesh` slot 2, through
+//! `allocateAndFillParameterBuffers`) into the staging copy only the render
+//! thread's stage reads (the simulation and the capture use `+0x4c`). The
 //! game's logic never reads those, and neither does anything FFXU reads:
 //! the snapshot's bones are the game's element records (`ffx_state`, not
 //! Phyre's joint matrices), the effect capture runs in `PhyreScene_DrawMostVFX`
