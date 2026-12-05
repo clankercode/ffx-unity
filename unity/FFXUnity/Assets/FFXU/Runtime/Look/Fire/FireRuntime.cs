@@ -14,10 +14,12 @@ namespace FFXU.Runtime.Looks.Fire
         internal static FireRuntime? Instance { get; private set; }
         internal Ui2dOverlay? Ui2d { get; private set; }
         internal FireReplacement? Fire { get; private set; }
+        internal OpeningPyreflies? Pyreflies { get; private set; }
 
         private readonly List<FireSource> _detected = new List<FireSource>(FireDetector.MaxDetected);
         private bool _ui2dAdded;
         private bool _fireRegistered;
+        private bool _pyrefliesRegistered;
         private bool _lastFireOn;
         private bool _fireSettingApplied;
         private int _lastDetectRevision = -1;
@@ -34,15 +36,24 @@ namespace FFXU.Runtime.Looks.Fire
             Instance = this;
             Ui2d = new Ui2dOverlay();
             Fire = new FireReplacement();
+            Pyreflies = new OpeningPyreflies();
             RegisterReplacements();
+            IntroFireSelfTest.Install(this);
         }
 
         private void RegisterReplacements()
         {
-            if (Fire == null || _fireRegistered) return;
-            EffectReplacements.Register(FireReplacement.CampfireKey, Fire, FireLook.Setting);
-            _fireRegistered = true;
-            SyncFireSetting(force: true);
+            if (Fire != null && !_fireRegistered)
+            {
+                EffectReplacements.Register(FireReplacement.CampfireKey, Fire, FireLook.Setting);
+                _fireRegistered = true;
+                SyncFireSetting(force: true);
+            }
+            if (Pyreflies != null && !_pyrefliesRegistered)
+            {
+                OpeningPyreflies.Register(Pyreflies);
+                _pyrefliesRegistered = true;
+            }
         }
 
         private void SyncFireSetting(bool force)
@@ -102,6 +113,13 @@ namespace FFXU.Runtime.Looks.Fire
         private void OnDestroy()
         {
             ShowUi2d(false);
+            if (_pyrefliesRegistered)
+            {
+                _pyrefliesRegistered = false;
+                OpeningPyreflies.Unregister();
+            }
+            Pyreflies?.Dispose();
+            Pyreflies = null;
             if (_fireRegistered)
             {
                 _fireRegistered = false;

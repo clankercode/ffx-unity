@@ -373,4 +373,51 @@ public sealed class IntroFireTests
             Object.DestroyImmediate(camGo);
         }
     }
+
+    [Test]
+    public void OpeningPyrefliesRegisterUnderPyrefliesSettingAndFeedLandedPyreSmoke()
+    {
+        EffectReplacements.Reset();
+        var camGo = new GameObject("pyre test cam");
+        var cam = camGo.AddComponent<Camera>();
+        cam.transform.position = new Vector3(0f, 10f, -60f);
+        cam.transform.LookAt(new Vector3(50f, 15f, 10f));
+        try
+        {
+            var smoke = new PyreSmoke(null);
+            EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+            var opening = new OpeningPyreflies(smoke);
+            OpeningPyreflies.Register(opening);
+
+            foreach (var key in OpeningPyreflies.Keys)
+            {
+                Assert.That(EffectReplacements.IsRegistered(key), Is.True, $"key {key} must be registered");
+                Assert.That(EffectReplacements.Skips(key, 0), Is.True, $"classic draws of {key} are skipped in Remastered");
+            }
+
+            // Switching pyreflies off (--pyreflies=classic) restores the game's own cards.
+            EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, false);
+            foreach (var key in OpeningPyreflies.Keys)
+                Assert.That(EffectReplacements.Skips(key, 0), Is.False, $"classic draws of {key} stay on when pyreflies=classic");
+
+            // Turning back on feeds bursts into landed PyreSmoke with zero steady-state allocations.
+            EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, true);
+            var ctx = new EffectContext(1f / 60f, 0.0, null, cam, true, null, Matrix4x4.Translate(new Vector3(50f, 15f, 10f)));
+            opening.OnStart(OpeningPyreflies.Keys[0], ctx);
+            if (PyreSmoke.Available)
+            {
+                Assert.That(smoke.Started, Is.GreaterThanOrEqualTo(2), "seeded staggered bursts into landed PyreSmoke");
+                Assert.That(smoke.Showing, Is.GreaterThanOrEqualTo(2));
+            }
+            Allocations.None("opening pyreflies steady-state tick", () =>
+            {
+                for (int i = 0; i < 32; i++) opening.Tick(OpeningPyreflies.Keys[0], ctx);
+            });
+        }
+        finally
+        {
+            EffectReplacements.Reset();
+            Object.DestroyImmediate(camGo);
+        }
+    }
 }
