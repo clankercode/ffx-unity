@@ -168,6 +168,19 @@ namespace FFXU.Runtime
                     yield break;
                 }
             }
+            // lane B43: --battle=F,G,N starts that battle where the walk ended and measures in it
+            if (GameSettings.Arg("battle") is { } battle)
+            {
+                var parts = battle.Split(',');
+                if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
+                { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); yield break; }
+                if (host.Game?.RequestBattle(field, group, formation) != true) { Finish(false, $"could not ask for battle {battle}"); yield break; }
+                Debug.Log($"ffx selftest room-anim: battle {battle} asked in {Where(host)}");
+                _battle = true;
+                while (!Late() && host.View.Current is not { World: { Battle: true } }) yield return null;
+                // the battle's opening camera sweep
+                for (float t = 0; t < GameSettings.Int("room-anim-battle-wait", 6); t += Time.unscaledDeltaTime) yield return null;
+            }
             while (!Late() && (!Settled(host) || StateView3D.Instance?.ModelsPending != 0)) yield return null;
             // the room's texture animations: their frames' textures are read after the room is shown
             _animations.Clear();
@@ -315,12 +328,15 @@ namespace FFXU.Runtime
             return t is { Length: > 0 } ? t[t.Length - 1] : 0;
         }
 
-        private static bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || InBattle(s)) && !s.World.MapChange
-            && s.World.Level.StartsWith("/map/", StringComparison.Ordinal) && StateView3D.Instance?.MapLevel == s.World.Level;
+        private bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || InBattle(s)) && !s.World.MapChange
+            && (s.World.Level.StartsWith("/map/", StringComparison.Ordinal) || InBattle(s) && s.World.Level.StartsWith("/btlmap/", StringComparison.Ordinal))
+            && StateView3D.Instance?.MapLevel == s.World.Level;
 
-        // lane B43: --room-anim-battle measures a battle the run starts in (a --loadpack in a battle): no control, no walk
+        // lane B43: --room-anim-battle measures a battle the run starts in (a --loadpack in a battle), --battle=F,G,N one
+        // it asks for: no control, no walk
         private static readonly bool BattleOk = GameSettings.Flag("room-anim-battle");
-        private static bool InBattle(Api.Snapshot s) => BattleOk && s.World.Battle;
+        private bool _battle;
+        private bool InBattle(Api.Snapshot s) => (BattleOk || _battle) && s.World.Battle;
 
         private static string Where(GameHost host) => host.View.Current is { } s
             ? $"map 0x{s.World.Map:x} {s.World.Level} story {s.World.Story} control {s.World.PlayerControl}" : "no snapshot";
@@ -417,7 +433,7 @@ namespace FFXU.Runtime
                 lastListed = listedSum;
                 long source = draw?.AtOneSource ?? 0;
                 if (frames > 0 && source != lastSource) sourceChanges++;
-                double st = TicksAt(host, source);
+                double st = draw?.AtOneSourceTicks ?? double.NaN;
                 if (!double.IsNaN(st) && !double.IsNaN(lastSourceTicks) && st > lastSourceTicks && st - lastSourceTicks <= 10) sourceTicks += st - lastSourceTicks;
                 if (!double.IsNaN(st)) lastSourceTicks = st;
                 lastSource = source;
