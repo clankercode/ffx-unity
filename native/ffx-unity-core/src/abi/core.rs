@@ -229,10 +229,26 @@ pub unsafe extern "C" fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32 {
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ffxu_request_map_jump(g: *mut Game, _map: i32, _entrance: i32) -> i32 {
+pub unsafe extern "C" fn ffxu_request_map_jump(g: *mut Game, map: i32, entrance: i32) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.request_map_jump(map, entrance))) }
+}
+/// Cheap pre-check for `ffxu_request_map_jump` (lane B66): returns 0 (empty string) when a jump to
+/// `(map, entrance)` is allowed now, or the UTF-8 byte length of the refusal reason when refused.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_map_jump_check(
+    g: *mut Game,
+    map: i32,
+    entrance: i32,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    if g.is_null() {
+        return unsafe { write_error(buf, cap, "no game handle") };
+    }
     unsafe {
         with_game(g, |g| {
-            i32::from(g.fail("map jump is unavailable: nothing checks that a jump is safe from the current field, battle or event state"))
+            let reason = g.check_map_jump(map, entrance).unwrap_or_default();
+            write_text(buf, cap, &reason)
         })
     }
 }
