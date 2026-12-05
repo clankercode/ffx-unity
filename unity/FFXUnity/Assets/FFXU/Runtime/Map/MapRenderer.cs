@@ -107,7 +107,8 @@ namespace FFXU.Runtime.RoomMap
         {
             string family = material.shader != null ? material.shader.name : "";
             if (family == "FFXU/Classic/Water") return SurfaceKind.Solid;
-            if (family != "FFXU/Classic/Map" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
+            // lane R6: the Remastered look's plants are the classic map surface on FFXU/Foliage/Map
+            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
             return Of((BlendMode)(int)material.GetFloat("_SrcBlend"), (BlendMode)(int)material.GetFloat("_DstBlend"),
                 (BlendOp)(int)material.GetFloat("_BlendOp"), material.GetFloat("_ZWrite") > .5f);
         }
