@@ -35,6 +35,8 @@ namespace FFXU.Runtime
         private static readonly int MorphId = Shader.PropertyToID("_Morph"), UvOffsetId = Shader.PropertyToID("_UvOffset");
         private readonly MaterialPropertyBlock _morphBlock = new();
         private readonly Dictionary<Renderer, (int Kind, Vector2 Last)> _morphs = new();
+        private Effects.UpdateCursor _animationCursor = Effects.UpdateCursor.Start;
+        private string _animationLevel = "";
         private readonly Dictionary<ushort, ActorNode> _actors = new();
         private readonly List<ushort> _missing = new();
         private readonly HashSet<ushort> _liveSlots = new();
@@ -188,8 +190,13 @@ namespace FFXU.Runtime
             // lane B19: the layers' and the map's texture animations take the frames the game shows
             // (the update drawn; held under the menu exactly as the materials' time above is)
             bool animationsHeld = s.Menus.EscMenu;
-            _layers.Animate(host.Game, view.Decoded, s.Update, animationsHeld);
-            _mapAnimations?.Tick(host.Game, view.Decoded, s.Update, animationsHeld, _library.TextureRequests);
+            // lane B27: above 1× the frames are taken update by update (Effects.UpdateCursor), so none is skipped where
+            // the display keeps up; at 1× the newest, as before
+            if (MapLevel != _animationLevel) { _animationCursor.Reset(); _animationLevel = MapLevel; }
+            long animationUpdate = animationsHeld || Effects.EffectDrawView.NoCursor ? s.Update
+                : _animationCursor.Next(s.Update, Effects.RunningSpeedNow.Of(host.Game));
+            _layers.Animate(host.Game, view.Decoded, animationUpdate, animationsHeld);
+            _mapAnimations?.Tick(host.Game, view.Decoded, animationUpdate, animationsHeld, _library.TextureRequests);
             UpdateObjects(view, s);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             BeforeActors?.Invoke(this, view);
@@ -662,7 +669,8 @@ namespace FFXU.Runtime
                         if (!view.Cut && prev != null && k < prev.Meshes.Count)
                         {
                             var old = ObjectMatrix(prev.Meshes[k].World);
-                            if (Vector3.Distance(old.Position, pose.Position) < GameStateView.WarpDistance * 4)
+                            // lane B27: an update that folds several game ticks moves an object that much further
+                            if (Vector3.Distance(old.Position, pose.Position) < GameStateView.WarpDistance * 4 * view.Span)
                                 pose = Pose.Interpolate(old, pose, view.Alpha);
                         }
                         foreach (var part in parts)

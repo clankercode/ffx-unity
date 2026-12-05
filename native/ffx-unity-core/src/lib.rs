@@ -16,6 +16,7 @@ mod fxglow;
 mod fxtopology;
 mod fxowner;
 mod game;
+mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod keys;
 mod media;
 mod message_text;
@@ -26,3 +27,5 @@ mod snapshots;
 mod state;
 mod stretch;
 mod texanim; // lane B19 (room-animations)
+mod world_skip; // lane N3 (host-cost): the game's unseen world draw skipped
+mod world_audit; // lane N3 (host-cost): the world skip's proof, only with FFXU_AUDIT

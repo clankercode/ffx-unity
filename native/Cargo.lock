@@ -1056,6 +1056,7 @@ dependencies = [
  "ffx-system",
  "ffx-text",
  "flate2",
+ "libc",
  "serde_json",
 ]
 

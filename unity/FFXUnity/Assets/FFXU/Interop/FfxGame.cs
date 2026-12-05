@@ -76,6 +76,14 @@ namespace FFXU.Interop
         /// </summary>
         public string HostMemory => _game == IntPtr.Zero ? "" : ReadText((b, n) => ffxu_host_memory(_game, b, n));
 
+        /// <summary>
+        /// Development only (lane N3, host-cost): where the game's main thread spent its frames since the last call, as
+        /// one line of "key value" pairs, then a new window (native/include/ffx_unity_diagnostics.h). With a
+        /// <paramref name="name"/>, the host's sampler writes the window's samples under that name. Empty unless the
+        /// player started with <c>--host-cost</c>.
+        /// </summary>
+        public string HostCost(string name = "") => _game == IntPtr.Zero ? "" : ReadText((b, n) => ffxu_host_cost(_game, name, b, n));
+
         /// <summary>Launches the process's only game, with a private documents directory.</summary>
         public bool Start(string gameDir, string documentsDir)
         {

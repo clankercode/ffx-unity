@@ -86,6 +86,29 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Known: at the fight's farthest camera the lights are small points, though each keeps its trail. Is it beautiful
     and mysterious enough? Is anything too bright, too busy or too faint?
     Result:
+13. **Smooth picture at game speed** (landed 53bca66; in the first build after 033). Start a battle with plenty of
+    effects (spells, summons, Overdrives) and switch to ×2, then ×4. Look for:
+    - effects (magic, flames, sparkles) that move smoothly instead of jumping a step every few frames;
+    - people and the camera moving without jerks, while a real camera cut still cuts rather than swinging across;
+    - at ×1, the picture exactly as before (nothing is blended at ×1).
+    Known: at ×4 a few effect texture frames still go missing, because the game folds several of its frames into one
+    update (lane N3 is on it), and Kilika's woods (developer save 15) stays slow at speed for the same reason.
+    Before/after clip: `.scratch/landed/game-frames/clips/battle-x4-gpu-before-after.mp4`.
+    **Question:** which of your saves shows the underwater scene with the fish-men in Baaj Temple? Developer save 1
+    starts above the water (bjyt02), and the lane couldn't reach the scene from there. A save just before it lets us
+    check its texture animations at speed.
+    Result:
+14. **Smoother, faster fields** (landed 5b8fe74; in the first build after 033). FFXU no longer runs the game's own
+    hidden 3D draw, whose picture it never showed, so the game reaches full speed where it used to slow down.
+    - Kilika's woods (developer save 15), walking at ×1: full speed now (it ran about 30% slow before). Tidus, his
+      hair and clothes, and people's faces should move as before, with nothing frozen or stiff.
+    - Besaid (save 7) and a battle there at ×1: attacks, damage numbers and the Overkill burst as before; the frame-time
+      graph (`-`) well under 33 ms.
+    - Baaj (save 1): faster than before, not yet full speed (heavy effects).
+    - If anything looks wrong, compare with `--game-world-render` (the game's hidden draw back on) and say what
+      differs. `--skip-vfx-draw` is an off-by-default experiment that brings Baaj to full speed; it isn't proven exact
+      in battles with spells yet.
+    Result:
 
 ## Done
 

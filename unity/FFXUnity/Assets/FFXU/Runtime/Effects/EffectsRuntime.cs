@@ -44,11 +44,13 @@ namespace FFXU.Runtime.Effects
             var world = StateView3D.Instance;
             var view = host?.View;
             var s = view?.Current;
-            if (host?.Game == null || world == null || s == null || world.MapLevel != s.World.Level) return;
+            // lane B27: a frame the effects do not tick draws each capture as it is (ClassicEffect's _ffx_fx_t)
+            if (host?.Game == null || world == null || s == null || world.MapLevel != s.World.Level) { EffectDrawView.SetBlendWeight(1); return; }
             long alloc = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
             _remaster.Poll(host.Game, s); // first: a taken event's classic draws are skipped
-            Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests);
+            Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests, view.Cut ? 1 : view.Alpha, RunningSpeedNow.Of(host.Game));
+            Draw.SetBlendWeight();
             _remaster.Tick(host, world, s);
             if (_capture != Draw.Revision)
             {
@@ -69,6 +71,10 @@ namespace FFXU.Runtime.Effects
             ClothCpu.Add((float)((end-mid)/(double)Stopwatch.Frequency));
             _test?.Tick(host, world);
         }
+        // lane B27: ClassicEffect's _ffx_fx_t is a global (Unity's unset default is 0) and only LateUpdate sets it: a
+        // runtime that stops ticking (disabled, destroyed) must not leave a later frame drawing a blend's start
+        private void OnEnable() => EffectDrawView.SetBlendWeight(1);
+        private void OnDisable() => EffectDrawView.SetBlendWeight(1);
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
