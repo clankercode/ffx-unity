@@ -123,6 +123,7 @@ namespace FFXU.Runtime.Field.ClickToMove
         internal int HoveredTalkWorker => _hoveredIndex >= 0 && _hoveredIndex < _talkCount ? _talkBuf[_hoveredIndex].WorkerId : -1;
         internal int HoveredTalkSlot => _hoveredIndex >= 0 && _hoveredIndex < _talkCount ? _talkBuf[_hoveredIndex].ActorSlot : -1;
         internal bool MarkerVisible => _walkMarker != null && _walkMarker.Visible;
+        internal long HoverOutlineFrames => _hoverOutline != null ? _hoverOutline.FramesDrawn : 0;
         internal bool LastTalkHadDifferentWinner => _lastTalkHadDifferentWinner;
         internal int LastPredictedTalkWinner => _lastPredictedWinner;
         internal int TalkTargetCount => _talkCount;
