@@ -44,6 +44,7 @@ namespace FFXU.Interop
         public const byte FlagPlayerControl = 1 << 4;
         public const byte FlagAnyMsgOpen = 1 << 5;
         public const byte FlagChoiceOpen = 1 << 6;
+        public const byte FlagRoomFlagOpen = 1 << 7;
 
         public uint Update;
         public byte TrialId;
@@ -71,6 +72,7 @@ namespace FFXU.Interop
         public bool PlayerControl => (Flags & FlagPlayerControl) != 0;
         public bool AnyMsgOpen => (Flags & FlagAnyMsgOpen) != 0;
         public bool ChoiceOpen => (Flags & FlagChoiceOpen) != 0;
+        public bool RoomFlagOpen => (Flags & FlagRoomFlagOpen) != 0;
         public bool Active => SkipState is StateOpeningChest or StateStepping or StateFallback;
 
         public string TrialName => TrialId switch
