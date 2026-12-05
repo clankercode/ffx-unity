@@ -38,13 +38,13 @@ namespace FFXU.Tests
             Assert.That(Array.IndexOf(pages, "Interface"), Is.EqualTo(OptionsPanel.InterfacePage));
             if (BuildFlavor.IsDev)
             {
-                Assert.That(pages.Length, Is.EqualTo(7));
+                Assert.That(pages.Length, Is.EqualTo(8)); // lane B62: Mods before Developer
                 Assert.That(pages[OptionsPanel.DeveloperPageIndex], Is.EqualTo("Developer"));
-                Assert.That(OptionsPanel.DeveloperPageIndex, Is.EqualTo(6), "last, after the player's pages");
+                Assert.That(OptionsPanel.DeveloperPageIndex, Is.EqualTo(7), "last, after the player's pages");
             }
             else
             {
-                Assert.That(pages.Length, Is.EqualTo(6));
+                Assert.That(pages.Length, Is.EqualTo(7)); // lane B62: Mods
                 Assert.That(OptionsPanel.DeveloperPageIndex, Is.EqualTo(-1));
                 Assert.That(pages, Has.No.Member("Developer"));
             }
