@@ -424,6 +424,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `.scratch/owner-2026-12-05/baaj-underwater/ffx_030-baaj-underwater` (hand it to a run with `--loadpack`, never edit
   it, delete the x-left copy after use). Check its texture animations and effects at ×2 and ×4 with the smooth-picture
   work (53bca66) and lane N3's missing effect frames.
+  **Cadence measured** (lane smooth-3d, 2026-12-05, save 30 at ×1 on x-left): over the rock fall (about 7.4 s) the host
+  makes 12.8-13.1 updates a second, update_ms mean 44 and p95 181-200, 2.3 ticks an update. In its slowest 2 s it makes
+  3.5 updates a second at about 177 ms each (8 ticks an update), against about 22 ms over the whole run. The same
+  before and after smooth-3d's blend, so the host's own update is slow there, not the drawing. With the ×1 blend the
+  rocks glide for about 8 frames, then wait for the next host update. **Give to:** the Baaj host-speed work (above,
+  "Baaj ... at speed", N3 host-cost).
 - **The Destruction Sphere's pedestal shows a ghost arm** (owner, build 016; fx-reflections didn't reach it). The
   framebuffer-copy flip (fx-reflections, landed 0f7cc0e) fixed the effects it reached (Valefor's encounter, Ammes,
   save 4), but the pedestal scene needs a save there: the owner's save 8 is the cloister entrance (`bsyt01`).
