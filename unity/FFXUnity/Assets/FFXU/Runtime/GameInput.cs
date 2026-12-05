@@ -98,6 +98,9 @@ namespace FFXU.Runtime
         internal static bool LastPollHadRealPadButton { get; private set; }
         /// <summary>Count of left-mouse button press transitions sent to the game (for click-takeover verification).</summary>
         internal static int LeftMousePressesSent { get; private set; }
+        /// <summary>Synthetic pad-0 packets sent (review: a player who never clicks must send none, so slot 0 never
+        /// attaches and no device-arrival message reaches the game).</summary>
+        internal static int SyntheticPadPackets { get; private set; }
 
         /// <summary>What holds the player's input back now (lane B42's self-check and its log lines).</summary>
         internal string Describe()
@@ -483,6 +486,7 @@ namespace FFXU.Runtime
                         next.PacketNumber = unchecked(_syntheticPadSent.PacketNumber + 1);
                         if (next.PacketNumber == 0) next.PacketNumber = 1;
                         game.PadState(0, next);
+                        SyntheticPadPackets++;
                         _syntheticPadSent = next;
                         _syntheticPadActive = true;
                     }
