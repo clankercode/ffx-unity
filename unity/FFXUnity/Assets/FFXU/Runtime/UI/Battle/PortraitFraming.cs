@@ -254,6 +254,13 @@ namespace FFXU.Runtime.UI.Battle
             ["m209"] = PortraitMode.Midpoint,
             // the elementals: a column of orbs with two arms circling it
             ["m080"] = PortraitMode.FrameAll,
+            // figures bound with their arms out (a T or A pose), as wide as they are tall at rest with the head point on
+            // top: by their box alone the same as a round body with its head point above it (a Larva, a flan), which is
+            // midpoint. The owner, 2026-12-05: Kimahri as a foe (Besaid, bsil04_00) had the top third of his picture empty.
+            ["m112"] = PortraitMode.Humanoid,
+            // Biran and Yenke Ronso (Mt. Gagazet, mtgz01_10), bound the same way
+            ["m134"] = PortraitMode.Humanoid,
+            ["m135"] = PortraitMode.Humanoid,
         };
 
         /// <summary>The mode forced for the checks (<c>--portrait-mode=humanoid|quadruped|midpoint|frame-all|legacy</c>), else Auto.</summary>
@@ -493,10 +500,32 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_sorted.Length < n) _sorted = new float[Mathf.NextPowerOfTwo(n)];
             Array.Copy(values, _sorted, n);
-            Array.Sort(_sorted, 0, n);
             int a = Mathf.Clamp(Mathf.FloorToInt(cut * (n - 1)), 0, n - 1), b = Mathf.Clamp(Mathf.CeilToInt((1 - cut) * (n - 1)), 0, n - 1);
-            lo = _sorted[a]; hi = _sorted[b];
+            // the two order statistics by selection (linear on average), not a sort: the low one first, then the high one
+            // among the values above it
+            lo = Select(_sorted, 0, n - 1, a);
+            hi = Select(_sorted, a, n - 1, b);
             if (!float.IsNaN(keep)) { lo = Mathf.Min(lo, keep - room); hi = Mathf.Max(hi, keep + room); }
+        }
+
+        /// <summary>The <paramref name="k"/>th smallest of <paramref name="v"/>[left..right] (Hoare's selection, in place).</summary>
+        internal static float Select(float[] v, int left, int right, int k)
+        {
+            while (left < right)
+            {
+                float pivot = v[(left + right) >> 1];
+                int i = left, j = right;
+                while (i <= j)
+                {
+                    while (v[i] < pivot) i++;
+                    while (v[j] > pivot) j--;
+                    if (i <= j) { (v[i], v[j]) = (v[j], v[i]); i++; j--; }
+                }
+                if (k <= j) right = j;
+                else if (k >= i) left = i;
+                else break;
+            }
+            return v[k];
         }
     }
 }

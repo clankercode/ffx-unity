@@ -362,5 +362,45 @@ namespace FFXU.Tests
                 Assert.That(best, Is.LessThan(1e-6f), $"point {i}");
             }
         }
+
+        [Test]
+        public void FiguresBoundWithTheirArmsOutAreHumanoidByTheTable()
+        {
+            // the owner, 2026-12-05: Kimahri as a foe (m112, Besaid bsil04_00) was framed midpoint, his top third empty;
+            // the Ronso (m134, m135) the same. The table frames them as the party are
+            Assert.That(PortraitFraming.ByModel["m112"], Is.EqualTo(PortraitMode.Humanoid), "Kimahri");
+            Assert.That(PortraitFraming.ByModel["m134"], Is.EqualTo(PortraitMode.Humanoid), "Biran Ronso");
+            Assert.That(PortraitFraming.ByModel["m135"], Is.EqualTo(PortraitMode.Humanoid), "Yenke Ronso");
+            // why a table and not the shape: their skins are bound with the arms out, so at rest (as measured) their box is
+            // as wide as it is tall with the head point on top, which the shape rule cannot tell from a round body with its
+            // head point above (the Larva, a flan as first seen), which must stay midpoint
+            var kimahri = new PortraitShape { Height = 22.0f, Length = 20.2f, Width = 25.2f, HeadAlong = .55f, HeadUp = 1.06f, Solid = 1.16f, Points = 192 };
+            var biran = new PortraitShape { Height = 27.3f, Length = 23.4f, Width = 22.1f, HeadAlong = .50f, HeadUp = .98f, Solid = 1.03f, Points = 192 };
+            var flan = new PortraitShape { Height = 9.6f, Length = 10.2f, Width = 10.9f, HeadAlong = .57f, HeadUp = 1, Solid = 1, Points = 192 };
+            Assert.That(PortraitFraming.Classify(kimahri), Is.EqualTo(PortraitFraming.Classify(flan)));
+            Assert.That(PortraitFraming.Classify(biran), Is.EqualTo(PortraitMode.Midpoint));
+        }
+
+        [Test]
+        public void RangeMatchesASortOnShuffledAndRepeatedValues()
+        {
+            // the selection gives the same percentiles as sorting did, whatever the order, with repeated values too
+            var random = new System.Random(37);
+            foreach (int n in new[] { 1, 2, 7, 60, 192 })
+                for (int round = 0; round < 20; round++)
+                {
+                    var values = new float[n];
+                    for (int i = 0; i < n; i++) values[i] = random.Next(0, n / 2 + 2) * .5f;
+                    var sorted = (float[])values.Clone();
+                    System.Array.Sort(sorted);
+                    foreach (float cut in new[] { 0f, .01f, .03f, .10f })
+                    {
+                        int a = Mathf.Clamp(Mathf.FloorToInt(cut * (n - 1)), 0, n - 1), b = Mathf.Clamp(Mathf.CeilToInt((1 - cut) * (n - 1)), 0, n - 1);
+                        PortraitFraming.Range(values, n, cut, float.NaN, out float lo, out float hi);
+                        Assert.That(lo, Is.EqualTo(sorted[a]), $"n {n} cut {cut}");
+                        Assert.That(hi, Is.EqualTo(sorted[b]), $"n {n} cut {cut}");
+                    }
+                }
+        }
     }
 }
