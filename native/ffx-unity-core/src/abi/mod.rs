@@ -1,6 +1,7 @@
 //! C boundary helpers. These never dereference an audio-thread handle.
 mod battle;
 mod classic;
+mod cloister; // lane B33 (cloister-skip)
 mod core;
 mod dream; // lane B23 (screen-passes)
 mod shatter; // lane B23 (screen-passes)
