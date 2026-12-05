@@ -659,6 +659,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
   its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
   Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
+  **Landed 9f9c9ce** (lane B57 `blob-shadows`, owner check 54): a soft directional shadow from each character's
+  feet, pelvis, torso and head, projected on the floor's depth (not the game's quad, which FFXU's null GPU never
+  fills on solution-4 maps). Classic and Remastered Shadows Off only; GPU +0.036 ms. Left from its review:
+  2D prerendered rooms with no 3D floor depth get no shadow (add a flat ground-plane fallback); non-humanoid
+  bosses and fiends use bone-spread capsules (refine if a big boss looks wrong); a dead check at
+  `GroundShadowRule.cs:147-148` (test the raw height before the clamp).
 - **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034) — fixed on lane `rikku-goggles` (B40). Not
   hidden parts: B22's read is right (the renderer's segment hide bytes match the model flags in save 32 and
   developer saves 3, 4, 5 and 7; parts 2 and 3 are two hood pieces sharing one geometry). The goggle lens (c041

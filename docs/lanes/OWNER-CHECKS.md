@@ -357,6 +357,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Settings row comes later. Try the opening movie or the Luca one (dev save 22).
     Result:
 
+54. **Soft ground shadows under characters** (lane B57; landed 9f9c9ce; in the first build after 048). In
+    Classic, and in Remastered with Shadows Off, every character near the camera now has a soft shadow on the
+    ground, long and pointing away from the room's light, that bends over slopes and splits under striding legs.
+    Remastered Low and High keep only the real-time shadows. Walk Besaid's beach (dev save 7) in Classic. Say if
+    the shadow is too dark or too light, or wrong in any room. Rooms with a flat painted background get none yet.
+    Result:
+
 ## Done
 
 (None yet.)
