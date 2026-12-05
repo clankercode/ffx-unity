@@ -242,6 +242,18 @@ entry, move it into that lane's brief and delete it here.
   textures: moving 3D objects show it too. Likely the same cause as the item below (FFXU draws the newest game
   update, and interpolates characters but maybe not map objects or effects). Measure with save 15 at x1/x2/x4 on
   x-left. **Group with:** the effect texture frames item below.
+- **Kilika woods (developer save 15, klyt00) never runs above ×1, and runs below ×1 at ×1** (game-frames, B27,
+  2026-12-05). The speed request is not refused: the host reports "speed asked 2, running 2" and the game clock runs
+  1.99 s a second. But the logic makes one tick per host update at about 21 updates a second, at ×1 and ×2 alike
+  (exclusive run on x-left, stamp 20261205-093827: ×1 21.7 updates/s, 1.06 ticks each; ×2 21.4 updates/s, 1.00 each;
+  update_ms 14.6–14.8 mean, 16.7–17.4 p95). So the scene plays at about 0.7× of real time at ×1 and gains nothing at
+  ×2. `Sg_FrameSync` (ffx-sg state.rs, the doc above `fs_seconds`) folds the due ticks into one update only when two
+  or more are due and `Sg_CanSpeedUp` (state.rs:1886) says yes. Here it holds 1 every update, so one of
+  `Sg_CanSpeedUp`'s checks returns 0 on this map: a level hash, the scenario flag, `getUCStatus`, or one of
+  `SPEED_UP_BLOCKS`. Which one is not yet known. Compare Besaid's battle (save 7) at ×4: 1.39 ticks an update, and
+  Baaj (save 1): 2.07 at ×1. Two questions: which check holds Kilika, and why the host makes only 21 updates a
+  second when an update costs 15 ms. Not this lane's code (native frame sync and host loop). **Give to:** N3
+  host-cost.
 - **Opening movie (OPN, room 371) at ×2: not run live; needs the prologue walked or a save before it**
   (movie-speed slice 3, 2026-12-05). The self-test's `--movie-from-title` gets from the title through the
   campfire to znkd06/znkd10/znkd05, then stalls: the Zanarkand prologue needs Tidus walked, Confirm taps can't
