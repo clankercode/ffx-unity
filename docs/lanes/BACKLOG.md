@@ -12,6 +12,18 @@ entry, move it into that lane's brief and delete it here.
   `background-power` (Opus high, brief `docs/lanes/briefs/B61-background-power.md`, started 02:22): a window-state
   signal (minimized/hidden vs unfocused vs focused), a throttle that keeps the game's clock and sound running,
   Settings › Display › "In the background" (Save power by default), and before/after CPU and GPU numbers.
+  **Landed 68af256** (owner check 63; Opus-high review fixed 2: benches and picture checks never throttle, the
+  restore check allows a frame's own work). Minimized: whole process 232-245% → 139-153% of a core, Unity's threads
+  ~75% → ~14%, player GPU ~25% → 0.5%; game clock and mix keep pace. Left:
+  - **The owner's goal (well under 10% of a core) needs native work:** 125-137% stays in the game's own threads
+    (`game thread 0x1` 70-87%, `ffx-game` ~51%). A "hidden" flag through the C ABI that skips the PhyreEngine scene
+    draw while minimized (`PhyreScene_Draw*`, `DrawMostVFX` as `--skip-vfx-draw` does, the skinning and job-worker
+    draw passes), then pace the game thread's frame wait instead of spinning; refresh what Unity reads (thumbnail,
+    poses, menu captures) on restore. Expected 10-30% of a core; a run must confirm.
+  - `BackgroundTest`'s render-thread and GPU recorders read 0 (use FrameTimingManager or drop them).
+  - Wayland can't see a minimize (x-left's Vulkan runs stay at 30 fps); a reader only if `-force-wayland` ships.
+  - Save thumbnails while minimized: 1 frame in 10 is drawn, so `Freeze()` often returns null.
+  - `AudioPolicy.cs`'s header comment (lines 8-13) is wrong for `--mute`.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
@@ -535,7 +547,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   fire detector turned the S.S. Liki's nine square lamp cards (`slik04`, developer save 12) into flames; it now
   keeps only cards at least 1.15 times taller than wide). GPU +0.557 ms at the campfire, main thread +0.148 ms. Left:
   - Detected braziers draw the new flame on top of the game's card, which still shows; only `znkd06-fp0` is a real
-    replacement. Kilika's temple has 12 cards and hits the 10-fire cap.
+    replacement. Kilika's temple has 12 cards and hits the 10-fire cap. **Done** (B65 `look-fixes`, landed e9181c8,
+    owner check 62): detected fires hide the game's card, cap 12; the light reaches 30 (GPU +0.594 → +0.483 ms).
+    Left: a room with more than 12 fires keeps the game's card on the extras (none seen).
   - The opening map `znkd06` has no texture animations, so the campfire itself (an effect flipbook) still steps
     above ×1 in Classic or with `--fire=off`; the texture cross-fade is sound (no allocation at ×1, one pooled
     RenderTexture per animation, freed on room change).
@@ -686,11 +700,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **More plant life (lane R9 `flora`): landed 559f8bf** (owner check 57; agy review fixed 5: a NullReferenceException
   without a GPU, foliage running before ShadowView (prop casters 21 → 6), moss on Luca's docks and stadium, a
   145 ms atlas hitch on the first room, a stray duplicate block). GPU +0.34 ms at the crossroads with all on. Left:
-  - `ShadowSettings.HasMapShadowMaterial` (`Runtime/Look/Shadows/ShadowSettings.cs:162-168`) matches only
-    `FFXU/Classic/Map`, so switching Shadows Off → Low/High inside a room drops the swapped `FFXU/Foliage/Map` and
-    `FFXU/Flora/MossMap` prop casters (21 → 6 in `bsvr00`). Accept those two shaders there.
-  - Kilika woods (`klyt00`): the game's upside-down river reflection sits below the water plane, and
-    `FloraUnderwater` grew 249 plants on it. Skip mirrored meshes or require real seabed depth.
+  - Done by B65 `look-fixes` (landed e9181c8, owner check 62): Shadows Off → High keeps the foliage and moss prop
+    casters (6 → 21 in `bsvr00`); Kilika's mirrored river parts grow no sea grass (249 → 0), Besaid keeps all.
   - Big rooms set up slowly: `SetRoom`'s synchronous `ReadPixels` probes (93-234 reads, 53-158 ms) and `bsil00`'s
     `BuildGrass` (164 ms on x-left, mostly cliff blades it then discards).
   - `bsil07`'s sapling bushes on sloped ground.
@@ -763,9 +774,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Upscaling done by B45 (`GameUpscalePass`, landed 996217b). Anti-aliasing: lane B63 `anti-aliasing` (agy, brief
   `docs/lanes/briefs/B63-anti-aliasing.md`, 2026-12-06 02:44): MSAA, our own SMAA/FXAA pass, Remastered only.
   **Landed** (owner check 60; Opus-high review fixed 2: settings saved before B63 get SMAA once, FXAA's BSD-3 text
-  in THIRD-PARTY-NOTICES). Left from its review: `ClassicPost.GlowPass`'s blur targets inherit `msaaSamples` under
-  MSAA (memory and bandwidth only; set `msaaSamples = None` on their descriptors); R8's `--selftest-underwater
-  --shot-dir` fails on 3 frame jumps from its own picture writes (with AA Off too); `--aa-single` could log its size.
+  in THIRD-PARTY-NOTICES). Left from its review: GlowPass's blur targets are single-sampled now (B65, e9181c8);
+  R8's `--selftest-underwater --shot-dir` fails on 3 frame jumps from its own picture writes (with AA Off too);
+  `--aa-single` could log its size.
 
 - **Caustic glass: what R3 left** (R3 landed 2026-12-04 as ea06d35; `Runtime/Look/README.md`). The masked blur costs
   0.43 ms GPU per application on x-left against the brief's 0.35 ms goal. The brief's "blur over a captured still"
@@ -830,3 +841,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   the game's per-tick character calculation, so frame-interpolation mods record the swapped pose. On frames with no
   game tick it re-applies the last tick's swap. For FFXU: when it draws a stand-in for the local player, set the
   pose before FFXU's own between-update blending (B36 smooth-3d) samples it, and keep it on frames with no update.
+- **Shared display rules, UX fix batch A** (ffx-multiplayer, 2026-12-06, mod main ffaa4e0; no wire change; their
+  `src/Xertrov.Multiplayer/Render/KeepOut.Pure.cs`). Chat bubbles and name plates keep their top edge through a sway
+  of up to 1 px, then snap to the nearest whole pixel (state per speaker and message id, name plates on a reserved id,
+  cleared on a room change). The turn-order strip indents rows by delay against one right edge, text on whole pixels.
+  A full party: a load-time extra whose place is taken stays in reserve and is no longer pending.

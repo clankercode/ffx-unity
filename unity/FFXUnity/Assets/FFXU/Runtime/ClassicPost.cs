@@ -86,6 +86,10 @@ namespace FFXU.Runtime
                 desc.clearBuffer = false;
                 desc.name = "Classic gamma with glow";
                 var destination = graph.CreateTexture(desc);
+                // lane B65: the half-size blur targets are only ever blitted to and sampled: under MSAA the camera
+                // colour's sample count would make them multisampled for nothing (memory and bandwidth)
+                desc.msaaSamples = MSAASamples.None;
+                desc.bindTextureMS = false;
                 desc.width = Mathf.Max(1, desc.width / 2);
                 desc.height = Mathf.Max(1, desc.height / 2);
                 desc.name = "Classic glow result";

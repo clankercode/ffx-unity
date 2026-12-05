@@ -425,6 +425,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     lines, so a few story jumps (the airship's destinations) are missing.
     Result:
 
+62. **Fires, prop shadows and sea grass fixes** (lane B65 `look-fixes`; landed e9181c8; in the first build after
+    052). Remastered only. In Kilika's temple (developer save 18) the braziers show only the new flame, not the
+    game's flat card behind it. The opening campfire's light now reaches less far (cheaper by about 0.11 ms of GPU);
+    say if the rock or the party look darker than in 052. In the Besaid valley (`bsvr00`), Shadows Off then High
+    keeps the plants' shadows. In Kilika woods (save 15), no sea grass grows on the river's reflection.
+    Result:
+
+63. **Less power when minimized or behind another window** (lane B61 `background-power`; landed 68af256; in the
+    first build after 052). Settings › Display › "In the background": Save power (the default) or Full speed.
+    Minimize FFXU while it plays: the game, its clock and the music keep going, but Unity draws 1 frame in 10 and
+    the GPU goes nearly idle (25% → 0.5% busy on the test box); behind another window it runs at 30 fps. Click back:
+    full speed at once. The whole process still uses about 1.5 cores minimized (was about 2.4): most of that is the
+    game's own threads, which a native follow-up will quiet. Wayland sessions can't see a minimize (30 fps only).
+    Result:
+
 ## Done
 
 (None yet.)
