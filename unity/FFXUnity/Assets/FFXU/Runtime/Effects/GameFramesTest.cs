@@ -237,7 +237,7 @@ namespace FFXU.Runtime.Effects
             int clipFrom = Mathf.Max(0, GameSettings.Int("frames-clip-from", 0));
             string clipDir = Path.Combine(_dir, name);
             if (clip > 0) Directory.CreateDirectory(clipDir);
-            var csv = new StringBuilder("frame,time,dt,update,previous,decoded,alpha,ticks,capture_update,capture_draws,capture_vertices,capture_centroid_x,capture_centroid_y,capture_centroid_z,capture_uv_sum,capture_texture_hash,ffx_time,tex_frames,camera_x,camera_y,camera_z,actor_x,actor_y,actor_z,bone_x,bone_y,bone_z,objects_moved,objects_shift,cut,actors,blended,ab_off,ab_first,fx_blended,fx_ms,fx_path\n");
+            var csv = new StringBuilder("frame,time,dt,update,previous,decoded,alpha,ticks,capture_update,capture_draws,capture_vertices,capture_centroid_x,capture_centroid_y,capture_centroid_z,capture_uv_sum,capture_texture_hash,ffx_time,tex_frames,camera_x,camera_y,camera_z,actor_x,actor_y,actor_z,bone_x,bone_y,bone_z,objects_moved,objects_shift,cut,actors,blended,ab_off,ab_first,fx_blended,fx_ms,fx_path,host_updates,host_update_ms,game_time\n");
             var draw = EffectsRuntime.Instance?.Draw;
             var world = StateView3D.Instance;
             var anims = new List<TextureAnimations.Animation>();
@@ -286,9 +286,12 @@ namespace FFXU.Runtime.Effects
                 if (hold != held) { held = hold; host.Game?.ScanInput(0xc8, hold); }
                 yield return new WaitForEndOfFrame();
                 movers?.Frame(host.View, StateView3D.Instance, EffectsRuntime.Instance?.Draw);
+                // lane B36: this frame's own window of the host's timing, for the cadence of a stretch of the CSV
+                double frameUpdates = 0, frameUpdateMs = -1;
                 if (host.Game?.Timing() is { } window && Field(window, "updates") is double n && n > 0)
                 {
-                    if (Field(window, "update_ms") is double cost) updateMs.Add(cost);
+                    frameUpdates = n;
+                    if (Field(window, "update_ms") is double cost) { updateMs.Add(cost); frameUpdateMs = cost; }
                     updatesTotal += n;
                     busyTotal += n * (Field(window, "main_busy_ms") ?? 0);
                     waitTotal += n * (Field(window, "main_wait_ms") ?? 0);
@@ -377,7 +380,8 @@ namespace FFXU.Runtime.Effects
                     .Append(',').Append(F(bone.x)).Append(',').Append(F(bone.y)).Append(',').Append(F(bone.z))
                     .Append(',').Append(moved).Append(',').Append(F(shift))
                     .Append(',').Append(view.Cut ? 1 : 0).Append(',').Append(actors).Append(',').Append(blended)
-                    .Append(',').Append(frameOff ? 1 : 0).Append(',').Append(frameFirst ? 1 : 0).Append(',').Append(frameFxBlended).Append(',').Append(F(frameFxMs)).Append(',').Append(frameFxPath).Append('\n');
+                    .Append(',').Append(frameOff ? 1 : 0).Append(',').Append(frameFirst ? 1 : 0).Append(',').Append(frameFxBlended).Append(',').Append(F(frameFxMs)).Append(',').Append(frameFxPath)
+                    .Append(',').Append(F(frameUpdates)).Append(',').Append(frameUpdateMs >= 0 ? F(frameUpdateMs) : "").Append(',').Append(F(s.GameTime)).Append('\n');
                 if (kept < clip && frames >= clipFrom)
                 {
                     int w = Screen.width, h = Screen.height;
