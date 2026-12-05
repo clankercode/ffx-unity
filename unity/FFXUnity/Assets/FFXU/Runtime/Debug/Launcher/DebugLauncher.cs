@@ -280,7 +280,7 @@ namespace FFXU.Runtime.DebugTools
                 Ui.Text(v.Mark, i == _cursor ? "▸" : "");
                 v.Element.EnableInClassList("ui-row-selected", i == _cursor);
             }
-            if (_scroll != null && _cursor != _shownCursor && _cursor < entries.Count)
+            if (_scroll?.panel != null && _cursor != _shownCursor && _cursor < entries.Count)
             {
                 _shownCursor = _cursor;
                 _scroll.ScrollTo(_views[_cursor].Element);
