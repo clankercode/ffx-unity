@@ -5,6 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **Far less CPU and GPU while minimized or in the background** (owner, 2026-12-06 02:20: "i have a minimized
+  version of FFXU atm and it is using 75% of a core and i think still rendering at 90fps. When minimized, the game
+  client should use significantly fewer resources. It can lower fps, render at lower resolution, etc."). Cause:
+  `runInBackground` is on and nothing lowers `Application.targetFrameRate` when the window is hidden. Lane B61
+  `background-power` (Opus high, brief `docs/lanes/briefs/B61-background-power.md`, started 02:22): a window-state
+  signal (minimized/hidden vs unfocused vs focused), a throttle that keeps the game's clock and sound running,
+  Settings › Display › "In the background" (Save power by default), and before/after CPU and GPU numbers.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
@@ -724,3 +731,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     "Hpbars" section of its `docs/control/control-mod.md`, and the owner's galleries with their picks
     (`ff33/epic-bossbar/`, `multiboss/`, `bosshelpers/`, `bossodbar/`, `fiendbars/`, `killfloat/` on the served
     pages), including Yunalesca's three forms and the form transition clips. Port ideas and look, not ImGui code.
+
+## Multiplayer (notes from ffx-multiplayer, not started here)
+
+- **PvP opponent record v2** (ffx-multiplayer, 2026-12-06, branch `pvp-duel` 9f87979): challenge flag bit 0 marks v2;
+  decline reason 8 = UpdateNeeded; each record carries the owner's synced grid sums and owned gear (at most 16 weapons
+  and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
+  before a duel). Vectors: `docs/pvp-vectors.json` on `pvp-duel` (sha256 5ed4ee64c4fa3224). Nothing to do until FFXU
+  builds a multiplayer client; read their step-3 notes then.
