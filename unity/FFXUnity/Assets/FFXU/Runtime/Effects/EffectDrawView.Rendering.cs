@@ -121,7 +121,7 @@ namespace FFXU.Runtime.Effects
             get
             {
                 // as ClassicEffect draws them: lerp(start, capture, weight) while blending (a check's copy; not drawn)
-                if (!_blend.Blending) return Capture.Positions;
+                if (!_blend.Blending || !_startsUploaded) return Capture.Positions;
                 float t = BlendWeight;
                 Grow(ref _drawnForChecks, Capture.VertexCount);
                 for (int i = 0; i < Capture.VertexCount; i++)
@@ -203,6 +203,7 @@ namespace FFXU.Runtime.Effects
         private void UploadBlended(float alpha)
         {
             _uploadedAlpha = Mathf.Clamp01(alpha);
+            _startsUploaded = true;
             _blend.Starts(Capture);
             Sanitise(_blend.StartPositions, Capture.VertexCount);
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts,
@@ -213,7 +214,10 @@ namespace FFXU.Runtime.Effects
         /// Lane B27: how far this drawn frame is between the capture before and the one shown (ClassicEffect's
         /// <c>_ffx_fx_t</c>, set before the effects are drawn): 1, the capture as it is, unless a capture is blended.
         /// </summary>
-        internal float BlendWeight => _blend.Blending ? _uploadedAlpha : 1f;
+        internal float BlendWeight => _blend.Blending && _startsUploaded ? _uploadedAlpha : 1f;
+        // whether the mesh holds the shown capture's blend starts: a blended capture that draws nothing (every draw
+        // waiting on its texture, say) returns from Build before UploadBlended, and its weight is not the last one's
+        private bool _startsUploaded;
         private static readonly int FxWeightId = Shader.PropertyToID("_ffx_fx_t");
         /// <summary>Sets <c>_ffx_fx_t</c> for this frame's draws (the main thread, once a drawn frame, whatever Tick did).</summary>
         internal void SetBlendWeight() => Shader.SetGlobalFloat(FxWeightId, BlendWeight);
@@ -237,6 +241,7 @@ namespace FFXU.Runtime.Effects
         private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
             _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
+            _startsUploaded = false;
             int used = 0, drawn = 0, textured = 0;
             Grow(ref _indices, Capture.IndexCount);
             for (int i = 0; i < Capture.Draws.Count; i++)

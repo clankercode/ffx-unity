@@ -71,6 +71,10 @@ namespace FFXU.Runtime.Effects
             ClothCpu.Add((float)((end-mid)/(double)Stopwatch.Frequency));
             _test?.Tick(host, world);
         }
+        // lane B27: ClassicEffect's _ffx_fx_t is a global (Unity's unset default is 0) and only LateUpdate sets it: a
+        // runtime that stops ticking (disabled, destroyed) must not leave a later frame drawing a blend's start
+        private void OnEnable() => EffectDrawView.SetBlendWeight(1);
+        private void OnDisable() => EffectDrawView.SetBlendWeight(1);
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
