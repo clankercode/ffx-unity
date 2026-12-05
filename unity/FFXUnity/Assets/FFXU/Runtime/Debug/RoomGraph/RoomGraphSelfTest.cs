@@ -20,7 +20,7 @@ namespace FFXU.Runtime.DebugTools
     /// <para>With <c>--graph-keys</c>: exercises keyboard-only selection (arrows to a known neighbour), zoom, opening the
     /// card (Enter), walking rows to Warp, checking Warp offered or refused with reason, and closing with Esc twice.</para>
     /// <para>With <c>--graph-pad</c>: exercises the same path plus right-stick pan, trigger zoom, Fit (West), and Current
-    /// (R3) using a virtual <see cref="Gamepad"/>, verifying pad hint glyphs.</para>
+    /// (RB) using a virtual <see cref="Gamepad"/>, verifying pad hint glyphs.</para>
     /// </summary>
     [DefaultExecutionOrder(1110)]
     internal sealed class RoomGraphSelfTest : MonoBehaviour
@@ -442,10 +442,14 @@ namespace FFXU.Runtime.DebugTools
 
             yield return TapPad(GamepadButton.West); // Fit all
             float fitZoom = graph.Zoom;
-            yield return TapPad(GamepadButton.RightStick); // Centre on current
+            yield return TapPad(GamepadButton.RightShoulder); // Centre on current (RB/R1; R3 is the room map's)
             if (graph.CursorMap != currentMap)
-            { Finish(false, $"R3 did not centre/select current map {currentMap} (got {graph.CursorMap})"); yield break; }
-            Say($"ok   pad pan/zoom/fit({fitZoom:F2})/R3({graph.Zoom:F2}) verified");
+            { Finish(false, $"RB did not centre/select current map {currentMap} (got {graph.CursorMap})"); yield break; }
+            // Review B72: the graph's pad keys must not open the room map under it (R3 is the room map's toggle, which
+            // the room map reads whoever holds the input). Seen only with --minimap=on: automated runs switch it off.
+            if (RoomMap.MapView.Instance is { } roomMap && roomMap.State.HoldsGame)
+            { Finish(false, "a room graph pad key opened the room map under it"); yield break; }
+            Say($"ok   pad pan/zoom/fit({fitZoom:F2})/RB current({graph.Zoom:F2}) verified");
 
             // Move back to neighbour via left stick (negate screen Y for pad stick Y).
             Vector2 stickDir = new Vector2(pick.Dir.x, -pick.Dir.y);
@@ -501,7 +505,7 @@ namespace FFXU.Runtime.DebugTools
             if (host.View.Current is not { World: { PlayerControl: true } })
             { Finish(false, "game did not have player control after pad close"); yield break; }
 
-            Finish(true, $"graph-pad: {currentMap} -> {pick.TargetMap}, right-stick pan, trigger zoom, X fit, R3 current, card Warp (offered={warpOffered}), B x2 closed with control");
+            Finish(true, $"graph-pad: {currentMap} -> {pick.TargetMap}, right-stick pan, trigger zoom, X fit, RB current, card Warp (offered={warpOffered}), B x2 closed with control");
         }
 
         private static double Mean(List<double> v)

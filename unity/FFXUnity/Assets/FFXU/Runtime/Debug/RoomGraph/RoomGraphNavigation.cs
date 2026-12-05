@@ -241,7 +241,7 @@ namespace FFXU.Runtime.DebugTools
             string east = ButtonGlyphs.PadName(0x2000, ps);
             string west = ButtonGlyphs.PadName(0x4000, ps);
             string north = ButtonGlyphs.PadName(0x8000, ps);
-            string r3 = ButtonGlyphs.PadName(0x80, ps);
+            string rb = ButtonGlyphs.PadName(0x200, ps);
             string l2 = ButtonGlyphs.Label(GameButton.L2, device);
             string r2 = ButtonGlyphs.Label(GameButton.R2, device);
 
@@ -253,7 +253,7 @@ namespace FFXU.Runtime.DebugTools
                 RoomGraphInputState.Search =>
                     $"D-pad/L-stick: matches    {south}: jump    {east}: cancel",
                 _ =>
-                    $"L-stick/D-pad: select    R-stick: pan    {l2}/{r2}: zoom    {south}: card    {north}: search    {west}: fit    {r3}: current    {east}: close",
+                    $"L-stick/D-pad: select    R-stick: pan    {l2}/{r2}: zoom    {south}: card    {north}: search    {west}: fit    {rb}: current    {east}: close",
             };
         }
     }

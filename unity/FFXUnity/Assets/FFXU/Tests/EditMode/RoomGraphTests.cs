@@ -674,10 +674,10 @@ namespace FFXU.Tests
             Assert.That(kbSearch, Does.Contain("↑↓: matches").And.Contain("Enter: jump").And.Contain("Esc: cancel"));
 
             string xboxGraph = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Xbox);
-            Assert.That(xboxGraph, Does.Contain("LT/RT: zoom").And.Contain("A: card").And.Contain("Y: search").And.Contain("X: fit").And.Contain("RS: current").And.Contain("B: close"));
+            Assert.That(xboxGraph, Does.Contain("LT/RT: zoom").And.Contain("A: card").And.Contain("Y: search").And.Contain("X: fit").And.Contain("RB: current").And.Contain("B: close"));
 
             string psGraph = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.PlayStation);
-            Assert.That(psGraph, Does.Contain("L2/R2: zoom").And.Contain("×: card").And.Contain("Δ: search").And.Contain("□: fit").And.Contain("R3: current").And.Contain("○: close"));
+            Assert.That(psGraph, Does.Contain("L2/R2: zoom").And.Contain("×: card").And.Contain("Δ: search").And.Contain("□: fit").And.Contain("R1: current").And.Contain("○: close"));
 
             string psCard = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.PlayStation, hasEntrancePicker: true);
             Assert.That(psCard, Does.Contain("×: apply").And.Contain("○: back").And.Contain("←→: entrance"));

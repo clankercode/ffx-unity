@@ -675,8 +675,10 @@ namespace FFXU.Runtime.DebugTools
                 SyncCursorHoverCard();
             }
 
+            // RB (R1), not R3: R3 is the room map's toggle (FfxuKeys RoomMap), and the room map reads it without
+            // asking who holds the input, so R3 here also opened the room map under the graph (review B72).
             bool center = kb != null && kb.cKey.wasPressedThisFrame
-                || gp != null && gp.rightStickButton.wasPressedThisFrame;
+                || gp != null && gp.rightShoulder.wasPressedThisFrame;
             if (center)
             {
                 CenterOnCurrentOrFit();
