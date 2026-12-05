@@ -18,6 +18,14 @@ const MSG_BANK: u32 = 0x0132_6b82;
 const MSG_WINDOWS: u32 = 0x0132_6d70;
 const MSG_NONE: u32 = 0x0132_5b74;
 const MSG_VARS: u32 = 0x0186_9ab0;
+/// `g_MsgTable` (`0x0186_8a90`): per-window selection / number-entry records
+/// (`+1` armed state 1, `+2` i8 cursor column, `+5` i8 digit count, `+0xc` value;
+/// `TODrawSelectCursor` / `TOFuncPadMessageInputValue`).
+const MSG_TABLE: u32 = 0x0186_8a90;
+/// Synthetic 2-byte `0x10` markers emitted around the selected digit of an
+/// active number-entry window (`{10:5e}D{10:5f}`), rendered by `MessageView`.
+const DIGIT_CURSOR_BEGIN: [u8; 2] = [0x10, 0x5e];
+const DIGIT_CURSOR_END: [u8; 2] = [0x10, 0x5f];
 // These two words are never read through the actual guest arena.
 const SCRATCH: u32 = 0xffff_ff00;
 const MAX_SOURCE: u32 = 2048;
@@ -160,16 +168,73 @@ const ALBHED_OUT: u32 = SCRATCH + 0x40;
 /// Where it hands the port the character to translate.
 const ALBHED_IN: u32 = SCRATCH + 0x60;
 
-/// An Al Bhed window's text as the game draws it (lane B29): each character
+/// Game colour codes matching `TODrawMessageText_008dea40` (`ffx-menu/src/m5m_k.rs`),
+/// `TODrawMessageWaitNamesp` (`ffx-glue-other/src/h4b_h.rs`) and
+/// `TODrawMovieMessageWaitNamesp` (`ffx-system/src/m5b_menu.rs`) for Al Bhed
+/// windows (`+0x10 == 0x4000`): `pen + 0x1b = 0x60` (colour 0, the plain face)
+/// for untranslated/Al Bhed glyphs (`TOConvAlbhedWord` 0 or 1), and `0x56`
+/// (colour 6) for known letters (result 2) and macros. `TOSetDrawInfo` turns
+/// `{0a:a1}` into 0x60 and `{0a:97}` into 0x56 (low nibble minus 1, high
+/// nibble minus 4); the colour is the font sheet's column the low nibble
+/// picks (`TOGetTextureName`), the same colour 6 the game's own text uses
+/// around each Al Bhed Primer letter.
+const ALBHED_COLOR_UNTRANSLATED: [u8; 2] = [0x0a, 0xa1];
+const ALBHED_COLOR_KNOWN: [u8; 2] = [0x0a, 0x97];
+
+/// Optional self-check override (`--albhed-test-mask=HEX`, only active alongside
+/// `--selftest-albhed`): shadows `ALBHED_KNOWN` inside the read-only overlay so
+/// a live check can capture partial-primer colour runs without writing to guest memory.
+fn albhed_test_override() -> Option<(Option<u32>, Option<i32>)> {
+    static OVERRIDE: std::sync::OnceLock<Option<(Option<u32>, Option<i32>)>> =
+        std::sync::OnceLock::new();
+    *OVERRIDE.get_or_init(|| {
+        let mut selftest = false;
+        let mut mask = None;
+        let mut switch = None;
+        for arg in std::env::args() {
+            if arg == "--selftest-albhed" {
+                selftest = true;
+            } else if let Some(val) = arg.strip_prefix("--albhed-test-mask=") {
+                let hex = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")).unwrap_or(val);
+                mask = u32::from_str_radix(hex, 16).ok().map(|m| m & ALL_LETTERS);
+            } else if let Some(val) = arg.strip_prefix("--albhed-test-switch=") {
+                switch = val.parse::<i32>().ok();
+            }
+        }
+        if selftest && (mask.is_some() || switch.is_some()) {
+            Some((mask, switch))
+        } else {
+            None
+        }
+    })
+}
+
+/// An Al Bhed window's text as the game draws it (lane B29/B47): each character
 /// (a group-4 code: one byte, or the two- and three-byte `4` and kana forms)
 /// through `TOConvAlbhedWord` (ffx-rust's `tolib::to_conv_albhed_word`, the
 /// game's tables and the known letters read live), as `TOGetMessageWH`, the
-/// choice layout and `TODrawMovieMessageWaitNamesp` do for a window whose
-/// `+0x10` is 0x4000. Control codes and macros (names, numbers) stay as they
-/// are: the game draws a macro's text through `TODrawChangeMacro2`, which
-/// does not translate.
+/// choice layout and `TODrawMessageText` do for a window whose `+0x10` is
+/// 0x4000. Control codes stay as they are; expanding macros (names, numbers)
+/// are not translated and use the game's known-letter colour (`0x56`). Known
+/// letters (`TOConvAlbhedWord` == 2) are marked with `{0a:97}` (`pen + 0x1b = 0x56`)
+/// and untranslated/Al Bhed glyphs (0 or 1) return to `{0a:a1}` (`0x60`).
 fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
+    if let Some((mask, switch)) = albhed_test_override() {
+        if let Some(m) = mask {
+            mem.write_bytes(ALBHED_KNOWN, &m.to_le_bytes());
+            if switch.is_none() {
+                mem.write_bytes(ALBHED_SWITCH, &0i32.to_le_bytes());
+            }
+        }
+        if let Some(s) = switch {
+            mem.write_bytes(ALBHED_SWITCH, &s.to_le_bytes());
+        }
+    }
+    let mut out = Vec::with_capacity(bytes.len() + 16);
+    // The colour the markup is in: Some(true) the known colour, Some(false) the plain one, None after a colour code
+    // of the text's own (the game sets the pen again at every letter of an Al Bhed window, so such a code never
+    // colours a letter: the next letter states its colour whatever it is).
+    let mut known_color = Some(false);
     let mut i = 0;
     while i < bytes.len() {
         let n = msg::skip_code(|j| bytes.get(i + j as usize).copied().unwrap_or(0)) as usize;
@@ -178,9 +243,19 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
         }
         let code = &bytes[i..i + n];
         i += n;
+        let grp = msg::group(u32::from(code[0]));
         // (a run of 0x47, the dash, is one code to TOSkipCode but no letter in any language: kept whole, not
         // shortened to the one character the conversion writes)
-        if msg::group(u32::from(code[0])) != 4 || matches!(code[0], 5 | 6 | 0x0c | 0x0f | 0x11 | 0x24..=0x2b | 0x47) {
+        if grp != 4 || matches!(code[0], 5 | 6 | 0x0c | 0x0f | 0x11 | 0x24..=0x2b | 0x47) {
+            if code[0] == 0x0a && code.len() == 2 {
+                known_color = None;
+            } else if grp == 3 && !matches!(code[0], 0x14 | 0x15 | 0x18) {
+                // Macros (character names, numbers) draw in colour 0x56 in Al Bhed windows.
+                if known_color != Some(true) {
+                    out.extend_from_slice(&ALBHED_COLOR_KNOWN);
+                    known_color = Some(true);
+                }
+            }
             out.extend_from_slice(code);
             continue;
         }
@@ -189,10 +264,22 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
         input[..n.min(3)].copy_from_slice(&code[..n.min(3)]);
         mem.write_bytes(ALBHED_IN, &input);
         mem.write_bytes(ALBHED_OUT, &[0; 4]);
-        to::to_conv_albhed_word(mem, ALBHED_IN, ALBHED_OUT, call);
+        let status = to::to_conv_albhed_word(mem, ALBHED_IN, ALBHED_OUT, call);
         let mut converted = [0u8; 4];
         mem.read_overlay(ALBHED_OUT, &mut converted);
         let len = converted.iter().position(|&b| b == 0).unwrap_or(4);
+        // Spaces (0x3a) carry no ink; keeping the current colour run avoids splitting tags between known words.
+        if code != [0x3a] {
+            let want_known = status == 2;
+            if known_color != Some(want_known) {
+                out.extend_from_slice(if want_known {
+                    &ALBHED_COLOR_KNOWN
+                } else {
+                    &ALBHED_COLOR_UNTRANSLATED
+                });
+                known_color = Some(want_known);
+            }
+        }
         if len == 0 {
             out.extend_from_slice(code);
         } else {
@@ -200,6 +287,24 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Selected digit column (0-based from the left) of an active number-entry
+/// message window (`TODrawSelectCursor`, `ffx-glue-other/src/h4b_c.rs`):
+/// `g_MsgWindows[window] +0x1c == 2` and `g_MsgTable[window] +1 == 1`.
+/// Reading through `Overlay` records cache dependencies so moving the cursor
+/// with Left/Right or confirming invalidates `TextCache`.
+fn number_entry_cursor(mem: &Overlay<'_>, window: u32) -> Option<usize> {
+    let msg_win: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
+    if msg_win == 0 || mem.read::<u16>(msg_win + 0x1c) != 2 {
+        return None;
+    }
+    let sel: u32 = mem.read(MSG_TABLE + window * 4);
+    if sel == 0 || mem.read::<u8>(sel + 1) != 1 {
+        return None;
+    }
+    let col: i8 = mem.read(sel + 2);
+    usize::try_from(col).ok()
 }
 
 fn expand(
@@ -241,6 +346,20 @@ fn expand(
                 && let Some(replacement) = read_game_text(mem, at, MAX_SOURCE)
                 && replacement != code
             {
+                if c == 0x10
+                    && (0x50..=0x57).contains(&arg)
+                    && depth == 0
+                    && let Some(col) = number_entry_cursor(mem, window)
+                    && col < replacement.len()
+                    && out.len() + replacement.len() + 4 <= MAX_OUTPUT
+                {
+                    out.extend_from_slice(&replacement[..col]);
+                    out.extend_from_slice(&DIGIT_CURSOR_BEGIN);
+                    out.push(replacement[col]);
+                    out.extend_from_slice(&DIGIT_CURSOR_END);
+                    out.extend_from_slice(&replacement[col + 1..]);
+                    continue;
+                }
                 expand(mem, window, &replacement, depth + 1, budget, out);
                 continue;
             }
@@ -447,11 +566,20 @@ pub(crate) struct WindowFrame {
     pub(crate) known: bool,
     pub(crate) kind: i16,
     pub(crate) state: u16,
+    /// Anchor from `g_MsgWindows[i] +0x18` (0 top-left, 1 bottom-left,
+    /// 2 top-right, 3 bottom-right, 4 centre; `TOSetMessageWindowPosition`).
+    pub(crate) anchor: u16,
     /// How much of the window the game draws: the drawn rectangle's area
     /// over the rectangle's (0..=1).
     pub(crate) openness: f32,
     /// An Al Bhed window (`g_MsgWindows[i] +0x10` is 0x4000).
     pub(crate) albhed: bool,
+    /// Requested position from `g_MsgWindows[i] +0x14/+0x16`.
+    pub(crate) pos_x: i16,
+    pub(crate) pos_y: i16,
+    /// The TO window's full rectangle `(x0, y0, x1, y1)` in PS2 512x416
+    /// screen coordinates (`g_Windows[i] +0x28..=+0x34`).
+    pub(crate) rect: [f32; 4],
 }
 
 /// The Al Bhed letters in effect: bit `n` the `n`th letter of the alphabet
@@ -488,6 +616,11 @@ fn window_frame(mem: &Overlay<'_>, window: u32) -> WindowFrame {
     let message: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
     if message != 0 && mapped(message, 0x12) {
         frame.albhed = mem.read::<u16>(message + 0x10) == 0x4000;
+        if mapped(message, 0x1a) {
+            frame.pos_x = mem.read(message + 0x14);
+            frame.pos_y = mem.read(message + 0x16);
+            frame.anchor = mem.read(message + 0x18);
+        }
     }
     let w: u32 = mem.read(TO_WINDOWS + window * 4);
     if w == 0 || !mapped(w, 0x58) || mem.read::<u16>(w) == 0 {
@@ -501,6 +634,7 @@ fn window_frame(mem: &Overlay<'_>, window: u32) -> WindowFrame {
         return frame;
     };
     frame.known = true;
+    frame.rect = rect;
     frame.openness = match frame.state {
         2 => 1.0,
         1 | 3 => share,
@@ -572,8 +706,14 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
             *frame = window_frame(&mem, u32::from(m.window));
         }
     }
-    let switch: i32 = mem.read(ALBHED_SWITCH);
-    text.albhed_letters = albhed_letters(switch, mem.read(ALBHED_KNOWN));
+    let (switch, known) = match albhed_test_override() {
+        Some((mask, sw)) => (
+            sw.unwrap_or_else(|| if mask.is_some() { 0 } else { mem.read(ALBHED_SWITCH) }),
+            mask.unwrap_or_else(|| mem.read(ALBHED_KNOWN)),
+        ),
+        None => (mem.read(ALBHED_SWITCH), mem.read(ALBHED_KNOWN)),
+    };
+    text.albhed_letters = albhed_letters(switch, known);
     text.albhed_forced = matches!(switch, -1 | 1);
     if !snapshot.messages.is_empty() {
         let bank = u32::from(mem.read::<i8>(MSG_BANK).clamp(0, 1) as u8);
