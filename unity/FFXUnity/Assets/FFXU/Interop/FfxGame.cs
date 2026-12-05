@@ -261,6 +261,10 @@ namespace FFXU.Interop
         public void SetWindow(Vector2Int size, Vector2Int screen, Vector2Int origin) =>
             ffxu_set_window(_game, new Vec2i(size.x, size.y), new Vec2i(screen.x, screen.y), new Vec2i(origin.x, origin.y));
         public void SetFocus(bool focused) => ffxu_set_focus(_game, Bit(focused));
+        /// <summary>Lane B69: the window is minimized (the game's own draw work stops from the next update; the game runs on).</summary>
+        public bool SetHidden(bool on) => _game != IntPtr.Zero && ffxu_set_hidden(_game, Bit(on)) != 0;
+        /// <summary>Lane B69: the hidden flag's state as JSON (asked, frame, frames, fills, meshes, shadows).</summary>
+        public string HiddenState => _game == IntPtr.Zero ? "" : ReadText((b, n) => ffxu_hidden_state(_game, b, n));
         public void SetPollPads(bool on) => ffxu_set_poll_pads(_game, Bit(on));
         public void PadState(int index, in PadState state) => ffxu_pad_state(_game, index, state);
         public void PadRemoved(int index) => ffxu_pad_removed(_game, index);
