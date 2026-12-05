@@ -221,6 +221,8 @@ namespace FFXU.Runtime.DebugTools
             if (searchRes.Count == 0 || searchRes[0].Map != currentMap)
             { Finish(false, $"search by current map {currentMap} failed"); yield break; }
 
+            if (GameSettings.Flag("graph-pad") || GameSettings.Flag("graph-keys"))
+                Say(ArrowReachability(layout, currentMap));
             if (GameSettings.Flag("graph-pad"))
             {
                 yield return RunPadPath(host, graph, currentMap, shots);
@@ -304,6 +306,54 @@ namespace FFXU.Runtime.DebugTools
                 if (target >= 0) return (c.Dir, c.Arrow, c.Dpad, target);
             }
             return (Vector2.zero, Key.None, GamepadButton.DpadRight, -1);
+        }
+
+        /// <summary>
+        /// Review B72: which rooms the arrows (and the diagonals two keys or the stick give) can reach over the live
+        /// layout: from the start room, and from every room back to it (a room no cone leaves strands the cursor).
+        /// </summary>
+        private static string ArrowReachability(RoomGraphLayoutResult layout, int startMap)
+        {
+            var dirs = new Vector2[8];
+            for (int d = 0; d < 8; d++)
+                dirs[d] = new Vector2(Mathf.Cos(d * 45f * Mathf.Deg2Rad), Mathf.Sin(d * 45f * Mathf.Deg2Rad));
+            var next = new Dictionary<int, List<int>>();
+            var back = new Dictionary<int, List<int>>();
+            foreach (var kv in layout.Positions) { next[kv.Key] = new List<int>(8); back[kv.Key] = new List<int>(8); }
+            int stacked = 0;
+            foreach (var a in layout.Positions)
+            {
+                foreach (var b in layout.Positions)
+                    if (a.Key < b.Key && (a.Value - b.Value).sqrMagnitude < 1e-6f) stacked++;
+                for (int d = 0; d < 8; d++)
+                {
+                    int to = RoomGraphNavigation.PickNearestInDirection(a.Key, layout.Positions, dirs[d]);
+                    if (to >= 0 && !next[a.Key].Contains(to)) { next[a.Key].Add(to); back[to].Add(a.Key); }
+                }
+            }
+            int Reach(Dictionary<int, List<int>> g, List<int>? missing)
+            {
+                var seen = new HashSet<int> { startMap };
+                var queue = new Queue<int>();
+                queue.Enqueue(startMap);
+                while (queue.Count > 0)
+                    foreach (int n in g[queue.Dequeue()])
+                        if (seen.Add(n)) queue.Enqueue(n);
+                if (missing != null)
+                    foreach (var kv in layout.Positions)
+                        if (!seen.Contains(kv.Key)) missing.Add(kv.Key);
+                return seen.Count;
+            }
+            var unreached = new List<int>();
+            var stranded = new List<int>();
+            int forward = Reach(next, unreached);
+            int backward = Reach(back, stranded);
+            unreached.Sort();
+            stranded.Sort();
+            string Few(List<int> v) => v.Count == 0 ? "none" : string.Join(",", v.GetRange(0, Math.Min(12, v.Count)));
+            return $"arrow reachability over {layout.Positions.Count} rooms from #{startMap}: reached {forward} " +
+                $"(unreached {unreached.Count}: {Few(unreached)}), back to it from {backward} " +
+                $"(stranded {stranded.Count}: {Few(stranded)}), stacked pairs {stacked}";
         }
 
         private static IEnumerator WaitForWarpSettle(RoomGraphView graph)
@@ -430,6 +480,40 @@ namespace FFXU.Runtime.DebugTools
             Say($"ok   pad {pick.DpadButton} selected #{pick.TargetMap}; hint='{padGraphHint}'");
             yield return Shot(shots, "graph-pad-selection.png");
             if (_finished) yield break;
+
+            // Review B72: what the main thread allocates a frame with the graph open, idle and while the right stick pans
+            // (the hover card follows the cursor's room then).
+            const int AllocFrames = 60;
+            long idleBytes = 0, panBytes = 0;
+            double panDraw = 0, panLabels = 0;
+            // The managed heap's growth (the player's thread counter and the frame GC recorder both read 0 here); a
+            // collection in the window shows as a drop and is skipped.
+            for (int i = 0; i < 4; i++) yield return null;
+            long last = GC.GetTotalMemory(false);
+            for (int i = 0; i < AllocFrames; i++)
+            {
+                yield return null;
+                long now = GC.GetTotalMemory(false);
+                if (now > last) idleBytes += now - last;
+                last = now;
+            }
+            SendPad(new GamepadState { rightStick = new Vector2(0.5f, 0.25f) });
+            for (int i = 0; i < 4; i++) yield return null;
+            last = GC.GetTotalMemory(false);
+            for (int i = 0; i < AllocFrames; i++)
+            {
+                yield return null;
+                long now = GC.GetTotalMemory(false);
+                if (now > last) panBytes += now - last;
+                last = now;
+                panDraw += graph.LastDrawMs;
+                panLabels += graph.LastLabelSyncMs;
+            }
+            SendPad(new GamepadState());
+            for (int i = 0; i < 3; i++) yield return null;
+            Say($"stick-pan alloc (managed heap growth, whole process, {AllocFrames} frames each): open idle {idleBytes / 1024.0 / AllocFrames:F2} KB/frame, " +
+                $"right-stick pan {panBytes / 1024.0 / AllocFrames:F2} KB/frame (hover card {(graph.HoverCardVisible ? "shown" : "hidden")}); " +
+                $"pan draw mean {panDraw / AllocFrames:F3} ms, labels mean {panLabels / AllocFrames:F3} ms");
 
             // 2. Right stick pan + trigger zoom + West (Fit) + R3 (Current).
             Vector2 panBefore = graph.Pan;
