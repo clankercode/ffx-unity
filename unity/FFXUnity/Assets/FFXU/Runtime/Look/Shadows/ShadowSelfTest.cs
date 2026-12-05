@@ -60,7 +60,7 @@ namespace FFXU.Runtime.Looks
 
         private IEnumerator Watch()
         {
-            _progress = Time.realtimeSinceStartupAsDouble + 120; // the boot and the developer save
+            _progress = Time.realtimeSinceStartupAsDouble + 250; // the boot, the developer save and its opening scene (Run fails at 240 s)
             while (!_finish)
             {
                 if (Time.realtimeSinceStartupAsDouble - _progress > StallSeconds) { Finish(false, $"stuck {StallSeconds:F0} s at: {_where}"); yield break; }
