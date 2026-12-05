@@ -133,4 +133,58 @@ public sealed class AlwaysAtOneTests
         for (int i = 0; i < 7; i++) head.Advance(1 / 60.0, false, 400);
         Assert.That(head.HeadWeight, Is.EqualTo(1));
     }
+    [Test]
+    public void TheHeadNeverGoesBackAndAJumpLandsOnTheNewest()
+    {
+        // the game's pace changes mid-play: x4, then x1, a stall (Esc, a slow-down), then x4 again
+        var head = new AtOnePlayhead();
+        double game = 500;
+        head.Start(game);
+        double last = head.Head;
+        float weight = 1;
+        for (int f = 0; f < 60 * 20; f++)
+        {
+            double pace = f < 300 ? 4 : f < 600 ? 1 : f < 700 ? 0 : 4;
+            game += pace * 30 / 60.0;
+            int jumps = head.Jumps;
+            bool wasFading = head.Fading;
+            head.Advance(1 / 60.0, false, game);
+            if (head.Jumps != jumps)
+            {
+                Assert.That(head.Head, Is.EqualTo(game), "a jump lands on the newest state");
+                Assert.That(head.HeadWeight, Is.EqualTo(0f), "and fades in from nothing");
+            }
+            else
+            {
+                Assert.That(head.Head, Is.GreaterThanOrEqualTo(last), $"frame {f}: no step back");
+                Assert.That(head.Head - last, Is.LessThanOrEqualTo(.5 + 1e-9), $"frame {f}: no burst (30 ticks a second)");
+                if (wasFading) Assert.That(head.HeadWeight, Is.GreaterThanOrEqualTo(weight), $"frame {f}: the fade only goes in");
+            }
+            Assert.That(head.Head, Is.LessThanOrEqualTo(game + 1e-9), "never ahead of the game");
+            last = head.Head; weight = head.HeadWeight;
+        }
+        Assert.That(head.Jumps, Is.GreaterThan(0));
+    }
+
+    [Test]
+    public void TheOldSideOfAFadeGoesOnPlaying()
+    {
+        var head = new AtOnePlayhead();
+        head.Start(0);
+        while (head.Jumps == 0) head.Advance(1 / 60.0, false, 400);
+        double old = head.Old;
+        head.Advance(1 / 60.0, false, 400);
+        Assert.That(head.Old - old, Is.EqualTo(.5).Within(1e-9));
+    }
+
+    [Test]
+    public void StoppedItDoesNotMove()
+    {
+        var head = new AtOnePlayhead();
+        head.Start(10);
+        head.Stop();
+        head.Advance(1, false, 100);
+        Assert.That(head.Head, Is.EqualTo(10));
+        Assert.That(head.HeadWeight, Is.EqualTo(1f));
+    }
 }
