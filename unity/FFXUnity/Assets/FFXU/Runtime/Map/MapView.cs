@@ -18,12 +18,14 @@ namespace FFXU.Runtime.RoomMap
     [DefaultExecutionOrder(150)] // after StateView3D and the game UI
     public sealed class MapView : MonoBehaviour
     {
-        /// <summary>Opens and closes the room map. The game's default bindings leave M free (ffx-rust, platform.md).</summary>
+        /// <summary>The room map's default key (M; the game's default bindings leave it free, ffx-rust, platform.md).
+        /// The key in use is the Controls page's (<see cref="FfxuAction.RoomMap"/>, lane B54).</summary>
         public const Key OpenKey = Key.M;
         /// <summary>The key's name, its DirectInput scan code, and whether the game is kept from seeing it.</summary>
-        public static string OpenKeyName => OpenKey.ToString();
-        public static int? OpenKeyScan => ScanCode.Of(OpenKey);
-        public static bool OpenKeyIsOurs => GameInput.OwnKey(OpenKey);
+        public static Key OpenKeyNow => FfxuKeys.KeyOf(FfxuAction.RoomMap);
+        public static string OpenKeyName => FfxuKeys.KeyName(OpenKeyNow);
+        public static int? OpenKeyScan => ScanCode.Of(OpenKeyNow);
+        public static bool OpenKeyIsOurs => GameInput.OwnKey(OpenKeyNow);
         public static MapView? Instance { get; private set; }
         /// <summary>
         /// The room map is up (or still holding the keys that closed it): it owns Escape and Back, so other
@@ -513,7 +515,7 @@ namespace FFXU.Runtime.RoomMap
             var k = Keyboard.current;
             var pad = Gamepad.current;
             bool focused = host.Focused; // a key pressed in the window counts as focus (GameHost)
-            bool toggle = focused && (k != null && k[OpenKey].wasPressedThisFrame || pad != null && pad.rightStickButton.wasPressedThisFrame);
+            bool toggle = focused && (FfxuKeys.Pressed(k, FfxuAction.RoomMap) || pad != null && pad.rightStickButton.wasPressedThisFrame);
             bool back = focused && (k != null && (k.escapeKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame || k.xKey.wasPressedThisFrame)
                 || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame)
                 || UI.PcMenuRouting.MouseBack);
@@ -521,7 +523,7 @@ namespace FFXU.Runtime.RoomMap
             else if (_state.HoldsGame && (toggle || back)) _state.Close();
             else if (!_state.HoldsGame && toggle) _state.Open();
             // the player's keys, mouse and pad go to the room map, not to the game, until the closing keys are let go
-            bool held = k != null && (k[OpenKey].isPressed || k.escapeKey.isPressed || k.backspaceKey.isPressed || k.xKey.isPressed)
+            bool held = k != null && (FfxuKeys.Held(k, FfxuAction.RoomMap) || k.escapeKey.isPressed || k.backspaceKey.isPressed || k.xKey.isPressed)
                 || pad != null && (pad.buttonEast.isPressed || pad.startButton.isPressed || pad.rightStickButton.isPressed);
             _holding = !_state.Active && _captured && held;
             bool capture = _state.Active || _holding;

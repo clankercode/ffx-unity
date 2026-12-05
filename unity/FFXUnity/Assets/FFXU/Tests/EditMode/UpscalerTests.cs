@@ -136,10 +136,19 @@ namespace FFXU.Tests
             Assert.That(UpscaleSettings.MovieTargetSize(2560, 1080), Is.EqualTo(new Vector2Int(1920, 1080)));
             // 4:3 (1600x1200) fits 1600x900 inside.
             Assert.That(UpscaleSettings.MovieTargetSize(1600, 1200), Is.EqualTo(new Vector2Int(1600, 900)));
+            // Windowed 1861x1024 rounds to 1820x1024 (matching MovieView.Resize for 1:1 presentation).
+            Assert.That(UpscaleSettings.MovieTargetSize(1861, 1024), Is.EqualTo(new Vector2Int(1820, 1024)));
 
             Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 1920, 1080), Is.True);
             Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 1280, 720), Is.False);
             Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 640, 360), Is.False);
+
+            // Anime4K stops at 2x when target matches 2*src exactly, and resamples otherwise.
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(1280, 720, 2560, 1440), Is.False);
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(960, 540, 1920, 1080), Is.False);
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(1280, 720, 1920, 1080), Is.True);
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(1440, 810, 1920, 1080), Is.True);
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(1280, 720, 3840, 2160), Is.True);
         }
 
         [Test]
@@ -173,10 +182,40 @@ namespace FFXU.Tests
             for (int phase = 0; phase < NisConstants.PhaseCount; phase++)
             {
                 float sum = 0f;
+                float usmSum = 0f;
                 for (int i = 0; i < 6; i++)
+                {
                     sum += NisConstants.CoefScale[phase * NisConstants.FilterStride + i];
+                    usmSum += NisConstants.CoefUsm[phase * NisConstants.FilterStride + i];
+                }
                 Assert.That(sum, Is.EqualTo(1.0f).Within(0.01f), $"phase {phase} scale sum");
+                Assert.That(usmSum, Is.EqualTo(0.0f).Within(0.01f), $"phase {phase} USM sum (DC-neutral)");
             }
+
+            // Phase symmetry: phase p and phase (64 - p) must be exact mirrors so subpixel filtering has no bias.
+            for (int phase = 1; phase < NisConstants.PhaseCount / 2; phase++)
+            {
+                int mirror = NisConstants.PhaseCount - phase;
+                for (int i = 0; i < 6; i++)
+                {
+                    Assert.That(
+                        NisConstants.CoefScale[phase * NisConstants.FilterStride + i],
+                        Is.EqualTo(NisConstants.CoefScale[mirror * NisConstants.FilterStride + (5 - i)]).Within(1e-5f),
+                        $"CoefScale symmetry phase {phase} tap {i}");
+                    Assert.That(
+                        NisConstants.CoefUsm[phase * NisConstants.FilterStride + i],
+                        Is.EqualTo(NisConstants.CoefUsm[mirror * NisConstants.FilterStride + (5 - i)]).Within(1e-5f),
+                        $"CoefUsm symmetry phase {phase} tap {i}");
+                }
+            }
+
+            // Tile sampling alignment (lane B55): kShift must be -1.5 so tile[px + 2] hits texel center (floor(src) + 0.5)
+            // with zero offset against SamplePerceptual((src + 0.5) * _kSrcNorm).
+            Assert.That(NisConstants.TileShift, Is.EqualTo(-1.5f).Within(1e-6f));
+            int srcBlockStart = 10;
+            int px = 3; // floor(src) == 13
+            Assert.That(NisConstants.TileSampleCoord(srcBlockStart, px + 2), Is.EqualTo(13.5f).Within(1e-6f));
+            Assert.That(NisConstants.TileSampleCoord(srcBlockStart, px + 3), Is.EqualTo(14.5f).Within(1e-6f));
 
             var cfg = NisConstants.Compute(1280, 720, 1920, 1080, 0.5f);
             Assert.That(cfg.ScaleX, Is.EqualTo(1280f / 1920f).Within(1e-6f));

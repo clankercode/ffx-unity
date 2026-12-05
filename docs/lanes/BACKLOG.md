@@ -5,6 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **Far less CPU and GPU while minimized or in the background** (owner, 2026-12-06 02:20: "i have a minimized
+  version of FFXU atm and it is using 75% of a core and i think still rendering at 90fps. When minimized, the game
+  client should use significantly fewer resources. It can lower fps, render at lower resolution, etc."). Cause:
+  `runInBackground` is on and nothing lowers `Application.targetFrameRate` when the window is hidden. Lane B61
+  `background-power` (Opus high, brief `docs/lanes/briefs/B61-background-power.md`, started 02:22): a window-state
+  signal (minimized/hidden vs unfocused vs focused), a throttle that keeps the game's clock and sound running,
+  Settings › Display › "In the background" (Save power by default), and before/after CPU and GPU numbers.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
@@ -120,6 +127,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      back to the id in hex for any id with no name. Treat the game's empty ids as blank rows (not selectable),
      and keep the hex fallback for development builds only.
   **Group with:** the CTB framing and Overdrive items above (one battle-UI lane after agy1's `battle-ui-3`).
+- **Battle subtitle overlaps the party panel** (review of B47, 2026-12-06). At 1280×720 the bottom-centre
+  battle subtitle's right edge overlaps FFXU's party panel by about 25 px. It is drawn on top and stays readable.
+  Not a placement bug. A battle-HUD follow-up: shorten or inset the subtitle so it clears the panel at 16:9.
 - **Battle status lines are not shown** (owner, 2026-12-04: "Stole Grenade" never appears). The game shows a
   one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
   Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
@@ -177,10 +187,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
 - **The field menu's backdrop may flash for one frame when it closes** (review of B50 results-glass, 2026-12-05).
-  `FieldMenuBackdrop.cs:47` gives its layer the `.ui-dimmer` class; when the fade ends, `PcMenuBackdrop.SetDim(-1)`
-  clears the inline colour and the stylesheet's 0.68 dim shows for a frame before the layer goes. B50 fixed the same
-  flash on the results (3d27499: the layer positioned inline, no class dim). Check with a 60 fps clip of the game's
-  menu (V) closing; fix the same way if it flashes. Small.
+  Checked by B56 `menu-flash` (2026-12-06): it does not. The layer goes off screen in the same update the menu
+  closes, before the fade ends, so the class dim never shows. Glass, Blur and Dim, 60 fps, no flash. No code change.
 - **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
   Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
   - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
@@ -354,10 +362,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
   `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
   counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:49); the
-  Skip FMV button below waits for sphere-grid, which edits `CutsceneSkip.cs`.
+  Skip FMV button is lane B60 (a new file; it does not edit `CutsceneSkip.cs`).
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
+  **Landed 06c3704** (lane B60, `Runtime/UI/SkipFmvButton.cs`, `--skip-fmv=on|off`, owner check 53). Left: the
+  Settings › Graphics row, once controls-extra (B54) has landed its `OptionsPanel.cs` changes:
+  `Choice(GraphicsPage, "Skip FMV button", () => OnOff(Run().SkipFmvButton), _ => _prefs.SkipFmvButton =
+  !_prefs.SkipFmvButton, "skip-fmv");`
 - **Always 1×: flickering lights and other animations that look wrong sped up** (owner, 2026-12-05 evening: "light
   flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it
   at 1x. We'll group some animations into this 'always 1x' bucket, too, as we find them"). One list in the code of
@@ -498,11 +510,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## Effects
 
-- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). The texture the
-  game lays over the whole screen underwater (in battles and some cutscenes, Baaj with the Sahagin) goes, replaced by
-  a modern underwater look of our own: caustics on the world, depth fog and colour falling off with distance, light
-  shafts, particles drifting, a gentle refraction wobble. Both looks keep the game's (Classic keeps the overlay).
-  Supersedes "The underwater battle overlay stutters at high fps" below. Test with the owner's save 30
+- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
+  2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
+  draws our water (fog starts at 6 m). Classic and Off keep the game's. Owner check 52. Left: cost self-test recorded
+  the frame gap, not main-thread work; other scenes' overlay ids (S.S. Liki, Moonflow, Via Purifico, Gagazet); a
+  lighter Besaid fight; gate `--underwater-debug` on a dev build. Test with the owner's save 30
   (`.scratch/owner-2026-12-05/baaj-underwater/`).
 - **Every 3D animation smooth, never stepping at the game's 30 Hz** (owner, 2026-12-05: "ALL 3d animations like
   that should be converted / handled in a proper modern way"). Example: the rocks that fall in Baaj before the
@@ -639,6 +651,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
   no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
   keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
+  **Landed 1458816** (owner check 50). Left from its review: R6's foliage and grass shaders don't mirror
+  `FFXU_SHADOWS` yet (lane R9 `flora` owns those files now); `luca06`'s shadow wasn't pictured (no player control
+  there); the Kilika walk self-check failed at (0,0,0) while the room shot passed; OpenGL Core cost wasn't measured.
   **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
   quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
@@ -716,3 +731,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     "Hpbars" section of its `docs/control/control-mod.md`, and the owner's galleries with their picks
     (`ff33/epic-bossbar/`, `multiboss/`, `bosshelpers/`, `bossodbar/`, `fiendbars/`, `killfloat/` on the served
     pages), including Yunalesca's three forms and the form transition clips. Port ideas and look, not ImGui code.
+
+## Multiplayer (notes from ffx-multiplayer, not started here)
+
+- **PvP opponent record v2** (ffx-multiplayer, 2026-12-06, branch `pvp-duel` 9f87979): challenge flag bit 0 marks v2;
+  decline reason 8 = UpdateNeeded; each record carries the owner's synced grid sums and owned gear (at most 16 weapons
+  and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
+  before a duel). Vectors: `docs/pvp-vectors.json` on `pvp-duel` (sha256 5ed4ee64c4fa3224). Nothing to do until FFXU
+  builds a multiplayer client; read their step-3 notes then.

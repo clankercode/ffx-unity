@@ -162,6 +162,11 @@ namespace FFXU.Runtime.UI.Battle
         public readonly TurnInfo[] Window = new TurnInfo[MaxWindow];
         public bool GearKana;
         /// <summary>
+        /// Under water now (header byte 50, lane R8): <see cref="WaterBattle"/>, <see cref="WaterField"/>,
+        /// <see cref="WaterEvent"/>, <see cref="WaterMap"/>; -1 from a library without it. Read in and out of battles.
+        /// </summary>
+        public int Water = -1;
+        public const int WaterBattle = 1, WaterField = 2, WaterEvent = 4, WaterMap = 8;
         /// Lane B49: the game's target window keys (<c>g_BtlPadOrientation</c>, 0..3; -1 from a library that doesn't
         /// say): 0 and 1 walk the side with Up/Down and swap it with Left/Right, 2 and 3 the other way (<see cref="AimWalk"/>).
         /// </summary>
@@ -185,6 +190,7 @@ namespace FFXU.Runtime.UI.Battle
             PreviewCommand = ActingCommand = 0xffff;
             BattlerCount = TurnCount = Overkills = GearCount = WindowCount = 0;
             GearKana = false;
+            Water = -1;
             CursorType = -1;
             PreviewTargets = ActingTargets = WindowTargets = OverkillAp = 0;
             List.Clear();
@@ -203,6 +209,16 @@ namespace FFXU.Runtime.UI.Battle
         private static int U16(byte[] b, int o) => b[o] | b[o + 1] << 8;
         private static float F32(byte[] b, int o) => BitConverter.ToSingle(b, o);
         private static uint U32(byte[] b, int o) => (uint)(b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24);
+
+        /// <summary>
+        /// Header byte 50 of a view (lane R8): the water bits, or -1 when the bytes are not a view or come from a
+        /// library without them (0 there; set views carry 0x80).
+        /// </summary>
+        public static int WaterOf(byte[] b, int length)
+        {
+            if (length < 52 || U32(b, 0) != 0x56425846 || U16(b, 6) < 52) return -1;
+            return (b[50] & 0x80) == 0 ? -1 : b[50] & 0x7f;
+        }
 
         /// <summary>Reads <paramref name="length"/> bytes of a view; false (and cleared) when they are not one.</summary>
         public bool Parse(byte[] b, int length)
@@ -266,6 +282,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             at += 4 * window;
             GearKana = version >= 2 && b[42] != 0;
+            Water = WaterOf(b, length);
             GearCount = Math.Min(gear, MaxGear);
             for (int k = 0; k < GearCount; k++)
             {

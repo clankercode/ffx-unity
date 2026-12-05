@@ -118,20 +118,154 @@ namespace FFXU.Tests
             BitConverter.GetBytes(77u).CopyTo(bytes, 0);
             BitConverter.GetBytes(0x0102_0304u).CopyTo(bytes, 4);
             bytes[8] = 1;
-            int w = 12 + 3 * 12;
+            int w = 12 + 3 * MessageWindows.WindowStride;
             bytes[w] = 1; bytes[w + 1] = 1;
             BitConverter.GetBytes((short)2).CopyTo(bytes, w + 2);
             BitConverter.GetBytes((ushort)3).CopyTo(bytes, w + 4);
+            BitConverter.GetBytes((ushort)4).CopyTo(bytes, w + 6);
             BitConverter.GetBytes(0.25f).CopyTo(bytes, w + 8);
+            BitConverter.GetBytes((short)256).CopyTo(bytes, w + 12);
+            BitConverter.GetBytes((short)448).CopyTo(bytes, w + 14);
+            BitConverter.GetBytes(80f).CopyTo(bytes, w + 16);
+            BitConverter.GetBytes(340f).CopyTo(bytes, w + 20);
+            BitConverter.GetBytes(432f).CopyTo(bytes, w + 24);
+            BitConverter.GetBytes(396f).CopyTo(bytes, w + 28);
             var windows = new MessageWindows();
             Assert.That(windows.Parse(bytes), Is.True);
             Assert.That(windows.Update, Is.EqualTo(77));
             Assert.That(windows.AlBhedLetters, Is.EqualTo(0x0102_0304u));
             Assert.That(windows.AlBhedForced, Is.True);
             var f = windows.Frames[3];
-            Assert.That((f.Known, f.AlBhed, f.Kind, f.State, f.Openness), Is.EqualTo((true, true, (short)2, (ushort)3, 0.25f)));
+            Assert.That((f.Known, f.AlBhed, f.Kind, f.State, f.Anchor, f.Openness), Is.EqualTo((true, true, (short)2, (ushort)3, (ushort)4, 0.25f)));
+            Assert.That((f.PosX, f.PosY), Is.EqualTo(((short)256, (short)448)));
+            Assert.That((f.RectX0, f.RectY0, f.RectX1, f.RectY1), Is.EqualTo((80f, 340f, 432f, 396f)));
+            Assert.That(f.HasRect, Is.True);
             Assert.That(windows.Frames[2].Known, Is.False);
+            Assert.That(windows.Frames[2].HasRect, Is.False);
             Assert.That(windows.Parse(new byte[10]), Is.False);
+        }
+
+        [Test]
+        public void BattleWindowFramePlacementHonoursTheGamesRectAndAnchor()
+        {
+            var view = new UnityEngine.Vector2(1280, 720);
+            var size = new UnityEngine.Vector2(360, 100);
+            // TODrawAMES_EVJIMAKU: bottom-centred subtitle (anchor 4, rect centred at x=256, near bottom of 512x416)
+            var sub = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 96, 352, 416, 396, 4);
+            Assert.That(sub.x, Is.EqualTo(640 - 180).Within(0.5f), "horizontally centred");
+            Assert.That(sub.y, Is.GreaterThan(550f), "near the bottom, not top-left");
+            Assert.That(sub.y + size.y, Is.LessThanOrEqualTo(view.y - 8 + 0.01f), "clamped inside bottom margin");
+
+            // TODrawAMES_CENTERMES: centred on screen (anchor 4, rect centred at 256, 208)
+            var mid = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 128, 178, 384, 238, 4);
+            Assert.That(mid.x, Is.EqualTo(640 - 180).Within(0.5f));
+            Assert.That(mid.y, Is.EqualTo(360 - 50).Within(0.5f));
+
+            // TODrawAMES with explicit anchors 0..3: TL, BL, TR, BR
+            var tl = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 64, 52, 256, 156, 0);
+            Assert.That(tl.x, Is.EqualTo(64f / 512f * 1280f).Within(0.5f));
+            Assert.That(tl.y, Is.EqualTo(52f / 416f * 720f).Within(0.5f));
+
+            var bl = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 64, 156, 256, 260, 1);
+            Assert.That(bl.x, Is.EqualTo(64f / 512f * 1280f).Within(0.5f));
+            Assert.That(bl.y + size.y, Is.EqualTo(260f / 416f * 720f).Within(0.5f));
+
+            var tr = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 256, 52, 448, 156, 2);
+            Assert.That(tr.x + size.x, Is.EqualTo(448f / 512f * 1280f).Within(0.5f));
+            Assert.That(tr.y, Is.EqualTo(52f / 416f * 720f).Within(0.5f));
+
+            var br = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 256, 156, 448, 260, 3);
+            Assert.That(br.x + size.x, Is.EqualTo(448f / 512f * 1280f).Within(0.5f));
+            Assert.That(br.y + size.y, Is.EqualTo(260f / 416f * 720f).Within(0.5f));
+
+            // Clamping: an edge rect never leaves the viewport (8 px margin)
+            var clamped = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 0, 0, 20, 20, 4);
+            Assert.That(clamped.x, Is.EqualTo(8f));
+            Assert.That(clamped.y, Is.EqualTo(8f));
+        }
+
+        [Test]
+        public void OnlyBattleWindowsWithTheGamesRectThisUpdateArePlacedByIt()
+        {
+            var rect = new MessageWindowFrame { Known = true, RectX0 = 96, RectY0 = 352, RectX1 = 416, RectY1 = 396, Anchor = 4 };
+            // A window not in use this update: its old rect is still in the bytes, but Known is false.
+            var stale = rect; stale.Known = false;
+            // In use, with no rect laid out yet (zeros) or a broken one.
+            var unset = new MessageWindowFrame { Known = true };
+            var nan = rect; nan.RectX1 = float.NaN;
+            var flat = rect; flat.RectY1 = flat.RectY0;
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, rect, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Rect));
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, stale, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point), "stale rect");
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, unset, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point), "unset rect");
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, nan, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point));
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, flat, 1), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point));
+            // A closing window that lost its frame keeps its place; one that never had a frame goes to its point.
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(true, stale, 3), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Keep));
+            // Field, title and chest windows (and --old-message-place) never use the rect, even when the game has one.
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(false, rect, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point), "field");
+            Assert.That(FFXU.Runtime.UI.MessageView.FramePlacement(false, stale, 3), Is.EqualTo(FFXU.Runtime.UI.MessageView.FramePlace.Point));
+        }
+
+        [TestCase(1024, 768)]
+        [TestCase(1280, 720)]
+        [TestCase(2560, 1080)]
+        public void BattleWindowRectScalesFromThe512By416ScreenAtEveryAspect(int width, int height)
+        {
+            var view = new UnityEngine.Vector2(width, height);
+            var size = new UnityEngine.Vector2(width * 0.3f, height * 0.1f);
+            // The tutorial's bottom subtitle: centred on x 256, its bottom edge at 396 of 416
+            var at = FFXU.Runtime.UI.MessageView.AnchorFrame(view, size, 96, 352, 416, 396, 4);
+            Assert.That(at.x + size.x * 0.5f, Is.EqualTo(width * 0.5f).Within(0.5f), "centred");
+            Assert.That(at.y + size.y * 0.5f, Is.EqualTo(374f / 416f * height).Within(0.5f), "rect centre, 416 lines");
+            // The same rect read as 448 lines would sit 7% higher: the 416 scale is the one that keeps it at the bottom
+            Assert.That(at.y + size.y * 0.5f, Is.GreaterThan(374f / 448f * height + 0.05f * height));
+        }
+
+        [Test]
+        public void KnownAlBhedLettersArePinkAndOtherColourCodesKeepTheirColours()
+        {
+            // Colour 6 is the only one this lane changed: its neighbours stay as they were.
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:97}A", 0, -1).Body, Is.EqualTo("<color=#ff8be0>A</color>"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:46}A", 0, -1).Body, Is.EqualTo("<color=#bd9aff>A</color>"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("{0a:48}A", 0, -1).Body, Is.EqualTo("<color=#b6bdc9>A</color>"));
+            // The game's own primer line: the letter in colour 6, back to colour 0 after it.
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("Found {0a:97}X{0a:41}!", 0, -1).Body, Is.EqualTo("Found <color=#ff8be0>X</color>!"));
+        }
+
+        [Test]
+        public void TheDigitMarkClosesAtALineEndAndDropsColourInside()
+        {
+            // An end mark lost past a line break must not leave the mark open on the next line.
+            var body = FFXU.Runtime.UI.MessageView.Layout("{0a:43}12{10:5e}3\n45", 0, -1).Body;
+            Assert.That(body, Does.Contain("3</u></b></color></mark>\n<color=#ff7777>45"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean("{10:5e}9{10:5f}"), Is.EqualTo("9"));
+        }
+
+        [Test]
+        public void AlBhedKnownLettersRenderInPinkAndUntranslatedInDefaultColour()
+        {
+            // {0a:97} sets pen+0x1b = 0x56 (known Al Bhed -> pink #ff8be0); {0a:a1} sets 0x60 (default white)
+            var mixed = FFXU.Runtime.UI.MessageView.Layout("{0a:97}H{0a:a1}i {0a:97}Tidus", 0, -1).Body;
+            Assert.That(mixed, Is.EqualTo("<color=#ff8be0>H</color>i <color=#ff8be0>Tidus</color>"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean("{0a:97}H{0a:a1}i {0a:97}Tidus"), Is.EqualTo("Hi Tidus"));
+            // All untranslated: no colour tag
+            var plain = FFXU.Runtime.UI.MessageView.Layout("Fayth", 0, -1).Body;
+            Assert.That(plain, Is.EqualTo("Fayth"));
+        }
+
+        [Test]
+        public void NumberEntryMarksTheSelectedDigitWithoutAlteringPlainText()
+        {
+            const string atThree = "Lend 000{10:5e}1{10:5f}500 gil to O'aka.";
+            const string atFour = "Lend 0001{10:5e}5{10:5f}00 gil to O'aka.";
+            var richThree = FFXU.Runtime.UI.MessageView.Layout(atThree, 0, -1).Body;
+            var richFour = FFXU.Runtime.UI.MessageView.Layout(atFour, 0, -1).Body;
+            Assert.That(richThree, Does.Contain("000<mark=#2bb6c966"));
+            Assert.That(richThree, Does.Contain(">1</u></b></color></mark>500"));
+            Assert.That(richFour, Does.Contain("0001<mark=#2bb6c966"));
+            Assert.That(richFour, Does.Contain(">5</u></b></color></mark>00"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean(atThree), Is.EqualTo("Lend 0001500 gil to O'aka."));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean(atFour), Is.EqualTo("Lend 0001500 gil to O'aka."));
         }
 
         [Test]
