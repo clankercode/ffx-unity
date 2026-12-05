@@ -464,11 +464,28 @@ namespace FFXU.Modding
             return null;
         }
 
+        private readonly Dictionary<object, PauseHolds.Owner> _pauseOwners = new Dictionary<object, PauseHolds.Owner>();
+
         public string RequestPause(object owner, bool on)
         {
             if (GameHost.Instance is not { Started: true } host) return "the game is not running";
-            host.HoldPause(owner, on, out bool refused);
-            return refused ? (host.Game?.LastError is { Length: > 0 } why ? why : "the game refused") : null;
+            if (!on)
+            {
+                if (!_pauseOwners.TryGetValue(owner, out var held)) return null;
+                host.HoldPause(held, false, out bool releaseRefused);
+                if (!releaseRefused) _pauseOwners.Remove(owner);
+                return releaseRefused ? (host.Game?.LastError is { Length: > 0 } why ? why : "the game refused") : null;
+            }
+            if (!_pauseOwners.TryGetValue(owner, out var token))
+                _pauseOwners[owner] = token = new PauseHolds.Owner(owner is ModHost.Mod mod ? "mod " + mod.Id : "mod");
+            host.HoldPause(token, true, out bool refused);
+            if (refused)
+            {
+                host.HoldPause(token, false);
+                _pauseOwners.Remove(owner);
+                return host.Game?.LastError is { Length: > 0 } why ? why : "the game refused";
+            }
+            return null;
         }
 
         public string RequestQuickSave()
@@ -502,14 +519,24 @@ namespace FFXU.Modding
                     Note = () =>
                     {
                         if (mod.Error.Length == 0) return null;
-                        if (!_notes.TryGetValue(id, out var note) || !note.EndsWith(mod.Error, StringComparison.Ordinal))
+                        if (!_notes.TryGetValue(id, out var note) || note.Length != 12 + mod.Error.Length || !note.EndsWith(mod.Error, StringComparison.Ordinal))
                             _notes[id] = note = "Last error: " + mod.Error;
                         return note;
                     },
                 });
             }
             rows.Add(new ModsPage.Row { Name = "Reload all mods", Read = () => _on ? "Reload" : "Mods are off", Change = _ => ReloadAll() });
-            rows.Add(new ModsPage.Row { Name = "Mods folder", Read = () => "Open", Change = _ => Application.OpenURL("file://" + Folder) });
+            rows.Add(new ModsPage.Row
+            {
+                Name = "Mods folder",
+                Read = () => "Open",
+                Change = _ =>
+                {
+                    try { Directory.CreateDirectory(Folder); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+                    Application.OpenURL("file://" + Folder);
+                },
+            });
             int running = Running();
             string status = !_on ? $"Mods are off for this run{(GameSettings.Flag("no-mods") ? " (--no-mods)" : UserSettings.Automated && UserSettings.Current.Mods ? " (an automated run)" : "")}."
                 : _host.Mods.Count == 0 ? $"No mods in {Folder}. A mod is a folder with mod.toml and Lua scripts (docs/modding.md)."
