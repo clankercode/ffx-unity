@@ -225,9 +225,13 @@
 .od-classic .od-level { color: #ffffff; }
 
 /* ---- lane B48: Sensor (aiming target HP, affinities, help) and Scan (Libra) window ---- */
-#targets .ui-row { overflow: hidden; }
-#targets .ui-row > Label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
-#targets .ui-count { font-size: 16px; color: #b1dccc; -unity-font-style: bold; flex-shrink: 0; }
+#targets .ui-row { overflow: hidden; padding-left: 6px; padding-right: 8px; }
+#targets .ui-row > Label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; min-width: 0; }
+#targets .ui-row > .ui-cursor { flex-shrink: 0; overflow: visible; text-overflow: clip; min-width: 18px; }
+#targets .ui-row > .ui-count {
+    font-size: 15px; color: #b1dccc; -unity-font-style: bold;
+    flex-shrink: 0; overflow: visible; text-overflow: clip; padding-left: 8px;
+}
 #targets .ui-row-selected > .ui-count { color: #ffe1aa; }
 
 .battle-help-sensor {
