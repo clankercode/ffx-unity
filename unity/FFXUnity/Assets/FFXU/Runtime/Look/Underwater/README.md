@@ -83,8 +83,8 @@ quarter of a second.
 | Part | How | Cost target (1080p, test-box) |
 | --- | --- | --- |
 | Caustics on the world | FFXU's caustics field (`Look/Caustics/Caustics.hlsl`) at each pixel's world point, projected along the light's direction, on surfaces facing the light (the normal from the depth's slope), fading with depth below the surface. Map and characters alike | in the pass: about 0.1 ms |
-| Depth fog, colour falling off | Each channel absorbed at its own rate with distance (red first, then green; blue carries furthest), towards the water's colour | in the pass: a few instructions |
-| Light shafts | A 10-step march along the view ray through slowly drifting columns of light that run along the light's direction, dimmer with depth and distance | in the pass: about 0.2 ms |
+| Depth fog, colour falling off | Each channel absorbed at its own rate with distance (red first, then green; blue carries furthest), towards the water's colour. Clear for the first 6 m and eased in over the next 6 m, so the fighters near the camera keep their warmth and contrast | in the pass: a few instructions |
+| Light shafts | A 6-step march (10 before the cost trim) along the view ray through slowly drifting columns of light that run along the light's direction, dimmer with depth and distance | in the pass: about 0.2 ms |
 | Drifting motes | 320 instanced quads in a box that follows the camera, each on its own slow path upward, twinkling, depth-tested against the world | about 0.05 ms |
 | Refraction wobble | The picture and its depth read through a slow, small (0.2% of the height) sine bend | in the pass |
 | In all | One copy of the picture, one full-screen pass, one instanced draw | **under 0.6 ms** at 1080p; the budget is a guide |
@@ -134,5 +134,19 @@ a menu over a paused game still finishes it.
 
 - Probe logs: the fight shows `cdsp00_a-fp0`/`fp1` over the whole view and no grid; Baaj shows `bjyt02-fp22` and the
   white swim grid.
-- Baaj, the game's overlay / `bjyt02-fp22` left out / FFXU's look: in the lane's report.
-- The rest (fight and Baaj before and after, Classic, clips, cost) are filled in as the steps land.
+- Baaj, the game's overlay / `bjyt02-fp22` left out / FFXU's look: leaving that one effect out takes away exactly
+  the grey haze. Pictures and 60 fps clips are in the lane's report.
+- `--selftest-underwater` (dev save 7, the underwater fight), on local-box, 2026-12-06:
+  - Remastered: in 626 of 626 frames the overlay was left out and the look was at full strength; the clock had no
+    repeats or jumps; paused drift 0.00 ms; sense "battle".
+  - `--underwater=off`: the overlay was drawn in all 623 frames, with no look.
+  - `--look=classic`: the overlay was drawn in all 628 frames, with no runtime.
+- Baaj (owner save 30, `--selftest-game-frames`, ×1 at 60 fps): On, Off and Classic all PASS at 59.8 fps. The sense
+  read "overlay" or "field" for the whole scene.
+- Cost on test-box, exclusive, 1080p, 8 s a phase, uncapped, 6 shaft steps:
+  - GPU mean 1.832 → 2.262 ms (+0.429), p95 1.862 → 2.826 ms;
+  - frame mean 3.394 → 3.389 ms, p95 4.962 → 4.784 ms.
+  - With 10 shaft steps it was +0.563 ms.
+- The fog starts at 6 m, because at 1.4 m the fighters close to the camera lost their warmth and contrast against
+  the game's look.
+- Sweep (7, 15, 27, Classic): 3/3 PASS with exact map/update matches; worst mean RGB difference 9.165.
