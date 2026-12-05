@@ -359,6 +359,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
+  **Landed 06c3704** (lane B60, `Runtime/UI/SkipFmvButton.cs`, `--skip-fmv=on|off`, owner check 53). Left: the
+  Settings › Graphics row, once controls-extra (B54) has landed its `OptionsPanel.cs` changes:
+  `Choice(GraphicsPage, "Skip FMV button", () => OnOff(Run().SkipFmvButton), _ => _prefs.SkipFmvButton =
+  !_prefs.SkipFmvButton, "skip-fmv");`
 - **Always 1×: flickering lights and other animations that look wrong sped up** (owner, 2026-12-05 evening: "light
   flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it
   at 1x. We'll group some animations into this 'always 1x' bucket, too, as we find them"). One list in the code of

@@ -205,7 +205,7 @@ a hold of another owner (the Free camera, the operations menu's Pause row, F12's
 still decides when: the map asks for the pause only when nobody has it, never acts while a menu is up, and resumes
 only what it paused itself. Opening the Esc menu over the room map shuts the map at once.
 
-`M` never reaches the game: `GameInput.OwnKey` keeps it back. The game's default bindings leave M free.
+`M` never reaches the game: `GameInput.OwnKey` keeps it back (the key is the Controls page's FFXU column's, `FfxuAction.RoomMap`, rebindable; lane B54). The game's default bindings leave M free.
 
 ## Checks
 

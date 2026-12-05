@@ -349,6 +349,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     old overlay.
     Result:
 
+53. **Skip FMV button** (lane B60; landed 06c3704; in the first build after 047). While a movie plays, move the
+    mouse: a "Skip FMV" button shows in the lower left, in both looks, and hides again after 2.5 s without a
+    move. Click it and the movie ends where the game lets it be skipped. `--skip-fmv=off` turns it off; the
+    Settings row comes later. Try the opening movie or the Luca one (dev save 22).
+    Result:
+
 ## Done
 
 (None yet.)

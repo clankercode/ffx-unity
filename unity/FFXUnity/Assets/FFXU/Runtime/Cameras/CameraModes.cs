@@ -209,8 +209,10 @@ namespace FFXU.Runtime.Cameras
         {
             CameraLocked = on;
             Debug.Log($"ffx cameras: camera lock {(on ? "on" : "off")}");
-            OperationRows.Say(on ? "Camera locked: Tab to let scenes take over." : "Camera follows scenes: Tab to lock.");
-            CameraNotice.Show(on ? "Camera locked: Tab to let scenes take over" : "Camera follows scenes: Tab to lock");
+            // lane B54: the lock's key as the player bound it (Tab by default)
+            string key = FfxuKeys.KeyName(FfxuKeys.KeyOf(FfxuAction.CameraLock));
+            OperationRows.Say(on ? $"Camera locked: {key} to let scenes take over." : $"Camera follows scenes: {key} to lock.");
+            CameraNotice.Show(on ? $"Camera locked: {key} to let scenes take over" : $"Camera follows scenes: {key} to lock");
         }
 
         /// <summary>The mode was decided this frame (<see cref="Update"/>): <see cref="LateUpdate"/> places the camera.</summary>
@@ -239,7 +241,7 @@ namespace FFXU.Runtime.Cameras
             // lane B41: Tab and E/Q/R are FFXU's while Third or First is asked (drawn or waiting on a scene)
             GameInput.OwnModeKeys = Asked is CameraMode.Third or CameraMode.First;
             // (not while another screen has the keys: the Esc menu, name entry, the room map; as LateUpdate's input)
-            if (GameInput.OwnModeKeys && HasInput(host) && Keyboard.current is { } keys && keys.tabKey.wasPressedThisFrame)
+            if (GameInput.OwnModeKeys && HasInput(host) && FfxuKeys.Pressed(FfxuAction.CameraLock))
                 SetLock(!CameraLocked);
             if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { CostMs = 0; return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -505,9 +507,9 @@ namespace FFXU.Runtime.Cameras
                 bool fast = false;
                 if (k != null)
                 {
-                    move.z += (k.wKey.isPressed ? 1 : 0) - (k.sKey.isPressed ? 1 : 0);
-                    move.x += (k.dKey.isPressed ? 1 : 0) - (k.aKey.isPressed ? 1 : 0);
-                    move.y += (k.eKey.isPressed ? 1 : 0) - (k.qKey.isPressed ? 1 : 0);
+                    move.z += (FfxuKeys.Held(k, FfxuAction.MoveForward) ? 1 : 0) - (FfxuKeys.Held(k, FfxuAction.MoveBack) ? 1 : 0);
+                    move.x += (FfxuKeys.Held(k, FfxuAction.MoveRight) ? 1 : 0) - (FfxuKeys.Held(k, FfxuAction.MoveLeft) ? 1 : 0);
+                    move.y += (FfxuKeys.Held(k, FfxuAction.FreeUp) ? 1 : 0) - (FfxuKeys.Held(k, FfxuAction.FreeDown) ? 1 : 0);
                     fast = k.shiftKey.isPressed;
                 }
                 // lane B41: the wheel narrows or widens the view (owner, 2026-12-05: "in freecam, scrolling should change FoV")
