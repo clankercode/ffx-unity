@@ -20,6 +20,7 @@ namespace FFXU.Runtime.Looks
         {
             private void LateUpdate()
             {
+                if (!ShadowSettings.On) { DisableShadows(WorldCamera()); return; }
                 var host = GameHost.Instance;
                 var world = StateView3D.Instance;
                 if (host == null || world == null || !host.Started || host.View.Current is not { } s) return;
@@ -31,8 +32,23 @@ namespace FFXU.Runtime.Looks
                     key = l.Colour * Mathf.Max(l.Level, 0);
                 }
                 var ambient = s.Look is { Valid: true } a ? a.Ambient + a.CharacterAmbient : Vector3.one * .42f;
-                Tick(world.MapLevel, toward, key, ambient, Camera.main, Time.unscaledDeltaTime);
+                Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime);
             }
+        }
+
+        private static Camera? WorldCamera() => StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
+
+        /// <summary>Turns shadows off right away when the setting becomes Off or Classic, without creating a light.</summary>
+        internal static void ApplyOff() => DisableShadows(WorldCamera());
+
+        private static void DisableShadows(Camera? world)
+        {
+            if (_keyword || Shader.IsKeywordEnabled(Keyword)) { Shader.SetKeyword(Keyword, false); _keyword = false; }
+            Shader.SetGlobalVector(ShadowId, Vector4.zero);
+            if (world != null) world.GetUniversalAdditionalCameraData().renderShadows = false;
+            var light = ExistingLight();
+            if (light != null) light.shadows = LightShadows.None;
+            _level = "";
         }
 
         /// <summary>The key light's vector as the characters' shader takes it (ClassicMaterials.SetLook's formula: the
@@ -69,18 +85,9 @@ namespace FFXU.Runtime.Looks
         public static void Tick(string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient, Camera? world, float dt)
         {
             bool on = ShadowSettings.On && world != null;
-            if (on != _keyword) { Shader.SetKeyword(Keyword, on); _keyword = on; }
+            if (!on) { DisableShadows(world); return; }
             var light = Light();
-            if (world != null)
-                world.GetUniversalAdditionalCameraData().renderShadows = on;
             if (light == null) return;
-            if (!on)
-            {
-                light.shadows = LightShadows.None;
-                Shader.SetGlobalVector(ShadowId, Vector4.zero);
-                _level = "";
-                return;
-            }
             var want = ShadowRule.For(level, towardLight, keyColour, ambient);
             // map parts placed since the last look: trimmed once they have stood placed for a few frames
             if (ShadowSettings.MapCandidates != _candidates || level != _trimLevel)
@@ -97,7 +104,8 @@ namespace FFXU.Runtime.Looks
             else
             {
                 float t = dt <= 0 ? 1 : Mathf.Clamp01(dt / Ease);
-                _travel = Vector3.Slerp(_travel, want.Travel, t).normalized;
+                var slerped = Vector3.Slerp(_travel, want.Travel, t);
+                _travel = slerped.sqrMagnitude > 1e-6f ? slerped.normalized : want.Travel;
                 _strength = Mathf.Lerp(_strength, want.Strength, t);
             }
             if (!_logged && level.Length > 0)
@@ -108,29 +116,37 @@ namespace FFXU.Runtime.Looks
                 Debug.Log(System.FormattableString.Invariant(
                     $"ffx shadows: {ShadowRule.Key(level)} {ShadowSettings.Quality}: {Current}; the game's key light elevation {ShadowRule.Elevation(raw):F0}°, {fromCamera:F0}° from the camera's view"));
             }
-            light.shadows = _strength > .001f ? LightShadows.Soft : LightShadows.None;
+            bool cast = _strength > .001f;
+            if (cast != _keyword) { Shader.SetKeyword(Keyword, cast); _keyword = cast; }
+            world!.GetUniversalAdditionalCameraData().renderShadows = cast;
+            light.shadows = cast ? LightShadows.Soft : LightShadows.None;
             light.shadowStrength = 1;
             var data = light.GetUniversalAdditionalLightData();
             if (data.softShadowQuality != ShadowSettings.Soft) data.softShadowQuality = ShadowSettings.Soft;
             light.transform.rotation = Quaternion.LookRotation(_travel, Mathf.Abs(_travel.y) > .99f ? Vector3.forward : Vector3.up);
             // the classic shaders light themselves: the light only casts (its colour reaches no FFXU shader)
-            Shader.SetGlobalVector(ShadowId, new Vector4(_strength, 1, 0, 0));
+            Shader.SetGlobalVector(ShadowId, cast ? new Vector4(_strength, 1, 0, 0) : Vector4.zero);
             Shader.SetGlobalVector(ToLightId, -_travel);
         }
 
-        private static Light? Light()
+        private static Light? ExistingLight()
         {
             if (_light != null) return _light;
             foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
                 if (l.type == LightType.Directional) { _light = l; break; }
-            if (_light == null)
+            return _light;
+        }
+
+        private static Light? Light()
+        {
+            if (ExistingLight() == null)
             {
                 var go = new GameObject("FFXU shadow light");
                 Object.DontDestroyOnLoad(go);
                 _light = go.AddComponent<Light>();
                 _light.type = LightType.Directional;
             }
-            _light.shadowResolution = LightShadowResolution.FromQualitySettings;
+            _light!.shadowResolution = LightShadowResolution.FromQualitySettings;
             _light.GetUniversalAdditionalLightData().usePipelineSettings = true;
             RenderSettings.sun = _light;
             return _light;
