@@ -15,6 +15,10 @@
  *     36 u32 overkill AP bonus  40 u8 battler bytes (72) 41 u8 characters C
  *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
  *     48 u8 window rows W
+ *     50 u8 under water (lane R8; 0 from an older library): 0x80 | bits, read in and out of
+ *        battles: 1 the battle is under water (MsBattleWater), 2 the field's flag
+ *        (g_AtelInWater: the map's, or the camera below the water level), 4 the save event's
+ *        "in water" byte (+0x28), 8 the save event's map flag (+0x29)
  *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
  *     52 u8 list open           53 i8 level             54 u8 kind (1 target)  55 u8 window kind
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
