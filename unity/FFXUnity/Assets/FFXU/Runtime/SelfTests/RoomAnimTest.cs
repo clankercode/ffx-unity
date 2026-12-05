@@ -296,6 +296,16 @@ namespace FFXU.Runtime
             return sum;
         }
 
+        /// <summary>The game ticks of snapshot update <paramref name="update"/>, while the native record still has it (NaN: not).</summary>
+        private static double TicksAt(GameHost host, long update)
+        {
+            var s = host.Game?.State;
+            if (s == null) return double.NaN;
+            for (int i = 0; i < s.SnapshotUpdates.Length && i < s.SnapshotTicks.Length; i++)
+                if (s.SnapshotUpdates[i] == update) return s.SnapshotTicks[i];
+            return double.NaN;
+        }
+
         private static (int Draws, double Sum) ListedSum(EffectDrawView draw) => draw.AtOneShown();
 
         /// <summary>The game's logic ticks at the newest snapshot the native record holds.</summary>
@@ -305,8 +315,12 @@ namespace FFXU.Runtime
             return t is { Length: > 0 } ? t[t.Length - 1] : 0;
         }
 
-        private static bool Settled(GameHost host) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
+        private static bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || InBattle(s)) && !s.World.MapChange
             && s.World.Level.StartsWith("/map/", StringComparison.Ordinal) && StateView3D.Instance?.MapLevel == s.World.Level;
+
+        // lane B43: --room-anim-battle measures a battle the run starts in (a --loadpack in a battle): no control, no walk
+        private static readonly bool BattleOk = GameSettings.Flag("room-anim-battle");
+        private static bool InBattle(Api.Snapshot s) => BattleOk && s.World.Battle;
 
         private static string Where(GameHost host) => host.View.Current is { } s
             ? $"map 0x{s.World.Map:x} {s.World.Level} story {s.World.Story} control {s.World.PlayerControl}" : "no snapshot";
@@ -349,7 +363,9 @@ namespace FFXU.Runtime
             double lastLook = double.NaN, lastListed = double.NaN;
             int lookChanges = 0, listedChanges = 0, listedFrames = 0;
             double listedFrom = draw?.AtOneTicks ?? 0; long lastSource = draw?.AtOneSource ?? 0;
-            int sourceChanges = 0;
+            int sourceChanges = 0, jumpsFrom = draw?.AtOneJumps ?? 0;
+            // the source state's game ticks, played forward (steps of at most 10 ticks: a jump to the newest not counted)
+            double sourceTicks = 0, lastSourceTicks = double.NaN;
             while (Time.realtimeSinceStartupAsDouble - start < seconds || kept.Count < shots)
             {
                 yield return new WaitForEndOfFrame();
@@ -401,6 +417,9 @@ namespace FFXU.Runtime
                 lastListed = listedSum;
                 long source = draw?.AtOneSource ?? 0;
                 if (frames > 0 && source != lastSource) sourceChanges++;
+                double st = TicksAt(host, source);
+                if (!double.IsNaN(st) && !double.IsNaN(lastSourceTicks) && st > lastSourceTicks && st - lastSourceTicks <= 10) sourceTicks += st - lastSourceTicks;
+                if (!double.IsNaN(st)) lastSourceTicks = st;
                 lastSource = source;
                 csv.Append(',').Append((s?.GameTime ?? 0).ToString("F4", CultureInfo.InvariantCulture))
                     .Append(',').Append(look.ToString("R", CultureInfo.InvariantCulture))
@@ -428,9 +447,10 @@ namespace FFXU.Runtime
             double gameSeconds = (host.View.Current?.GameTime ?? 0) - firstTime, ticks = LastTicks(host) - firstTicks;
             double listedTicks = (draw?.AtOneTicks ?? 0) - listedFrom;
             // the listed effects' clock: game ticks they advanced by per wall second (30 at 1x)
-            double listedRate = listedTicks / elapsed;
+            double listedRate = sourceTicks / elapsed, headRate = listedTicks / elapsed;
+            int jumps = (draw?.AtOneJumps ?? 0) - jumpsFrom;
             if (speed > 0 && listedFrames > frames / 2) _rates.Add((speed, fps, listedRate, gameSeconds * 30 / elapsed));
-            string line = FormattableString.Invariant($" {(speed > 0 ? $"x{speed:0.##} " : "")}speed running {host.Game?.RunningSpeed:0.##}, game clock {gameSeconds / elapsed:F2} s a second, {ticks:F0} logic ticks ({(updates > 0 ? ticks / updates : 0):F2} an update), light values changed {lookChanges} time(s), always-1x effects drawn in {listedFrames} frame(s), changed {listedChanges} time(s), {sourceChanges} source change(s), {listedRate:F1} ticks a second;")
+            string line = FormattableString.Invariant($" {(speed > 0 ? $"x{speed:0.##} " : "")}speed running {host.Game?.RunningSpeed:0.##}, game clock {gameSeconds / elapsed:F2} s a second, {ticks:F0} logic ticks ({(updates > 0 ? ticks / updates : 0):F2} an update), light values changed {lookChanges} time(s), always-1x effects drawn in {listedFrames} frame(s), changed {listedChanges} time(s), {sourceChanges} source change(s), the source's game ticks {listedRate:F1} a second (head {headRate:F1}), {jumps} jump(s) to the newest;")
                 + $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s), "
                 + $"{seen.Count} texture animation(s) (the most frames one showed: {most}; {changes} change(s) of a frame);";
             if (MapView.Instance is { Showing: true } map)
@@ -492,6 +512,17 @@ namespace FFXU.Runtime
             var capture = draw.Capture;
             var camera = StateView3D.ClassicCamera;
             var text = new StringBuilder($"ffx selftest room-anim: cap {fps}: capture {capture.Update} has {capture.Draws.Count} draw(s), {draw.Shown.Draws} drawn:");
+            // lane B43: the effects by id first (draws, vertices, textures), then the first 80 draws
+            var ids = new SortedDictionary<string, (int Draws, int Vertices, HashSet<string> Textures)>(StringComparer.Ordinal);
+            for (int i = 0; i < capture.Draws.Count; i++)
+            {
+                string id = draw.IdOf(i) ?? "-";
+                if (!ids.TryGetValue(id, out var e)) e = (0, 0, new HashSet<string>());
+                e.Textures.Add(Path.GetFileName(capture.Draws[i].Texture ?? ""));
+                ids[id] = (e.Draws + 1, e.Vertices + capture.Draws[i].Vertices, e.Textures);
+            }
+            foreach (var kv in ids)
+                text.Append($"\n  id {kv.Key}: {kv.Value.Draws} draw(s), {kv.Value.Vertices} vertices, on the always-1x list {AlwaysAtOne.Effect(kv.Key)}, textures {string.Join(" ", kv.Value.Textures)}");
             for (int i = 0; i < capture.Draws.Count && i < 80; i++)
             {
                 var d = capture.Draws[i];
