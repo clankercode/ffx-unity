@@ -38,8 +38,17 @@ namespace FFXU.Runtime.UI
 
         // ---- lane R3: the glass ----
         internal const float FadeSeconds = 0.2f;
-        /// <summary>The share of the plain dim kept over the glass (it also sets the HUD back a little).</summary>
-        private const float GlassDim = 0.2f, PlainDim = 0.68f;
+        /// <summary>
+        /// The dim over the game while the menu is open: the plain one (<c>.ui-dimmer</c>, Blur and Dim) and the one over
+        /// the glass. Lane B29: the dim covers the game's own windows too, so it carries the darkening the world gets;
+        /// the glass's tint and the still's are lifted to match (<see cref="GlassLift"/>, <see cref="StillTint"/>), so the
+        /// world looks as it did and a window in the gap above the menu's box dims with it.
+        /// </summary>
+        internal const float GlassDim = 0.6f, PlainDim = 0.68f;
+        /// <summary>The dim the glass was drawn under before lane B29 (it set only the HUD back a little).</summary>
+        private const float GlassWorldDim = 0.2f;
+        /// <summary>The still's tint before lane B29, when nothing was drawn over it.</summary>
+        private static readonly Color StillShade = new Color(0.48f, 0.56f, 0.57f);
         private static readonly Color DimColour = new Color(6 / 255f, 21 / 255f, 28 / 255f);
         // The glass is darkened and cooled as the still is (its UI tint), in the pass, so that eases in with the blur.
         // The pass works in linear light: the display factors, converted.
@@ -65,6 +74,23 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static float FadeTarget(MenuBackground mode, bool started, bool live) =>
             started && mode == MenuBackground.Glass && !live ? 1 : 0;
+        /// <summary>The dim over the glass at an eased fade: the plain dim, then <see cref="GlassDim"/>.</summary>
+        internal static float GlassOverlay(float eased) => Mathf.Lerp(PlainDim, GlassDim, eased);
+        /// <summary>
+        /// What the glass's tint and light are multiplied by under <see cref="GlassOverlay"/>, so the world comes out
+        /// as bright as it did under the old, lighter dim (the share of the picture each dim lets through, in ratio).
+        /// </summary>
+        internal static float GlassLift(float eased) => (1 - Mathf.Lerp(PlainDim, GlassWorldDim, eased)) / (1 - GlassOverlay(eased));
+        /// <summary>
+        /// The still's tint under a dim of <paramref name="overlay"/>: as dark as it was with nothing over it, the dim
+        /// doing the rest (the UI blends in linear light, so the sum is made there).
+        /// </summary>
+        internal static Color StillTint(float overlay)
+        {
+            var linear = StillShade.linear;
+            float k = 1 / Mathf.Max(0.05f, 1 - overlay);
+            return new Color(Mathf.Min(1, linear.r * k), Mathf.Min(1, linear.g * k), Mathf.Min(1, linear.b * k)).gamma;
+        }
 
         private readonly VisualElement _parent;
         private readonly UnityEngine.Events.UnityAction _beforeRender;
@@ -73,8 +99,10 @@ namespace FFXU.Runtime.UI
         private float _fade, _fadeTarget, _dimAlpha = -1;
         private int _glassWarm, _fadeFrame = -1, _stillAt = -1;
         private bool _glassOn, _live, _crossfade;
-        private float _stillOpacity = 1;
+        private float _stillOpacity = 1, _stillTintFor = -1;
         internal MenuBackground Mode => _mode;
+        /// <summary>The still (tests: where it sits among the UI root's children).</summary>
+        internal VisualElement Still => _image;
         /// <summary>0 (no glass) to 1 (the glass in full), before easing.</summary>
         internal float GlassFade => _fade;
         internal float GlassTarget => _fadeTarget;
@@ -98,8 +126,10 @@ namespace FFXU.Runtime.UI
             _fade = Step(_fade, _fadeTarget, Time.unscaledDeltaTime);
             _glass ??= new CausticGlass();
             var look = Settings.Glass;
-            look.Blur.Tint *= GlassTint;
-            look.Blur.Light *= GlassTint.g;
+            // lane B29: lifted while the open menu's dim is over it (that dim covers the game's windows as well)
+            float lift = Current == this && !_warming && _mode == MenuBackground.Glass ? GlassLift(_crossfade ? 1 : Ease(_fade)) : 1;
+            look.Blur.Tint *= GlassTint * lift;
+            look.Blur.Light *= GlassTint.g * lift;
             _glass.Look = look;
             // (the warm-up: a strength too small to see, so the first open makes no shader, texture or code)
             // (under the opening's still the glass is already whole: what fades is the still)
@@ -108,7 +138,7 @@ namespace FFXU.Runtime.UI
             if (!_glassOn) { LookPasses.Add(_glass.Pass); _glassOn = true; }
             if (warm) _glassWarm--;
             if (Current != this || _warming || _mode != MenuBackground.Glass) return;
-            SetDim(_crossfade ? GlassDim : Mathf.Lerp(PlainDim, GlassDim, Ease(_fade)));
+            SetDim(_crossfade ? GlassDim : GlassOverlay(Ease(_fade)));
             if (!_crossfade) return;
             SetStill(1 - Ease(_fade));
             if (_fade >= 1) EndCrossfade();
@@ -136,8 +166,11 @@ namespace FFXU.Runtime.UI
         }
 
         // The dim behind the menu is the parent's own background (its style sheet's); under the glass it is lighter.
+        // The still is behind the game's windows and this dim over them (lane B29): its tint follows the dim.
         private void SetDim(float alpha)
         {
+            float overlay = alpha < 0 ? PlainDim : alpha;
+            if (overlay != _stillTintFor) { _stillTintFor = overlay; _image.style.unityBackgroundImageTintColor = StillTint(overlay); }
             if (alpha == _dimAlpha) return;
             _dimAlpha = alpha;
             if (alpha < 0) _parent.style.backgroundColor = StyleKeyword.Null;
@@ -165,10 +198,14 @@ namespace FFXU.Runtime.UI
             _image = new VisualElement { pickingMode = PickingMode.Ignore };
             _image.style.position = Position.Absolute;
             _image.style.left = _image.style.right = _image.style.top = _image.style.bottom = 0;
-            _image.style.unityBackgroundImageTintColor = new Color(0.48f, 0.56f, 0.57f);
+            _stillTintFor = PlainDim;
+            _image.style.unityBackgroundImageTintColor = StillTint(PlainDim);
             _image.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Cover);
             _image.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor; // (its opacity fades under the glass)
-            parent.Add(_image); ShowImage(false);
+            // Lane B29: behind every UI element, the game's message windows included, not in the menu's layer: the
+            // windows stay where they are, under the menu's dim, as the world does (a still in the layer hid them).
+            if (parent.parent != null) parent.parent.Insert(0, _image); else parent.Add(_image);
+            ShowImage(false);
         }
 
         // On or off screen by translate, as PauseView does its layers: never display:none, so the image's render data
@@ -209,6 +246,8 @@ namespace FFXU.Runtime.UI
         internal void WarmResting(bool on)
         {
             ShowImage(on);
+            // (outside the menu's layer, so not hidden by its warm-up opacity: as faint as that)
+            SetStill(on ? 0.01f : 1);
             if (on) { _restCamera = Ui.Camera; _restCameraWas = _restCamera != null && _restCamera.enabled; }
             if (_restCamera != null && _restCameraWas) _restCamera.enabled = !on;
             if (!on) _restCamera = null;
@@ -238,6 +277,8 @@ namespace FFXU.Runtime.UI
             _live = false;
             _stillAt = -1;
             EndCrossfade();
+            // (a screen added at the back since, the map's, goes in front of the still: under the dim like the rest)
+            if (_image.parent is { } root && root.IndexOf(_image) != 0) _image.SendToBack();
         }
 
         /// <summary>Called each frame: finishes a warm-up, shows the still once captured, rests or wakes the camera.</summary>
@@ -334,6 +375,7 @@ namespace FFXU.Runtime.UI
             Application.onBeforeRender -= _beforeRender;
             _fade = 0; GlassOff();
             _glass?.Dispose(); _glass = null;
+            _image.RemoveFromHierarchy();
         }
 
         internal sealed class CapturePass : ScriptableRenderPass

@@ -81,7 +81,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   work in progress before a merge instead, and fold it into your next commit. Commit messages: subject
   `lane(<name>): <what changed>` (at most 72 characters) and a body that says why, with no
   attribution or co-author lines. Never stage `Library/`, `Temp/`, `Logs/`, `.scratch/`,
-  `.build/`, Unity's generated `*.csproj`/`*.sln`, or anything under `upstream/`.
+  `.build/`, Unity's generated `*.csproj`/`*.sln`, or anything under `upstream/`. Unity re-saves its settings
+  assets during a check or build (`Assets/FFXU/Settings/*.asset`, `ProjectSettings/*.asset`: shader prefilter
+  flags, URP upgrade fields). Those diffs aren't yours: `git checkout --` them before you commit, unless your brief
+  is about render or project settings (2026-12-05: B30's worktree showed four such files).
 - **Lanes started before worktrees** still work in the main tree on `ffxu-dev`: never switch,
   create or rename branches, rebase, reset or stash there (others' uncommitted work is in it);
   commit your own paths only (`git add <paths>` then `git commit -- <paths>`, never `git add -A`);

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.UI.Text;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -22,6 +23,11 @@ namespace FFXU.Runtime.UI
         internal MenuList Choices { get; private set; }
         internal MenuList TitleChoices => _titleRows;
         internal string Body { get; private set; } = "";
+        /// <summary>For the checks: the opacity window <paramref name="id"/> is drawn at (-1 when not shown).</summary>
+        internal float OpacityForTest(int id) =>
+            _windows.TryGetValue(id, out var w) && w.Shown ? w.Panel.resolvedStyle.opacity : -1;
+        /// <summary>For the checks: how far the game has opened window <paramref name="id"/> (0..1; -1 unknown).</summary>
+        internal float OpennessForTest(int id) => _windows.TryGetValue(id, out var w) && w.Shown ? w.Openness : -1;
 
         internal MessageView(VisualElement root, Ui ui)
         {
@@ -154,6 +160,13 @@ namespace FFXU.Runtime.UI
                     if (color != null) { output.Append("</color>"); color = null; }
                     if (align) { output.Append("</align>"); align = false; }
                 }
+                // A button's label: boxed and in the text's own size (rich), or in brackets (plain).
+                void Button(string label)
+                {
+                    Span();
+                    if (_rich) output.Append("<mark=#ffffff26 padding=\"4,4,0,0\"><b>").Append(label).Append("</b></mark>");
+                    else output.Append('[').Append(label).Append(']');
+                }
                 void Glyph(char c)
                 {
                     if (c == '\r') return;
@@ -209,10 +222,15 @@ namespace FFXU.Runtime.UI
                         case 0x0a:
                             if ((arg & 0xf) != 0) _color = (arg & 0xf) - 1;
                             break;
+                        case 0x0b:
+                            // lane B29: a button icon, as the key or pad button the player has for it
+                            if (FFXU.Runtime.UI.Text.ButtonCodes.Label(arg) is { } label) Button(label);
+                            else Unknown(token);
+                            break;
                         // Breaks/timers and choice markers are handled by the window; icon packets
                         // are not text. 08/0d are no-ops and the other group-4 bytes do not draw.
                         case 0x01: case 0x02: case 0x05: case 0x06: case 0x08: case 0x09:
-                        case 0x0b: case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x10: case 0x11:
+                        case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x10: case 0x11:
                         case 0x14: case 0x15: case 0x18:
                         case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b:
                             break;
@@ -240,17 +258,34 @@ namespace FFXU.Runtime.UI
             Mathf.Clamp(x / 512f * view.x - size.x * 0.5f, 8, Mathf.Max(8, view.x - size.x - 8)),
             Mathf.Clamp(y / 448f * view.y - size.y - 16, 8, Mathf.Max(8, view.y - size.y - 8)));
 
+        private readonly FFXU.Interop.MessageWindows _frames = new();
+        /// <summary>
+        /// <c>--message-fade=step</c>: the windows drawn as before lane B29 (full when open, 0.65 while the game opens
+        /// or closes them, gone at once), for the before-and-after clips.
+        /// </summary>
+        private static readonly bool OldStep = GameSettings.Arg("message-fade") == "step";
+        private double _lastRender = -1;
+
         internal void Render(Snapshot snap, UiText text, uint hidden = 0)
         {
             Body = "";
             Choices = null;
             bool title = false;
+            // lane B29: the game's own open and close progress of each window, at this update
+            bool frames = text.Game != null && text.Game.ReadMessageWindows(snap.Update, _frames);
+            double now = Time.realtimeSinceStartupAsDouble;
+            double update = _lastRender < 0 ? 1.0 / 30 : Math.Clamp(now - _lastRender, 1.0 / 240, 0.25);
+            _lastRender = now;
             foreach (var w in _windows.Values) w.Seen = false;
             foreach (var m in snap.Messages)
             {
                 if (m.State == 0) continue;
                 // Lane B16: a chest's "Obtained X!" window the pickup toasts replace (closed by the core) is never drawn.
-                if (m.Window < 32 && (hidden & (1u << m.Window)) != 0) continue;
+                if (m.Window < 32 && (hidden & (1u << m.Window)) != 0)
+                {
+                    if (_windows.TryGetValue(m.Window, out var gone)) gone.HideNow();
+                    continue;
+                }
                 // test20's window 2 supplies the cursor; the visible labels are baked into the map art.
                 if (snap.World.Map == 0x17 && m.Window == 2 && (m.Mode & 2) != 0 && m.Choice >= 0)
                 {
@@ -266,16 +301,86 @@ namespace FFXU.Runtime.UI
                 Ui.Text(w.Body, layout.Body);
                 Ui.Show(w.Body, layout.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
+                w.Options = layout.Options;
                 w.Rows.Present(layout.Options, layout.Cursor, m.Window);
                 Ui.Show(w.Panel, true);
-                w.Panel.style.opacity = m.State == 2 ? 1 : 0.65f;
+                var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
+                w.Openness = frame.Known ? frame.Openness : -1;
+                w.State = m.State;
+                w.Fade.Update(m.State, w.Openness, update);
+                w.Draw();
                 w.X = m.X; w.Y = m.Y; w.Place();
                 Body = layout.Body;
                 if (layout.Options.Length > 0) Choices = w.Rows;
             }
             Ui.Show(_title, title);
             if (!title) _titleRows.Present(Array.Empty<string>(), -1);
-            foreach (var w in _windows.Values) if (!w.Seen) Ui.Show(w.Panel, false);
+            if (_testLine != null) DrawTestLine();
+            foreach (var w in _windows.Values)
+            {
+                if (w.Seen || !w.Shown) continue;
+                // gone from the game: it fades out from where it is drawn, its rows no longer the game's to pick
+                if (w.Openness != -2)
+                {
+                    w.Openness = -2;
+                    w.Rows.Present(w.Options, -1, w.Id);
+                }
+                w.State = 0;
+                w.Fade.Update(0, -1, update);
+                if (!w.Fade.Visible || OldStep) w.HideNow();
+            }
+        }
+
+        /// <summary>
+        /// For the checks: a line drawn in a window of FFXU's own (id 15, which the game never uses) as the game's would
+        /// be, through the same layout and markup, at a place on the PS2 screen; null hides it.
+        /// </summary>
+        /// <summary>What FFXU draws for window <paramref name="id"/> (checks): "no" or the opacity and the first words.</summary>
+        internal string DrawnForTest(int id)
+        {
+            if (!_windows.TryGetValue(id, out var w) || !w.Shown) return "no";
+            string body = (w.Body.text ?? "").Replace('\n', ' ');
+            return $"{w.Fade.Opacity:F2} \"{(body.Length > 40 ? body.Substring(0, 40) : body)}\"";
+        }
+
+        internal void ShowForTest(string text, int x, int y)
+        {
+            _testLine = text; _testX = x; _testY = y;
+            DrawTestLine();
+        }
+        private string _testLine;
+        private int _testX, _testY;
+
+        // (each render, so the line stays up and takes a change of device or bindings as the game's lines do)
+        private void DrawTestLine()
+        {
+            if (_testLine == null && !_windows.ContainsKey(15)) return;
+            if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15);
+            if (_testLine == null) { w.HideNow(); w.Seen = false; return; }
+            var layout = Layout(_testLine, 0, -1);
+            Ui.Text(w.Body, layout.Body);
+            Ui.Show(w.Body, true);
+            Ui.Show(w.Rows.Root, false);
+            Ui.Show(w.Panel, true);
+            w.Seen = true; w.State = 2; w.Openness = 1;
+            w.Fade.Update(2, 1, 1 / 30.0);
+            w.Draw();
+            w.X = _testX; w.Y = _testY; w.Place();
+        }
+
+        /// <summary>
+        /// One drawn frame: each window's opacity moves on toward the game's (lane B29). Between the game's updates
+        /// (30 a second) this keeps a fade from stepping at the update rate.
+        /// </summary>
+        internal void Tick(float seconds)
+        {
+            foreach (var w in _windows.Values)
+            {
+                if (!w.Shown) continue;
+                w.Fade.Advance(seconds);
+                w.Draw();
+                if (!w.Seen && !w.Fade.Visible) w.HideNow();
+            }
         }
 
         private sealed class Window
@@ -283,21 +388,53 @@ namespace FFXU.Runtime.UI
             internal readonly VisualElement Panel, Root;
             internal readonly Label Body;
             internal readonly MenuList Rows;
+            internal readonly WindowFade Fade = new();
+            internal readonly int Id;
+            internal string[] Options = Array.Empty<string>();
             internal int X, Y;
-            internal bool Seen;
+            internal bool Seen, Shown;
+            /// <summary>The game's openness at the last update (0..1); -1 unknown; -2 gone from the game.</summary>
+            internal float Openness = -1;
+            internal int State;
+            private float _drawn = -1;
             internal Window(VisualElement root, Ui ui, int id)
             {
                 Root = root;
+                Id = id;
                 Panel = Ui.Panel(root, "message-" + id);
                 Panel.style.minWidth = 280;
                 Panel.style.maxWidth = Length.Percent(68);
+                // lane B29: its opacity changes every frame of a fade: a colour update, not a re-tessellation
+                Panel.usageHints = UsageHints.DynamicColor;
                 Body = Ui.Label(Panel);
                 Body.enableRichText = true;
                 Rows = ui.Menu(Panel, "choices");
                 Rows.RichText = true;
+                // lane B29: the rows drive the game only while it holds this window open on its choice
+                Rows.GameMenuOpen = () => Seen && State == 2 && Openness != -2;
                 Panel.RegisterCallback<GeometryChangedEvent>(_ => Place());
                 Root.RegisterCallback<GeometryChangedEvent>(_ => Place());
             }
+
+            /// <summary>The opacity of the fade, set only when it changed (no style churn on a still window).</summary>
+            internal void Draw()
+            {
+                Shown = true;
+                float opacity = OldStep ? (State == 2 ? 1 : State == 0 ? 0 : 0.65f) : Fade.Opacity;
+                if (opacity == _drawn) return;
+                _drawn = opacity;
+                Panel.style.opacity = opacity;
+            }
+
+            internal void HideNow()
+            {
+                Ui.Show(Panel, false);
+                Fade.Reset();
+                Shown = false;
+                Openness = -1;
+                _drawn = -1;
+            }
+
             internal void Place()
             {
                 var size = Panel.layout.size;
