@@ -756,6 +756,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Shared display rules, UX fix batch B** (ffx-multiplayer, 2026-12-06, mod main d49184e; no wire change; their
   `docs/design.md` §5). Player colours: in join order, a later member whose pick is already shown takes the next free
   colour after it (Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral; all taken keeps the pick); earlier members
-  never change; resolved once, drawn everywhere. Who-commands-whom lists name only joined characters (`ply_save`
-  +0x2c bit 4); a Co-op Party guest sees the 7 main characters, Seymour only if he joined that guest's save; a player
-  holding only unjoined characters reads "not in the party yet", never "Spectating". Bit 4 may mean "ever joined".
+  never change; resolved once, drawn everywhere. Who-commands-whom lists name only characters in the party now
+  (`ply_save` +0x2c bit 0, `MsGetSavePlyJoin` 0x00785380; bit 4 means "has ever joined" and is never cleared; mod main
+  11af273); a Co-op Party guest sees the 7 main characters, Seymour only if he joined that guest's save; a player
+  holding only unjoined characters reads "not in the party yet", never "Spectating".
