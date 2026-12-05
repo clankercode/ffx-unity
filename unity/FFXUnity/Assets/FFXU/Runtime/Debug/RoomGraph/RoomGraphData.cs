@@ -28,6 +28,8 @@ namespace FFXU.Runtime.DebugTools
         public int[] ExternalExits { get; internal set; } = Array.Empty<int>();
         /// <summary>Unique source map numbers in the graph that exit into this room (sorted).</summary>
         public int[] Incoming { get; internal set; } = Array.Empty<int>();
+        /// <summary>Unique entrance ids (0..255, sorted) targeted by script exits into this room (lane B66).</summary>
+        public int[] Entrances { get; internal set; } = Array.Empty<int>();
 
         public RoomNode(int map, string eventName, string level, string code, string place, string regionId)
         {
@@ -137,7 +139,7 @@ namespace FFXU.Runtime.DebugTools
     /// </summary>
     public static class RoomGraphData
     {
-        public const int SchemaVersion = 1;
+        public const int SchemaVersion = 2;
         private const int FallbackMaxInFlight = 4;
 
         /// <summary>Location of the JSON cache under the data folder.</summary>
@@ -179,7 +181,19 @@ namespace FFXU.Runtime.DebugTools
             string cacheKey,
             string language,
             IEnumerable<RoomNode> rawRooms,
-            IReadOnlyDictionary<int, IReadOnlyList<int>> rawExits)
+            IReadOnlyDictionary<int, IReadOnlyList<int>> rawExits) =>
+            BuildModel(cacheKey, language, rawRooms, rawExits, null);
+
+        /// <summary>
+        /// Builds a <see cref="RoomGraphModel"/> from raw <see cref="RoomNode"/>s, raw exit map lists,
+        /// and optional known destination entrances per room.
+        /// </summary>
+        public static RoomGraphModel BuildModel(
+            string cacheKey,
+            string language,
+            IEnumerable<RoomNode> rawRooms,
+            IReadOnlyDictionary<int, IReadOnlyList<int>> rawExits,
+            IReadOnlyDictionary<int, IReadOnlyList<int>>? rawEntrances)
         {
             var rooms = new List<RoomNode>();
             var byMap = new Dictionary<int, RoomNode>();
@@ -223,6 +237,19 @@ namespace FFXU.Runtime.DebugTools
                 external.Sort();
                 r.Exits = inGraph.ToArray();
                 r.ExternalExits = external.ToArray();
+
+                if (rawEntrances != null && rawEntrances.TryGetValue(r.Map, out var ents) && ents != null && ents.Count > 0)
+                {
+                    var unique = new List<int>(ents.Count);
+                    foreach (int e in ents)
+                        if (e >= 0 && e <= 255 && !unique.Contains(e)) unique.Add(e);
+                    unique.Sort();
+                    r.Entrances = unique.ToArray();
+                }
+                else
+                {
+                    r.Entrances = Array.Empty<int>();
+                }
             }
 
             foreach (var r in rooms)
@@ -275,7 +302,8 @@ namespace FFXU.Runtime.DebugTools
         {
             var rawRooms = ParseCatalogueRooms(catalogueJson, language);
             var rawExits = ParseExitsJson(exitsJson);
-            return BuildModel(cacheKey, language, rawRooms, rawExits);
+            var rawEntrances = ParseEntrancesJson(exitsJson);
+            return BuildModel(cacheKey, language, rawRooms, rawExits, rawEntrances);
         }
 
         /// <summary>Parses every field room from <c>ClassicMapCatalogue</c> JSON.</summary>
@@ -317,14 +345,21 @@ namespace FFXU.Runtime.DebugTools
         }
 
         /// <summary>Parses <c>{"maps":{"70":[69,71],...}}</c> from <c>ClassicAllMapExits</c>.</summary>
-        public static Dictionary<int, IReadOnlyList<int>> ParseExitsJson(string? exitsJson)
+        public static Dictionary<int, IReadOnlyList<int>> ParseExitsJson(string? exitsJson) =>
+            ParseIntMapJson(exitsJson, "maps");
+
+        /// <summary>Parses <c>{"entrances":{"70":[0,1,2],...}}</c> from <c>ClassicAllMapExits</c> (lane B66).</summary>
+        public static Dictionary<int, IReadOnlyList<int>> ParseEntrancesJson(string? exitsJson) =>
+            ParseIntMapJson(exitsJson, "entrances");
+
+        private static Dictionary<int, IReadOnlyList<int>> ParseIntMapJson(string? json, string key)
         {
             var result = new Dictionary<int, IReadOnlyList<int>>();
-            if (string.IsNullOrWhiteSpace(exitsJson)) return result;
+            if (string.IsNullOrWhiteSpace(json)) return result;
             JObject root;
-            try { root = JObject.Parse(exitsJson!); }
+            try { root = JObject.Parse(json!); }
             catch (JsonException) { return result; }
-            if (root["maps"] is not JObject mapsObj) return result;
+            if (root[key] is not JObject mapsObj) return result;
             foreach (var prop in mapsObj.Properties())
             {
                 if (!int.TryParse(prop.Name, out int map)) continue;
@@ -346,6 +381,8 @@ namespace FFXU.Runtime.DebugTools
                 var exitsArr = new JArray();
                 foreach (int e in r.Exits) exitsArr.Add(e);
                 foreach (int e in r.ExternalExits) exitsArr.Add(e);
+                var entArr = new JArray();
+                foreach (int e in r.Entrances) entArr.Add(e);
                 roomsArr.Add(new JObject
                 {
                     ["map"] = r.Map,
@@ -355,6 +392,7 @@ namespace FFXU.Runtime.DebugTools
                     ["place"] = r.Place,
                     ["region"] = r.RegionId,
                     ["exits"] = exitsArr,
+                    ["entrances"] = entArr,
                 });
             }
             var root = new JObject
@@ -382,6 +420,7 @@ namespace FFXU.Runtime.DebugTools
 
             var rooms = new List<RoomNode>(roomsArr.Count);
             var rawExits = new Dictionary<int, IReadOnlyList<int>>(roomsArr.Count);
+            var rawEntrances = new Dictionary<int, IReadOnlyList<int>>(roomsArr.Count);
             foreach (var token in roomsArr)
             {
                 if (token is not JObject o) continue;
@@ -398,9 +437,16 @@ namespace FFXU.Runtime.DebugTools
                     foreach (var item in arr)
                         if (item.Type == JTokenType.Integer) exits.Add((int)item);
                 rawExits[map] = exits;
+                if (o["entrances"] is JArray entArr)
+                {
+                    var ents = new List<int>(entArr.Count);
+                    foreach (var item in entArr)
+                        if (item.Type == JTokenType.Integer) ents.Add((int)item);
+                    rawEntrances[map] = ents;
+                }
             }
             if (rooms.Count == 0) return null;
-            return BuildModel(key, lang, rooms, rawExits);
+            return BuildModel(key, lang, rooms, rawExits, rawEntrances);
         }
 
         /// <summary>Tries to read and validate the on-disk cache.</summary>
@@ -467,10 +513,12 @@ namespace FFXU.Runtime.DebugTools
                 var rooms = ParseCatalogueRooms(catalogueJson, language);
 
                 IReadOnlyDictionary<int, IReadOnlyList<int>> rawExits;
+                IReadOnlyDictionary<int, IReadOnlyList<int>>? rawEntrances = null;
                 string? batchExitsJson = game.ClassicAllMapExits();
                 if (!string.IsNullOrWhiteSpace(batchExitsJson))
                 {
                     rawExits = ParseExitsJson(batchExitsJson);
+                    rawEntrances = ParseEntrancesJson(batchExitsJson);
                 }
                 else
                 {
@@ -479,7 +527,7 @@ namespace FFXU.Runtime.DebugTools
                     rawExits = ReadExitsQueued(game, rooms, cancellationToken);
                 }
 
-                var model = BuildModel(key, language, rooms, rawExits);
+                var model = BuildModel(key, language, rooms, rawExits, rawEntrances);
                 try { SaveCache(cachePath, model); }
                 catch (Exception e) { Debug.LogWarning($"ffx room-graph: could not write cache ({e.Message})"); }
 
