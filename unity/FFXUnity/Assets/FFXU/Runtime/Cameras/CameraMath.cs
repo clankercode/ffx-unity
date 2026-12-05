@@ -134,6 +134,50 @@ namespace FFXU.Runtime.Cameras
             return Vector2.Angle(a, b);
         }
 
+        // ---- the leader's heading (lane B39) -----------------------------------------------------------------------------
+
+        /// <summary>
+        /// The game's direction (radians, as <c>Ch_SetDir</c> takes it) that faces a view at <paramref name="viewYaw"/>
+        /// (Unity's degrees about y; 0 looks along +z). A character walks at its direction θ along field (cos θ, sin θ),
+        /// which is Unity's (x, z) (<see cref="GameStateView.FieldPoint"/> keeps x and z), and the view looks along
+        /// (sin ψ, cos ψ): θ = 90° − ψ, wrapped to (−π, π].
+        /// </summary>
+        public static float HeadingForViewYaw(float viewYaw) => WrapRadians((90f - viewYaw) * Mathf.Deg2Rad);
+
+        /// <summary>The view's yaw (degrees) that looks where the game's direction <paramref name="heading"/> faces.</summary>
+        public static float ViewYawForHeading(float heading) => 90f - heading * Mathf.Rad2Deg;
+
+        /// <summary>The ground direction (Unity's x, z) the game's direction <paramref name="heading"/> faces.</summary>
+        public static Vector2 HeadingDirection(float heading) => new Vector2(Mathf.Cos(heading), Mathf.Sin(heading));
+
+        /// <summary>The angle in (−π, π].</summary>
+        public static float WrapRadians(float a)
+        {
+            if (float.IsNaN(a) || float.IsInfinity(a)) return 0;
+            float r = a % (2 * Mathf.PI);
+            if (r <= -Mathf.PI) r += 2 * Mathf.PI;
+            else if (r > Mathf.PI) r -= 2 * Mathf.PI;
+            return r;
+        }
+
+        /// <summary>The angle in degrees between two of the game's directions.</summary>
+        public static float HeadingGap(float a, float b) => Mathf.Abs(WrapRadians(a - b)) * Mathf.Rad2Deg;
+
+        /// <summary>
+        /// The First person eye bone: the highest of the first <paramref name="count"/> <paramref name="heights"/> whose
+        /// element the drawn skin follows (<paramref name="used"/>); -1 when none is. The game's skeleton also has elements
+        /// no skin follows (attach and effect points: Tidus's element 111 stands 6 units above his skull), so the highest of
+        /// all put the eye about a foot above his eyes (owner, 2026-12-05).
+        /// </summary>
+        public static int HighestUsedBone(float[] heights, int count, bool[] used)
+        {
+            int at = -1;
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < count && i < heights.Length && i < used.Length; i++)
+                if (used[i] && heights[i] > best) { best = heights[i]; at = i; }
+            return at;
+        }
+
         // ---- the third-person camera ------------------------------------------------------------------------------------
 
         /// <summary>Where a camera at <paramref name="yaw"/> and <paramref name="pitch"/> (degrees; pitch above the
