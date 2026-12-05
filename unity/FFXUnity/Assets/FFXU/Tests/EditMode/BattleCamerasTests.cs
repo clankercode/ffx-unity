@@ -177,8 +177,12 @@ namespace FFXU.Tests
             s.Menus.EscMenu = true;
             Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the PC menu");
             s.Menus.EscMenu = false;
-            s.Menus.MainMask = 1;
-            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "one of the game's menus");
+            s.Menus.MainMask = 0x2;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the field menu");
+            s.Menus.MainMask = 0x4000;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "name entry");
+            s.Menus.MainMask = 0x80000;
+            Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the sphere grid");
             s.Menus.MainMask = 0;
             s.Menus.BattleEnd.Open = true;
             Assert.IsFalse(BattleCameraBar.Shown(true, s, true, 0, 1, false, false), "the battle's end");

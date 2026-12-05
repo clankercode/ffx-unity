@@ -312,6 +312,34 @@ Run two player processes sequentially under `timeout` in private GUI isolation. 
 
 Pictures go to `--sensor-shots=DIR` (under the data folder). Fails in about 5 s if updates freeze or an open menu stalls.
 
+## Battle cameras (lane B52)
+
+The game has no idle camera cycle: a battle's formation script switches on the lowest present actor's id and sets one
+static shot (one per aeon and a default for the party, which is last in the list), so the "ambient cameras" a battle
+has are those shots (Besaid's `bsil07_00`: nine). `Runtime/UI/Battle/BattleCameras.md` says how the native side reads
+them and how a pick is made.
+
+- `--battle-camera-trace` logs, per battle, the list once and every change of the shot showing (the pick, the eye, a
+  request waiting, a move under way).
+- **Battle camera controls** (Settings › Game, Off by default; `--battle-cameras=on|off` for a run): a small indicator at
+  the top middle of a battle ("Camera 3 / 9", "Camera · auto"); hovering or clicking it opens a slim bar with previous,
+  the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).
+  With the setting off nothing of the battle's cameras is read, written or drawn.
+- `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (the flag turns the toolbar on) steps through every camera
+  twice: the second time each is checked against where it was learned, by the module, by the state API's camera and by
+  the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
+  and checks the game's own camera returns, then that a step works again. `--camera-shots=DIR` saves a picture of each
+  camera and of the toolbar open (their names take `--camera-tag=NAME`); `--camera-clip=DIR` records every frame at
+  60 fps (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`). Fails in about 5 s when a step or a window stalls
+  (40 s while a battle opens, a message window waits or an action plays).
+
+```
+tools/xleft.sh run --timeout 170 -- --devsave=7 --battle=6,0,0 --language=en --assume-focus \
+  --selftest-battle-cameras --camera-shots=camera-shots --camera-tag=besaid6
+tools/xleft.sh run --timeout 170 -- --devsave=7 --battle=8,0,0 --language=en --assume-focus --width=960 --height=720 \
+  --look=classic --selftest-battle-cameras --camera-shots=camera-shots --camera-tag=garuda8-4x3
+```
+
 ## Level import (editor only)
 
 An editor tool for finding a room's meshes, materials and textures (lane R6 uses it to find Besaid's foliage). It runs

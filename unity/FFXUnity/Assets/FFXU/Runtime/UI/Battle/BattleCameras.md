@@ -42,13 +42,13 @@ next `0x1c` brings it back. Within one battle, the shot changes only when the fi
 is called or dismissed. One shot of a battle may also stand alone as its own entry: Besaid's (`bsil07_00`) has an
 opening entry that cuts to a far point and eases into the default shot while the battle loads.
 
-So **the cameras a battle has** are the shots of its formation's idle switch: the default and each case's target,
-cases with one target counted once, in the order the switch tests them (the default first). That is the list FFXU
-offers. They were made for the field the formation stands on, so every one frames the same battle: the aeon shots
-just stand where an aeon's battle is seen from. In Besaid (`bsil07_00`, battles 4 and 6) the switch tests ten ids
-(8-17) and has nine shots: Valefor, Yojimbo, Ifrit, Ixion, Shiva, Bahamut, Anima, the Magus Sisters (15, 16 and 17
-share one) and the party's default. Across the files, an idle entry sets 0 (170 files: a polar shot only), 1-6, or
-7-9 (465 files) shots.
+So **the cameras a battle has** are the shots of its formation's idle switch: each case's target, cases with one
+target counted once, in the order the switch tests them, and the party's default last. That is the list FFXU offers,
+each named for who it was made for (the case's actor: Valefor, Yojimbo, Ifrit, ...; the default "Party"). They stand
+on the field the formation fights on: the party's shot frames the party, and an aeon's stands where that aeon's
+battle is seen from. In Besaid (`bsil07_00`, battles 4 and 6) the switch tests ten ids (8-17) and has nine shots:
+Valefor, Yojimbo, Ifrit, Ixion, Shiva, Bahamut, Anima, the Magus Sisters (15, 16 and 17 share one) and Party.
+Across the files, an idle entry sets 0 (170 files: a polar shot only), 1-6, or 7-9 (465 files) shots.
 
 ## How FFXU reads the list and the current camera
 
@@ -121,9 +121,10 @@ none, so the row sits on the Game page with the other battle rules.
 
 - **The indicator.** With the setting on, a small tab hangs from the top middle of a battle once its list is read and a
   camera of the list shows: "Camera 3 / 9", or "Camera · auto". Hovering it, or clicking it, opens a slim bar under it:
-  previous (◂), "3 / 9   Ifrit" (the camera's number of the total, and who it was made for: Party, Valefor, Ifrit, Ixion,
-  Shiva, Bahamut, Anima, Yojimbo, the Magus Sisters), next (▸, with the key that does the same and the pad's) and Auto.
-  The bar closes 0.6 s after the pointer leaves it unless a click on the indicator pinned it (a second click unpins it).
+  previous (◀), "3 / 9   Ifrit" (the camera's number of the total, and who it was made for: Party, Valefor, Ifrit, Ixion,
+  Shiva, Bahamut, Anima, Yojimbo, the Magus Sisters), next (▶, with the key that does the same and the pad's L3 as key
+  caps) and Auto. The bar closes 0.6 s after the pointer leaves it unless a click on the indicator pinned it (a second
+  click unpins it).
 - **Stepping.** "." steps forward (Settings › Controls, "Battle camera: next", rebindable there) and the pad's L3 does
   the same; the bar's first button steps back. A step walks the list round, and past its last camera back to auto.
 - **Hidden.** Nothing is drawn while the setting is off; the battle has no list (below); a message window or the status
@@ -136,11 +137,33 @@ none, so the row sits on the Game page with the other battle rules.
 - **Off is as without FFXU.** With the setting off nothing is read (the native module sleeps without a reader), nothing
   is written and no toolbar is drawn; the step key does nothing.
 
+## The check
+
+`--selftest-battle-cameras --devsave=7 --battle=6,0,0` (`BattleCameraSelfTest.cs`; the flag turns the toolbar on for the
+run) plays it on the game:
+
+1. **Learn:** steps through every camera with the toolbar's own step and checks each shows, and that the toolbar says
+   which one is on.
+2. **Verify:** steps round again (auto, then every camera). Every place is known by now, so each shot is checked against
+   where it was learned, by the module, by the state API's camera and by the camera the scene draws: the game's camera
+   follows, and moved as the game's did.
+3. **Attack:** holds the last camera, attacks a fiend (the battle view's own walk aims at it) and checks the attack's own
+   camera takes over, the pick is held all through it, and the camera is back when the attack ends.
+4. **Auto:** asks for auto and checks the game's bytes went back once (the module's restore count), the toolbar reads
+   "Camera · auto" and the game's own camera is where it stood when the battle began; then that a step works again.
+
+`--camera-shots=DIR` saves a picture of each camera and of the toolbar open; `--camera-clip=DIR` records every frame at
+60 fps from the first step to the end. The module's word is a frame ahead of the snapshot at a cut, so the game's and the
+scene's cameras are judged, and each picture taken, after each shot has shown for 0.4 s, not at the instant it appears (a
+screenshot of that frame was black once, with the scene not drawn yet; the recorded frames around it never were).
+`--battle-camera-trace` logs the list and every change of the shot showing.
+
 ## Limits
 
 - 22 formation files have no idle entry of this shape (no `0x1c`, or a split entry). There FFXU offers nothing: no
   indicator is drawn.
-- A shot meant for an aeon is used with the party on the field: its framing was made for that field, so it shows the
-  battle, though not always centred on the party.
+- A shot meant for an aeon is used with the party on the field. Its framing was made for that field: in the two
+  battles checked (Besaid 6, Garuda 8) all nine shots draw the field and the battlers, though the party is small in
+  the wide ones. Other fields are not checked one by one.
 - The game's action cameras (`system_01`, magic files) are not in the list. They animate and depend on the actor
   and target, so they aren't idle views.
