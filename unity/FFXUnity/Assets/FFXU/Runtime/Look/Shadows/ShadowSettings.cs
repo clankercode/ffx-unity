@@ -1,6 +1,7 @@
 // FFXU (lane R7, shadows): the Shadows setting's levels, the casters and receivers, and the light that casts.
 #nullable enable
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -123,36 +124,70 @@ namespace FFXU.Runtime.Looks
         }
 
         /// <summary>
-        /// A classic renderer: characters, fiends and their weapons cast, and the map's objects (a part with an object
-        /// id); the map's fixed geometry does not (its shade is baked; README "Casters"). Unity's own receive flag is
-        /// unused (the classic shaders read <c>_ShadowReceive</c>).
+        /// A classic renderer: characters, fiends and their weapons cast; map parts start off and are enabled on the
+        /// room's first frame by <see cref="ApplyMapCasters"/> only when prop-sized (walls and ground never cast, even
+        /// briefly). Unity's own receive flag is unused (the classic shaders read <c>_ShadowReceive</c>).
         /// </summary>
         public static void Renderer(Renderer r, string kind, long? objectId)
         {
-            bool casts = !GameSettings.ForceClassic && (kind == "chr" || kind == "map" && objectId.HasValue);
+            bool casts = !GameSettings.ForceClassic && kind == "chr";
             r.shadowCastingMode = casts ? ShadowCastingMode.On : ShadowCastingMode.Off;
             r.receiveShadows = false;
-            if (casts && kind == "map") MapCandidates++;
         }
 
         /// <summary>A map part casts only when it is prop-sized: its placed bounds under this many game units across
         /// (a person is about 18). Every map part carries an object id, cliffs and walls included; their shade is baked.</summary>
         public const float PropSize = 45;
-        internal static int MapCandidates;
 
-        /// <summary>Once a room is placed: map parts bigger than <see cref="PropSize"/> stop casting (returns those kept).</summary>
-        public static int TrimMapCasters(out int dropped)
+        /// <summary>The world-space AABB size of <paramref name="local"/> under <paramref name="localToWorld"/>
+        /// (valid even when a renderer is disabled off-camera, where <c>Renderer.bounds</c> is empty).</summary>
+        public static Vector3 WorldBoundsSize(Bounds local, Matrix4x4 localToWorld)
+        {
+            var e = local.extents;
+            float ex = Mathf.Abs(localToWorld.m00) * e.x + Mathf.Abs(localToWorld.m01) * e.y + Mathf.Abs(localToWorld.m02) * e.z;
+            float ey = Mathf.Abs(localToWorld.m10) * e.x + Mathf.Abs(localToWorld.m11) * e.y + Mathf.Abs(localToWorld.m12) * e.z;
+            float ez = Mathf.Abs(localToWorld.m20) * e.x + Mathf.Abs(localToWorld.m21) * e.y + Mathf.Abs(localToWorld.m22) * e.z;
+            return new Vector3(ex * 2, ey * 2, ez * 2);
+        }
+
+        /// <summary>True when a map part's placed bounds are non-empty, finite and within <see cref="PropSize"/>.</summary>
+        public static bool IsPropSized(Vector3 worldSize)
+        {
+            if (!float.IsFinite(worldSize.x) || !float.IsFinite(worldSize.y) || !float.IsFinite(worldSize.z)) return false;
+            float max = Mathf.Max(worldSize.x, Mathf.Max(worldSize.y, worldSize.z));
+            return max > 1e-4f && max <= PropSize;
+        }
+
+        private static bool HasMapShadowMaterial(Renderer r)
+        {
+            foreach (var m in r.sharedMaterials)
+                if (m != null && m.shader != null && m.shader.name == "FFXU/Classic/Map" && m.GetShaderPassEnabled("ShadowCaster"))
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Classifies a shown room's map parts from their placed mesh bounds (active or disabled, any submesh):
+        /// prop-sized solid map parts cast, larger parts (ground, walls, cliffs) stay off. Returns the count kept.
+        /// </summary>
+        internal static int ApplyMapCasters(IReadOnlyList<ClassicLibrary.Part> parts, out int dropped)
         {
             dropped = 0;
             int kept = 0;
-            foreach (var r in UnityEngine.Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            bool allow = !GameSettings.ForceClassic;
+            for (int i = 0; i < parts.Count; i++)
             {
-                if (r.shadowCastingMode == ShadowCastingMode.Off) continue;
-                var m = r.sharedMaterial;
-                if (m == null || m.shader == null || m.shader.name != "FFXU/Classic/Map") continue;
-                var size = r.bounds.size;
-                if (Mathf.Max(size.x, Mathf.Max(size.y, size.z)) > PropSize) { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; }
-                else kept++;
+                var part = parts[i];
+                var r = part.Renderer;
+                if (r == null) continue;
+                if (!allow || !part.Meta.ObjId.HasValue || part.Mesh == null || !HasMapShadowMaterial(r))
+                {
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                    continue;
+                }
+                if (IsPropSized(WorldBoundsSize(part.Mesh.bounds, r.transform.localToWorldMatrix)))
+                { r.shadowCastingMode = ShadowCastingMode.On; kept++; }
+                else { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; }
             }
             return kept;
         }
