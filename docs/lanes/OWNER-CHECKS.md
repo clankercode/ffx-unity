@@ -254,6 +254,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     head, not about a foot above it (your report). Settings › Controls, "First person turns the leader", turns it off.
     Try it on Besaid beach: turn, walk, talk to someone in front of you.
     Result:
+39. **Brotherhood's tassels hang from the hilt** (your save 46; lane B46; landed 1731095; in the first build after
+    042). In the cutscene your save 46 opens on, the two cloth tassels on Tidus's sword no longer stretch across the
+    picture or blink out; they hang from the hilt and swing with it. The cause was FFXU's, not the game's: the tassels
+    are a second part of the sword model, and FFXU moved them with the sword twice. Load save 46 and watch the first
+    15 s.
+    Result:
+40. **Item and gil notices in the lower middle** (your request; landed 5cbe5e1; in the first build after 042). The
+    notices for items, gil and key items you pick up now sit centred across the screen, about four fifths of the way
+    down, and rise into place from below instead of sliding in from the left. Open any chest (Besaid beach has two).
+    A message window opened at the same moment draws over them.
+    Result:
 
 ## Done
 
