@@ -22,12 +22,14 @@ namespace FFXU.Runtime.UI
         private static readonly string[] ModeNames = { "Borderless", "Windowed", "Fullscreen" };
         // lane R3: the Developer page is the last category, in dev builds only (DeveloperPage.Available).
         internal static readonly string[] Categories = DeveloperPage.Pages(
-            new[] { "Display", "Graphics", "Audio", "Game", "Controls", "Interface" }, DeveloperPage.Available);
+            new[] { "Display", "Graphics", "Audio", "Game", "Controls", "Interface", "Mods" }, DeveloperPage.Available);
         /// <summary>The Developer page's index, or -1 in a build without it.</summary>
         internal static readonly int DeveloperPageIndex = DeveloperPage.Available ? Categories.Length - 1 : -1;
         /// <summary>Pages whose settings change the picture: the live scene shows behind them, not the still.</summary>
         private static readonly bool[] LivePreview = { true, true, false, false, false, false };
         internal const int DisplayPage = 0, GraphicsPage = 1, AudioPage = 2, GamePage = 3, ControlsPage = 4, InterfacePage = 5;
+        /// <summary>Lane B62: Settings › Mods (the Lua mods), after Interface and before the Developer page.</summary>
+        internal const int ModsPageIndex = 6;
         private const string FromCommandLine = "  (command line)";
         private const double SaveDelay = 0.5;
         private readonly ScrollView[] _pages = new ScrollView[Categories.Length];
@@ -258,6 +260,7 @@ namespace FFXU.Runtime.UI
                 int modes = Looks.MenuBackgroundSettings.ModeNames.Length;
                 PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)(((int)PcMenuBackdrop.Settings.Mode + d + modes) % modes);
             }, "menu-background");
+            BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
                 Looks.CausticGlassDeveloperRows.Register(() => PcMenuBackdrop.Settings);
@@ -518,6 +521,7 @@ namespace FFXU.Runtime.UI
             if (!RowAvailable(row)) return;
             row.Change(step);
             if (_binding == null) Persist(row.Audio == null);
+            if (_page == ModsPageIndex && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); return; } // lane B62
             // Only the changed page is re-read; bindings swap, so a binding change re-reads its whole page.
             Refresh(_page, false);
         }
@@ -526,6 +530,7 @@ namespace FFXU.Runtime.UI
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
+            if (_modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
             for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
@@ -632,6 +637,7 @@ namespace FFXU.Runtime.UI
                 }
                 if (!ReferenceEquals(row.Button.text, row.Text)) row.Button.text = row.Text;
             }
+            if (page == ModsPageIndex) RefreshModNotes(); // lane B62
             if (page == _page) Highlight();
         }
 
@@ -1014,6 +1020,62 @@ namespace FFXU.Runtime.UI
             if (_prefs.Glow && GameHost.Instance?.View.Current is { } s) ClassicMaterials.SetLook(s.Look);
         }
 
+        // ---- lane B62 (lua-mods): Settings › Mods ----
+
+        // The page's rows are the "Lua mods" switch and what the mod loader (FFXU.Modding) put in ModsPage: one row per
+        // mod (on, off or error, with its last error on a line under it), Reload all and the folder. Rebuilt when the
+        // loader's rows change (ModsPage.Version), read like the other pages' rows otherwise.
+        private int _modsVersion = -1;
+        private Label _modsStatus;
+        private readonly List<(Func<string> Read, Label Label, string Shown)> _modNotes = new();
+
+        private void BuildModsPage()
+        {
+            int page = ModsPageIndex;
+            _modsVersion = ModsPage.Version;
+            bool keepRow = _page == page && _inRows;
+            int row = _row;
+            _pages[page].Clear(); _rows[page].Clear(); _modNotes.Clear();
+            Choice(page, "Lua mods", ModsSwitchText, _ => _prefs.Mods = !_prefs.Mods,
+                commandLine: GameSettings.Flag("no-mods") || GameSettings.Flag("mods"));
+            _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
+            foreach (var mod in ModsPage.Rows)
+            {
+                Choice(page, mod.Name, mod.Read, mod.Change);
+                if (mod.Note == null) continue;
+                var note = Ui.Label(_pages[page], "ui-copy", "");
+                note.style.color = new Color(1f, 0.62f, 0.55f);
+                note.style.marginLeft = 18;
+                note.style.display = DisplayStyle.None;
+                _modNotes.Add((mod.Note, note, null));
+            }
+            Ui.Label(_pages[page], "ui-copy", "Mods are Lua scripts in the mods folder of FFXU's data folder. They read the game's state, "
+                + "show a panel or a toast, and can change the game speed, pause or quick save. A broken mod stops alone; its error shows here.");
+            if (keepRow) { _row = Math.Min(row, Math.Max(0, _rows[page].Count - 1)); Highlight(); }
+        }
+
+        private string ModsSwitchText()
+        {
+            bool on = UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated);
+            if (on == _prefs.Mods) return on ? "On" : "Off";
+            return on ? "On (this run)" : "Off (this run)";
+        }
+
+        /// <summary>The status line and each mod's error line, rebuilt only when their text changed.</summary>
+        private void RefreshModNotes()
+        {
+            if (_modsStatus != null) Ui.Text(_modsStatus, ModsPage.Status);
+            for (int i = 0; i < _modNotes.Count; i++)
+            {
+                var (read, label, shown) = _modNotes[i];
+                string text = read();
+                if (ReferenceEquals(text, shown)) continue;
+                _modNotes[i] = (read, label, text);
+                Ui.Show(label, text != null);
+                if (text != null) Ui.Text(label, text);
+            }
+        }
+
         /// <summary>Per frame: a settled save, the Resolution row when the window size changes, and glow off when it is off (the cursor is <see cref="Ui"/>'s).</summary>
         private int _shownW = int.MinValue, _shownH;
         internal void Tick(bool open, double now)
@@ -1024,6 +1086,7 @@ namespace FFXU.Runtime.UI
             if (holdEnded) _rows[DisplayPage][0].Override = null;
             if (moved) { _shownW = Sizes.LiveWidth; _shownH = Sizes.LiveHeight; }
             if (open && (holdEnded || moved)) Refresh(DisplayPage, false);
+            if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }

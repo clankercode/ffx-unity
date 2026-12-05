@@ -538,3 +538,36 @@ arrival of the walk.
 tools/xleft.sh --host x-boss run --headless --timeout 240 -- --devsave=7 --language=en --assume-focus \
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
 ```
+
+## Lua mods (lane B62)
+
+Mods are documented in `docs/modding.md`. The run flags:
+
+- `--no-mods` turns the mod loader off for the run; `--mods` turns it on whatever Settings › Mods says.
+- Automated runs (any self-test, benchmark, shot or `--devsave` run, so the sweep too) have mods off unless they pass
+  `--mods` or `--selftest-mods`: a mod in a data folder never changes a test.
+- `--mods-dir=PATH` loads the mods of PATH instead of `<data>/mods`.
+
+`--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-cost=S]` checks the two samples on the game. SAMPLES is
+a folder holding `hello-ffxu` and `battle-log` (the repo's `samples/mods`, copied to the box). The check copies them
+into the run's own `<data>/selftest-mods` and loads that folder. It then checks, in order:
+
+1. both samples load and run;
+2. `hello-ffxu`'s panel shows the place, the party's HP, the speed and the update, and changes across two updates;
+3. an edit of its `main.lua` on disk shows in the panel within 1 s, and `battle-log` is not reloaded;
+4. the battle (default 3,0,0) gives `battle-log`'s start toast, and its end (the game's own boosters fight it,
+   Enter through the results) the end toast with the battle's length. Not 8,0,4 (Valefor and Garuda): it is Yuna's
+   summon tutorial and never ends under the boosters (its start toast does show).
+
+`--mods-cost=S` then measures S seconds each of mods off, on, off, on in the field with VSync off: the mods' own
+main-thread time and allocations per frame (the thread counter reads 0 on Unity's Mono; the frame's
+"GC Allocated In Frame" beside it), the frame's main-thread work minus present waits, the render thread and
+the GPU (mean, p95, p99), with the frame gap beside them. The lines go to the log and `<data>/mods-cost.txt`. Every
+step fails after 5 s with the game's updates standing still, the battle after 180 s.
+
+```
+box=$(tools/xleft.sh dir)   # host:path of the lane's folder on the box
+rsync -a samples/mods/ "$box/samples-mods/"
+tools/xleft.sh run --timeout 400 -- --devsave=7 --language=en --assume-focus --mute \
+  --selftest-mods="${box#*:}/samples-mods" --mods-cost=10
+```
