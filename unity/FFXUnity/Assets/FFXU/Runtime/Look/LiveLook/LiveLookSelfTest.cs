@@ -264,6 +264,22 @@ namespace FFXU.Runtime.Looks
                 lines.Add($"press to {(toClassic ? "Classic" : "Remastered")}: frame {Row(press)}; worst of 4 frames {Row(window)}");
                 foreach (var s in window) over |= s.Main - s.Wait > 16 || s.Render > 16 || s.Gpu > 16;
             }
+            // every frame over 16 ms, with its distance from the nearest press: a press's own cost or the scene's
+            int slow = 0, slowSteady = 0, steadyCount = 0;
+            foreach (var x in samples)
+            {
+                bool near = NearPress(x.Frame, pressFrames);
+                if (!near) steadyCount++;
+                if (x.Main - x.Wait <= 16 && x.Render <= 16 && x.Gpu <= 16) continue;
+                if (!near) slowSteady++;
+                if (++slow > 40) continue;
+                string at = "no press near";
+                foreach (var (frame, to) in pressFrames)
+                    if (Math.Abs(x.Frame - frame) <= 5) { at = $"press to {(to ? "Classic" : "Remastered")} {x.Frame - frame:+0;-0;+0}"; break; }
+                lines.Add(FormattableString.Invariant(
+                    $"slow frame {x.Frame} ({at}, {(x.Classic ? "Classic" : "Remastered")}): main work {x.Main - x.Wait:F3}, render {x.Render:F3}, GPU {x.Gpu:F3} ms"));
+            }
+            lines.Add($"frames over 16 ms: {slow} of {samples.Count}; away from presses {slowSteady} of {steadyCount}");
             File.WriteAllLines(Path.Combine(_dir, "cost.txt"), lines);
             foreach (var l in lines) Debug.Log("ffxu look cost: " + l);
             Finish(true, over ? "measured; a press window went over 16 ms (see cost.txt)" : "measured; every press window under 16 ms");
@@ -294,7 +310,9 @@ namespace FFXU.Runtime.Looks
         {
             var host = GameHost.Instance; var world = StateView3D.Instance;
             return host is { Started: true } && host.View.Current is { } s && world != null && !s.World.MapChange
-                && MapPrefetch.IsMapLevel(s.World.Level) && world.MapLevel == s.World.Level && world.ModelsPending == 0;
+                && MapPrefetch.IsMapLevel(s.World.Level) && world.MapLevel == s.World.Level && world.ModelsPending == 0
+                // a dev save loads behind the title's own rooms: wait for its room (the campfire run starts there)
+                && (GameSettings.Flag("live-look-campfire") || !s.World.Level.Contains("/titl/"));
         }
 
         private static double Last(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : 0;
