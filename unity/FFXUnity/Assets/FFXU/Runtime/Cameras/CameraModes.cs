@@ -238,7 +238,8 @@ namespace FFXU.Runtime.Cameras
             }
             // lane B41: Tab and E/Q/R are FFXU's while Third or First is asked (drawn or waiting on a scene)
             GameInput.OwnModeKeys = Asked is CameraMode.Third or CameraMode.First;
-            if (GameInput.OwnModeKeys && host.Focused && !host.Captured && !OperationsMenu.Open && Keyboard.current is { } keys && keys.tabKey.wasPressedThisFrame)
+            // (not while another screen has the keys: the Esc menu, name entry, the room map; as LateUpdate's input)
+            if (GameInput.OwnModeKeys && HasInput(host) && Keyboard.current is { } keys && keys.tabKey.wasPressedThisFrame)
                 SetLock(!CameraLocked);
             if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { CostMs = 0; return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -267,6 +268,10 @@ namespace FFXU.Runtime.Cameras
             _decided = true;
         }
 
+        /// <summary>The mouse, keys and sticks are the modes' (no other screen holds them).</summary>
+        private static bool HasInput(GameHost host) => host.Focused && !host.Captured && !OperationsMenu.Open
+            && UI.Ui.Instance?.Pause.Blocking != true && UI.Ui.Instance?.NameEntry?.Open != true && !MapView.Active;
+
         private void LateUpdate()
         {
             if (!_decided || GameHost.Instance is not { View: { Current: { } s } view } host || StateView3D.ClassicCamera is not { } camera) return;
@@ -282,8 +287,7 @@ namespace FFXU.Runtime.Cameras
             float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
             // the mouse, keys and sticks are the mode's only while no other screen holds them (F12's panel and its fields,
             // the save screens, name entry, the room map, this menu): otherwise the cursor stays free for that screen
-            bool input = host.Focused && !host.Captured && !OperationsMenu.Open && UI.Ui.Instance?.Pause.Blocking != true
-                && UI.Ui.Instance?.NameEntry?.Open != true && !MapView.Active;
+            bool input = HasInput(host);
             // lane B41: with the camera lock off, a choice window or the cloister skip's offer frees the cursor to click
             var ui = UI.Ui.Instance;
             bool clickable = ui != null && (ui.Messages?.Choices != null || ui.Cloister?.OfferVisible == true);
@@ -300,6 +304,7 @@ namespace FFXU.Runtime.Cameras
             TurnLeader(s.World.PlayerControl ? effective : CameraMode.Game, host);
             // the input turn for the next frame's poll: the view's forward taken into the game camera's
             // (lane B41: only while the player walks: with the camera lock on, a talk's choices keep their own arrows)
+            GameInput.OwnModeDrawn = effective is CameraMode.Third or CameraMode.First;
             GameInput.Turn = effective is CameraMode.Third or CameraMode.First && s.World.PlayerControl
                 ? CameraMath.TurnFor(CameraMath.Flat(camera.transform.forward), CameraMath.Flat(camera.transform.right), GameForward, GameRight)
                 : GameInput.TurnIdentity;
@@ -455,7 +460,7 @@ namespace FFXU.Runtime.Cameras
             }
             if (next != CameraMode.First) { Unhide(); StopTurningLeader(); }
             if (next != CameraMode.Third) { _room.Clear(); _hasBoom = false; BoomPulledIn = 0; SeeThroughFade.Off(); }
-            if (next is not (CameraMode.Third or CameraMode.First)) GameInput.Turn = GameInput.TurnIdentity;
+            if (next is not (CameraMode.Third or CameraMode.First)) { GameInput.Turn = GameInput.TurnIdentity; GameInput.OwnModeDrawn = false; }
             if (next == CameraMode.Game) Lock(false);
             _was = next;
         }
