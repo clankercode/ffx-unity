@@ -1,0 +1,355 @@
+// FFXU (lane B43, always-1x): the always-1x list's effects played at the game's normal rate whatever its speed.
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime.Effects
+{
+    /// <summary>
+    /// Lane B43: the play head of an always-1x effect above 1×, in game ticks of the states the game made. It moves 30
+    /// ticks a wall second through the states kept (blending between two), so the flames move as fast as at 1×. The game
+    /// runs ahead meanwhile; after a stretch of <see cref="SegmentTicks"/> the head jumps to the newest state, with a
+    /// cross-fade of <see cref="FadeSeconds"/> from where it was (both sides go on playing during it), so it never falls
+    /// further behind than a stretch and the jump shows as no seam. It never shows a state the game didn't make, and it
+    /// waits at the newest when the game is slower than 1×. Held (paused, the Esc menu), it stands still.
+    /// </summary>
+    internal struct AtOnePlayhead
+    {
+        internal const double TicksASecond = 30, SegmentTicks = 90, FadeSeconds = .2, JumpMin = 15;
+
+        /// <summary>The tick shown, the tick faded out of during a jump, and where this stretch began.</summary>
+        internal double Head, Old, SegStart, Fade;
+        internal bool Running, Fading;
+        /// <summary>For the checks: the ticks the head has played through (jumps not counted), and the jumps.</summary>
+        internal double Advanced;
+        internal int Jumps;
+
+        internal void Start(double ticks) { Head = Old = SegStart = ticks; Running = true; Fading = false; Fade = 1; }
+        internal void Stop() { Running = false; Fading = false; Fade = 1; }
+
+        /// <summary>A drawn frame <paramref name="dt"/> wall seconds after the last; <paramref name="newest"/> is the ticks of the newest state kept.</summary>
+        internal void Advance(double dt, bool held, double newest)
+        {
+            if (!Running || held || dt <= 0) return;
+            double step = dt * TicksASecond, head = Math.Min(Head + step, Math.Max(newest, Head));
+            Advanced += head - Head; Head = head;
+            if (Fading)
+            {
+                Old += step;
+                Fade += dt / FadeSeconds;
+                if (Fade >= 1) { Fade = 1; Fading = false; }
+                return;
+            }
+            if (Head - SegStart >= SegmentTicks && newest - Head > JumpMin)
+            {
+                Old = Head; Head = SegStart = newest; Fade = 0; Fading = true; Jumps++;
+            }
+        }
+
+        /// <summary>The share of the picture that is the head's (the rest is the old side's, during a jump).</summary>
+        internal float HeadWeight => Fading ? (float)Math.Min(Math.Max(Fade, 0), 1) : 1;
+    }
+
+    public sealed partial class EffectDrawView
+    {
+        /// <summary>The most states kept: a stretch and a margin at one tick an update.</summary>
+        private const int AtKept = 160;
+        private readonly List<(Frame Frame, double Ticks, uint Update)> _atStates = new(AtKept);
+        private readonly Stack<Frame> _atPool = new();
+        private Frame _atLatest = new(), _atMix = new(), _atSpare = new(0, 0);
+        private double _atLatestTicks = double.NaN;
+        private uint _atLatestUpdate;
+        private AtOnePlayhead _atHead;
+        private bool _atActive, _atRetry;
+        private readonly Mesh _atMesh = new Mesh { name = "FFX FXDR always 1x" };
+        private int[] _atIndices = new int[1024];
+        private readonly List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> _atParts = new(32);
+        // the game ticks of the last snapshots, by update (a capture is of one of them)
+        private readonly (uint Update, double Ticks)[] _ticks = new (uint, double)[16];
+        private int _ticksNext;
+        private double _lastShownTicks = double.NaN, _atBypassTicks;
+        private readonly Dictionary<(ulong, int), int> _atAt = new();
+        private readonly Dictionary<ulong, int> _atNth = new();
+        private TextureFetcher _atFetch;
+
+        /// <summary>For the checks: the game ticks the listed effects have played through (30 a wall second whatever the speed).</summary>
+        internal double AtOneTicks => _atActive ? _atHead.Advanced : _atBypassTicks;
+        /// <summary>For the checks: the update of the state shown, and the jumps to the newest.</summary>
+        internal long AtOneSource { get; private set; }
+        /// <summary>For the checks: the game ticks of the state shown (at 1×, the capture's).</summary>
+        internal double AtOneSourceTicks { get; private set; } = double.NaN;
+        internal int AtOneJumps => _atHead.Jumps;
+        internal bool AtOneActive => _atActive;
+
+        /// <summary>The always-1x list's draws shown this frame, and a sum over their vertices (the check's measure).</summary>
+        internal (int Draws, double Sum) AtOneShown()
+        {
+            var f = _atActive ? _atMix : Capture;
+            int draws = 0;
+            double sum = 0;
+            for (int i = 0; i < f.Draws.Count; i++)
+            {
+                if (!_atActive && !AlwaysAtOne.Effect(_owners.IdAt(i, _level ?? ""))) continue;
+                var d = f.Draws[i];
+                draws++;
+                for (int k = d.First; k < d.First + d.Vertices; k++) sum += f.Colours[k].a + f.Colours[k].r + f.Positions[k].y * .001;
+            }
+            return (draws, sum);
+        }
+
+        private double TicksOf(uint update, Api.Snapshot state)
+        {
+            foreach (var (u, t) in _ticks) if (u == update && t > 0) return t;
+            return state.GameTime * AtOnePlayhead.TicksASecond;
+        }
+
+        /// <summary>
+        /// Lane B43, once a drawn frame at the start of <see cref="Tick"/>: whether the listed effects play on their own
+        /// clock (above 1×, <see cref="AlwaysAtOne.On"/>; a change rebuilds the capture, which leaves them out while
+        /// active), the head's step and the mix drawn.
+        /// </summary>
+        private void AtOneFrame(Api.Snapshot state, double speed, bool levelChanged, bool held)
+        {
+            if (_ticks[(_ticksNext + _ticks.Length - 1) % _ticks.Length].Update != state.Update)
+            {
+                _ticks[_ticksNext] = (state.Update, state.GameTime * AtOnePlayhead.TicksASecond);
+                _ticksNext = (_ticksNext + 1) % _ticks.Length;
+            }
+            bool active = AlwaysAtOne.On && UpdateCursor.Steps(speed);
+            if (levelChanged || active != _atActive)
+            {
+                if (active != _atActive) _pending = true;
+                _atActive = active;
+                AtOneReset();
+                // switched on in the same room: the capture shown is the first state, so the listed effects, which
+                // Build now leaves out, are drawn this very frame (not from the next capture on)
+                if (_atActive && !levelChanged) AtOneTake(state);
+            }
+            if (!_atActive)
+            {
+                // at 1× the listed effects are the game's own: their clock is the captures'
+                AtOneSource = Capture.Update;
+                double t = TicksOf(Capture.Update, state);
+                AtOneSourceTicks = t;
+                if (!double.IsNaN(_lastShownTicks) && t > _lastShownTicks && t - _lastShownTicks <= 9) _atBypassTicks += t - _lastShownTicks;
+                _lastShownTicks = t;
+                return;
+            }
+            if (!_atHead.Running) { _atParts.Clear(); return; }
+            int jumps = _atHead.Jumps;
+            _atHead.Advance(Time.unscaledDeltaTime, held, _atLatestTicks);
+            // a jump: the newest state starts the new stretch (later ones are kept from it on)
+            if (_atHead.Jumps != jumps) Keep(_atLatest, _atLatestTicks, _atLatestUpdate);
+            Prune();
+            AtOneDraw(Capture.Update);
+        }
+
+        private void AtOneReset()
+        {
+            // the kept states go with the room, the stopped effect or the switch: nothing is held for later
+            _atStates.Clear(); _atPool.Clear(); _atLatest.Clear(); _atMix.Clear(); _atParts.Clear();
+            _atLatestTicks = double.NaN; _atHead.Stop(); _lastShownTicks = double.NaN;
+        }
+
+        /// <summary>
+        /// A new capture while active: its listed draws are the newest state, kept while they are within the stretch
+        /// being played. None (the effect stopped, or a script took it away): nothing listed is drawn, as the game has it.
+        /// </summary>
+        private void AtOneTake(Api.Snapshot state)
+        {
+            if (!_atActive) return;
+            _atLatest.Clear();
+            for (int i = 0; i < Capture.Draws.Count; i++)
+                if (AlwaysAtOne.Effect(_owners.IdAt(i, _level))) CopyDraw(Capture, Capture.Draws[i], _atLatest);
+            double ticks = TicksOf(Capture.Update, state);
+            if (_atLatest.Draws.Count == 0) { AtOneReset(); return; }
+            // the game's clock went back in the same room (a load, a script's pin): start again from this state, or
+            // every newer capture would be refused and the effect would stand still
+            if (!double.IsNaN(_atLatestTicks) && ticks < _atLatestTicks)
+            {
+                var latest = _atLatest; _atLatest = _atSpare; _atSpare = latest;
+                AtOneReset();
+                CopyFrame(_atSpare, _atLatest);
+            }
+            if (!double.IsNaN(_atLatestTicks) && ticks <= _atLatestTicks) return;
+            _atLatestTicks = ticks; _atLatestUpdate = Capture.Update;
+            if (!_atHead.Running)
+            {
+                _atHead.Start(ticks); Keep(_atLatest, ticks, Capture.Update);
+                // drawn from this frame on (AtOneFrame has already run this frame)
+                AtOneDraw(Capture.Update);
+                return;
+            }
+            if (ticks <= Math.Max(_atHead.Head, _atHead.SegStart + AtOnePlayhead.SegmentTicks) + 2 * AtOnePlayhead.JumpMin)
+                Keep(_atLatest, ticks, Capture.Update);
+        }
+
+        private void Keep(Frame from, double ticks, uint update)
+        {
+            if (_atStates.Count > 0 && _atStates[_atStates.Count - 1].Ticks >= ticks) return;
+            if (_atStates.Count >= AtKept) { _atPool.Push(_atStates[0].Frame); _atStates.RemoveAt(0); }
+            // sized for the listed draws (a few thousand vertices), not a whole capture's 8192
+            var f = _atPool.Count > 0 ? _atPool.Pop() : new Frame(from.VertexCount, from.IndexCount);
+            CopyFrame(from, f);
+            _atStates.Add((f, ticks, update));
+        }
+
+        /// <summary>Drops the states before the one each side of the picture is at.</summary>
+        private void Prune()
+        {
+            double least = _atHead.Fading ? Math.Min(_atHead.Old, _atHead.Head) : _atHead.Head;
+            while (_atStates.Count > 1 && _atStates[1].Ticks <= least) { _atPool.Push(_atStates[0].Frame); _atStates.RemoveAt(0); }
+        }
+
+        private static void CopyDraw(Frame from, Draw d, Frame to)
+        {
+            var c = d;
+            c.First = to.VertexCount; c.IndexFirst = to.IndexCount;
+            to.VertexCount += d.Vertices; to.IndexCount += d.IndexCount;
+            Grow(ref to.Positions, to.VertexCount); Grow(ref to.Colours, to.VertexCount); Grow(ref to.Uvs, to.VertexCount); Grow(ref to.Indices, to.IndexCount);
+            Array.Copy(from.Positions, d.First, to.Positions, c.First, d.Vertices);
+            Array.Copy(from.Colours, d.First, to.Colours, c.First, d.Vertices);
+            Array.Copy(from.Uvs, d.First, to.Uvs, c.First, d.Vertices);
+            Array.Copy(from.Indices, d.IndexFirst, to.Indices, c.IndexFirst, d.IndexCount);
+            if (d.BlendAt >= 0)
+            {
+                Grow(ref to.Blends, to.BlendCount + 8);
+                Array.Copy(from.Blends, d.BlendAt, to.Blends, to.BlendCount, 8);
+                c.BlendAt = to.BlendCount; to.BlendCount += 8;
+            }
+            to.Draws.Add(c);
+        }
+
+        private static void CopyFrame(Frame from, Frame to)
+        {
+            to.Clear();
+            foreach (var d in from.Draws) CopyDraw(from, d, to);
+        }
+
+        /// <summary>
+        /// Appends the listed draws as they are at tick <paramref name="at"/> to the mix: the state kept at or before it,
+        /// blended toward the next one by where <paramref name="at"/> falls between them, at <paramref name="share"/> of
+        /// their strength (a jump's cross-fade). Returns the update of the state at or before it.
+        /// </summary>
+        private uint AppendAt(double at, float share)
+        {
+            int i = 0;
+            while (i + 1 < _atStates.Count && _atStates[i + 1].Ticks <= at) i++;
+            var (a, ta, update) = _atStates[i];
+            if (share >= .5f) AtOneSourceTicks = ta;
+            if (i + 1 >= _atStates.Count || at <= ta) { AppendBlend(a, a, 1, 1, share); return update; }
+            var (b, tb, _) = _atStates[i + 1];
+            AppendBlend(a, b, (float)((at - ta) / (tb - ta)), tb - ta, share);
+            return update;
+        }
+
+        /// <summary>
+        /// B's draws, each vertex of a draw that matches one of A's (the same key, its n-th, the same vertex count and
+        /// texture) moved from A's place and colour by <paramref name="w"/>. Lane B36's rule (EffectBlend.Starts): the warp
+        /// limit times the ticks between them, checked a particle at a time (EffectBlend.Group), so a particle born,
+        /// killed or matched to another one between A and B is drawn where B has it, never smeared across the jump.
+        /// </summary>
+        private void AppendBlend(Frame a, Frame b, float w, double span, float share)
+        {
+            _atAt.Clear(); _atNth.Clear();
+            for (int i = 0; i < a.Draws.Count; i++)
+            {
+                var x = a.Draws[i];
+                _atNth.TryGetValue(x.Key, out int n); _atNth[x.Key] = n + 1;
+                _atAt[(x.Key, n)] = i;
+            }
+            _atNth.Clear();
+            float warp2 = WarpDistance * (float)Math.Max(span, 1);
+            warp2 *= warp2;
+            foreach (var src in b.Draws)
+            {
+                _atNth.TryGetValue(src.Key, out int n); _atNth[src.Key] = n + 1;
+                CopyDraw(b, src, _atMix);
+                var d = _atMix.Draws[_atMix.Draws.Count - 1];
+                if (w < 1 && d.Key != 0 && _atAt.TryGetValue((d.Key, n), out int j) && a.Draws[j] is var m
+                    && m.Vertices == d.Vertices && m.Texture == d.Texture)
+                {
+                    int group = EffectBlend.Group(d.Vertices);
+                    for (int g = 0; g + group <= d.Vertices; g += group)
+                    {
+                        bool jumped = false;
+                        for (int k = g; k < g + group && !jumped; k++)
+                        {
+                            var p = a.Positions[m.First + k];
+                            jumped = Blendable(p, a.Colours[m.First + k]) && (_atMix.Positions[d.First + k] - p).sqrMagnitude > warp2;
+                        }
+                        if (jumped) continue;
+                        for (int k = g; k < g + group; k++)
+                        {
+                            var p = a.Positions[m.First + k];
+                            var c = a.Colours[m.First + k];
+                            if (!Blendable(p, c)) continue;
+                            _atMix.Positions[d.First + k] = Vector3.LerpUnclamped(p, _atMix.Positions[d.First + k], w);
+                            _atMix.Colours[d.First + k] = Color.LerpUnclamped(c, _atMix.Colours[d.First + k], w);
+                        }
+                    }
+                }
+                if (share >= 1) continue;
+                // a cross-fade: an alpha-weighted draw by its alpha, an additive one by its colour too
+                bool byAlpha = LookOf(d, _atMix.Blends).Src == BlendMode.SrcAlpha;
+                for (int k = d.First; k < d.First + d.Vertices; k++)
+                {
+                    var c = _atMix.Colours[k];
+                    _atMix.Colours[k] = byAlpha ? new Color(c.r, c.g, c.b, c.a * share) : new Color(c.r * share, c.g * share, c.b * share, c.a * share);
+                }
+            }
+        }
+
+        /// <summary>The listed draws as drawn now (the head's, and during a jump the old side's fading out), uploaded to their own mesh.</summary>
+        private void AtOneDraw(uint fetchUpdate)
+        {
+            _atMix.Clear();
+            if (_atStates.Count == 0) { _atParts.Clear(); return; }
+            float share = _atHead.HeadWeight;
+            AtOneSource = AppendAt(_atHead.Head, share);
+            if (_atHead.Fading) AppendAt(_atHead.Old, 1 - share);
+            _atParts.Clear();
+            _atRetry = false;
+            Grow(ref _atIndices, _atMix.IndexCount);
+            int used = 0;
+            foreach (var d in _atMix.Draws)
+            {
+                var topology = d.LineList ? MeshTopology.Lines : MeshTopology.Triangles;
+                if (d.Pass > PassAfterPost || d.Vertices == 0 || d.Texture == FrameBufferName) continue;
+                var look = LookOf(d, _atMix.Blends);
+                if (look.Mask == 0) continue;
+                string textureKey = look.Textured ? d.Texture : "";
+                if (look.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) continue;
+                int first = used;
+                used = AppendPrimitives(_atMix, d, _atIndices, used);
+                if (used == first) continue;
+                var material = MaterialFor(textureKey, look, d.Pass == PassAfterPost, fetchUpdate, _atFetch);
+                // a texture still being read: drawn once it is there
+                if (!material) { used = first; _atRetry = true; continue; }
+                int last = _atParts.Count - 1;
+                if (last >= 0 && _atParts[last] is var p && p.Material == material && p.Pass == d.Pass && p.Topology == topology)
+                    _atParts[last] = (material, d.Pass, p.First, used - p.First, topology);
+                else _atParts.Add((material, d.Pass, first, used - first, topology));
+            }
+            if (used == 0) { _atParts.Clear(); return; }
+            Sanitise(_atMix.Positions, _atMix.VertexCount);
+            Upload(_atMesh, _atMix.Positions, _atMix.Colours, _atMix.Uvs, _atMix.VertexCount, _atIndices, _atParts);
+        }
+
+        private bool AtOneHasPass(int pass)
+        {
+            foreach (var p in _atParts) if (p.Pass == pass) return true;
+            return false;
+        }
+
+        private void AtOneDrawPass(RasterCommandBuffer cmd, int pass)
+        {
+            for (int i = 0; i < _atParts.Count; i++)
+                if (_atParts[i].Pass == pass) cmd.DrawMesh(_atMesh, Matrix4x4.identity, _atParts[i].Material, i);
+        }
+
+        /// <summary>Whether Build leaves draw <paramref name="id"/> out: a listed effect while it plays on its own clock.</summary>
+        private bool AtOneSkips(string id) => _atActive && AlwaysAtOne.Effect(id);
+    }
+}

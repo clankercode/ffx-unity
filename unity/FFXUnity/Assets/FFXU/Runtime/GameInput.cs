@@ -52,12 +52,48 @@ namespace FFXU.Runtime
         /// game camera's frame as (x', y') = (Turn.x x + Turn.y y, Turn.z x + Turn.w y), for the arrow actions, the d-pad
         /// and the left stick. <see cref="TurnIdentity"/> leaves them as they are.
         /// </summary>
-        internal static Vector4 Turn = TurnIdentity;
+        // TurnIdentity first: static initialisers run in textual order, and Turn set from it while it was still the zero
+        // vector turned every arrow into nothing until a camera mode's change (lane B42, the owner's save 41)
         internal static readonly Vector4 TurnIdentity = new Vector4(1, 0, 0, 1);
+        internal static Vector4 Turn = TurnIdentity;
         /// <summary>The arrow actions and the XInput d-pad bits share one layout here: up 1, down 2, left 4, right 8.</summary>
         private const int ArrowUp = 0xc8, ArrowDown = 0xd0, ArrowLeft = 0xcb, ArrowRight = 0xcd;
         private static readonly (Key, int)[] WasdArrows =
             { (Key.W, ArrowUp), (Key.A, ArrowLeft), (Key.S, ArrowDown), (Key.D, ArrowRight) };
+
+        /// <summary>
+        /// Lane B41: Third or First person is asked. Tab is then FFXU's (the camera lock), and E, Q and R press the
+        /// game's confirm, cancel and triangle (the actions C, X and V send; a rebound key's action is replaced, as
+        /// WASD's is). The game's default table binds nothing to Tab, E or R; Q is its PC button 39 (bit 0x10000000,
+        /// with A, Home and End the PC-only extras), which these modes take over as they take A for walking.
+        /// </summary>
+        internal static bool OwnModeKeys;
+        /// <summary>Lane B41: Third or First person is drawn (with the camera lock on, also through a talk, when the
+        /// input turn is off): W/A/S/D stay the arrows there, so they move a choice's cursor rather than sending the
+        /// game's booster, L1 and R1.</summary>
+        internal static bool OwnModeDrawn;
+        internal const int ConfirmAction = 0x2e, CancelAction = 0x2d, TriangleAction = 0x2f;
+        /// <summary>The action an own-mode key (by its scan code: E 0x12, Q 0x10, R 0x13, Tab 0x0f) sends instead of
+        /// its binding (0: nothing, Tab), or -1 when the key is not one of them.</summary>
+        internal static int OwnModeAction(int scan) => scan switch
+        {
+            0x12 => ConfirmAction,
+            0x10 => CancelAction,
+            0x13 => TriangleAction,
+            0x0f => 0,
+            _ => -1,
+        };
+
+        /// <summary>What holds the player's input back now (lane B42's self-check and its log lines).</summary>
+        internal string Describe()
+        {
+            int blocked = 0;
+            foreach (bool b in _blockedKeys) if (b) blocked++;
+            int sent = 0;
+            foreach (bool b in _sentKeys) if (b) sent++;
+            return $"pcCaptured {_pcCaptured}, holdAll {HoldAll}, turn {Turn}, blocked keys {blocked}, keys sent down {sent}, " +
+                $"up sent {_sentKeys[ArrowUp]}, blockHeldPending {_blockHeldPending}";
+        }
 
         public void Tap(int scan, double until)
         {
@@ -226,12 +262,13 @@ namespace FFXU.Runtime
                         _blockedKeys[source] &= key.isPressed;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
-                            int scan = ActionOf(UserSettings.Current, source, false);
+                            int own = OwnModeKeys ? OwnModeAction(source) : -1;
+                            int scan = own >= 0 ? own : ActionOf(UserSettings.Current, source, false);
                             if (scan is > 1 and < 256) down[scan] = true;
                         }
                     }
             // lane B26: the player's own arrows (not the views' taps, merged below) turned into the game camera's frame
-            if (Turn != TurnIdentity)
+            if (Turn != TurnIdentity || OwnModeDrawn)
             {
                 // Third and First person: WASD walks too (owner, 2026-12-05), not with the game's camera, where the
                 // game's own layout holds (A is its booster, S and D are L1 and R1). Here W/A/S/D are walking only.

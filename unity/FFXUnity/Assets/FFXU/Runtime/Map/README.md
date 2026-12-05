@@ -197,8 +197,9 @@ destination marker) and the game's own "minimap off" flag. Both need a small nat
 
 ## The pause
 
-The room map holds the game through `ffxu_set_paused`, the same switch the Esc menu uses. `MapPauseClaim` keeps the
-two from fighting: the map asks for the pause only when nobody has it, never acts while a menu is up, and resumes
+The room map holds the game through `GameHost.HoldPause` with its own owner (lane B31), so letting go never resumes
+a hold of another owner (the Free camera, the operations menu's Pause row, F12's "Pause updates"). `MapPauseClaim`
+still decides when: the map asks for the pause only when nobody has it, never acts while a menu is up, and resumes
 only what it paused itself. Opening the Esc menu over the room map shuts the map at once.
 
 `M` never reaches the game: `GameInput.OwnKey` keeps it back. The game's default bindings leave M free.

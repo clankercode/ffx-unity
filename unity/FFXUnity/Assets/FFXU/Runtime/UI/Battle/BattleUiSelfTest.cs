@@ -42,6 +42,9 @@ namespace FFXU.Runtime.UI.Battle
         private double _entered, _started, _readySince = -1, _nextTap, _segmentAt, _doneAt = -1;
         private string? _shotDir;
         private BattleWalkCheck? _walk;
+        /// <summary>Lane B49: <c>--battle-ui-aim-axes</c>, the mouse aim checked against the battle's key layout.</summary>
+        private AimAxesCheck? _axes;
+        private string _axesSummary = "";
         /// <summary>Lane B28: <c>--battle-ui-click-target</c> confirms the item's target by a click on its mark.</summary>
         private bool _clickTarget, _clickWhole;
         private int _clickConfirms;
@@ -99,6 +102,7 @@ namespace FFXU.Runtime.UI.Battle
             // the target is clicked on its mark: the walk check's mouse does it (without a walk of its own)
             if (_clickTarget && _walk == null) _walk = new BattleWalkCheck { Skip = true };
             _item = _walk != null && (GameSettings.Flag("battle-ui-item") || _command != null);
+            if (GameSettings.Flag("battle-ui-aim-axes")) _axes = new AimAxesCheck(_walk ??= new BattleWalkCheck { Skip = true });
             // a clip of the walk: every rendered frame at a 60 fps cap, one picture each (encode with ffmpeg -framerate 60)
             _clipDir = GameSettings.Arg("battle-ui-clip");
             if (_clipDir != null && _walk != null)
@@ -171,6 +175,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     if (!CheckOverdrive(ui, hud, data, out _overdriveSummary)) { Finish(false, _overdriveSummary); break; }
                     Shot("bar-choosing");
+                    if (_axes != null) { _phase = 60; _entered = now; break; }
                     if (_walk != null) { _phase = 40; _entered = now; break; }
                     if (_shotDir != null) { _phase = 30; _entered = now; break; }
                     if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
@@ -188,6 +193,16 @@ namespace FFXU.Runtime.UI.Battle
                     if (_shotDir != null) { _phase = 30; _entered = now; break; }
                     if (_hover) { _phase = 20; _hoverAt = now; _hoverStep = 0; break; }
                     Tap(host, now); _phase = 2; _entered = now; break;
+                // lane B49: hovers and clicks over the bodies, then the battle is fought out
+                case 60:
+                    int axes = _axes!.Tick(s, ui, host, now);
+                    if (axes < 0) { Shot("aim-axes-fail"); Finish(false, _axes.Why); break; }
+                    if (axes == 0) break;
+                    _axesSummary = _axes.Summary;
+                    Debug.Log("ffx battle-ui: " + _axesSummary);
+                    if (GameSettings.Flag("battle-ui-stop-after-aim"))
+                    { Finish(true, $"battle UI (stopped after the aim): {_axesSummary}"); break; }
+                    _phase = 4; _entered = now; break;
                 // lane B21: an item used from the Item list (the list that counts items), then the game's status line
                 case 50:
                     if (UseItem(s, ui, host, now) is { } used)
@@ -322,7 +337,7 @@ namespace FFXU.Runtime.UI.Battle
                 case 6 when !end.Open && (_staged || _shotDir == null):
                     Finish(true, $"battle UI: the bar ({_rowsSeen} rows, {_portraitsSeen} avatars{(_sawLetters ? ", lettered fiends" : "")}), "
                         + $"{(_sawTarget ? "the target preview, " : "")}the results ({_summary}); {_shots} picture(s)"
-                        + (_walk != null ? $"; {_walkSummary}" : "") + (_item ? $"; {_itemSummary}" : "") + $"; {_overdriveSummary}"); break;
+                        + (_walk != null ? $"; {_walkSummary}" : "") + (_axes != null ? $"; {_axesSummary}" : "") + (_item ? $"; {_itemSummary}" : "") + $"; {_overdriveSummary}"); break;
                 case 6 when (int)end.State != _resultState && now - _entered > 0.7:
                     _resultState = (int)end.State;
                     Debug.Log($"ffx battle-ui: results state {end.State}: {end.Items.Count} item(s), gear full {end.GearFull}");
@@ -599,7 +614,8 @@ namespace FFXU.Runtime.UI.Battle
                 parts.Append(rows++ == 0 ? "" : ", ").Append($"actor {actor} {b.Limit}/{b.LimitMax}{(glows ? " glowing" : "")}{(b.Left != 0 ? $" left {b.Left}" : "")}");
             }
             var chooser = data.View.Find(GameHost.Instance?.View.Current?.Menus.BattleCharacter ?? -1);
-            int left = chooser?.Left ?? 0;
+            // bits 0 and 1 (MsCheckLeftWindow); bit 2 is the right page (lane B28)
+            int left = (chooser?.Left ?? 0) & 3;
             bool tab = ui.Battle.Specials.Length > 0;
             if (tab != (left != 0)) { why = $"the left page's tab is {(tab ? "shown" : "hidden")} with MsCheckLeftWindow {left}"; return false; }
             why = $"Overdrive gauges: {(rows == 0 ? "none" : parts.ToString())}; left tab \"{ui.Battle.Specials}\"";

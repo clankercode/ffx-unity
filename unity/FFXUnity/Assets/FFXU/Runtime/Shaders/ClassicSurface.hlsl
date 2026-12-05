@@ -4,6 +4,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+#include "SeeThrough.hlsl"
 TEXTURE2D(_Tex); SAMPLER(sampler_Tex);
 TEXTURE2D(_Tex1); SAMPLER(sampler_Tex1);
 TEXTURE2D(_Normal1); SAMPLER(sampler_Normal1);
@@ -26,7 +27,7 @@ float _ffx_cloth_alpha, _ffx_cloth_debug;
 #endif
 float3 _ffx_colour_scale, _ffx_fog_colour, _ffx_ambient;
 float4 _ffx_fog, _ffx_light_dirs[3], _ffx_light_colours[3], _ffx_layer_window;
-float _ffx_time, _ffx_linear_out, _ffx_layer_far;
+float _ffx_time, _ffx_linear_out, _ffx_layer_far, _ffx_layer_scale_x;
 struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
 #if FFX_CLOTH
     float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5; float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;
@@ -63,7 +64,8 @@ Varyings Vert(Attributes i) {
     o.normal=TransformObjectToWorldNormal(i.n); o.tangent=TransformObjectToWorldDir(i.tangent.xyz);
     o.uv=float4(i.uv,i.uv1); o.colour=i.colour;
 #if FFX_LAYER
-    float x=(-i.p.x-256)/256+_ffx_layer_window.z;
+    float scaleX=_ffx_layer_scale_x>0 ? _ffx_layer_scale_x : 1;
+    float x=(-i.p.x-256)/256*scaleX+_ffx_layer_window.z;
     float y=(-(i.p.y-224)/224+_ffx_layer_window.w)*_ffx_layer_window.y+_ffx_layer_window.x;
     float4 d=mul(UNITY_MATRIX_P,float4(0,0,-min(10*i.p.z,_ffx_layer_far),1));
     o.clip=float4(x*sign(UNITY_MATRIX_P[0][0]),y*sign(UNITY_MATRIX_P[1][1]),d.z/d.w,1);
@@ -85,6 +87,11 @@ Varyings Vert(Attributes i) {
     return o;
 }
 float4 Frag(Varyings i):SV_Target {
+#if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER
+    // lane B41: scenery between the third-person camera and the leader (the colour and depth passes alike, so the depth
+    // pass matches what is drawn; never the shadow caster, whose light sees the whole wall)
+    SeeThroughClip(i.world,i.clip);
+#endif
     float depth=-TransformWorldToView(i.world).z;
     float2 uv=i.uv.xy;
 #if FFX_UV_ANIM
@@ -109,7 +116,13 @@ float4 Frag(Varyings i):SV_Target {
     #if FFX_CLOTH
     if (_ffx_cloth_debug>.5) lit=lerp(lit,lerp(float3(0,1,0),float3(1,0,0),saturate((i.cloth.y-.25)/1.75)),i.cloth.x);
     #endif
+    #if FFX_CHAR_GLASS
+    // the game's Transparent pass of an ALPHA_ENABLED variant: alpha = texture a x MaterialColour a, blended over the
+    // picture (SRC_ALPHA, INV_SRC_ALPHA) after the alpha test (lane B40: Rikku's goggle lenses, alpha .51..1)
+    return float4(OutputColour(lit),saturate(c.a*_MaterialColour.a));
+    #else
     return float4(OutputColour(lit),1);
+    #endif
 #elif FFX_LAYER || FFX_PROJECTEDLAYER
     c*=_MaterialColour;
     #if FFX_LAYER

@@ -4,6 +4,7 @@ mod audio;
 mod battle;
 mod buses; // lane B24 (audio-buses)
 mod classic;
+mod cloister; // lane B33 (cloister-skip)
 mod cloth_note;
 mod dream; // lane B23 (screen-passes)
 mod shatter; // lane B23 (screen-passes)
@@ -16,6 +17,7 @@ mod fxglow;
 mod fxtopology;
 mod fxowner;
 mod game;
+mod heading; // lane B39 (first-person-turn)
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod keys;
 mod media;
