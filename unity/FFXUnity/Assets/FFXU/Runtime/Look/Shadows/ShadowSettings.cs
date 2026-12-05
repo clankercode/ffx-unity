@@ -93,6 +93,29 @@ namespace FFXU.Runtime.Looks
             bool casts = !GameSettings.ForceClassic && (kind == "chr" || kind == "map" && objectId.HasValue);
             r.shadowCastingMode = casts ? ShadowCastingMode.On : ShadowCastingMode.Off;
             r.receiveShadows = false;
+            if (casts && kind == "map") MapCandidates++;
+        }
+
+        /// <summary>A map part casts only when it is prop-sized: its placed bounds under this many game units across
+        /// (a person is about 18). Every map part carries an object id, cliffs and walls included; their shade is baked.</summary>
+        public const float PropSize = 45;
+        internal static int MapCandidates;
+
+        /// <summary>Once a room is placed: map parts bigger than <see cref="PropSize"/> stop casting (returns those kept).</summary>
+        public static int TrimMapCasters(out int dropped)
+        {
+            dropped = 0;
+            int kept = 0;
+            foreach (var r in UnityEngine.Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            {
+                if (r.shadowCastingMode == ShadowCastingMode.Off) continue;
+                var m = r.sharedMaterial;
+                if (m == null || m.shader == null || m.shader.name != "FFXU/Classic/Map") continue;
+                var size = r.bounds.size;
+                if (Mathf.Max(size.x, Mathf.Max(size.y, size.z)) > PropSize) { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; }
+                else kept++;
+            }
+            return kept;
         }
     }
 }
