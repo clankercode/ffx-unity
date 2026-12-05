@@ -693,16 +693,47 @@ fn the_window_frames_are_encoded_as_the_header_says() {
         albhed_forced: true,
         ..Default::default()
     };
-    text.frames[3] = super::WindowFrame { known: true, kind: 2, state: 3, openness: 0.25, albhed: true };
+    text.frames[3] = super::WindowFrame {
+        known: true,
+        kind: 2,
+        state: 3,
+        anchor: 4,
+        openness: 0.25,
+        albhed: true,
+        pos_x: 256,
+        pos_y: 448,
+        rect: [80.0, 340.0, 432.0, 396.0],
+    };
     let bytes = crate::abi::message_text::encode_windows(77, &text);
-    assert_eq!(bytes.len(), 108);
+    assert_eq!(bytes.len(), 268);
     assert_eq!(&bytes[0..4], &77u32.to_le_bytes());
     assert_eq!(&bytes[4..8], &0x0102_0304u32.to_le_bytes());
     assert_eq!(bytes[8], 1);
-    let w = &bytes[12 + 3 * 12..12 + 4 * 12];
-    assert_eq!(&w[..6], &[1, 1, 2, 0, 3, 0]);
+    let w = &bytes[12 + 3 * 32..12 + 4 * 32];
+    assert_eq!(&w[..8], &[1, 1, 2, 0, 3, 0, 4, 0]);
     assert_eq!(f32::from_le_bytes(w[8..12].try_into().unwrap()), 0.25);
-    assert!(bytes[12..12 + 3 * 12].iter().all(|&b| b == 0));
+    assert_eq!(i16::from_le_bytes(w[12..14].try_into().unwrap()), 256);
+    assert_eq!(i16::from_le_bytes(w[14..16].try_into().unwrap()), 448);
+    let rect: [f32; 4] = core::array::from_fn(|k| {
+        f32::from_le_bytes(w[16 + 4 * k..20 + 4 * k].try_into().unwrap())
+    });
+    assert_eq!(rect, [80.0, 340.0, 432.0, 396.0]);
+    assert!(bytes[12..12 + 3 * 32].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn window_frame_reads_to_rect_and_message_position() {
+    let rect = [86.0, 344.0, 426.0, 396.0];
+    let mut bytes = window_memory(1, 2, rect, rect, false);
+    for (off, val) in [(0x14u32, 256i16.to_le_bytes()), (0x16, 448i16.to_le_bytes()), (0x18, 4u16.to_le_bytes())] {
+        for (i, b) in val.iter().enumerate() {
+            bytes.insert(0x9100 + off + i as u32, *b);
+        }
+    }
+    let f = frame_of(&bytes, 1);
+    assert!(f.known);
+    assert_eq!((f.pos_x, f.pos_y, f.anchor), (256, 448, 4));
+    assert_eq!(f.rect, rect);
 }
 
 /// Lane B29: an Al Bhed window's text through the game's `TOConvAlbhedWord` tables (made up here: the game fills them
@@ -753,22 +784,63 @@ fn western_albhed() -> Vec<(u8, u8, u8)> {
 #[test]
 fn an_albhed_line_in_english_translates_the_letters_not_known() {
     let table = 0x0187_62a8;
-    // "Hi! {VAR}" : H i ! then a name macro, which the game draws untranslated
+    // "Hi! {VAR}" : H i ! then a name macro, which the game draws untranslated in colour 0x56
     let text = [0x57, 0x78, 0x02, 0x12, 0x30, 0];
-    // no letter known: every letter changes, the punctuation and the macro code stay
+    // no letter known: every letter changes (all default colour), the macro gets colour 0x56 ({0a:97})
     let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
-    assert_eq!(&none[..3], &[0x58, 0x79, 0x02]);
-    // H (bit 7) known: it stays, i (bit 8) still changes
+    assert_eq!(none, vec![0x58, 0x79, 0x02, 0x0a, 0x97, 0x12, 0x30]);
+    // H (bit 7) known: {0a:97}H{0a:a1}j! then macro {0a:97}{12:30}
     let some = albhed_resolve(&albhed_memory(table, &western_albhed(), 1 << 7, 0, &text), 1);
-    assert_eq!(&some[..3], &[0x57, 0x79, 0x02]);
-    // all known: the English line as stored
+    assert_eq!(some, vec![0x0a, 0x97, 0x57, 0x0a, 0xa1, 0x79, 0x02, 0x0a, 0x97, 0x12, 0x30]);
+    // all known: one {0a:97} run across the whole English line
     let all = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, 0, &text), 1);
-    assert_eq!(&all[..3], &[0x57, 0x78, 0x02]);
+    assert_eq!(all, vec![0x0a, 0x97, 0x57, 0x78, 0x02, 0x12, 0x30]);
     // the switch forces all (1) or none (-1) whatever was collected
     let forced = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 1, &text), 1);
-    assert_eq!(&forced[..3], &[0x57, 0x78, 0x02]);
+    assert_eq!(forced, vec![0x0a, 0x97, 0x57, 0x78, 0x02, 0x12, 0x30]);
     let forced = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, -1, &text), 1);
-    assert_eq!(&forced[..3], &[0x58, 0x79, 0x02]);
+    assert_eq!(forced, vec![0x58, 0x79, 0x02, 0x0a, 0x97, 0x12, 0x30]);
+}
+
+/// Review (lane B47): the game sets the pen at every letter of an Al Bhed window (0x60 or 0x56), so a colour code in
+/// the text itself never colours the letters after it; the next letter states its own colour, and a line break or
+/// a macro inside a known run neither leaves a run open nor drops one.
+#[test]
+fn albhed_letters_after_a_colour_code_of_the_text_state_their_own_colour() {
+    let table = 0x0187_62a8;
+    // "{0a:43}A{0a:41}b": the text's own colour codes around two letters
+    let text = [0x0a, 0x43, 0x50, 0x0a, 0x41, 0x71, 0];
+    let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
+    assert_eq!(none, vec![0x0a, 0x43, 0x0a, 0xa1, 0x51, 0x0a, 0x41, 0x0a, 0xa1, 0x72]);
+    let all = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, 0, &text), 1);
+    assert_eq!(all, vec![0x0a, 0x43, 0x0a, 0x97, 0x50, 0x0a, 0x41, 0x0a, 0x97, 0x71]);
+    // "A\nb {VAR} c" with A, b and c known: one run across the line break and the macro
+    let text = [0x50, 0x03, 0x71, 0x3a, 0x12, 0x30, 0x3a, 0x72, 0];
+    let known = (1 << 0) | (1 << 1) | (1 << 2);
+    let some = albhed_resolve(&albhed_memory(table, &western_albhed(), known, 0, &text), 1);
+    assert_eq!(some, vec![0x0a, 0x97, 0x50, 0x03, 0x71, 0x3a, 0x12, 0x30, 0x3a, 0x72]);
+    // the same with c unknown: the run closes at c, after the macro
+    let some = albhed_resolve(&albhed_memory(table, &western_albhed(), known & !(1 << 2), 0, &text), 1);
+    assert_eq!(some, vec![0x0a, 0x97, 0x50, 0x03, 0x71, 0x3a, 0x12, 0x30, 0x3a, 0x0a, 0xa1, 0x73]);
+}
+
+#[test]
+fn albhed_colour_runs_cover_none_some_and_all_known_letters() {
+    let table = 0x0187_62a8;
+    // "Ab cD" (A=0x50 bit 0, b=0x71 bit 1, space=0x3a, c=0x72 bit 2, D=0x53 bit 3)
+    let text = [0x50, 0x71, 0x3a, 0x72, 0x53, 0];
+    // none known: all untranslated, zero colour codes emitted
+    let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
+    assert_eq!(none, vec![0x51, 0x72, 0x3a, 0x73, 0x54]);
+    // some known (A and D: bits 0 and 3): known runs wrapped in {0a:97}..{0a:a1}
+    let some = albhed_resolve(&albhed_memory(table, &western_albhed(), (1 << 0) | (1 << 3), 0, &text), 1);
+    assert_eq!(some, vec![0x0a, 0x97, 0x50, 0x0a, 0xa1, 0x72, 0x3a, 0x73, 0x0a, 0x97, 0x53]);
+    // adjacent known letters across a space (b and c: bits 1 and 2) stay one colour run
+    let span = albhed_resolve(&albhed_memory(table, &western_albhed(), (1 << 1) | (1 << 2), 0, &text), 1);
+    assert_eq!(span, vec![0x51, 0x0a, 0x97, 0x71, 0x3a, 0x72, 0x0a, 0xa1, 0x54]);
+    // all known: single leading {0a:97}
+    let all = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, 0, &text), 1);
+    assert_eq!(all, vec![0x0a, 0x97, 0x50, 0x71, 0x3a, 0x72, 0x53]);
 }
 
 #[test]
@@ -789,9 +861,9 @@ fn an_albhed_line_in_japanese_uses_the_kana_table() {
     let none = albhed_resolve(&albhed_memory(table, &entries, 0, 0, &text), 0);
     assert_eq!(none, vec![0x61, 0x71, 0xb0]);
     let some = albhed_resolve(&albhed_memory(table, &entries, 1 << 4, 0, &text), 0);
-    assert_eq!(some, vec![0x61, 0x70, 0xb0]);
+    assert_eq!(some, vec![0x61, 0x0a, 0x97, 0x70, 0x0a, 0xa1, 0xb0]);
     let all = albhed_resolve(&albhed_memory(table, &entries, 0x03ff_ffff, 0, &text), 0);
-    assert_eq!(all, vec![0x60, 0x70, 0xb0]);
+    assert_eq!(all, vec![0x0a, 0x97, 0x60, 0x70, 0x0a, 0xa1, 0xb0]);
 }
 
 #[test]
@@ -806,9 +878,9 @@ fn an_albhed_line_in_korean_shifts_the_kana_ids() {
     assert!((1..=4).contains(&page), "page {page}");
     assert_eq!(none, vec![(page + 0x2b) as u8, ((page + 1) * 0x30 + shifted) as u8]);
     let known = albhed_resolve(&albhed_memory(0, &[], 1 << 2, 0, &text), 9);
-    assert_eq!(known, text[..1].to_vec(), "a known letter stays");
+    assert_eq!(known, vec![0x0a, 0x97, text[0]], "a known letter stays in the known colour");
     let all = albhed_resolve(&albhed_memory(0, &[], 0, 1, &text), 9);
-    assert_eq!(all, text[..1].to_vec());
+    assert_eq!(all, vec![0x0a, 0x97, text[0]]);
 }
 
 #[test]
@@ -863,9 +935,9 @@ fn learning_a_letter_changes_the_cached_line() {
     };
     let mut cache = super::TextCache::default();
     assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x58, 0x79]);
-    // a primer found: H is known now
+    // a primer found: H is known now (pink), i still untranslated (default white)
     known.set(1 << 7);
-    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x57, 0x79]);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x0a, 0x97, 0x57, 0x0a, 0xa1, 0x79]);
 }
 
 /// The owner's stale line in the Klikk fight (lane B29, save 32): in battle the game reopens window 0 for a line of
@@ -920,4 +992,77 @@ fn a_window_shows_the_line_the_game_lays_out_not_the_scripts_last_one() {
     let mut cache = super::TextCache::default();
     let shown = super::capture(&reader, &snap, &mut cache);
     assert_eq!(shown.windows[0].as_deref(), Some(&[0x36, 0x37][..]), "the script's line");
+}
+
+#[test]
+fn number_entry_marks_the_selected_digit_and_updates_when_the_cursor_moves() {
+    use std::cell::Cell;
+    let mut bytes: BTreeMap<u32, u8> = BTreeMap::new();
+    let mut put = |addr: u32, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            bytes.insert(addr + i as u32, *b);
+        }
+    };
+    // Message text: 7-digit number entry macro {10:56}
+    put(0x7000, &[0x10, 0x56, 0]);
+    // Power table at 0x00c5_a044 + 7*4 for TOIntToMes (10^7)
+    put(0x00c5_a044 + 7 * 4, &10_000_000i32.to_le_bytes());
+    // g_MsgWindows[0] = 0x7100 with cursor kind 2 (number entry) at +0x1c
+    put(super::TO_MSG_WINDOWS, &0x7100u32.to_le_bytes());
+    let kind = Cell::new(2u16);
+    // g_MsgTable[0] = 0x7200 with armed (+1), cursor column (+2), digits (+5 = 7), value (+0xc = 1500)
+    put(super::MSG_TABLE, &0x7200u32.to_le_bytes());
+    put(0x7205, &[7]);
+    put(0x720c, &1500u32.to_le_bytes());
+    let armed = Cell::new(1u8);
+    let col = Cell::new(3i8);
+
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            let a = at + i as u32;
+            *b = match a {
+                0x711c => kind.get().to_le_bytes()[0],
+                0x711d => kind.get().to_le_bytes()[1],
+                0x7201 => armed.get(),
+                0x7202 => col.get() as u8,
+                _ => *bytes.get(&a).unwrap_or(&0),
+            };
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+
+    // Cursor on digit 3 ('1' in "0001500")
+    assert_eq!(
+        &*cache.resolve(&mut mem, 0, 0, 0x7000, 64),
+        b"000\x10\x5e1\x10\x5f500"
+    );
+    // Cursor moves right to digit 4 ('5'): cache invalidates and marks '5'
+    col.set(4);
+    assert_eq!(
+        &*cache.resolve(&mut mem, 0, 0, 0x7000, 64),
+        b"0001\x10\x5e5\x10\x5f00"
+    );
+    // A column out of the digits (negative i8, or past the last digit): no mark, nothing else marked
+    col.set(-1);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
+    col.set(7);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
+    col.set(0);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"\x10\x5e0\x10\x5f001500");
+    // Confirmed (armed = 2): marker disappears
+    armed.set(2);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
+    // Normal choice window (kind = 1): never marked
+    armed.set(1);
+    kind.set(1);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
 }
