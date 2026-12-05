@@ -230,6 +230,29 @@ within the noise two kept runs already have.
 The flag stays off by default until that noise is gone and the spell battle audits identical, or the lead accepts the
 result as it stands.
 
+## While minimized (lane B69)
+
+Unity sets `ffxu_set_hidden(g, 1)` while the window is minimized with Save power (`BackgroundPower`, lane B61) and
+clears it on restore. The flag takes effect at the game's frame boundary (`FFXApplication_animate`, `0x0042f520`), so a
+frame's update and draw are both hidden or both shown. On a hidden frame the main thread skips only the draw leaves
+that feed the null device (`native/ffx-unity-core/src/hidden.rs`, with each skip's safety argument):
+
+| Skipped | Why it is safe |
+|---|---|
+| `JobSchedule_pppPart_fillBuffer_Kick` (`0x0071edb0`), `updateFFX`'s tail call | The particle fill jobs write only the effects' dynamic vertex buffers. The next update clears the requests and the dynamic geometry before it refills. `JobScheduleWait_pppPart_fillBuffer` then finds no job. |
+| `renderMeshInstance` (`0x005b9a90`) | The same audit as N3's world draw above: the renderer's own buffers only. The snapshot's bones come from the game's element records, and the cloth capture reads the live buffer outside the call. |
+| `PhyreScene_RenderShadow` (`0x00653600`) | The shadow manager's state feeds only the shadow draw. The next shown frame recomputes it. Returns 0 as the original does. |
+
+Everything around these keeps running: `PhyreScene_render`'s bookkeeping, the Iggy menus, the loading screen, the menu
+capture's state, the cameras and the effect capture's read. The effect capture of a hidden update is stale, and nothing
+reads it (Unity draws one picture a second). The first frame after the restore runs whole. `--hidden-keep-draw` (`FFXU_HIDDEN_KEEP_DRAW=1`)
+keeps the draw while hidden, for an A/B. `ffxu_hidden_state` gives the counters, and `--selftest-background` checks
+them (docs/dev-tools.md).
+
+The workers aren't paced. Their wake-ups come from ffx-host's one shared condition variable (every signal wakes every
+waiter), not from a spin, and with the fills gone they have little left to wake for. The main thread's frame limiter
+really sleeps.
+
 ## What is left
 
 - **The effects' draw.** `--skip-vfx-draw` takes Baaj to full speed (above) and audits identical in Baaj and two

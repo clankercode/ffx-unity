@@ -102,6 +102,31 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheGamesPictureWorkStopsOnlyWhileHiddenWithSavePower()
+        {
+            // lane B69: ffxu_set_hidden follows the window, minimized only, and never under Full speed
+            Assert.That(BackgroundPolicy.GameHidden(WindowState.Hidden, true), Is.True);
+            Assert.That(BackgroundPolicy.GameHidden(WindowState.Hidden, false), Is.False);
+            Assert.That(BackgroundPolicy.GameHidden(WindowState.Unfocused, true), Is.False);
+            Assert.That(BackgroundPolicy.GameHidden(WindowState.Focused, true), Is.False);
+        }
+
+        [Test]
+        public void AMinimizedSaveKeepsTheLastDrawnFieldPicture()
+        {
+            // shown: only the frame just before is good
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(99, 100, 50, false), Is.True);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(95, 100, 50, false), Is.False);
+            // minimized (one frame in 10 drawn): the last drawn picture of this stretch of field play, up to two pictures old
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(91, 100, 50, true), Is.True);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(100 - FFXU.Runtime.Saves.SaveThumbnail.HiddenHold, 100, 50, true), Is.True);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(99 - FFXU.Runtime.Saves.SaveThumbnail.HiddenHold, 100, 50, true), Is.False);
+            // a picture from before this stretch of field play (another room, a menu) is never used
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(91, 100, 95, true), Is.False);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(-2, 1, int.MinValue, true), Is.False);
+        }
+
+        [Test]
         public void TheSettingDefaultsToSavePowerAndTheCommandLineWins()
         {
             var settings = new UserSettings();
