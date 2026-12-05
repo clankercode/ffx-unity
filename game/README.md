@@ -4,15 +4,22 @@ These libraries read the player's Steam HD Remaster data without Unity or the
 native game core. They target .NET Standard 2.1 and C# 9 with nullable references
 enabled. No game content or test fixtures extracted from it are in the repository.
 
+The sources live in Unity at `unity/FFXUnity/Assets/FFXU/Game/<Library>/`, each
+with its own asmdef (`noEngineReferences`, so no UnityEngine) and a `csc.rsp`
+turning on nullable references. Unity compiles them in the editor and the
+player; the `game/FFXU.Game.*` projects compile the same files for .NET tests
+and tools.
+
 | Library | Reads | Provenance |
 | --- | --- | --- |
 | `FFXU.Game.Archive` | `VbfArchive`: archive directory, normalized path/MD5 lookup, raw and zlib-compressed 64 KiB blocks. Opens the archive read-only. | Atel# `Vbf` at `eabe4b2`, from ffx-rust's `ffx-vbf`. |
 | `FFXU.Game.Atel` | `ScriptFile` and `ScriptBlock`: event, battle and monster AI containers, workers, instructions, labels, entries and constants. `Assembly` disassembles/reassembles against an existing file, retaining non-script sections. `NativeTables` reads handler slots from the player's executable. `Charset` and `MessageTable` decode text and expose flags and alternates; `ScriptMessages` resolves the Japanese fallback for display. | Atel# `Script`, `Natives`, and `Text` at `eabe4b2`; no decompiler, compiler to C#, survey analyzers, or Fahrenheit integration. |
-| `FFXU.Game.Data` | `KernelTable` reads segmented tables (including items, commands, abilities, equipment, monsters, `panel.bin` and kernel text); `KernelSchema` names fields that ffx-rust exports. `MonsterFile`, `FormationFile`, and `EncounterTable` expose monster stats/spoils, formation slots and encounter groups. | ffx-rust `ffx-kernel`, `ffx-monster`, `ffx-battle` at `0bdfabe4`. The message table reader in Atel is based on `ffx-text`. |
-| `FFXU.Game.Saves` | `SaveFile` reads and writes back Steam PC saves, preserving unknown bytes and the mod tail; exposes header and state, Atel storage-0 fields, and verifies both copies of the game checksum. Neither field editing nor PS2 save containers are supported. | ffx-rust `docs/formats/save.md` and `ffx-harness/src/saves.rs` at `0bdfabe4`; save field names from Atel# at `eabe4b2`. |
+| `FFXU.Game.Data` | `KernelTable` reads segmented tables (including items, commands, abilities, equipment, monsters, `panel.bin` and kernel text); `KernelSchema` names fields that ffx-rust exports. `MonsterFile`, `FormationFile`, and `EncounterTable` expose monster stats/spoils, formation slots and encounter groups; `EncounterTable.FormationFile` names the battle file a group's formation loads. | ffx-rust `ffx-kernel`, `ffx-monster`, `ffx-battle` at `0bdfabe4`. The message table reader in Atel is based on `ffx-text`. |
+| `FFXU.Game.Saves` | `SaveFile` reads and writes back Steam PC saves, preserving unknown bytes and the mod tail; exposes header and state, Atel storage-0 fields, and verifies both copies of the game checksum. `SaveState` names the state block's fields (map, entrance, scenario, gil, party, items, characters) and `ViewerSave` reads the archive's developer saves. Neither field editing nor PS2 save containers are supported. | ffx-rust `docs/formats/save.md` and `ffx-harness/src/saves.rs` at `0bdfabe4`; save field names from Atel# at `eabe4b2`. |
 
 `Charset.Decode` returns escaped, editable text; `Charset.Display` renders a
-human-readable interpretation. Charset bytes are read at run time. The assembly
+human-readable interpretation; `Charset.Glyphs` gives the glyph characters FFXU
+draws. Charset bytes are read at run time. The assembly
 round trip uses `ScriptFile.ReplaceScript(Assembly.Assemble(file.Script,
 Assembly.Disassemble(file.Script)))`, not `ScriptImage.Write`; the latter is for
 constructing or relaying out a block and does not promise preservation of all
