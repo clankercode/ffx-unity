@@ -37,8 +37,9 @@ namespace FFXU.Runtime
     internal sealed class OpsCamerasTest : MonoBehaviour
     {
         private const double StallSeconds = 5;
-        // the boom is 3.2 leader heights at the default zoom, plus the smoothing's lag while walking; first person is at the head
-        private const float ThirdFollowLimit = 4.5f, FirstFollowLimit = 1f, WalkAngleLimit = 30;
+        // the boom is ThirdBoomHeights leader heights at the default zoom, plus the smoothing's lag while walking; first
+        // person is at the head
+        private const float ThirdFollowLimit = Cameras.CameraModes.ThirdBoomHeights + 1.3f, FirstFollowLimit = 1f, WalkAngleLimit = 30;
         private const int FrameRate = 60;
         private Keyboard? _keys;
         private string? _clipDir;
