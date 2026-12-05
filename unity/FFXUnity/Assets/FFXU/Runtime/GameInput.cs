@@ -68,6 +68,10 @@ namespace FFXU.Runtime
         /// with A, Home and End the PC-only extras), which these modes take over as they take A for walking.
         /// </summary>
         internal static bool OwnModeKeys;
+        /// <summary>Lane B41: Third or First person is drawn (with the camera lock on, also through a talk, when the
+        /// input turn is off): W/A/S/D stay the arrows there, so they move a choice's cursor rather than sending the
+        /// game's booster, L1 and R1.</summary>
+        internal static bool OwnModeDrawn;
         internal const int ConfirmAction = 0x2e, CancelAction = 0x2d, TriangleAction = 0x2f;
         /// <summary>The action an own-mode key (by its scan code: E 0x12, Q 0x10, R 0x13, Tab 0x0f) sends instead of
         /// its binding (0: nothing, Tab), or -1 when the key is not one of them.</summary>
@@ -264,7 +268,7 @@ namespace FFXU.Runtime
                         }
                     }
             // lane B26: the player's own arrows (not the views' taps, merged below) turned into the game camera's frame
-            if (Turn != TurnIdentity)
+            if (Turn != TurnIdentity || OwnModeDrawn)
             {
                 // Third and First person: WASD walks too (owner, 2026-12-05), not with the game's camera, where the
                 // game's own layout holds (A is its booster, S and D are L1 and R1). Here W/A/S/D are walking only.
