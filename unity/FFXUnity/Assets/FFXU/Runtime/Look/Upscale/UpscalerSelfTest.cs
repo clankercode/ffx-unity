@@ -265,6 +265,14 @@ namespace FFXU.Runtime.Looks.Upscale
             bool wasPlaying = video.isPlaying;
             video.Pause();
             yield return null;
+            // A paused VideoPlayer can still hand over one more decoded frame; wait until the frame holds still, so
+            // the once-per-frame check below doesn't count that last frame's (correct) upscale as a repeat.
+            for (int steady = 0, guard = 0; steady < 3 && guard < 120; guard++)
+            {
+                long before = video.frame;
+                yield return null;
+                steady = video.frame == before ? steady + 1 : 0;
+            }
 
             try
             {
@@ -321,7 +329,7 @@ namespace FFXU.Runtime.Looks.Upscale
                     }
 
                     // Verify once-per-new-movie-frame: 4 Unity frames with unchanged decoder frame must NOT re-upscale.
-                    long frameAfterFirst = video.frame;
+                    long frameAfterFirst = movie.Upscaler.LastVideoFrame;
                     for (int k = 0; k < 4; k++) yield return null;
                     if (video.frame == frameAfterFirst && movie.Upscaler.UpscaledFrames != afterFirst)
                     {
