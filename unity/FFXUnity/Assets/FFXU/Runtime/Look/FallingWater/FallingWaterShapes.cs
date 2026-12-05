@@ -1,0 +1,360 @@
+// FFXU (lane R10, falling-water): the shapes of the game's falls, kept from its effect draws.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Runtime.Effects;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks.FallingWater
+{
+    /// <summary>
+    /// Lane R10: where the game draws its falls, as fixed shapes. The game moves its falls by changing their draws every
+    /// update (a sheet's UVs scroll a little, a strip's quads slide down and start again, a flipbook steps, the battle's
+    /// second sheet swaps between two UV states every update). FFXU's look keeps one shape per draw of an effect instead
+    /// (each draw's fullest capture so far, every triangle with a sound vertex: the game fades a fall in by drawing more
+    /// of a draw) and moves the water itself, on its own
+    /// clock, so nothing steps at the game's 30 Hz and nothing flashes.
+    /// <para>For the look that keeps the game's texture (style A) it also measures how fast each sheet's UVs scroll: the
+    /// median change of each vertex's UV between captures two updates apart (so a sheet that swaps two states every
+    /// update still reads its true scroll), wrapped to the nearest whole tile.</para>
+    /// </summary>
+    internal sealed class FallingWaterShapes
+    {
+        internal sealed class Shape
+        {
+            /// <summary>The draw slot: the effect id and the draw's place among that effect's draws (<c>bsil05-fp0#2</c>).</summary>
+            public string Id = "";
+            /// <summary>The effect id (<c>bsil05-fp0</c>).</summary>
+            public string Effect = "";
+            public FallingWaterRules.Part Part;
+            public string Texture = "";
+            /// <summary>The game's texture for this draw once loaded (style A samples it), and how the game blends it:
+            /// 0 by alpha, 1 added by alpha, 2 added; its colour form (ClassicEffect's _Form).</summary>
+            public Texture? TextureObject;
+            public float Blend, Form;
+            /// <summary>The game's texture address modes for this draw (ClassicEffect's _AddressU/_AddressV: 1 wrap,
+            /// 2 mirror, more clamp).</summary>
+            public int AddressU = 1, AddressV = 1;
+            public readonly List<Vector3> Positions = new();
+            public readonly List<Vector2> Uvs = new();
+            public readonly List<Color> Colours = new();
+            public readonly List<int> Triangles = new();
+            /// <summary>UV change an update (style A's scroll), and how many measures went into it.</summary>
+            public Vector2 Velocity;
+            public int Measures;
+            /// <summary>Captures seen, the last update seen.</summary>
+            public int Seen;
+            public long LastSeen;
+            public Bounds Box;
+            /// <summary>For the checks: the last capture's draws and triangles, and those left out (an index out of the
+            /// draw, a vertex unset or out of reach).</summary>
+            public int Draws, Offered, OutOfRange, Unsound;
+            /// <summary>For the checks: each draw of the last capture as vertices/indices/largest index/first.</summary>
+            public string DrawLog = "";
+            /// <summary>For the checks: the sound triangles of the last captures, oldest first.</summary>
+            public readonly List<int> Recent = new();
+            /// <summary>The mean vertex alpha over the triangles' vertices (how strongly the game draws it).</summary>
+            public float Strength;
+            /// <summary>
+            /// Strips and splashes are flipbooks: a frame of picture and place each update, some updates nothing. The
+            /// look keeps the last <see cref="LoopFrames"/> captures (<see cref="Loop"/>, oldest dropped; an update
+            /// that drew nothing keeps an empty frame) and draws each at <c>1/LoopFrames</c>: for the game's added
+            /// light, its mean picture over the loop, which holds still instead of stepping.
+            /// </summary>
+            public readonly List<Shape> Loop = new();
+            public int LoopFilled;
+            internal void Clear()
+            {
+                Positions.Clear(); Uvs.Clear(); Colours.Clear(); Triangles.Clear(); Texture = ""; TextureObject = null;
+                Blend = Form = 0; AddressU = AddressV = 1; LoopFilled = 0;
+            }
+        }
+
+        /// <summary>A capture as full must be this much stronger (vertex alpha) to take over: no rebuild for a flicker.</summary>
+        internal const float StrongerBy = 1.05f;
+
+        /// <summary>
+        /// A flipbook's loop: as many captures as its longest cycle seen at Besaid (4 to 8 updates, with the updates
+        /// that draw nothing), so the mean over them is the game's mean.
+        /// </summary>
+        internal const int LoopFrames = 8;
+        /// <summary>The loop is rebuilt once more after this many captures (its steady cycle).</summary>
+        internal const int SettledAfter = 4 * LoopFrames;
+
+        /// <summary>
+        /// Takes a flipbook's capture this update into its loop (<paramref name="staged"/> may have no triangles: the
+        /// game drew nothing). Whether the loop was still filling (the look is rebuilt); once full, the oldest frame
+        /// is replaced in place and nothing is rebuilt, so the picture holds still.
+        /// </summary>
+        internal bool AddToLoop(Shape kept, Shape staged)
+        {
+            var frame = Take();
+            frame.Positions.AddRange(staged.Positions); frame.Uvs.AddRange(staged.Uvs);
+            frame.Colours.AddRange(staged.Colours); frame.Triangles.AddRange(staged.Triangles);
+            if (kept.Loop.Count < LoopFrames) { kept.Loop.Add(frame); kept.LoopFilled++; return true; }
+            int at = kept.LoopFilled++ % LoopFrames;
+            Recycle(kept.Loop[at]);
+            kept.Loop[at] = frame;
+            // the first frames may be the effect starting (or a capture between rooms): once the loop has turned over
+            // a few times it is the effect's steady cycle, drawn from then on
+            return kept.LoopFilled == SettledAfter;
+        }
+
+        /// <summary>A vertex's colour must grow this much for the look to be rebuilt (it settles within a cycle).</summary>
+        internal const float EnvelopeStep = .02f;
+
+        /// <summary>
+        /// Raises each of <paramref name="kept"/>'s vertex colours to <paramref name="staged"/>'s where that is stronger
+        /// (the same draw laid out the same: as many vertices). Whether any grew by <see cref="EnvelopeStep"/>.
+        /// </summary>
+        internal static bool Envelope(Shape kept, Shape staged)
+        {
+            if (kept.Colours.Count != staged.Colours.Count) return false;
+            bool grew = false;
+            for (int i = 0; i < kept.Colours.Count; i++)
+            {
+                Color k = kept.Colours[i], s = staged.Colours[i];
+                if (EffectDrawView.Unset(s) || s.a <= k.a) continue;
+                if (s.a - k.a >= EnvelopeStep) grew = true;
+                kept.Colours[i] = new Color(Mathf.Max(k.r, s.r), Mathf.Max(k.g, s.g), Mathf.Max(k.b, s.b), s.a);
+            }
+            if (grew) kept.Strength = StrengthOf(kept);
+            return grew;
+        }
+
+        /// <summary>The mean alpha of the vertices the shape's triangles use.</summary>
+        internal static float StrengthOf(Shape s)
+        {
+            if (s.Triangles.Count == 0) return 0;
+            double sum = 0;
+            foreach (int i in s.Triangles) sum += s.Colours[i].a;
+            return (float)(sum / s.Triangles.Count);
+        }
+
+        /// <summary>A shape the game stopped drawing this many updates ago is dropped.</summary>
+        internal const int DropAfter = 20;
+        /// <summary>UVs beyond this are the game's unset values, not a place on the texture.</summary>
+        internal const float UvLimit = 64;
+        internal const int MeasuresKept = 30;
+
+        private readonly Dictionary<string, Shape> _shapes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Shape> _staging = new(StringComparer.Ordinal);
+        private readonly Stack<Shape> _pool = new();
+        // the raw UVs of each id over the last captures (update, uvs), for the scroll measure
+        private readonly Dictionary<string, List<(long Update, Vector2[] Uvs, int Count)>> _history = new(StringComparer.Ordinal);
+        private readonly List<float> _dx = new(), _dy = new();
+        private readonly Dictionary<string, List<Vector2>> _rawUvs = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _nth = new(StringComparer.Ordinal);
+        private string? _level;
+        private long _update = -1;
+
+        /// <summary>Bumps when a shape is added, chosen again or dropped (the look rebuilds its meshes).</summary>
+        internal int Revision { get; private set; }
+        internal IReadOnlyCollection<Shape> All => _shapes.Values;
+        internal int Count => _shapes.Count;
+
+        internal void Clear()
+        {
+            if (_shapes.Count != 0) Revision++;
+            foreach (var s in _shapes.Values) Recycle(s);
+            foreach (var s in _staging.Values) Recycle(s);
+            _shapes.Clear(); _staging.Clear(); _history.Clear(); _rawUvs.Clear();
+            _update = -1;
+        }
+
+        private void Recycle(Shape s)
+        {
+            foreach (var f in s.Loop) Recycle(f);
+            s.Loop.Clear();
+            s.Clear(); s.Recent.Clear(); s.Seen = 0; s.Measures = 0; s.Velocity = default; _pool.Push(s);
+        }
+        private Shape Take() => _pool.Count > 0 ? _pool.Pop() : new Shape();
+
+        /// <summary>A capture's draws are about to be gone through (<c>EffectDrawView.Build</c>; the same capture may come again).</summary>
+        internal void Begin(string? level, long update)
+        {
+            if (level != _level) { Clear(); _level = level; }
+            _update = update;
+            foreach (var s in _staging.Values) Recycle(s);
+            _staging.Clear();
+            foreach (var l in _rawUvs.Values) l.Clear();
+            _nth.Clear();
+        }
+
+        /// <summary>One of the capture's draws of a listed fall: its sound triangles are added to the id's staging shape.</summary>
+        internal void Note(string effect, FallingWaterRules.Part part, EffectDrawView.Frame capture, EffectDrawView.Draw d,
+            Texture? texture, float blend, float form)
+        {
+            _nth.TryGetValue(effect, out int n);
+            _nth[effect] = n + 1;
+            string id = effect + "#" + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!_staging.TryGetValue(id, out var s))
+            {
+                s = Take(); s.Id = id; s.Effect = effect; s.Part = part; s.Blend = blend; s.Form = form; _staging[id] = s;
+                s.AddressU = d.AddressU; s.AddressV = d.AddressV;
+                s.Draws = s.Offered = s.OutOfRange = s.Unsound = 0; s.DrawLog = "";
+            }
+            int most = -1;
+            for (int k = 0; k < d.IndexCount; k++) most = Math.Max(most, capture.Indices[d.IndexFirst + k]);
+            var head = new System.Text.StringBuilder();
+            for (int k = 0; k < Math.Min(d.IndexCount, 36); k++) head.Append(capture.Indices[d.IndexFirst + k]).Append(' ');
+            s.DrawLog += $" [{d.Vertices}v {d.IndexCount}i max {most} addr {d.AddressU}/{d.AddressV} idx {head}]";
+            s.Draws++;
+            if (s.Texture.Length == 0 && d.Texture is { Length: > 0 } t) s.Texture = t;
+            if (s.TextureObject == null && texture != null) s.TextureObject = texture;
+            if (!_rawUvs.TryGetValue(id, out var raw)) _rawUvs[id] = raw = new List<Vector2>(256);
+            int end = Math.Min(d.First + d.Vertices, capture.VertexCount);
+            for (int k = d.First; k < end; k++) raw.Add(capture.Uvs[k]);
+            if (d.LineList) return;
+            int baseIndex = s.Positions.Count;
+            for (int k = d.First; k < end; k++)
+            {
+                s.Positions.Add(capture.Positions[k]); s.Uvs.Add(capture.Uvs[k]); s.Colours.Add(capture.Colours[k]);
+            }
+            for (int k = 0; k + 2 < d.IndexCount; k += 3)
+            {
+                int a = capture.Indices[d.IndexFirst + k], b = capture.Indices[d.IndexFirst + k + 1], c = capture.Indices[d.IndexFirst + k + 2];
+                s.Offered++;
+                if (a >= d.Vertices || b >= d.Vertices || c >= d.Vertices || a == b || b == c || a == c) { s.OutOfRange++; continue; }
+                if (!Sound(capture, d.First + a) || !Sound(capture, d.First + b) || !Sound(capture, d.First + c)) { s.Unsound++; continue; }
+                s.Triangles.Add(baseIndex + a); s.Triangles.Add(baseIndex + b); s.Triangles.Add(baseIndex + c);
+            }
+        }
+
+        private static bool Sound(EffectDrawView.Frame capture, int i)
+        {
+            if (i >= capture.VertexCount) return false;
+            var uv = capture.Uvs[i];
+            return EffectDrawView.Blendable(capture.Positions[i], capture.Colours[i]) && Mathf.Abs(uv.x) < UvLimit && Mathf.Abs(uv.y) < UvLimit;
+        }
+
+        /// <summary>The capture's draws are done: each id's staging shape is kept when it is the first or a fuller one.</summary>
+        internal void End()
+        {
+            foreach (var kv in _staging)
+            {
+                var staged = kv.Value;
+                Measure(kv.Key, staged);
+                _shapes.TryGetValue(kv.Key, out var kept);
+                if (kept != null && kept.LastSeen != _update)
+                {
+                    kept.Recent.Add(staged.Triangles.Count / 3);
+                    if (kept.Recent.Count > 16) kept.Recent.RemoveAt(0);
+                }
+                staged.Strength = StrengthOf(staged);
+                // a flipbook: every update goes into its loop, the empty ones too (the look draws the loop)
+                if (kept != null && kept.LastSeen != _update && staged.Part != FallingWaterRules.Part.Sheet && AddToLoop(kept, staged))
+                    Revision++;
+                if (staged.Triangles.Count == 0) continue;
+                // a texture still loading when the shape was kept: it is drawn once it is there
+                if (kept != null && kept.TextureObject == null && staged.TextureObject != null) { kept.TextureObject = staged.TextureObject; Revision++; }
+                if (kept != null && kept.LastSeen == _update) continue; // the same capture again
+                // the game moves a band of strength down a sheet through its vertices' colours: the look keeps each
+                // vertex at the strongest it has been (a draw laid out the same), so the whole fall shows, still
+                // (sheets only: the strips and splashes are flipbooks the game fades on purpose)
+                if (kept != null && staged.Part == FallingWaterRules.Part.Sheet && staged.Triangles.Count <= kept.Triangles.Count
+                    && Envelope(kept, staged)) Revision++;
+                // a fuller capture takes over at any time (the game fades a fall in by drawing more of it: the
+                // battle's second sheet draws 6 triangles, then 58; and by its vertices' alpha: the field's stream);
+                // one as full is never taken again (no rebuild)
+                if (kept == null || staged.Triangles.Count > kept.Triangles.Count
+                    || staged.Triangles.Count == kept.Triangles.Count && staged.Strength > kept.Strength * StrongerBy + .002f)
+                {
+                    var fresh = Take();
+                    fresh.Id = staged.Id; fresh.Effect = staged.Effect; fresh.Part = staged.Part; fresh.Texture = staged.Texture;
+                    fresh.TextureObject = staged.TextureObject ?? kept?.TextureObject; fresh.Blend = staged.Blend; fresh.Form = staged.Form; fresh.Strength = staged.Strength;
+                    fresh.AddressU = staged.AddressU; fresh.AddressV = staged.AddressV;
+                    fresh.Draws = staged.Draws; fresh.Offered = staged.Offered; fresh.OutOfRange = staged.OutOfRange; fresh.Unsound = staged.Unsound; fresh.DrawLog = staged.DrawLog;
+                    fresh.Positions.AddRange(staged.Positions); fresh.Uvs.AddRange(staged.Uvs);
+                    fresh.Colours.AddRange(staged.Colours); fresh.Triangles.AddRange(staged.Triangles);
+                    if (kept != null) { fresh.Loop.AddRange(kept.Loop); fresh.LoopFilled = kept.LoopFilled; kept.Loop.Clear(); }
+                    else if (fresh.Part != FallingWaterRules.Part.Sheet) AddToLoop(fresh, staged);
+                    if (kept != null) { fresh.Recent.AddRange(kept.Recent); fresh.Seen = kept.Seen; fresh.Velocity = kept.Velocity; fresh.Measures = kept.Measures; Recycle(kept); }
+                    fresh.Box = Box(fresh);
+                    _shapes[kv.Key] = kept = fresh;
+                    Revision++;
+                }
+                kept.Seen++;
+                kept.LastSeen = _update;
+            }
+            // the game stopped drawing a fall (a script, a cut): it goes
+            List<string>? gone = null;
+            foreach (var kv in _shapes)
+                if (_update - kv.Value.LastSeen > DropAfter || _update < kv.Value.LastSeen) (gone ??= new List<string>()).Add(kv.Key);
+            if (gone != null)
+                foreach (var id in gone) { Recycle(_shapes[id]); _shapes.Remove(id); _history.Remove(id); Revision++; }
+        }
+
+        private static Bounds Box(Shape s)
+        {
+            var box = new Bounds(s.Positions[s.Triangles[0]], Vector3.zero);
+            foreach (int i in s.Triangles) box.Encapsulate(s.Positions[i]);
+            return box;
+        }
+
+        /// <summary>The UV scroll of an id's sheet: against the capture two updates before, when it has as many vertices.</summary>
+        private void Measure(string id, Shape staged)
+        {
+            if (!_rawUvs.TryGetValue(id, out var raw) || raw.Count == 0) return;
+            if (!_history.TryGetValue(id, out var h)) _history[id] = h = new List<(long, Vector2[], int)>(3);
+            if (h.Count > 0 && h[h.Count - 1].Update == _update) return;
+            if (_shapes.TryGetValue(id, out var kept) && kept.Measures < MeasuresKept)
+                foreach (var (u, uvs, n) in h)
+                {
+                    if (u != _update - 2 || n != raw.Count) continue;
+                    if (ScrollOf(uvs, raw, _dx, _dy) is { } step)
+                    {
+                        kept.Velocity = (kept.Velocity * kept.Measures + step / 2) / (kept.Measures + 1);
+                        kept.Measures++;
+                    }
+                }
+            // keep the last three captures' UVs, reusing the oldest array
+            Vector2[] keep = h.Count >= 3 ? h[0].Uvs : new Vector2[raw.Count];
+            if (h.Count >= 3) h.RemoveAt(0);
+            if (keep.Length < raw.Count) keep = new Vector2[raw.Count];
+            raw.CopyTo(keep);
+            h.Add((_update, keep, raw.Count));
+        }
+
+        /// <summary>
+        /// The median change of a vertex's UV from <paramref name="before"/> to <paramref name="now"/>, each change wrapped
+        /// to the nearest whole tile (the game wraps a vertex's UV by whole tiles now and then); null with no sound pair.
+        /// </summary>
+        internal static Vector2? ScrollOf(IReadOnlyList<Vector2> before, IReadOnlyList<Vector2> now, List<float> dx, List<float> dy)
+        {
+            dx.Clear(); dy.Clear();
+            int n = Math.Min(before.Count, now.Count);
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 a = before[i], b = now[i];
+                if (Mathf.Abs(a.x) >= UvLimit || Mathf.Abs(a.y) >= UvLimit || Mathf.Abs(b.x) >= UvLimit || Mathf.Abs(b.y) >= UvLimit) continue;
+                float x = b.x - a.x, y = b.y - a.y;
+                dx.Add(x - Mathf.Round(x)); dy.Add(y - Mathf.Round(y));
+            }
+            if (dx.Count == 0) return null;
+            dx.Sort(); dy.Sort();
+            return new Vector2(dx[dx.Count / 2], dy[dy.Count / 2]);
+        }
+
+        /// <summary>
+        /// The horizontal axis a shape spreads along (its points' main direction over the ground), for the look's streaks
+        /// across the fall.
+        /// </summary>
+        internal static Vector2 AcrossAxis(IReadOnlyList<Vector3> points, IReadOnlyList<int> used)
+        {
+            if (used.Count == 0) return Vector2.right;
+            double cx = 0, cz = 0;
+            foreach (int i in used) { cx += points[i].x; cz += points[i].z; }
+            cx /= used.Count; cz /= used.Count;
+            double xx = 0, xz = 0, zz = 0;
+            foreach (int i in used)
+            {
+                double x = points[i].x - cx, z = points[i].z - cz;
+                xx += x * x; xz += x * z; zz += z * z;
+            }
+            if (xx + zz < 1e-6) return Vector2.right;
+            double angle = .5 * Math.Atan2(2 * xz, xx - zz);
+            return new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle));
+        }
+    }
+}

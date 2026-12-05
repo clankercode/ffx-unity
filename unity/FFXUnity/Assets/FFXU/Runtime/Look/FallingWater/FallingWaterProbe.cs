@@ -3,11 +3,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Text;
 using FFXU.Runtime.Effects;
-using FFXU.Runtime.SelfTests;
 using UnityEngine;
 
 namespace FFXU.Runtime.Looks.FallingWater
@@ -33,9 +31,10 @@ namespace FFXU.Runtime.Looks.FallingWater
             go.AddComponent<FallingWaterProbe>();
         }
 
-        private bool _started, _battle;
+        private bool _started;
         private string _dir = "";
         private readonly StringBuilder _report = new StringBuilder();
+        private readonly FallingWaterPlace _place = new FallingWaterPlace();
 
         private void Update()
         {
@@ -46,40 +45,15 @@ namespace FFXU.Runtime.Looks.FallingWater
             StartCoroutine(Run(host));
         }
 
-        private bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || _battle && s.World.Battle)
-            && !s.World.MapChange && StateView3D.Instance?.MapLevel == s.World.Level;
-
         private IEnumerator Run(GameHost host)
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 280);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
-            while (!Late() && !Settled(host)) yield return null;
-            var walker = RoomAnimTest.Walker(gameObject);
-            foreach (var step in (GameSettings.Arg("falling-water-walk") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var targets = new List<int>();
-                foreach (var w in step.Split('/')) if (int.TryParse(w, NumberStyles.Integer, CultureInfo.InvariantCulture, out int m)) targets.Add(m);
-                if (host.View.Current is { } now && targets.Contains(now.World.Map)) continue;
-                yield return walker.Walk(host, targets, Late);
-                if (walker.Error != null) { Finish(false, "walk: " + walker.Error); yield break; }
-                while (!Late() && !Settled(host)) yield return null;
-            }
-            if (GameSettings.Arg("battle") is { } battle)
-            {
-                var p = battle.Split(',');
-                if (p.Length != 3 || host.Game?.RequestBattle(int.Parse(p[0], CultureInfo.InvariantCulture), int.Parse(p[1], CultureInfo.InvariantCulture),
-                    int.Parse(p[2], CultureInfo.InvariantCulture)) != true) { Finish(false, "the battle was refused"); yield break; }
-                _battle = true;
-                while (!Late() && host.View.Current is not { World: { Battle: true } }) yield return null;
-                while (!Late() && !Settled(host)) yield return null;
-                double wait = Time.realtimeSinceStartupAsDouble + GameSettings.Int("falling-water-battle-wait", 8);
-                while (Time.realtimeSinceStartupAsDouble < wait) yield return null;
-            }
-            // the room's people, props and effects settle a moment after the room
-            double settle = Time.realtimeSinceStartupAsDouble + 3;
-            while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
-            if (Late()) { Finish(false, "timed out before the room settled"); yield break; }
+            yield return _place.Reach(host, gameObject, Late);
+            if (_place.Error != null) { Finish(false, _place.Error); yield break; }
             yield return Probe(host);
+            int trace = GameSettings.Int("falling-water-probe-trace", 0);
+            if (trace > 0) yield return Trace(host, trace);
             Finish(true, "probed");
         }
 
@@ -157,26 +131,53 @@ namespace FFXU.Runtime.Looks.FallingWater
             int n = 1;
             foreach (var g in groups)
             {
-                Frame(world, g.Box);
+                FallingWaterPlace.Frame(world, g.Box);
                 for (int f = 0; f < 6; f++) yield return null;
                 yield return Shot($"{room}-{n++}-{g.Name}");
             }
             world.CloseUp = null;
         }
 
-        /// <summary>Puts the check camera where it sees <paramref name="box"/> whole, from the game camera's side.</summary>
-        private static void Frame(StateView3D world, Bounds box)
+        /// <summary>
+        /// How the listed draws move: for <paramref name="updates"/> captures in a row, each listed id's draws, vertices,
+        /// mean and range of UV, the centre of its positions and its mean colour (one line each).
+        /// </summary>
+        private IEnumerator Trace(GameHost host, int updates)
         {
-            var camera = StateView3D.ClassicCamera;
-            if (camera == null) return;
-            Vector3 from = camera.transform.position, at = box.center;
-            Vector3 dir = at - from; dir.y *= .3f;
-            if (dir.sqrMagnitude < 1e-3f) dir = camera.transform.forward;
-            dir.Normalize();
-            // 30° field of view (CloseUp's): the box's radius fills about 70% of the height
-            float radius = Mathf.Max(box.extents.magnitude, 10);
-            float distance = radius / Mathf.Tan(15 * Mathf.Deg2Rad) / .85f;
-            world.CloseUp = (at - dir * distance + Vector3.up * radius * .15f, at);
+            var draw = EffectsRuntime.Instance?.Draw;
+            if (draw == null) yield break;
+            long last = -1;
+            for (int n = 0; n < updates;)
+            {
+                yield return null;
+                var c = draw.Capture;
+                if (c.Update == last) continue;
+                last = c.Update; n++;
+                var acc = new SortedDictionary<string, (int Draws, int V, Vector2 Uv, Vector2 Lo, Vector2 Hi, Vector3 P, Color Col, string Tex)>(StringComparer.Ordinal);
+                for (int i = 0; i < c.Draws.Count; i++)
+                {
+                    string? id = draw.IdOf(i);
+                    if (!FallingWaterRules.Effect(id)) continue;
+                    var d = c.Draws[i];
+                    acc.TryGetValue(id!, out var a);
+                    if (a.Draws == 0) { a.Lo = new Vector2(1e9f, 1e9f); a.Hi = -a.Lo; a.Tex = Path.GetFileName(d.Texture ?? ""); }
+                    for (int k = d.First; k < d.First + d.Vertices; k++)
+                    {
+                        var uv = c.Uvs[k]; a.Uv += uv; a.Lo = Vector2.Min(a.Lo, uv); a.Hi = Vector2.Max(a.Hi, uv);
+                        if (Valid(c.Positions[k])) a.P += c.Positions[k];
+                        a.Col += c.Colours[k];
+                    }
+                    a.Draws++; a.V += d.Vertices;
+                    acc[id!] = a;
+                }
+                _report.AppendLine($"  trace update {c.Update}:");
+                foreach (var kv in acc)
+                {
+                    var a = kv.Value; float v = Mathf.Max(1, a.V);
+                    _report.AppendLine(FormattableString.Invariant(
+                        $"    {kv.Key}: {a.Draws}d {a.V}v uv {a.Uv.x / v:F3},{a.Uv.y / v:F3} [{a.Lo.x:F2}..{a.Hi.x:F2}, {a.Lo.y:F2}..{a.Hi.y:F2}] p {(a.P / v).x:F1},{(a.P / v).y:F1},{(a.P / v).z:F1} col {a.Col.r / v:F2},{a.Col.g / v:F2},{a.Col.b / v:F2},{a.Col.a / v:F2} {a.Tex}"));
+                }
+            }
         }
 
         private IEnumerator Shot(string name)
