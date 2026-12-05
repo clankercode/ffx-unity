@@ -115,6 +115,8 @@ namespace FFXU.Runtime.Effects
         internal static bool NoBlend = GameSettings.Flag("no-fx-blend");
         /// <summary>Lane B27, for the checks: draws of the shown capture blended from the one before.</summary>
         internal int Blended => _blend.Blending ? _blend.Matched : 0;
+        /// <summary>Lane B27, for the checks: the positions drawn this frame (the blend's while blending, else the capture's).</summary>
+        internal Vector3[] DrawnPositions => _blend.Blending ? _blend.Positions : Capture.Positions;
 
         /// <summary>
         /// One drawn frame. <paramref name="alpha"/> is where between the last two game updates this frame is (the
@@ -167,19 +169,29 @@ namespace FFXU.Runtime.Effects
             else if (!_pending)
             {
                 // the same capture, a frame later: only its blended geometry moves
-                if (_blend.Blending && _usedIndices > 0 && Mathf.Clamp01(alpha) != _uploadedAlpha) Reupload(alpha);
+                if (_blend.Blending && _usedIndices > 0 && Mathf.Clamp01(alpha) != _uploadedAlpha) Reupload(alpha, false);
                 return;
             }
             Build((uint)wanted, fetch, alpha);
         }
 
-        /// <summary>The shown capture's parts again, with its geometry blended <paramref name="alpha"/> of the way.</summary>
-        private void Reupload(float alpha)
+        /// <summary>
+        /// The shown capture's geometry blended <paramref name="alpha"/> of the way. <paramref name="whole"/>: a new
+        /// capture, uploaded whole (its parts, UVs and indices). Otherwise the mesh already holds this capture's layout
+        /// and only its positions and colours move, so only those two are uploaded (a frame between two updates).
+        /// </summary>
+        private void Reupload(float alpha, bool whole)
         {
             _uploadedAlpha = Mathf.Clamp01(alpha);
             _blend.Blend(Capture, alpha);
             Sanitise(_blend.Positions, Capture.VertexCount);
-            Upload(_mesh, _blend.Positions, _blend.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
+            if (whole || _mesh.vertexCount != Capture.VertexCount)
+                Upload(_mesh, _blend.Positions, _blend.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
+            else
+            {
+                _mesh.SetVertices(_blend.Positions, 0, Capture.VertexCount, UploadFlags);
+                _mesh.SetColors(_blend.Colours, 0, Capture.VertexCount, UploadFlags);
+            }
         }
 
         private static void Sanitise(Vector3[] positions, int count)
@@ -242,7 +254,7 @@ namespace FFXU.Runtime.Effects
             _usedIndices = used;
             if (used == 0) return;
             Sanitise(Capture.Positions, Capture.VertexCount);
-            if (_blend.Blending) { Reupload(alpha); return; }
+            if (_blend.Blending) { Reupload(alpha, true); return; }
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
         }
 

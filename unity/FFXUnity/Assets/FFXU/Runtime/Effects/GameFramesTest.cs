@@ -235,7 +235,7 @@ namespace FFXU.Runtime.Effects
             int scale = Mathf.Clamp(GameSettings.Int("frames-clip-scale", 2), 1, 8);
             string clipDir = Path.Combine(_dir, name);
             if (clip > 0) Directory.CreateDirectory(clipDir);
-            var csv = new StringBuilder("frame,time,dt,update,previous,decoded,alpha,ticks,capture_update,capture_draws,capture_vertices,capture_centroid_x,capture_centroid_y,capture_centroid_z,capture_uv_sum,capture_texture_hash,ffx_time,tex_frames,camera_x,camera_y,camera_z,actor_x,actor_y,actor_z,bone_x,bone_y,bone_z,objects_moved,objects_shift,cut,actors,blended\n");
+            var csv = new StringBuilder("frame,time,dt,update,previous,decoded,alpha,ticks,capture_update,capture_draws,capture_vertices,capture_centroid_x,capture_centroid_y,capture_centroid_z,capture_uv_sum,capture_texture_hash,ffx_time,tex_frames,camera_x,camera_y,camera_z,actor_x,actor_y,actor_z,bone_x,bone_y,bone_z,objects_moved,objects_shift,cut,actors,blended,ab_off,ab_first,fx_blended,fx_ms\n");
             var draw = EffectsRuntime.Instance?.Draw;
             var world = StateView3D.Instance;
             var anims = new List<TextureAnimations.Animation>();
@@ -255,6 +255,15 @@ namespace FFXU.Runtime.Effects
             host.Game?.Timing(); // opens the host's timing window for this measurement
             // each frame closes a window of the host's timing: an update's own cost, for a percentile
             var updateMs = new List<double>();
+            // the effects' own CPU time a drawn frame (EffectsRuntime: capture, cursor, blend, upload), for the cost check; a
+            // frame the effects skip (a level still loading) repeats the last time, which a battle measure never has
+            var effectMs = new List<double>();
+            // --frames-ab=N: B27's drawing fixes off and on in turn every N drawn frames of this one measurement, the effects'
+            // CPU time kept apart for each (the frame after a switch left out), so both sides see the same battle and box
+            int abEvery = GameSettings.Int("frames-ab", 0);
+            bool abOff = false;
+            int sinceSwitch = 1;
+            var effectOffMs = new List<double>();
             double busyTotal = 0, updatesTotal = 0, waitTotal = 0, sleepTotal = 0;
             double gameTimeFrom = host.View.Current?.GameTime ?? 0;
             double ticksFrom = LastTicks(host);
@@ -274,6 +283,16 @@ namespace FFXU.Runtime.Effects
                     busyTotal += n * (Field(window, "main_busy_ms") ?? 0);
                     waitTotal += n * (Field(window, "main_wait_ms") ?? 0);
                     sleepTotal += n * (Field(window, "main_sleep_ms") ?? 0);
+                }
+                // the state this frame was drawn in, before the switch below (for the CSV: the A/B split offline)
+                bool frameOff = abOff, frameFirst = sinceSwitch == 0;
+                float frameFxMs = EffectsRuntime.Instance is { } fxNow && fxNow.EffectCpu.Count > 0 ? fxNow.EffectCpu.Last : 0;
+                int frameFxBlended = EffectsRuntime.Instance?.Draw is { } fxDraw ? fxDraw.Blended : 0;
+                if (EffectsRuntime.Instance is { } fx && fx.EffectCpu.Count > 0 && sinceSwitch > 0) (abOff ? effectOffMs : effectMs).Add(fx.EffectCpu.Last);
+                if (abEvery > 0 && ++sinceSwitch > abEvery)
+                {
+                    abOff = !abOff; sinceSwitch = 0;
+                    EffectDrawView.NoCursor = EffectDrawView.NoBlend = GameStateView.FixedLimits = abOff;
                 }
                 var view = host.View;
                 var s = view.Current;
@@ -297,7 +316,9 @@ namespace FFXU.Runtime.Effects
                 int textureHash = 0;
                 if (capture != null)
                 {
-                    for (int i = 0; i < capture.VertexCount; i++) { centroid += capture.Positions[i]; uvSum += capture.Uvs[i].x * 0.7 + capture.Uvs[i].y * 1.3; }
+                    // where the effect is drawn: the blended positions while blending, the capture's otherwise
+                    var drawn = draw?.DrawnPositions ?? capture.Positions;
+                    for (int i = 0; i < capture.VertexCount; i++) { centroid += drawn[i]; uvSum += capture.Uvs[i].x * 0.7 + capture.Uvs[i].y * 1.3; }
                     if (capture.VertexCount > 0) centroid /= capture.VertexCount;
                     foreach (var d in capture.Draws) textureHash = unchecked(textureHash * 31 + (d.Texture?.GetHashCode() ?? 0));
                     shownCaptures.Add(capture.Update);
@@ -344,7 +365,8 @@ namespace FFXU.Runtime.Effects
                     .Append(',').Append(F(actor.x)).Append(',').Append(F(actor.y)).Append(',').Append(F(actor.z))
                     .Append(',').Append(F(bone.x)).Append(',').Append(F(bone.y)).Append(',').Append(F(bone.z))
                     .Append(',').Append(moved).Append(',').Append(F(shift))
-                    .Append(',').Append(view.Cut ? 1 : 0).Append(',').Append(actors).Append(',').Append(blended).Append('\n');
+                    .Append(',').Append(view.Cut ? 1 : 0).Append(',').Append(actors).Append(',').Append(blended)
+                    .Append(',').Append(frameOff ? 1 : 0).Append(',').Append(frameFirst ? 1 : 0).Append(',').Append(frameFxBlended).Append(',').Append(F(frameFxMs)).Append('\n');
                 if (kept < clip)
                 {
                     int w = Screen.width, h = Screen.height;
@@ -395,6 +417,22 @@ namespace FFXU.Runtime.Effects
             double p95 = updateMs.Count > 0 ? updateMs[Mathf.Min(updateMs.Count - 1, (int)(updateMs.Count * .95))] : 0;
             double gameTime = (host.View.Current?.GameTime ?? 0) - gameTimeFrom;
             line.Append(FormattableString.Invariant($" {logicTicks:F0} game ticks ({logicTicks / elapsed:F1}/s, {(updates > 0 ? logicTicks / updates : 0):F2} per update);"));
+            effectMs.Sort();
+            double fxMean = 0;
+            foreach (double v in effectMs) fxMean += v;
+            fxMean = effectMs.Count > 0 ? fxMean / effectMs.Count : 0;
+            double fxP95 = effectMs.Count > 0 ? effectMs[Mathf.Min(effectMs.Count - 1, (int)(effectMs.Count * .95))] : 0;
+            line.Append(FormattableString.Invariant($" effects CPU a frame mean {fxMean:F3} ms p95 {fxP95:F3} ms;"));
+            if (abEvery > 0)
+            {
+                EffectDrawView.NoCursor = EffectDrawView.NoBlend = GameStateView.FixedLimits = false;
+                effectOffMs.Sort();
+                double offMean = 0;
+                foreach (double v in effectOffMs) offMean += v;
+                offMean = effectOffMs.Count > 0 ? offMean / effectOffMs.Count : 0;
+                double offP95 = effectOffMs.Count > 0 ? effectOffMs[Mathf.Min(effectOffMs.Count - 1, (int)(effectOffMs.Count * .95))] : 0;
+                line.Append(FormattableString.Invariant($" A/B every {abEvery} frame(s): fixes on {effectMs.Count} frame(s), off {effectOffMs.Count}, off mean {offMean:F3} ms p95 {offP95:F3} ms, on minus off {fxMean - offMean:+0.000;-0.000;0.000} ms;"));
+            }
             line.Append(FormattableString.Invariant($" update_ms mean {mean:F1} p95 {p95:F1} over {updateMs.Count} update(s), main thread per update: busy {(updatesTotal > 0 ? busyTotal / updatesTotal : 0):F1} ms, waiting {(updatesTotal > 0 ? waitTotal / updatesTotal : 0):F1} ms, sleeping {(updatesTotal > 0 ? sleepTotal / updatesTotal : 0):F1} ms;"));
             line.Append(FormattableString.Invariant($" speed asked {host.Game?.Speed:0.##}, running {host.Game?.RunningSpeed:0.##}, game time {gameTime / elapsed:F2} s a second"));
             summary.Append(line).Append(';');
