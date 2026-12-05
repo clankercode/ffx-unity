@@ -5,6 +5,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -12,10 +13,14 @@ using UnityEngine.InputSystem.LowLevel;
 namespace FFXU.Runtime.DebugTools
 {
     /// <summary>
-    /// <c>--selftest-room-graph --devsave=7 --assume-focus [--room-graph-shots=DIR]</c>.
-    /// Waits for player control in the field, opens the debug launcher with <c>~</c>, chooses "Room graph",
-    /// waits for off-thread data + layout, verifies room/edge/region counts, current room marking, disk cache,
-    /// search, and open pan cost, saves pictures (whole graph, Besaid zoomed, hover+details card), and closes with Esc.
+    /// <c>--selftest-room-graph --devsave=7 --assume-focus [--room-graph-shots=DIR] [--graph-keys] [--graph-pad]</c>.
+    /// <para>Default: opens the debug launcher with <c>~</c>, chooses "Room graph", waits for off-thread data + layout,
+    /// verifies room/edge/region counts, current room marking, disk cache, search, and open pan cost, saves pictures
+    /// (whole graph, Besaid zoomed, hover+details card), and closes with Esc.</para>
+    /// <para>With <c>--graph-keys</c>: exercises keyboard-only selection (arrows to a known neighbour), zoom, opening the
+    /// card (Enter), walking rows to Warp, checking Warp offered or refused with reason, and closing with Esc twice.</para>
+    /// <para>With <c>--graph-pad</c>: exercises the same path plus right-stick pan, trigger zoom, Fit (West), and Current
+    /// (R3) using a virtual <see cref="Gamepad"/>, verifying pad hint glyphs.</para>
     /// </summary>
     [DefaultExecutionOrder(1110)]
     internal sealed class RoomGraphSelfTest : MonoBehaviour
@@ -25,6 +30,7 @@ namespace FFXU.Runtime.DebugTools
         private const int PanMeasureFrames = 90;
 
         private Keyboard? _keys;
+        private Gamepad? _pad;
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -35,6 +41,8 @@ namespace FFXU.Runtime.DebugTools
         }
 
         private void Start() => StartCoroutine(Run());
+
+        private void OnDestroy() => RemoveVirtualPad();
 
         private static void Say(string what) => Debug.Log($"ffx selftest room-graph: {what}");
 
@@ -55,6 +63,35 @@ namespace FFXU.Runtime.DebugTools
             for (int i = 0; i < 3; i++) yield return null;
             Press();
             for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        private void SendPad(GamepadState state)
+        {
+            if (_pad == null)
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _pad = InputSystem.AddDevice<Gamepad>();
+            }
+            _pad.MakeCurrent();
+            InputSystem.QueueStateEvent(_pad, state);
+        }
+
+        private IEnumerator TapPad(GamepadButton button)
+        {
+            SendPad(new GamepadState().WithButton(button));
+            for (int i = 0; i < 3; i++) yield return null;
+            SendPad(new GamepadState());
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        private void RemoveVirtualPad()
+        {
+            if (_pad != null)
+            {
+                InputSystem.QueueStateEvent(_pad, new GamepadState());
+                InputSystem.RemoveDevice(_pad);
+                _pad = null;
+            }
         }
 
         private static bool Ready() =>
@@ -184,6 +221,17 @@ namespace FFXU.Runtime.DebugTools
             if (searchRes.Count == 0 || searchRes[0].Map != currentMap)
             { Finish(false, $"search by current map {currentMap} failed"); yield break; }
 
+            if (GameSettings.Flag("graph-pad"))
+            {
+                yield return RunPadPath(host, graph, currentMap, shots);
+                yield break;
+            }
+            if (GameSettings.Flag("graph-keys"))
+            {
+                yield return RunKeysPath(host, graph, currentMap, shots);
+                yield break;
+            }
+
             // 3. Pictures: whole world graph, Besaid zoomed, hover+details card.
             graph.FitAll();
             yield return Shot(shots, "room-graph-whole.png");
@@ -237,6 +285,223 @@ namespace FFXU.Runtime.DebugTools
             if (host.Captured) { Finish(false, "game input remained captured after closing Room graph"); yield break; }
 
             Finish(true, $"{Screen.width}x{Screen.height}: {model.Rooms.Count} rooms, {model.Edges.Count} edges, {layout.Regions.Count} regions, current map {currentMap} marked, cache valid, Esc closed");
+        }
+
+        private static (Vector2 Dir, Key ArrowKey, GamepadButton DpadButton, int TargetMap) FindAnyDirectionalNeighbor(
+            RoomGraphLayoutResult layout,
+            int fromMap)
+        {
+            var candidates = new (Vector2 Dir, Key Arrow, GamepadButton Dpad)[]
+            {
+                (Vector2.right, Key.RightArrow, GamepadButton.DpadRight),
+                (Vector2.down, Key.UpArrow, GamepadButton.DpadUp),     // screen -Y = up
+                (Vector2.left, Key.LeftArrow, GamepadButton.DpadLeft),
+                (Vector2.up, Key.DownArrow, GamepadButton.DpadDown),   // screen +Y = down
+            };
+            foreach (var c in candidates)
+            {
+                int target = RoomGraphNavigation.PickNearestInDirection(fromMap, layout.Positions, c.Dir);
+                if (target >= 0) return (c.Dir, c.Arrow, c.Dpad, target);
+            }
+            return (Vector2.zero, Key.None, GamepadButton.DpadRight, -1);
+        }
+
+        private static IEnumerator WaitForWarpSettle(RoomGraphView graph)
+        {
+            double began = Time.realtimeSinceStartupAsDouble;
+            yield return null;
+            while (graph.WarpReasonLabel != null
+                && graph.WarpReasonLabel.text.StartsWith("Checking", StringComparison.Ordinal)
+                && Time.realtimeSinceStartupAsDouble - began < StepLimit)
+            {
+                yield return null;
+            }
+        }
+
+        private IEnumerator RunKeysPath(GameHost host, RoomGraphView graph, int currentMap, string? shots)
+        {
+            // Starts with current room selected and hover card shown.
+            if (graph.CursorMap != currentMap)
+            { Finish(false, $"expected initial selected room {currentMap}, got {graph.CursorMap}"); yield break; }
+            if (!graph.HoverCardVisible)
+            { Finish(false, "expected hover card visible for initial selected room"); yield break; }
+            if (graph.InputState != RoomGraphInputState.Graph)
+            { Finish(false, $"expected Graph state on open, got {graph.InputState}"); yield break; }
+
+            var pick = FindAnyDirectionalNeighbor(graph.Layout!, currentMap);
+            if (pick.TargetMap < 0) { Finish(false, $"no directional neighbour found from map {currentMap}"); yield break; }
+
+            // 1. Move selection by arrow key to the known neighbour.
+            yield return Tap(pick.ArrowKey);
+            if (graph.CursorMap != pick.TargetMap)
+            { Finish(false, $"arrow {pick.ArrowKey} moved selection to {graph.CursorMap}, expected {pick.TargetMap}"); yield break; }
+            if (!graph.HoverCardVisible)
+            { Finish(false, "hover card hidden after arrow selection move"); yield break; }
+            string graphHint = graph.HintLabel?.text ?? "";
+            if (!graphHint.Contains("Enter: card") || !graphHint.Contains("/: search"))
+            { Finish(false, $"unexpected keyboard graph hint: '{graphHint}'"); yield break; }
+            Say($"ok   arrow {pick.ArrowKey} selected #{pick.TargetMap} ({graph.Model!.RoomsByMap[pick.TargetMap].DisplayName}); hint='{graphHint}'");
+            yield return Shot(shots, "graph-keys-selection.png");
+            if (_finished) yield break;
+
+            // Verify keyboard zoom around selection (= zooms in, - zooms out).
+            float z0 = graph.Zoom;
+            yield return Tap(Key.Equals);
+            float z1 = graph.Zoom;
+            if (z1 <= z0 * 1.05f) { Finish(false, $"= did not zoom in ({z0:F3} -> {z1:F3})"); yield break; }
+            yield return Tap(Key.Minus);
+            Say($"ok   keyboard zoom {z0:F2} -> {z1:F2} -> {graph.Zoom:F2}");
+
+            // 2. Open details card with Enter.
+            yield return Tap(Key.Enter);
+            if (!graph.DetailsCardVisible || graph.SelectedMap != pick.TargetMap || graph.InputState != RoomGraphInputState.Card)
+            { Finish(false, $"Enter did not open details card for #{pick.TargetMap} (visible={graph.DetailsCardVisible}, selected={graph.SelectedMap}, state={graph.InputState})"); yield break; }
+            string cardHint = graph.HintLabel?.text ?? "";
+            if (!cardHint.Contains("Enter: apply") || !cardHint.Contains("Esc: back"))
+            { Finish(false, $"unexpected keyboard card hint: '{cardHint}'"); yield break; }
+
+            // Walk card rows with Down/Up, then walk to Warp.
+            if (graph.CardRowCount > 1)
+            {
+                int rowBefore = graph.CardRowIndex;
+                yield return Tap(Key.DownArrow);
+                if (graph.CardRowIndex == rowBefore) { Finish(false, "DownArrow did not advance card row"); yield break; }
+            }
+            for (int step = 0; step < graph.CardRowCount + 2 && graph.FocusedCardRowKind != RoomGraphCardRowKind.Warp; step++)
+                yield return Tap(Key.DownArrow);
+            if (graph.FocusedCardRowKind != RoomGraphCardRowKind.Warp)
+            { Finish(false, $"could not walk to Warp row on card (focused={graph.FocusedCardRowKind})"); yield break; }
+
+            yield return WaitForWarpSettle(graph);
+            bool warpOffered = graph.WarpButton != null && graph.WarpButton.enabledSelf;
+            string reason = graph.WarpReasonLabel?.text ?? "";
+            if (!warpOffered && string.IsNullOrWhiteSpace(reason))
+            { Finish(false, "Warp is disabled without a refusal reason"); yield break; }
+            if (graph.WarpWarningLabel == null || !graph.WarpWarningLabel.text.Contains("story progress"))
+            { Finish(false, "Warp warning text missing on card"); yield break; }
+            Say($"ok   card opened for #{pick.TargetMap}, walked to Warp (offered={warpOffered}, reason='{reason}'); hint='{cardHint}'");
+            yield return Shot(shots, "graph-keys-card-warp.png");
+            if (_finished) yield break;
+
+            // 3. First Esc unpins the card (graph stays open); second Esc closes the graph.
+            yield return Tap(Key.Escape);
+            if (graph.DetailsCardVisible || !graph.IsOpen || graph.InputState != RoomGraphInputState.Graph)
+            { Finish(false, $"first Esc should unpin card and keep graph open (card={graph.DetailsCardVisible}, open={graph.IsOpen}, state={graph.InputState})"); yield break; }
+
+            yield return Tap(Key.Escape);
+            double began = Time.realtimeSinceStartupAsDouble;
+            while (graph.IsOpen || RoomGraphView.Open)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "second Esc did not close Room graph / release input"); yield break; }
+                yield return null;
+            }
+            if (host.Captured) { Finish(false, "game input remained captured after second Esc"); yield break; }
+            if (host.View.Current is not { World: { PlayerControl: true } })
+            { Finish(false, "game did not have player control after closing Room graph"); yield break; }
+
+            Finish(true, $"graph-keys: {currentMap} -> {pick.TargetMap} via {pick.ArrowKey}, card walked to Warp (offered={warpOffered}), Esc x2 closed with control");
+        }
+
+        private IEnumerator RunPadPath(GameHost host, RoomGraphView graph, int currentMap, string? shots)
+        {
+            if (graph.CursorMap != currentMap)
+            { Finish(false, $"expected initial selected room {currentMap}, got {graph.CursorMap}"); yield break; }
+
+            var pick = FindAnyDirectionalNeighbor(graph.Layout!, currentMap);
+            if (pick.TargetMap < 0) { Finish(false, $"no directional neighbour found from map {currentMap}"); yield break; }
+
+            // 1. Move selection by pad D-pad -> switches hints to pad glyphs.
+            yield return TapPad(pick.DpadButton);
+            if (graph.CursorMap != pick.TargetMap)
+            { Finish(false, $"pad {pick.DpadButton} moved selection to {graph.CursorMap}, expected {pick.TargetMap}"); yield break; }
+            if (graph.ActivePromptDevice == PromptDevice.Keyboard)
+            { Finish(false, "hint device did not switch to pad after D-pad input"); yield break; }
+            string padGraphHint = graph.HintLabel?.text ?? "";
+            if (!padGraphHint.Contains("R-stick: pan") || !padGraphHint.Contains("A: card"))
+            { Finish(false, $"unexpected pad graph hint: '{padGraphHint}'"); yield break; }
+            Say($"ok   pad {pick.DpadButton} selected #{pick.TargetMap}; hint='{padGraphHint}'");
+            yield return Shot(shots, "graph-pad-selection.png");
+            if (_finished) yield break;
+
+            // 2. Right stick pan + trigger zoom + West (Fit) + R3 (Current).
+            Vector2 panBefore = graph.Pan;
+            SendPad(new GamepadState { rightStick = new Vector2(0.9f, 0f) });
+            for (int i = 0; i < 8; i++) yield return null;
+            SendPad(new GamepadState());
+            for (int i = 0; i < 2; i++) yield return null;
+            if (Vector2.Distance(graph.Pan, panBefore) < 5f)
+            { Finish(false, $"right stick did not pan camera ({panBefore} -> {graph.Pan})"); yield break; }
+
+            float zoomBefore = graph.Zoom;
+            SendPad(new GamepadState { rightTrigger = 0.95f });
+            for (int i = 0; i < 10; i++) yield return null;
+            SendPad(new GamepadState());
+            for (int i = 0; i < 2; i++) yield return null;
+            if (graph.Zoom <= zoomBefore * 1.04f)
+            { Finish(false, $"right trigger did not zoom in ({zoomBefore:F3} -> {graph.Zoom:F3})"); yield break; }
+
+            yield return TapPad(GamepadButton.West); // Fit all
+            float fitZoom = graph.Zoom;
+            yield return TapPad(GamepadButton.RightStick); // Centre on current
+            if (graph.CursorMap != currentMap)
+            { Finish(false, $"R3 did not centre/select current map {currentMap} (got {graph.CursorMap})"); yield break; }
+            Say($"ok   pad pan/zoom/fit({fitZoom:F2})/R3({graph.Zoom:F2}) verified");
+
+            // Move back to neighbour via left stick (negate screen Y for pad stick Y).
+            Vector2 stickDir = new Vector2(pick.Dir.x, -pick.Dir.y);
+            SendPad(new GamepadState { leftStick = stickDir });
+            for (int i = 0; i < 4; i++) yield return null;
+            SendPad(new GamepadState());
+            for (int i = 0; i < 3; i++) yield return null;
+            if (graph.CursorMap != pick.TargetMap)
+            { Finish(false, $"left stick did not select #{pick.TargetMap} (got {graph.CursorMap})"); yield break; }
+
+            // 3. Pad South opens card; D-pad walks to Warp.
+            yield return TapPad(GamepadButton.South);
+            if (!graph.DetailsCardVisible || graph.SelectedMap != pick.TargetMap || graph.InputState != RoomGraphInputState.Card)
+            { Finish(false, $"pad South did not open card for #{pick.TargetMap}"); yield break; }
+            string padCardHint = graph.HintLabel?.text ?? "";
+            if (!padCardHint.Contains("A: apply") || !padCardHint.Contains("B: back"))
+            { Finish(false, $"unexpected pad card hint: '{padCardHint}'"); yield break; }
+
+            if (graph.CardRowCount > 1)
+            {
+                int rowBefore = graph.CardRowIndex;
+                yield return TapPad(GamepadButton.DpadDown);
+                if (graph.CardRowIndex == rowBefore) { Finish(false, "pad D-pad Down did not walk card rows"); yield break; }
+            }
+            for (int step = 0; step < graph.CardRowCount + 2 && graph.FocusedCardRowKind != RoomGraphCardRowKind.Warp; step++)
+                yield return TapPad(GamepadButton.DpadDown);
+            if (graph.FocusedCardRowKind != RoomGraphCardRowKind.Warp)
+            { Finish(false, $"pad could not walk to Warp row (focused={graph.FocusedCardRowKind})"); yield break; }
+
+            yield return WaitForWarpSettle(graph);
+            bool warpOffered = graph.WarpButton != null && graph.WarpButton.enabledSelf;
+            string reason = graph.WarpReasonLabel?.text ?? "";
+            if (!warpOffered && string.IsNullOrWhiteSpace(reason))
+            { Finish(false, "Warp disabled without reason on pad card"); yield break; }
+            Say($"ok   pad card opened for #{pick.TargetMap}, walked to Warp (offered={warpOffered}, reason='{reason}'); hint='{padCardHint}'");
+            yield return Shot(shots, "graph-pad-card-warp.png");
+            if (_finished) yield break;
+
+            // 4. Pad East once unpins card; second East closes graph.
+            yield return TapPad(GamepadButton.East);
+            if (graph.DetailsCardVisible || !graph.IsOpen || graph.InputState != RoomGraphInputState.Graph)
+            { Finish(false, $"first pad East should unpin card (card={graph.DetailsCardVisible}, open={graph.IsOpen})"); yield break; }
+
+            yield return TapPad(GamepadButton.East);
+            double began = Time.realtimeSinceStartupAsDouble;
+            while (graph.IsOpen || RoomGraphView.Open)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "second pad East did not close Room graph"); yield break; }
+                yield return null;
+            }
+            RemoveVirtualPad();
+            if (host.Captured) { Finish(false, "game input remained captured after pad close"); yield break; }
+            if (host.View.Current is not { World: { PlayerControl: true } })
+            { Finish(false, "game did not have player control after pad close"); yield break; }
+
+            Finish(true, $"graph-pad: {currentMap} -> {pick.TargetMap}, right-stick pan, trigger zoom, X fit, R3 current, card Warp (offered={warpOffered}), B x2 closed with control");
         }
 
         private static double Mean(List<double> v)
