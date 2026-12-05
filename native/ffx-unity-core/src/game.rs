@@ -786,6 +786,8 @@ fn run_game(
     crate::overdrive::observe(s);
     // lane B32: the sphere grid's zoom and open panel, likewise before its snapshot
     crate::sphere_grid::observe(s);
+    // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
+    crate::sensor::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows

@@ -32,7 +32,7 @@ namespace FFXU.Runtime.UI
         internal int TabsShown { get; private set; }
         internal Label TabOf(PageTab t) => _tab[(int)t];
         private readonly MenuList _commands, _targets;
-        private readonly List<string> _rows = new(), _targetNames = new();
+        private readonly List<string> _rows = new(), _targetNames = new(), _targetHps = new();
         private readonly List<bool> _enabled = new(), _greyed = new();
         private readonly List<string> _counts = new();
         private static readonly string[] Numbers = MakeNumbers();
@@ -57,7 +57,10 @@ namespace FFXU.Runtime.UI
         private readonly List<(VisualElement Mark, Vector3 Point)> _hands = new();
         private readonly BattleEndView _end;
         private readonly BattleStatusLine _status;
+        private readonly SensorView _sensor;
         internal BattleStatusLine Status => _status;
+        internal SensorView Sensor => _sensor;
+        internal MenuList Targets => _targets;
         private int _handsOpen, _top, _aboveKey = -1, _belowKey = -1;
         private readonly Label _above, _below;
         /// <summary>The rows of commands shown at once: the game's longer lists (items, magic) scroll under the cursor.</summary>
@@ -150,6 +153,7 @@ namespace FFXU.Runtime.UI
             _helpBox.AddToClassList("battle-help-box");
             safe.Add(_helpBox);
             _help = Ui.Label(_helpBox, "battle-help");
+            _sensor = new SensorView(safe, _helpBox, _help, GameSettings.ForceClassic);
             _end = new BattleEndView(root, ui);
             _status = new BattleStatusLine(root);
             Ui.Show(_panel, false);
@@ -177,6 +181,8 @@ namespace FFXU.Runtime.UI
         {
             _end.Render(s, text);
             _status.Render(s, text);
+            var sensor = BattleData.Shared.Sensor;
+            _sensor.RenderScan(s, text, sensor);
             var m = s.Menus;
             var target = m.BattleTarget;
             bool targeting = target.Open && !s.Boosters.AutoBattle;
@@ -269,26 +275,37 @@ namespace FFXU.Runtime.UI
                 _below.style.visibility = below > 0 ? Visibility.Visible : Visibility.Hidden;
             }
             Ui.Show(_target, targeting); Ui.Show(_targets.Root, targeting);
-            // the game's help line for the command under its cursor (empty while the game shows none). For a target
-            // the game's line only names it again ("A: Piranha"), which the list already does.
-            string help = targeting ? "" : text.BattleHelp(s);
-            // the box keeps its place and size; an empty help hides only its text
-            _helpBox.style.visibility = help.Length > 0 ? Visibility.Visible : Visibility.Hidden;
-            Ui.Text(_help, help);
+            // the game's help line for the command under its cursor (empty while the game shows none). While aiming,
+            // Sensor (or a previously Scanned fiend) supplies the targeted fiend's affinities, statuses and help text.
+            if (targeting)
+            {
+                bool showHelpBox = _sensor.RenderTargetHelp(text, sensor);
+                _helpBox.style.visibility = showHelpBox ? Visibility.Visible : Visibility.Hidden;
+            }
+            else
+            {
+                _sensor.ClearTargetHelp();
+                string help = text.BattleHelp(s);
+                // the box keeps its place and size; an empty help hides only its text
+                _helpBox.style.visibility = help.Length > 0 ? Visibility.Visible : Visibility.Hidden;
+                Ui.Text(_help, help);
+            }
             PlaceHelp();
             if (!targeting) return;
-            _targetNames.Clear(); _targetIds.Clear(); _otherIds.Clear();
+            _targetNames.Clear(); _targetIds.Clear(); _targetHps.Clear(); _otherIds.Clear();
             int active = -1;
             foreach (var b in s.Battlers)
             {
                 if (!b.Exists || b.Dead) continue;
                 if ((b.Index >= BattleHudView.FirstMonster) != (target.Side == 1)) { if (target.Switchable) _otherIds.Add(b.Index); continue; }
                 if (b.Index == target.Character) active = _targetNames.Count;
-                _targetIds.Add(b.Index); _targetNames.Add(BattleHudView.Name(s, text, b.Index));
+                _targetIds.Add(b.Index);
+                _targetNames.Add(BattleHudView.Name(s, text, b.Index));
+                _targetHps.Add(SensorModel.TargetHpText(sensor, b.Index));
             }
             // a row aims by the game's own cursor walk (Aim), not by the list's own Up/Down: which of the game's keys
             // walk the side and which swap it is the battle's (lane B49, AimWalk.Keys)
-            _targets.Present(_targetNames, active, target.Side, null, (row, confirm) => { if (row < _targetIds.Count) Aim(_targetIds[row], confirm); });
+            _targets.Present(_targetNames, active, target.Side, null, (row, confirm) => { if (row < _targetIds.Count) Aim(_targetIds[row], confirm); }, _targetHps, null);
             // The heading says "Target" and the list marks the one aimed at. A command that takes a whole side says
             // so in a line of its own (the list can mark only one row).
             int aimed = 0;
@@ -630,6 +647,7 @@ namespace FFXU.Runtime.UI
         internal void Place()
         {
             _end.Tick(Time.unscaledDeltaTime);
+            if (PanelOpen) PlaceHelp();
             var camera = Ui.Camera;
             PickBodies(camera);
             WalkAim();

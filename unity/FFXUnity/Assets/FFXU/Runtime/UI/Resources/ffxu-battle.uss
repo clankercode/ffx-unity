@@ -223,3 +223,95 @@
 .od-classic .od-arrow-on { background-color: #fff27a; }
 .od-classic .od-fill { background-color: #6f4fd8; }
 .od-classic .od-level { color: #ffffff; }
+
+/* ---- lane B48: Sensor (aiming target HP, affinities, help) and Scan (Libra) window ---- */
+#targets .ui-row { overflow: hidden; padding-left: 6px; padding-right: 8px; }
+#targets .ui-row > Label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; min-width: 0; }
+#targets .ui-row > .ui-cursor { flex-shrink: 0; overflow: visible; text-overflow: clip; min-width: 18px; }
+#targets .ui-row > .ui-count {
+    font-size: 15px; color: #b1dccc; -unity-font-style: bold;
+    flex-shrink: 0; overflow: visible; text-overflow: clip; padding-left: 8px;
+}
+#targets .ui-row-selected > .ui-count { color: #ffe1aa; }
+
+.battle-help-sensor {
+    height: auto; min-height: 62px; padding: 8px 14px;
+    border-top-width: 2px; border-top-color: #84c8ba;
+}
+.battle-help-sensor-text { max-height: none; color: #f4f5ec; }
+.sensor-meta { margin-bottom: 4px; }
+.sensor-elems { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 2px; }
+.sensor-pill { margin: 1px 4px 1px 0; padding: 1px 6px; font-size: 13px; border-radius: 3px; }
+.sensor-cat { padding-left: 0; padding-right: 2px; color: #9fbfb8; -unity-font-style: bold; }
+.sensor-chip { color: #102026; -unity-font-style: bold; }
+.sensor-elem-fire { background-color: #f08a6c; }
+.sensor-elem-ice { background-color: #8cdcf5; }
+.sensor-elem-lightning { background-color: #f3d26e; }
+.sensor-elem-water { background-color: #79aef2; }
+.sensor-statuses { margin: 2px 0 0 0; padding: 0; font-size: 13px; color: #ffe1aa; white-space: normal; }
+
+/* Classic look for the aiming Sensor help box */
+.sensor-classic.battle-help-sensor {
+    background-color: rgba(10, 14, 40, 0.92); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px;
+}
+.sensor-classic .battle-help-sensor-text { color: #ffffff; }
+.sensor-classic .sensor-cat { color: #c9cde8; }
+.sensor-classic .sensor-chip { border-radius: 0; }
+.sensor-classic .sensor-statuses { color: #fff27a; }
+
+/* Scan (Libra) popup window */
+.scan-panel {
+    position: absolute; left: 50%; top: 18%; width: 720px; max-width: 90%; translate: -50% 0;
+    padding: 14px 20px 12px 20px; background-color: rgba(13, 36, 45, 0.95);
+    border-width: 1px; border-color: #426a70; border-top-width: 3px; border-top-color: #84c8ba;
+    border-radius: 4px 4px 12px 4px;
+}
+.scan-head { flex-direction: row; align-items: center; margin-bottom: 10px; padding-bottom: 6px; border-bottom-width: 1px; border-bottom-color: #345960; }
+.scan-badge {
+    margin: 0 10px 0 0; padding: 2px 8px; font-size: 13px; -unity-font-style: bold;
+    color: #102026; background-color: #84c8ba; border-radius: 3px;
+}
+.scan-name { margin: 0; padding: 0; font-size: 24px; color: #ffe1aa; -unity-font-style: bold; }
+.scan-body { flex-direction: row; }
+.scan-left { width: 340px; padding-right: 16px; border-right-width: 1px; border-right-color: #345960; flex-shrink: 0; }
+.scan-right { flex-grow: 1; padding-left: 16px; min-width: 0; justify-content: flex-start; }
+.scan-hp-head { flex-direction: row; justify-content: space-between; align-items: flex-end; }
+.scan-tag { margin: 0; padding: 0; font-size: 12px; color: #84c8ba; -unity-font-style: bold; }
+.scan-hp-val { margin: 0; padding: 0; font-size: 19px; color: #f4f5ec; -unity-font-style: bold; }
+.scan-hp-meter { height: 6px; margin: 3px 0 10px 0; border-radius: 3px; background-color: #2a4a52; overflow: hidden; }
+.scan-hp-fill { height: 6px; background-color: #84c8ba; }
+.scan-stats { flex-direction: row; margin-bottom: 10px; }
+.scan-stat { flex-direction: row; align-items: baseline; margin-right: 24px; }
+.scan-stat-val { margin: 0 0 0 8px; padding: 0; font-size: 18px; color: #f4f5ec; -unity-font-style: bold; }
+.scan-elem-table { margin-bottom: 8px; }
+.scan-elem-row { flex-direction: row; align-items: center; margin-bottom: 4px; }
+.scan-elem-cat { width: 64px; margin: 0; padding: 0; font-size: 13px; color: #b1dccc; -unity-font-style: bold; flex-shrink: 0; }
+.scan-elem-chip {
+    margin: 0 4px 0 0; padding: 1px 7px; font-size: 12px; border-radius: 3px;
+    color: #5b787d; background-color: rgba(16, 40, 48, 0.7); border-width: 1px; border-color: #2c4c53;
+}
+.scan-elem-chip.scan-elem-on { color: #102026; -unity-font-style: bold; border-color: rgba(255, 255, 255, 0.35); }
+.scan-elem-chip.scan-elem-on.sensor-elem-fire { background-color: #f08a6c; }
+.scan-elem-chip.scan-elem-on.sensor-elem-ice { background-color: #8cdcf5; }
+.scan-elem-chip.scan-elem-on.sensor-elem-lightning { background-color: #f3d26e; }
+.scan-elem-chip.scan-elem-on.sensor-elem-water { background-color: #79aef2; }
+.scan-imm-box { margin-top: 6px; }
+.scan-imm-text { margin: 2px 0 0 0; padding: 0; font-size: 14px; color: #ffe1aa; white-space: normal; }
+.scan-help { margin: 0; padding: 0; font-size: 17px; color: #f4f5ec; white-space: normal; }
+.scan-foot { margin: 10px 0 0 0; padding: 0; font-size: 13px; color: #8fb3ad; -unity-text-align: middle-right; }
+
+/* Classic look for the Scan popup window */
+.scan-classic {
+    background-color: rgba(10, 14, 40, 0.94); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px;
+}
+.scan-classic .scan-head { border-bottom-color: #5a5f88; }
+.scan-classic .scan-badge { border-radius: 0; background-color: #c9cde8; color: #0a0e28; }
+.scan-classic .scan-name { color: #ffffff; }
+.scan-classic .scan-left { border-right-color: #5a5f88; }
+.scan-classic .scan-tag { color: #c9cde8; }
+.scan-classic .scan-hp-meter { border-radius: 0; background-color: #1d2248; }
+.scan-classic .scan-hp-fill { background-color: #78a8ff; }
+.scan-classic .scan-elem-cat { color: #c9cde8; }
+.scan-classic .scan-elem-chip { border-radius: 0; background-color: rgba(8, 10, 28, 0.85); border-color: #464b74; color: #5f658e; }
+.scan-classic .scan-imm-text { color: #fff27a; }
+.scan-classic .scan-foot { color: #9aa0c8; }

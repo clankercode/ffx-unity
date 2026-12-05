@@ -27,6 +27,7 @@ mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
+mod sensor; // lane B48 (sensor)
 mod snapshots;
 mod state;
 mod stretch;
