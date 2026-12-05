@@ -16,7 +16,8 @@ namespace FFXU.Runtime.Looks.Fire
     internal sealed class FireReplacement : EffectReplacement
     {
         internal const string CampfireKey = "znkd06-fp0";
-        private const int MaxFires = 12;
+        // the campfire and every detected fire (lane B65: a detected fire's card is hidden, so it must always be drawn)
+        private const int MaxFires = 1 + FireDetector.MaxDetected;
         private const int FlameLayers = 5;
         private const int EmbersPerFire = 18;
         private const int QuadsPerFire = 1 + FlameLayers + EmbersPerFire; // 1 coal glow + 5 flame tongues + 18 embers
