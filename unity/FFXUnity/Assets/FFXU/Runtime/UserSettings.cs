@@ -46,6 +46,9 @@ namespace FFXU.Runtime
         // Render scale 1 and no upscaler by default; AA defaults to Remastered's chosen mode (forced Off in Classic).
         public int FrameLimit = 160, Width, Height, WindowMode = -1, Monitor = -1, Upscaler = 2,
             AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.DefaultMode;
+        // lane B63: 1 once AntiAliasing is a working choice. A settings.json saved before has no such field (JsonUtility
+        // writes every field, so those files all hold the dead row's AntiAliasing 0) and gets the default once on load.
+        public int AntiAliasingVersion = 1;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
         public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
         // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
@@ -137,7 +140,17 @@ namespace FFXU.Runtime
             string legacyPath = Path.Combine(directory, "ui-settings.json");
             try
             {
-                if (File.Exists(path)) JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
+                if (File.Exists(path))
+                {
+                    settings.AntiAliasingVersion = 0;
+                    JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
+                    if (settings.AntiAliasingVersion < 1)
+                    {
+                        // lane B63: the row did nothing before, so a saved value was never a choice.
+                        settings.AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.DefaultMode;
+                        settings.AntiAliasingVersion = 1;
+                    }
+                }
                 else if (File.Exists(legacyPath))
                 {
                     var legacy = new Legacy();

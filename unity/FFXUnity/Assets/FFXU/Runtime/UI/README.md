@@ -73,7 +73,9 @@ name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
   is Remastered-only and defaults to SMAA: Settings › Graphics › Anti-aliasing
   steps through Off / FXAA / SMAA (plus MSAA 2× / MSAA 4× on backends with
   hardware MSAA depth resolve, such as Vulkan) with immediate effect and no
-  black frame; in Classic the row is greyed out as "Off (Classic look)". FXAA
+  black frame; in Classic the row is greyed out as "Off (Classic look)". A
+  `settings.json` saved before B63 (no `AntiAliasingVersion`; its
+  `AntiAliasing` 0 came from the dead row, not a choice) moves to SMAA once. FXAA
   and SMAA run as standalone RenderGraph passes on `LookPasses` at
   `AfterRenderingPostProcessing - 1` (leaving `renderPostProcessing = false` on
   `ClassicCamera`, before UI Toolkit and movies so text and FMVs stay sharp).

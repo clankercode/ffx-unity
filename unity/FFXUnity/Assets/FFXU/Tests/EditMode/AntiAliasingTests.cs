@@ -134,11 +134,22 @@ namespace FFXU.Tests
                 Assert.That(invalid.AntiAliasing, Is.EqualTo((int)AntiAliasingMode.Msaa4x));
 
                 // Out-of-range serialized value is clamped on load.
-                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"AntiAliasing\":99}");
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"AntiAliasing\":99,\"AntiAliasingVersion\":1}");
                 Assert.That(UserSettings.Load(dir).AntiAliasing, Is.EqualTo(AntiAliasingSettings.MaxMode));
 
-                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"AntiAliasing\":-4}");
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"AntiAliasing\":-4,\"AntiAliasingVersion\":1}");
                 Assert.That(UserSettings.Load(dir).AntiAliasing, Is.EqualTo(0));
+
+                // A file saved before B63 (the dead row: every file holds AntiAliasing 0, no version) gets the
+                // default once; Off chosen after B63 (version 1) is kept, and the move survives a save.
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"AntiAliasing\":0,\"FrameLimit\":60}");
+                var old = UserSettings.Load(dir);
+                Assert.That(old.AntiAliasing, Is.EqualTo((int)AntiAliasingSettings.DefaultMode));
+                Assert.That(old.AntiAliasingVersion, Is.EqualTo(1));
+                Assert.That(old.FrameLimit, Is.EqualTo(60));
+                old.AntiAliasing = (int)AntiAliasingMode.Off;
+                old.Save(dir);
+                Assert.That(UserSettings.Load(dir).AntiAliasing, Is.EqualTo((int)AntiAliasingMode.Off));
             }
             finally
             {
