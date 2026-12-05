@@ -140,6 +140,9 @@ namespace FFXU.Runtime.UI
             Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(Run()); }, "vsync");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
             { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
+            // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
+            Choice(GraphicsPage, "Look", () => Looks.LiveLook.Label, _ => Looks.LiveLook.Toggle("Settings"),
+                commandLine: Looks.LiveLook.Pinned);
             // Below 100%: uses the active upscaler when Apply to == Movies and the game, otherwise plain bilinear stretch.
             Choice(1, "Render scale", RenderScaleText, d =>
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
@@ -149,22 +152,22 @@ namespace FFXU.Runtime.UI
             // lane R6: read every frame by the foliage runtime, so a change shows at once
             Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3), "foliage");
             // lane R7: real-time shadows (Remastered); applied at once
-            Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, GameSettings.ForceClassic, GameSettings.Arg("shadows") != null), d =>
-            { if (GameSettings.ForceClassic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
+            Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
+            { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
             // lane R8: read every frame by the underwater look, so a change shows at once
-            Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (GameSettings.ForceClassic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
+            Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
-            // lane B63 (anti-aliasing): Remastered only; greyed out in Classic with reason
+            // lane B63 (anti-aliasing): Remastered only; "Off (Classic look)" in Classic, greyed when the run is pinned Classic
             bool aaCommandLine = Looks.AntiAliasing.AntiAliasingSettings.TryParse(GameSettings.Arg("aa"), out _);
             Choice(GraphicsPage, "Anti-aliasing",
-                () => Looks.AntiAliasing.AntiAliasingSettings.Label((_run ?? Run()).AntiAliasing, GameSettings.ForceClassic, false, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported),
+                () => Looks.AntiAliasing.AntiAliasingSettings.Label((_run ?? Run()).AntiAliasing, Looks.LiveLook.Classic, false, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported),
                 d =>
                 {
-                    if (GameSettings.ForceClassic || aaCommandLine) return;
+                    if (Looks.LiveLook.Classic || aaCommandLine) return;
                     _prefs.AntiAliasing = Looks.AntiAliasing.AntiAliasingSettings.Step(_prefs.AntiAliasing, d, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported);
                     ApplyGraphics(Run());
-                }, commandLine: aaCommandLine, enabled: !GameSettings.ForceClassic);
+                }, commandLine: aaCommandLine, enabled: !Looks.LiveLook.ClassicOnly);
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
             SectionHeader(GraphicsPage, "Upscalers");
             Choice(GraphicsPage, "Upscaler", () => Run().Upscale.ShortName, d =>
@@ -745,6 +748,8 @@ namespace FFXU.Runtime.UI
                 new GameObject("FFXU window size") { hideFlags = HideFlags.HideAndDontSave }.AddComponent<WindowSizeKeeper>();
             var s = UserSettings.Effective();
             ApplyFrameLimit(s); ApplyWindow(RunDisplay); ApplyGraphics(s); ApplyAudio(s);
+            Looks.LiveLook.Changed -= OnLookChanged;
+            Looks.LiveLook.Changed += OnLookChanged;
             FpsHud.Visible = FpsHud.Visible || s.ShowFps;
             if (RunDisplay.ForcesMonitor && RunDisplay.Monitor != CurrentMonitor()) MoveWindow(RunDisplay.Monitor);
             // SetResolution writes Unity's screen prefs. Put the saved choice back so a command-line run does not
@@ -923,12 +928,32 @@ namespace FFXU.Runtime.UI
             Looks.AntiAliasing.AntiAliasingRuntime.SetOverride(mode, ApplyGraphics);
         }
 
+        /// <summary>
+        /// Lane B67: a look switch (F7 or the row) re-applies the pipeline fields the look decides (shadows, MSAA) on the
+        /// frame of the press. The runtime copy of the pipeline asset already exists in a run that can switch, so no
+        /// pipeline is made here.
+        /// </summary>
+        private static void OnLookChanged(bool classic)
+        {
+            ApplyGraphics(UserSettings.Effective());
+            if (Ui.Instance?.Pause?.Options is { } options) options.LookChanged(classic);
+        }
+
+        /// <summary>The setting follows the switch (saved when it settles, as a speed step is); the row shows it.</summary>
+        internal void LookChanged(bool classic)
+        {
+            if (_prefs.ClassicLook != classic) { _prefs.ClassicLook = classic; Persist(false); }
+            Refresh(GraphicsPage, false);
+        }
+
         private static void ApplyGraphics(UserSettings s)
         {
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.
-            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied
+            // lane B67: a run whose look can switch keeps the runtime copy from the start, so a switch to Remastered
+            // (shadows, MSAA) never makes a new pipeline on the frame of the press
+            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied && !Looks.LiveLook.Switchable
                 && !Looks.ShadowSettings.ChangesPipeline(s)
                 && !Looks.AntiAliasing.AntiAliasingRuntime.ChangesPipeline(s))
             {

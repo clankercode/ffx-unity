@@ -12,7 +12,7 @@ namespace FFXU.Runtime
     {
         QuickSave, Settings, SpeedDown, SpeedUp, FpsHud, RoomMap, SoundReplacements, SkipMovie,
         CameraLock, OwnConfirm, OwnCancel, OwnMenu, MoveForward, MoveLeft, MoveBack, MoveRight, FreeDown, FreeUp,
-        Menu, OperationsMenu, SpeedChord, SkipScene, FrameTimes, DeveloperPanel, DebugLauncher,
+        Menu, OperationsMenu, SpeedChord, SkipScene, FrameTimes, DeveloperPanel, DebugLauncher, LookToggle,
     }
 
     /// <summary>
@@ -88,6 +88,8 @@ namespace FFXU.Runtime
             Fixed(FfxuAction.DeveloperPanel, "developer", "Developer panel", Key.F12, "F12 · Shift+F12"),
             // lane B44: the debug launcher (dev builds). DIK 0x29: the game's default table binds nothing to it.
             Fixed(FfxuAction.DebugLauncher, "debug-launcher", "Debug launcher (developer)", Key.Backquote, "~"),
+            // lane B67 (live-look): gd-ffx's Remaster key; Settings › Graphics › Look is the same switch
+            Fixed(FfxuAction.LookToggle, "look", "Classic / Remastered look", Key.F7, "F7"),
         };
 
         private static FfxuKeyInfo Always(FfxuAction a, string id, string label, Key key, string? pad = null) =>
@@ -96,11 +98,11 @@ namespace FFXU.Runtime
             new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Scope = scope };
         private static FfxuKeyInfo Fixed(FfxuAction a, string id, string label, Key key, string shown, string? pad = null) =>
             new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Pad = pad, Rebindable = false,
-                Withheld = key is Key.Escape or Key.F9 or Key.F12 or Key.Backquote, Fixed = shown };
+                Withheld = key is Key.Escape or Key.F7 or Key.F9 or Key.F12 or Key.Backquote, Fixed = shown };
 
         internal static FfxuKeyInfo Info(FfxuAction a) => Table[(int)a];
 
-        /// <summary>Keys no rebind may take: the fixed ones (~ included) and F7 and F11 (gd-ffx's Remaster and Fullscreen keys,
+        /// <summary>Keys no rebind may take: the fixed ones (~ and F7, the look, included) and F11 (gd-ffx's Fullscreen key,
         /// still kept from the game).</summary>
         internal static bool Reserved(Key key) => key is Key.Escape or Key.Backslash or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote;
         private static bool Modifier(Key key) => key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl
