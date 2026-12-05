@@ -23,6 +23,7 @@ namespace FFXU.Runtime.Setup
         private static readonly string[] Languages = { "Japanese", "English", "French", "German", "Italian", "Spanish", "Korean", "Chinese" };
         private GameHost _host = null!;
         private PanelSettings _settings = null!;
+        private VisualElement? _safe;
         private VisualElement _root = null!, _card = null!;
         private Label _title = null!, _copy = null!, _status = null!;
         private ProgressBar _progress = null!;
@@ -109,7 +110,7 @@ namespace FFXU.Runtime.Setup
             if (GetComponent<SeaStill>() is { } still) Destroy(still);
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            _settings.referenceResolution = new Vector2Int(1280, 720);
+            _settings.referenceResolution = SafeArea.Reference(UnityEngine.Screen.width, UnityEngine.Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             _settings.sortingOrder = 80;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
@@ -130,7 +131,7 @@ namespace FFXU.Runtime.Setup
             _horizonStill = new VisualElement { pickingMode = PickingMode.Ignore };
             _horizonStill.AddToClassList("setup-horizon-still"); _horizon.Add(_horizonStill);
             // lane B11: the card lays out in the UI safe area (a 32:9 window keeps it near the middle); the sea fills the window
-            var safe = SafeArea.Create(_root); safe.AddToClassList("setup-safe");
+            var safe = _safe = SafeArea.Create(_root); safe.AddToClassList("setup-safe");
             _card = new VisualElement(); _card.AddToClassList("setup-frame"); safe.Add(_card);
             var brand = new Label("FFX Unity") { pickingMode = PickingMode.Ignore };
             brand.AddToClassList("setup-brand"); _card.Add(brand);
@@ -674,6 +675,10 @@ namespace FFXU.Runtime.Setup
             DrawSea();
             if (_root != null)
             {
+                // lane B11: a portrait window gets the taller UI reference and the card centred (no room beside it)
+                var reference = SafeArea.Reference(UnityEngine.Screen.width, UnityEngine.Screen.height);
+                if (_settings.referenceResolution != reference) _settings.referenceResolution = reference;
+                _safe?.EnableInClassList("setup-safe-portrait", UnityEngine.Screen.height > UnityEngine.Screen.width);
                 // Only a screen with a footer action shows the footer rule; an empty body takes no room.
                 Ui.Show(_footer, _footer.childCount > 0);
                 _body.EnableInClassList("setup-body-filled", _body.contentContainer.childCount > 0);
