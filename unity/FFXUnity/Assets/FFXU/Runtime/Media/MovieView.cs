@@ -55,6 +55,9 @@ namespace FFXU.Runtime.Media
         internal static readonly Color FillTint = new(0.30f, 0.30f, 0.30f, 1f);
         /// <summary><c>--movie-fill=off</c>: plain black bars, as before lane B11.</summary>
         internal static readonly bool FillOn = GameSettings.Arg("movie-fill") != "off";
+        /// <summary>The fill's source: the movie frame shrunk to 48×27, so stretched over the bars it is a smooth wash.</summary>
+        private RenderTexture? _fillSmall;
+        private long _fillFrame = -1;
         private Task<string>? _stock;
         private AudioReplacements.Movie? _replacement;
         private bool _visible, _failed, _requested, _muted;
@@ -363,7 +366,14 @@ namespace FFXU.Runtime.Media
             if (_video.texture != null && _video.frame >= 0)
             {
                 _image.image = Upscaler.Present(_video.texture, _video.frame, _active.seq, Screen.width, Screen.height, UpscalerRuntime.Effective);
-                if (_fill.style.display == DisplayStyle.Flex) _fill.image = _video.texture;
+                if (_fill.style.display == DisplayStyle.Flex && _video.frame != _fillFrame)
+                {
+                    // one 48×27 blit per decoded frame (bilinear), the only cost of the fill
+                    if (_fillSmall == null) { _fillSmall = new RenderTexture(48, 27, 0, RenderTextureFormat.ARGB32) { name = "FFXU movie fill" }; _fillSmall.Create(); }
+                    Graphics.Blit(_video.texture, _fillSmall);
+                    _fill.image = _fillSmall;
+                    _fillFrame = _video.frame;
+                }
                 _back.style.display = DisplayStyle.Flex;
                 _visible = true;
                 // the game's fade follows its frame; shown at the picture's moment (behind it, the heard sound's clock), so a
@@ -663,6 +673,7 @@ namespace FFXU.Runtime.Media
             _prepareDeadline = 0;
             _image.image = null;
             _fill.image = null;
+            _fillFrame = -1;
             _upscaler?.ReleaseWorkingRts(); // the upscaled frame's targets go with the movie (made again at the next one)
             _back.style.display = DisplayStyle.Flex;
             _fade.style.backgroundColor = Color.clear;
@@ -719,6 +730,7 @@ namespace FFXU.Runtime.Media
             Mute(false);
             _upscaler?.Dispose();
             _upscaler = null;
+            if (_fillSmall != null) { _fillSmall.Release(); Destroy(_fillSmall); }
             Destroy(_settings);
         }
     }
