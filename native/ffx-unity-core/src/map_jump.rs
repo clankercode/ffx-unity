@@ -1,0 +1,568 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B66, room-warp): safe field map jump via AtelSetEventJump2.
+
+//! Field map jump (`ffxu_request_map_jump` / `ffxu_map_jump_check`).
+//!
+//! Runs the game's own `AtelSetEventJump2(map, entrance, 0)` (`0x0086ff40`) on the game thread at
+//! the frame boundary (`crate::game::run_frame_jobs`), after verifying both the target room/entrance
+//! and the live field state (no battle, field control held, no field menu, no dialog, no event
+//! effect, no room change or fade in flight).
+//!
+//! Refusal lists come from static analysis of the shipped `eventid.bin` and `cdrom.fnd` tables
+//! (documented in ff33's `2026-11-22-devtools-shortcuts.md` section 5 and verified against FFXU's
+//! archive). All memory addresses match `upstream/ffx-rust/symbols/ffx.sym`.
+
+use std::sync::{Mutex, PoisonError};
+
+use ffx_bridge::Mem as _;
+use ffx_host::exec::Exec;
+
+use crate::battle::Source;
+
+/// `AtelSetEventJump2(map, entrance, own)` (`0x0086ff40`, cdecl).
+pub const ATEL_SET_EVENT_JUMP2: u32 = 0x0086_ff40;
+/// `g_CurrentMapNo` (`u32`): 0 before init, `0x17` (23) title, `0x15c`/`0x15d` opening/attract.
+pub const CURRENT_MAP: u32 = 0x012f_bc40;
+/// `g_BtlStatus` (`u8`, nonzero in battle) and `g_BtlExe` (`u8`, battle request pending).
+pub const BATTLE: u32 = 0x0112_a8e0;
+pub const BATTLE_PENDING: u32 = 0x0112_a8e2;
+/// `g_ScriptContext`: pointer to current ctrl work; byte `+0` bit 1 (`0x02`) is field control
+/// (`getUCStatus` / `AtelUcOn`), bit 7 (`0x80`) is map-jump armed (`AtelSetEventJump2`).
+pub const SCRIPT_CONTEXT: u32 = 0x0132_6b28;
+pub const CTRL_CONTROL: u8 = 0x02;
+pub const CTRL_JUMP_ARMED: u8 = 0x80;
+/// `g_TkMenuMainActiveMask` (`u32`): nonzero while any main-menu (Triangle) slot is open.
+pub const MENU_ACTIVE_MASK: u32 = 0x0184_08ec;
+/// Pending menu reserve (`u32`, `u32::MAX` when none; `Sg_MainCheckMenu`).
+pub const MENU_RESERVE: u32 = 0x012f_bc38;
+/// `g_MovieFading` (`u32`), `g_PauseOn` (`u32`), and active movie flag (`0x025d_16c0`, `u32`).
+pub const MOVIE_FADING: u32 = 0x0134_0824;
+pub const PAUSE_ON: u32 = 0x0134_0828;
+pub const MOVIE_PLAYING: u32 = 0x025d_16c0;
+/// `g_MsgWindows` (`0x0186_76f0`): 8 pointers to TO-layer message windows (`+0x2e` `i16` status).
+pub const TO_MSG_WINDOWS: u32 = 0x0186_76f0;
+pub const TO_MSG_COUNT: u32 = 8;
+pub const TO_MSG_STATUS_OFF: u32 = 0x2e;
+/// `g_AtelMsgWindows` (`0x0132_6d70`, 2 banks × 8 × `0x2c` bytes; `+0x14` `u16` state 1/2 = open)
+/// and `g_AtelMenuExecStatus` (`0x0132_6b82`, `i8` bank).
+pub const ATEL_MSG_BANK: u32 = 0x0132_6b82;
+pub const ATEL_MSG_WINDOWS: u32 = 0x0132_6d70;
+pub const ATEL_MSG_SIZE: u32 = 0x2c;
+/// Event-effect state (`g_BtlEventEffectStat`, `i8`) and magic-file handles (`i32`, `-1` = none).
+pub const EFFECT_STATE: u32 = 0x0113_3364;
+pub const MAGIC_HANDLE: u32 = 0x00c6_4cac;
+pub const MAGIC_PENDING: u32 = 0x00c6_4cb0;
+/// `g_TkEventJumpRequest` (`u32`, nonzero while a map jump is queued/in progress).
+pub const JUMP_REQUEST: u32 = 0x0133_084c;
+/// `g_FadeActive` (`u32`, bit per active screen fade).
+pub const FADE_ACTIVE: u32 = 0x0130_0704;
+
+/// Non-playable system maps (title, opening logos, attract loop).
+pub const TITLE_MAP: u32 = 0x17;
+pub const OPENING_MAP: u32 = 0x15c;
+pub const ATTRACT_MAP: u32 = 0x15d;
+
+/// Valid map ids in `eventid.bin`: `0..=401`.
+pub const ROOM_COUNT: i32 = 402;
+/// Valid entrance ids: `0..=255` (stored as `u8`; past a room's table falls back to 0).
+pub const ENTRANCE_MAX: i32 = 255;
+
+/// Rooms with an empty event name in `eventid.bin`: loading reads through a NULL name and crashes.
+pub const ROOM_CRASH_NO_NAME: &[u16] = &[
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    66, 101, 111, 114, 246, 251, 278, 281, 328,
+    343, 344, 345, 346, 378, 379, 400, 401,
+];
+
+/// Rooms named in `eventid.bin` whose `.ebp` event script is not shipped: the loader loops forever.
+pub const ROOM_HANG_NO_FILE: &[u16] = &[
+    186, 216, 228, 229, 231, 232, 233, 262, 300, 304, 342, 350, 353, 357, 358, 360, 369, 373,
+];
+
+/// Room 399 triggers a soft reset (`g_AtelResetRequest = 1`) instead of jumping.
+pub const ROOM_SOFT_RESET: u16 = 399;
+
+/// Snapshot of the live game state relevant to deciding whether a map jump is safe right now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GateState {
+    pub observed: bool,
+    pub current_map: u32,
+    pub in_battle: bool,
+    pub has_script_context: bool,
+    pub field_control: bool,
+    pub menu_open: bool,
+    pub dialog_open: bool,
+    pub effect_active: bool,
+    pub room_change: bool,
+    pub fade_active: bool,
+    pub paused_or_movie: bool,
+}
+
+static CACHED_GATE: Mutex<GateState> = Mutex::new(GateState {
+    observed: false,
+    current_map: 0,
+    in_battle: false,
+    has_script_context: false,
+    field_control: false,
+    menu_open: false,
+    dialog_open: false,
+    effect_active: false,
+    room_change: false,
+    fade_active: false,
+    paused_or_movie: false,
+});
+
+fn read_u8(src: &impl Source, at: u32) -> Option<u8> {
+    let mut b = [0u8; 1];
+    src.read(at, &mut b).then_some(b[0])
+}
+
+fn read_i8(src: &impl Source, at: u32) -> Option<i8> {
+    read_u8(src, at).map(u8::cast_signed)
+}
+
+fn read_u16(src: &impl Source, at: u32) -> Option<u16> {
+    let mut b = [0u8; 2];
+    src.read(at, &mut b).then(|| u16::from_le_bytes(b))
+}
+
+fn read_i16(src: &impl Source, at: u32) -> Option<i16> {
+    read_u16(src, at).map(u16::cast_signed)
+}
+
+fn read_u32(src: &impl Source, at: u32) -> Option<u32> {
+    let mut b = [0u8; 4];
+    src.read(at, &mut b).then(|| u32::from_le_bytes(b))
+}
+
+fn read_i32(src: &impl Source, at: u32) -> Option<i32> {
+    read_u32(src, at).map(u32::cast_signed)
+}
+
+/// Reads the live map-jump gate flags from `src` (mapped-page checked).
+#[must_use]
+pub fn read_gate(src: &impl Source) -> GateState {
+    let Some(current_map) = read_u32(src, CURRENT_MAP) else {
+        return GateState::default();
+    };
+    let in_battle = read_u8(src, BATTLE).is_some_and(|v| v != 0)
+        || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0);
+    let ctx = read_u32(src, SCRIPT_CONTEXT).unwrap_or(0);
+    let (has_script_context, field_control) = if ctx != 0 {
+        match read_u8(src, ctx) {
+            Some(b0) => (true, (b0 & CTRL_CONTROL) != 0),
+            None => (false, false),
+        }
+    } else {
+        (false, false)
+    };
+    let menu_open = read_u32(src, MENU_ACTIVE_MASK).is_some_and(|v| v != 0)
+        || read_u32(src, MENU_RESERVE).is_some_and(|v| v != u32::MAX);
+    let paused_or_movie = read_u32(src, MOVIE_FADING).is_some_and(|v| v != 0)
+        || read_u32(src, PAUSE_ON).is_some_and(|v| v != 0)
+        || read_u32(src, MOVIE_PLAYING).is_some_and(|v| v != 0);
+    let mut dialog_open = false;
+    for i in 0..TO_MSG_COUNT {
+        if let Some(part) = read_u32(src, TO_MSG_WINDOWS + i * 4)
+            && part != 0
+            && read_i16(src, part).is_some_and(|in_use| in_use != 0)
+            && read_i16(src, part.wrapping_add(TO_MSG_STATUS_OFF)).is_some_and(|s| s != 0)
+        {
+            dialog_open = true;
+            break;
+        }
+    }
+    if !dialog_open {
+        let bank = i32::from(read_i8(src, ATEL_MSG_BANK).unwrap_or(0))
+            .clamp(0, 1)
+            .cast_unsigned();
+        for i in 0..8u32 {
+            let w = ATEL_MSG_WINDOWS + (bank * 8 + i) * ATEL_MSG_SIZE;
+            if let Some(state) = read_u16(src, w + 0x14)
+                && matches!(state, 1 | 2)
+                && (read_u16(src, w + 0x16).is_some_and(|f| f != 0)
+                    || read_u8(src, w + 0x1d).is_some_and(|m| m & 0x32 != 0))
+            {
+                dialog_open = true;
+                break;
+            }
+        }
+    }
+    let effect_active = read_i8(src, EFFECT_STATE).is_some_and(|v| v != 0)
+        || read_i32(src, MAGIC_HANDLE).is_some_and(|v| v != -1)
+        || read_i32(src, MAGIC_PENDING).is_some_and(|v| v != -1);
+    let room_change = read_u32(src, JUMP_REQUEST).is_some_and(|v| v != 0);
+    let fade_active = read_u32(src, FADE_ACTIVE).is_some_and(|v| v != 0);
+
+    GateState {
+        observed: true,
+        current_map,
+        in_battle,
+        has_script_context,
+        field_control,
+        menu_open,
+        dialog_open,
+        effect_active,
+        room_change,
+        fade_active,
+        paused_or_movie,
+    }
+}
+
+/// Validates target `(map, entrance)` against the event table bounds and refusal lists.
+pub fn check_target(map: i32, entrance: i32) -> Result<(u16, u8), String> {
+    if !(0..=ENTRANCE_MAX).contains(&entrance) {
+        return Err(format!("entrance {entrance} is outside 0..{ENTRANCE_MAX}"));
+    }
+    if !(0..ROOM_COUNT).contains(&map) {
+        return Err(format!(
+            "room {map} is outside the event table (0..{})",
+            ROOM_COUNT - 1
+        ));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let m = map as u16;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let e = entrance as u8;
+    if ROOM_CRASH_NO_NAME.contains(&m) {
+        return Err(format!(
+            "room {m} has no event name in the shipped table (jumping there crashes)"
+        ));
+    }
+    if ROOM_HANG_NO_FILE.contains(&m) {
+        return Err(format!(
+            "room {m} has no shipped event script (jumping there hangs)"
+        ));
+    }
+    if m == ROOM_SOFT_RESET {
+        return Err(format!(
+            "room {m} triggers a soft reset instead of jumping"
+        ));
+    }
+    Ok((m, e))
+}
+
+/// Validates the live field gate.
+pub fn check_gate(gate: &GateState) -> Result<(), &'static str> {
+    if !gate.observed || gate.current_map == 0 {
+        return Err("game has not loaded a field yet");
+    }
+    if matches!(gate.current_map, TITLE_MAP | OPENING_MAP | ATTRACT_MAP) {
+        return Err("cannot warp from the title or opening screen");
+    }
+    if gate.in_battle {
+        return Err("cannot warp during a battle");
+    }
+    if gate.room_change {
+        return Err("a room change is already in progress");
+    }
+    if gate.fade_active {
+        return Err("a screen fade is in progress");
+    }
+    if gate.menu_open {
+        return Err("cannot warp while the field menu is open");
+    }
+    if gate.paused_or_movie {
+        return Err("cannot warp while paused or during a movie");
+    }
+    if gate.dialog_open {
+        return Err("cannot warp while a dialog or message window is open");
+    }
+    if gate.effect_active {
+        return Err("cannot warp while an event effect is playing");
+    }
+    if !gate.has_script_context || !gate.field_control {
+        return Err("cannot warp without field control (cutscene or event)");
+    }
+    Ok(())
+}
+
+/// Full pre-jump validation: static target checks first, then live field state.
+pub fn check_all(map: i32, entrance: i32, gate: &GateState) -> Result<(u16, u8), String> {
+    let target = check_target(map, entrance)?;
+    check_gate(gate).map_err(str::to_owned)?;
+    Ok(target)
+}
+
+/// Samples the live gate on the game's main thread (`crate::game::run_frame_jobs`).
+pub(crate) fn observe(exec: &Exec) {
+    let gate = read_gate(exec.arena());
+    *CACHED_GATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = gate;
+}
+
+/// Clears the cached gate when the game stops (`crate::game::Game::stop`).
+pub(crate) fn reset() {
+    *CACHED_GATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = GateState::default();
+}
+
+/// Latest gate observed on the game thread.
+#[must_use]
+pub(crate) fn cached_gate() -> GateState {
+    *CACHED_GATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs on the game's main thread at the frame boundary: re-checks the live gate, arms the script
+/// context's jump bit (`0x80`), invokes `AtelSetEventJump2(map, entrance, 0)`, and confirms the
+/// jump was queued (`g_TkEventJumpRequest != 0`).
+pub(crate) fn execute_on_game_thread(
+    exec: &mut Exec,
+    map: u16,
+    entrance: u8,
+) -> Result<String, String> {
+    let gate = read_gate(exec.arena());
+    check_all(i32::from(map), i32::from(entrance), &gate)?;
+
+    let ctx = exec.mem().read::<u32>(SCRIPT_CONTEXT);
+    if ctx == 0 || !exec.arena().is_mapped(ctx, 1) {
+        return Err("no active script context to arm map jump".into());
+    }
+    let old_flags = exec.mem().read::<u8>(ctx);
+    exec.mem().write(ctx, old_flags | CTRL_JUMP_ARMED);
+
+    let call_res = exec
+        .call_cdecl(ATEL_SET_EVENT_JUMP2, &[u32::from(map), u32::from(entrance), 0])
+        .map_err(|e| e.to_string());
+    let queued = exec.mem().read::<u32>(JUMP_REQUEST) != 0;
+    if let Err(err) = call_res {
+        exec.mem().write(ctx, old_flags);
+        return Err(format!("AtelSetEventJump2 failed: {err}"));
+    }
+    if !queued {
+        exec.mem().write(ctx, old_flags);
+        return Err(format!(
+            "the game did not queue the jump to room {map} from room {}",
+            gate.current_map
+        ));
+    }
+    Ok(format!(
+        "map jump queued: room {map} entrance {entrance} (from {})",
+        gate.current_map
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// Sparse mapped memory mock implementing `crate::battle::Source`.
+    #[derive(Default)]
+    struct MockMem {
+        bytes: HashMap<u32, u8>,
+    }
+
+    impl MockMem {
+        fn write_u8(&mut self, at: u32, v: u8) {
+            self.bytes.insert(at, v);
+        }
+        fn write_u16(&mut self, at: u32, v: u16) {
+            for (i, b) in v.to_le_bytes().into_iter().enumerate() {
+                self.bytes.insert(at + i as u32, b);
+            }
+        }
+        fn write_u32(&mut self, at: u32, v: u32) {
+            for (i, b) in v.to_le_bytes().into_iter().enumerate() {
+                self.bytes.insert(at + i as u32, b);
+            }
+        }
+        fn write_i32(&mut self, at: u32, v: i32) {
+            self.write_u32(at, v.cast_unsigned());
+        }
+        fn clear_field() -> Self {
+            const CTRL0: u32 = 0x0132_5ba0;
+            let mut m = Self::default();
+            m.write_u32(CURRENT_MAP, 70); // Besaid beach
+            m.write_u8(BATTLE, 0);
+            m.write_u8(BATTLE_PENDING, 0);
+            m.write_u32(SCRIPT_CONTEXT, CTRL0);
+            m.write_u8(CTRL0, CTRL_CONTROL | CTRL_JUMP_ARMED);
+            m.write_u32(MENU_ACTIVE_MASK, 0);
+            m.write_u32(MENU_RESERVE, u32::MAX);
+            m.write_u32(MOVIE_FADING, 0);
+            m.write_u32(PAUSE_ON, 0);
+            m.write_u32(MOVIE_PLAYING, 0);
+            for i in 0..TO_MSG_COUNT {
+                m.write_u32(TO_MSG_WINDOWS + i * 4, 0);
+            }
+            m.write_u8(ATEL_MSG_BANK, 0);
+            for i in 0..8u32 {
+                m.write_u16(ATEL_MSG_WINDOWS + i * ATEL_MSG_SIZE + 0x14, 0);
+            }
+            m.write_u8(EFFECT_STATE, 0);
+            m.write_i32(MAGIC_HANDLE, -1);
+            m.write_i32(MAGIC_PENDING, -1);
+            m.write_u32(JUMP_REQUEST, 0);
+            m.write_u32(FADE_ACTIVE, 0);
+            m
+        }
+    }
+
+    impl Source for MockMem {
+        fn read(&self, at: u32, into: &mut [u8]) -> bool {
+            for (i, slot) in into.iter_mut().enumerate() {
+                let Some(&b) = self.bytes.get(&at.wrapping_add(i as u32)) else {
+                    return false;
+                };
+                *slot = b;
+            }
+            true
+        }
+    }
+
+    #[test]
+    fn refuses_out_of_range_rooms_and_entrances() {
+        let gate = read_gate(&MockMem::clear_field());
+        assert!(check_all(-1, 0, &gate).unwrap_err().contains("outside the event table"));
+        assert!(check_all(402, 0, &gate).unwrap_err().contains("outside the event table"));
+        assert!(check_all(9999, 0, &gate).unwrap_err().contains("outside the event table"));
+        assert!(check_all(70, -1, &gate).unwrap_err().contains("entrance"));
+        assert!(check_all(70, 256, &gate).unwrap_err().contains("entrance"));
+        assert_eq!(check_all(70, 0, &gate), Ok((70, 0)));
+        assert_eq!(check_all(70, 255, &gate), Ok((70, 255)));
+    }
+
+    #[test]
+    fn refuses_every_crash_hang_and_reset_room() {
+        let gate = read_gate(&MockMem::clear_field());
+        assert_eq!(ROOM_CRASH_NO_NAME.len(), 47);
+        assert_eq!(ROOM_HANG_NO_FILE.len(), 18);
+        for &r in ROOM_CRASH_NO_NAME {
+            let err = check_all(i32::from(r), 0, &gate).unwrap_err();
+            assert!(err.contains("crashes"), "room {r}: {err}");
+        }
+        for &r in ROOM_HANG_NO_FILE {
+            let err = check_all(i32::from(r), 0, &gate).unwrap_err();
+            assert!(err.contains("hangs"), "room {r}: {err}");
+        }
+        let err = check_all(i32::from(ROOM_SOFT_RESET), 0, &gate).unwrap_err();
+        assert!(err.contains("soft reset"), "{err}");
+    }
+
+    #[test]
+    fn refuses_every_unsafe_live_field_state() {
+        // Clear field passes.
+        let ok = read_gate(&MockMem::clear_field());
+        assert_eq!(check_all(17, 0, &ok), Ok((17, 0)));
+
+        // Unobserved / map 0.
+        assert!(check_gate(&GateState::default()).unwrap_err().contains("not loaded"));
+        let mut m = MockMem::clear_field();
+        m.write_u32(CURRENT_MAP, 0);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("not loaded"));
+
+        // Title / opening / attract.
+        for sys in [TITLE_MAP, OPENING_MAP, ATTRACT_MAP] {
+            let mut m = MockMem::clear_field();
+            m.write_u32(CURRENT_MAP, sys);
+            assert!(check_gate(&read_gate(&m)).unwrap_err().contains("title"));
+        }
+
+        // In battle / battle pending.
+        let mut m = MockMem::clear_field();
+        m.write_u8(BATTLE, 1);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("battle"));
+        let mut m = MockMem::clear_field();
+        m.write_u8(BATTLE_PENDING, 1);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("battle"));
+
+        // No script context / no field control.
+        let mut m = MockMem::clear_field();
+        m.write_u32(SCRIPT_CONTEXT, 0);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("field control"));
+        let mut m = MockMem::clear_field();
+        m.write_u8(0x0132_5ba0, CTRL_JUMP_ARMED); // bit 0x02 clear
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("field control"));
+
+        // Field menu open (Triangle menu mask, or menu reserve queued).
+        let mut m = MockMem::clear_field();
+        m.write_u32(MENU_ACTIVE_MASK, 0x2);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("field menu"));
+        let mut m = MockMem::clear_field();
+        m.write_u32(MENU_RESERVE, 0);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("field menu"));
+
+        // Paused / movie.
+        for addr in [MOVIE_FADING, PAUSE_ON, MOVIE_PLAYING] {
+            let mut m = MockMem::clear_field();
+            m.write_u32(addr, 1);
+            assert!(check_gate(&read_gate(&m)).unwrap_err().contains("paused or during a movie"));
+        }
+
+        // Dialog open: TO message window (in_use != 0 && +0x2e != 0) or Atel message window (state 1/2 + busy flags).
+        let mut m = MockMem::clear_field();
+        let part = 0x0200_1000;
+        m.write_u32(TO_MSG_WINDOWS + 2 * 4, part);
+        m.write_u16(part, 0); // closed (in_use == 0) with stale status must NOT block
+        m.write_u16(part + TO_MSG_STATUS_OFF, 3);
+        assert!(check_gate(&read_gate(&m)).is_ok());
+        m.write_u16(part, 1); // in_use != 0 && status != 0 blocks
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("dialog"));
+        let mut m = MockMem::clear_field();
+        m.write_u16(ATEL_MSG_WINDOWS + ATEL_MSG_SIZE + 0x14, 1);
+        m.write_u16(ATEL_MSG_WINDOWS + ATEL_MSG_SIZE + 0x16, 1);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("dialog"));
+
+        // Event effect playing.
+        let mut m = MockMem::clear_field();
+        m.write_u8(EFFECT_STATE, 4);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("event effect"));
+        let mut m = MockMem::clear_field();
+        m.write_i32(MAGIC_HANDLE, 12);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("event effect"));
+        let mut m = MockMem::clear_field();
+        m.write_i32(MAGIC_PENDING, 7);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("event effect"));
+
+        // Room change / fade.
+        let mut m = MockMem::clear_field();
+        m.write_u32(JUMP_REQUEST, 1);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("room change"));
+        let mut m = MockMem::clear_field();
+        m.write_u32(FADE_ACTIVE, 1);
+        assert!(check_gate(&read_gate(&m)).unwrap_err().contains("fade"));
+    }
+
+    #[test]
+    fn embedded_host_ports_atel_set_event_jump2() {
+        let table = ffx_host::ports::table();
+        assert!(
+            table.get(ATEL_SET_EVENT_JUMP2).is_some(),
+            "missing AtelSetEventJump2 port at {ATEL_SET_EVENT_JUMP2:#010x}"
+        );
+    }
+
+    #[test]
+    fn refusal_lists_cover_all_missing_and_empty_events_in_archive() {
+        let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+            return;
+        };
+        let imp = ffx_import::Importer::open(std::path::Path::new(&game)).expect("open archive");
+        let table = imp.map_table();
+        assert_eq!(table.events, ROOM_COUNT as usize, "eventid.bin count");
+        let mut unrefused_broken = Vec::new();
+        for sk in &table.skipped {
+            // Maps 393..=398 (scene1..scene6) are Eternal Calm scenes loaded via
+            // getEternalCalmSceneName rather than cdrom.fnd (devtools-shortcuts.md section 5).
+            if (393..=398).contains(&sk.map) {
+                continue;
+            }
+            if matches!(sk.reason, "no_script" | "not_ev") {
+                let refused = check_target(i32::from(sk.map), 0).is_err();
+                if !refused {
+                    unrefused_broken.push((sk.map, sk.name.clone(), sk.reason));
+                }
+            }
+        }
+        assert!(
+            unrefused_broken.is_empty(),
+            "missing/non-EV events not on refusal list: {unrefused_broken:?}"
+        );
+    }
+}

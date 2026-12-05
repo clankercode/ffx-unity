@@ -525,30 +525,41 @@ impl Classic {
     }
 
     /// Every field map in the map catalogue with its exits (the map numbers its event script
-    /// jumps to with constant arguments, without repeats): `{"maps":{"70":[...],...}}`.
+    /// jumps to with constant arguments, without repeats) and the sorted unique entrance ids
+    /// targeted for each destination map:
+    /// `{"maps":{"70":[...],...},"entrances":{"70":[0,1,2],...}}`.
     /// Read in one pass using each event's script path from `map_table()`, avoiding per-map
-    /// archive scans and thread spawns (lane B64). `None` without the archive.
+    /// archive scans and thread spawns (lane B64; entrances added in lane B66). `None` without
+    /// the archive.
     #[must_use]
     pub fn all_map_exits(&self) -> Option<String> {
         let o = lock(&self.open).clone()?;
         let table = o.importer.map_table();
         let mut by_map = serde_json::Map::new();
+        let mut entrances_by_map: std::collections::BTreeMap<u16, std::collections::BTreeSet<u8>> =
+            std::collections::BTreeMap::new();
         for level in &table.levels {
             for event in &level.events {
                 let mut to: Vec<u16> = Vec::new();
                 if let Ok(bytes) = o.importer.read(&event.script)
                     && let Ok(container) = ffx_script::Container::parse(bytes)
                 {
-                    for (m, _) in ffx_import::exits::exits(&container.script) {
+                    for (m, e) in ffx_import::exits::exits(&container.script) {
                         if !to.contains(&m) {
                             to.push(m);
                         }
+                        entrances_by_map.entry(m).or_default().insert(e);
                     }
                 }
                 by_map.insert(event.map.to_string(), serde_json::json!(to));
             }
         }
-        Some(serde_json::json!({"maps": by_map}).to_string())
+        let mut by_entrance = serde_json::Map::new();
+        for (m, set) in entrances_by_map {
+            let list: Vec<u8> = set.into_iter().collect();
+            by_entrance.insert(m.to_string(), serde_json::json!(list));
+        }
+        Some(serde_json::json!({"maps": by_map, "entrances": by_entrance}).to_string())
     }
 
     /// The map catalogue (`ffx_import::Importer::map_catalogue`) as JSON,
