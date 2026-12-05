@@ -584,6 +584,32 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheBodyUnderThePointerIsTheSmallestBoxHoldingIt()
+        {
+            // a large fiend's box behind a small one's: the small one is what the pointer is on
+            var bodies = new List<(int, UnityEngine.Rect)>
+            {
+                (20, new UnityEngine.Rect(100, 100, 400, 300)),
+                (21, new UnityEngine.Rect(200, 150, 60, 80)),
+                (22, new UnityEngine.Rect(700, 100, 100, 100)),
+            };
+            Assert.That(T.BodyAt(bodies, new UnityEngine.Vector2(220, 170)), Is.EqualTo(21));
+            Assert.That(T.BodyAt(bodies, new UnityEngine.Vector2(120, 120)), Is.EqualTo(20));
+            Assert.That(T.BodyAt(bodies, new UnityEngine.Vector2(750, 150)), Is.EqualTo(22));
+            Assert.That(T.BodyAt(bodies, new UnityEngine.Vector2(600, 50)), Is.EqualTo(-1), "between bodies: none");
+        }
+
+        [Test]
+        public void AFoesOutlineIsWarmAndThePartysCool()
+        {
+            var foe = BattleTargetOutline.ColourFor(1);
+            var ally = BattleTargetOutline.ColourFor(0);
+            Assert.That(foe.r, Is.GreaterThan(foe.b), "a foe's side: warm (an attack)");
+            Assert.That(ally.b, Is.GreaterThan(ally.r), "the party's side: cool (a cure, a buff)");
+            Assert.That(foe, Is.Not.EqualTo(ally));
+        }
+
+        [Test]
         public void TheOverdriveGaugeAndTheLeftPageAreDecoded()
         {
             var r = Battle();
