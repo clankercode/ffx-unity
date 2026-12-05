@@ -106,6 +106,9 @@ pub const FLAG_CHEST_TIMED_OUT: u8 = 1 << 3;
 pub const FLAG_PLAYER_CONTROL: u8 = 1 << 4;
 pub const FLAG_ANY_MSG_OPEN: u8 = 1 << 5;
 pub const FLAG_CHOICE_OPEN: u8 = 1 << 6;
+/// The chest's per-room opened flag is set (or its Anima bit in `save+0xc5c` when the room
+/// uses that bit directly on load, as in Besaid/Bevelle/Zanarkand).
+pub const FLAG_ROOM_FLAG_OPEN: u8 = 1 << 7;
 
 /// One completion script entry to request (`AtelRegistSignal(0xffff, worker, 0, 1, entry)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,14 +119,18 @@ pub struct Step {
     pub done_story: Option<u16>,
 }
 
-/// A Destruction Sphere chest's check entry (`AtelRegistSignal(0, worker, 0, 2, entry)`)
-/// and its opened bit in `g_SaveData`.
+/// A Destruction Sphere chest's check entry (`AtelRegistSignal(0, worker, 0, 2, entry)`),
+/// its Anima bit in `g_SaveData + 0xc5c`, its optional per-room opened flag written after
+/// `GiveEventReward` (`0x015b`) and checked on room load, and an optional entry-table PC
+/// override when the entry starts with a player-position guard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chest {
     pub worker: u16,
     pub entry: u16,
     pub save_offset: u32,
     pub bit: u8,
+    pub room_flag: Option<(u32, u8)>,
+    pub entry_pc_override: Option<(u32, u32)>,
 }
 
 /// Exact verified stuck state that allows a trial's stall fallback.
@@ -231,6 +238,8 @@ pub const TRIALS: [Trial; 6] = [
             entry: 2,
             save_offset: CHEST_OFF,
             bit: 1,
+            room_flag: None,
+            entry_pc_override: None,
         }),
         stall: Some(Stall::Worker {
             worker: 0,
@@ -251,7 +260,16 @@ pub const TRIALS: [Trial; 6] = [
         name: "Kilika",
         done_story: 344,
         steps: &KILIKA_STEPS,
-        chest: None,
+        // klyt1000 w7 e2: takara #19 (Red Armlet); writes save+0x2b8 |= 0x20 (room load)
+        // and save+0xc5c |= 0x02 (Anima) after GiveEventReward (0x015b).
+        chest: Some(Chest {
+            worker: 7,
+            entry: 2,
+            save_offset: CHEST_OFF,
+            bit: 2,
+            room_flag: Some((0x2b8, 0x20)),
+            entry_pc_override: None,
+        }),
         stall: None,
         tail: None,
     },
@@ -261,7 +279,16 @@ pub const TRIALS: [Trial; 6] = [
         name: "Djose",
         done_story: 998,
         steps: &DJOSE_STEPS,
-        chest: None,
+        // djyt0600 w24 e2: takara #484 (Magic Sphere); writes save+0xc5c |= 0x04 BEFORE 0x015b
+        // and save+0x47f = 1 (room load) AFTER 0x015b.
+        chest: Some(Chest {
+            worker: 24,
+            entry: 2,
+            save_offset: CHEST_OFF,
+            bit: 4,
+            room_flag: Some((0x47f, 1)),
+            entry_pc_override: None,
+        }),
         stall: None,
         tail: None,
     },
@@ -271,7 +298,17 @@ pub const TRIALS: [Trial; 6] = [
         name: "Macalania",
         done_story: 1550,
         steps: &MACALANIA_STEPS,
-        chest: None,
+        // mcyt0500 w19 e2: takara #485 (Luck Sphere); starts with a y < 75 lower-floor guard
+        // (0xd13b..0xd158) before the chest body at 0xd159, then writes save+0xc5c |= 0x08 BEFORE
+        // 0x015b and save+0x480 = 1 (room load) AFTER 0x015b.
+        chest: Some(Chest {
+            worker: 19,
+            entry: 2,
+            save_offset: CHEST_OFF,
+            bit: 8,
+            room_flag: Some((0x480, 1)),
+            entry_pc_override: Some((0xd13b, 0xd159)),
+        }),
         stall: None,
         tail: None,
     },
@@ -286,6 +323,8 @@ pub const TRIALS: [Trial; 6] = [
             entry: 8,
             save_offset: CHEST_OFF,
             bit: 16,
+            room_flag: None,
+            entry_pc_override: None,
         }),
         stall: None,
         tail: None,
@@ -301,6 +340,8 @@ pub const TRIALS: [Trial; 6] = [
             entry: 2,
             save_offset: CHEST_OFF,
             bit: 32,
+            room_flag: None,
+            entry_pc_override: None,
         }),
         stall: Some(Stall::StoryNotRunning {
             story: 2767,
@@ -345,6 +386,7 @@ pub struct LiveState {
     pub any_msg_open: bool,
     pub choice_open: bool,
     pub chest_open: bool,
+    pub room_flag_open: bool,
     pub chest_bits: u8,
     pub vcount: u32,
     pub stalled: bool,
@@ -432,9 +474,16 @@ pub fn read_live<S: Source>(source: &S, update: u32, scan_workers: bool) -> Live
     }
 
     let event_name = read_event_name(&mem);
-    let chest_open = trial
-        .and_then(|t| t.chest)
-        .is_some_and(|c| (mem.read::<u8>(SAVE_DATA + c.save_offset) & c.bit) != 0);
+    let (chest_open, room_flag_open) = match trial.and_then(|t| t.chest) {
+        Some(c) => {
+            let anima_open = (mem.read::<u8>(SAVE_DATA + c.save_offset) & c.bit) != 0;
+            let room_open = c.room_flag.map_or(anima_open, |(off, mask)| {
+                (mem.read::<u8>(SAVE_DATA + off) & mask) != 0
+            });
+            (anima_open && room_open, room_open)
+        }
+        None => (false, false),
+    };
     let vcount: u32 = mem.read(VCOUNT);
 
     let (stalled, progress_hash) = if scan_workers {
@@ -464,6 +513,7 @@ pub fn read_live<S: Source>(source: &S, update: u32, scan_workers: bool) -> Live
         any_msg_open,
         choice_open,
         chest_open,
+        room_flag_open,
         chest_bits,
         vcount,
         stalled,
@@ -1217,6 +1267,9 @@ impl Machine {
         if live.choice_open {
             flags |= FLAG_CHOICE_OPEN;
         }
+        if live.room_flag_open {
+            flags |= FLAG_ROOM_FLAG_OPEN;
+        }
         self.record = Record {
             update: live.update,
             trial_id: trial.map_or(TRIAL_NONE, |t| t.id),
@@ -1240,9 +1293,104 @@ impl Machine {
     }
 }
 
+/// Active temporary override of a worker's script entry-table offset (Macalania `w19 e2`),
+/// restored on the game thread once the chest opens or the skip ends in the same room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EntryPcPatch {
+    room: u16,
+    event_name: [u8; 24],
+    slot: u32,
+    original_pc: u32,
+    patched_pc: u32,
+}
+
+fn worker_entry_slot(mem: &impl Mem, index: u16, entry: u16) -> Option<u32> {
+    let count: u16 = mem.read(CTRL0 + ctrl::WORKERS);
+    let base: u32 = mem.read(CTRL0 + ctrl::WORK);
+    if base == 0 || count > 256 || index >= count {
+        return None;
+    }
+    let classes = Classes {
+        actors: mem.read(CTRL0 + ctrl::ACTORS),
+        c5b8: mem.read(CTRL0 + ctrl::CLASS_5B8),
+        c558: mem.read(CTRL0 + ctrl::CLASS_558),
+        c2e8: mem.read(CTRL0 + ctrl::CLASS_2E8),
+    };
+    if classes.actors > count
+        || u32::from(classes.actors)
+            < u32::from(classes.c5b8) + u32::from(classes.c558) + u32::from(classes.c2e8)
+    {
+        return None;
+    }
+    let w = base.wrapping_add(worker_offset(i32::from(index), classes));
+    let hdr: u32 = mem.read(w.wrapping_add(worker::HEADER));
+    let blk: u32 = mem.read(w.wrapping_add(worker::BLOCK));
+    if hdr == 0 || blk == 0 {
+        return None;
+    }
+    let entry_count: u16 = mem.read(hdr.wrapping_add(0x08));
+    if entry >= entry_count {
+        return None;
+    }
+    let table_off: u32 = mem.read(hdr.wrapping_add(0x20));
+    Some(blk.wrapping_add(table_off).wrapping_add(u32::from(entry) * 4))
+}
+
+fn apply_entry_pc_override(
+    mem: &mut impl Mem,
+    room: u16,
+    event_name: [u8; 24],
+    chest: Chest,
+) -> Result<Option<EntryPcPatch>, String> {
+    let Some((expect_pc, body_pc)) = chest.entry_pc_override else {
+        return Ok(None);
+    };
+    let slot = worker_entry_slot(mem, chest.worker, chest.entry).ok_or_else(|| {
+        format!(
+            "cannot resolve entry table slot for w{} e{}",
+            chest.worker, chest.entry
+        )
+    })?;
+    let cur: u32 = mem.read(slot);
+    if cur != expect_pc {
+        return Err(format!(
+            "w{} e{} entry offset 0x{cur:x} != expected 0x{expect_pc:x}",
+            chest.worker, chest.entry
+        ));
+    }
+    mem.write(slot, body_pc);
+    Ok(Some(EntryPcPatch {
+        room,
+        event_name,
+        slot,
+        original_pc: expect_pc,
+        patched_pc: body_pc,
+    }))
+}
+
+fn maybe_restore_entry_patch(
+    mem: &mut impl Mem,
+    patch: &mut Option<EntryPcPatch>,
+    live: &LiveState,
+    chest_in_flight: bool,
+) {
+    let Some(p) = *patch else { return };
+    if live.room != p.room || live.map != p.room || live.event_name != p.event_name {
+        *patch = None;
+        return;
+    }
+    if live.chest_open || !chest_in_flight {
+        if mem.read::<u32>(p.slot) == p.patched_pc {
+            mem.write(p.slot, p.original_pc);
+        }
+        *patch = None;
+    }
+}
+
 struct Global {
     epoch: Instant,
     machine: Machine,
+    entry_patch: Option<EntryPcPatch>,
 }
 
 impl Global {
@@ -1250,6 +1398,7 @@ impl Global {
         Self {
             epoch: Instant::now(),
             machine: Machine::new(),
+            entry_patch: None,
         }
     }
 
@@ -1320,6 +1469,7 @@ pub fn clear_result() {
 pub fn reset() {
     let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
     g.machine = Machine::new();
+    g.entry_patch = None;
 }
 
 /// Game-thread boundary observer: updates the cloister record and executes at most
@@ -1347,6 +1497,11 @@ fn observe_inner(exec: &mut Exec) {
         let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
         let now_ms = g.now_ms();
         let action = g.machine.tick(&live, now_ms);
+        if let Some(p) = g.entry_patch {
+            let in_flight = g.machine.prize_in_flight(p.room);
+            let mut mem = exec.mem();
+            maybe_restore_entry_patch(&mut mem, &mut g.entry_patch, &live, in_flight);
+        }
         (action, now_ms)
     };
 
@@ -1371,7 +1526,10 @@ fn observe_inner(exec: &mut Exec) {
 
     let ran = execute_action(exec, &action);
     match ran {
-        Ok(()) => {
+        Ok(patch) => {
+            if let Some(p) = patch {
+                g.entry_patch = Some(p);
+            }
             g.machine.on_action_ran(&action, now_ms, fresh.vcount);
             let after = read_live(exec.arena(), update, false);
             g.machine.refresh_record(&after);
@@ -1383,19 +1541,41 @@ fn observe_inner(exec: &mut Exec) {
     }
 }
 
-fn execute_action(exec: &mut Exec, action: &Action) -> Result<(), String> {
+fn execute_action(exec: &mut Exec, action: &Action) -> Result<Option<EntryPcPatch>, String> {
     match *action {
-        Action::Chest { chest, .. } => {
-            exec.call_cdecl(
+        Action::Chest {
+            room,
+            event_name,
+            chest,
+            ..
+        } => {
+            let patch = {
+                let mut mem = exec.mem();
+                apply_entry_pc_override(&mut mem, room, event_name, chest)?
+            };
+            if let Err(e) = exec.call_cdecl(
                 ATEL_REGIST_SIGNAL,
                 &[0, u32::from(chest.worker), 0, 2, u32::from(chest.entry)],
-            )
-            .map_err(|e| e.to_string())?;
+            ) {
+                if let Some(p) = patch {
+                    let mut mem = exec.mem();
+                    if mem.read::<u32>(p.slot) == p.patched_pc {
+                        mem.write(p.slot, p.original_pc);
+                    }
+                }
+                return Err(e.to_string());
+            }
             eprintln!(
-                "ffxu cloister: requested chest w{} e{}",
-                chest.worker, chest.entry
+                "ffxu cloister: requested chest w{} e{}{}",
+                chest.worker,
+                chest.entry,
+                if patch.is_some() {
+                    " (entry PC override active)"
+                } else {
+                    ""
+                }
             );
-            Ok(())
+            Ok(patch)
         }
         Action::Step {
             worker: w, entry, ..
@@ -1406,7 +1586,7 @@ fn execute_action(exec: &mut Exec, action: &Action) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
             eprintln!("ffxu cloister: requested step w{w} e{entry}");
-            Ok(())
+            Ok(None)
         }
         Action::Tail { tail, room, .. } => {
             exec.call_cdecl(
@@ -1428,7 +1608,7 @@ fn execute_action(exec: &mut Exec, action: &Action) -> Result<(), String> {
                 "ffxu cloister: stall fallback room {room} -> map {} ent {} story {:?}",
                 tail.map, tail.entrance, tail.story
             );
-            Ok(())
+            Ok(None)
         }
     }
 }
@@ -1470,6 +1650,18 @@ mod tests {
         }
     }
 
+    impl Mem for Fake {
+        fn read_bytes(&self, addr: u32, out: &mut [u8]) {
+            let _ = Source::read(self, addr, out);
+        }
+        fn write_bytes(&mut self, addr: u32, data: &[u8]) {
+            self.put(addr, data);
+        }
+        fn image_base(&self) -> u32 {
+            0x0040_0000
+        }
+    }
+
     fn safe_room(room: u16, story: u16, event: &[u8]) -> Fake {
         let f = Fake::default();
         f.u16(SAVE_DATA, room);
@@ -1498,31 +1690,181 @@ mod tests {
 
         let kilika = trial_for_room(108).expect("Kilika");
         assert_eq!((kilika.done_story, kilika.steps[0].worker, kilika.steps[0].entry), (344, 37, 4));
-        assert!(kilika.chest.is_none() && kilika.stall.is_none() && kilika.tail.is_none());
+        assert_eq!(
+            kilika.chest.map(|c| (c.worker, c.entry, c.bit, c.room_flag, c.entry_pc_override)),
+            Some((7, 2, 2, Some((0x2b8, 0x20)), None))
+        );
+        assert!(kilika.stall.is_none() && kilika.tail.is_none());
 
         let djose = trial_for_room(214).expect("Djose");
         assert_eq!(djose.done_story, 998);
         assert_eq!(djose.steps, &[Step { worker: 6, entry: 6, done_story: Some(998) }, Step { worker: 66, entry: 4, done_story: None }]);
-        assert!(djose.chest.is_none() && djose.stall.is_none());
+        assert_eq!(
+            djose.chest.map(|c| (c.worker, c.entry, c.bit, c.room_flag, c.entry_pc_override)),
+            Some((24, 2, 4, Some((0x47f, 1)), None))
+        );
+        assert!(djose.stall.is_none());
 
         let mac = trial_for_room(239).expect("Macalania");
         assert_eq!(mac.done_story, 1550);
         assert_eq!(mac.steps, &[Step { worker: 35, entry: 4, done_story: Some(1550) }, Step { worker: 45, entry: 4, done_story: None }]);
-        assert!(mac.chest.is_none() && mac.stall.is_none());
+        assert_eq!(
+            mac.chest.map(|c| (c.worker, c.entry, c.bit, c.room_flag, c.entry_pc_override)),
+            Some((19, 2, 8, Some((0x480, 1)), Some((0xd13b, 0xd159))))
+        );
+        assert!(mac.stall.is_none());
 
         let bevelle = trial_for_room(306).expect("Bevelle");
         assert_eq!((bevelle.done_story, bevelle.steps[0].worker, bevelle.steps[0].entry), (2145, 56, 4));
-        assert_eq!(bevelle.chest.map(|c| (c.worker, c.entry, c.bit)), Some((16, 8, 16)));
+        assert_eq!(bevelle.chest.map(|c| (c.worker, c.entry, c.bit, c.room_flag)), Some((16, 8, 16, None)));
         assert!(bevelle.stall.is_none() && bevelle.tail.is_none());
 
         let zan = trial_for_room(320).expect("Zanarkand");
         assert_eq!(zan.done_story, 2775);
         assert_eq!(zan.steps, &[Step { worker: 39, entry: 46, done_story: Some(2775) }, Step { worker: 33, entry: 2, done_story: None }]);
-        assert_eq!(zan.chest.map(|c| (c.worker, c.entry, c.bit)), Some((32, 2, 32)));
+        assert_eq!(zan.chest.map(|c| (c.worker, c.entry, c.bit, c.room_flag)), Some((32, 2, 32, None)));
         assert!(zan.stall.is_some() && zan.tail.is_some());
+
+        // Every cloister has a distinct Anima bit in save+0xc5c covering all 6 Baaj statues (0x3f).
+        let mut all_bits = 0u8;
+        for t in TRIALS {
+            let c = t.chest.expect("every cloister has a Destruction Sphere chest");
+            assert_eq!(c.save_offset, CHEST_OFF);
+            assert_eq!(c.bit.count_ones(), 1);
+            assert_eq!(all_bits & c.bit, 0, "duplicate Anima bit on {}", t.name);
+            all_bits |= c.bit;
+        }
+        assert_eq!(all_bits, 0x3f, "all 6 Baaj Temple Anima bits covered");
 
         assert!(trial_for_room(103).is_none());
         assert!(trial_for_room(23).is_none());
+    }
+
+    #[test]
+    fn dual_flag_chests_wait_for_both_anima_bit_and_room_load_flag() {
+        // Djose (djyt0600 w24 e2) and Macalania (mcyt0500 w19 e2) write save+0xc5c BEFORE
+        // GiveEventReward (0x015b) and their per-room load flag (0x47f / 0x480) AFTER 0x015b.
+        // The skip must NOT mark chest_open or advance to step 0 until BOTH flags are set.
+        struct Case {
+            room: u16,
+            story: u16,
+            ev: &'static [u8],
+            anima_bit: u8,
+            room_off: u32,
+            room_mask: u8,
+            step_w: u16,
+            step_e: u16,
+        }
+        let cases = [
+            Case { room: 108, story: 340, ev: b"kl/klyt1000\0", anima_bit: 0x02, room_off: 0x2b8, room_mask: 0x20, step_w: 37, step_e: 4 },
+            Case { room: 214, story: 995, ev: b"dj/djyt0600\0", anima_bit: 0x04, room_off: 0x47f, room_mask: 0x01, step_w: 6, step_e: 6 },
+            Case { room: 239, story: 1545, ev: b"mc/mcyt0500\0", anima_bit: 0x08, room_off: 0x480, room_mask: 0x01, step_w: 35, step_e: 4 },
+        ];
+
+        for c in cases {
+            let Case { room, story, ev, anima_bit, room_off, room_mask, step_w, step_e } = c;
+            let f = safe_room(room, story, ev);
+            let mut m = Machine::new();
+            assert_eq!(m.start(&read_live(&f, 1, false), true, 1000), Ok(()));
+            let act = m.tick(&read_live(&f, 2, false), 1016).expect("chest action");
+            assert!(matches!(act, Action::Chest { .. }));
+            m.on_action_ran(&act, 1016, 0);
+
+            // Setting ONLY the Anima bit in save+0xc5c (as Djose/Macalania do before 0x015b)
+            // must keep chest_open false and room_flag_open false, and must NOT advance to step 0.
+            f.u8(SAVE_DATA + CHEST_OFF, anima_bit);
+            let half = read_live(&f, 3, false);
+            assert!(!half.chest_open, "room {room}: Anima bit alone is not open");
+            assert!(!half.room_flag_open, "room {room}: room flag still clear");
+            assert!(m.tick(&half, 2000).is_none(), "room {room}: must wait for room flag");
+            assert_eq!(m.record().flags & FLAG_ROOM_FLAG_OPEN, 0);
+
+            // Setting ONLY the room flag without the Anima bit also keeps chest_open false.
+            f.u8(SAVE_DATA + CHEST_OFF, 0);
+            f.u8(SAVE_DATA + room_off, room_mask);
+            let half_room = read_live(&f, 4, false);
+            assert!(!half_room.chest_open, "room {room}: room flag alone is not open");
+            assert!(half_room.room_flag_open);
+            assert!(m.tick(&half_room, 2500).is_none());
+
+            // Both flags set (real opening completed past 0x015b): settles after CHEST_SETTLE_MS,
+            // then emits step 0.
+            f.u8(SAVE_DATA + CHEST_OFF, anima_bit);
+            let full = read_live(&f, 5, false);
+            assert!(full.chest_open && full.room_flag_open);
+            assert!(m.tick(&full, 3000).is_none());
+            assert_ne!(m.record().flags & FLAG_ROOM_FLAG_OPEN, 0);
+            assert!(m.tick(&full, 3299).is_none());
+            assert!(m.tick(&full, 3300).is_none()); // marks prize Done
+            let step = m.tick(&full, 3316).expect("step 0 after both flags settled");
+            assert!(matches!(
+                step,
+                Action::Step {
+                    step_index: 0,
+                    worker,
+                    entry,
+                    ..
+                } if worker == step_w && entry == step_e
+            ));
+        }
+    }
+
+    #[test]
+    fn macalania_entry_pc_override_patches_verifies_and_restores_safely() {
+        let mut f = safe_room(239, 1545, b"mc/mcyt0500\0");
+        f.u16(CTRL0 + ctrl::ACTORS, 20);
+        f.u16(CTRL0 + ctrl::WORKERS, 20);
+        f.u32(CTRL0 + ctrl::WORK, 0x0200_0000);
+        let w19 = 0x0200_0000 + worker_offset(19, Classes { actors: 20, c5b8: 0, c558: 0, c2e8: 0 });
+        let hdr = 0x0210_0000;
+        let blk = 0x0220_0000;
+        let table_off = 0x400;
+        let slot = blk + table_off + 2 * 4;
+        f.u32(w19 + worker::HEADER, hdr);
+        f.u32(w19 + worker::BLOCK, blk);
+        f.u16(hdr + 0x08, 4); // 4 entries
+        f.u32(hdr + 0x20, table_off);
+
+        let chest = trial_for_room(239).unwrap().chest.unwrap();
+        let live = read_live(&f, 1, false);
+
+        // Wrong existing entry PC is refused without writing.
+        f.u32(slot, 0xdead_beef);
+        assert!(apply_entry_pc_override(&mut f, 239, live.event_name, chest).is_err());
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xdead_beef);
+
+        // Exact expected entry PC (0xd13b) is overridden to 0xd159.
+        f.u32(slot, 0xd13b);
+        let mut patch = apply_entry_pc_override(&mut f, 239, live.event_name, chest)
+            .expect("override ok");
+        assert!(patch.is_some());
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xd159);
+
+        // While chest is still in flight and not yet open, the patch stays active.
+        maybe_restore_entry_patch(&mut f, &mut patch, &live, true);
+        assert!(patch.is_some());
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xd159);
+
+        // Once both flags open in the same room, the original 0xd13b is restored.
+        f.u8(SAVE_DATA + CHEST_OFF, 0x08);
+        f.u8(SAVE_DATA + 0x480, 1);
+        let opened = read_live(&f, 2, false);
+        assert!(opened.chest_open);
+        maybe_restore_entry_patch(&mut f, &mut patch, &opened, true);
+        assert!(patch.is_none());
+        assert_eq!(Mem::read::<u32>(&f, slot), 0xd13b);
+
+        // If the room changes while a patch is tracked, drop it WITHOUT writing stale memory.
+        f.u32(slot, 0xd13b);
+        let mut patch2 = apply_entry_pc_override(&mut f, 239, live.event_name, chest)
+            .expect("override ok 2");
+        f.u32(slot, 0x1234_5678); // memory reused by new room
+        f.u16(SAVE_DATA, 80);
+        f.u16(CURRENT_MAP, 80);
+        let left = read_live(&f, 3, false);
+        maybe_restore_entry_patch(&mut f, &mut patch2, &left, false);
+        assert!(patch2.is_none());
+        assert_eq!(Mem::read::<u32>(&f, slot), 0x1234_5678);
     }
 
     #[test]
