@@ -121,3 +121,7 @@ High costs a quarter of a millisecond over Off and stays above 320 frames a seco
 
 - `--selftest-shadows` (docs/dev-tools.md, "Shadows check"): pictures with Off, Low and High at one held update.
 - The sweep (`tools/xleft.sh sweep 7 15 27`) runs `--look=classic`: nothing casts, the keyword is off.
+  3/3 PASS, exact map and update (2026-12-05).
+- The clip: `--shadow-walk=8` on the beach (developer save 7), Third person with the view turning: the running
+  shadow stays crisp and steady. The village walk from the lodge (save 8) stopped twice at the same spot in
+  `bsvr02` (the walker's path is blocked at story 134), so there is no village clip.
