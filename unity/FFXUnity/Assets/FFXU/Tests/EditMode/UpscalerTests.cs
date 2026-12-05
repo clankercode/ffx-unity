@@ -1,0 +1,167 @@
+using System;
+using FFXU.Runtime.Looks.Upscale;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    public sealed class UpscalerTests
+    {
+        [Test]
+        public void DefaultsAndClampingHandleOutOfRangeValues()
+        {
+            var s = new UpscaleSettings
+            {
+                Kind = (UpscalerKind)99,
+                Sharpness = float.NaN,
+                Anime4kQuality = (Anime4kVariant)(-3),
+                Scope = (UpscaleScope)42,
+            };
+            s.Clamp();
+            Assert.That(s.Kind, Is.EqualTo(UpscalerKind.Off));
+            Assert.That(s.Sharpness, Is.EqualTo(UpscaleSettings.DefaultSharpness));
+            Assert.That(s.Anime4kQuality, Is.EqualTo(Anime4kVariant.Fast));
+            Assert.That(s.Scope, Is.EqualTo(UpscaleScope.MoviesOnly));
+
+            s.Sharpness = 5f;
+            s.Clamp();
+            Assert.That(s.Sharpness, Is.EqualTo(1f));
+
+            s.Sharpness = -2f;
+            s.Clamp();
+            Assert.That(s.Sharpness, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void ParsesCommandLineOverridesWithoutMutatingBaseSettings()
+        {
+            var saved = new UpscaleSettings
+            {
+                Kind = UpscalerKind.Lanczos,
+                Sharpness = 0.5f,
+                Anime4kQuality = Anime4kVariant.Fast,
+                Scope = UpscaleScope.MoviesOnly,
+            };
+
+            var run = saved.WithOverrides(
+                name => name switch
+                {
+                    "upscaler" => "fsr1",
+                    "upscaler-sharpness" => "0.92",
+                    _ => null,
+                },
+                flag => flag == "upscale-game");
+
+            Assert.That(run.Kind, Is.EqualTo(UpscalerKind.Fsr1));
+            Assert.That(run.Sharpness, Is.EqualTo(0.92f).Within(1e-5f));
+            Assert.That(run.Scope, Is.EqualTo(UpscaleScope.MoviesAndGame));
+            // Original stays untouched.
+            Assert.That(saved.Kind, Is.EqualTo(UpscalerKind.Lanczos));
+            Assert.That(saved.Sharpness, Is.EqualTo(0.5f));
+            Assert.That(saved.Scope, Is.EqualTo(UpscaleScope.MoviesOnly));
+        }
+
+        [Test]
+        public void ParsesAnime4kVariantsAndExplicitScopeOff()
+        {
+            var saved = new UpscaleSettings { Scope = UpscaleScope.MoviesAndGame };
+
+            var runM = saved.WithOverrides(
+                name => name switch
+                {
+                    "upscaler" => "anime4k-m",
+                    "upscale-game" => "off",
+                    _ => null,
+                },
+                _ => false);
+
+            Assert.That(runM.Kind, Is.EqualTo(UpscalerKind.Anime4k));
+            Assert.That(runM.Anime4kQuality, Is.EqualTo(Anime4kVariant.Quality));
+            Assert.That(runM.Scope, Is.EqualTo(UpscaleScope.MoviesOnly));
+
+            var runNis = saved.WithOverrides(
+                name => name == "upscaler" ? "nis" : name == "upscaler-variant" ? "fast" : null,
+                _ => false);
+            Assert.That(runNis.Kind, Is.EqualTo(UpscalerKind.Nis));
+            Assert.That(runNis.Anime4kQuality, Is.EqualTo(Anime4kVariant.Fast));
+        }
+
+        [Test]
+        public void OptionVisibilityMatchesEachUpscaler()
+        {
+            Assert.That(UpscaleSettings.UsesSharpness(UpscalerKind.Off), Is.False);
+            Assert.That(UpscaleSettings.UsesSharpness(UpscalerKind.Lanczos), Is.False);
+            Assert.That(UpscaleSettings.UsesSharpness(UpscalerKind.Fsr1), Is.True);
+            Assert.That(UpscaleSettings.UsesSharpness(UpscalerKind.Nis), Is.True);
+            Assert.That(UpscaleSettings.UsesSharpness(UpscalerKind.Anime4k), Is.False);
+
+            Assert.That(UpscaleSettings.UsesAnime4kVariant(UpscalerKind.Anime4k), Is.True);
+            Assert.That(UpscaleSettings.UsesAnime4kVariant(UpscalerKind.Fsr1), Is.False);
+            Assert.That(UpscaleSettings.UsesAnime4kVariant(UpscalerKind.Nis), Is.False);
+        }
+
+        [Test]
+        public void MovieTargetSizePreservesSixteenByNineAspect()
+        {
+            Assert.That(UpscaleSettings.MovieTargetSize(1920, 1080), Is.EqualTo(new Vector2Int(1920, 1080)));
+            Assert.That(UpscaleSettings.MovieTargetSize(2560, 1440), Is.EqualTo(new Vector2Int(2560, 1440)));
+            // Ultrawide 21:9 (2560x1080) fits 1920x1080 inside.
+            Assert.That(UpscaleSettings.MovieTargetSize(2560, 1080), Is.EqualTo(new Vector2Int(1920, 1080)));
+            // 4:3 (1600x1200) fits 1600x900 inside.
+            Assert.That(UpscaleSettings.MovieTargetSize(1600, 1200), Is.EqualTo(new Vector2Int(1600, 900)));
+
+            Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 1920, 1080), Is.True);
+            Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 1280, 720), Is.False);
+            Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 640, 360), Is.False);
+        }
+
+        [Test]
+        public void FsrConstantsMatchAmdSpec()
+        {
+            UpscaleSettings.ComputeFsrEasuConstants(1280, 720, 1920, 1080, out var c0, out var c1, out var c2, out var c3);
+            Assert.That(c0.x, Is.EqualTo(1280f / 1920f).Within(1e-6f));
+            Assert.That(c0.y, Is.EqualTo(720f / 1080f).Within(1e-6f));
+            Assert.That(c1.x, Is.EqualTo(1f / 1280f).Within(1e-6f));
+            Assert.That(c1.y, Is.EqualTo(1f / 720f).Within(1e-6f));
+            Assert.That(c3.y, Is.EqualTo(4f / 720f).Within(1e-6f));
+
+            // Max sharpness (1.0) => 0 stops => linear 1.0
+            var rcasMax = UpscaleSettings.ComputeFsrRcasConstants(1.0f);
+            Assert.That(rcasMax.x, Is.EqualTo(1.0f).Within(1e-5f));
+            // Default 0.92 => 0.2 stops => 2^-0.2
+            var rcasDef = UpscaleSettings.ComputeFsrRcasConstants(0.92f);
+            Assert.That(rcasDef.x, Is.EqualTo(Mathf.Pow(2f, -0.2f)).Within(1e-4f));
+            // Zero sharpness (0.0) => 2.5 stops => 2^-2.5
+            var rcasMin = UpscaleSettings.ComputeFsrRcasConstants(0.0f);
+            Assert.That(rcasMin.x, Is.EqualTo(Mathf.Pow(2f, -2.5f)).Within(1e-5f));
+        }
+
+        [Test]
+        public void NisConfigMatchesExpectedBoundsAndLutSize()
+        {
+            Assert.That(NisConstants.CoefScale.Length, Is.EqualTo(NisConstants.PhaseCount * NisConstants.FilterStride));
+            Assert.That(NisConstants.CoefUsm.Length, Is.EqualTo(NisConstants.PhaseCount * NisConstants.FilterStride));
+
+            // Every phase of CoefScale must sum close to 1.0 (DC-preserving scaling filter).
+            for (int phase = 0; phase < NisConstants.PhaseCount; phase++)
+            {
+                float sum = 0f;
+                for (int i = 0; i < 6; i++)
+                    sum += NisConstants.CoefScale[phase * NisConstants.FilterStride + i];
+                Assert.That(sum, Is.EqualTo(1.0f).Within(0.01f), $"phase {phase} scale sum");
+            }
+
+            var cfg = NisConstants.Compute(1280, 720, 1920, 1080, 0.5f);
+            Assert.That(cfg.ScaleX, Is.EqualTo(1280f / 1920f).Within(1e-6f));
+            Assert.That(cfg.ScaleY, Is.EqualTo(720f / 1080f).Within(1e-6f));
+            Assert.That(cfg.OutputWidth, Is.EqualTo(1920));
+            Assert.That(cfg.OutputHeight, Is.EqualTo(1080));
+            Assert.That(cfg.SharpStrengthMin, Is.EqualTo(0.4f).Within(1e-5f));
+            Assert.That(cfg.SharpStrengthScale, Is.EqualTo(1.2f).Within(1e-5f));
+
+            var groups = NisConstants.DispatchGroups(1920, 1080);
+            Assert.That(groups.x, Is.EqualTo(60));
+            Assert.That(groups.y, Is.EqualTo(45));
+        }
+    }
+}
