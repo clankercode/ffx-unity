@@ -72,7 +72,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   "auto" to hand back to the game). While a fiend or character acts, the game's own action cameras still play; the
   pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
   camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
-  Both looks. Needs a lane.
+  Both looks. Lane B52 `battle-cameras` (`docs/lanes/briefs/B52-battle-cameras.md`), 2026-12-05 23:47.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
@@ -173,6 +173,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   as the walk turn does) or draw him turned and hand the game a matching heading. Hidden in First person anyway, so
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
+- **The field menu's backdrop may flash for one frame when it closes** (review of B50 results-glass, 2026-12-05).
+  `FieldMenuBackdrop.cs:47` gives its layer the `.ui-dimmer` class; when the fade ends, `PcMenuBackdrop.SetDim(-1)`
+  clears the inline colour and the stylesheet's 0.68 dim shows for a frame before the layer goes. B50 fixed the same
+  flash on the results (3d27499: the layer positioned inline, no class dim). Check with a 60 fps clip of the game's
+  menu (V) closing; fix the same way if it flashes. Small.
 - **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
   Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
   - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
@@ -260,7 +265,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   them on the Controls page in a second column ("FFXU" or "Extra") beside the game's ("Gameplay"), rebindable
   where the code reads a binding (move hard-coded keys into `GameInput`'s bindings with defaults), with the
   same capture row and conflict check. **Group with:** the message-text lane's key icons (both need a key's
-  display name per device).
+  display name per device). Lane B54 `controls-extra` (2026-12-05 23:53).
 - **The Settings rail kept the old category marked** (owner, 2026-12-04): up and down changed the page but not
   the mark. Fixed in the lead's lane `cursor-menus` (`PauseView.HandleOpenInput` redraws when the category
   changes, with a test).
@@ -345,8 +350,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   let you type more than 8 chars but after 8 they go red and confirm button disabled"). FFXU's name entry
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
   `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
-  counter too), and disable Confirm (and Enter) until it fits. Small; group with the Skip FMV button below as a
-  small-UI job (Kiro, after sphere-grid).
+  counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:49); the
+  Skip FMV button below waits for sphere-grid, which edits `CutsceneSkip.cs`.
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
