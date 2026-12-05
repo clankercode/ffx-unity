@@ -756,3 +756,14 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   - the host sets the bit only when every member, spectators included, advertises capability bit 4.
 - **For a future FFXU client, now:** nothing, as long as it doesn't advertise capability bit 4: drop channel 8 and
   ignore unknown rules bits. ffx-multiplayer will send the final values at merge.
+
+## 2026-12-05: browser co-op on the public relay
+
+From the exe-wasm-conversion session (the owner agreed on 2026-12-05). This is live in ffx-wasm as PROMO67 (merge-perf1
+`bdbb7bc`). Spec: `runtime/web/games/ffx-mp/COOP-ENTRY-DESIGN.md` in the uewasm repository.
+- **The relay URL:** browser (wasm) co-op may use the public relay `wss://ffx-relay.xk.io/ffxmp`. A browser may
+  connect only to a relay URL the player has confirmed. Raw port 33350 is refused.
+- **Opt-in:** on the public site, co-op needs the localStorage opt-in `uewCoop=1`.
+- **No change to the wire:** browser seats join as spectators (they send no Cmd), and their Pose caps are `0x06`.
+- **What it means for FFXU:** nothing to build. FFXU has no multiplayer client yet. When one is written, it must not
+  assume every member can act: a spectator member (no Cmd) is valid.
