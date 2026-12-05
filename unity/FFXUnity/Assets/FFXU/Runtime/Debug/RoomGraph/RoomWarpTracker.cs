@@ -85,6 +85,9 @@ namespace FFXU.Runtime.DebugTools
         public const double ArrivalLimitSeconds = 10.0;
         public const double StallSeconds = 5.0;
         public const double ControlLimitSeconds = 5.0;
+        /// <summary>How long the leader must hold control in a third room (neither the start nor the target) before
+        /// the warp counts as redirected by the room's own script (Omega Ruins 258 moves on to 271 at once).</summary>
+        public const double RedirectSettleSeconds = 1.0;
 
         public RoomWarpStatus Status { get; private set; } = RoomWarpStatus.Idle;
         public int TargetMap { get; private set; } = -1;
@@ -92,6 +95,8 @@ namespace FFXU.Runtime.DebugTools
         public string TargetName { get; private set; } = "";
         public int FromMap { get; private set; } = -1;
         public string Message { get; private set; } = "";
+        /// <summary>The room the target's script moved the party on to, or -1 (lane B66's review).</summary>
+        public int RedirectedTo { get; private set; } = -1;
         public double ElapsedSeconds { get; private set; }
 
         private double _startedAt;
@@ -100,6 +105,8 @@ namespace FFXU.Runtime.DebugTools
         private double _lastUpdateAt;
         private bool _sawTransition;
         private double _arrivedAt = -1.0;
+        private int _otherMap = -1;
+        private double _otherSince = -1.0;
 
         public void Start(
             int targetMap,
@@ -120,6 +127,9 @@ namespace FFXU.Runtime.DebugTools
             _lastUpdateAt = nowSeconds;
             _sawTransition = false;
             _arrivedAt = -1.0;
+            _otherMap = -1;
+            _otherSince = -1.0;
+            RedirectedTo = -1;
             ElapsedSeconds = 0.0;
             Message = $"Warping to #{TargetMap} {TargetName} (entrance {Entrance})…";
             Status = RoomWarpStatus.Pending;
@@ -136,6 +146,9 @@ namespace FFXU.Runtime.DebugTools
             ElapsedSeconds = 0.0;
             _sawTransition = false;
             _arrivedAt = -1.0;
+            _otherMap = -1;
+            _otherSince = -1.0;
+            RedirectedTo = -1;
         }
 
         public RoomWarpStatus Tick(in RoomWarpSample sample, double nowSeconds)
@@ -191,6 +204,22 @@ namespace FFXU.Runtime.DebugTools
 
             // Room left target again (e.g. an entry script immediately bounced elsewhere): clear arrived stamp.
             _arrivedAt = -1.0;
+
+            // A third room, loaded, with the leader in control for a moment: the target's own script moved the party on.
+            bool inOtherSettled = _sawTransition && sample.Map != TargetMap && sample.Map != FromMap
+                && !sample.MapChange && !sample.SceneLoading && sample.PlayerControl && !sample.Battle;
+            if (!inOtherSettled || sample.Map != _otherMap)
+            {
+                _otherMap = inOtherSettled ? sample.Map : -1;
+                _otherSince = inOtherSettled ? nowSeconds : -1.0;
+            }
+            else if (nowSeconds - _otherSince >= RedirectSettleSeconds)
+            {
+                RedirectedTo = sample.Map;
+                Status = RoomWarpStatus.Arrived;
+                Message = $"Warped to #{TargetMap} {TargetName}; its script moved on to #{sample.Map} (in {ElapsedSeconds:F1} s).";
+                return Status;
+            }
 
             if (nowSeconds - _startedAt >= ArrivalLimitSeconds)
             {

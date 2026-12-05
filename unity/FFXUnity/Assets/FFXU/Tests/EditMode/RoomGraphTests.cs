@@ -462,7 +462,24 @@ namespace FFXU.Tests
             Assert.That(same.Tick(new RoomWarpSample(505, 70, 82, false, true, false, false), 400.5), Is.EqualTo(RoomWarpStatus.Pending));
             Assert.That(same.Tick(new RoomWarpSample(520, 70, 10, true, false, false, false), 401.5), Is.EqualTo(RoomWarpStatus.Arrived));
 
-            // 6. Native refusal / host error fails immediately.
+            // 6. The target's script moves on to a third room (Omega Ruins 258 -> 271): an arrival naming both, once the
+            //    leader holds control there for a second; a passing third room doesn't count.
+            var redirect = new RoomWarpTracker();
+            redirect.Start(258, 0, "Omega Ruins", 18, 700, 10, 600.0);
+            Assert.That(redirect.Tick(new RoomWarpSample(701, 18, 11, false, true, false, false), 600.2), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(redirect.Tick(new RoomWarpSample(710, 258, 1, false, false, true, false), 601.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(redirect.Tick(new RoomWarpSample(720, 271, 5, true, false, false, false), 602.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(redirect.Tick(new RoomWarpSample(725, 271, 10, true, false, false, false), 602.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(redirect.Tick(new RoomWarpSample(735, 271, 20, true, false, false, false), 603.0), Is.EqualTo(RoomWarpStatus.Arrived));
+            Assert.That(redirect.RedirectedTo, Is.EqualTo(271));
+            Assert.That(redirect.Message, Does.Contain("#258").And.Contain("moved on to #271"));
+            var passing = new RoomWarpTracker();
+            passing.Start(17, 0, "Besaid Village", 70, 800, 10, 700.0);
+            Assert.That(passing.Tick(new RoomWarpSample(801, 69, 1, true, false, false, false), 700.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(passing.Tick(new RoomWarpSample(805, 17, 1, false, true, false, false), 701.2), Is.EqualTo(RoomWarpStatus.Pending), "left the third room before it settled");
+            Assert.That(passing.RedirectedTo, Is.EqualTo(-1));
+
+            // 7. Native refusal / host error fails immediately.
             var natErr = new RoomWarpTracker();
             natErr.Start(17, 0, "Besaid Village", 70, 600, 10, 500.0);
             Assert.That(natErr.Tick(new RoomWarpSample(601, 70, 11, true, false, false, false, nativeError: "field menu is open"), 500.1), Is.EqualTo(RoomWarpStatus.Failed));
