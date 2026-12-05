@@ -26,7 +26,8 @@ int32_t ffxu_host_memory(ffxu_game *g, char *buf, uint32_t cap);
  * and the loop's own work); the main thread's CPU ms per frame (cpu_ms); and
  * Sg_CanSpeedUp's answers (speed_up_yes, speed_up_no); world_draws_skipped:
  * the game's 3D world draws skipped so far (lane N3; FFXU never shows them,
- * FFXU_GAME_WORLD_RENDER=1 keeps them). With the host's
+ * FFXU_GAME_WORLD_RENDER=1 keeps them); vfx_draws_skipped: the effects'
+ * mesh draws skipped (FFXU_SKIP_VFX_DRAW=1 only). With the host's
  * sampler on (FFX_HOST_SAMPLE) and a non-empty name (letters, digits, - and
  * _ kept), the window's samples are written to
  * <FFX_HOST_SAMPLE>.<name>.{entries,pc,cpu}.tsv and " samples written" ends

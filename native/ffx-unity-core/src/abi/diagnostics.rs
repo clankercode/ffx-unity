@@ -217,7 +217,11 @@ pub unsafe extern "C" fn ffxu_host_cost(
         with_game(g, |g| {
             let mut line = crate::host_cost::report();
             if !line.is_empty() {
-                line.push_str(&format!(" world_draws_skipped {}", crate::world_skip::skipped()));
+                line.push_str(&format!(
+                    " world_draws_skipped {} vfx_draws_skipped {}",
+                    crate::world_skip::skipped(),
+                    crate::world_skip::vfx_skipped()
+                ));
             }
             if !line.is_empty()
                 && let Some(s) = g.shared()

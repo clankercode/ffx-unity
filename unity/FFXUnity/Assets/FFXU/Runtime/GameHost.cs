@@ -172,6 +172,9 @@ namespace FFXU.Runtime
                     // --game-world-render (diagnostics, lane N3's A/B): the game draws its own 3D world again, as before N3
                     // (FFXU never shows that draw; skipping it makes a field frame much cheaper)
                     if (GameSettings.Flag("game-world-render")) Environment.SetEnvironmentVariable("FFXU_GAME_WORLD_RENDER", "1");
+                    // --skip-vfx-draw (experiment, lane N3): the game's own draws of the effects' meshes are skipped too
+                    // (their capture and draw events still run); off unless asked for (docs/performance.md)
+                    if (GameSettings.Flag("skip-vfx-draw")) Environment.SetEnvironmentVariable("FFXU_SKIP_VFX_DRAW", "1");
                     // --battle-ui-profile (diagnostics, lane B21): the native battle view logs its game-thread cost
                     if (GameSettings.Flag("battle-ui-profile")) Environment.SetEnvironmentVariable("FFXU_BATTLE_PROFILE", "1");
                     // --game-movie-decode (diagnostics, B18's A/B): the game decodes the full-screen movie's picture as it
