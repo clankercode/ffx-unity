@@ -57,6 +57,7 @@ namespace FFXU.Runtime.Looks
         private static float _strength;
         private static bool _keyword, _logged;
         private static int _candidates = -1, _trimIn;
+        private static string _trimLevel = "";
 
         /// <summary>The light now (after easing): for the self-check and the log.</summary>
         public static ShadowLight Current => new ShadowLight(_travel, _strength);
@@ -82,7 +83,8 @@ namespace FFXU.Runtime.Looks
             }
             var want = ShadowRule.For(level, towardLight, keyColour, ambient);
             // map parts placed since the last look: trimmed once they have stood placed for a few frames
-            if (ShadowSettings.MapCandidates != _candidates) { _candidates = ShadowSettings.MapCandidates; _trimIn = 5; }
+            if (ShadowSettings.MapCandidates != _candidates || level != _trimLevel)
+            { _candidates = ShadowSettings.MapCandidates; _trimLevel = level; _trimIn = 30; }
             if (_trimIn > 0 && --_trimIn == 0)
             {
                 int kept = ShadowSettings.TrimMapCasters(out int dropped);
