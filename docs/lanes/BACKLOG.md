@@ -63,8 +63,17 @@ entry, move it into that lane's brief and delete it here.
   - **Keyboard and pad:** lane B72 `graph-keys` (agy), **landed bdbfee3** (owner check 68; Opus-high review fixed 3:
     pad R3 also opened the room map → RB/R1, `-` zoom also flipped the FPS display → PageUp/PageDown + numpad, the
     hover card rebuilt every frame while panning, 5.87 → 1.73 KB/frame). Arrows reach all 329 rooms both ways. Left:
-    the hotkey readers ignore input capture (lane B74 `hotkey-capture`); pad-only search can't type a query; a typed
-    search is checked by hand only; the hint line unseen at 16:9 wide and in Remastered.
+    pad-only search can't type a query; a typed search is checked by hand only; the hint line unseen at 16:9 wide and
+    in Remastered.
+  - **Hotkeys quiet under capture and text focus:** lane B74 `hotkey-capture` (agy), **landed 523c84bf** (owner check
+    70; Opus-high review fixed 1: a captor letting go, the loading screen included, blocked the game's own held keys,
+    so a direction held through a room change stopped walking; probe `--hotkey-walk-through` 0.0 → 45.8 units). One
+    gate in `FfxuKeys.cs`, 16 readers guarded; 0.046 µs a call, 0 B. Left:
+    - Real typing is unproved headless: UI Toolkit in the player reads the OS's keyboard events, so InputSystem text
+      leaves the search empty. Owner check 70 covers the room graph search, the Atel search and name entry (`0x4000`).
+    - After B73 `atel-breaks` lands: run the Atel self-test and press F9 and R3 on a line (frame times and the room
+      map must stay shut).
+    - New `UIDocument`s with text fields must call `FfxuKeys.WatchTextFocus`; new hotkey readers use `PressedFree`.
 - **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
   (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
   rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8
@@ -833,7 +842,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     on the player loop, not the lagged counter) and warm or spread what it builds.
   - The wipe view: designed in `docs/dev-tools.md`, not built.
   - Settings › Game rows for remaster parts (KO'd fighters, Item pickups) should say "(Classic look)" in Classic.
-  - F7 while Settings › Controls waits for a key bind (B74 hotkey-capture).
+  - F7 while Settings › Controls waits for a key bind: done by B74 hotkey-capture (523c84bf).
   - R10 falling water must follow F7 (`LiveLook.Classic` / `Changed`) when it lands.
 - **Upscaling and anti-aliasing that work** (from B7's review, 2026-12-04). B7 hid its Upscaling and
   Anti-aliasing rows because neither worked: StateView3D turns camera post-processing off, which URP's FXAA, SMAA,
