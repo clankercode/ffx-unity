@@ -37,7 +37,7 @@ namespace FFXU.Runtime.Looks.Underwater
         internal static bool Wanted => GameSettings.Flag("selftest-underwater");
 
         private const int Up = 0xc8, Enter = 0x1c, F2 = 0x3c;
-        private readonly bool _expectOff = GameSettings.Arg("underwater-expect") == "off" || GameSettings.ForceClassic;
+        private readonly bool _expectOff = GameSettings.Arg("underwater-expect") == "off" || Looks.LiveLook.Classic;
         private readonly double _walk = GameSettings.Int("underwater-walk", 16000) / 1000.0;
         private readonly double _settle = GameSettings.Int("underwater-settle", 1500) / 1000.0;
         private readonly double _seconds = Mathf.Max(1, GameSettings.Int("underwater-seconds", 4));

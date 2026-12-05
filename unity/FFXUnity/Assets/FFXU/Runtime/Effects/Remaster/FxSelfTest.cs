@@ -164,7 +164,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     bool classic = _runtime.Taken == 0 && EffectReplacements.SkippedDraws == 0 && EffectReplacements.WhyOff(Key) != null
                         && (mine == null || mine.Started == 0 && mine.Showing == 0)
                         // under --look=classic every recreated effect is off, not only this one (design 7.1)
-                        && (!GameSettings.ForceClassic || !EffectReplacements.AnyOn);
+                        && (!Looks.LiveLook.Classic || !EffectReplacements.AnyOn);
                     Finish(classic, $"the game's own effect, effects={EffectReplacements.Describe()}: " + Summary());
                     return;
                 }

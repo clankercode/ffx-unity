@@ -38,17 +38,18 @@ namespace FFXU.Runtime.Looks.Underwater
         };
         /// <summary>The setting as it takes effect: Off under the Classic look, else the run's, else the user's.</summary>
         public static UnderwaterLook Effective(UserSettings settings) =>
-            GameSettings.ForceClassic ? UnderwaterLook.Off : Forced ?? settings.Underwater;
+            LiveLook.Classic ? UnderwaterLook.Off : Forced ?? settings.Underwater;
         public static string Label(UserSettings settings) =>
-            GameSettings.ForceClassic ? "Off (classic look)"
+            LiveLook.Classic ? "Off (classic look)"
             : Forced is { } f ? f + " (this run)" : settings.Underwater.ToString();
 
         /// <summary>
         /// Whether FFXU's look stands in for the game's underwater overlay: the setting is On and the look can draw
         /// (a listed overlay drawing is itself a sign of water, so the look is on whenever one is hidden). The effect
         /// draws ask this per draw of an overlay effect (<see cref="UnderwaterSense.IsOverlay"/>). Under Classic the
-        /// runtime is never made, so it is always false and the game's overlay draws as before; with Underwater: Off
-        /// it is false too.
+        /// runtime is never made (pinned <c>--look=classic</c>) or the setting reads Off (a live Classic, lane B67), so it
+        /// is false and the game's overlay draws as before; with Underwater: Off it is false too. The effect draws
+        /// rebuild their capture when this flips, so a switch shows on the next frame.
         /// </summary>
         private bool ShouldRun => _material != null && (Override ?? Effective(UserSettings.Current)) == UnderwaterLook.On;
         public static bool Replaces => Instance is { } u && u.ShouldRun;
@@ -74,9 +75,9 @@ namespace FFXU.Runtime.Looks.Underwater
         private static void Install()
         {
             if (GameHost.Instance == null || Instance != null) return;
-            if (GameSettings.ForceClassic)
+            if (LiveLook.ClassicOnly)
             {
-                // Classic: no look; the live check still runs, to prove the game's overlay draws as before
+                // Classic for the whole run (--look=classic): no look; the live check still runs, to prove the game's overlay draws as before
                 if (UnderwaterSelfTest.Wanted)
                 {
                     var check = new GameObject("FFXU underwater check");
@@ -124,7 +125,9 @@ namespace FFXU.Runtime.Looks.Underwater
             float dt = _clock.Advance(s.Update, host.View.Alpha, frozen);
             // the ease is on real time (a menu over a paused game still finishes it); a cut (a new room) snaps
             float target = on && Sense.Under ? 1 : 0;
-            Strength = host.View.Cut ? target : Mathf.MoveTowards(Strength, target, Time.unscaledDeltaTime / .25f);
+            // lane B67: a look switch snaps too (the frame after F7 is already the other look)
+            bool snap = host.View.Cut || LiveLook.ChangedFrame == Time.frameCount;
+            Strength = snap ? target : Mathf.MoveTowards(Strength, target, Time.unscaledDeltaTime / .25f);
             if (Strength <= 0 || _field == null) return;
             // the caustics' own clock follows the game's (paused: still; ×2: twice as fast)
             _field.Advance(dt);
