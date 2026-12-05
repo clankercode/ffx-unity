@@ -55,13 +55,70 @@ namespace FFXU.Runtime.UI
         /// <summary>Game updates to hold each Confirm tap (1 update so a press cannot bleed into a following choice).</summary>
         internal const int ConfirmTapHoldUpdates = 1;
 
+        /// <summary>
+        /// Shared plain-dialogue confirm pacer (reused by <see cref="Cloister.CloisterView"/>):
+        /// requires <see cref="WaitingConfirmSnapshots"/> distinct updates on the same waiting plain window
+        /// and at least <see cref="TapGapUpdates"/> between taps.
+        /// </summary>
+        internal struct PlainMessageConfirmer
+        {
+            private int _waitingWindowPlusOne;
+            private uint _waitingUpdate;
+            private int _waitingCount;
+            private uint _lastTapUpdate;
+            private bool _hasTapped;
+
+            internal void Reset()
+            {
+                _waitingWindowPlusOne = 0;
+                _waitingUpdate = 0;
+                _waitingCount = 0;
+            }
+
+            internal void ResetAll()
+            {
+                Reset();
+                _lastTapUpdate = 0;
+                _hasTapped = false;
+            }
+
+            internal bool Tick(Snapshot s, uint hiddenMessages, Action<int, int>? tapConfirm)
+            {
+                int waitingWindow = FindWaitingPlainWindow(s, hiddenMessages);
+                if (waitingWindow < 0)
+                {
+                    Reset();
+                    return false;
+                }
+                int key = waitingWindow + 1;
+                if (key != _waitingWindowPlusOne)
+                {
+                    _waitingWindowPlusOne = key;
+                    _waitingUpdate = s.Update;
+                    _waitingCount = 1;
+                    return false;
+                }
+                if (s.Update != _waitingUpdate)
+                {
+                    _waitingUpdate = s.Update;
+                    _waitingCount++;
+                }
+                if (_waitingCount >= WaitingConfirmSnapshots
+                    && (!_hasTapped || unchecked(s.Update - _lastTapUpdate) >= TapGapUpdates))
+                {
+                    _hasTapped = true;
+                    _lastTapUpdate = s.Update;
+                    Reset();
+                    tapConfirm?.Invoke(ConfirmScan, ConfirmTapHoldUpdates);
+                    return true;
+                }
+                return false;
+            }
+        }
+
         private bool _hasControlSince;
         private uint _controlSinceUpdate;
-        private uint _lastTapUpdate;
-        private bool _hasTapped;
-        private int _waitingWindow = -1;
-        private uint _waitingUpdate;
-        private int _waitingCount;
+        private PlainMessageConfirmer _confirmer;
         private bool _skippedMidMovie;
 
         internal bool Active { get; private set; }
@@ -153,10 +210,8 @@ namespace FFXU.Runtime.UI
             Taps = 0;
             _hasControlSince = false;
             _controlSinceUpdate = 0;
-            _lastTapUpdate = 0;
-            _hasTapped = false;
+            _confirmer.ResetAll();
             _skippedMidMovie = false;
-            ResetWaitingWindow();
             setSpeed?.Invoke(SkipSpeed);
             return TriggerResult.Started;
         }
@@ -180,12 +235,7 @@ namespace FFXU.Runtime.UI
             return true;
         }
 
-        private void ResetWaitingWindow()
-        {
-            _waitingWindow = -1;
-            _waitingUpdate = 0;
-            _waitingCount = 0;
-        }
+        private void ResetWaitingWindow() => _confirmer.Reset();
 
         /// <summary>
         /// Advances an active fast-forward. Runs in <c>GameHost.Update()</c> after <c>View.Refresh</c> and before
@@ -266,36 +316,8 @@ namespace FFXU.Runtime.UI
                 return StopReason.None;
             }
 
-            int waitingWindow = FindWaitingPlainWindow(s, hiddenMessages);
-            if (waitingWindow < 0)
-            {
-                ResetWaitingWindow();
-                return StopReason.None;
-            }
-
-            if (waitingWindow != _waitingWindow)
-            {
-                _waitingWindow = waitingWindow;
-                _waitingUpdate = s.Update;
-                _waitingCount = 1;
-                return StopReason.None;
-            }
-
-            if (s.Update != _waitingUpdate)
-            {
-                _waitingUpdate = s.Update;
-                _waitingCount++;
-            }
-
-            if (_waitingCount >= WaitingConfirmSnapshots
-                && (!_hasTapped || unchecked(s.Update - _lastTapUpdate) >= TapGapUpdates))
-            {
-                _hasTapped = true;
-                _lastTapUpdate = s.Update;
+            if (_confirmer.Tick(s, hiddenMessages, tapConfirm))
                 Taps++;
-                ResetWaitingWindow();
-                tapConfirm?.Invoke(ConfirmScan, ConfirmTapHoldUpdates);
-            }
             return StopReason.None;
         }
     }
