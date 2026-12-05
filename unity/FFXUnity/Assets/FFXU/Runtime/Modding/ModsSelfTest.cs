@@ -1,0 +1,307 @@
+// FFXU (lane B62, lua-mods): the mods' check on the game: a panel that follows the game, a live reload, a battle's events.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using FFXU.Runtime;
+using Unity.Profiling;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// <c>--selftest-mods=SAMPLES --devsave=7 [--battle=8,0,4] [--mods-cost=S]</c>: copies the sample mods of SAMPLES
+    /// (the repo's <c>samples/mods</c>) into the run's own mods folder (<c>&lt;data&gt;/selftest-mods</c>) and checks,
+    /// in order: both load and run; <c>hello-ffxu</c>'s panel shows the map and the party and changes across two game
+    /// updates; an edit of its <c>main.lua</c> on disk shows in the panel within a second, without reloading
+    /// <c>battle-log</c>; a battle (<c>--battle</c>, default 8,0,4) gives <c>battle-log</c>'s start toast, and its end (the
+    /// game's own boosters fight it) the end toast with the battle's length. <c>--mods-cost=S</c> then measures S seconds
+    /// each of mods off, on, off, on in the field: the mods' own main-thread time and allocations per frame, and the
+    /// frame's main-thread work minus waits, render thread and GPU (mean, p95, p99). Every step fails after 5 s without
+    /// progress (the game's updates standing still), the battle after 180 s.
+    /// </summary>
+    internal sealed class ModsSelfTest : MonoBehaviour
+    {
+        private const string Hello = "hello-ffxu", BattleLog = "battle-log";
+        private string _samples = "", _folder = "";
+        private bool _started, _finish;
+        private double _lastProgress;
+        private long _lastUpdate = -1;
+        private string _step = "";
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Arg("selftest-mods") is not { Length: > 0 } samples) return;
+            var test = new GameObject("Mods check").AddComponent<ModsSelfTest>();
+            DontDestroyOnLoad(test.gameObject);
+            test._samples = Path.GetFullPath(samples);
+            test._folder = Path.Combine(Paths.Data, "selftest-mods");
+            try { test.Copy(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { test.Finish(false, "copying the samples: " + e.Message); return; }
+            ModRuntime.FolderOverride = test._folder;
+        }
+
+        /// <summary>The samples, fresh, into the run's folder (the check edits them).</summary>
+        private void Copy()
+        {
+            if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
+            foreach (var id in new[] { Hello, BattleLog })
+            {
+                string from = Path.Combine(_samples, id), to = Path.Combine(_folder, id);
+                if (!Directory.Exists(from)) throw new IOException($"no {id} in {_samples}");
+                Directory.CreateDirectory(to);
+                foreach (var file in Directory.GetFiles(from)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+            }
+        }
+
+        private void Update()
+        {
+            if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
+            _started = true;
+            StartCoroutine(Run(host));
+        }
+
+        /// <summary>The stall rule: progress is the game's update moving on (or a step saying so).</summary>
+        private bool Stalled(GameHost host, string step)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            long update = host.View.Current is { } now0 ? (long)now0.Update : -1;
+            if (step != _step || update != _lastUpdate) { _step = step; _lastUpdate = update; _lastProgress = now; return false; }
+            if (now - _lastProgress <= 5) return false;
+            Finish(false, $"{step}: no progress for 5 s (update {update})");
+            return true;
+        }
+
+        private static bool Settled(GameHost host) => host.View.Current is { } s && !s.World.MapChange && !s.World.SceneLoading
+            && s.World.PlayerControl && !s.World.Battle && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0;
+
+        private IEnumerator Run(GameHost host)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 300);
+            var game = host.Game;
+            // 1. the save in free control, the two mods running
+            while (!Settled(host))
+            {
+                if (Time.realtimeSinceStartupAsDouble > deadline) { Finish(false, "the developer save never settled"); yield break; }
+                yield return null;
+            }
+            var mods = ModRuntime.Instance;
+            double since = Time.realtimeSinceStartupAsDouble;
+            while (mods == null || !mods.On || mods.Host.Find(Hello) == null || mods.Host.Find(BattleLog) == null)
+            {
+                if (Time.realtimeSinceStartupAsDouble - since > 5) { Finish(false, $"the mods never loaded (loader on: {mods?.On})"); yield break; }
+                yield return null;
+                mods = ModRuntime.Instance;
+            }
+            foreach (var m in mods.Host.Mods)
+                if (!m.Running) { Finish(false, $"{m.Id} is not running: {m.Error}"); yield break; }
+            Debug.Log("ffx selftest mods: check ok: both samples load and run");
+
+            // 2. the panel follows the game across two updates
+            var panels = new List<(long Update, string Text)>();
+            while (panels.Count < 3)
+            {
+                if (Stalled(host, "the panel")) yield break;
+                long update = mods.State.Update;
+                string text = mods.PanelText(Hello);
+                if (text != null && (panels.Count == 0 || panels[panels.Count - 1].Update != update)) panels.Add((update, text));
+                yield return null;
+            }
+            string first = panels[0].Text, last = panels[2].Text;
+            if (first == last) { Finish(false, "the panel did not change across two updates: " + Flat(last)); yield break; }
+            if (!last.StartsWith("Hello FFXU\n", StringComparison.Ordinal) || !last.Contains("HP ") || !last.Contains("Speed x")
+                || mods.State.MapName.Length == 0 || !last.Contains(mods.State.MapName) || !last.Contains("update " + panels[2].Update))
+            { Finish(false, "the panel lacks the map, the party, the speed or the update: " + Flat(last)); yield break; }
+            Debug.Log($"ffx selftest mods: check ok: the panel follows the game (updates {panels[0].Update}, {panels[1].Update}, {panels[2].Update}): {Flat(last)}");
+
+            // 3. a live reload: edit the script on disk, see it within a second, the other mod untouched
+            int reloads = mods.Reloads;
+            var battleLog = mods.Host.Find(BattleLog);
+            string script = Path.Combine(_folder, Hello, "main.lua");
+            string source = File.ReadAllText(script);
+            const string Before = "ffxu.ui.panel(title, now)", After = "ffxu.ui.panel(title .. \" (edited)\", now)";
+            if (!source.Contains(Before)) { Finish(false, $"the sample's main.lua lacks '{Before}'"); yield break; }
+            var clock = Stopwatch.StartNew();
+            File.WriteAllText(script, source.Replace(Before, After));
+            while (mods.PanelText(Hello) is not { } edited || !edited.StartsWith("Hello FFXU (edited)", StringComparison.Ordinal))
+            {
+                if (clock.Elapsed.TotalSeconds > 5) { Finish(false, $"the edit did not show within 5 s (reloads {mods.Reloads - reloads}, error '{mods.Host.Find(Hello)?.Error}')"); yield break; }
+                yield return null;
+            }
+            double seconds = clock.Elapsed.TotalSeconds;
+            if (seconds > 1) { Finish(false, $"the edit showed after {seconds:F2} s (over 1 s)"); yield break; }
+            if (mods.Reloads - reloads != 1 || !ReferenceEquals(mods.Host.Find(BattleLog), battleLog) || mods.Host.Find(Hello).HandlerCount != 2)
+            { Finish(false, $"the reload was not of hello-ffxu alone (reloads {mods.Reloads - reloads}, its handlers {mods.Host.Find(Hello).HandlerCount})"); yield break; }
+            Debug.Log($"ffx selftest mods: check ok: the edit showed in the panel after {seconds:F2} s; battle-log not reloaded");
+
+            // 4. a battle: battle-log's start and end toasts
+            var b = (GameSettings.Arg("battle") ?? "8,0,4").Split(',');
+            if (b.Length != 3 || !int.TryParse(b[0], out int field) || !int.TryParse(b[1], out int group) || !int.TryParse(b[2], out int formation))
+            { Finish(false, "--battle is not FIELD,GROUP,FORMATION"); yield break; }
+            int toasts = mods.Toasts.Count;
+            if (!game.RequestBattle(field, group, formation)) { Finish(false, "the battle was refused: " + game.LastError); yield break; }
+            while (host.View.Current is not { World: { Battle: true } })
+            {
+                if (Stalled(host, "the battle starting")) yield break;
+                yield return null;
+            }
+            string startToast = null;
+            for (int frames = 0; startToast == null; frames++)
+            {
+                startToast = Find(mods.Toasts, toasts, "Battle 1 starts");
+                if (startToast == null && frames > 30) { Finish(false, "no start toast from battle-log: " + string.Join(" | ", mods.Toasts)); yield break; }
+                yield return null;
+            }
+            Debug.Log("ffx selftest mods: check ok: battle-log's start toast: " + startToast);
+            double battleDeadline = Time.realtimeSinceStartupAsDouble + 180, nextTap = 0;
+            string endToast = null;
+            while (endToast == null)
+            {
+                var s = host.View.Current;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > battleDeadline) { Finish(false, "the battle did not end within 180 s"); yield break; }
+                if (Stalled(host, "the battle")) yield break;
+                if (s != null && now >= nextTap)
+                {
+                    nextTap = now + .5;
+                    if (s.World.Battle && !s.Boosters.Powerup) host.Tap(0x3c); // F2: the game's own boosters end it
+                    else if (s.World.Battle && !s.Boosters.AutoBattle) host.Tap(0x3e); // F4
+                    else host.TapUpdates(0x1c, 2); // Enter: the turns and the results
+                }
+                endToast = Find(mods.Toasts, toasts, "Battle 1 over in ");
+                yield return null;
+            }
+            Debug.Log("ffx selftest mods: check ok: battle-log's end toast: " + endToast);
+            string summary = $"panel over updates {panels[0].Update}-{panels[2].Update}, edit shown in {seconds:F2} s, battle toasts '{startToast}' / '{endToast}'";
+
+            // 5. the cost, if asked: in the field again
+            int costSeconds = GameSettings.Int("mods-cost", 0);
+            if (costSeconds > 0)
+            {
+                while (!Settled(host))
+                {
+                    if (Stalled(host, "back in the field")) yield break;
+                    yield return null;
+                }
+                var lines = new List<string>();
+                yield return Cost(costSeconds, lines);
+                File.WriteAllLines(Path.Combine(Paths.Data, "mods-cost.txt"), lines);
+                summary += "; cost in " + Path.Combine(Paths.Data, "mods-cost.txt");
+            }
+            Finish(true, summary);
+        }
+
+        private static string Find(List<string> toasts, int from, string start)
+        {
+            for (int i = Math.Max(0, Math.Min(from, toasts.Count)); i < toasts.Count; i++)
+                if (toasts[i].StartsWith(start, StringComparison.Ordinal)) return toasts[i];
+            // the list keeps the last 64: look at all of it if it rolled over
+            foreach (var t in toasts) if (t.StartsWith(start, StringComparison.Ordinal)) return t;
+            return null;
+        }
+
+        private static string Flat(string text) => text?.Replace('\n', '/') ?? "(none)";
+
+        // ---- the cost: mods off and on, twice, the game running in the field ---------------------------------------
+
+        private static ProfilerRecorder Recorder(string name)
+        {
+            try { return ProfilerRecorder.StartNew(ProfilerCategory.Render, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        private static double Ms(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1;
+
+        private IEnumerator Cost(int seconds, List<string> lines)
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            var main = Recorder("CPU Main Thread Frame Time");
+            var wait = Recorder("CPU Main Thread Present Wait Time");
+            var gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
+            var render = Recorder("CPU Render Thread Frame Time");
+            var gpu = Recorder("GPU Frame Time");
+            var timings = new FrameTiming[1];
+            var mods = ModRuntime.Instance;
+            try
+            {
+                foreach (var (name, on) in new[] { ("off-1", false), ("on-1", true), ("off-2", false), ("on-2", true) })
+                {
+                    ModRuntime.ForceOff = !on;
+                    double warm = Time.realtimeSinceStartupAsDouble + 1.5;
+                    while (Time.realtimeSinceStartupAsDouble < warm) yield return null;
+                    if (on && (!mods.On || mods.Host.Find(Hello) is not { Running: true }))
+                    { Finish(false, $"cost {name}: the mods are not running"); yield break; }
+                    var gap = new List<double>(8192); var work = new List<double>(8192); var renderMs = new List<double>(8192);
+                    var gpuMs = new List<double>(8192); var modMs = new List<double>(8192); var modBytes = new List<double>(8192);
+                    long firstUpdate = GameHost.Instance.View.Current is { } c0 ? (long)c0.Update : 0;
+                    double end = Time.realtimeSinceStartupAsDouble + seconds;
+                    while (Time.realtimeSinceStartupAsDouble < end)
+                    {
+                        yield return null;
+                        gap.Add(Time.unscaledDeltaTime * 1000.0);
+                        double m = Ms(main);
+                        if (m > 0) work.Add(Math.Max(0, m - Math.Max(Math.Max(Ms(wait), 0), Math.Max(Ms(gfxWait), 0))));
+                        double r = Ms(render);
+                        if (r > 0) renderMs.Add(r);
+                        double g = Ms(gpu);
+                        if (g <= 0)
+                        {
+                            FrameTimingManager.CaptureFrameTimings();
+                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
+                        }
+                        if (g > 0) gpuMs.Add(g);
+                        modMs.Add(mods.LastFrameTicks * 1000.0 / Stopwatch.Frequency);
+                        if (mods.LastFrameBytes >= 0) modBytes.Add(mods.LastFrameBytes);
+                    }
+                    long gameUpdates = (GameHost.Instance.View.Current is { } c1 ? (long)c1.Update : 0) - firstUpdate;
+                    string line = FormattableString.Invariant(
+                        $"{name} (frames {gap.Count}, game updates {gameUpdates}): mods {Stat(modMs, "ms")}, mods alloc {Stat(modBytes, "B")}, mainWork {Stat(work, "ms")}, render {Stat(renderMs, "ms")}, gpu {Stat(gpuMs, "ms")}; gap {Stat(gap, "ms")} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
+                    lines.Add(line);
+                    Debug.Log("ffx selftest mods: cost " + line);
+                }
+            }
+            finally
+            {
+                ModRuntime.ForceOff = false;
+                if (main.Valid) main.Dispose();
+                if (wait.Valid) wait.Dispose();
+                if (gfxWait.Valid) gfxWait.Dispose();
+                if (render.Valid) render.Dispose();
+                if (gpu.Valid) gpu.Dispose();
+                Application.targetFrameRate = 60;
+            }
+        }
+
+        private static string Stat(List<double> values, string unit)
+        {
+            if (values.Count == 0) return "n/a";
+            values.Sort();
+            double sum = 0;
+            foreach (var v in values) sum += v;
+            double p95 = values[Math.Min(values.Count - 1, (int)(values.Count * .95))];
+            double p99 = values[Math.Min(values.Count - 1, (int)(values.Count * .99))];
+            string f = unit == "ms" ? "F3" : "F0";
+            return $"mean {(sum / values.Count).ToString(f, System.Globalization.CultureInfo.InvariantCulture)} {unit} / p95 {p95.ToString(f, System.Globalization.CultureInfo.InvariantCulture)} / p99 {p99.ToString(f, System.Globalization.CultureInfo.InvariantCulture)}";
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_finish) return;
+            _finish = true;
+            ModRuntime.ForceOff = false;
+            string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-mods: {why})";
+            if (pass) Debug.Log(line); else Debug.LogError(line);
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForSecondsRealtime(1.5f);
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

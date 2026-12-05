@@ -156,3 +156,14 @@ FXAA 3.11's licence (compiled into the shipped FXAA shader):
 > OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 > NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
 > EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## Lua mods (MoonSharp)
+
+`unity/FFXUnity/Assets/Plugins/MoonSharp/` vendors the interpreter of
+[MoonSharp](https://github.com/moonsharp-devs/moonsharp) 2.0.0.0 (tag
+`v2.0.0.0`, `src/MoonSharp.Interpreter`), the Lua engine that runs FFXU's Lua
+mods (lane B62, `docs/modding.md`). Copyright (c) 2014-2016 Marco Mastropaolo;
+parts of its string library come from KopiLua, copyright (c) 2012 LoDC. BSD
+3-Clause License; the full text is in `Plugins/MoonSharp/LICENSE.txt`. FFXU's
+two small changes are marked `FFXU patch (lane B62)` in the source and listed
+in `Plugins/MoonSharp/README.md`.
