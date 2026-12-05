@@ -42,6 +42,8 @@ namespace FFXU.Runtime.UI
 
         /// <summary>The rows shown now, oldest first (for checks).</summary>
         internal int Count => _count;
+        /// <summary>Raised for every claimed field pickup (toast or classic), with its formatted text.</summary>
+        internal event Action<PickupClaim, string> Received;
         internal Entry this[int i] => _entries[i];
         internal string RowText(int i) => _rows[i].Text.text;
 
@@ -74,7 +76,9 @@ namespace FFXU.Runtime.UI
                 Debug.Log(c.Toast
                     ? $"ffx pickup: toast update {c.Update} window {c.Window} treasure {c.Treasure} kind {c.Kind} id 0x{c.Id:x} count {c.Count}"
                     : $"ffx pickup: classic update {c.Update} window {c.Window} treasure {c.Treasure} kind {c.Kind} id 0x{c.Id:x} count {c.Count}");
-                if (c.Toast) Add(c.Kind, c.Id, c.Count, nameOf(c), now);
+                string itemName = c.Toast || Received != null ? nameOf(c) : "";
+                if (c.Toast) Add(c.Kind, c.Id, c.Count, itemName, now);
+                Received?.Invoke(c, Text(c.Kind, itemName, c.Count));
             }
             Render(now);
         }

@@ -12,6 +12,7 @@
   - **First person**: at the leader's eyes (their highest bone), the leader's model and what they hold hidden; the mouse or right stick looks.
   - In Third and First person the player walks as usual: the game steers by its own camera, so the arrows, the d-pad and the left stick are turned into the game camera's frame before the game reads them (`GameInput.Turn`). The stick turns exactly; the arrows and d-pad go to the nearest of the eight directions the game reads (within 22.5°).
   - The game's camera wins in battles, scenes without the player's control, movies, menus, rooms drawn in 2D and room changes: Third and First person show the game's camera there ("game camera: battle" in the row) and come back half a second after the game hands the control back. The mouse is locked while a mode other than Game looks with it.
+  - **What the own cameras show** (lane B35): the game hides characters for its own camera (`Ch_CullByDistance` sets hide bits 0x08, outside its view, and 0x20, beyond the character's clip distance `+0x174`, only when nothing else hides them). In Free, Third and First person a character hidden only that way is drawn (`GameStateView.CulledByGameCamera`); every other reason the game has still holds (the script's hide byte, `flags2` 0x20, alpha, a parked matrix, magic 0x13c/0x280/0x245/0xa8 and character 0x5075), and Unity's frustum culling decides the view. Distance: everything the game keeps loaded is drawn; the game's clip distance is not applied from our camera. Scene meshes need nothing: their `drawn` (the draw link) is set by the group mask, `setMeshVisible` and the 2D layers, never by the camera, whose frustum test runs later in the renderer. With the game's camera nothing changes. `--game-camera-cull` keeps the old rule in every mode. `--selftest-camera-cull --devsave=8 --assume-focus [--cull-clip=DIR] [--cull-cost=S]` (Besaid village) turns Third person to the side where most game-culled characters are in view and takes pictures with the old rule and the new at the same update (they must differ by at least 200 pixels), then in Free (turned to its best view the same way), and keeps every frame of a walk with the view turned; it also checks, every frame of the run, that no game-culled character is drawn against the mode drawn (the mode is decided in `CameraModes.Update`, before the characters are shown). Bones and motion stay live for a culled character (`Ch_CalcMain` clears 0x08/0x20 before its motion step), but the game runs no cloth for it (`Ch_DrawMain`'s last walk skips a nonzero hide byte), so its hair and cloth hang skinned until the game's own camera sees it.
   - `--selftest-ops-cameras --devsave=7 --assume-focus [--ops-clip=DIR] [--ops-cost=S] [--battle=F,G,N]` checks the lot on the game: one tap reaches the game, a double tap opens and closes the menu and keeps the arrows and Enter from the game, Free moves the camera with the update fixed, Third looks all around the leader (8 directions) and the room never stands between the camera and the leader, Third and First follow the leader and walk forward away from the view turned a quarter from the game's, and a battle suspends Third person and its end brings it back. Every step fails after 5 s without progress. `--ops-clip` keeps every frame at 60 fps of each part, `--ops-cost` the modes' cost per frame.
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
 
@@ -186,6 +187,26 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-keep-sea` keeps Besaid's own sea loop instead of the synthetic stand-in, so the ambience bus has something to carry in the field (developer save 7).
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/test-box.sh (not published) fetch STAMP/data/bus-dump`.
+
+## Master and Background volume
+
+Settings > Audio's Master, and Background (the share kept while the window doesn't have the focus), act in two places
+that never both scale one sound. The listener volume (`AudioListener.volume`) scales the clip sources: movies and
+replacement tracks. `GameAudio.Gain` scales the game's own mix, inside GameAudio's filter, eased over 0.1 s
+(`GainRamp`). Unity applies the listener volume to a source before its filters run, so it never reaches the mix
+GameAudio writes in `OnAudioFilterRead` (lane B34, measured on test-box: the same output level at listener volume 0.406
+and 0.055, which is why Background did nothing). GameAudio's source also sets `ignoreListenerVolume`, so the mix is
+scaled once even where Unity applies the listener volume after the filters.
+
+`--selftest-focus-audio --audio --devsave=7 --language=en` (a GPU run on test-box, sound on, no `--assume-focus`)
+sets Master 0.406 with Background 0.135, then 1, for the run only. It sends the window's focus events and measures
+`AudioListener.GetOutputData` against each source's raw level: a bare filter-written tone (the gotcha, logged only),
+a clip tone, and the game's mix. It passes when the clip and the game leave Unity at Master × (focused ? 1 :
+Background), within 15% (`ffx focus-audio:` lines in the log).
+
+```
+tools/test-box.sh (not published) run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
+```
 
 ## Characters ready before a room shows
 

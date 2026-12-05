@@ -24,6 +24,7 @@ namespace FFXU.Runtime.UI
         internal BattleMenuView Battle { get; private set; }
         internal FlashScreens Flash { get; private set; }
         internal PauseView Pause { get; private set; }
+        internal Cloister.CloisterView Cloister { get; private set; }
         internal NameEntryView NameEntry { get; private set; }
         internal FieldMenuView Field => _field;
         /// <summary>For the checks: the field menu's backdrop is up.</summary>
@@ -212,6 +213,8 @@ namespace FFXU.Runtime.UI
             Messages = new MessageView(root, this);
             _boosters = new BoosterView(root);
             _pickups = new PickupFeed(root);
+            Cloister = new Cloister.CloisterView(root, this);
+            _pickups.Received += Cloister.OnPickup;
             _opening = new OpeningView(root);
             NameEntry = new NameEntryView(root);
             Pause = new PauseView(root, this);
@@ -444,6 +447,9 @@ namespace FFXU.Runtime.UI
                     if (NameEntry.Open) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
                     Pause.Tick(host, game, s, _text);
                 }
+                Cloister.Tick(host, game, s,
+                    Pause.Blocking || saveBlocking || NameEntry.Open || _menuSaves || RoomMap.MapView.Active || host.Captured,
+                    now);
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
@@ -816,6 +822,7 @@ namespace FFXU.Runtime.UI
             SaveCapture.Dispose();
             if (_saveNoticePicture?.image is Texture2D picture) Destroy(picture);
             if (Instance == this) Instance = null;
+            Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();
             GameHost.Instance?.Capture(_saves, false);
