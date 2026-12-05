@@ -277,6 +277,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     blades of grass. Walk Besaid's beach, the crossroads, the valley and the village. Settings › Graphics, "Foliage":
     Off, Low or High (High by default). Entering a room can hitch once for a moment while the grass is set up.
     Result:
+43. **Painted rooms line up with their doors at any window shape** (your save 62; lane B51; landed 178f763; in the
+    first build after 043). In rooms with a painted background, the 3D doors, props and people now sit on their
+    painted places at 4:3, 16:9 and wider windows such as yours (about 2.23:1), as the camera pans or sways. Past 16:9
+    the painting's sides are filled with a soft, darkened blur of its own edges instead of black. Load your save 62
+    (the Liki's door) in your usual window. At 16:9 nothing changes.
+    Result:
 
 ## Done
 
