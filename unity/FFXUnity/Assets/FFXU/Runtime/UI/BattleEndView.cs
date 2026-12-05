@@ -19,10 +19,13 @@ namespace FFXU.Runtime.UI
     /// held (the native battle view's rows, six shown as in the game) beside the gear won, each with the game's own
     /// cursor. A piece is picked on one side and swapped with one chosen on the other; the game's Select leaves.
     ///
-    /// The game fades the battle out before this screen and draws its menu background, so the layer is a backdrop
-    /// of its own (<see cref="Backdrop"/>), not a window onto the battle.
+    /// Lane B50: in the Remastered look, the results screen uses the Esc menu's <see cref="PcMenuBackdrop"/>
+    /// (Glass, Blur or Dim by Settings › Interface › "Menu background", with the same 0.2 s fade in and out) over a
+    /// pre-fade frame captured by <see cref="ResultsBackdropCapture"/> (the overworld camera before the battle, or the
+    /// battle's last unfaded frame). Classic and the no-capture fallback keep the sea-glass gradient
+    /// (<see cref="Backdrop"/>). The panel, its rows, the gear exchange and all text stay sharp on top.
     /// </summary>
-    internal sealed class BattleEndView
+    internal sealed class BattleEndView : IDisposable
     {
         private const uint BattleEndMask = 0x20000;
         /// <summary>
@@ -36,11 +39,15 @@ namespace FFXU.Runtime.UI
         private const float EaseTime = 0.04f, MaxLag = 0.15f, SkipStep = 0.35f;
         private const float PanelIn = 0.22f, RowIn = 0.26f, RowStagger = 0.06f, PipPop = 0.2f, PipStagger = 0.07f;
         private const float FlashTime = 0.45f, LandPop = 0.22f;
+        private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private const string Active = "br-section-active", TitleActive = "br-col-title-active";
         private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
         private static readonly string[] Plus = Series("+", 100), Times = Series("×", 256);
 
-        private readonly VisualElement _root, _panel, _apSection, _gilSection, _itemsColumn, _gearColumn, _heldColumn;
+        private readonly Backdrop _root;
+        private readonly VisualElement _backdropLayer, _panel, _apSection, _gilSection, _itemsColumn, _gearColumn, _heldColumn;
+        private readonly PcMenuBackdrop _backdrop;
+        private readonly ResultsBackdropCapture _capture;
         private readonly Label _phase, _bonus, _party, _counted, _noItems, _noGear, _wonTitle, _heldTitle, _full;
         private readonly Label _hint, _pointer, _done, _back, _above, _below;
         private string _doneKey, _backKey;
@@ -53,11 +60,19 @@ namespace FFXU.Runtime.UI
         private readonly GearSpoil _named = new() { Used = true };
         private readonly string[] _wornName = new string[HeldRows], _wornBy = new string[HeldRows], _wornText = new string[HeldRows];
         private readonly Action<int, bool> _otherSide;
-        private bool _open, _exchange, _picked, _heldActive;
+        private bool _open, _closing, _backdropOpen, _hadBackdropThisOpen, _exchange, _picked, _heldActive;
         private int _count, _side, _top, _lastTop, _aboveKey = -1, _belowKey = -1, _scrollTo = -1, _scrollTries;
         private uint _scrollSent;
         private long _bonusKey = -1, _partyGil = -1, _countedKey = -1;
-        private float _appear = 1;
+        private float _appear = 1, _fadeOut = 1;
+        /// <summary>The checks' switch: draw the fallback gradient instead of the glass backdrop (cost baseline).</summary>
+        internal static bool SuppressBackdrop;
+        /// <summary>For the checks: whether the glass/blur/dim backdrop is currently active behind the results.</summary>
+        internal bool BackdropOpen => _backdropOpen;
+        internal PcMenuBackdrop BackdropController => _backdrop;
+        internal ResultsBackdropCapture CaptureController => _capture;
+        internal VisualElement BackdropLayer => _backdropLayer;
+        internal bool GradientShown => _root.ShowGradient;
         /// <summary>
         /// For the layout check: a made-up results state and gear list shown instead of the game's. The exchange
         /// only opens with 200 pieces of gear held, which no developer save has.
@@ -86,6 +101,18 @@ namespace FFXU.Runtime.UI
 
         internal BattleEndView(VisualElement root, Ui ui)
         {
+            var safe = BattleLayout.Container(root);
+            // Lane B50: full-screen dimmer layer placed under battle-safe so the panel, rows, gear exchange and text
+            // always paint sharp on top; PcMenuBackdrop inserts its still at root[0], behind this layer. Its dim is
+            // only ever PcMenuBackdrop's inline one: not .ui-dimmer, whose stylesheet dim came back for a frame when
+            // the closing fade cleared the inline colour (a flat dim flash between the results and the game's black).
+            _backdropLayer = NewBackdropLayer();
+            int safeIndex = root.IndexOf(safe);
+            root.Insert(safeIndex >= 0 ? safeIndex : 0, _backdropLayer);
+            _backdrop = new PcMenuBackdrop(_backdropLayer);
+            _capture = new ResultsBackdropCapture();
+            ShowBackdropLayer(false);
+
             // a full-container layer that centres the panel: it holds at 4:3, 16:9 and 21:9 without screen positions
             _root = new Backdrop { name = "battle-results", pickingMode = PickingMode.Ignore };
             _root.AddToClassList("br-root");
@@ -96,7 +123,7 @@ namespace FFXU.Runtime.UI
             _root.style.paddingLeft = _root.style.paddingRight = BattleLayout.Margin;
             _root.style.paddingTop = _root.style.paddingBottom = BattleLayout.Margin;
             if (Resources.Load<StyleSheet>("ffxu-battle-results") is { } sheet) _root.styleSheets.Add(sheet);
-            BattleLayout.Container(root).Add(_root);
+            safe.Add(_root);
 
             _panel = Ui.Panel(_root, "battle-end");
             _panel.AddToClassList("br-panel");
@@ -191,8 +218,10 @@ namespace FFXU.Runtime.UI
                 _open = open;
                 Ui.Show(_root, open);
                 if (open) Restart();
+                else { _closing = false; _hadBackdropThisOpen = false; }
             }
             if (!open) return;
+            if (Staged == null && ResultsBackdropCapture.IsClosingState(e.State)) _closing = true;
             var r = BattleData.Shared.Results;
             bool growth = BattleData.Shared.Available;
             if (Staged != null) { _stagedResults.Update(Staged, view); r = _stagedResults; growth = true; }
@@ -343,12 +372,97 @@ namespace FFXU.Runtime.UI
             _scrollTries++;
         }
 
+        /// <summary>The full-screen layer the results' <see cref="PcMenuBackdrop"/> dims (no stylesheet dim of its own).</summary>
+        internal static VisualElement NewBackdropLayer()
+        {
+            var layer = new VisualElement
+            {
+                name = "battle-results-backdrop",
+                pickingMode = PickingMode.Ignore,
+                usageHints = UsageHints.DynamicTransform,
+            };
+            layer.style.position = Position.Absolute;
+            layer.style.left = layer.style.top = layer.style.right = layer.style.bottom = 0;
+            return layer;
+        }
+
+        /// <summary>
+        /// Whether the panel fades out as the results close: only with the glass, blur or dim behind it (that fades out
+        /// with it). Over the gradient (Classic, or no capture) the panel stays until the screen closes, as before B50.
+        /// </summary>
+        internal static bool FadesPanelOnClose(bool closing, bool hadBackdrop) => closing && hadBackdrop;
+
+        /// <summary>
+        /// Whether the results screen should run <see cref="PcMenuBackdrop"/> instead of its sea-glass gradient
+        /// fallback: Remastered look, warmed up, not closing, not covered by the Esc/Settings menu, not suppressed,
+        /// and either backed by a pre-fade capture or staged over a live field.
+        /// </summary>
+        internal static bool UsesBackdrop(bool open, bool closing, bool warm, bool classic, bool overlayBlocking,
+            bool suppressed, bool hasCapture, bool staged) =>
+            open && !closing && warm && !classic && !overlayBlocking && !suppressed && (hasCapture || staged);
+
+        /// <summary>
+        /// Steps the pre-fade frame capture and the glass/blur/dim backdrop (called every frame from <see cref="Ui"/>,
+        /// even while the Esc/Settings menu covers the screen so handover is immediate).
+        /// </summary>
+        internal void TickBackdrop(Snapshot s, bool warm, bool classic, bool overlayBlocking)
+        {
+            // (Classic never shows a capture: no pass, no blit, no render texture)
+            if (s != null && !classic) _capture.Tick(s, overlayBlocking, Time.realtimeSinceStartupAsDouble);
+            bool want = UsesBackdrop(_open, _closing, warm, classic, overlayBlocking, SuppressBackdrop,
+                _capture.HasCapture, Staged != null);
+            if (want != _backdropOpen)
+            {
+                _backdropOpen = want;
+                if (!want)
+                {
+                    if (overlayBlocking || classic || SuppressBackdrop) { _backdrop.StopImmediate(); ShowBackdropLayer(false); }
+                    else _backdrop.Stop();
+                }
+                else
+                {
+                    ShowBackdropLayer(true);
+                    _backdrop.Start(_capture.Handle);
+                    _backdrop.Tick(true, false);
+                }
+            }
+            else if (_backdropOpen) _backdrop.Tick(true, false);
+
+            ShowBackdropLayer(_backdropOpen || _backdrop.GlassFade > 0f);
+            bool hasVisual = _backdropOpen && _backdrop.HasVisual;
+            if (hasVisual) _hadBackdropThisOpen = true;
+            _root.ShowGradient = _closing ? !_hadBackdropThisOpen : !hasVisual;
+        }
+
+        private void ShowBackdropLayer(bool show)
+        {
+            var at = show ? OnScreen : OffScreen;
+            if (_backdropLayer.style.translate.value.x.value != at.x.value) _backdropLayer.style.translate = at;
+        }
+
+        public void Dispose()
+        {
+            _backdropOpen = false;
+            _backdrop.Dispose();
+            _capture.Dispose();
+            _backdropLayer.RemoveFromHierarchy();
+        }
+
         internal void Tick(float dt)
         {
             if (!_open) return;
             dt = Mathf.Clamp(dt, 0f, 0.1f);
             float k = 1f - Mathf.Exp(-dt / EaseTime);
-            if (_appear < 1f)
+            // (the panel fades out with the glass behind it; over the gradient, as in Classic, it stays as it was)
+            if (FadesPanelOnClose(_closing, _hadBackdropThisOpen))
+            {
+                if (_fadeOut > 0f)
+                {
+                    _fadeOut = Mathf.MoveTowards(_fadeOut, 0f, dt / PcMenuBackdrop.FadeSeconds);
+                    _root.style.opacity = PcMenuBackdrop.Ease(_fadeOut);
+                }
+            }
+            else if (_appear < 1f)
             {
                 _appear = Mathf.Min(1f, _appear + dt / PanelIn);
                 float e = EaseOut(_appear);
@@ -362,6 +476,9 @@ namespace FFXU.Runtime.UI
         private void Restart()
         {
             _appear = 0f;
+            _fadeOut = 1f;
+            _closing = false;
+            _hadBackdropThisOpen = false;
             _root.style.opacity = 0f;
             for (int i = 0; i < _rows.Length; i++) _rows[i].Restart();
             _gil.Reset();
@@ -425,18 +542,26 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// The layer behind the panel: the game shows its menu background here (it has faded the battle out), FFXU a
-        /// deep sea-glass wash, lighter toward the top left. One quad with a colour per corner.
+        /// Fallback backdrop behind the panel: a deep sea-glass wash, lighter toward the top left (one quad with a
+        /// colour per corner). Shown in Classic and whenever no captured frame or glass/blur backdrop is active.
         /// </summary>
         private sealed class Backdrop : VisualElement
         {
             private static readonly Color32 TopLeft = new(22, 58, 68, 255), TopRight = new(11, 34, 44, 255);
             private static readonly Color32 BottomLeft = new(9, 30, 39, 255), BottomRight = new(4, 14, 20, 255);
+            private bool _showGradient = true;
+
+            internal bool ShowGradient
+            {
+                get => _showGradient;
+                set { if (_showGradient != value) { _showGradient = value; MarkDirtyRepaint(); } }
+            }
 
             internal Backdrop() => generateVisualContent += Generate;
 
             private void Generate(MeshGenerationContext context)
             {
+                if (!_showGradient) return;
                 var r = contentRect;
                 if (r.width < 1 || r.height < 1) return;
                 // The whole screen, whatever the container the layer sits in: a safe area narrower than the
