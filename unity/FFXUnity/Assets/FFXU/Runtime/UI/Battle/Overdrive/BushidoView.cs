@@ -13,6 +13,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
     {
         private readonly VisualElement _root, _row;
         private readonly Label _time, _hint;
+        private int _glyphs = -1;
         private readonly Label[] _keys = new Label[OverdriveWindow.Sequence];
         private int _count = -1, _done = -1;
         private short _state = -1;
@@ -52,13 +53,15 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             Visible = show;
             Ui.Show(_root, show);
             if (!show) { _state = -1; _count = _done = -1; return; }
-            if (w.ButtonCount != _count)
+            // the prompts are the device's own (the bound key, or the pad's button), redrawn when the device or a binding changes
+            if (w.ButtonCount != _count || Text.ButtonGlyphs.Version != _glyphs)
             {
                 _count = w.ButtonCount;
+                _glyphs = Text.ButtonGlyphs.Version;
                 for (int i = 0; i < _keys.Length; i++)
                 {
                     Ui.Show(_keys[i], i < _count);
-                    if (i < _count) Ui.Text(_keys[i], OverdriveWindow.ButtonName(w.Buttons[i]));
+                    if (i < _count) Ui.Text(_keys[i], OverdriveWindow.Prompt(w.Buttons[i]));
                 }
                 _done = -1;
             }
