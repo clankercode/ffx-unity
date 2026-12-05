@@ -69,9 +69,11 @@ namespace FFXU.Runtime.DebugTools
         private static readonly Color WarpErrorBg = new Color32(0x33, 0x13, 0x16, 245);
         private static readonly Color WarpBannerBg = new Color32(0x0f, 0x28, 0x34, 242);
         /// <summary>The line under the Warp button: the jump itself sets no story flag, but the room's own event runs
-        /// (save 7 to Kilika port moved story progress from 118 to 292), and there is no undo but a reload.</summary>
+        /// (save 7 to Kilika port moved story progress from 118 to 292), and there is no undo but a reload. The game
+        /// rewrites its autosave on arrival, so only a save from before the warp undoes it.</summary>
         internal const string WarpWarningText =
-            "The room's own event runs as if you walked in; it can change story progress. Reload a save to undo.";
+            "The room's own event runs as if you walked in; it can change story progress. To undo, load a save from "
+            + "before the warp (the autosave is rewritten on arrival).";
 
         private bool _open, _captured, _built;
         private Func<bool>? _previousClaim, _claim;

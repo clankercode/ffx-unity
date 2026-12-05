@@ -21,16 +21,17 @@ their script doorway/loading-zone exits. Dev builds only (`BuildFlavor.IsDev`), 
   one-way arrowheads, and room nodes via `generateVisualContent` / `Painter2D`, plus pooled non-overlapping region and
   zoomed room labels. The pinned details card includes a **Warp here** button (with an entrance picker when script
   exits know more than one entrance for the room; otherwise entrance 0), live native refusal text when a warp is unsafe,
-  and a warning that the room's own event runs as if walked into and can change story progress (reloading a save is
-  the only undo). Holds game input (`GameHost.Capture`) and claims Escape
-  (`PcMenuRouting.EscapeClaimed`) while open; zero per-frame work while closed except while following an active warp.
+  and a warning that the room's own event runs as if walked into and can change story progress (the only undo is a save
+  from before the warp: the game rewrites its autosave on arrival). Holds game input (`GameHost.Capture`) and claims
+  Escape (`PcMenuRouting.EscapeClaimed`) while open; zero per-frame work while closed except while following an active
+  warp. The native gate behind the button is read only while the card asks (about 2 µs a game update then, none else).
 - `RoomWarpTracker.cs` — Pure C# entrance-picker rules (`RoomWarpRules`) and arrival follow-up (`RoomWarpTracker`):
   checks that the room changes within 10 s and the party leader regains control, failing immediately with a red banner
   on native/host refusal or when the game stops updating or sits without control for 5 s.
 - `RoomGraphSelfTest.cs` — Automated player check (`--selftest-room-graph`).
-- `RoomWarpSelfTest.cs` — Automated warp check (`--selftest-room-warp`; `--room-warp-refusals` tries a warp live with
-  the field menu open, in Kilika port's arrival dialog and in a battle (`--battle=8,0,4`); `--room-warp-list=M1,M2,...` for
-  multi-room matrix sweeps).
+- `RoomWarpSelfTest.cs` — Automated warp check (`--selftest-room-warp`; `--room-warp-refusals` tries a warp live
+  with the field menu open, at a talk box in Kilika port's arrival scene and in a battle (`--battle=8,0,4`);
+  `--room-warp-list=M1,M2,...` for multi-room matrix sweeps).
 
 ## Controls
 
