@@ -81,6 +81,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
         clip(t.a - .42);
         float depth = -TransformWorldToView(i.world).z;
         float3 c = i.colour * (t.rgb * 1.32);
+        c *= FfxuMapShadow(c, i.world, float3(0, 1, 0));
         c = Fog(c, depth);
         c = Curve(c * _ffx_colour_scale);
         return saturate(float4(OutputColour(c), 1));
@@ -106,6 +107,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
             #pragma vertex CoverVert
             #pragma fragment CoverFrag
             #pragma target 4.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
             ENDHLSL
         }
         Pass

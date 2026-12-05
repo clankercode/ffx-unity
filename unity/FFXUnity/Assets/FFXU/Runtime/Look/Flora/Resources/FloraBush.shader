@@ -6,6 +6,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
     {
         _FloraAtlas("Botanical atlas", 2D) = "white" {}
         _MaxDistance("Fade distance", Float) = 420
+        [Toggle] _AlphaToMask("Alpha to coverage", Float) = 0
     }
     HLSLINCLUDE
     #include "Assets/FFXU/Runtime/Shaders/ClassicSurface.hlsl"
@@ -59,6 +60,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
         float depth = -TransformWorldToView(i.world).z;
         // tint the procedural botanical leaf/vein shading by the anchor plant's own lighting & colour
         float3 c = i.colour * (t.rgb * 1.35);
+        c *= FfxuMapShadow(c, i.world, float3(0, 1, 0));
         c = Fog(c, depth);
         c = Curve(c * _ffx_colour_scale);
         return saturate(float4(OutputColour(c), 1));
@@ -80,10 +82,12 @@ Shader "Hidden/FFXU/Look/FloraBush"
             Tags { "LightMode"="UniversalForward" }
             Cull Off
             ZWrite On
+            AlphaToMask [_AlphaToMask]
             HLSLPROGRAM
             #pragma vertex BushVert
             #pragma fragment BushFrag
             #pragma target 4.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
             ENDHLSL
         }
         Pass
@@ -92,6 +96,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
             Cull Off
             ZWrite On
             ColorMask 0
+            AlphaToMask [_AlphaToMask]
             HLSLPROGRAM
             #pragma vertex BushVert
             #pragma fragment BushDepthFrag
