@@ -73,7 +73,8 @@ namespace FFXU.Runtime.Looks
                 u.shadowNormalBias = NormalBias;
             }
         }
-        private static PipelineShadows? _shipped;
+        private static UniversalRenderPipelineAsset? _shippedAsset;
+        private static PipelineShadows _shipped;
 
         /// <summary>
         /// Applies the level: the runtime copy of the pipeline asset (<paramref name="urp"/>, null while none was made:
@@ -83,10 +84,10 @@ namespace FFXU.Runtime.Looks
         public static void Apply(UserSettings s, UniversalRenderPipelineAsset? urp)
         {
             Quality = Effective(s.Shadows, GameSettings.ForceClassic);
-            if (urp != null) _shipped ??= new PipelineShadows(urp);
+            if (urp != null && !ReferenceEquals(_shippedAsset, urp)) { _shippedAsset = urp; _shipped = new PipelineShadows(urp); }
             if (Quality == ShadowLevel.Off)
             {
-                if (urp != null && _shipped.HasValue) _shipped.Value.Restore(urp);
+                if (urp != null && ReferenceEquals(_shippedAsset, urp)) _shipped.Restore(urp);
                 ShadowView.ApplyOff();
                 return;
             }
