@@ -325,6 +325,8 @@ public sealed class IntroFireTests
         AddCard("bsil05-fp99", new Vector3(20, 0, 0), 6f, 10f, new Color(0.20f, 0.70f, 0.95f, 0.8f), 0xA);
         // 3: non-additive warm card -> must NOT be detected
         AddCard("luka00-fp9", new Vector3(-10, 0, 0), 6f, 10f, new Color(0.95f, 0.45f, 0.08f, 0.8f), 0x8);
+        // 4: warm additive square lamp glow (the S.S. Liki's deck lamps, slik04) -> must NOT be detected
+        AddCard("slik04-fp3", new Vector3(30, 14, 40), 14.9f, 15.5f, new Color(0.95f, 0.55f, 0.15f, 0.8f), 0xA);
 
         var found = new List<FireSource>(FireDetector.MaxDetected);
         FireDetector.DetectExtraFires(frame, i => ids[i], found);

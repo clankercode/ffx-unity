@@ -24,6 +24,8 @@ namespace FFXU.Runtime.Looks.Fire
     internal static class FireDetector
     {
         internal const int MaxDetected = 10;
+        /// <summary>The least height over width (of the effect's draws together) taken as a flame, not a glow.</summary>
+        internal const float MinFlameAspect = 1.15f;
 
         private struct Bucket
         {
@@ -179,6 +181,10 @@ namespace FFXU.Runtime.Looks.Fire
                 float horiz = Mathf.Max(spanX, spanZ);
                 // Reject wide scattered particle fields spanning across a whole room.
                 if (horiz > 30f || spanY > 34f) continue;
+                // A flame stands taller than it is wide; a lamp's round glow card is square. The S.S. Liki's deck
+                // lamps (slik04, nine warm additive glows, height/width 1.04) were turned into fires; Kilika
+                // temple's braziers (klyt05) measure 1.22 to 1.74.
+                if (spanY < horiz * MinFlameAspect) continue;
                 float radius = Mathf.Clamp(horiz * 0.50f, 2.0f, 8.0f);
                 float height = Mathf.Clamp(spanY, 4.0f, 18.0f);
                 output.Add(new FireSource
