@@ -54,8 +54,11 @@ pub const MAGIC_HANDLE: u32 = 0x00c6_4cac;
 pub const MAGIC_PENDING: u32 = 0x00c6_4cb0;
 /// `g_TkEventJumpRequest` (`u32`, nonzero while a map jump is queued/in progress).
 pub const JUMP_REQUEST: u32 = 0x0133_084c;
-/// `g_FadeActive` (`u32`, bit per active screen fade).
+/// `g_FadeActive` (`u32`): 5 screen-filter slot bits (`0x01` cross-fade, `0x02` motion blur,
+/// `0x04` flash, `0x08` colour filter, `0x10` black/white screen fade from `Sg_Fade_Common`).
+/// Only slot 4 (`FADE_SLOT_MASK`) is a screen fade; rooms like Bikanel Oasis keep slot 3 set.
 pub const FADE_ACTIVE: u32 = 0x0130_0704;
+pub const FADE_SLOT_MASK: u32 = 0x10;
 
 /// Non-playable system maps (title, opening logos, attract loop).
 pub const TITLE_MAP: u32 = 0x17;
@@ -193,7 +196,7 @@ pub fn read_gate(src: &impl Source) -> GateState {
         || read_i32(src, MAGIC_HANDLE).is_some_and(|v| v != -1)
         || read_i32(src, MAGIC_PENDING).is_some_and(|v| v != -1);
     let room_change = read_u32(src, JUMP_REQUEST).is_some_and(|v| v != 0);
-    let fade_active = read_u32(src, FADE_ACTIVE).is_some_and(|v| v != 0);
+    let fade_active = read_u32(src, FADE_ACTIVE).is_some_and(|v| (v & FADE_SLOT_MASK) != 0);
 
     GateState {
         observed: true,
@@ -520,12 +523,15 @@ mod tests {
         m.write_i32(MAGIC_PENDING, 7);
         assert!(check_gate(&read_gate(&m)).unwrap_err().contains("event effect"));
 
-        // Room change / fade.
+        // Room change / fade: ambient filter slots (0..3, e.g. 0x08 colour filter) must not block;
+        // slot 4 (0x10, Sg_Fade_Common) must block.
         let mut m = MockMem::clear_field();
         m.write_u32(JUMP_REQUEST, 1);
         assert!(check_gate(&read_gate(&m)).unwrap_err().contains("room change"));
         let mut m = MockMem::clear_field();
-        m.write_u32(FADE_ACTIVE, 1);
+        m.write_u32(FADE_ACTIVE, 0x0a); // motion blur + ambient colour filter
+        assert!(check_gate(&read_gate(&m)).is_ok());
+        m.write_u32(FADE_ACTIVE, FADE_SLOT_MASK);
         assert!(check_gate(&read_gate(&m)).unwrap_err().contains("fade"));
     }
 
